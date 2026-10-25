@@ -2,9 +2,21 @@ import { describe, expect, test } from "bun:test"
 import { buildIdentityPath, checkPackagedApp, checkUpdaterMetadata, updaterMetadataPath } from "./verify-package"
 
 const good = `provider: generic
-url: https://example.public.blob.vercel-storage.com/releases/vector-updates
+url: https://downloads.vectordev.ai/releases/vector-updates
+useMultipleRangeRequest: false
 updaterCacheDirName: vector-desktop-updater
 `
+
+const release = (channel: "prod" | "beta", contents: string) =>
+  checkPackagedApp({
+    bundleID: channel === "prod" ? "ai.vector.app" : "ai.vector.app.beta",
+    version: "1.99.111",
+    buildIdentity: {
+      present: true,
+      contents: JSON.stringify({ schemaVersion: 1, channel, version: "1.99.111", requiredCliVersion: "1.99.99" }),
+    },
+    updaterMetadata: { present: true, contents },
+  })
 
 describe("verifying a packaged app can self-update", () => {
   test("a --dir build is rejected", () => {
@@ -94,11 +106,39 @@ describe("verifying a packaged app can self-update", () => {
       },
       updaterMetadata: {
         present: true,
-        contents: "provider: generic\nurl: https://example.com/releases/vector-beta-updates\n",
+        contents: good.replace("/vector-updates", "/vector-beta-updates"),
       },
     })
     expect(result.ok).toBe(false)
     expect(result.ok === false && result.problem).toContain("wrong update feed")
+  })
+
+  test("accepts each release channel's feed on the download store, with or without a trailing slash", () => {
+    expect(release("beta", good.replace("/vector-updates", "/vector-beta-updates/"))).toEqual({ ok: true })
+    expect(release("prod", good.replace("/vector-updates", "/vector-updates/"))).toEqual({ ok: true })
+  })
+
+  test("rejects a release feed on the Blob store or any other host", () => {
+    for (const url of [
+      "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases/vector-updates",
+      "https://downloads.vectordev.ai.example.com/releases/vector-updates",
+      "https://vectordev.ai/releases/vector-updates",
+      "https://downloads.vectordev.ai/mirror/releases/vector-updates",
+    ]) {
+      const result = release("prod", good.replace("https://downloads.vectordev.ai/releases/vector-updates", url))
+      expect(result).toEqual({ ok: false, problem: `prod package points at the wrong update feed: ${url}.` })
+    }
+  })
+
+  test("rejects a release feed that lets the updater ask for several byte ranges at once", () => {
+    for (const contents of [
+      good.replace("useMultipleRangeRequest: false\n", ""),
+      good.replace("useMultipleRangeRequest: false", "useMultipleRangeRequest: true"),
+    ]) {
+      const result = release("prod", contents)
+      expect(result.ok).toBe(false)
+      expect(result.ok === false && result.problem).toContain("useMultipleRangeRequest: false")
+    }
   })
 
   test("allows a development package only without a release feed", () => {

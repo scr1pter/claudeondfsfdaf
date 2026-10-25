@@ -4,6 +4,7 @@ import path from "node:path"
 import { CliRelease } from "@vectordevai/schema/cli-release"
 import { ModelCatalog } from "@vectordevai/schema/model-catalog"
 import { cliNotices } from "./cli-release-package"
+import { DEFAULT_DOWNLOAD_ORIGIN } from "./download-store"
 
 export async function cliReleaseFixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "vector-cli-release-test-"))
@@ -19,7 +20,7 @@ export async function cliReleaseFixture() {
     channel: "latest" as const,
     sourceRevision: "a".repeat(40),
     catalogSha256: new Bun.CryptoHasher("sha256").update(catalog).digest("hex"),
-    origin: "https://fixturestore.public.blob.vercel-storage.com",
+    origin: DEFAULT_DOWNLOAD_ORIGIN,
     publishedAt: "2026-09-25T00:00:00.000Z",
   }
   await Bun.write(path.join(source, "api.json"), catalog)

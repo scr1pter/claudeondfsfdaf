@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { CliRelease } from "../src/cli-release"
 
-const manifest = () => ({
+const manifest = (origin = "https://fixture.public.blob.vercel-storage.com") => ({
   schemaVersion: 1,
   version: "1.2.3",
   channel: "latest",
@@ -14,7 +14,7 @@ const manifest = () => ({
       {
         filename: CliRelease.filename(target),
         pathname: CliRelease.archivePath("1.2.3", target),
-        url: `https://fixture.public.blob.vercel-storage.com/${CliRelease.archivePath("1.2.3", target)}`,
+        url: `${origin}/${CliRelease.archivePath("1.2.3", target)}`,
         size: 123,
         sha256: "c".repeat(64),
       },
@@ -61,5 +61,30 @@ describe("CLI releases", () => {
     expect(() => CliRelease.decode({ ...manifest(), unexpected: true })).toThrow()
     for (const version of ["../../x", "v1.2.3", "1.2.3\nmalicious", "1.2.3+build", "1.2.3-..x"])
       expect(() => CliRelease.manifestPath(version)).toThrow()
+  })
+
+  test("accepts archives on Vector's download store and pins the origin a caller asked for", () => {
+    expect(CliRelease.DOWNLOAD_ORIGIN).toBe("https://downloads.vectordev.ai")
+    const value = CliRelease.decode(manifest(CliRelease.DOWNLOAD_ORIGIN), CliRelease.DOWNLOAD_ORIGIN)
+    expect(CliRelease.select(value, "linux-x64").url).toBe(
+      "https://downloads.vectordev.ai/releases/vector-cli/v1.2.3/vector-linux-x64.tar.gz",
+    )
+    expect(() =>
+      CliRelease.decode(manifest(CliRelease.DOWNLOAD_ORIGIN), "https://fixture.public.blob.vercel-storage.com"),
+    ).toThrow()
+    expect(() => CliRelease.decode(manifest(), CliRelease.DOWNLOAD_ORIGIN)).toThrow()
+    for (const origin of [
+      "http://downloads.vectordev.ai",
+      "https://downloads.vectordev.ai:8443",
+      "https://downloads.vectordev.ai.example.com",
+      "https://other.vectordev.ai",
+    ])
+      expect(() => CliRelease.decode(manifest(origin))).toThrow("The Vector CLI archive is invalid: darwin-arm64.")
+  })
+
+  test("rejects a release whose archives are split between the download store and a Blob store", () => {
+    const mixed = manifest(CliRelease.DOWNLOAD_ORIGIN)
+    mixed.targets["windows-x64"]!.url = manifest().targets["windows-x64"]!.url
+    expect(() => CliRelease.decode(mixed)).toThrow("The Vector CLI release mixes storage origins.")
   })
 })

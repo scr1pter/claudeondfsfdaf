@@ -11,6 +11,9 @@ export const PUBLIC_DOWNLOAD_TARGETS: Record<string, string> = {
   "linux-arm64": "vector-desktop-linux-arm64.AppImage",
 }
 
+// Vector's downloads are served from Cloudflare R2 at this origin. The API cannot read the release workflows'
+// VECTOR_DOWNLOAD_ORIGIN variable, so a different origin needs this constant changed too.
+export const DOWNLOAD_ORIGIN = "https://downloads.vectordev.ai"
 export const DOWNLOAD_MANIFEST_PATH = "releases/vector-downloads/latest.json"
 
 export type DownloadManifestTarget = {
@@ -49,7 +52,7 @@ export function installerFor(target: string | undefined) {
   return file
 }
 
-export function parseDownloadManifest(input: unknown, expectedOrigin?: string): DownloadManifest {
+export function parseDownloadManifest(input: unknown): DownloadManifest {
   if (!isRecord(input)) throw new ApiError(503, "DOWNLOAD_MANIFEST_INVALID", "Vector's release manifest is invalid.")
   if (input.schemaVersion !== 1 || input.channel !== "latest") {
     throw new ApiError(503, "DOWNLOAD_MANIFEST_INVALID", "Vector's release manifest is invalid.")
@@ -71,7 +74,6 @@ export function parseDownloadManifest(input: unknown, expectedOrigin?: string): 
     throw new ApiError(503, "DOWNLOAD_MANIFEST_INVALID", "Vector's release manifest is incomplete.")
   }
 
-  let releaseOrigin = expectedOrigin
   const targets = Object.fromEntries(
     expectedTargets.map((target) => {
       const entry = inputTargets[target]
@@ -92,24 +94,10 @@ export function parseDownloadManifest(input: unknown, expectedOrigin?: string): 
       if (entry.verification !== "release-workflow" || typeof entry.url !== "string") {
         throw new ApiError(503, "DOWNLOAD_MANIFEST_INVALID", `Vector's ${target} installer verification is invalid.`)
       }
-      const url = safeUrl(entry.url)
-      if (
-        !url ||
-        url.protocol !== "https:" ||
-        !url.hostname.endsWith(".public.blob.vercel-storage.com") ||
-        url.username ||
-        url.password ||
-        url.port ||
-        url.search ||
-        url.hash ||
-        url.pathname.replace(/^\//, "") !== pathname
-      ) {
+      // Exact text, so a Blob copy or any other host, port, query or fragment never reaches a browser.
+      if (entry.url !== `${DOWNLOAD_ORIGIN}/${pathname}`) {
         throw new ApiError(503, "DOWNLOAD_MANIFEST_INVALID", `Vector's ${target} installer URL is invalid.`)
       }
-      if (releaseOrigin && url.origin !== releaseOrigin) {
-        throw new ApiError(503, "DOWNLOAD_MANIFEST_INVALID", "Vector's release manifest mixes storage origins.")
-      }
-      releaseOrigin = url.origin
       return [
         target,
         {
@@ -133,9 +121,9 @@ export function parseDownloadManifest(input: unknown, expectedOrigin?: string): 
   }
 }
 
-export function parseDownloadManifestJson(input: string, expectedOrigin?: string) {
+export function parseDownloadManifestJson(input: string) {
   try {
-    return parseDownloadManifest(JSON.parse(input) as unknown, expectedOrigin)
+    return parseDownloadManifest(JSON.parse(input) as unknown)
   } catch (error) {
     if (error instanceof ApiError) throw error
     throw new ApiError(503, "DOWNLOAD_MANIFEST_INVALID", "Vector's release manifest is not valid JSON.")
@@ -161,14 +149,6 @@ export function checksumsFromManifest(manifest: DownloadManifest) {
 
 function isRecord(input: unknown): input is Record<string, unknown> {
   return typeof input === "object" && input !== null && !Array.isArray(input)
-}
-
-function safeUrl(input: string) {
-  try {
-    return new URL(input)
-  } catch {
-    return undefined
-  }
 }
 
 // Which build to offer first. Architecture matters more than prettiness here:

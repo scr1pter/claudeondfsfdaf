@@ -1,11 +1,19 @@
 import { createHash } from "node:crypto"
 import { CliRelease } from "@vectordevai/schema/cli-release"
 import { Schema } from "effect"
+import { DEFAULT_DOWNLOAD_ORIGIN, downloadOrigin } from "./download-store"
 
-/** Desktop WSL support may ship only after its exact native CLI release is readable. */
-export async function verifyRequiredCli(version: string, transport: typeof fetch = fetch) {
+/**
+ * Desktop WSL support may ship only after its exact native CLI release is readable from the download origin, where WSL
+ * setup installs it.
+ */
+export async function verifyRequiredCli(
+  version: string,
+  transport: typeof fetch = fetch,
+  origin = DEFAULT_DOWNLOAD_ORIGIN,
+) {
   Schema.decodeUnknownSync(CliRelease.Version)(version)
-  const response = await transport(`https://vectordev.ai/api/cli-release?version=${version}`, {
+  const response = await transport(`https://vectordev.ai/api/cli-release?version=${version}&origin=downloads`, {
     redirect: "error",
     signal: AbortSignal.timeout(10_000),
   })
@@ -30,6 +38,7 @@ export async function verifyRequiredCli(version: string, transport: typeof fetch
   }
   const manifest = CliRelease.decode(
     Schema.decodeUnknownSync(Schema.UnknownFromJsonString)(Buffer.concat(chunks).toString("utf8")),
+    origin,
   )
   if (manifest.version !== version) throw new Error("The required CLI manifest returned a different version.")
   // Every Linux libc/CPU choice the installer can make must be ready before desktop publication.
@@ -66,6 +75,10 @@ async function verifyArchive(asset: CliRelease.Asset, transport: typeof fetch) {
 if (import.meta.main) {
   const manifest: unknown = await Bun.file(new URL("../../desktop/package.json", import.meta.url)).json()
   const input = Schema.decodeUnknownSync(Schema.Struct({ vectorRequiredCliVersion: CliRelease.Version }))(manifest)
-  const result = await verifyRequiredCli(input.vectorRequiredCliVersion)
+  const result = await verifyRequiredCli(
+    input.vectorRequiredCliVersion,
+    fetch,
+    downloadOrigin(process.env.VECTOR_DOWNLOAD_ORIGIN),
+  )
   console.log(`Verified required Vector CLI ${result.version}: ${result.targets.join(", ")}`)
 }

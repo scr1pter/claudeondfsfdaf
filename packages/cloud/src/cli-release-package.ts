@@ -4,15 +4,26 @@ import path from "node:path"
 import { create } from "tar"
 import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js"
 import { CliRelease } from "@vectordevai/schema/cli-release"
+import { downloadOrigin } from "./download-store"
 import { releaseCatalogText } from "./upload-model-catalog"
 import { assertCleanArtifacts } from "../../../script/artifact-audit"
 
 export const cliNotices = ["LICENSE", "THIRD_PARTY_NOTICES.md", "DEPENDENCY_NOTICES.md"] as const
 
-export function cliBlobUrl(origin: string, pathname: string) {
-  if (!/^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com$/.test(origin))
-    throw new Error("A canonical public Vector Blob store origin is required.")
+export function cliReleaseUrl(origin: string, pathname: string) {
+  if (downloadOrigin(origin) !== origin) throw new Error("A canonical public Vector download origin is required.")
   return `${origin}/${pathname}`
+}
+
+// Points every archive URL of a manifest at another copy of the same objects. The result must decode with `to` and
+// describe exactly the release `text` describes with `from`.
+export function rebaseCliManifestText(text: string, from: string, to: string) {
+  const result = text.replaceAll(`"url": "${from}/`, `"url": "${to}/`)
+  const release = (manifest: CliRelease.Manifest) =>
+    JSON.stringify(manifest, (key, value: unknown) => (key === "url" ? undefined : value))
+  if (release(CliRelease.decode(JSON.parse(result), to)) !== release(CliRelease.decode(JSON.parse(text), from)))
+    throw new Error("The rebased CLI manifest describes a different release.")
+  return result
 }
 
 export async function hashCliFile(file: string) {
@@ -52,7 +63,7 @@ export async function packageCliRelease(input: {
         {
           filename: CliRelease.filename(target),
           pathname: CliRelease.archivePath(input.version, target),
-          url: cliBlobUrl(input.origin, CliRelease.archivePath(input.version, target)),
+          url: cliReleaseUrl(input.origin, CliRelease.archivePath(input.version, target)),
           size: 1,
           sha256: "0".repeat(64),
         },

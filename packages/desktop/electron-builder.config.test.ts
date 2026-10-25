@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import type { Configuration } from "electron-builder"
 import { createRequire } from "node:module"
 import path from "node:path"
+import { checkPackagedApp } from "./scripts/verify-package"
 
 const vectorDesktopEntry = "resources/linux/vector-desktop.desktop"
 
@@ -46,6 +47,51 @@ for (const channel of channels) {
     })
   })
 }
+
+test("release builds read their update feed from the download store one byte range at a time", async () => {
+  const previous = process.env.VECTOR_CHANNEL
+  const publish: Record<string, Configuration["publish"]> = {}
+  for (const channel of ["dev", "beta", "prod"]) {
+    process.env.VECTOR_CHANNEL = channel
+    publish[channel] = (await import(`./electron-builder.config.ts?publish=${channel}`)).default.publish
+  }
+  if (previous === undefined) delete process.env.VECTOR_CHANNEL
+  else process.env.VECTOR_CHANNEL = previous
+
+  expect(publish).toEqual({
+    dev: undefined,
+    beta: {
+      provider: "generic",
+      url: "https://downloads.vectordev.ai/releases/vector-beta-updates",
+      useMultipleRangeRequest: false,
+    },
+    prod: {
+      provider: "generic",
+      url: "https://downloads.vectordev.ai/releases/vector-updates",
+      useMultipleRangeRequest: false,
+    },
+  })
+  // app-update.yml as electron-builder writes it (PublishManager's getAppUpdatePublishConfiguration) passes the
+  // package check the release runs.
+  const require = createRequire(import.meta.url)
+  const builderRequire = createRequire(require.resolve("electron-builder/package.json"))
+  const { serializeToYaml } = await import(builderRequire.resolve("builder-util"))
+  for (const channel of ["beta", "prod"] as const)
+    expect(
+      checkPackagedApp({
+        bundleID: channel === "prod" ? "ai.vector.app" : "ai.vector.app.beta",
+        version: "1.99.111",
+        buildIdentity: {
+          present: true,
+          contents: JSON.stringify({ schemaVersion: 1, channel, version: "1.99.111", requiredCliVersion: "1.99.99" }),
+        },
+        updaterMetadata: {
+          present: true,
+          contents: serializeToYaml({ ...(publish[channel] as object), updaterCacheDirName: "vector-desktop-updater" }),
+        },
+      }),
+    ).toEqual({ ok: true })
+})
 
 test("ships the branded Vector Linux launcher", async () => {
   const previous = process.env.VECTOR_CHANNEL

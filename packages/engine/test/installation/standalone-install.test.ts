@@ -102,6 +102,7 @@ printf '%s' "\${TEST_HTTP_STATUS:-200}"`,
   const archive = async (
     names = ["vector", "LICENSE", "THIRD_PARTY_NOTICES.md", "DEPENDENCY_NOTICES.md"],
     target = "linux-x64-baseline",
+    origin = "https://downloads.vectordev.ai",
   ) => {
     // GNU tar treats a Windows drive prefix in the archive name as a remote host.
     const process = Bun.spawn([Bun.which("tar")!, "-czf", "archive.tar.gz", "-C", "files", ...names], {
@@ -113,7 +114,7 @@ printf '%s' "\${TEST_HTTP_STATUS:-200}"`,
     const bytes = await Bun.file(path.join(directory, "archive.tar.gz")).bytes()
     await Bun.write(
       path.join(directory, "release.tsv"),
-      `${version}\t${target}\thttps://fixture.public.blob.vercel-storage.com/releases/vector-cli/v${version}/vector-${target}.tar.gz\t${bytes.length}\t${createHash("sha256").update(bytes).digest("hex")}\n`,
+      `${version}\t${target}\t${origin}/releases/vector-cli/v${version}/vector-${target}.tar.gz\t${bytes.length}\t${createHash("sha256").update(bytes).digest("hex")}\n`,
     )
   }
   await archive()
@@ -163,8 +164,9 @@ test("POSIX installer uses no Node, installs an exact immutable artifact and own
       .update(await Bun.file(path.join(install.destination, "vector-native")).bytes())
       .digest("hex"),
   )
-  expect(await Bun.file(path.join(install.directory, "requests")).text()).toContain(
-    `version=${install.version}&target=linux-x64-baseline&format=tsv`,
+  expect(await Bun.file(path.join(install.directory, "requests")).text()).toBe(
+    `https://vectordev.ai/api/cli-release?version=${install.version}&target=linux-x64-baseline&format=tsv&origin=downloads\n` +
+      `https://downloads.vectordev.ai/releases/vector-cli/v${install.version}/vector-linux-x64-baseline.tar.gz\n`,
   )
   expect((await install.run(["--version", install.version, "--binary-name", "vector-native"])).code).toBe(0)
 })
@@ -186,6 +188,16 @@ test("POSIX installer rejects bad checksum, extra archive entries, redirects and
   await Bun.write(path.join(install.destination, "vector"), "unrelated executable")
   expect((await install.run()).error).toContain("without a valid standalone receipt")
   expect(await Bun.file(path.join(install.destination, "vector")).text()).toBe("unrelated executable")
+})
+
+test("POSIX installer downloads archives only from R2, never from a Blob URL", async () => {
+  await using install = await fixture()
+  await install.archive(undefined, undefined, "https://fixture.public.blob.vercel-storage.com")
+  const result = await install.run()
+  expect(result.code).toBe(1)
+  expect(result.error).toContain("Invalid archive origin")
+  expect(await Bun.file(path.join(install.destination, "vector")).exists()).toBe(false)
+  expect(await Bun.file(path.join(install.directory, "requests")).text()).not.toContain("vercel-storage.com")
 })
 
 test("POSIX installer retains a working receipt-owned binary on version mismatch", async () => {

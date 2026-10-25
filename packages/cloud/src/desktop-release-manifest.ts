@@ -1,3 +1,5 @@
+import { downloadOrigin } from "./download-store"
+
 export const desktopDownloadTargets = [
   {
     target: "mac-arm64",
@@ -336,7 +338,7 @@ export function createDesktopReleaseIntegrityManifest(input: {
 
 export function parseDesktopReleaseIntegrityManifest(
   input: unknown,
-  expected: { version: string; channel: DesktopReleaseChannel },
+  expected: { version: string; channel: DesktopReleaseChannel; origin: string },
 ): DesktopReleaseIntegrityManifest {
   if (
     !isRecord(input) ||
@@ -353,7 +355,6 @@ export function parseDesktopReleaseIntegrityManifest(
     throw new Error("Desktop release integrity manifest does not contain exactly the expected updater assets")
   }
   const manifestAssets = input.assets
-  const origins = new Set<string>()
   const assets = expectedAssets.reduce<DesktopReleaseIntegrityManifest["assets"]>((result, name) => {
     const asset = manifestAssets[name]
     const pathname = versionedDesktopUpdaterPath(expected.version, name)
@@ -374,8 +375,7 @@ export function parseDesktopReleaseIntegrityManifest(
     if (typeof asset.sha512 !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(asset.sha512)) {
       throw new Error(`Desktop release integrity asset sha512 is invalid: ${name}`)
     }
-    const url = parseDesktopBlobUrl(asset.url, pathname)
-    origins.add(url.origin)
+    requireDownloadUrl(asset.url, expected.origin, pathname, `Desktop release integrity asset URL is invalid: ${name}`)
     result[name] = {
       pathname,
       url: asset.url,
@@ -385,13 +385,12 @@ export function parseDesktopReleaseIntegrityManifest(
     }
     return result
   }, {})
-  if (origins.size !== 1) throw new Error("Desktop release integrity assets must use exactly one Blob origin")
   return { schemaVersion: 1, version: expected.version, channel: expected.channel, assets }
 }
 
 export function parseDesktopDownloadManifest(
   input: unknown,
-  expected: { version: string; channel: DesktopReleaseChannel },
+  expected: { version: string; channel: DesktopReleaseChannel; origin: string },
 ): DesktopDownloadManifest {
   if (
     !isRecord(input) ||
@@ -425,7 +424,6 @@ export function parseDesktopDownloadManifest(
     throw new Error("Desktop download manifest does not contain exactly six targets")
   }
 
-  const origins = new Set<string>()
   const targets = desktopDownloadTargets.reduce<DesktopDownloadManifest["targets"]>((result, definition) => {
     const target = manifestTargets[definition.target]
     const pathname = `releases/vector-v${expected.version}/${definition.filename}`
@@ -446,12 +444,12 @@ export function parseDesktopDownloadManifest(
     if (target.verification !== "release-workflow" || typeof target.url !== "string") {
       throw new Error(`Desktop download manifest target verification is invalid: ${definition.target}`)
     }
-    const url = parseDesktopBlobUrl(
+    requireDownloadUrl(
       target.url,
+      expected.origin,
       pathname,
       `Desktop download manifest target URL is invalid: ${definition.target}`,
     )
-    origins.add(url.origin)
     result[definition.target] = {
       filename: definition.filename,
       pathname,
@@ -462,7 +460,6 @@ export function parseDesktopDownloadManifest(
     }
     return result
   }, {})
-  if (origins.size !== 1) throw new Error("Desktop download manifest targets must use exactly one Blob origin")
 
   return {
     schemaVersion: 1,
@@ -471,6 +468,77 @@ export function parseDesktopDownloadManifest(
     publishedAt: input.publishedAt,
     targets,
   }
+}
+
+// Staged manifests, checksums and feeds must describe one release, as the build output they came from did.
+export function validateStagedDesktopRelease(input: {
+  version: string
+  manifest: DesktopDownloadManifest
+  integrity: DesktopReleaseIntegrityManifest
+  checksums: string
+  updaterMetadata: Readonly<Record<string, string>>
+}) {
+  return validateDesktopRelease({
+    version: input.version,
+    installers: desktopDownloadTargets.map((definition) => {
+      const sourceName = `vector-desktop-${input.version}-${definition.asset}`
+      const target = input.manifest.targets[definition.target]
+      return {
+        target: definition.target,
+        sourceName,
+        filename: target.filename,
+        size: target.size,
+        sha256: target.sha256,
+        sha512: input.integrity.assets[sourceName].sha512,
+        updaterMetadata: definition.updaterMetadata,
+      }
+    }),
+    updateAssets: desktopUpdateAssetNames(input.version).map((sourceName) => ({
+      sourceName,
+      ...input.integrity.assets[sourceName],
+    })),
+    checksums: parseDesktopReleaseChecksums(input.checksums),
+    updaterMetadata: input.updaterMetadata,
+  })
+}
+
+// Points a downloads.json or integrity.json at another copy of the same objects. The result must parse with `to` and
+// describe exactly what `text` describes with `from`, URLs aside.
+export function rebaseDesktopManifestText(text: string, from: string, to: string) {
+  const result = text.replaceAll(`"url": "${from}/`, `"url": "${to}/`)
+  if (desktopManifestRecords(result, to) !== desktopManifestRecords(text, from)) {
+    throw new Error("The rebased desktop manifest describes a different release")
+  }
+  return result
+}
+
+// Builds up to 1.99.110 read their update feed from Blob, which cannot redirect. electron-updater resolves each file
+// against the feed URL unless the file is already absolute, and still checks it against the feed's sha512 and size, so
+// a Blob feed naming absolute download URLs moves those builds to the download origin. `base` is
+// `${origin}/releases/vector-updates/` or `${origin}/releases/vector-beta-updates/`.
+export function bridgeDesktopUpdaterMetadata(contents: string, base: string) {
+  requireUpdaterBase(base)
+  const result = contents.replace(/^(  - url: |path: )(.*)$/gm, (_line, field: string, value: string) => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) {
+      throw new Error(`Updater metadata file is not a bare file name: ${value}`)
+    }
+    return `${field}${base}${value}`
+  })
+  if (unbridgeDesktopUpdaterMetadata(result, base) !== contents) {
+    throw new Error("Bridged updater metadata does not round trip")
+  }
+  return result
+}
+
+export function unbridgeDesktopUpdaterMetadata(contents: string, base: string) {
+  requireUpdaterBase(base)
+  return contents.replace(/^(  - url: |path: )(.*)$/gm, (_line, field: string, value: string) => {
+    const name = value.startsWith(base) ? value.slice(base.length) : ""
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+      throw new Error(`Updater metadata file is not under ${base}: ${value}`)
+    }
+    return `${field}${name}`
+  })
 }
 
 export function desktopReleasePhase(input: string | undefined): DesktopReleasePhase {
@@ -527,6 +595,27 @@ function hasExactKeys(input: Record<string, unknown>, keys: string[]) {
   return Object.keys(input).sort().join("\n") === keys.slice().sort().join("\n")
 }
 
+function desktopManifestRecords(text: string, origin: string) {
+  const input: unknown = JSON.parse(text)
+  const channel = isRecord(input) ? (["latest", "beta"] as const).find((value) => value === input.channel) : undefined
+  if (!isRecord(input) || typeof input.version !== "string" || !channel) {
+    throw new Error("Desktop manifest identity is invalid")
+  }
+  const expected = { version: input.version, channel, origin }
+  const manifest =
+    "targets" in input
+      ? parseDesktopDownloadManifest(input, expected)
+      : parseDesktopReleaseIntegrityManifest(input, expected)
+  return JSON.stringify(manifest, (key, value: unknown) => (key === "url" ? undefined : value))
+}
+
+function requireUpdaterBase(base: string) {
+  const origin = base.match(/^(.*)\/releases\/vector-(?:beta-)?updates\/$/)?.[1]
+  if (origin === undefined || downloadOrigin(origin) !== origin) {
+    throw new Error(`Updater metadata base is invalid: ${base}`)
+  }
+}
+
 function validateAssetRecord(input: DesktopUpdateAssetRecord) {
   if (!Number.isSafeInteger(input.size) || input.size <= 0) {
     throw new Error(`${input.sourceName} has invalid size: ${input.size}`)
@@ -539,21 +628,7 @@ function validateAssetRecord(input: DesktopUpdateAssetRecord) {
   }
 }
 
-function parseDesktopBlobUrl(input: string, pathname: string, message = "Desktop release Blob URL is invalid") {
-  if (!URL.canParse(input)) throw new Error(message)
-  const url = new URL(input)
-  if (
-    url.protocol !== "https:" ||
-    !/^[a-z0-9][a-z0-9-]*\.public\.blob\.vercel-storage\.com$/i.test(url.hostname) ||
-    url.username ||
-    url.password ||
-    url.port ||
-    url.search ||
-    url.hash ||
-    url.pathname.replace(/^\//, "") !== pathname ||
-    input !== `${url.origin}/${pathname}`
-  ) {
-    throw new Error(message)
-  }
-  return url
+// The exact URL also pins the origin: https, with no user, port, query or fragment.
+function requireDownloadUrl(input: unknown, origin: string, pathname: string, message: string) {
+  if (downloadOrigin(origin) !== origin || input !== `${origin}/${pathname}`) throw new Error(message)
 }

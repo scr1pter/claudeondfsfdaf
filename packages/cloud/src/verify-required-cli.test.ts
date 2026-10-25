@@ -18,7 +18,7 @@ test("the desktop gate verifies the required version and every possible Linux ar
         {
           filename: CliRelease.filename(target),
           pathname: CliRelease.archivePath("1.2.3", target),
-          url: `https://fixture.public.blob.vercel-storage.com/${CliRelease.archivePath("1.2.3", target)}`,
+          url: `https://downloads.vectordev.ai/${CliRelease.archivePath("1.2.3", target)}`,
           size: bytes.byteLength,
           sha256: createHash("sha256").update(bytes).digest("hex"),
         },
@@ -33,7 +33,18 @@ test("the desktop gate verifies the required version and every possible Linux ar
       state.requests.push(new URL(request.url).pathname)
       if (new URL(request.url).pathname === "/api/cli-release") {
         expect(new URL(request.url).searchParams.get("version")).toBe("1.2.3")
+        expect(new URL(request.url).searchParams.get("origin")).toBe("downloads")
         if (state.mode === "unpublished") return new Response(null, { status: 404 })
+        if (state.mode === "blob-origin")
+          return Response.json({
+            ...manifest,
+            targets: Object.fromEntries(
+              Object.entries(manifest.targets).map(([target, asset]) => [
+                target,
+                { ...asset, url: `https://fixture.public.blob.vercel-storage.com/${asset.pathname}` },
+              ]),
+            ),
+          })
         if (state.mode === "large-manifest") return new Response(" ".repeat(CliRelease.MAX_MANIFEST_BYTES + 1))
         return Response.json(state.mode === "wrong-version" ? { ...manifest, version: "1.2.4" } : manifest)
       }
@@ -49,7 +60,7 @@ test("the desktop gate verifies the required version and every possible Linux ar
   const transport: typeof fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input : input.url)
-      expect(["vectordev.ai", "fixture.public.blob.vercel-storage.com"]).toContain(url.hostname)
+      expect(["vectordev.ai", "downloads.vectordev.ai"]).toContain(url.hostname)
       state.redirects.push(init?.redirect)
       return fetch(`${server.url.origin}${url.pathname}${url.search}`, init)
     },
@@ -63,6 +74,8 @@ test("the desktop gate verifies the required version and every possible Linux ar
     expect(state.requests).toHaveLength(7)
     expect(state.requests.filter((path) => path.includes("vector-linux-"))).toHaveLength(6)
     expect(state.redirects.every((value) => value === "error")).toBe(true)
+    state.mode = "blob-origin"
+    await expect(verifyRequiredCli("1.2.3", transport)).rejects.toThrow("The Vector CLI archive is invalid")
     for (const mode of [
       "unpublished",
       "large-manifest",

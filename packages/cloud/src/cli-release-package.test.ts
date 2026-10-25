@@ -4,8 +4,9 @@ import path from "node:path"
 import { list } from "tar"
 import { BlobReader, Uint8ArrayWriter, ZipReader } from "@zip.js/zip.js"
 import { CliRelease } from "@vectordevai/schema/cli-release"
-import { cliNotices, hashCliFile, packageCliRelease } from "./cli-release-package"
+import { cliNotices, cliReleaseUrl, hashCliFile, packageCliRelease, rebaseCliManifestText } from "./cli-release-package"
 import { cliReleaseFixture } from "./cli-release-fixture"
+import { DEFAULT_DOWNLOAD_ORIGIN, LEGACY_BLOB_ORIGIN } from "./download-store"
 
 test("packages all twelve native targets as exactly four flat regular files with the pinned identity", async () => {
   await using fixture = await cliReleaseFixture()
@@ -120,4 +121,40 @@ test("refuses wrong prepared catalog and never overwrites conflicting prepared a
   await Bun.write(file, "conflicting local archive")
   await expect(packageCliRelease(fixture.input)).rejects.toThrow("Refusing to replace different prepared")
   expect(await Bun.file(file).text()).toBe("conflicting local archive")
+})
+
+test("release URLs live on the download origin or a Blob store, and nowhere else", () => {
+  const pathname = CliRelease.archivePath("1.99.123", "linux-x64")
+  expect(cliReleaseUrl(DEFAULT_DOWNLOAD_ORIGIN, pathname)).toBe(`${DEFAULT_DOWNLOAD_ORIGIN}/${pathname}`)
+  expect(cliReleaseUrl(LEGACY_BLOB_ORIGIN, pathname)).toBe(`${LEGACY_BLOB_ORIGIN}/${pathname}`)
+  for (const origin of [
+    "",
+    "http://downloads.vectordev.ai",
+    `${DEFAULT_DOWNLOAD_ORIGIN}/`,
+    `${DEFAULT_DOWNLOAD_ORIGIN}:8443`,
+  ])
+    expect(() => cliReleaseUrl(origin, pathname)).toThrow()
+})
+
+test("the prepared manifest names the download origin, and rebases to Blob's copy changing only the URLs", async () => {
+  await using fixture = await cliReleaseFixture()
+  const manifest = await packageCliRelease(fixture.input)
+  const text = await Bun.file(path.join(fixture.input.output, "manifest.json")).text()
+  expect(CliRelease.decode(JSON.parse(text), DEFAULT_DOWNLOAD_ORIGIN)).toEqual(manifest)
+  const onBlob = {
+    ...manifest,
+    targets: Object.fromEntries(
+      Object.entries(manifest.targets).map(([target, asset]) => [
+        target,
+        { ...asset, url: `${LEGACY_BLOB_ORIGIN}/${asset.pathname}` },
+      ]),
+    ),
+  }
+  expect(rebaseCliManifestText(text, DEFAULT_DOWNLOAD_ORIGIN, LEGACY_BLOB_ORIGIN)).toBe(
+    JSON.stringify(onBlob, null, 2) + "\n",
+  )
+  expect(
+    rebaseCliManifestText(JSON.stringify(onBlob, null, 2) + "\n", LEGACY_BLOB_ORIGIN, DEFAULT_DOWNLOAD_ORIGIN),
+  ).toBe(text)
+  expect(() => rebaseCliManifestText(text, LEGACY_BLOB_ORIGIN, DEFAULT_DOWNLOAD_ORIGIN)).toThrow()
 })

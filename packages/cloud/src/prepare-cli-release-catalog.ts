@@ -1,6 +1,6 @@
 import path from "node:path"
 import { CliRelease } from "@vectordevai/schema/cli-release"
-import { cliBlobUrl } from "./cli-release-package"
+import { cliReleaseUrl } from "./cli-release-package"
 import { releaseCatalogText } from "./upload-model-catalog"
 
 // This release entrypoint consumes an already reviewed, immutable catalog.
@@ -31,7 +31,7 @@ export function cliReleaseInputs(env: Record<string, string | undefined>) {
           {
             filename: CliRelease.filename(target),
             pathname: CliRelease.archivePath(version, target),
-            url: cliBlobUrl(origin, CliRelease.archivePath(version, target)),
+            url: cliReleaseUrl(origin, CliRelease.archivePath(version, target)),
             size: 1,
             sha256: "0".repeat(64),
           },
@@ -49,7 +49,7 @@ export async function prepareCliReleaseCatalog(input: {
   request?: (url: string, init: RequestInit) => Promise<Response>
 }) {
   const response = await (input.request ?? fetch)(
-    cliBlobUrl(input.release.origin, `releases/vector-v${input.release.version}/api.json`),
+    cliReleaseUrl(input.release.origin, `releases/vector-v${input.release.version}/api.json`),
     {
       redirect: "error",
       signal: AbortSignal.timeout(30_000),

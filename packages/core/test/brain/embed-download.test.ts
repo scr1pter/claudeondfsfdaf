@@ -9,6 +9,7 @@ import { BrainEmbed } from "@vectordevai/core/brain/embed"
 import { BrainEmbedManifest } from "@vectordevai/core/brain/embed-manifest"
 import { BrainWorker } from "@vectordevai/core/brain/worker/host"
 import { Global } from "@vectordevai/core/global"
+import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { tmpdir } from "../fixture/tmpdir"
 import { added, text, withKnowledge } from "./fixture/knowledge"
 import * as Fixture from "./fixture/onnx"
@@ -133,18 +134,18 @@ async function download(options: { readonly handler?: Handler; readonly extra?: 
 }
 
 describe("downloading the search model", () => {
-  // The repository is private, so its GitHub releases 404 for users: Vector's copy is the public Blob store the
+  // The repository is private, so its GitHub releases 404 for users: Vector's copy is the public download store the
   // installers come from, and each source's first request must be on a host that source allows.
   test("asks Vector's copy on the public download store first, then Hugging Face at the pinned revision", () => {
     const [mirror, huggingFace] = BrainEmbed.SOURCES
     const arctic = BrainEmbedManifest.MODELS["arctic-embed-xs-q8"]
     const granite = BrainEmbedManifest.MODELS["granite-small-r2-q8"]
     expect(mirror?.name).toBe("mirror")
-    expect(mirror?.hosts).toEqual(["42qryducihx01gl0.public.blob.vercel-storage.com"])
+    expect(mirror?.hosts).toEqual(["downloads.vectordev.ai"])
     expect(BrainEmbedManifest.files(arctic).map((file) => mirror?.url(arctic, file))).toEqual([
-      "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases/knowledge-pack-1/arctic-embed-xs-q8-model_quantized.onnx",
-      "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases/knowledge-pack-1/arctic-embed-xs-q8-tokenizer.json",
-      "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases/knowledge-pack-1/arctic-embed-xs-q8-tokenizer_config.json",
+      "https://downloads.vectordev.ai/releases/knowledge-pack-1/arctic-embed-xs-q8-model_quantized.onnx",
+      "https://downloads.vectordev.ai/releases/knowledge-pack-1/arctic-embed-xs-q8-tokenizer.json",
+      "https://downloads.vectordev.ai/releases/knowledge-pack-1/arctic-embed-xs-q8-tokenizer_config.json",
     ])
     // A file pinned by size only is never taken from the copy.
     expect(mirror?.url(granite, granite.files.tokenizer)).toBeUndefined()
@@ -158,6 +159,13 @@ describe("downloading the search model", () => {
           const url = source.url(model, file)
           if (url) expect(source.hosts, url).toContain(new URL(url).hostname)
         }
+  })
+
+  test("the network list names the host each source's download starts at", () => {
+    const arctic = BrainEmbedManifest.MODELS["arctic-embed-xs-q8"]
+    expect(LocalSources.get("embedding-model")?.hosts).toEqual(
+      BrainEmbed.SOURCES.map((source) => new URL(source.url(arctic, arctic.files.model)!).hostname),
+    )
   })
 
   test("takes the files from Vector's copy first, checks each, writes manifest.json last, and runs offline after", async () => {

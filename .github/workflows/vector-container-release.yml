@@ -27,6 +27,7 @@ env:
   VECTOR_SOURCE_REVISION: ${{ inputs.source_revision }}
   VECTOR_CATALOG_SHA256: ${{ inputs.catalog_sha256 }}
   VECTOR_CLI_BLOB_ORIGIN: ${{ vars.VECTOR_CLI_BLOB_ORIGIN }}
+  VECTOR_DOWNLOAD_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
   VECTOR_CLI_RELEASE_DIR: cli-release
   VECTOR_CONTAINER_OWNER: ${{ vars.VECTOR_CONTAINER_OWNER }}
 

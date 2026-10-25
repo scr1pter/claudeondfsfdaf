@@ -988,7 +988,7 @@ describe("installer downloads", () => {
         {
           filename,
           pathname: `releases/vector-v${version}/${filename}`,
-          url: `https://vector.public.blob.vercel-storage.com/releases/vector-v${version}/${filename}`,
+          url: `https://downloads.vectordev.ai/releases/vector-v${version}/${filename}`,
           size: 123_456,
           sha256: "a".repeat(64),
           verification: "release-workflow",
@@ -1025,7 +1025,7 @@ describe("installer downloads", () => {
       )
       expect(result.status).toBe(307)
       expect(result.headers.location).toBe(
-        `https://vector.public.blob.vercel-storage.com/releases/vector-v${version}/vector-desktop-win-x64.exe`,
+        `https://downloads.vectordev.ai/releases/vector-v${version}/vector-desktop-win-x64.exe`,
       )
     }
   })

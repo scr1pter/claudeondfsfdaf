@@ -108,7 +108,7 @@ try {
     foreach ($name in @('LICENSE', 'THIRD_PARTY_NOTICES.md', 'DEPENDENCY_NOTICES.md')) { Assert-Regular (Join-Path $metadata $name) }
   }
   $releaseFile = Join-Path $stage 'release.json'
-  Download-VectorFile "https://vectordev.ai/api/cli-release?version=$Version&target=$target" $releaseFile 64000
+  Download-VectorFile "https://vectordev.ai/api/cli-release?version=$Version&target=$target&origin=downloads" $releaseFile 64000
   $release = [IO.File]::ReadAllText($releaseFile) | ConvertFrom-Json
   $names = @($release.PSObject.Properties.Name | Sort-Object)
   if (($names -join '|') -cne 'filename|pathname|sha256|size|target|url|version') { throw 'Invalid release response fields.' }
@@ -118,7 +118,7 @@ try {
   if ($release.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $release.size -notmatch '^[1-9][0-9]{0,9}$' -or [long]$release.size -gt 1000000000) { throw 'Invalid archive checksum or size.' }
   $uri = [Uri]$release.url
   $expectedPath = "releases/vector-cli/v$($release.version)/vector-$target.zip"
-  if ($uri.Scheme -cne 'https' -or $uri.Host -cnotmatch '^[a-z0-9]+\.public\.blob\.vercel-storage\.com$' -or $release.url -cne "https://$($uri.Host)/$expectedPath" -or $release.pathname -cne $expectedPath -or $release.filename -cne "vector-$target.zip") { throw 'Invalid archive URL.' }
+  if ($uri.Scheme -cne 'https' -or $uri.Host -cne 'downloads.vectordev.ai' -or $release.url -cne "https://$($uri.Host)/$expectedPath" -or $release.pathname -cne $expectedPath -or $release.filename -cne "vector-$target.zip") { throw 'Invalid archive URL.' }
   $archive = Join-Path $stage 'archive.zip'
   Download-VectorFile $release.url $archive ([long]$release.size)
   if ((Get-Item -LiteralPath $archive).Length -ne [long]$release.size -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $release.sha256) { throw 'Archive checksum or size did not match; existing installation is unchanged.' }

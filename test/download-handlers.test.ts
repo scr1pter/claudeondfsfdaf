@@ -16,7 +16,7 @@ const manifest = parseDownloadManifest({
       {
         filename,
         pathname: `releases/vector-v${version}/${filename}`,
-        url: `https://vector.public.blob.vercel-storage.com/releases/vector-v${version}/${filename}`,
+        url: `https://downloads.vectordev.ai/releases/vector-v${version}/${filename}`,
         size: 123_456,
         sha256: "a".repeat(64),
         verification: "release-workflow",
@@ -76,7 +76,7 @@ describe("public installer handler", () => {
       "x-vector-sha256": "a".repeat(64),
     })
     expect(result.body).toMatchObject({
-      url: "https://vector.public.blob.vercel-storage.com/releases/vector-v1.19.98/vector-desktop-mac-arm64.dmg",
+      url: "https://downloads.vectordev.ai/releases/vector-v1.19.98/vector-desktop-mac-arm64.dmg",
       version,
     })
   })
@@ -133,7 +133,7 @@ describe("download checksum handler", () => {
 
     expect(result.status).toBe(307)
     expect(result.headers).toMatchObject({
-      location: "https://vector.public.blob.vercel-storage.com/releases/vector-v1.19.98/checksums.txt",
+      location: "https://downloads.vectordev.ai/releases/vector-v1.19.98/checksums.txt",
       "cache-control": "no-store",
       "x-vector-release": version,
     })

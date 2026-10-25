@@ -3,43 +3,63 @@ import { rm } from "node:fs/promises"
 import path from "node:path"
 import { CliRelease } from "@vectordevai/schema/cli-release"
 import { cliReleaseFixture } from "./cli-release-fixture"
-import { hashCliFile, packageCliRelease } from "./cli-release-package"
-import { commitCliRelease, stageCliRelease, verifyStagedCliRelease, type CliReleaseStore } from "./upload-cli-release"
+import { hashCliFile, packageCliRelease, rebaseCliManifestText } from "./cli-release-package"
+import { DEFAULT_DOWNLOAD_ORIGIN, LEGACY_BLOB_ORIGIN, downloadHeaders, type DownloadStore } from "./download-store"
+import { fakeR2 } from "./download-store-fixture"
+import { cliBlobBridge, commitCliRelease, stageCliRelease, verifyStagedCliRelease } from "./upload-cli-release"
 
 async function fixture() {
   const local = await cliReleaseFixture()
   const manifest = await packageCliRelease(local.input)
-  const objects = new Map<string, Uint8Array>()
-  const writes: Array<{ pathname: string; mutable: boolean }> = []
-  const reads: string[] = []
+  const log: string[] = []
+  const memoryStore = (name: string, origin: string) => {
+    const objects = new Map<string, Uint8Array>()
+    const writes: Array<{ pathname: string; mutable: boolean }> = []
+    const reads: string[] = []
+    const heads: string[] = []
+    const store: DownloadStore = {
+      origin,
+      find: async (pathname) => (objects.has(pathname) ? { url: `${origin}/${pathname}` } : undefined),
+      write: async (pathname, body) => {
+        const mutable = downloadHeaders(pathname).mutable
+        if (!mutable && objects.has(pathname)) throw new Error("Already exists")
+        writes.push({ pathname, mutable })
+        log.push(`${name} ${pathname}`)
+        objects.set(pathname, typeof body === "string" ? new TextEncoder().encode(body) : await body.bytes())
+        return { url: `${origin}/${pathname}` }
+      },
+      request: (url, init) => fetch(new URL(`/${name}${new URL(url).pathname}`, server.url), init),
+    }
+    return { name, store, objects, writes, reads, heads }
+  }
+  const r2 = memoryStore("r2", local.input.origin)
+  const blob = memoryStore("blob", LEGACY_BLOB_ORIGIN)
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
-      const pathname = new URL(request.url).pathname.slice(1)
-      reads.push(pathname)
-      const bytes = objects.get(pathname)
-      return bytes ? new Response(bytes) : new Response(null, { status: 404 })
+      const [, name, ...rest] = new URL(request.url).pathname.split("/")
+      const target = name === blob.name ? blob : r2
+      const pathname = rest.join("/")
+      ;(request.method === "HEAD" ? target.heads : target.reads).push(pathname)
+      const bytes = target.objects.get(pathname)
+      if (!bytes) return new Response(null, { status: 404 })
+      const headers = downloadHeaders(pathname)
+      return new Response(bytes, {
+        headers: { "content-type": headers.contentType, "cache-control": headers.cacheControl },
+      })
     },
   })
-  const store: CliReleaseStore = {
-    origin: local.input.origin,
-    find: async (pathname) => (objects.has(pathname) ? { url: `${local.input.origin}/${pathname}` } : undefined),
-    write: async (pathname, body, mutable) => {
-      if (!mutable && objects.has(pathname)) throw new Error("Already exists")
-      writes.push({ pathname, mutable })
-      objects.set(pathname, typeof body === "string" ? new TextEncoder().encode(body) : await body.bytes())
-      return { url: `${local.input.origin}/${pathname}` }
-    },
-    request: (url, init) => fetch(new URL(new URL(url).pathname, server.url), init),
-  }
   return {
     manifest,
-    store,
-    objects,
-    writes,
-    reads,
-    stage: () => stageCliRelease({ directory: local.input.output, manifest, store }),
+    store: r2.store,
+    objects: r2.objects,
+    writes: r2.writes,
+    reads: r2.reads,
+    heads: r2.heads,
+    blob,
+    log,
+    stage: () => stageCliRelease({ directory: local.input.output, manifest, store: r2.store }),
     local,
     async [Symbol.asyncDispose]() {
       await server.stop(true)
@@ -131,7 +151,7 @@ test("different immutable content and wrong requested build identities cannot be
   expect(f.writes).toHaveLength(13)
 })
 
-test("oversized manifests and other Blob tenants are rejected before channel mutation", async () => {
+test("oversized manifests and other storage origins are rejected before channel mutation", async () => {
   await using f = await fixture()
   await f.stage()
   const pathname = CliRelease.manifestPath(f.manifest.version)
@@ -142,25 +162,56 @@ test("oversized manifests and other Blob tenants are rejected before channel mut
       identity: f.manifest,
       store: { ...f.store, find: async () => ({ url: `https://another.public.blob.vercel-storage.com/${pathname}` }) },
     }),
-  ).rejects.toThrow("different Blob")
+  ).rejects.toThrow("different storage object or origin")
   expect(f.writes).toHaveLength(13)
 })
 
-test("a raced immutable write is accepted only after its bytes are verified", async () => {
+test("a raced immutable write is accepted only after its bytes and headers are verified", async () => {
   await using f = await fixture()
   await stageCliRelease({
     directory: f.local.input.output,
     manifest: f.manifest,
     store: {
       ...f.store,
-      write: async (pathname, body, mutable) => {
-        await f.store.write(pathname, body, mutable)
+      write: async (pathname, body) => {
+        await f.store.write(pathname, body)
         throw new Error("Uncertain write response")
       },
     },
   })
   expect(f.writes).toHaveLength(13)
   expect(f.reads).toHaveLength(13)
+  expect(f.heads).toEqual(f.reads)
+})
+
+test("a stage whose objects R2 keeps without their headers fails, its retry fails, and no channel moves", async () => {
+  await using local = await cliReleaseFixture()
+  const manifest = await packageCliRelease(local.input)
+  await using r2 = fakeR2({ dropCacheControl: true })
+  const stage = () => stageCliRelease({ directory: local.input.output, manifest, store: r2.store })
+  const first = manifest.targets[CliRelease.targets[0]]!.pathname
+  await expect(stage()).rejects.toThrow(`R2 did not keep the headers for ${first}`)
+  // The retry finds the object the failed write left behind and checks its headers again rather than reuse it.
+  await expect(stage()).rejects.toThrow(`R2 did not keep the headers for ${first}`)
+  expect([...r2.objects.keys()]).toEqual([first])
+  await expect(commitCliRelease({ identity: manifest, store: r2.store })).rejects.toThrow("has not been staged")
+  expect(r2.objects.has(CliRelease.manifestPath("latest"))).toBe(false)
+})
+
+test("a staged object without its headers stops verify and commit before the channel moves", async () => {
+  await using local = await cliReleaseFixture()
+  const manifest = await packageCliRelease(local.input)
+  await using r2 = fakeR2()
+  await stageCliRelease({ directory: local.input.output, manifest, store: r2.store })
+  const pathname = manifest.targets["linux-arm64"]!.pathname
+  r2.objects.set(pathname, { ...r2.objects.get(pathname)!, cacheControl: null })
+  await expect(verifyStagedCliRelease({ identity: manifest, store: r2.store })).rejects.toThrow(
+    `R2 did not keep the headers for ${pathname}`,
+  )
+  await expect(commitCliRelease({ identity: manifest, store: r2.store })).rejects.toThrow(
+    `R2 did not keep the headers for ${pathname}`,
+  )
+  expect(r2.objects.has(CliRelease.manifestPath("latest"))).toBe(false)
 })
 
 test("an old release retry cannot move the stable pointer backwards", async () => {
@@ -183,4 +234,62 @@ test("an old release retry cannot move the stable pointer backwards", async () =
   f.objects.set(CliRelease.manifestPath("latest"), new TextEncoder().encode(JSON.stringify(newer)))
   await expect(commitCliRelease({ identity: f.manifest, store: f.store })).rejects.toThrow("backwards")
   expect(f.writes).toHaveLength(13)
+})
+
+test("while bridged, Blob gets the same archives and a manifest naming them, committed after the download store", async () => {
+  await using f = await fixture()
+  const directory = f.local.input.output
+  await stageCliRelease({ directory, manifest: f.manifest, store: f.store, bridge: f.blob.store })
+  expect(f.manifest.targets["linux-x64"]!.url.startsWith(`${DEFAULT_DOWNLOAD_ORIGIN}/`)).toBe(true)
+  expect(f.blob.writes).toEqual(f.writes)
+  for (const target of CliRelease.targets) {
+    const pathname = f.manifest.targets[target]!.pathname
+    expect(f.blob.objects.get(pathname)).toEqual(f.objects.get(pathname)!)
+  }
+  const versioned = CliRelease.manifestPath(f.manifest.version)
+  expect(new TextDecoder().decode(f.blob.objects.get(versioned))).toBe(
+    rebaseCliManifestText(
+      new TextDecoder().decode(f.objects.get(versioned)),
+      DEFAULT_DOWNLOAD_ORIGIN,
+      LEGACY_BLOB_ORIGIN,
+    ),
+  )
+  await verifyStagedCliRelease({ identity: f.manifest, store: f.store, bridge: f.blob.store })
+  f.log.length = 0
+  await commitCliRelease({ identity: f.manifest, store: f.store, bridge: f.blob.store })
+  expect(f.log).toEqual([`r2 ${CliRelease.manifestPath("latest")}`, `blob ${CliRelease.manifestPath("latest")}`])
+  const bridged = CliRelease.decode(
+    JSON.parse(new TextDecoder().decode(f.blob.objects.get(CliRelease.manifestPath("latest")))),
+    LEGACY_BLOB_ORIGIN,
+  )
+  expect(bridged.targets["linux-x64"]!.url).toBe(
+    `${LEGACY_BLOB_ORIGIN}/${CliRelease.archivePath(f.manifest.version, "linux-x64")}`,
+  )
+})
+
+test("a damaged Blob copy keeps both channels where they are", async () => {
+  await using f = await fixture()
+  await stageCliRelease({ directory: f.local.input.output, manifest: f.manifest, store: f.store, bridge: f.blob.store })
+  const pathname = f.manifest.targets["darwin-arm64"]!.pathname
+  f.blob.objects.set(
+    pathname,
+    f.blob.objects.get(pathname)!.map((value) => value ^ 1),
+  )
+  await expect(verifyStagedCliRelease({ identity: f.manifest, store: f.store, bridge: f.blob.store })).rejects.toThrow(
+    "differ from the manifest",
+  )
+  await expect(commitCliRelease({ identity: f.manifest, store: f.store, bridge: f.blob.store })).rejects.toThrow(
+    "differ from the manifest",
+  )
+  expect(f.objects.has(CliRelease.manifestPath("latest"))).toBe(false)
+  expect(f.blob.objects.has(CliRelease.manifestPath("latest"))).toBe(false)
+})
+
+test("the Blob bridge is on unless VECTOR_CLI_BLOB_BRIDGE is false, and any other value is refused", () => {
+  expect(cliBlobBridge(undefined)).toBe(true)
+  expect(cliBlobBridge("")).toBe(true)
+  expect(cliBlobBridge("true")).toBe(true)
+  expect(cliBlobBridge("false")).toBe(false)
+  for (const value of ["TRUE", "1", "no", "off"])
+    expect(() => cliBlobBridge(value)).toThrow("VECTOR_CLI_BLOB_BRIDGE must be true or false")
 })

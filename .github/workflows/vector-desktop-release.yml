@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       prerelease:
-        description: "Mark the GitHub release as a prerelease"
+        description: "Publish to the beta update channel instead of stable"
         required: true
         default: false
         type: boolean
@@ -91,7 +91,7 @@ jobs:
           source_commit=$(git rev-parse HEAD)
           if [ -n "$tag_commit" ] && [ "$tag_commit" != "$source_commit" ]; then
             echo "Release tag $TAG resolves to $tag_commit, but this workflow is building $source_commit."
-            echo "Run the workflow from the exact release tag before replacing draft assets."
+            echo "Run the workflow from the exact release tag before publishing."
             exit 1
           fi
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
@@ -99,6 +99,100 @@ jobs:
             echo "Release source $source_commit must be part of protected main."
             exit 1
           }
+
+      - name: Prevent release downgrade
+        # Runs in prepare, before any build or approval, and again before the release job's first write (the model
+        # catalog mirror), so a re-run or re-dispatch of a superseded tag stops before it writes anything. The current
+        # version may be retried.
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+          PRERELEASE: ${{ env.RELEASE_PRERELEASE }}
+          RELEASE_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
+          FEED_BRIDGE_ORIGIN: https://42qryducihx01gl0.public.blob.vercel-storage.com
+        run: |
+          set -euo pipefail
+
+          version="${TAG#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Release version must be numeric MAJOR.MINOR.PATCH; received $version"
+            exit 1
+          }
+          channel=stable
+          pointer=releases/vector-downloads/latest.json
+          if [ "$PRERELEASE" = "true" ]; then
+            channel=beta
+            pointer=releases/vector-beta-updates/latest.yml
+          fi
+
+          current_pointer=$(mktemp)
+          trap 'rm -f "$current_pointer"' EXIT
+          pointer_status() {
+            curl \
+              --show-error \
+              --silent \
+              --location \
+              --retry 5 \
+              --retry-all-errors \
+              --connect-timeout 20 \
+              --max-time 120 \
+              --header "Cache-Control: no-cache" \
+              --header "Pragma: no-cache" \
+              --output "$current_pointer" \
+              --write-out '%{http_code}' \
+              "${1%/}/$pointer?release-order=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          }
+          http_status=$(pointer_status "$RELEASE_ORIGIN")
+
+          if [ "$http_status" = "404" ]; then
+            # R2 starts empty and only the backfill copies Blob's releases to it, so an empty R2 must not let an older
+            # tag replace the version Blob still serves.
+            blob_status=$(pointer_status "$FEED_BRIDGE_ORIGIN")
+            if [ "$blob_status" = "200" ]; then
+              echo "R2 has no $channel manifest but Blob does; run the Vector download backfill in copy mode first"
+              exit 1
+            fi
+            test "$blob_status" = "404" || {
+              echo "Could not check Blob for a $channel desktop manifest: HTTP $blob_status"
+              exit 1
+            }
+            echo "No current $channel desktop manifest exists; $TAG may become the first $channel release."
+            exit 0
+          fi
+          test "$http_status" = "200" || {
+            echo "Could not verify the current $channel desktop release: HTTP $http_status"
+            exit 1
+          }
+
+          if [ "$channel" = beta ]; then
+            current_version=$(awk '$1 == "version:" { print $2; exit }' "$current_pointer")
+          else
+            current_version=$(jq -er '.version | select(type == "string")' "$current_pointer")
+          fi
+          [[ "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Current $channel manifest has a non-numeric version: $current_version"
+            exit 1
+          }
+
+          version_greater() {
+            local left_major left_minor left_patch right_major right_minor right_patch
+            IFS=. read -r left_major left_minor left_patch <<< "$1"
+            IFS=. read -r right_major right_minor right_patch <<< "$2"
+            if ((10#$left_major != 10#$right_major)); then
+              ((10#$left_major > 10#$right_major))
+              return
+            fi
+            if ((10#$left_minor != 10#$right_minor)); then
+              ((10#$left_minor > 10#$right_minor))
+              return
+            fi
+            ((10#$left_patch > 10#$right_patch))
+          }
+
+          if version_greater "$current_version" "$version"; then
+            echo "Refusing to replace $channel Vector $current_version with older release $version."
+            exit 1
+          fi
+          echo "Release order verified on the $channel channel: current=$current_version candidate=$version"
 
       - name: Require protected release environment
         env:
@@ -141,6 +235,8 @@ jobs:
           install-flags: --frozen-lockfile --ignore-scripts
 
       - name: Verify exact standalone CLI required by WSL
+        env:
+          VECTOR_DOWNLOAD_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
         run: bun packages/cloud/src/verify-required-cli.ts
 
       - name: Resolve the release signing policy
@@ -310,12 +406,21 @@ jobs:
       AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
       VECTOR_WINDOWS_PUBLISHER_NAME: ${{ secrets.VECTOR_WINDOWS_PUBLISHER_NAME }}
       BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      VECTOR_DOWNLOAD_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
       RELEASE_UNSIGNED: ${{ needs.prepare.outputs.unsigned }}
     steps:
       - name: Require signing, notarization, and feed credentials
         run: |
           set -euo pipefail
-          required=(BLOB_READ_WRITE_TOKEN)
+          # Installers and update feeds go to R2; Blob keeps the feed that installed builds up to 1.99.110 read.
+          required=(BLOB_READ_WRITE_TOKEN R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET)
+          if [ "${VECTOR_DOWNLOAD_ORIGIN%/}" != "https://downloads.vectordev.ai" ]; then
+            echo "::warning::VECTOR_DOWNLOAD_ORIGIN is $VECTOR_DOWNLOAD_ORIGIN, but the website, API and installed apps read https://downloads.vectordev.ai."
+          fi
           if [ "$RELEASE_UNSIGNED" != "true" ]; then
             required+=(
               CSC_LINK
@@ -488,74 +593,15 @@ jobs:
         timeout-minutes: 5
         run: xvfb-run -a bun scripts/verify-brain-worker.ts
 
-  draft:
-    name: Prepare draft GitHub release
+  mac:
+    name: macOS desktop apps
     needs:
+      - catalog
       - credentials
       - prepare
       - typecheck
       - test
       - build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Check out release source
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-
-      - name: Create release notes from the shipped changelog
-        env:
-          RELEASE_UNSIGNED: ${{ needs.prepare.outputs.unsigned }}
-          TAG: ${{ env.RELEASE_TAG }}
-        run: |
-          set -euo pipefail
-          jq -r --arg tag "$TAG" '
-            .releases[]
-            | select(.tag == $tag)
-            | .highlights[].items[]
-            | "## \(.title)\n\n\(.description)\n"
-          ' packages/web/public/changelog.json > release-notes.md
-          test -s release-notes.md
-          if [ "$RELEASE_UNSIGNED" = "true" ]; then
-            unsigned_notes=$(mktemp)
-            {
-              echo "## Unsigned installer notice"
-              echo
-              echo "This interim Vector release is not Apple-notarized or Windows Authenticode-signed. Installed copies receive it through Check for Updates; a new install may show an unidentified-developer or unknown-publisher warning. Production signing is planned for a later release."
-              echo
-              cat release-notes.md
-            } > "$unsigned_notes"
-            mv "$unsigned_notes" release-notes.md
-          fi
-
-      - name: Create or refresh draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ env.RELEASE_TAG }}
-        run: |
-          set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
-            test "$draft" = "true" || {
-              echo "Release $TAG is already public; refusing to replace it."
-              exit 1
-            }
-            gh release edit "$TAG" --target "$GITHUB_SHA" --title "Vector ${TAG#v}" --notes-file release-notes.md
-            exit 0
-          fi
-          gh release create "$TAG" \
-            --target "$GITHUB_SHA" \
-            --draft \
-            --title "Vector ${TAG#v}" \
-            --notes-file release-notes.md
-
-  mac:
-    name: macOS desktop apps
-    needs:
-      - catalog
-      - draft
-      - prepare
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
@@ -763,8 +809,11 @@ jobs:
     name: Windows desktop apps
     needs:
       - catalog
-      - draft
+      - credentials
       - prepare
+      - typecheck
+      - test
+      - build
     runs-on: windows-2025
     timeout-minutes: 60
     outputs:
@@ -913,7 +962,7 @@ jobs:
 
   linux:
     name: Linux desktop apps
-    needs: [draft, catalog]
+    needs: [catalog, credentials, prepare, typecheck, test, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -994,7 +1043,7 @@ jobs:
     timeout-minutes: 90
     environment: production-release
     permissions:
-      contents: write
+      contents: read
     env:
       VECTOR_RELEASE_CATALOG_PATH: ${{ github.workspace }}/release-catalog/api.json
       VECTOR_RELEASE_CATALOG_SHA256: ${{ needs.catalog.outputs.sha256 }}
@@ -1106,11 +1155,99 @@ jobs:
             checksum_alias "vector-desktop-${version}-linux-arm64.AppImage" vector-desktop-linux-arm64.AppImage
           )
 
-      - name: Upload the verified artifact set to the draft release
+      - name: Prevent release downgrade
+        # Runs in prepare, before any build or approval, and again before the release job's first write (the model
+        # catalog mirror), so a re-run or re-dispatch of a superseded tag stops before it writes anything. The current
+        # version may be retried.
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ env.RELEASE_TAG }}
-        run: gh release upload "$TAG" release-assets/* --clobber
+          PRERELEASE: ${{ env.RELEASE_PRERELEASE }}
+          RELEASE_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
+          FEED_BRIDGE_ORIGIN: https://42qryducihx01gl0.public.blob.vercel-storage.com
+        run: |
+          set -euo pipefail
+
+          version="${TAG#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Release version must be numeric MAJOR.MINOR.PATCH; received $version"
+            exit 1
+          }
+          channel=stable
+          pointer=releases/vector-downloads/latest.json
+          if [ "$PRERELEASE" = "true" ]; then
+            channel=beta
+            pointer=releases/vector-beta-updates/latest.yml
+          fi
+
+          current_pointer=$(mktemp)
+          trap 'rm -f "$current_pointer"' EXIT
+          pointer_status() {
+            curl \
+              --show-error \
+              --silent \
+              --location \
+              --retry 5 \
+              --retry-all-errors \
+              --connect-timeout 20 \
+              --max-time 120 \
+              --header "Cache-Control: no-cache" \
+              --header "Pragma: no-cache" \
+              --output "$current_pointer" \
+              --write-out '%{http_code}' \
+              "${1%/}/$pointer?release-order=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          }
+          http_status=$(pointer_status "$RELEASE_ORIGIN")
+
+          if [ "$http_status" = "404" ]; then
+            # R2 starts empty and only the backfill copies Blob's releases to it, so an empty R2 must not let an older
+            # tag replace the version Blob still serves.
+            blob_status=$(pointer_status "$FEED_BRIDGE_ORIGIN")
+            if [ "$blob_status" = "200" ]; then
+              echo "R2 has no $channel manifest but Blob does; run the Vector download backfill in copy mode first"
+              exit 1
+            fi
+            test "$blob_status" = "404" || {
+              echo "Could not check Blob for a $channel desktop manifest: HTTP $blob_status"
+              exit 1
+            }
+            echo "No current $channel desktop manifest exists; $TAG may become the first $channel release."
+            exit 0
+          fi
+          test "$http_status" = "200" || {
+            echo "Could not verify the current $channel desktop release: HTTP $http_status"
+            exit 1
+          }
+
+          if [ "$channel" = beta ]; then
+            current_version=$(awk '$1 == "version:" { print $2; exit }' "$current_pointer")
+          else
+            current_version=$(jq -er '.version | select(type == "string")' "$current_pointer")
+          fi
+          [[ "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "Current $channel manifest has a non-numeric version: $current_version"
+            exit 1
+          }
+
+          version_greater() {
+            local left_major left_minor left_patch right_major right_minor right_patch
+            IFS=. read -r left_major left_minor left_patch <<< "$1"
+            IFS=. read -r right_major right_minor right_patch <<< "$2"
+            if ((10#$left_major != 10#$right_major)); then
+              ((10#$left_major > 10#$right_major))
+              return
+            fi
+            if ((10#$left_minor != 10#$right_minor)); then
+              ((10#$left_minor > 10#$right_minor))
+              return
+            fi
+            ((10#$left_patch > 10#$right_patch))
+          }
+
+          if version_greater "$current_version" "$version"; then
+            echo "Refusing to replace $channel Vector $current_version with older release $version."
+            exit 1
+          fi
+          echo "Release order verified on the $channel channel: current=$current_version candidate=$version"
 
       - name: Publish Vector model catalog beside installers
         env:
@@ -1125,15 +1262,15 @@ jobs:
 
       - name: Stage Vector download and update artifacts
         env:
-          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          VECTOR_DOWNLOAD_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
           TAG: ${{ env.RELEASE_TAG }}
           PRERELEASE: ${{ env.RELEASE_PRERELEASE }}
         run: |
           set -euo pipefail
-          test -n "$BLOB_READ_WRITE_TOKEN" || {
-            echo "BLOB_READ_WRITE_TOKEN is required to publish desktop downloads."
-            exit 1
-          }
           channel=latest
           if [ "$PRERELEASE" = "true" ]; then channel=beta; fi
           VECTOR_RELEASE_DIR="$PWD/release-assets" \
@@ -1146,7 +1283,7 @@ jobs:
         env:
           TAG: ${{ env.RELEASE_TAG }}
           PRERELEASE: ${{ env.RELEASE_PRERELEASE }}
-          RELEASE_ORIGIN: https://42qryducihx01gl0.public.blob.vercel-storage.com
+          RELEASE_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
         run: |
           set -euo pipefail
 
@@ -1487,73 +1624,6 @@ jobs:
             exit 1
           }
 
-      - name: Prevent stable release downgrade
-        if: env.RELEASE_PRERELEASE != 'true'
-        env:
-          TAG: ${{ env.RELEASE_TAG }}
-          RELEASE_ORIGIN: https://42qryducihx01gl0.public.blob.vercel-storage.com
-        run: |
-          set -euo pipefail
-
-          version="${TAG#v}"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "Stable release version must be numeric MAJOR.MINOR.PATCH; received $version"
-            exit 1
-          }
-
-          current_manifest=$(mktemp)
-          trap 'rm -f "$current_manifest"' EXIT
-          current_url="${RELEASE_ORIGIN%/}/releases/vector-downloads/latest.json"
-          http_status=$(curl \
-            --show-error \
-            --silent \
-            --location \
-            --retry 5 \
-            --retry-all-errors \
-            --connect-timeout 20 \
-            --max-time 120 \
-            --header "Cache-Control: no-cache" \
-            --header "Pragma: no-cache" \
-            --output "$current_manifest" \
-            --write-out '%{http_code}' \
-            "$current_url?release-order=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
-
-          if [ "$http_status" = "404" ]; then
-            echo "No current stable desktop manifest exists; $TAG may become the first stable release."
-            exit 0
-          fi
-          test "$http_status" = "200" || {
-            echo "Could not verify the current stable desktop release: HTTP $http_status"
-            exit 1
-          }
-
-          current_version=$(jq -er '.version | select(type == "string")' "$current_manifest")
-          [[ "$current_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
-            echo "Current stable manifest has a non-numeric version: $current_version"
-            exit 1
-          }
-
-          version_greater() {
-            local left_major left_minor left_patch right_major right_minor right_patch
-            IFS=. read -r left_major left_minor left_patch <<< "$1"
-            IFS=. read -r right_major right_minor right_patch <<< "$2"
-            if ((10#$left_major != 10#$right_major)); then
-              ((10#$left_major > 10#$right_major))
-              return
-            fi
-            if ((10#$left_minor != 10#$right_minor)); then
-              ((10#$left_minor > 10#$right_minor))
-              return
-            fi
-            ((10#$left_patch > 10#$right_patch))
-          }
-
-          if version_greater "$current_version" "$version"; then
-            echo "Refusing to replace stable Vector $current_version with older release $version."
-            exit 1
-          fi
-          echo "Stable release order verified: current=$current_version candidate=$version"
-
       - name: Verify production account gate before publishing
         env:
           API_ORIGIN: https://vectordev.ai
@@ -1611,13 +1681,18 @@ jobs:
 
       - name: Commit Vector download and update pointers
         env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          VECTOR_DOWNLOAD_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
           TAG: ${{ env.RELEASE_TAG }}
           PRERELEASE: ${{ env.RELEASE_PRERELEASE }}
         run: |
           set -euo pipefail
           test -n "$BLOB_READ_WRITE_TOKEN" || {
-            echo "BLOB_READ_WRITE_TOKEN is required to commit desktop downloads."
+            echo "BLOB_READ_WRITE_TOKEN is required to bridge the Blob update feed that installed builds read."
             exit 1
           }
           channel=latest
@@ -1625,6 +1700,7 @@ jobs:
           # Owner decision (2 October 2026): unsigned releases also update the in-app update feed, so every
           # installed copy is offered them through Check for Updates. Signed releases do the same.
           scope=full
+          VECTOR_RELEASE_DIR="$PWD/release-assets" \
           VECTOR_RELEASE_VERSION="${TAG#v}" \
           VECTOR_RELEASE_CHANNEL="$channel" \
           VECTOR_RELEASE_PHASE=commit \
@@ -1635,7 +1711,8 @@ jobs:
         env:
           TAG: ${{ env.RELEASE_TAG }}
           PRERELEASE: ${{ env.RELEASE_PRERELEASE }}
-          RELEASE_ORIGIN: https://42qryducihx01gl0.public.blob.vercel-storage.com
+          RELEASE_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
+          FEED_BRIDGE_ORIGIN: https://42qryducihx01gl0.public.blob.vercel-storage.com
           API_ORIGIN: https://vectordev.ai
         run: |
           set -euo pipefail
@@ -1718,6 +1795,20 @@ jobs:
               echo "Committed $feed does not advertise $version"
               exit 1
             }
+            # Installed builds up to 1.99.110 read their feed from Blob, which must send them to the R2 payloads.
+            bridge="$audit_dir/bridge-$feed"
+            bun -e '
+              import { bridgeDesktopUpdaterMetadata } from "./packages/cloud/src/desktop-release-manifest.ts"
+              const file = Bun.argv[1]
+              const base = Bun.argv[2]
+              if (!file || !base) throw new Error("Updater metadata path and bridge base are required")
+              await Bun.write(Bun.stdout, bridgeDesktopUpdaterMetadata(await Bun.file(file).text(), base))
+            ' "$staged" "$origin/$committed_prefix/" > "$bridge"
+            fetch_exact_copy \
+              "$bridge" \
+              "$FEED_BRIDGE_ORIGIN/$committed_prefix/$feed" \
+              "$audit_dir/bridged-$feed" \
+              "Blob bridge for $committed_prefix/$feed"
           done
 
           if [ "$PRERELEASE" = "true" ]; then
@@ -1830,13 +1921,3 @@ jobs:
             checksums \
             "$api_origin/api/download-checksums" \
             "$origin/releases/vector-v$version/checksums.txt"
-
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ env.RELEASE_TAG }}
-          PRERELEASE: ${{ env.RELEASE_PRERELEASE }}
-        run: |
-          set -euo pipefail
-          gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE"
-          if [ "$PRERELEASE" != "true" ]; then gh release edit "$TAG" --latest; fi

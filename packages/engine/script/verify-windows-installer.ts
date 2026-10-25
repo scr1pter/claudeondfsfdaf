@@ -38,6 +38,7 @@ const evidence: Record<string, boolean | number | string> = {}
 const state = {
   version: "1.99.42",
   corrupt: false,
+  blob: false,
   redirect: false,
   stall: false,
   archive: new Uint8Array(),
@@ -198,7 +199,7 @@ const generated = await run([
   "-subj",
   "/CN=Vector isolated installer fixture",
   "-addext",
-  "subjectAltName=DNS:vectordev.ai,DNS:fixture.public.blob.vercel-storage.com",
+  "subjectAltName=DNS:vectordev.ai,DNS:downloads.vectordev.ai",
 ])
 assert.equal(generated.code, 0, generated.stderr)
 const der = path.join(root, "certificate.cer")
@@ -237,6 +238,8 @@ const server = Bun.serve({
     state.requests.push(url.pathname)
     if (state.redirect) return Response.redirect("https://unapproved.invalid/archive", 302)
     if (url.pathname === "/api/cli-release") {
+      // Only installers that ask for R2's copy get a release, as only those accept its archive URLs.
+      if (url.searchParams.get("origin") !== "downloads") return new Response("origin", { status: 400 })
       const target = url.searchParams.get("target")!
       const filename = `vector-${target}.zip`
       const pathname = `releases/vector-cli/v${state.version}/${filename}`
@@ -245,7 +248,7 @@ const server = Bun.serve({
         target,
         filename,
         pathname,
-        url: `https://fixture.public.blob.vercel-storage.com/${pathname}`,
+        url: `${state.blob ? "https://fixture.public.blob.vercel-storage.com" : "https://downloads.vectordev.ai"}/${pathname}`,
         size: state.archive.length,
         sha256: state.corrupt ? "0".repeat(64) : createHash("sha256").update(state.archive).digest("hex"),
       })
@@ -268,7 +271,7 @@ try {
     hostsPath,
     Buffer.concat([
       originalHosts,
-      Buffer.from("\r\n127.0.0.1 vectordev.ai fixture.public.blob.vercel-storage.com # Vector isolated CI fixture\r\n"),
+      Buffer.from("\r\n127.0.0.1 vectordev.ai downloads.vectordev.ai # Vector isolated CI fixture\r\n"),
     ]),
   )
   await pack("1.99.42")
@@ -292,6 +295,15 @@ try {
   assert.deepEqual(await Bun.file(executable).bytes(), first)
   state.redirect = false
   evidence.checksumAndRedirectPreserveOld = true
+  await checkpoint("Blob archive rejection")
+  state.blob = true
+  const blob = await install()
+  assert.notEqual(blob.code, 0)
+  // PowerShell wraps error records at the host width, which can split the message across lines.
+  assert.match(blob.stderr.replace(/\s+/g, ""), /InvalidarchiveURL/)
+  assert.deepEqual(await Bun.file(executable).bytes(), first)
+  state.blob = false
+  evidence.blobArchiveRejected = true
   await checkpoint("update fixture archive")
   await pack("1.99.43")
   await checkpoint("unacknowledged update preparation")

@@ -4,6 +4,7 @@ import { chmod, copyFile, lstat, mkdir, mkdtemp, rm } from "node:fs/promises"
 import { extract, list } from "tar"
 import { CliRelease } from "@vectordevai/schema/cli-release"
 import { cliNotices } from "./cli-release-package"
+import { downloadOrigin } from "./download-store"
 
 /** Consumes the same reviewed archives as standalone installers, never a registry's moving CLI tag. */
 export async function prepareCliContainer(input: {
@@ -108,7 +109,8 @@ if (import.meta.main) {
       version: process.env.VECTOR_RELEASE_VERSION ?? "",
       sourceRevision: process.env.VECTOR_SOURCE_REVISION ?? "",
       catalogSha256: process.env.VECTOR_CATALOG_SHA256 ?? "",
-      origin: process.env.VECTOR_CLI_BLOB_ORIGIN ?? "",
+      // The prepared manifest names the download origin's copies.
+      origin: downloadOrigin(process.env.VECTOR_DOWNLOAD_ORIGIN),
     }),
   )
 }

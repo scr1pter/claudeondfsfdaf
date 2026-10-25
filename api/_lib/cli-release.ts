@@ -1,51 +1,36 @@
-import { get } from "@vercel/blob"
 import { CliRelease } from "../../packages/schema/src/cli-release.js"
 import { Schema } from "effect"
+import { DOWNLOAD_ORIGIN } from "./downloads.js"
 import { ApiError } from "./http.js"
+import { readReleaseObject, type ReleaseRequest } from "./release-downloads.js"
 
-export async function readCliManifest(stream: ReadableStream<Uint8Array>, url: string, version: string) {
-  const reader = stream.getReader()
-  const chunks: Uint8Array[] = []
-  let size = 0
+// The Vercel Blob store that CLIs before R2 accept archives from. The CLI release workflow keeps a copy there until the
+// owner turns the bridge off, after which this copy stays at the last bridged release.
+export const BRIDGE_ORIGIN = "https://42qryducihx01gl0.public.blob.vercel-storage.com"
+
+export async function currentCliManifest(
+  version: string,
+  origin: typeof DOWNLOAD_ORIGIN | typeof BRIDGE_ORIGIN,
+  request: ReleaseRequest = fetch,
+) {
+  const invalid = new ApiError(
+    503,
+    "CLI_RELEASE_INVALID",
+    "Vector could not verify this CLI release. Please try again later.",
+  )
+  const text = await readReleaseObject(`${origin}/${CliRelease.manifestPath(version)}`, {
+    maximum: CliRelease.MAX_MANIFEST_BYTES,
+    request,
+    missing: new ApiError(404, "CLI_RELEASE_NOT_FOUND", "This Vector CLI release is not available."),
+    unavailable: new ApiError(503, "CLI_RELEASE_UNAVAILABLE", "Vector CLI downloads are temporarily unavailable."),
+    tooLarge: invalid,
+  })
   try {
-    while (true) {
-      const part = await reader.read()
-      if (part.done) break
-      size += part.value.byteLength
-      if (size > CliRelease.MAX_MANIFEST_BYTES) throw new Error("Oversized manifest")
-      chunks.push(part.value)
-    }
-    // @vercel/blob builds this URL from the token's mixed-case store ID, while URL parsing lowercases the
-    // host, so compare the parsed form.
-    const location = new URL(url)
-    if (location.href !== `${location.origin}/${CliRelease.manifestPath(version)}`)
-      throw new Error("Unexpected manifest path")
-    const manifest = CliRelease.decode(
-      Schema.decodeUnknownSync(Schema.UnknownFromJsonString)(Buffer.concat(chunks).toString("utf8")),
-      location.origin,
-    )
+    const manifest = CliRelease.decode(Schema.decodeUnknownSync(Schema.UnknownFromJsonString)(text), origin)
     if (Schema.is(CliRelease.Channel)(version) ? manifest.channel !== version : manifest.version !== version)
       throw new Error("Unexpected release identity")
     return manifest
   } catch {
-    throw new ApiError(503, "CLI_RELEASE_INVALID", "Vector could not verify this CLI release. Please try again later.")
-  } finally {
-    await reader.cancel().catch(() => undefined)
+    throw invalid
   }
-}
-
-export async function currentCliManifest(version: string) {
-  const token = process.env.BLOB_READ_WRITE_TOKEN?.trim()
-  if (!token) throw new ApiError(503, "CLI_RELEASE_UNAVAILABLE", "Vector CLI downloads are not configured yet.")
-  const blob = await get(CliRelease.manifestPath(version), {
-    access: "public",
-    token,
-    useCache: false,
-    abortSignal: AbortSignal.timeout(10_000),
-  }).catch(() => {
-    throw new ApiError(503, "CLI_RELEASE_UNAVAILABLE", "Vector CLI downloads are temporarily unavailable.")
-  })
-  if (!blob || blob.statusCode !== 200)
-    throw new ApiError(404, "CLI_RELEASE_NOT_FOUND", "This Vector CLI release is not available.")
-  return readCliManifest(blob.stream, blob.blob.url, version)
 }

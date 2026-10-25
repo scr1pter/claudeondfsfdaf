@@ -38,8 +38,8 @@ on:
         type: choice
         options: [catalog, prepare, stage, commit]
 
-# Blob does not provide compare-and-swap for the channel pointer. Serialize all
-# attempts, including retries, so an earlier commit cannot replace a later one.
+# Neither R2 nor Blob provides compare-and-swap for the channel pointer. Serialize
+# all attempts, including retries, so an earlier commit cannot replace a later one.
 concurrency:
   group: vector-standalone-cli-publisher
   cancel-in-progress: false
@@ -57,6 +57,9 @@ env:
   VECTOR_RELEASE_CHANNEL: ${{ inputs.channel }}
   VECTOR_CLI_BLOB_ORIGIN: ${{ vars.VECTOR_CLI_BLOB_ORIGIN }}
   VECTOR_CLI_RELEASE_DIR: ${{ github.workspace }}/cli-release
+  VECTOR_DOWNLOAD_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
+  # Installed CLIs before R2 only accept Blob archive URLs; the owner sets this to false at the CLI cutover.
+  VECTOR_CLI_BLOB_BRIDGE: ${{ vars.VECTOR_CLI_BLOB_BRIDGE || 'true' }}
 
 jobs:
   validate:
@@ -81,6 +84,37 @@ jobs:
             echo "production-release must have at least one required reviewer before releasing."
             exit 1
           }
+
+      - name: Require download storage credentials
+        if: inputs.phase == 'stage' || inputs.phase == 'commit'
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${VECTOR_DOWNLOAD_ORIGIN%/}" != "https://downloads.vectordev.ai" ]; then
+            echo "::warning::VECTOR_DOWNLOAD_ORIGIN is $VECTOR_DOWNLOAD_ORIGIN, but the website, API and installed CLIs read https://downloads.vectordev.ai."
+          fi
+          required=(R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET)
+          case "$VECTOR_CLI_BLOB_BRIDGE" in
+            true) required+=(BLOB_READ_WRITE_TOKEN) ;;
+            false) ;;
+            *)
+              echo "VECTOR_CLI_BLOB_BRIDGE must be true or false; received $VECTOR_CLI_BLOB_BRIDGE"
+              exit 1
+              ;;
+          esac
+          missing=()
+          for name in "${required[@]}"; do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "Download storage credentials are missing: ${missing[*]}"
+            exit 1
+          fi
 
   catalog:
     name: Publish only the reviewed immutable catalog
@@ -202,7 +236,7 @@ jobs:
         working-directory: packages/cloud
         run: |
           bun typecheck
-          bun test src/cli-release-package.test.ts src/upload-cli-release.test.ts src/cli-package-managers.test.ts src/prepare-cli-release-catalog.test.ts src/cli-container.test.ts
+          bun test src/download-store.test.ts src/cli-release-package.test.ts src/upload-cli-release.test.ts src/cli-package-managers.test.ts src/prepare-cli-release-catalog.test.ts src/cli-container.test.ts
 
       - name: Read the exact previously published catalog
         if: inputs.phase == 'prepare' || inputs.phase == 'stage'
@@ -250,12 +284,20 @@ jobs:
       - name: Stage and verify immutable release bytes
         if: inputs.phase == 'stage'
         env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
         run: bun packages/cloud/src/upload-cli-release.ts stage
 
       - name: Verify every staged archive and advance the channel
         if: inputs.phase == 'commit'
         env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
           BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
         run: bun packages/cloud/src/upload-cli-release.ts commit
 

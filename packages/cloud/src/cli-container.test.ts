@@ -6,6 +6,7 @@ import { CliRelease } from "@vectordevai/schema/cli-release"
 import { cliReleaseFixture } from "./cli-release-fixture"
 import { hashCliFile, packageCliRelease } from "./cli-release-package"
 import { prepareCliContainer } from "./cli-container"
+import { LEGACY_BLOB_ORIGIN } from "./download-store"
 
 for (const arch of ["amd64", "arm64"] as const)
   test(`prepares ${arch} musl image input from verified release bytes`, async () => {
@@ -72,4 +73,31 @@ test("rejects linked archive entries even when their archive hash is internally 
       arch: "amd64",
     }),
   ).rejects.toThrow("unsafe")
+})
+
+test("the container step reads the manifest prepared for the download origin", async () => {
+  await using sample = await cliReleaseFixture()
+  await packageCliRelease(sample.input)
+  const run = async (output: string, env: Record<string, string> = {}) => {
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "cli-container.ts")], {
+      env: {
+        PATH: process.env.PATH ?? "",
+        VECTOR_CONTAINER_ARCH: "arm64",
+        VECTOR_CLI_RELEASE_DIR: sample.input.output,
+        VECTOR_CONTAINER_CONTEXT: path.join(sample.root, output),
+        VECTOR_RELEASE_VERSION: sample.input.version,
+        VECTOR_SOURCE_REVISION: sample.input.sourceRevision,
+        VECTOR_CATALOG_SHA256: sample.input.catalogSha256,
+        ...env,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    return { code: await child.exited, stderr: await new Response(child.stderr).text() }
+  }
+  expect((await run("default")).code).toBe(0)
+  expect(await Bun.file(path.join(sample.root, "default", "vector")).exists()).toBe(true)
+  const blob = await run("blob", { VECTOR_DOWNLOAD_ORIGIN: LEGACY_BLOB_ORIGIN })
+  expect(blob.code).not.toBe(0)
+  expect(blob.stderr).toContain("The Vector CLI archive is invalid")
 })

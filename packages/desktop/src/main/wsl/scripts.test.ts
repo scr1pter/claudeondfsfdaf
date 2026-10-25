@@ -59,7 +59,7 @@ printf '%s\\n' "$url" >> "$HOME/requests"
 case "$url" in
  https://vectordev.ai/install) cp ${shellEscape(installer)} "$output" ;;
  'https://vectordev.ai/api/cli-release?'*) cp "$HOME/release.tsv" "$output" ;;
- https://fixture.public.blob.vercel-storage.com/*) cp "$HOME/archive.tar.gz" "$output" ;;
+ https://downloads.vectordev.ai/*) cp "$HOME/archive.tar.gz" "$output" ;;
  *) exit 1 ;;
 esac
 if [ "$status" = true ]; then printf 200; fi`,
@@ -88,7 +88,7 @@ if [ "$status" = true ]; then printf 200; fi`,
     const target = arch === "x64" ? "linux-x64-baseline" : "linux-arm64"
     await Bun.write(
       path.join(home, "release.tsv"),
-      `${version}\t${target}\thttps://fixture.public.blob.vercel-storage.com/releases/vector-cli/v${version}/vector-${target}.tar.gz\t${bytes.length}\t${createHash("sha256").update(bytes).digest("hex")}\n`,
+      `${version}\t${target}\thttps://downloads.vectordev.ai/releases/vector-cli/v${version}/vector-${target}.tar.gz\t${bytes.length}\t${createHash("sha256").update(bytes).digest("hex")}\n`,
     )
   }
   await writeArchive()
@@ -129,6 +129,9 @@ for (const arch of ["x64", "arm64"]) {
     const requests = await Bun.file(path.join(instance.home, "requests")).text()
     expect(requests).toContain("https://vectordev.ai/install\n")
     expect(requests).toContain("version=1.16.2&target=linux-")
+    expect(requests).toContain(
+      "&format=tsv&origin=downloads\nhttps://downloads.vectordev.ai/releases/vector-cli/v1.16.2/",
+    )
   })
 }
 

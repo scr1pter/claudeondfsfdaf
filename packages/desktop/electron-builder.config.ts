@@ -18,7 +18,10 @@ const notarizeMac = process.env.VECTOR_NOTARIZE === "true"
 const signDmg = process.env.VECTOR_SIGN_DMG === "true"
 const allowUnsignedRelease = process.env.VECTOR_ALLOW_UNSIGNED_RELEASE === "true"
 const windowsPublisherName = process.env.VECTOR_WINDOWS_PUBLISHER_NAME?.trim()
-const updateBaseUrl = "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases"
+// The update feeds live on Vector's download store (Cloudflare R2). It serves one byte range per request, so release
+// builds set useMultipleRangeRequest: false and a differential update asks for each run of changed blocks on its own;
+// a multi-range request gets no multipart answer, and electron-updater would download the whole update instead.
+const updateBaseUrl = "https://downloads.vectordev.ai/releases"
 const releaseElectronFuses = {
   // The server sidecar uses utilityProcess.fork, so packaged releases do not
   // depend on Electron's Node-compatible executable mode.
@@ -212,7 +215,7 @@ function getConfig() {
       appId,
       productName: "Vector Beta",
       protocols: { name: "Vector Beta", schemes: ["vector"] },
-      publish: { provider: "generic", url: `${updateBaseUrl}/vector-beta-updates` },
+      publish: { provider: "generic", url: `${updateBaseUrl}/vector-beta-updates`, useMultipleRangeRequest: false },
       rpm: { packageName: "vector-beta" },
       electronFuses,
     }
@@ -222,7 +225,7 @@ function getConfig() {
     appId,
     productName: "Vector",
     protocols: { name: "Vector", schemes: ["vector"] },
-    publish: { provider: "generic", url: `${updateBaseUrl}/vector-updates` },
+    publish: { provider: "generic", url: `${updateBaseUrl}/vector-updates`, useMultipleRangeRequest: false },
     deb: { fpm: [desktopEntryFpm] },
     rpm: { packageName: "vector", fpm: [desktopEntryFpm] },
     electronFuses,

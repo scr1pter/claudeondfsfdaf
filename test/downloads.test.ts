@@ -3,6 +3,7 @@ import {
   checksumsFromManifest,
   contentTypeFor,
   DOWNLOAD_MENU,
+  DOWNLOAD_ORIGIN,
   installerFromManifest,
   installerFor,
   parseDownloadManifest,
@@ -78,7 +79,7 @@ describe("atomic desktop release manifest", () => {
       {
         filename,
         pathname: `releases/vector-v${version}/${filename}`,
-        url: `https://vector.public.blob.vercel-storage.com/releases/vector-v${version}/${filename}`,
+        url: `${DOWNLOAD_ORIGIN}/releases/vector-v${version}/${filename}`,
         size: 123_456,
         sha256: "a".repeat(64),
         verification: "release-workflow",
@@ -98,7 +99,7 @@ describe("atomic desktop release manifest", () => {
     expect(parsed.version).toBe(version)
     expect(installerFromManifest(parsed, "windows-arm64").filename).toBe("vector-desktop-win-arm64.exe")
     expect(checksumsFromManifest(parsed)).toBe(
-      `https://vector.public.blob.vercel-storage.com/releases/vector-v${version}/checksums.txt`,
+      `https://downloads.vectordev.ai/releases/vector-v${version}/checksums.txt`,
     )
   })
 
@@ -112,24 +113,30 @@ describe("atomic desktop release manifest", () => {
     expect(() => parseDownloadManifest(mixed)).toThrow(/mac-arm64 installer entry/i)
 
     const untrusted = structuredClone(manifest)
-    untrusted.targets["mac-arm64"].url = "https://example.com/vector-desktop-mac-arm64.dmg"
+    untrusted.targets["mac-arm64"].url = `https://example.com/releases/vector-v${version}/vector-desktop-mac-arm64.dmg`
     expect(() => parseDownloadManifest(untrusted)).toThrow(/installer URL/i)
-
-    const mixedOrigin = structuredClone(manifest)
-    mixedOrigin.targets["mac-arm64"].url = mixedOrigin.targets["mac-arm64"].url.replace(
-      "vector.public",
-      "another.public",
-    )
-    expect(() => parseDownloadManifest(mixedOrigin)).toThrow(/mixes storage origins/i)
 
     const decorated = structuredClone(manifest)
     decorated.targets["mac-arm64"].url += "?download=latest#installer"
     expect(() => parseDownloadManifest(decorated)).toThrow(/installer URL/i)
+
+    for (const origin of [
+      "http://downloads.vectordev.ai",
+      "https://downloads.vectordev.ai:8443",
+      "https://user@downloads.vectordev.ai",
+    ]) {
+      const elsewhere = structuredClone(manifest)
+      elsewhere.targets["mac-arm64"].url = `${origin}/releases/vector-v${version}/vector-desktop-mac-arm64.dmg`
+      expect(() => parseDownloadManifest(elsewhere)).toThrow(/installer URL/i)
+    }
   })
 
-  test("ties every installer to the store that supplied the manifest", () => {
-    expect(() => parseDownloadManifest(manifest, "https://other.public.blob.vercel-storage.com")).toThrow(
-      /mixes storage origins/i,
+  test("refuses installers on Vercel Blob, even when every target agrees", () => {
+    const blob = structuredClone(manifest)
+    for (const entry of Object.values(blob.targets))
+      entry.url = entry.url.replace(DOWNLOAD_ORIGIN, "https://42qryducihx01gl0.public.blob.vercel-storage.com")
+    expect(() => parseDownloadManifest(blob)).toThrow(
+      expect.objectContaining({ statusCode: 503, code: "DOWNLOAD_MANIFEST_INVALID" }),
     )
   })
 

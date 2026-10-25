@@ -1,0 +1,100 @@
+name: Vector download backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: List what would be copied from Blob to R2, or copy it
+        required: true
+        default: plan
+        type: choice
+        options: [plan, copy]
+
+# The backfill moves the same pointers both publishers move, so it never runs beside either of them. A new pending
+# run replaces an older pending one in its group: dispatch the backfill only when no release is queued.
+concurrency:
+  group: vector-desktop-release-publisher
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  VECTOR_DOWNLOAD_ORIGIN: ${{ vars.VECTOR_DOWNLOAD_ORIGIN || 'https://downloads.vectordev.ai' }}
+
+jobs:
+  validate:
+    name: Require protected release environment
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require protected release environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/production-release" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length') || {
+            echo "Create the production-release environment with required reviewers before releasing."
+            exit 1
+          }
+          test "$reviewers" -gt 0 || {
+            echo "production-release must have at least one required reviewer before releasing."
+            exit 1
+          }
+
+      - name: Require download storage credentials
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${VECTOR_DOWNLOAD_ORIGIN%/}" != "https://downloads.vectordev.ai" ]; then
+            echo "::warning::VECTOR_DOWNLOAD_ORIGIN is $VECTOR_DOWNLOAD_ORIGIN, but the website, API and installed apps read https://downloads.vectordev.ai."
+          fi
+          # Blob is listed through the SDK, so the backfill needs its token as well as R2's.
+          missing=()
+          for name in R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET BLOB_READ_WRITE_TOKEN; do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "Download storage credentials are missing: ${missing[*]}"
+            exit 1
+          fi
+
+  backfill:
+    name: Backfill R2 downloads (${{ inputs.mode }})
+    needs: validate
+    runs-on: ubuntu-24.04
+    environment: production-release
+    timeout-minutes: 360
+    concurrency:
+      group: vector-standalone-cli-publisher
+      cancel-in-progress: false
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: ./.github/actions/setup-bun
+        with:
+          install-flags: --frozen-lockfile
+
+      - name: Plan or copy downloads from Blob to R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.BLOB_READ_WRITE_TOKEN }}
+          MODE: ${{ inputs.mode }}
+        run: bun packages/cloud/src/backfill-downloads.ts "$MODE"

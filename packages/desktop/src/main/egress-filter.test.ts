@@ -24,7 +24,7 @@ const OFF = LocalPolicy.OFF
 const ASK = policy()
 const NETWORK = policy({ web: "network", web_domains: { allow: ["intranet.corp.test"] } })
 const NONE = policy({ web: "none" })
-const FEED = "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases/vector-updates/latest-mac.yml"
+const FEED = "https://downloads.vectordev.ai/releases/vector-updates/latest-mac.yml"
 
 describe("decideChromium", () => {
   const cases: [kind: Kind, url: string, policy: LocalMode.Policy, decision: string, rule: string, source: string][] = [

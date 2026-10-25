@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  bridgeDesktopUpdaterMetadata,
   createDesktopDownloadManifest,
   createDesktopReleaseIntegrityManifest,
   desktopDownloadTargets,
@@ -10,14 +11,19 @@ import {
   parseDesktopDownloadManifest,
   parseDesktopReleaseChecksums,
   parseDesktopReleaseIntegrityManifest,
+  rebaseDesktopManifestText,
+  unbridgeDesktopUpdaterMetadata,
   validateDesktopRelease,
   validateDesktopReleaseAssetBytes,
+  validateStagedDesktopRelease,
   versionedDesktopDownloadManifestPath,
   versionedDesktopReleaseIntegrityPath,
   versionedDesktopUpdaterPath,
 } from "./desktop-release-manifest"
+import { DEFAULT_DOWNLOAD_ORIGIN, LEGACY_BLOB_ORIGIN } from "./download-store"
 
 const version = "1.19.98"
+const origin = DEFAULT_DOWNLOAD_ORIGIN
 const updateAssets = desktopUpdaterAssets.map((definition, index) => ({
   sourceName: `vector-desktop-${version}-${definition.asset}`,
   size: 1_000 + index,
@@ -280,7 +286,7 @@ describe("desktop download manifest", () => {
         installers,
         destinations: manifestDestinations(),
       })
-      expect(parseDesktopDownloadManifest(manifest, { version, channel })).toEqual(manifest)
+      expect(parseDesktopDownloadManifest(manifest, { version, channel, origin })).toEqual(manifest)
     }
   })
 
@@ -292,31 +298,34 @@ describe("desktop download manifest", () => {
       installers,
       destinations: manifestDestinations(),
     })
-    expect(() => parseDesktopDownloadManifest(manifest, { version: "1.19.99", channel: "latest" })).toThrow(
+    expect(() => parseDesktopDownloadManifest(manifest, { version: "1.19.99", channel: "latest", origin })).toThrow(
       "version mismatch",
     )
-    expect(() => parseDesktopDownloadManifest(manifest, { version, channel: "beta" })).toThrow("channel mismatch")
+    expect(() => parseDesktopDownloadManifest(manifest, { version, channel: "beta", origin })).toThrow(
+      "channel mismatch",
+    )
 
     const missing = structuredClone(manifest)
     delete missing.targets["linux-arm64"]
-    expect(() => parseDesktopDownloadManifest(missing, { version, channel: "latest" })).toThrow(
+    expect(() => parseDesktopDownloadManifest(missing, { version, channel: "latest", origin })).toThrow(
       "does not contain exactly six targets",
     )
 
     const redirected = structuredClone(manifest)
     redirected.targets["mac-arm64"].url = "https://example.com/vector-desktop-mac-arm64.dmg"
-    expect(() => parseDesktopDownloadManifest(redirected, { version, channel: "latest" })).toThrow(
+    expect(() => parseDesktopDownloadManifest(redirected, { version, channel: "latest", origin })).toThrow(
       "target URL is invalid",
     )
   })
 
   test.each([
-    `https://user@vector-test.public.blob.vercel-storage.com/releases/vector-v${version}/vector-desktop-mac-arm64.dmg`,
-    `https://vector-test.public.blob.vercel-storage.com:443/releases/vector-v${version}/vector-desktop-mac-arm64.dmg`,
-    `https://vector-test.public.blob.vercel-storage.com/releases/vector-v${version}/vector-desktop-mac-arm64.dmg?x=1`,
-    `https://vector-test.public.blob.vercel-storage.com/releases/vector-v${version}/vector-desktop-mac-arm64.dmg#x`,
-    `https://vector-test.public.blob.vercel-storage.com/releases/vector-v${version}/%76ector-desktop-mac-arm64.dmg`,
-  ])("rejects non-canonical Blob target URL: %s", (url) => {
+    `https://user@downloads.vectordev.ai/releases/vector-v${version}/vector-desktop-mac-arm64.dmg`,
+    `https://downloads.vectordev.ai:443/releases/vector-v${version}/vector-desktop-mac-arm64.dmg`,
+    `https://downloads.vectordev.ai/releases/vector-v${version}/vector-desktop-mac-arm64.dmg?x=1`,
+    `https://downloads.vectordev.ai/releases/vector-v${version}/vector-desktop-mac-arm64.dmg#x`,
+    `https://downloads.vectordev.ai/releases/vector-v${version}/%76ector-desktop-mac-arm64.dmg`,
+    `http://downloads.vectordev.ai/releases/vector-v${version}/vector-desktop-mac-arm64.dmg`,
+  ])("rejects non-canonical target URL: %s", (url) => {
     const manifest = createDesktopDownloadManifest({
       version,
       channel: "latest",
@@ -325,12 +334,12 @@ describe("desktop download manifest", () => {
       destinations: manifestDestinations(),
     })
     manifest.targets["mac-arm64"].url = url
-    expect(() => parseDesktopDownloadManifest(manifest, { version, channel: "latest" })).toThrow(
+    expect(() => parseDesktopDownloadManifest(manifest, { version, channel: "latest", origin })).toThrow(
       "target URL is invalid",
     )
   })
 
-  test("rejects manifests whose targets span Blob origins", () => {
+  test("accepts only the origin it is asked for", () => {
     const manifest = createDesktopDownloadManifest({
       version,
       channel: "latest",
@@ -338,9 +347,27 @@ describe("desktop download manifest", () => {
       installers,
       destinations: manifestDestinations(),
     })
-    manifest.targets["mac-arm64"].url = manifest.targets["mac-arm64"].url.replace("vector-test", "other-store")
-    expect(() => parseDesktopDownloadManifest(manifest, { version, channel: "latest" })).toThrow(
-      "exactly one Blob origin",
+    expect(() =>
+      parseDesktopDownloadManifest(manifest, { version, channel: "latest", origin: LEGACY_BLOB_ORIGIN }),
+    ).toThrow("target URL is invalid")
+    const blob = manifestDestinations(LEGACY_BLOB_ORIGIN)
+    const onBlob = createDesktopDownloadManifest({
+      version,
+      channel: "latest",
+      publishedAt: "2026-08-28T00:00:00.000Z",
+      installers,
+      destinations: blob,
+    })
+    expect(parseDesktopDownloadManifest(onBlob, { version, channel: "latest", origin: LEGACY_BLOB_ORIGIN })).toEqual(
+      onBlob,
+    )
+    expect(() => parseDesktopDownloadManifest(onBlob, { version, channel: "latest", origin })).toThrow(
+      "target URL is invalid",
+    )
+    const mixed = structuredClone(manifest)
+    mixed.targets["mac-arm64"].url = blob["mac-arm64"].url
+    expect(() => parseDesktopDownloadManifest(mixed, { version, channel: "latest", origin })).toThrow(
+      "target URL is invalid: mac-arm64",
     )
   })
 })
@@ -350,7 +377,7 @@ describe("desktop release integrity manifest", () => {
     const destinations = Object.fromEntries(
       updateAssets.map((entry) => {
         const pathname = versionedDesktopUpdaterPath(version, entry.sourceName)
-        return [entry.sourceName, { pathname, url: `https://vector-test.public.blob.vercel-storage.com/${pathname}` }]
+        return [entry.sourceName, { pathname, url: `${origin}/${pathname}` }]
       }),
     )
     const manifest = createDesktopReleaseIntegrityManifest({
@@ -359,15 +386,15 @@ describe("desktop release integrity manifest", () => {
       assets: updateAssets,
       destinations,
     })
-    expect(parseDesktopReleaseIntegrityManifest(manifest, { version, channel: "latest" })).toEqual(manifest)
+    expect(parseDesktopReleaseIntegrityManifest(manifest, { version, channel: "latest", origin })).toEqual(manifest)
     expect(versionedDesktopReleaseIntegrityPath(version)).toBe(`releases/vector-v${version}/integrity.json`)
   })
 
-  test("rejects corruption and mixed origins", () => {
+  test("rejects corruption and any other origin", () => {
     const destinations = Object.fromEntries(
       updateAssets.map((entry) => {
         const pathname = versionedDesktopUpdaterPath(version, entry.sourceName)
-        return [entry.sourceName, { pathname, url: `https://vector-test.public.blob.vercel-storage.com/${pathname}` }]
+        return [entry.sourceName, { pathname, url: `${origin}/${pathname}` }]
       }),
     )
     const manifest = createDesktopReleaseIntegrityManifest({
@@ -377,7 +404,7 @@ describe("desktop release integrity manifest", () => {
       destinations,
     })
     manifest.assets[updateAssets[0].sourceName].sha512 = "invalid"
-    expect(() => parseDesktopReleaseIntegrityManifest(manifest, { version, channel: "latest" })).toThrow(
+    expect(() => parseDesktopReleaseIntegrityManifest(manifest, { version, channel: "latest", origin })).toThrow(
       "sha512 is invalid",
     )
 
@@ -388,12 +415,18 @@ describe("desktop release integrity manifest", () => {
       destinations,
     })
     mixed.assets[updateAssets[0].sourceName].url = mixed.assets[updateAssets[0].sourceName].url.replace(
-      "vector-test",
-      "other-store",
+      origin,
+      LEGACY_BLOB_ORIGIN,
     )
-    expect(() => parseDesktopReleaseIntegrityManifest(mixed, { version, channel: "latest" })).toThrow(
-      "exactly one Blob origin",
+    expect(() => parseDesktopReleaseIntegrityManifest(mixed, { version, channel: "latest", origin })).toThrow(
+      `asset URL is invalid: ${updateAssets[0].sourceName}`,
     )
+    expect(() =>
+      parseDesktopReleaseIntegrityManifest(
+        createDesktopReleaseIntegrityManifest({ version, channel: "latest", assets: updateAssets, destinations }),
+        { version, channel: "latest", origin: "https://other.example.test" },
+      ),
+    ).toThrow("asset URL is invalid")
   })
 })
 
@@ -422,13 +455,172 @@ describe("desktop release commit scope", () => {
   })
 })
 
-function manifestDestinations() {
+describe("staged desktop release", () => {
+  const staged = () => ({
+    version,
+    manifest: createDesktopDownloadManifest({
+      version,
+      channel: "latest",
+      publishedAt: "2026-08-28T00:00:00.000Z",
+      installers,
+      destinations: manifestDestinations(),
+    }),
+    integrity: createDesktopReleaseIntegrityManifest({
+      version,
+      channel: "latest",
+      assets: updateAssets,
+      destinations: Object.fromEntries(
+        updateAssets.map((entry) => {
+          const pathname = versionedDesktopUpdaterPath(version, entry.sourceName)
+          return [entry.sourceName, { pathname, url: `${origin}/${pathname}` }]
+        }),
+      ),
+    }),
+    checksums: Object.entries(checksums)
+      .map(([name, sha256]) => `${sha256}  ${name}`)
+      .join("\n"),
+    updaterMetadata: updaterMetadata(),
+  })
+
+  test("accepts manifests, checksums and feeds that describe one release", () => {
+    expect(validateStagedDesktopRelease(staged())).toHaveLength(6)
+  })
+
+  test("rejects a staged feed that disagrees with the integrity manifest", () => {
+    const release = staged()
+    release.updaterMetadata["latest-mac.yml"] = release.updaterMetadata["latest-mac.yml"].replace(
+      installers[0].sha512,
+      Buffer.alloc(64, 255).toString("base64"),
+    )
+    expect(() => validateStagedDesktopRelease(release)).toThrow("sha512 mismatch")
+  })
+})
+
+describe("desktop manifest rebase", () => {
+  test("rewrites exactly the URLs of a downloads.json and an integrity.json", () => {
+    for (const build of [
+      (at: string) =>
+        createDesktopDownloadManifest({
+          version,
+          channel: "latest",
+          publishedAt: "2026-08-28T00:00:00.000Z",
+          installers,
+          destinations: manifestDestinations(at),
+        }),
+      (at: string) =>
+        createDesktopReleaseIntegrityManifest({
+          version,
+          channel: "beta",
+          assets: updateAssets,
+          destinations: Object.fromEntries(
+            updateAssets.map((entry) => {
+              const pathname = versionedDesktopUpdaterPath(version, entry.sourceName)
+              return [entry.sourceName, { pathname, url: `${at}/${pathname}` }]
+            }),
+          ),
+        }),
+    ]) {
+      const blob = JSON.stringify(build(LEGACY_BLOB_ORIGIN), null, 2) + "\n"
+      expect(rebaseDesktopManifestText(blob, LEGACY_BLOB_ORIGIN, origin)).toBe(
+        JSON.stringify(build(origin), null, 2) + "\n",
+      )
+    }
+  })
+
+  test("refuses text that does not name the source origin", () => {
+    const text =
+      JSON.stringify(
+        createDesktopDownloadManifest({
+          version,
+          channel: "latest",
+          publishedAt: "2026-08-28T00:00:00.000Z",
+          installers,
+          destinations: manifestDestinations("https://other.example.test"),
+        }),
+        null,
+        2,
+      ) + "\n"
+    expect(() => rebaseDesktopManifestText(text, LEGACY_BLOB_ORIGIN, origin)).toThrow("target URL is invalid")
+  })
+})
+
+describe("bridged updater metadata", () => {
+  const sha512 = Buffer.alloc(64, 7).toString("base64")
+  const feed = [
+    "version: 1.99.111",
+    "files:",
+    "  - url: vector-desktop-1.99.111-mac-arm64.zip",
+    `    sha512: ${sha512}`,
+    "    size: 177775512",
+    "    blockMapSize: 185260",
+    "  - url: vector-desktop-1.99.111-mac-arm64.dmg",
+    `    sha512: ${sha512}`,
+    "    size: 180000000",
+    "path: vector-desktop-1.99.111-mac-arm64.zip",
+    `sha512: ${sha512}`,
+    "releaseDate: '2026-10-24T00:00:00.000Z'",
+    "",
+  ].join("\n")
+  const base = `${origin}/releases/vector-updates/`
+
+  test("names each file by its absolute download URL and keeps every other byte", () => {
+    expect(bridgeDesktopUpdaterMetadata(feed, base)).toBe(
+      [
+        "version: 1.99.111",
+        "files:",
+        `  - url: ${base}vector-desktop-1.99.111-mac-arm64.zip`,
+        `    sha512: ${sha512}`,
+        "    size: 177775512",
+        "    blockMapSize: 185260",
+        `  - url: ${base}vector-desktop-1.99.111-mac-arm64.dmg`,
+        `    sha512: ${sha512}`,
+        "    size: 180000000",
+        `path: ${base}vector-desktop-1.99.111-mac-arm64.zip`,
+        `sha512: ${sha512}`,
+        "releaseDate: '2026-10-24T00:00:00.000Z'",
+        "",
+      ].join("\n"),
+    )
+  })
+
+  test("round trips for both update channels", () => {
+    for (const channelBase of [base, `${origin}/releases/vector-beta-updates/`]) {
+      expect(unbridgeDesktopUpdaterMetadata(bridgeDesktopUpdaterMetadata(feed, channelBase), channelBase)).toBe(feed)
+    }
+  })
+
+  test.each([
+    feed.replace("  - url: vector-desktop", `  - url: ${base}vector-desktop`),
+    feed.replace("path: vector-desktop", "path: nested/vector-desktop"),
+    feed.replace("path: vector-desktop-1.99.111-mac-arm64.zip", "path: 'vector-desktop-1.99.111-mac-arm64.zip'"),
+  ])("refuses a file that is not a bare file name", (input) => {
+    expect(() => bridgeDesktopUpdaterMetadata(input, base)).toThrow("not a bare file name")
+  })
+
+  test.each([
+    `${origin}/releases/vector-updates`,
+    `${origin}/releases/vector-downloads/`,
+    `${origin}/mirror/releases/vector-updates/`,
+    "http://downloads.vectordev.ai/releases/vector-updates/",
+    "https://downloads.vectordev.ai:8443/releases/vector-updates/",
+  ])("refuses the base %s", (input) => {
+    expect(() => bridgeDesktopUpdaterMetadata(feed, input)).toThrow()
+  })
+
+  test("unbridges only files under its own base", () => {
+    const bridged = bridgeDesktopUpdaterMetadata(feed, `${LEGACY_BLOB_ORIGIN}/releases/vector-updates/`)
+    expect(() => unbridgeDesktopUpdaterMetadata(bridged, base)).toThrow(`not under ${base}`)
+    expect(() => unbridgeDesktopUpdaterMetadata(feed, base)).toThrow(`not under ${base}`)
+  })
+})
+
+function manifestDestinations(at = origin) {
   return Object.fromEntries(
     installers.map((installer) => [
       installer.target,
       {
         pathname: `releases/vector-v${version}/${installer.filename}`,
-        url: `https://vector-test.public.blob.vercel-storage.com/releases/vector-v${version}/${installer.filename}`,
+        url: `${at}/releases/vector-v${version}/${installer.filename}`,
       },
     ]),
   )

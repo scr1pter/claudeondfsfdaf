@@ -227,14 +227,16 @@ export const CHECK = 0.995
 export const CHECK_FALLBACK = 0.97
 
 /**
- * The owner-controlled copy of the pinned files, tried before Hugging Face: one folder of the public Vercel Blob store
- * the installers come from, each file named `<model id>-<file name without folders>`, and used only when its sha256 is
- * the one pinned here. The store serves its files itself, so no redirect leaves it.
+ * The owner-controlled copy of the pinned files, tried before Hugging Face: one folder of Vector's download store
+ * (Cloudflare R2 at downloads.vectordev.ai) the installers come from, each file named
+ * `<model id>-<file name without folders>`, and used only when its sha256 is the one pinned here. The store serves its
+ * files itself, so no redirect leaves it. Earlier builds read the same files from the Vercel Blob store, which keeps
+ * them.
  */
 export const MIRROR = {
   tag: "knowledge-pack-1",
-  base: "https://42qryducihx01gl0.public.blob.vercel-storage.com/releases/knowledge-pack-1/",
-  hosts: ["42qryducihx01gl0.public.blob.vercel-storage.com"],
+  base: "https://downloads.vectordev.ai/releases/knowledge-pack-1/",
+  hosts: ["downloads.vectordev.ai"],
 } as const
 
 /** Hugging Face serves small files itself and large ones from its CDN. */

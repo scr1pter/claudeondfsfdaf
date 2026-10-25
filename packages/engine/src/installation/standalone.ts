@@ -69,8 +69,9 @@ export async function latest(
   value: Receipt,
   request: (url: string, init: RequestInit) => Promise<Response> = (url, init) => Egress.fetch("updates", url, init),
 ) {
+  // Without `origin` the API answers with the Blob copy that CLIs before the download store accept.
   const response = await request(
-    `https://vectordev.ai/api/cli-release?version=${value.channel}&target=${value.target}`,
+    `https://vectordev.ai/api/cli-release?version=${value.channel}&target=${value.target}&origin=downloads`,
     { redirect: "error", signal: AbortSignal.timeout(30_000) },
   )
   if (!response.ok) {
@@ -81,14 +82,12 @@ export async function latest(
   const selected = Schema.decodeUnknownSync(Schema.fromJsonString(CliRelease.Selection), { onExcessProperty: "error" })(
     text,
   )
-  const url = new URL(selected.url)
   if (
     selected.target !== value.target ||
     (value.channel === "latest" && selected.version.includes("-")) ||
     selected.pathname !== CliRelease.archivePath(selected.version, selected.target) ||
     selected.filename !== CliRelease.filename(selected.target) ||
-    !/^[a-z0-9]+\.public\.blob\.vercel-storage\.com$/.test(url.hostname) ||
-    selected.url !== `https://${url.hostname}/${selected.pathname}`
+    selected.url !== `${CliRelease.DOWNLOAD_ORIGIN}/${selected.pathname}`
   )
     throw new Error("Vector returned invalid standalone release metadata.")
   return selected.version

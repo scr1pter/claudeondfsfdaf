@@ -433,7 +433,7 @@ export const SOURCES: readonly Source[] = [
   {
     id: "embedding-model",
     purpose: "model-download",
-    hosts: ["huggingface.co"],
+    hosts: ["downloads.vectordev.ai", "huggingface.co"],
     sends: "Nothing but the download request",
     why: "Downloads the memory-search model once",
     local: "ask-once",

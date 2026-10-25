@@ -1,14 +1,18 @@
 import { expect, test } from "bun:test"
 import path from "node:path"
 import { cliReleaseFixture } from "./cli-release-fixture"
+import { LEGACY_BLOB_ORIGIN } from "./download-store"
 import { cliReleaseInputs, prepareCliReleaseCatalog } from "./prepare-cli-release-catalog"
+
+// The model catalog stays on Blob while the CLI's downloads move.
+const catalogOrigin = LEGACY_BLOB_ORIGIN
 
 test("release entrypoint pins every identity field and rejects missing or unsafe inputs", async () => {
   await using fixture = await cliReleaseFixture()
   const env = {
     VECTOR_RELEASE_VERSION: fixture.input.version,
     VECTOR_RELEASE_CHANNEL: fixture.input.channel,
-    VECTOR_CLI_BLOB_ORIGIN: fixture.input.origin,
+    VECTOR_CLI_BLOB_ORIGIN: catalogOrigin,
     VECTOR_SOURCE_REVISION: fixture.input.sourceRevision,
     VECTOR_CATALOG_SHA256: fixture.input.catalogSha256,
     VECTOR_RELEASE_PUBLISHED_AT: fixture.input.publishedAt,
@@ -16,18 +20,13 @@ test("release entrypoint pins every identity field and rejects missing or unsafe
   expect(cliReleaseInputs(env)).toEqual({
     version: fixture.input.version,
     channel: fixture.input.channel,
-    origin: fixture.input.origin,
+    origin: catalogOrigin,
     sourceRevision: fixture.input.sourceRevision,
     catalogSha256: fixture.input.catalogSha256,
     publishedAt: fixture.input.publishedAt,
   })
   for (const name of Object.keys(env)) expect(() => cliReleaseInputs({ ...env, [name]: undefined })).toThrow()
-  for (const origin of [
-    "http://127.0.0.1",
-    "https://example.com",
-    `${fixture.input.origin}/path`,
-    `${fixture.input.origin}?query=x`,
-  ])
+  for (const origin of ["http://127.0.0.1", "https://example.com", `${catalogOrigin}/path`, `${catalogOrigin}?query=x`])
     expect(() => cliReleaseInputs({ ...env, VECTOR_CLI_BLOB_ORIGIN: origin })).toThrow()
   expect(() => cliReleaseInputs({ ...env, VECTOR_RELEASE_VERSION: "1.99.123-beta.1" })).toThrow("prerelease")
 })
@@ -47,10 +46,10 @@ test("catalog preparation fetches only the immutable version and preserves the e
   try {
     const output = path.join(fixture.root, "prepared/api.json")
     await prepareCliReleaseCatalog({
-      release: fixture.input,
+      release: { ...fixture.input, origin: catalogOrigin },
       output,
       request: (url, init) => {
-        expect(url).toBe(`${fixture.input.origin}/releases/vector-v${fixture.input.version}/api.json`)
+        expect(url).toBe(`${catalogOrigin}/releases/vector-v${fixture.input.version}/api.json`)
         expect(init.redirect).toBe("error")
         return fetch(new URL(new URL(url).pathname, server.url), init)
       },
@@ -78,7 +77,11 @@ test.each(["missing", "changed", "redirect", "oversized"])(
     try {
       const output = path.join(fixture.root, "must-not-exist.json")
       await expect(
-        prepareCliReleaseCatalog({ release: fixture.input, output, request: (_url, init) => fetch(server.url, init) }),
+        prepareCliReleaseCatalog({
+          release: { ...fixture.input, origin: catalogOrigin },
+          output,
+          request: (_url, init) => fetch(server.url, init),
+        }),
       ).rejects.toThrow()
       expect(await Bun.file(output).exists()).toBe(false)
     } finally {

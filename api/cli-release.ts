@@ -1,6 +1,7 @@
 import { CliRelease } from "../packages/schema/src/cli-release.js"
 import { Schema } from "effect"
-import { currentCliManifest } from "./_lib/cli-release.js"
+import { BRIDGE_ORIGIN, currentCliManifest } from "./_lib/cli-release.js"
+import { DOWNLOAD_ORIGIN } from "./_lib/downloads.js"
 import { ApiError, handleApiError, json, requireMethod, type ApiRequest, type ApiResponse } from "./_lib/http.js"
 
 export default async function handler(request: ApiRequest, response: ApiResponse) {
@@ -24,14 +25,17 @@ export async function handleCliRelease(
     const version = value("version") ?? "latest"
     const target = value("target")
     const format = value("format") ?? "json"
+    const origin = value("origin")
     if (
       (!Schema.is(CliRelease.Channel)(version) && !Schema.is(CliRelease.Version)(version)) ||
       (target !== undefined && !Schema.is(CliRelease.Target)(target)) ||
       !["json", "tsv"].includes(format) ||
-      (format === "tsv" && !target)
+      (format === "tsv" && !target) ||
+      (origin !== undefined && origin !== "downloads")
     )
       throw new ApiError(400, "CLI_RELEASE_QUERY", "Choose a supported Vector CLI version, target and format.")
-    const manifest = await loadManifest(version)
+    // CLIs from before R2 send no origin and accept only Blob archive URLs, so they keep reading the Blob copy.
+    const manifest = await loadManifest(version, origin === "downloads" ? DOWNLOAD_ORIGIN : BRIDGE_ORIGIN)
     response.setHeader("cache-control", "no-store")
     response.setHeader("x-content-type-options", "nosniff")
     response.setHeader("x-vector-release", manifest.version)

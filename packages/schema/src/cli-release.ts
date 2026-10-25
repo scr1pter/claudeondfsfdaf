@@ -4,6 +4,9 @@ import { Schema } from "effect"
 
 export const MAX_MANIFEST_BYTES = 64_000
 export const MAX_ARCHIVE_BYTES = 1_000_000_000
+// Where Vector's downloads live. A release may also name its archives on a Vercel Blob store, the copy that CLIs
+// before this origin still read; `expectedOrigin` says which one a caller asked for.
+export const DOWNLOAD_ORIGIN = "https://downloads.vectordev.ai"
 export const targets = [
   "darwin-arm64",
   "darwin-x64",
@@ -81,7 +84,7 @@ export function decode(value: unknown, expectedOrigin?: string): Manifest {
     const url = new URL(asset.url)
     if (
       url.protocol !== "https:" ||
-      !/^[a-z0-9]+\.public\.blob\.vercel-storage\.com$/.test(url.hostname) ||
+      (url.origin !== DOWNLOAD_ORIGIN && !/^[a-z0-9]+\.public\.blob\.vercel-storage\.com$/.test(url.hostname)) ||
       url.username ||
       url.password ||
       url.port ||

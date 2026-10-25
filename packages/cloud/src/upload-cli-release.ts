@@ -1,22 +1,24 @@
 import path from "node:path"
-import { list, put } from "@vercel/blob"
 import { CliRelease } from "@vectordevai/schema/cli-release"
-import { cliBlobUrl, hashCliFile, packageCliRelease } from "./cli-release-package"
+import { cliReleaseUrl, hashCliFile, packageCliRelease, rebaseCliManifestText } from "./cli-release-package"
+import {
+  blobBridgeStore,
+  downloadOrigin,
+  r2StoreFromEnv,
+  readDownload,
+  requireDownloadHeaders,
+  type DownloadStore,
+} from "./download-store"
 import { assertCleanArtifacts } from "../../../script/artifact-audit"
-
-export type CliReleaseStore = {
-  origin: string
-  find: (pathname: string) => Promise<{ url: string } | undefined>
-  write: (pathname: string, body: Bun.BunFile | string, mutable: boolean) => Promise<{ url: string }>
-  request?: (url: string, init: RequestInit) => Promise<Response>
-}
 
 export type CliReleaseIdentity = Pick<CliRelease.Manifest, "version" | "channel" | "sourceRevision" | "catalogSha256">
 
 export async function stageCliRelease(input: {
   directory: string
   manifest: CliRelease.Manifest
-  store: CliReleaseStore
+  store: DownloadStore
+  // CLIs that predate the download origin read Blob's manifest, so while they are served it names Blob's copies.
+  bridge?: DownloadStore
 }) {
   const manifest = CliRelease.decode(input.manifest, input.store.origin)
   // Finish validating the whole local matrix before the first upload.
@@ -27,92 +29,136 @@ export async function stageCliRelease(input: {
   await assertCleanArtifacts(
     CliRelease.targets.map((target) => path.join(input.directory, manifest.targets[target]!.filename)),
   )
+  const staged = await stageStore(input.store, input.directory, manifest)
+  if (input.bridge) {
+    const text = rebaseCliManifestText(JSON.stringify(staged, null, 2) + "\n", input.store.origin, input.bridge.origin)
+    await stageStore(input.bridge, input.directory, CliRelease.decode(JSON.parse(text), input.bridge.origin))
+  }
+  return staged
+}
+
+export async function verifyStagedCliRelease(input: {
+  identity: CliReleaseIdentity
+  store: DownloadStore
+  bridge?: DownloadStore
+}) {
+  const staged = await verifyStore(input.identity, input.store)
+  if (input.bridge) await verifyStore(input.identity, input.bridge)
+  return staged
+}
+
+export async function commitCliRelease(input: {
+  identity: CliReleaseIdentity
+  store: DownloadStore
+  bridge?: DownloadStore
+}) {
+  // Both stores pass every check before either channel pointer moves.
+  const staged = await readyToCommit(input.identity, input.store)
+  const bridged = input.bridge && (await readyToCommit(input.identity, input.bridge))
+  // Release workflow concurrency must serialize commits to the same channel.
+  // Neither store has compare-and-swap; these are the sole mutable writes/commit points.
+  requireUrl(input.store, staged.pathname, (await input.store.write(staged.pathname, staged.text)).url)
+  if (input.bridge && bridged)
+    requireUrl(input.bridge, bridged.pathname, (await input.bridge.write(bridged.pathname, bridged.text)).url)
+  return staged.manifest
+}
+
+export function cliBlobBridge(value: string | undefined) {
+  if (!value || value === "true") return true
+  if (value === "false") return false
+  throw new Error(`VECTOR_CLI_BLOB_BRIDGE must be true or false; got ${value}.`)
+}
+
+async function stageStore(store: DownloadStore, directory: string, manifest: CliRelease.Manifest) {
   const pathname = CliRelease.manifestPath(manifest.version)
-  const existing = await input.store.find(pathname)
+  const existing = await store.find(pathname)
   const staged = existing
-    ? CliRelease.decode(JSON.parse(await remoteText(input.store, pathname, existing.url)), input.store.origin)
+    ? CliRelease.decode(JSON.parse(await remoteText(store, pathname, existing.url)), store.origin)
     : manifest
   if (JSON.stringify({ ...staged, publishedAt: manifest.publishedAt }) !== JSON.stringify(manifest))
     throw new Error("An immutable CLI manifest already exists with different release content.")
   for (const target of CliRelease.targets) {
     const asset = manifest.targets[target]!
-    await immutable(input.store, asset.pathname, Bun.file(path.join(input.directory, asset.filename)), asset)
+    await immutable(store, asset.pathname, Bun.file(path.join(directory, asset.filename)), asset)
   }
   const text = JSON.stringify(staged, null, 2) + "\n"
-  await immutable(input.store, pathname, text, {
+  await immutable(store, pathname, text, {
     size: Buffer.byteLength(text),
     sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex"),
   })
   return staged
 }
 
-export async function verifyStagedCliRelease(input: { identity: CliReleaseIdentity; store: CliReleaseStore }) {
-  const pathname = CliRelease.manifestPath(input.identity.version)
-  const found = await input.store.find(pathname)
+async function verifyStore(identity: CliReleaseIdentity, store: DownloadStore) {
+  const pathname = CliRelease.manifestPath(identity.version)
+  const found = await store.find(pathname)
   if (!found) throw new Error("The immutable CLI manifest has not been staged.")
-  const text = await remoteText(input.store, pathname, found.url)
-  const manifest = CliRelease.decode(JSON.parse(text), input.store.origin)
+  const text = await remoteText(store, pathname, found.url)
+  const manifest = CliRelease.decode(JSON.parse(text), store.origin)
   for (const field of ["version", "channel", "sourceRevision", "catalogSha256"] as const)
-    if (manifest[field] !== input.identity[field]) throw new Error(`The staged CLI release has a different ${field}.`)
+    if (manifest[field] !== identity[field]) throw new Error(`The staged CLI release has a different ${field}.`)
+  // Commit is its own workflow run, and a stage that failed a header check still left that object behind.
+  await requireDownloadHeaders(store, pathname)
   for (const target of CliRelease.targets) {
     const asset = manifest.targets[target]!
-    await verifyBytes(input.store, asset.pathname, asset.url, asset)
+    await verifyStored(store, asset.pathname, asset.url, asset)
   }
   return { manifest, text }
 }
 
-export async function commitCliRelease(input: { identity: CliReleaseIdentity; store: CliReleaseStore }) {
-  const staged = await verifyStagedCliRelease(input)
+async function readyToCommit(identity: CliReleaseIdentity, store: DownloadStore) {
+  const staged = await verifyStore(identity, store)
   const pathname = CliRelease.manifestPath(staged.manifest.channel)
-  const current = await input.store.find(pathname)
+  const current = await store.find(pathname)
   if (current) {
-    const manifest = CliRelease.decode(
-      JSON.parse(await remoteText(input.store, pathname, current.url)),
-      input.store.origin,
-    )
+    const manifest = CliRelease.decode(JSON.parse(await remoteText(store, pathname, current.url)), store.origin)
     if (manifest.channel !== staged.manifest.channel || Bun.semver.order(manifest.version, staged.manifest.version) > 0)
       throw new Error("Refusing to move the CLI channel backwards or across channels.")
     if (manifest.version === staged.manifest.version && JSON.stringify(manifest) !== JSON.stringify(staged.manifest))
       throw new Error("The current CLI version has different immutable release content.")
   }
-  // Release workflow concurrency must serialize commits to the same channel.
-  // Blob has no compare-and-swap; this is the sole mutable write/commit point.
-  const result = await input.store.write(pathname, staged.text, true)
-  requireUrl(input.store, pathname, result.url)
-  return staged.manifest
+  return { ...staged, pathname }
 }
 
 async function immutable(
-  store: CliReleaseStore,
+  store: DownloadStore,
   pathname: string,
   body: Bun.BunFile | string,
   expected: { size: number; sha256: string },
 ) {
   const existing = await store.find(pathname)
-  if (existing) return verifyBytes(store, pathname, existing.url, expected)
-  const result = await store.write(pathname, body, false).catch(async (error: unknown) => {
-    // Another staging attempt may have won the immutable create. Reconcile
-    // only an object whose exact bytes can be verified; never overwrite it.
+  if (existing) return verifyStored(store, pathname, existing.url, expected)
+  const written = await store.write(pathname, body).catch(async (error: unknown) => {
+    // Another staging attempt may have won the immutable create, or this write stored the object and then failed its
+    // header check. Reconcile only an object whose exact bytes and headers can be verified; never overwrite it.
     const raced = await store.find(pathname)
     if (!raced) throw error
-    return raced
+    await verifyStored(store, pathname, raced.url, expected)
+    return undefined
   })
-  await verifyBytes(store, pathname, result.url, expected)
+  // The write itself checked the headers of what it stored.
+  if (written) await verifyBytes(store, pathname, written.url, expected)
 }
 
-function requireUrl(store: CliReleaseStore, pathname: string, url: string) {
-  if (url !== cliBlobUrl(store.origin, pathname))
-    throw new Error("The CLI release belongs to a different Blob object or store.")
+// An object this run's write did not check: its exact bytes, then the headers downloadHeaders(pathname) names.
+async function verifyStored(
+  store: DownloadStore,
+  pathname: string,
+  url: string,
+  expected: { size: number; sha256: string },
+) {
+  await verifyBytes(store, pathname, url, expected)
+  await requireDownloadHeaders(store, pathname)
 }
 
-async function response(store: CliReleaseStore, pathname: string, url: string) {
+function requireUrl(store: DownloadStore, pathname: string, url: string) {
+  if (url !== cliReleaseUrl(store.origin, pathname))
+    throw new Error("The CLI release belongs to a different storage object or origin.")
+}
+
+async function response(store: DownloadStore, pathname: string, url: string) {
   requireUrl(store, pathname, url)
-  const result = await (store.request ?? fetch)(url, {
-    redirect: "error",
-    cache: "no-store",
-    headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
-    signal: AbortSignal.timeout(120_000),
-  })
+  const result = await readDownload(store, url, { signal: AbortSignal.timeout(120_000) })
   if (!result.ok || !result.body) {
     await result.body?.cancel()
     throw new Error(`The staged CLI object is unavailable: ${pathname}.`)
@@ -120,7 +166,7 @@ async function response(store: CliReleaseStore, pathname: string, url: string) {
   return result
 }
 
-async function remoteText(store: CliReleaseStore, pathname: string, url: string) {
+async function remoteText(store: DownloadStore, pathname: string, url: string) {
   const result = await response(store, pathname, url)
   const chunks: Uint8Array[] = []
   let size = 0
@@ -141,7 +187,7 @@ async function remoteText(store: CliReleaseStore, pathname: string, url: string)
 }
 
 async function verifyBytes(
-  store: CliReleaseStore,
+  store: DownloadStore,
   pathname: string,
   url: string,
   expected: { size: number; sha256: string },
@@ -183,8 +229,8 @@ if (import.meta.main) {
     if (!value) throw new Error(`${name} is required.`)
     return value
   }
-  const origin = required("VECTOR_CLI_BLOB_ORIGIN")
-  cliBlobUrl(origin, "")
+  const origin = downloadOrigin(process.env.VECTOR_DOWNLOAD_ORIGIN)
+  const bridged = cliBlobBridge(process.env.VECTOR_CLI_BLOB_BRIDGE)
   const channel = process.env.VECTOR_RELEASE_CHANNEL ?? "latest"
   if (channel !== "latest" && channel !== "beta") throw new Error("VECTOR_RELEASE_CHANNEL must be latest or beta.")
   const identity: CliReleaseIdentity = {
@@ -207,26 +253,8 @@ if (import.meta.main) {
     console.log(`Prepared all twelve CLI archives in ${directory}`)
   }
   if (phase !== "prepare") {
-    const token = required("BLOB_READ_WRITE_TOKEN")
-    const store: CliReleaseStore = {
-      origin,
-      find: async (pathname) =>
-        (await list({ prefix: pathname, limit: 10, token })).blobs.find((item) => item.pathname === pathname),
-      write: (pathname, body, mutable) =>
-        put(pathname, body, {
-          access: "public",
-          addRandomSuffix: false,
-          allowOverwrite: mutable,
-          contentType: pathname.endsWith(".json")
-            ? "application/json"
-            : pathname.endsWith(".zip")
-              ? "application/zip"
-              : "application/gzip",
-          cacheControlMaxAge: mutable ? 60 : 31_536_000,
-          multipart: !pathname.endsWith(".json"),
-          token,
-        }),
-    }
+    const store = r2StoreFromEnv(process.env)
+    const bridge = bridged ? blobBridgeStore({ token: required("BLOB_READ_WRITE_TOKEN") }) : undefined
     if (phase === "stage" || phase === "all") {
       const file = Bun.file(path.join(directory, "manifest.json"))
       if (file.size > CliRelease.MAX_MANIFEST_BYTES)
@@ -234,16 +262,16 @@ if (import.meta.main) {
       const manifest = CliRelease.decode(await file.json(), origin)
       for (const field of ["version", "channel", "sourceRevision", "catalogSha256"] as const)
         if (manifest[field] !== identity[field]) throw new Error(`The prepared CLI release has a different ${field}.`)
-      await stageCliRelease({ directory, manifest, store })
-      console.log(`Staged CLI ${identity.version}`)
+      await stageCliRelease({ directory, manifest, store, bridge })
+      console.log(`Staged CLI ${identity.version}${bridge ? " and its Blob bridge" : ""}`)
     }
     if (phase === "verify") {
-      await verifyStagedCliRelease({ identity, store })
-      console.log(`Verified immutable CLI ${identity.version}`)
+      await verifyStagedCliRelease({ identity, store, bridge })
+      console.log(`Verified immutable CLI ${identity.version}${bridge ? " and its Blob bridge" : ""}`)
     }
     if (phase === "commit" || phase === "all") {
-      await commitCliRelease({ identity, store })
-      console.log(`Committed CLI ${identity.version} to ${channel}`)
+      await commitCliRelease({ identity, store, bridge })
+      console.log(`Committed CLI ${identity.version} to ${channel}${bridge ? " and its Blob bridge" : ""}`)
     }
   }
 }

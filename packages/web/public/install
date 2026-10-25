@@ -102,7 +102,7 @@ download() {
   code=$(curl --silent --show-error --fail --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 --max-filesize "$3" --output "$2" --write-out '%{http_code}' "$1") || fail 'Download failed; existing installation is unchanged'
   [ "$code" = 200 ] || fail 'Download returned an unexpected status or redirect'
 }
-download "https://vectordev.ai/api/cli-release?version=$version&target=$target&format=tsv" "$stage/release.tsv" 64000
+download "https://vectordev.ai/api/cli-release?version=$version&target=$target&format=tsv&origin=downloads" "$stage/release.tsv" 64000
 [ "$(wc -l < "$stage/release.tsv" | tr -d ' ')" = 1 ] || fail 'Invalid release response'
 awk -F '\t' 'NF != 5 { exit 1 }' "$stage/release.tsv" || fail 'Invalid release fields'
 release=$(cut -f 1 "$stage/release.tsv")
@@ -117,7 +117,7 @@ if [ "$version" = latest ]; then case "$release" in *-*) fail 'Stable channel re
 printf '%s\n' "$size" | grep -Eq '^[1-9][0-9]{0,9}$' && [ "$size" -le 1000000000 ] || fail 'Invalid archive size'
 printf '%s\n' "$sha" | grep -Eq '^[a-f0-9]{64}$' || fail 'Invalid archive checksum'
 host=${url#https://}; host=${host%%/*}
-printf '%s\n' "$host" | grep -Eq '^[a-z0-9]+\.public\.blob\.vercel-storage\.com$' || fail 'Invalid archive origin'
+[ "$host" = downloads.vectordev.ai ] || fail 'Invalid archive origin'
 [ "$url" = "https://$host/releases/vector-cli/v$release/vector-$target.tar.gz" ] || fail 'Invalid archive URL'
 download "$url" "$stage/archive.tar.gz" "$size"
 [ "$(wc -c < "$stage/archive.tar.gz" | tr -d ' ')" = "$size" ] || fail 'Archive size did not match; existing installation is unchanged'

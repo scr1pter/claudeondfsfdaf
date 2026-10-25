@@ -27,6 +27,13 @@ const channels = {
   "ai.vector.app": "prod",
 } as const
 
+// The feeds electron-builder.config.ts writes. Each must be on Vector's download store, which serves one byte range per
+// request, so the package must also turn off multi-range requests or every differential update downloads in full.
+const feeds = {
+  prod: "https://downloads.vectordev.ai/releases/vector-updates",
+  beta: "https://downloads.vectordev.ai/releases/vector-beta-updates",
+} as const
+
 export function checkUpdaterMetadata(input: { present: boolean; contents?: string }): PackageCheck {
   if (!input.present) {
     return {
@@ -88,10 +95,16 @@ export function checkPackagedApp(input: PackagedAppInput): PackageCheck {
 
   const metadata = checkUpdaterMetadata(input.updaterMetadata)
   if (!metadata.ok) return metadata
-  const url = input.updaterMetadata.contents?.match(/^url:\s*(https:\/\/\S+)/m)?.[1]
-  const expected = channel === "prod" ? "/releases/vector-updates" : "/releases/vector-beta-updates"
-  if (!url?.replace(/\/$/, "").endsWith(expected)) {
+  const contents = input.updaterMetadata.contents ?? ""
+  const url = contents.match(/^url:\s*(https:\/\/\S+)/m)?.[1]
+  if (url?.replace(/\/$/, "") !== feeds[channel]) {
     return { ok: false, problem: `${channel} package points at the wrong update feed: ${url || "missing"}.` }
+  }
+  if (!/^useMultipleRangeRequest:[ \t]*false[ \t]*$/m.test(contents)) {
+    return {
+      ok: false,
+      problem: `${channel} package does not set useMultipleRangeRequest: false, so every differential update would download in full.`,
+    }
   }
   return { ok: true }
 }
