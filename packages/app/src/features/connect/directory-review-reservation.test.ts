@@ -3,7 +3,7 @@ import type { Connect } from "@vectordevai/schema/connect"
 import { createVectorClient } from "@vectordevai/sdk/v2/client"
 import { createConnectClient } from "./client"
 import { createDirectoryReviewController } from "./directory-review-controller"
-import { createDirectoryReviewReservation } from "./directory-review-reservation"
+import { createDirectoryReviewReservation, REPLAY_WINDOW_MS } from "./directory-review-reservation"
 import { reviewRun } from "./test-fixture"
 
 const key = "opaque-workspace-scope"
@@ -98,8 +98,14 @@ function fixture() {
     removeItem: (name: string) => void values.delete(name),
   }
   let minted = 0
-  const make = () =>
-    createDirectoryReviewReservation({ storage, key, body, requestKey: () => (++minted === 1 ? first : second) })
+  const make = (now?: () => number) =>
+    createDirectoryReviewReservation({
+      storage,
+      key,
+      body,
+      requestKey: () => (++minted === 1 ? first : second),
+      ...(now ? { now } : {}),
+    })
   return { storage, make, minted: () => minted }
 }
 
@@ -122,7 +128,8 @@ for (const mutation of ["remove", "replace"] as const)
         },
         start: async () => {
           const request = reservation.request()
-          expect(JSON.parse(f.storage.getItem(key)!)).toEqual(request)
+          // CN-10: the marker is the request plus the time it was saved.
+          expect(JSON.parse(f.storage.getItem(key)!)).toEqual({ ...request, savedAt: expect.any(Number) })
           posts.push(request)
           throw new TypeError("The successful POST response was lost")
         },
@@ -345,4 +352,74 @@ test("a consumed answer after another view cleared the same key lets this view s
   } finally {
     a.controller.dispose()
   }
+})
+
+// CN-10: the engine may prune a settled key once its replay window (24 h) has passed, so a marker carries its age.
+const hour = 60 * 60 * 1000
+const at = Date.parse("2026-11-20T08:00:00Z")
+
+test("a new hold saves the time it was written, and a retry keeps the same raw marker and key", () => {
+  const f = fixture()
+  const reservation = f.make(() => at)
+  reservation.hold(false)
+  const raw = f.storage.getItem(key)
+  expect(JSON.parse(raw!)).toEqual({ requestKey: first, ...body, savedAt: at })
+  expect(reservation.request()).toEqual({ requestKey: first, ...body })
+  expect(reservation.age(at + 1_000)).toBe(1_000)
+  expect(reservation.stale(at + 1_000)).toBe(false)
+  reservation.hold(true)
+  expect(f.storage.getItem(key)).toBe(raw)
+  const remounted = f.make(() => at + hour)
+  remounted.hold(true)
+  expect(remounted.request()).toEqual({ requestKey: first, ...body })
+  expect(f.minted()).toBe(1)
+})
+
+test("a marker saved before CN-10 still reads, and its unknown age is stale", () => {
+  const f = fixture()
+  const legacy = JSON.stringify({ requestKey: first, ...body })
+  f.storage.setItem(key, legacy)
+  const reservation = f.make(() => at)
+  expect(reservation.pending()).toBe(true)
+  expect(reservation.age(at)).toBeUndefined()
+  expect(reservation.stale(at)).toBe(true)
+  reservation.hold(true)
+  expect(reservation.request()).toEqual({ requestKey: first, ...body })
+  expect(f.storage.getItem(key)).toBe(legacy)
+  expect(f.minted()).toBe(0)
+})
+
+test("a marker is fresh inside the engine's 24-hour replay window and stale from its end", () => {
+  expect(REPLAY_WINDOW_MS).toBe(24 * hour)
+  for (const [hours, stale] of [
+    [23, false],
+    [24, true],
+    [25, true],
+  ] as const) {
+    const f = fixture()
+    f.storage.setItem(key, JSON.stringify({ requestKey: first, ...body, savedAt: at }))
+    const now = at + hours * hour
+    const reservation = f.make(() => now)
+    expect({ hours, age: reservation.age(now), stale: reservation.stale(now) }).toEqual({
+      hours,
+      age: hours * hour,
+      stale,
+    })
+  }
+  // Nothing captured, nothing stale: a retry then fails its own check instead.
+  expect(fixture().make(() => at).stale(at + 48 * hour)).toBe(false)
+})
+
+test("a savedAt that is not a whole, non-negative time at most five minutes ahead is refused", () => {
+  for (const savedAt of ["1700000000000", -1, 1.5, null, true, at + 5 * 60 * 1000 + 1, Number.MAX_SAFE_INTEGER + 2]) {
+    const f = fixture()
+    f.storage.setItem(key, JSON.stringify({ requestKey: first, ...body, savedAt }))
+    expect(() => f.make(() => at)).toThrow("does not match this workspace")
+  }
+  const extra = fixture()
+  extra.storage.setItem(key, JSON.stringify({ requestKey: first, ...body, savedAt: at, extra: 1 }))
+  expect(() => extra.make(() => at)).toThrow("does not match this workspace")
+  const ahead = fixture()
+  ahead.storage.setItem(key, JSON.stringify({ requestKey: first, ...body, savedAt: at + 5 * 60 * 1000 }))
+  expect(ahead.make(() => at).stale(at)).toBe(false)
 })

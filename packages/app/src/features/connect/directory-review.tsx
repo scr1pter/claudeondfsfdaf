@@ -9,6 +9,7 @@ import { connectConsentDetails } from "./consent"
 import { costLabel, destinationLabel, verdictLabel } from "./connect-model"
 import {
   createDirectoryReviewController,
+  staleRetryWarning,
   type DirectoryReviewState,
   type DirectoryReviewTarget,
 } from "./directory-review-controller"
@@ -92,6 +93,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
         permission: undefined,
         error: "",
         admissionAnswer: undefined,
+        confirmRetry: undefined,
         epoch: identity.epoch,
       })
       return
@@ -108,6 +110,7 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
           run: value.run,
           permission: value.permission,
           admissionAnswer: value.admissionAnswer,
+          confirmRetry: value.confirmRetry,
           epoch: identity.epoch,
         }),
       admission: saved,
@@ -237,13 +240,37 @@ export function DirectoryReview(props: DirectoryReviewTarget) {
           </p>
           {/* A consumed key whose marker another view replaced can only fail a retry here. */}
           <Show when={state.admissionAnswer?.code !== "consumed"}>
-            <button
-              type="button"
-              disabled={state.busy || state.phase !== "ready"}
-              onClick={() => void controller?.start(true)}
+            {/* A request the engine may no longer remember (CN-10) is retried only after an explicit confirmation. */}
+            <Show
+              when={state.confirmRetry}
+              fallback={
+                <button
+                  type="button"
+                  disabled={state.busy || state.phase !== "ready"}
+                  onClick={() => void controller?.start(true)}
+                >
+                  Retry review start
+                </button>
+              }
             >
-              Retry review start
-            </button>
+              {(confirm) => (
+                <div class="mt-2" role="group" aria-label="Confirm review retry">
+                  <p role="alert">{staleRetryWarning(confirm())}</p>
+                  <div class="mt-2 flex gap-3">
+                    <button
+                      type="button"
+                      disabled={state.busy || state.phase !== "ready"}
+                      onClick={() => void controller?.confirmRetry()}
+                    >
+                      Retry anyway
+                    </button>
+                    <button type="button" disabled={state.busy} onClick={() => controller?.cancelRetry()}>
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </Show>
           </Show>
         </Show>
         <div class="mt-2 flex gap-3">

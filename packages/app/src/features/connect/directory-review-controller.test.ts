@@ -6,8 +6,10 @@ import {
   createDirectoryReviewController,
   directoryPermissionMatches,
   directoryRunMatches,
+  staleRetryWarning,
   type DirectoryReviewState,
 } from "./directory-review-controller"
+import { createDirectoryReviewReservation } from "./directory-review-reservation"
 import { reviewRun } from "./test-fixture"
 
 const target = { workspaceID: "workspace-fixture", directory: "/fixture/isolated", base: "a".repeat(40) }
@@ -96,7 +98,11 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-function fixture(enabled = true, admission?: Parameters<typeof createDirectoryReviewController>[0]["admission"]) {
+function fixture(
+  enabled = true,
+  admission?: Parameters<typeof createDirectoryReviewController>[0]["admission"],
+  now?: () => number,
+) {
   const data = {
     current: true,
     run: run(),
@@ -116,6 +122,7 @@ function fixture(enabled = true, admission?: Parameters<typeof createDirectoryRe
     enabled,
     current: () => data.current,
     admission,
+    ...(now ? { now } : {}),
     changed: (state) => {
       data.states.push(state)
     },
@@ -643,4 +650,96 @@ test("a consumed retry beside another view's live run leaves only that run on th
   expect(controller.state.run?.status).toBe("running")
   expect(controller.state.admissionAnswer).toBeUndefined()
   controller.dispose()
+})
+
+// CN-10: a retry past the engine's 24-hour replay window, or of a marker of unknown age, may be admitted as a new
+// review, so it waits for an explicit confirmation and then sends the same saved key once.
+const HOUR = 60 * 60 * 1000
+const NOW = Date.parse("2026-11-21T12:00:00Z")
+const SAVED_KEY = "0196aa50-50d0-4f17-9c1d-85eff018e829"
+const savedBody = { target: { kind: "branch" as const, base: target.base }, background: true }
+
+/** The real reservation over a marker a lost POST left behind, `savedAt` ago (or of unknown age). */
+function savedMarker(savedAt?: number) {
+  const values = new Map<string, string>()
+  values.set(
+    "marker",
+    JSON.stringify({ requestKey: SAVED_KEY, ...savedBody, ...(savedAt === undefined ? {} : { savedAt }) }),
+  )
+  const reservation = createDirectoryReviewReservation({
+    storage: {
+      getItem: (name: string) => values.get(name) ?? null,
+      setItem: (name: string, value: string) => void values.set(name, value),
+      removeItem: (name: string) => void values.delete(name),
+    },
+    key: "marker",
+    body: savedBody,
+    requestKey: () => {
+      throw new Error("A retry never mints a key.")
+    },
+    now: () => NOW,
+  })
+  return { values, reservation }
+}
+
+for (const [name, savedAt] of [
+  ["a day-old", NOW - 25 * HOUR],
+  ["an unknown-age", undefined],
+] as const)
+  test(`${name} saved request sends nothing until the retry is confirmed, then its original key once`, async () => {
+    const saved = savedMarker(savedAt)
+    const posts: unknown[] = []
+    const { data, controller } = fixture(true, saved.reservation, () => NOW)
+    data.start = async () => {
+      posts.push(saved.reservation.request())
+      return data.run
+    }
+    await controller.refresh()
+    expect(controller.state.admissionUncertain).toBe(true)
+    await controller.start(true)
+    expect(posts).toEqual([])
+    expect(data.calls).not.toContain("start")
+    expect(controller.state.confirmRetry).toEqual(savedAt === undefined ? {} : { savedAt })
+    expect(controller.state.busy).toBe(false)
+    // Cancel leaves the request held and unsent, and the next retry asks again.
+    controller.cancelRetry()
+    expect(controller.state.confirmRetry).toBeUndefined()
+    expect(saved.reservation.pending()).toBe(true)
+    await controller.start(true)
+    expect(posts).toEqual([])
+    expect(controller.state.confirmRetry).toBeDefined()
+    await controller.confirmRetry()
+    expect(posts).toEqual([{ requestKey: SAVED_KEY, ...savedBody }])
+    expect(data.calls.filter((call) => call === "start")).toHaveLength(1)
+    expect(controller.state.confirmRetry).toBeUndefined()
+    expect(controller.state.admissionUncertain).toBe(false)
+    expect(saved.values.has("marker")).toBe(false)
+    await controller.confirmRetry()
+    expect(data.calls.filter((call) => call === "start")).toHaveLength(1)
+    controller.dispose()
+  })
+
+test("a saved request inside the replay window retries at once, as before", async () => {
+  const saved = savedMarker(NOW - 23 * HOUR)
+  const posts: unknown[] = []
+  const { data, controller } = fixture(true, saved.reservation, () => NOW)
+  data.start = async () => {
+    posts.push(saved.reservation.request())
+    return data.run
+  }
+  await controller.refresh()
+  await controller.start(true)
+  expect(controller.state.confirmRetry).toBeUndefined()
+  expect(posts).toEqual([{ requestKey: SAVED_KEY, ...savedBody }])
+  expect(controller.state.admissionUncertain).toBe(false)
+  controller.dispose()
+})
+
+test("the stale retry warning says Vector may not remember the request and asks before retrying", () => {
+  expect(staleRetryWarning({ savedAt: NOW - 25 * HOUR })).toBe(
+    "This request is over a day old. Vector may no longer remember it, so retrying can start a new review that counts against your plan. Retry anyway?",
+  )
+  expect(staleRetryWarning({})).toBe(
+    "Vector cannot tell how old this request is. Vector may no longer remember it, so retrying can start a new review that counts against your plan. Retry anyway?",
+  )
 })

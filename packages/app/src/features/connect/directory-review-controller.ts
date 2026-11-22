@@ -23,6 +23,19 @@ export type DirectoryReviewState = {
   admissionUncertain?: boolean
   /** The engine's answer for the saved key. Owner reads clear `error`, so it outlives the refresh after a start. */
   admissionAnswer?: DirectoryReviewAnswer
+  /**
+   * A retry of a saved request that may be past the engine's replay window waits here for an explicit confirmation:
+   * the engine may no longer remember its key, so the retry can start a new review. `savedAt` is absent for a marker
+   * of unknown age.
+   */
+  confirmRetry?: { savedAt?: number }
+}
+
+/** What the card asks before retrying a saved request the engine may no longer remember. */
+export function staleRetryWarning(confirm: { savedAt?: number }) {
+  const age =
+    confirm.savedAt === undefined ? "Vector cannot tell how old this request is." : "This request is over a day old."
+  return `${age} Vector may no longer remember it, so retrying can start a new review that counts against your plan. Retry anyway?`
 }
 
 /** The directory and base come from the native workspace record, never a chat or event. */
@@ -62,8 +75,20 @@ export function createDirectoryReviewController(input: {
   transport: DirectoryReviewTransport
   subscribe: (invalidate: () => void) => () => void
   changed: (state: DirectoryReviewState) => void
-  admission?: { pending: () => boolean; hold: (retry: boolean) => void; confirm: () => void; discard: () => void }
+  admission?: {
+    pending: () => boolean
+    hold: (retry: boolean) => void
+    confirm: () => void
+    discard: () => void
+    /** How long ago the held request was saved, when known. */
+    age?: (now: number) => number | undefined
+    /** True when the held request may be past the engine's replay window, or its age is unknown. */
+    stale?: (now: number) => boolean
+  }
+  /** The clock a held request's age is read with; tests pass their own. */
+  now?: () => number
 }) {
+  const clock = input.now ?? Date.now
   const abort = new AbortController()
   const answered = new Set<string>()
   const cancelled = new Set<string>()
@@ -165,91 +190,117 @@ export function createDirectoryReviewController(input: {
   input.changed(state)
   if (input.enabled) void refresh()
 
+  // `confirmed`: the person accepted that this retry may start a new review (`confirmRetry`).
+  const begin = async (retry: boolean, confirmed: boolean) => {
+    if (
+      !current() ||
+      state.phase !== "ready" ||
+      state.busy ||
+      (state.admissionUncertain && (!retry || !input.admission)) ||
+      (!state.admissionUncertain && retry) ||
+      (!retry && state.run && state.run.status !== "done")
+    )
+      return
+    // CN-10: past the engine's replay window, or at an unknown age, the saved key may already be pruned, and a retry
+    // with it would be admitted as a new review. Nothing is sent until the person confirms.
+    if (retry && !confirmed) {
+      const at = clock()
+      const admission = input.admission
+      if (admission?.stale?.(at)) {
+        const age = admission.age?.(at)
+        update({ confirmRetry: age === undefined ? {} : { savedAt: at - age } })
+        return
+      }
+    }
+    starting = true
+    runID = undefined
+    update({ busy: true, permission: undefined, error: "", admissionAnswer: undefined, confirmRetry: undefined })
+    // Persist only an unpaid uncertainty marker; a list cannot prove a lost POST will never admit later.
+    const held = (() => {
+      try {
+        input.admission?.hold(retry)
+        return true
+      } catch {
+        return false
+      }
+    })()
+    if (!held || !current()) {
+      starting = false
+      update({
+        busy: false,
+        admissionUncertain: true,
+        error: "This review start cannot be tracked safely. Starting another review is blocked.",
+      })
+      return
+    }
+    update({ admissionUncertain: true })
+    // A view change must not abort the admission POST or implicitly stop the durable job.
+    await input.transport
+      .start()
+      .then((run) => {
+        if (!current()) return false
+        if (!directoryRunMatches(run, input.target))
+          throw new Error("The engine returned a review for another workspace.")
+        runID = run.id
+        input.admission?.confirm()
+        update({ admissionUncertain: false })
+        update({ run: undefined })
+        return true
+      })
+      .catch((error: unknown) => {
+        if (!current()) return false
+        const answer = directoryReviewAnswer(error)
+        if (answer?.code === "pending") {
+          update({ admissionUncertain: true, admissionAnswer: answer })
+          return false
+        }
+        if (answer?.code !== "consumed") {
+          update({
+            admissionUncertain: true,
+            error:
+              "The review start was not confirmed. Refresh to inspect existing reviews; starting another review remains blocked until this request can be identified.",
+          })
+          return false
+        }
+        // The engine's terminal answer for this exact key: no review ran, so only a later click mints the next key.
+        const discarded = (() => {
+          try {
+            input.admission?.discard()
+            return true
+          } catch {
+            return false
+          }
+        })()
+        // A refused discard (another view replaced the marker) keeps the key held, but the engine's words still show.
+        consumedRun = state.run?.id
+        update({ admissionUncertain: !discarded, admissionAnswer: answer })
+        return false
+      })
+      .finally(() => {
+        starting = false
+      })
+    if (current()) await refresh()
+    update({ busy: false })
+  }
+
   return {
     get state() {
       return state
     },
     refresh,
     retire,
-    async start(retry = false) {
-      if (
-        !current() ||
-        state.phase !== "ready" ||
-        state.busy ||
-        (state.admissionUncertain && (!retry || !input.admission)) ||
-        (!state.admissionUncertain && retry) ||
-        (!retry && state.run && state.run.status !== "done")
-      )
-        return
-      starting = true
-      runID = undefined
-      update({ busy: true, permission: undefined, error: "", admissionAnswer: undefined })
-      // Persist only an unpaid uncertainty marker; a list cannot prove a lost POST will never admit later.
-      const held = (() => {
-        try {
-          input.admission?.hold(retry)
-          return true
-        } catch {
-          return false
-        }
-      })()
-      if (!held || !current()) {
-        starting = false
-        update({
-          busy: false,
-          admissionUncertain: true,
-          error: "This review start cannot be tracked safely. Starting another review is blocked.",
-        })
-        return
-      }
-      update({ admissionUncertain: true })
-      // A view change must not abort the admission POST or implicitly stop the durable job.
-      await input.transport
-        .start()
-        .then((run) => {
-          if (!current()) return false
-          if (!directoryRunMatches(run, input.target))
-            throw new Error("The engine returned a review for another workspace.")
-          runID = run.id
-          input.admission?.confirm()
-          update({ admissionUncertain: false })
-          update({ run: undefined })
-          return true
-        })
-        .catch((error: unknown) => {
-          if (!current()) return false
-          const answer = directoryReviewAnswer(error)
-          if (answer?.code === "pending") {
-            update({ admissionUncertain: true, admissionAnswer: answer })
-            return false
-          }
-          if (answer?.code !== "consumed") {
-            update({
-              admissionUncertain: true,
-              error:
-                "The review start was not confirmed. Refresh to inspect existing reviews; starting another review remains blocked until this request can be identified.",
-            })
-            return false
-          }
-          // The engine's terminal answer for this exact key: no review ran, so only a later click mints the next key.
-          const discarded = (() => {
-            try {
-              input.admission?.discard()
-              return true
-            } catch {
-              return false
-            }
-          })()
-          // A refused discard (another view replaced the marker) keeps the key held, but the engine's words still show.
-          consumedRun = state.run?.id
-          update({ admissionUncertain: !discarded, admissionAnswer: answer })
-          return false
-        })
-        .finally(() => {
-          starting = false
-        })
-      if (current()) await refresh()
-      update({ busy: false })
+    start(retry = false) {
+      return begin(retry, false)
+    },
+    /** Sends the retry `confirmRetry` held, with the same saved key; nothing else can start it. */
+    async confirmRetry() {
+      if (!current() || !state.confirmRetry) return
+      update({ confirmRetry: undefined })
+      await begin(true, true)
+    },
+    /** Leaves the saved request held and unsent. */
+    cancelRetry() {
+      update({ confirmRetry: undefined })
     },
     async reply(id: string, reply: "once" | "reject") {
       if (!current() || state.busy || answered.has(id) || state.permission?.id !== id) return
