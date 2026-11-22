@@ -8,7 +8,7 @@ import {
   requireOpsCaller,
   requireOpsCaps,
 } from "../_lib/ops-api.js"
-import { requireOpsService } from "../_lib/ops-worker.js"
+import { opsResolverStuck, requireOpsService } from "../_lib/ops-worker.js"
 
 export default function handler(request: ApiRequest, response: ApiResponse) {
   return handleOpsMonitors(request, response)
@@ -19,7 +19,10 @@ export default function handler(request: ApiRequest, response: ApiResponse) {
  *
  * - `GET`: each URL with whether its domain is verified and whether the Worker checks it (on the plan's verified
  *   domains, among the plan's URLs, in the order added); the plan's URL count and check interval; whether the Worker has
- *   the current list. 240 an hour per account.
+ *   the current list. 240 an hour per account. R46-2: a monitor the Worker could not look up
+ *   `OPS_RESOLVER_STUCK_CHECKS` checks in a row also has `stuck: "resolver"`; the Worker's `state` is read softly, so
+ *   the field is simply absent while the Worker cannot be reached. No screen shows it yet (the redesign's On-call
+ *   screen will).
  * - `POST {url}`: adds an https URL on a verified domain (403 OPS_DOMAIN_UNVERIFIED otherwise), within the plan's URL
  *   count (429 OPS_LIMIT). The same URL again answers it unchanged. Needs the ops services, On Call listed and a plan
  *   with it.
@@ -38,7 +41,16 @@ export async function handleOpsMonitors(
     if (request.method === "GET") {
       const caller = await requireOpsCaller(request, fetcher, now)
       await opsRateLimit(request, response, "ops-read", caller.account, 240, fetcher)
-      return json(response, 200, await listOpsMonitors(caller.account, fetcher, now))
+      const listed = await listOpsMonitors(caller.account, fetcher, now)
+      // R46-2: a monitor whose host the Worker has not been able to look up for a while says so. Read softly: with the
+      // Worker unavailable the list answers as before, without the field.
+      const stuck = listed.monitors.length ? await opsResolverStuck(caller.account, fetcher, now) : new Set<string>()
+      return json(response, 200, {
+        ...listed,
+        monitors: listed.monitors.map((monitor) =>
+          stuck.has(monitor.id) ? { ...monitor, stuck: "resolver" as const } : monitor,
+        ),
+      })
     }
     if (request.method !== "POST" && request.method !== "DELETE")
       throw new ApiError(405, "METHOD_NOT_ALLOWED", "Use GET, POST or DELETE for this endpoint.")

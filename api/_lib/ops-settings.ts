@@ -254,6 +254,9 @@ export function monitorUrl(input: unknown): string | undefined {
     return undefined
   const host = url.hostname.toLowerCase().replace(/\.$/, "")
   if (host.startsWith("[") || !opsHostname(host)) return undefined
+  // R46-13: the host checked is the one kept, so a trailing dot is dropped here and the domain that was verified is the
+  // name the Worker probes (a server answering the dotless host's 301 no longer reads as a cross-origin redirect).
+  url.hostname = host
   url.hash = ""
   return url.href.length <= OPS_SETTINGS_LIMITS.urlChars ? url.href : undefined
 }

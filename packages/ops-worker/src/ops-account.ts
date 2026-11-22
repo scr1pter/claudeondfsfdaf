@@ -103,6 +103,11 @@ type MonitorRun = {
   checkedAt?: number
   reason?: ProbeReason
   status?: number
+  /**
+   * R46-2: the checks in a row that ended `inconclusive` with `resolver` (the host's lookup failed). Any other answer
+   * ends the run. Optional, so a run state saved before it still reads as v1.
+   */
+  resolverStreak?: number
   hour: HourTotals
 }
 type DnsEntry = { kind: "public" | "blocked" | "missing"; until: number }
@@ -418,6 +423,7 @@ export class OpsAccount {
         ...(monitor?.checkedAt !== undefined ? { checkedAt: monitor.checkedAt } : {}),
         ...(monitor?.reason ? { reason: monitor.reason } : {}),
         ...(monitor?.status !== undefined ? { status: monitor.status } : {}),
+        ...(monitor?.resolverStreak ? { resolverStreak: monitor.resolverStreak } : {}),
       }
     })
     const hourly = this.sql<{
@@ -657,6 +663,11 @@ export class OpsAccount {
     else delete monitor.status
     monitor.due += intervalMs
     if (monitor.due <= now) monitor.due = now + intervalMs
+    // R46-2: a monitor whose lookups keep failing is never probed and never reported, so the run is kept for `state`
+    // (and the API's monitors list), to tell "stays inconclusive" from one blip.
+    if (result.outcome === "inconclusive" && result.reason === "resolver")
+      monitor.resolverStreak = (monitor.resolverStreak ?? 0) + 1
+    else delete monitor.resolverStreak
     if (result.outcome === "inconclusive") {
       monitor.hour.inconclusive++
       return

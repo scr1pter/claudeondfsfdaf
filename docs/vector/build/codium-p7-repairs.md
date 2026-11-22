@@ -860,7 +860,9 @@ release.**
 - **R46-13. Trailing dot.** A URL host with a trailing dot is verified without the dot but probed as entered, and the
   API's `monitorUrl` (`api/_lib/ops-settings.ts:244-258`) keeps it too; a server that answers 301 to the dotless host
   reads as a cross-origin redirect. SSRF-safe (the DoH lookup and the fetch use names that resolve alike); a
-  correctness reading only.
+  correctness reading only. **Fixed on the API side 21 Nov 2026 (`codium-ops-fixes`, lead ruling):** `monitorUrl` now
+  returns the URL with the dotless host it checked, so new monitors and production URLs are stored and sent without the
+  dot. URLs saved before keep theirs until changed. See `v2-p0/codium-ops-fixes.md`.
 - **R46-14. NAT64 and 6to4** are refused even when the embedded IPv4 is public. Conservative.
 - **R46-15. DoH privacy.** Monitored host names go to `cloudflare-dns.com`, the platform the Worker already runs on.
 
@@ -1232,6 +1234,9 @@ API". `protocol.ts` (still importing nothing) names the case-folded release dedu
 - Lane follow-ups outside R46b's scope (Codium lane files; file:line and why), not fixed here:
   - R46-2's product reading, carried forward from R46a: a monitor that stays inconclusive with `resolver` is never
     probed or reported, and no screen says so. Proposed: an ops-screen line, or a counter in the Worker's `state`.
+    **Fixed 21 Nov 2026 (`codium-ops-fixes`):** the Worker keeps `resolverStreak` per monitor and `state` answers it;
+    `GET /api/ops/monitors` adds `stuck: "resolver"` from 6 checks in a row, read softly. No screen line (the
+    redesign's On-call screen). See `v2-p0/codium-ops-fixes.md`.
   - Relay (A39), the same three patterns: `packages/relay/src/index.ts:81-84` reads the whole body before its check
     (R46-16); `packages/relay/src/account-relay.ts:810-815` applies flags in arrival order (R46-22);
     `packages/relay/wrangler.jsonc` has no observability setting (R46-19). Its index also exports the functions

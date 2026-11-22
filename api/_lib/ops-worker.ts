@@ -24,6 +24,7 @@ import { persistentStore } from "./persistent-store.js"
  *
  * A48 adds `plan` (the ops provisioner, codium-provisioners.ts, from `opsPlanFor`) and `erase` (the same provisioner on
  * account deletion). `state` and `suspend` belong to the screens and the guard (A50); `opsCall` is ready for them.
+ * R46-2: `GET /api/ops/monitors` also reads `state`, softly, for monitors stuck on the resolver (`opsResolverStuck`).
  * Nothing here logs an account, a URL or an answer.
  */
 
@@ -157,6 +158,40 @@ export async function opsRelease(body: ReleaseBody, fetcher: typeof fetch = fetc
   if (answer.accepted === false && typeof answer.reason === "string" && RELEASE_REASONS.has(answer.reason))
     return { accepted: false, reason: answer.reason } as ReleaseAnswer
   throw unavailable()
+}
+
+/** R46-2: the checks in a row with no answer from the Worker's resolver after which a monitor shows as stuck there. */
+export const OPS_RESOLVER_STUCK_CHECKS = 6
+
+/**
+ * R46-2: the account's monitors whose host the Worker could not look up `OPS_RESOLVER_STUCK_CHECKS` checks in a row
+ * (its `state` answers each monitor's `resolverStreak`), by monitor id. Such a monitor is never probed or reported, so
+ * this is the only sign of it. Read soft: empty while the ops services are not configured, the Worker cannot be
+ * reached or its answer is not readable, so the monitors list never fails because of it.
+ */
+export async function opsResolverStuck(
+  account: string,
+  fetcher: typeof fetch = fetch,
+  now = Date.now(),
+): Promise<ReadonlySet<string>> {
+  if (!opsConfigured()) return new Set()
+  try {
+    const answer = await opsCall("state", { account }, fetcher, now)
+    const monitors: unknown[] = Array.isArray(answer.monitors) ? answer.monitors : []
+    return new Set(
+      monitors.flatMap((monitor) => {
+        const { id, resolverStreak } = (monitor ?? {}) as { id?: unknown; resolverStreak?: unknown }
+        return typeof id === "string" &&
+          typeof resolverStreak === "number" &&
+          Number.isSafeInteger(resolverStreak) &&
+          resolverStreak >= OPS_RESOLVER_STUCK_CHECKS
+          ? [id]
+          : []
+      }),
+    )
+  } catch {
+    return new Set()
+  }
 }
 
 /**

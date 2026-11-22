@@ -183,6 +183,68 @@ with no cancel, the flags case gets `{ kill: true }` where `applied: false` was 
 `readPrefix`: the body case goes red. Drop the `signedAt < newest.signedAt` comparison in `flags()`: the flags case goes
 red.
 
+## 2026-11-21, r46-2-resolver-visibility: a monitor stuck on the resolver can be told from one blip
+
+**The gap.**
+
+- A monitor whose checks stay `inconclusive` with `resolver` (the Worker's DoH lookup failed, `check.ts`
+  `resolutionResult`) only incremented `hour.inconclusive` in `applyMonitor`; no run was kept, so "stays inconclusive"
+  could not be told from one blip, and such a monitor is never probed or reported.
+- The API never read the Worker's state for monitors: `GET /api/ops/monitors` answered verified and checked only.
+- R46-13: `monitorUrl` (`api/_lib/ops-settings.ts`) checked the host without a trailing dot but returned `url.href`
+  with it, so the API stored and sent a dotted URL that the Worker verifies dotless and probes dotted.
+
+**Lead rulings (recorded).**
+
+- R46-13: fixed. `monitorUrl` sets `url.hostname` to the dotless host it checked before returning, so verify and probe
+  use the same name. URLs saved before keep their dot until the account changes them (`decodeMonitor` and
+  `decodeRepo` only test that `monitorUrl` accepts them, so they still read).
+- Environment casing: GitHub's spelling stays on the wire (`github-webhook-handlers/ops.ts`); after R46-23 the Worker
+  folds it, so it is display only. No change.
+- R46-17: the concurrent-watch bound keeps answering `daily-limit` (the API records it as skipped and the contract
+  test guards the cap); no new protocol reason. No change.
+- No On-call screen line: the redesign's On-call screen will show the new field. Nothing in `packages/app` changed.
+
+**The fix.**
+
+- Worker (`packages/ops-worker/src/ops-account.ts`): `MonitorRun` gains an optional `resolverStreak` (so a run state
+  saved before reads as v1 unchanged). `applyMonitor` adds one for each `inconclusive` result with reason `resolver`
+  and deletes it for any other result (ok, failed, or inconclusive for another reason). `state()` answers
+  `resolverStreak` per monitor while it is above zero. A monitor whose URL changes starts over (`freshMonitor`).
+- API (`api/_lib/ops-worker.ts`): `OPS_RESOLVER_STUCK_CHECKS = 6` and `opsResolverStuck(account)`, which reads the
+  Worker's `state` through the existing `opsCall` and answers the ids of monitors whose `resolverStreak` is at least 6.
+  It reads softly: an empty set while the ops services are not configured, or when the Worker cannot be reached or
+  answers something unreadable. `state` is not a holding action, so it adds no `ops:worker` record.
+- `GET /api/ops/monitors` (`api/ops/monitors.ts`) adds `stuck: "resolver"` to each such monitor. It asks the Worker
+  only when the account has monitors. Six checks are 6 minutes on Ultra and 30 minutes on Max. The answer is additive;
+  `decodeMonitors` in the screens ignores the field (`test/ops-screens.test.ts` unchanged).
+- `monitorUrl` as ruled above.
+
+**Tests.**
+
+- `packages/ops-worker/test/on-call.test.ts`, "R46-2: lookups that keep failing are counted per monitor in state; any
+  other answer ends the count": with the fake DoH answering 502 for the host (`FakeNet.dns` `fail`), three wakes leave
+  the monitor unprobed and unreported, and `state` answers `reason: "resolver"`, `resolverStreak: 3`; a working lookup
+  with a 403 (reason `auth`) removes it; on a second object two resolver checks give 2 and an ok check removes it.
+- `test/on-call.test.ts`, "R46-2: a monitor the Worker cannot look up for six checks is marked stuck; a Worker that is
+  down leaves it out": a Max monitor through the API and the in-memory Worker. After 10 minutes of failing lookups the
+  streak is between 1 and 5 and the list has no `stuck`; after 30 more minutes it is at least 6 and the monitor answers
+  exactly its view plus `stuck: "resolver"`; with the Worker down the list answers 200 without the field; after the
+  lookup works again the field is gone.
+- `test/on-call.test.ts`, "R46-13: a monitor URL keeps the host it checked, without a trailing dot":
+  `monitorUrl("https://example.com./x")` is `https://example.com/x`, a mixed-case dotted URL with port 443 and a
+  fragment normalises to `https://shop.example.com/health`, and the host matches the Worker's `probeTarget` host.
+
+**Red-before (to run).** Revert `packages/ops-worker/src/ops-account.ts`, `api/ops/monitors.ts` and
+`api/_lib/ops-settings.ts` to `edbc4a8c3`, keeping `api/_lib/ops-worker.ts` (the root test imports its new
+`OPS_RESOLVER_STUCK_CHECKS`; without it the file fails to load rather than failing its cases): the Worker case finds
+no `resolverStreak`, the API case finds no streak (and, with only `api/ops/monitors.ts` reverted, no `stuck`), and the
+R46-13 case gets `https://example.com./x`.
+
+**Mutations (to run).** Never increment the streak (drop the `+ 1` branch so it is always deleted): the Worker case
+goes red. Keep the trailing dot (remove `url.hostname = host`): the R46-13 case goes red. `test/ops-screens.test.ts`
+stays green either way (to run).
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/vector-everywhere-deviations.md`, under the EV-08 "Request to Codium" bullet: "Answered on
@@ -198,4 +260,26 @@ red.
   Worker, that applying the switch again normally applies, and that an older call reaching the relay late is ignored
   (`applied: false`), so after a second `failed` the owner sets the flag directly. Not in this branch's files.
 - `docs/vector/build/codium-deviations.md`, R46b: a dated line that the relay carries the same three fixes since
-  2026-11-21 (branch codium-ops-fixes). Not in this branch's files.
+  2026-11-21 (branch codium-ops-fixes), and that R46-2 (resolver streak, `stuck: "resolver"`) and R46-13 (`monitorUrl`
+  drops the trailing dot) are settled with the rulings above. Not in this branch's files.
+- `docs/vector/build/codium-a46-ops-worker-notes.md`: the `state` answer's new optional `resolverStreak`. Branch
+  v2-docs-foldback owns that file this wave.
+- `packages/ops-worker/src/protocol.ts` header (the `state` line): name `resolverStreak` among what `state` answers.
+  A source comment only; not in this branch's files.
+
+## Owner items
+
+- The relay and ops Worker changes (R46 patterns, resolver streak) take effect only after the owner dispatches
+  `vector-hosted-deploy.yml`. Nothing in this branch deploys or changes production configuration.
+- Turning Worker logs on for the relay stays the owner's call (`wrangler.jsonc` `observability`).
+
+## Runs
+
+To be filled by the holder of the Bun turn (one file at a time, `bun test --timeout 30000 <file>` from its package
+folder): `test/codium-owner.test.ts`, `packages/web/test/codium-public.test.ts`,
+`packages/web/src/components/marketing/owner/CodiumOwner.test.ts`, `packages/web/test/codium-owner-guards-doc.test.ts`,
+`packages/relay/test/internal.test.ts`, `packages/relay/test/source.test.ts`, `packages/ops-worker/test/on-call.test.ts`,
+`test/on-call.test.ts`, `test/ops-screens.test.ts`, and as regressions `test/remote-relay-contract.test.ts`,
+`test/remote-ticket-api.test.ts`, `packages/web/test/everywhere-remote-adapter.test.ts`,
+`packages/relay/test/relay.test.ts`, `test/no-personal-paths.test.ts`; typecheck the api (root tsconfig), packages/web,
+packages/relay and packages/ops-worker.

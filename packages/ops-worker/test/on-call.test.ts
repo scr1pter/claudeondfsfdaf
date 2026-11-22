@@ -206,6 +206,34 @@ describe("two failures in a row", () => {
     expect((await harness.state_()).body.monitors[0]).toMatchObject({ state: "unknown", reason: "address" })
   })
 
+  test("R46-2: lookups that keep failing are counted per monitor in state; any other answer ends the count", async () => {
+    const harness = await ultra(["health"])
+    // The resolver (DoH) answers 502 for the host: each check is inconclusive with `resolver`, never probed.
+    harness.net.dns.set(HOST, { fail: true })
+    const monitor = async () => (await harness.state_()).body.monitors[0] as Record<string, unknown>
+    for (let wake = 0; wake < 3; wake++) await harness.fire()
+    expect(harness.net.probes(url("health"))).toBe(0)
+    expect(harness.net.events()).toEqual([])
+    expect(await monitor()).toMatchObject({ state: "unknown", reason: "resolver", resolverStreak: 3 })
+    // A lookup that works and an answer that is inconclusive for another reason (403) ends the run.
+    harness.net.dns.delete(HOST)
+    harness.net.sites.set(url("health"), () => new Response("x", { status: 403 }))
+    await harness.fire()
+    expect(await monitor()).toMatchObject({ reason: "auth" })
+    expect(await monitor()).not.toHaveProperty("resolverStreak")
+    // An ok check ends it too (a new object, so no lookup is cached yet).
+    const other = await ultra(["health"])
+    other.net.dns.set(HOST, { fail: true })
+    await other.fire()
+    await other.fire()
+    expect((await other.state_()).body.monitors[0]).toMatchObject({ reason: "resolver", resolverStreak: 2 })
+    other.net.dns.delete(HOST)
+    await other.fire()
+    const up = (await other.state_()).body.monitors[0] as Record<string, unknown>
+    expect(up).toMatchObject({ state: "up", reason: "status" })
+    expect(up).not.toHaveProperty("resolverStreak")
+  })
+
   test("DNS answers are reused for their TTL, so a host is not looked up on every check", async () => {
     const harness = await ultra(["a", "b"])
     await harness.runFor(10 * 60_000)

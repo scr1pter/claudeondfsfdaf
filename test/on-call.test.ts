@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { RedisClient } from "bun"
 import { handleCodiumOwner } from "../api/_lib/codium-owner-api"
 import { codiumKeyIn } from "../api/_lib/codium-keys"
-import { opsCall, syncOpsKillFlag } from "../api/_lib/ops-worker"
+import { OPS_RESOLVER_STUCK_CHECKS, opsCall, syncOpsKillFlag } from "../api/_lib/ops-worker"
 import { forgetOpsAccount, opsWorkerAccountsKey } from "../api/_lib/ops-accounts"
 import { checkDomain, opsHostname, normalizeDomain, txtValue, type DomainCheck } from "../api/_lib/ops-domains"
 import {
@@ -482,6 +482,56 @@ describe("monitors", () => {
     expect((await cron()).body).toMatchObject({ enabled: true, accounts: 1, checked: 0, workerUpdates: 1 })
     expect((await monitors(world.token(MAX), "GET")).body.synced).toBe(true)
     expect(lastConfig(MAX)?.monitors.map((monitor) => monitor.url)).toEqual(["https://shop.example.com/health"])
+  })
+
+  test("R46-2: a monitor the Worker cannot look up for six checks is marked stuck; a Worker that is down leaves it out", async () => {
+    world.seed(MAX, "vector-100")
+    await world.worker.plan(MAX, "vector-100")
+    await verified(MAX, "shop.example.com")
+    const added = await monitors(world.token(MAX), "POST", { url: "https://shop.example.com/health" })
+    expect(added).toMatchObject({ status: 200, body: { synced: true, monitor: { checked: true } } })
+    const id = added.body.monitor.id as string
+    // The Worker's resolver (DoH) fails for the host. Max checks every 5 minutes.
+    world.worker.net.dns.set("shop.example.com", { fail: true })
+    const run = (ms: number) => world.worker.runFor(ms, (to) => world.advance(to - world.now))
+    const listed = async () => {
+      const answer = await monitors(world.token(MAX), "GET")
+      expect(answer.status).toBe(200)
+      return answer.body.monitors as Record<string, unknown>[]
+    }
+    await run(10 * 60_000)
+    const early = (await workerState(MAX)).monitors[0] as { id: string; resolverStreak?: number }
+    expect(early.resolverStreak).toBeGreaterThan(0)
+    expect(early.resolverStreak).toBeLessThan(OPS_RESOLVER_STUCK_CHECKS)
+    expect((await listed())[0]).not.toHaveProperty("stuck")
+    await run(30 * 60_000)
+    const late = (await workerState(MAX)).monitors[0] as { id: string; resolverStreak?: number }
+    expect(late.resolverStreak).toBeGreaterThanOrEqual(OPS_RESOLVER_STUCK_CHECKS)
+    expect((await listed())[0]).toEqual({
+      id,
+      url: "https://shop.example.com/health",
+      addedAt: expect.any(Number),
+      domainVerified: true,
+      checked: true,
+      stuck: "resolver",
+    })
+    // The Worker unreachable: the list still answers 200, without the field.
+    world.worker.down = true
+    expect((await listed())[0]).not.toHaveProperty("stuck")
+    world.worker.down = false
+    // A lookup that works again ends the run, and the mark goes with it.
+    world.worker.net.dns.delete("shop.example.com")
+    await run(5 * 60_000)
+    expect((await listed())[0]).not.toHaveProperty("stuck")
+  })
+
+  test("R46-13: a monitor URL keeps the host it checked, without a trailing dot", () => {
+    expect(monitorUrl("https://example.com./x")).toBe("https://example.com/x")
+    expect(monitorUrl("https://Shop.Example.COM.:443/health#top")).toBe("https://shop.example.com/health")
+    // The Worker verifies the dotless host, so it is the name the API now stores and sends.
+    const target = probeTarget("https://example.com./x")
+    expect(target.ok && target.host).toBe("example.com")
+    expect(new URL(monitorUrl("https://example.com./x")!).hostname).toBe("example.com")
   })
 })
 
