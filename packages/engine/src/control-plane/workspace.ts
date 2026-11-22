@@ -39,6 +39,7 @@ import { WorkspaceV2 } from "@vectordevai/core/workspace"
 import { Session } from "@/session/session"
 import { BackgroundJob } from "@/background/job"
 import { SessionPrompt } from "@/session/prompt"
+import { UnattendedShell } from "@/session/unattended-shell"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { SessionID } from "@/session/schema"
 import { NotFoundError } from "@/storage/storage"
@@ -61,6 +62,15 @@ export const ConnectionStatus = WorkspaceEvent.ConnectionStatus
 export type ConnectionStatus = WorkspaceEvent.ConnectionStatus
 
 export const Event = WorkspaceEvent
+
+// EV-16: why a remote workspace's event was not replayed, as a short code for the log.
+const REPLAY_REFUSALS = new Map<string, string>([
+  [UnattendedShell.OWNER_ONLY, "owner-only"],
+  [UnattendedShell.INVALID, "invalid-marks"],
+  [UnattendedShell.FIXED, "marks-fixed"],
+  [UnattendedShell.KEPT, "marked-lineage"],
+  [UnattendedShell.LINEAGE, "lineage-unreadable"],
+])
 
 function fromRow(row: typeof WorkspaceTable.$inferSelect): Info {
   return {
@@ -373,6 +383,23 @@ const layer = Layer.effect(
         )
       })
 
+    // EV-16: a remote workspace is the owner's own engine, so its events replay as the owner's (owner = true), but
+    // never past the unattended marks, as handlers/sync.ts checks a replay sent here: a replayed update that adds,
+    // changes or drops a mark, a deletion in a marked lineage and a move of one are refused. A refused event is skipped
+    // with a fixed warning, as a replay that fails is. This answers whether the event may replay.
+    const replayable = (space: Info, event: { readonly type: string; readonly data: unknown }) =>
+      UnattendedShell.replayRefusal(session, [event], true).pipe(
+        Effect.catchTag("UnattendedShell.LineageError", (error) => Effect.succeed(error.message)),
+        Effect.flatMap((reason) =>
+          reason === undefined
+            ? Effect.succeed(true)
+            : Effect.logWarning("workspace replay refused", {
+                workspaceID: space.id,
+                reason: REPLAY_REFUSALS.get(reason) ?? "refused",
+              }).pipe(Effect.as(false)),
+        ),
+      )
+
     const syncHistory = Effect.fn("Workspace.syncHistory")(function* (
       space: Info,
       url: URL | string,
@@ -415,21 +442,31 @@ const layer = Layer.effect(
 
       const history = (yield* response.json) as HistoryEvent[]
 
+      // EV-16: once a session's event is refused, that session's later events in this history are skipped too. They
+      // follow the refused one, so each would fail on its sequence and stop the replay of every event after it.
+      const refused = new Set<string>()
       yield* Effect.forEach(
         history,
         (event) =>
-          events
-            .replay(
-              {
-                id: EventV2.ID.make(event.id),
-                aggregateID: event.aggregate_id,
-                seq: event.seq,
-                type: event.type,
-                data: event.data,
-              },
-              { publish: true, ownerID: space.id },
-            )
-            .pipe(Effect.provideService(WorkspaceRef, space.id)),
+          Effect.gen(function* () {
+            if (refused.has(event.aggregate_id)) return
+            if (!(yield* replayable(space, event))) {
+              refused.add(event.aggregate_id)
+              return
+            }
+            yield* events
+              .replay(
+                {
+                  id: EventV2.ID.make(event.id),
+                  aggregateID: event.aggregate_id,
+                  seq: event.seq,
+                  type: event.type,
+                  data: event.data,
+                },
+                { publish: true, ownerID: space.id },
+              )
+              .pipe(Effect.provideService(WorkspaceRef, space.id))
+          }),
         { discard: true },
       )
     })
@@ -470,6 +507,7 @@ const layer = Layer.effect(
               if (payload.type === "server.heartbeat") return
 
               if (payload.type === "sync" && payload.syncEvent) {
+                if (!(yield* replayable(space, payload.syncEvent))) return
                 const failed = yield* events.replay(payload.syncEvent, { publish: true, ownerID: space.id }).pipe(
                   Effect.as(false),
                   Effect.catchCause((error) =>
