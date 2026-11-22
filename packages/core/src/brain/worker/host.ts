@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { Worker } from "node:worker_threads"
 import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect"
 import { makeGlobalNode } from "../../effect/app-node"
+import { WorkerSettled } from "../../util/worker-settled"
 import { BrainWorkerEntry } from "./entry"
 import { BrainWorkerProtocol } from "./protocol"
 import { BrainOcr } from "../document/ocr"
@@ -272,13 +273,18 @@ function make(bundled: string | undefined, options: Options) {
         bundled !== undefined
           ? new Worker(bundled, { eval: true, execArgv: [], resourceLimits: RESOURCES })
           : new Worker(ENTRY, { execArgv: [], resourceLimits: RESOURCES })
+      // Bun crashes the process when a worker is terminated while its entry module still loads, so a worker that has
+      // not sent `ready` is terminated only once it is online, has failed or has exited (util/worker-settled.ts).
+      const terminate = WorkerSettled.thread(worker)
       ocr.set(worker, BrainOcr.host(worker))
       state.threads++
-      // An idle worker never keeps a CLI process alive; a request's own timer does while it waits.
+      // An idle worker never keeps a CLI process alive; a request's own timer does while it waits. That includes a
+      // worker that never settles after a failed start, which is never terminated.
       worker.unref()
       const started = { done: false }
+      // The start still fails at the same deadline; only the terminate waits for the worker to settle.
       const timer = setTimeout(() => {
-        void worker.terminate()
+        void terminate()
         reject(new Error(`it did not start within ${Math.round(ready / 1000)} seconds`))
       }, ready)
       worker.on("message", (message: unknown) => {
