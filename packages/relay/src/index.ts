@@ -9,8 +9,18 @@
 // The relay forwards only ciphertext and the API's signed job offers, and never logs a ticket, an account, an offer
 // or a frame.
 
-import { AccountRelay, INTERNAL_ACTIONS, KILL_KEY, NONCE_HEADER, TICKET_HEADER, answer, failure } from "./account-relay"
-import { internalSecret, verifyInternalSignature } from "./internal"
+import {
+  AccountRelay,
+  INTERNAL_ACTIONS,
+  KILL_KEY,
+  NONCE_HEADER,
+  SIGNED_AT_HEADER,
+  TICKET_HEADER,
+  answer,
+  failure,
+} from "./account-relay"
+import { readPrefix } from "./bytes"
+import { INTERNAL_HEADERS, internalSecret, verifyInternalSignature } from "./internal"
 import { RELAY_LIMITS } from "./limits"
 import { CLOSE, CLOSE_REASON, CONNECT_PATH, RELAY_SUBPROTOCOL } from "./protocol"
 import { workersRuntime, type Env, type Runtime } from "./runtime"
@@ -80,14 +90,21 @@ async function internal(request: Request, env: Env, runtime: Runtime, url: URL):
   if (!secret) return failure(503, "INTERNAL_UNAVAILABLE")
   const declared = Number(request.headers.get("content-length") ?? "0")
   if (declared > RELAY_LIMITS.internalBodyBytes) return failure(413, "INTERNAL_TOO_LARGE")
-  const body = new Uint8Array(await request.arrayBuffer())
-  if (body.byteLength > RELAY_LIMITS.internalBodyBytes) return failure(413, "INTERNAL_TOO_LARGE")
+  // R46 (as the ops Worker's R46b): a body sent without a length (or with a false one) is read only to the limit and
+  // one byte more, then cancelled, so an unsigned caller cannot make the Worker hold more than that.
+  const read = await readPrefix(request.body, RELAY_LIMITS.internalBodyBytes + 1)
+  if (!read) return failure(400, "INTERNAL_BAD_REQUEST")
+  if (!read.complete) return failure(413, "INTERNAL_TOO_LARGE")
+  const body = read.bytes
   const check = await verifyInternalSignature(
     secret,
     { method: request.method, path: `${url.pathname}${url.search}`, headers: request.headers, body },
     runtime.now(),
   )
   if (!check.ok) return failure(401, "INTERNAL_SIGNATURE_INVALID")
+  // When the API signed the call, in ms: the timestamp the signature just covered (whole seconds, checked there). The
+  // object orders the kill flag by it.
+  const signedAt = Number(request.headers.get(INTERNAL_HEADERS.timestamp)?.trim()) * 1000
   let parsed: unknown
   try {
     parsed = JSON.parse(new TextDecoder().decode(body))
@@ -104,10 +121,16 @@ async function internal(request: Request, env: Env, runtime: Runtime, url: URL):
     name = handle
   }
   const stub = env.ACCOUNT_RELAY.get(env.ACCOUNT_RELAY.idFromName(name))
+  // A fresh request: nothing the caller sent reaches the object except the checked body, its nonce and when it was
+  // signed.
   return stub.fetch(
     new Request(`https://relay.invalid/internal/${action}`, {
       method: "POST",
-      headers: { "content-type": "application/json", [NONCE_HEADER]: check.nonce },
+      headers: {
+        "content-type": "application/json",
+        [NONCE_HEADER]: check.nonce,
+        [SIGNED_AT_HEADER]: String(signedAt),
+      },
       body: JSON.stringify(parsed),
     }),
   )

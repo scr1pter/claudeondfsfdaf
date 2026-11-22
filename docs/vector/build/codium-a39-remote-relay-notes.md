@@ -21,6 +21,11 @@ A39 builds on A37 (the internal HMAC). It adds `packages/relay`, a Cloudflare Wo
 | CI            | `.github/workflows/vector-codium.yml` adds a `relay` typecheck and a `relay` job: `bun run dry-run` (`wrangler deploy --dry-run`), then `bun run smoke` (`e2e/relay-smoke.ts` under `wrangler dev --local` with throwaway keys). The test picker already runs `packages/relay/test/*.test.ts` and the new root test.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Docs          | `docs/vector/MODEL-PLANS.md` (relay bullet, Worker settings). `docs/vector/owner-actions/remote.md` (new: KV, keys, secrets, deploy, kill flag, rotation, fair use).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
+*2026-11-21 note (R46, branch codium-ops-fixes):* the Worker now reads an internal body only to the limit and one byte
+more and cancels the rest (`readPrefix` in `src/bytes.ts`), so a body sent without a length cannot make it hold more;
+the `flags` action is ordered by when the API signed it (an older call answers the newest flag with `applied: false`);
+and `wrangler.jsonc` sets `observability: { enabled: false }`. See `v2-p0/codium-ops-fixes.md`.
+
 Edits to `api/_lib/model-plan-*.ts`: none.
 
 ## Interfaces for later packages

@@ -81,6 +81,13 @@ describe("wrangler.jsonc", () => {
     expect(value.kv_namespaces.map((entry: { binding: string }) => entry.binding)).toEqual(["REMOTE_FLAGS"])
   })
 
+  test("R46: Workers Logs and traces stay off until the owner turns them on here", async () => {
+    // Explicit, as in the ops Worker's wrangler.jsonc (R46b): each deploy applies this file, so a dashboard toggle does
+    // not survive it, and false equals the platform's default today.
+    const { value } = await config()
+    expect(value.observability).toEqual({ enabled: false })
+  })
+
   test("holds no secret: the keys are set with wrangler secret put", async () => {
     const { value, text } = await config()
     expect(value.vars).toBeUndefined()

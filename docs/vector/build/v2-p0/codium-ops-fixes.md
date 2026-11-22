@@ -121,6 +121,68 @@ requests to Codium in `vector-everywhere-deviations.md` (EV-05 and EV-06, "Reque
 
 **Mutation (to run).** Delete the `everywhere` row: the first case goes red with `["everywhere"]`.
 
+## 2026-11-21, relay-r46-patterns: the relay takes the ops Worker's three R46b fixes
+
+**The gap** (the three patterns R46b fixed in the ops Worker, `codium-deviations.md` R46b; listed for the lead in
+`codium-p7-repairs.md` "For the lead"):
+
+- Body (R46-16): `internal()` in `packages/relay/src/index.ts` trusted `content-length` and otherwise called
+  `request.arrayBuffer()`, so a body sent with no length (chunked) was read whole before the 16 KiB check. The route is
+  reachable unsigned on `workers.dev`.
+- Flags order (R46-22): `AccountRelay.flags()` applied `kill` in arrival order; the signed time never reached the
+  object, so a delayed retry could undo a newer switch change.
+- Observability (R46-19): `packages/relay/wrangler.jsonc` had no `observability` key.
+
+**The fix (mirrors the ops Worker).**
+
+- `packages/relay/src/bytes.ts` gains `readPrefix`, a copy of `packages/ops-worker/src/bytes.ts`'s (the relay imports
+  nothing outside its folder; `test/source.test.ts` checks that). `internal()` keeps the `content-length` early
+  refusal, then reads `readPrefix(request.body, RELAY_LIMITS.internalBodyBytes + 1)`: a failed read answers 400
+  `INTERNAL_BAD_REQUEST`, an overflow 413 `INTERNAL_TOO_LARGE` (the stream is cancelled after limit + 1 bytes), and a
+  body of exactly the limit is still taken.
+- Signed time: `internal()` forwards when the API signed the call to the object in the new header
+  `x-vector-relay-signed-at` (`SIGNED_AT_HEADER` in `account-relay.ts`), in ms. It is the timestamp header the
+  signature has just covered (whole seconds, already checked by `verifyInternalSignature`). `verifyInternalSignature`'s
+  return shape is unchanged (`{ ok: true, nonce }`), unlike the ops Worker's `signedAt`: the root
+  `test/remote-relay-contract.test.ts` pins that exact shape and is outside this branch's files.
+- `AccountRelay.internal()` refuses a `flags` call whose signed-at header is missing or not a whole number with 401
+  `INTERNAL_SIGNATURE_INVALID`, before its nonce is recorded. Other actions do not read the header, so the tests'
+  direct object calls (`Harness.internal`) are unchanged.
+- `AccountRelay.flags(body, signedAt)` is the ops Worker's `flags()` line for line: it stores meta `flags` =
+  `{ kill, signedAt }` before the KV write (the order is claimed first), and a call signed before the newest applied one
+  answers `{ kill: <newest applied>, applied: false }` with KV unchanged. Calls signed in the same second apply in the
+  order they arrive (the comparison is strict).
+- `wrangler.jsonc`: `"observability": { "enabled": false }` with the ops Worker's comment. Ruling recorded: explicit
+  `false` equals today's default, so no production behaviour changes; turning Worker logs on is the owner's call.
+- `api/_lib/remote-relay.ts` is not changed (it is not in this branch): `relayKillFlag` reads only `answer.kill` and
+  throws when it differs from the value asked for, so an ignored older call that asked for the other value is reported
+  as `failed`, as the ops side does, and one that asked for the newest value reads as `updated`. Checked.
+
+**Tests.**
+
+- `packages/relay/test/internal.test.ts`, "R46: a body sent with no length is read only to the limit and one more byte,
+  and the rest is cancelled": a 1 MiB body in 1 KiB chunks with no `content-length` answers 413 after 17 pulls (the
+  first chunk past limit + 1 bytes) and one cancel, and reaches no object; a signed body of exactly 16 KiB sent the
+  same way answers 200 and is not cancelled.
+- Same file, "R46: a delayed call to the kill flag cannot undo a newer one, either way": a clear signed now applies; a
+  raise signed 100 s earlier answers `{ kill: false, applied: false }` and KV keeps no `kill`; then a newer raise
+  applies, a clear signed 30 s before it answers `{ kill: true, applied: false }` and KV keeps `1`; a same-second clear
+  applies.
+- Same file, "R46: the object refuses a kill-flag call that does not say when it was signed": a direct object call
+  with no, empty, non-numeric, fractional or negative signed-at answers 401 and KV is untouched.
+- `packages/relay/test/source.test.ts`, "R46: Workers Logs and traces stay off until the owner turns them on here":
+  `observability` is `{ enabled: false }`.
+- The worker helper's `call` in `internal.test.ts` takes an optional `now` to sign at another time (test-only).
+
+**Red-before (to run).** Revert `packages/relay/src/index.ts`, `packages/relay/src/account-relay.ts`,
+`packages/relay/src/bytes.ts` and `packages/relay/wrangler.jsonc` to `edbc4a8c3`: the body case reads all 1,025 pulls
+with no cancel, the flags case gets `{ kill: true }` where `applied: false` was expected, the direct-call case gets
+200, and the source case finds `observability` undefined.
+
+**Mutations (to run).** Restore `new Uint8Array(await request.arrayBuffer())` with its byte-length check in place of
+`readPrefix`: the body case goes red. Drop the `signedAt < newest.signedAt` comparison in `flags()`: the flags case goes
+red.
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/vector-everywhere-deviations.md`, under the EV-08 "Request to Codium" bullet: "Answered on
@@ -132,3 +194,8 @@ requests to Codium in `vector-everywhere-deviations.md` (EV-05 and EV-06, "Reque
   bullets: "Done for codium-a39-remote-relay-notes.md on 2026-11-21 by branch codium-ops-fixes (codium-doc-annotations)."
   The other anchors EV-06 lists (MODEL-PLANS.md :127, codium-deviations.md :882-883, codium-build-spec.md :539 and
   :801) are outside this branch's files; codium-build-spec.md belongs to branch codium-server-review this wave.
+- `docs/vector/owner-actions/remote.md` :66 ("Normally"): add, as `owner-actions/hosted-ops.md` says for the ops
+  Worker, that applying the switch again normally applies, and that an older call reaching the relay late is ignored
+  (`applied: false`), so after a second `failed` the owner sets the flag directly. Not in this branch's files.
+- `docs/vector/build/codium-deviations.md`, R46b: a dated line that the relay carries the same three fixes since
+  2026-11-21 (branch codium-ops-fixes). Not in this branch's files.

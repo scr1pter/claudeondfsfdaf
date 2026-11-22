@@ -39,6 +39,8 @@ import { accountHandle, importTicketKeys, verifyTicket, type TicketClaims } from
 export const TICKET_HEADER = "x-vector-relay-ticket"
 /** The internal request's nonce, which the object records so a signed request is applied once. */
 export const NONCE_HEADER = "x-vector-relay-nonce"
+/** When the API signed the internal request (ms, from the signature the Worker checked). It orders the kill flag. */
+export const SIGNED_AT_HEADER = "x-vector-relay-signed-at"
 /** REMOTE_FLAGS key whose value "1" turns the relay off. */
 export const KILL_KEY = "kill"
 /** Meters of a period are kept this long past its end (as the API's meters are). */
@@ -660,7 +662,14 @@ export class AccountRelay {
 
   private async internal(action: string, request: Request, now: number): Promise<Response> {
     const nonce = request.headers.get(NONCE_HEADER) ?? ""
-    if (!NONCE.test(nonce) || !this.once(`n:${nonce}`, now + INTERNAL_NONCE_KEEP_MS, now))
+    // R46: the kill flag is ordered by when the API signed each call, so a flags call must say when (the Worker does).
+    const signedAtText = request.headers.get(SIGNED_AT_HEADER) ?? ""
+    const signedAt = /^\d{1,16}$/.test(signedAtText) ? Number(signedAtText) : Number.NaN
+    if (
+      !NONCE.test(nonce) ||
+      (action === "flags" && !Number.isSafeInteger(signedAt)) ||
+      !this.once(`n:${nonce}`, now + INTERNAL_NONCE_KEEP_MS, now)
+    )
       return failure(401, "INTERNAL_SIGNATURE_INVALID")
     let body: Record<string, unknown>
     try {
@@ -685,7 +694,7 @@ export class AccountRelay {
         case "revoke-device":
           return this.revokeDevice(body, now)
         case "flags":
-          return await this.flags(body)
+          return await this.flags(body, signedAt)
         case "job-offer":
           return await this.jobOffer(body, now)
         default:
@@ -860,9 +869,19 @@ export class AccountRelay {
     return answer({ erased: true })
   }
 
-  /** The Worker's kill flag, written by the API when the owner's `remote` switch changes (any account's object). */
-  private async flags(body: Record<string, unknown>) {
+  /**
+   * The Worker's kill flag, written by the API when the owner's `remote` switch changes (through the control object).
+   * R46, as the ops Worker's flags (R46b): ordered by when the API signed each call, either way. A call signed before
+   * the newest one applied (a delayed retry, or a call the API gave up on and reported as failed) is ignored and
+   * answers the newest call's flag, with `applied: false`. Calls signed in the same second apply in the order they
+   * arrive. The order is claimed before the KV write, so a delayed call that arrives while a newer one writes is
+   * ignored too.
+   */
+  private async flags(body: Record<string, unknown>, signedAt: number) {
     if (typeof body.kill !== "boolean") return failure(400, "INTERNAL_BAD_REQUEST")
+    const newest = this.meta<{ kill: boolean; signedAt: number }>("flags")
+    if (newest && signedAt < newest.signedAt) return answer({ kill: newest.kill, applied: false })
+    this.setMeta("flags", { kill: body.kill, signedAt })
     if (body.kill) await this.env.REMOTE_FLAGS.put(KILL_KEY, "1")
     else await this.env.REMOTE_FLAGS.delete(KILL_KEY)
     return answer({ kill: body.kill })

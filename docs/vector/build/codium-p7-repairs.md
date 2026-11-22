@@ -1235,7 +1235,10 @@ API". `protocol.ts` (still importing nothing) names the case-folded release dedu
   - Relay (A39), the same three patterns: `packages/relay/src/index.ts:81-84` reads the whole body before its check
     (R46-16); `packages/relay/src/account-relay.ts:810-815` applies flags in arrival order (R46-22);
     `packages/relay/wrangler.jsonc` has no observability setting (R46-19). Its index also exports the functions
-    `handleRequest` and `offeredTicket` (`:32`, `:41`), which workerd accepts.
+    `handleRequest` and `offeredTicket` (`:32`, `:41`), which workerd accepts. **Fixed 21 Nov 2026
+    (`codium-ops-fixes`):** the relay reads an internal body only to the limit and one byte more (`readPrefix`, as
+    R46b), orders the kill flag by the signed time with `applied: false` for an older call, and its wrangler.jsonc sets
+    `observability: { enabled: false }`; the exports are unchanged. See `v2-p0/codium-ops-fixes.md`.
   - `api/_lib/ops-cleanup.ts:94` skips the Worker's erase silently when `!opsErasable()`: if the Worker's address or
     secret was removed after an account used ops, deletion finishes while the Worker may still hold its data.
     Proposed: keep the erase pending for accounts in `ops:accounts`. **Fixed 21 Nov 2026 (`codium-api-fixes`):** an

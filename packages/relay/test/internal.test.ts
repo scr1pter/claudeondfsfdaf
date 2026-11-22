@@ -174,7 +174,7 @@ describe("internal routes", () => {
     const call = async (
       action: string,
       body: unknown,
-      input: { headers?: Record<string, string>; method?: string; raw?: string } = {},
+      input: { headers?: Record<string, string>; method?: string; raw?: string; now?: number } = {},
     ) => {
       const text = input.raw ?? JSON.stringify(body)
       const path = `/internal/v1/${action}`
@@ -182,7 +182,7 @@ describe("internal routes", () => {
         method: input.method ?? "POST",
         path,
         body: text,
-        now: clock.now,
+        now: input.now ?? clock.now,
       })
       const response = await handleRequest(
         new Request(`https://relay.example${path}`, {
@@ -336,7 +336,94 @@ describe("internal routes", () => {
     expect(new Set(namespace.calls.map((entry) => entry.name))).toEqual(new Set(["control"]))
     expect((await call("flags", { kill: "yes" })).status).toBe(400)
   })
+
+  test("R46: a body sent with no length is read only to the limit and one more byte, and the rest is cancelled", async () => {
+    const { env, runtime, clock, namespace } = await worker()
+    const large = trickle(new Uint8Array(1024 * 1024).fill(0x20))
+    const request = new Request("https://relay.example/internal/v1/presence", { method: "POST", body: large.body })
+    expect(request.headers.get("content-length")).toBeNull()
+    const refused = await handleRequest(request, env, runtime)
+    // 1 KiB chunks: the read stops at the first chunk that brings it past the limit (limit + 1 bytes), then cancels.
+    const pulls = Math.ceil((RELAY_LIMITS.internalBodyBytes + 1) / 1024)
+    expect({ status: refused.status, ...large.counts }).toEqual({ status: 413, pulled: pulls, cancelled: 1 })
+    expect(namespace.calls).toHaveLength(0)
+    // A signed body of exactly the limit, sent the same way, is still taken.
+    const prefix = JSON.stringify({ account: ACCOUNT, pad: "" })
+    const text = JSON.stringify({ account: ACCOUNT, pad: "x".repeat(RELAY_LIMITS.internalBodyBytes - prefix.length) })
+    expect(utf8(text).byteLength).toBe(RELAY_LIMITS.internalBodyBytes)
+    const path = "/internal/v1/presence"
+    const signed = await signInternal(INTERNAL_SECRET, { method: "POST", path, body: text, now: clock.now })
+    const exact = trickle(utf8(text))
+    const taken = await handleRequest(
+      new Request(`https://relay.example${path}`, { method: "POST", headers: signed, body: exact.body }),
+      env,
+      runtime,
+    )
+    expect(taken.status).toBe(200)
+    expect(exact.counts.cancelled).toBe(0)
+  })
+
+  test("R46: a delayed call to the kill flag cannot undo a newer one, either way", async () => {
+    const { call, kv, clock } = await worker()
+    const flags = async (kill: boolean, signedAt = clock.now) => {
+      const result = await call("flags", { kill }, { now: signedAt })
+      return { status: result.status, body: result.body }
+    }
+    // A clear signed now applies. A raise signed 100 s earlier that arrives after it is ignored; KV keeps the clear.
+    expect(await flags(false)).toEqual({ status: 200, body: { kill: false } })
+    expect(await flags(true, clock.now - 100_000)).toEqual({ status: 200, body: { kill: false, applied: false } })
+    expect(kv.values.has("kill")).toBe(false)
+    // The other way: a newer raise applies, and a clear signed before it is ignored.
+    clock.now += 1_000
+    expect(await flags(true)).toEqual({ status: 200, body: { kill: true } })
+    expect(await flags(false, clock.now - 30_000)).toEqual({ status: 200, body: { kill: true, applied: false } })
+    expect(kv.values.get("kill")).toBe("1")
+    // Calls signed in the same second apply in the order they arrive.
+    expect(await flags(false)).toEqual({ status: 200, body: { kill: false } })
+    expect(kv.values.has("kill")).toBe(false)
+  })
+
+  test("R46: the object refuses a kill-flag call that does not say when it was signed", async () => {
+    const { env, kv } = await worker()
+    const stub = env.ACCOUNT_RELAY.get(env.ACCOUNT_RELAY.idFromName("control"))
+    for (const signedAt of [undefined, "", "soon", "1.5", "-1"]) {
+      const response = await stub.fetch(
+        new Request("https://relay.invalid/internal/flags", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-vector-relay-nonce": token() + token(),
+            ...(signedAt === undefined ? {} : { "x-vector-relay-signed-at": signedAt }),
+          },
+          body: JSON.stringify({ kill: true }),
+        }),
+      )
+      expect([signedAt, response.status]).toEqual([signedAt, 401])
+    }
+    expect(kv.values.has("kill")).toBe(false)
+  })
 })
+
+/** A body that arrives in 1 KiB chunks only as it is read (nothing is queued ahead), counting the reads and cancels. */
+function trickle(bytes: Uint8Array) {
+  const counts = { pulled: 0, cancelled: 0 }
+  let offset = 0
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        counts.pulled++
+        if (offset >= bytes.byteLength) return controller.close()
+        controller.enqueue(bytes.slice(offset, offset + 1024))
+        offset += 1024
+      },
+      cancel() {
+        counts.cancelled++
+      },
+    },
+    { highWaterMark: 0 },
+  )
+  return { body, counts }
+}
 
 describe("presence honours the kill flag and the suspension (R-C4)", () => {
   // The API's signed presence call through the real Worker to the account's object, the path relayPresence takes.
