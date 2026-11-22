@@ -190,6 +190,8 @@ export function createRemoteLink(deps: LinkDependencies) {
     heartbeat?: ReturnType<typeof setInterval>
     refresher?: ReturnType<typeof setInterval>
     jobsRefresher?: ReturnType<typeof setInterval>
+    /** EV-11: the one retry of a jobs-only refresh whose mint failed. */
+    refreshRetry?: ReturnType<typeof setTimeout>
     flusher?: ReturnType<typeof setTimeout>
     retry?: ReturnType<typeof setTimeout>
     failures: number
@@ -550,6 +552,11 @@ export function createRemoteLink(deps: LinkDependencies) {
     }
   }
 
+  const clearRefreshRetry = () => {
+    if (state.refreshRetry) clearTimeout(state.refreshRetry)
+    state.refreshRetry = undefined
+  }
+
   // A phone arriving asks for a fresh ticket, and one is sent every four minutes while a phone stays attached, so this
   // computer's frames are never refused for a lapsed ticket.
   //
@@ -570,17 +577,36 @@ export function createRemoteLink(deps: LinkDependencies) {
     if (!jobs && state.jobsRefresher) {
       clearInterval(state.jobsRefresher)
       state.jobsRefresher = undefined
+      clearRefreshRetry()
     }
     if (lapsed) void refresh()
   }
 
-  const refresh = async () => {
+  // EV-11: a connection kept only for jobs refreshes every 12 hours, so two failed mints in a row would let its ticket
+  // lapse and the relay close it TICKET_EXPIRED. A refresh there whose mint answers `unavailable`, or throws, is tried
+  // once more after the mint's own delay (a minute when it gave none), at most 30 minutes later; a retry that fails
+  // waits for the next 12-hour refresh. Signed out, out of plan and Local-off are not retried (another try is refused
+  // the same way). A refresh that succeeds drops a pending retry, and a close, want(false) or stop() clears it.
+  const refresh = async (retry = false) => {
     const socket = state.socket
     const identity = state.identity
     if (!socket || !identity) return
     const ticket = await mint(identity).catch(() => undefined)
-    if (ticket && "ticket" in ticket && state.socket === socket && socket.readyState === 1)
-      socket.send(JSON.stringify({ t: "refresh", ticket: ticket.ticket }))
+    if (ticket && "ticket" in ticket) {
+      clearRefreshRetry()
+      if (state.socket === socket && socket.readyState === 1)
+        socket.send(JSON.stringify({ t: "refresh", ticket: ticket.ticket }))
+      return
+    }
+    if (retry || state.socket !== socket || !jobsOnly() || (ticket && ticket.refused !== "unavailable")) return
+    clearRefreshRetry()
+    state.refreshRetry = setTimeout(
+      () => {
+        state.refreshRetry = undefined
+        if (jobsOnly()) void refresh(true)
+      },
+      Math.min(ticket?.retryMs || 60_000, 30 * 60_000),
+    )
   }
 
   type Minted = { ticket: string; url: string } | { refused: RemoteState; message?: string; retryMs: number }
@@ -770,6 +796,7 @@ export function createRemoteLink(deps: LinkDependencies) {
     if (state.refresher) clearInterval(state.refresher)
     if (state.jobsRefresher) clearInterval(state.jobsRefresher)
     if (state.flusher) clearTimeout(state.flusher)
+    clearRefreshRetry()
     state.heartbeat = undefined
     state.refresher = undefined
     state.jobsRefresher = undefined

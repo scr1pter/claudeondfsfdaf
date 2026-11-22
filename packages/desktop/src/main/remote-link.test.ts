@@ -554,6 +554,115 @@ describe("jobs (R-C2)", () => {
     }
   })
 
+  // EV-11: one bounded retry for a jobs-only refresh whose mint failed.
+  const minted = (count: number) => Response.json({ ticket: `vt1.ticket-${count}`, url: RELAY, protocol: "vector.v1" })
+
+  test("a jobs-only refresh whose mint fails is tried once more after its delay, never a third time, and stop() clears it", async () => {
+    const hour = 60 * 60_000
+    const want = { value: false }
+    const unavailable = () => Response.json({ error: { code: "UNAVAILABLE" } }, { status: 503 })
+    // 1 connects. 2 (at 12 h) is a 503, whose delay is 10 minutes; 3, its retry, succeeds. 4 (at 24 h) cannot reach
+    // vectordev.ai (a one-minute delay), and 5, its retry, is a 503: nothing more until 6 (at 36 h), another 503.
+    const answers: Record<number, () => Response> = {
+      2: unavailable,
+      4: () => {
+        throw new TypeError("fetch failed")
+      },
+      5: unavailable,
+      6: unavailable,
+    }
+    const env = setup({
+      jobs: { want: () => want.value, offer: () => {} },
+      // The app's own timing: a 25-s ping and the 12-hour jobs cadence.
+      timing: {},
+      ticket: (count) => answers[count]?.() ?? minted(count),
+    })
+    // The identity's keys are made under real timers.
+    await env.link.setEnabled(true)
+    jest.useFakeTimers()
+    try {
+      want.value = true
+      await env.link.jobsChanged()
+      await turns(() => env.sockets.length === 1)
+      env.socket().open(env.stored.value!.device)
+      await turns(() => env.link.status().state === "online")
+      const advance = async (ms: number) => {
+        jest.advanceTimersByTime(ms)
+        await flush()
+      }
+      const refreshes = () =>
+        env
+          .socket()
+          .texts()
+          .filter((text) => text.includes('"refresh"'))
+          .map((text) => JSON.parse(text).ticket)
+      await advance(12 * hour)
+      expect([env.tickets(), refreshes()]).toEqual([2, []])
+      await advance(10 * 60_000 - 1)
+      expect(env.tickets()).toBe(2)
+      await advance(1)
+      expect([env.tickets(), refreshes()]).toEqual([3, ["vt1.ticket-3"]])
+      await advance(12 * hour - 10 * 60_000)
+      expect(env.tickets()).toBe(4)
+      await advance(60_000)
+      expect(env.tickets()).toBe(5)
+      // The retry failed too: no third attempt before the next 12-hour refresh.
+      await advance(12 * hour - 60_000 - 1)
+      expect(env.tickets()).toBe(5)
+      await advance(1)
+      expect([env.tickets(), refreshes()]).toEqual([6, ["vt1.ticket-3"]])
+      // 6's retry is pending. A minute passes, so the mint's 15-s request timeout (a timer too) has lapsed; then stop()
+      // leaves no timer of the link running, the retry included.
+      await advance(60_000)
+      env.link.stop()
+      expect(jest.getTimerCount()).toBe(0)
+      await advance(hour)
+      expect(env.tickets()).toBe(6)
+    } finally {
+      env.link.stop()
+      jest.useRealTimers()
+    }
+  })
+
+  test("a jobs-only refresh refused for the plan, the sign-in or Vector Local is not retried before the next one", async () => {
+    const hour = 60 * 60_000
+    const want = { value: false }
+    const answers: Record<number, () => Response> = {
+      2: () => Response.json({ error: { code: "NOT_IN_PLAN" } }, { status: 403 }),
+      3: () => Response.json({ error: { code: "UNAUTHORIZED" } }, { status: 401 }),
+      4: () => {
+        throw Object.assign(new Error("Vector Local blocks this request"), { name: "EgressBlocked" })
+      },
+    }
+    const env = setup({
+      jobs: { want: () => want.value, offer: () => {} },
+      timing: {},
+      ticket: (count) => answers[count]?.() ?? minted(count),
+    })
+    await env.link.setEnabled(true)
+    jest.useFakeTimers()
+    try {
+      want.value = true
+      await env.link.jobsChanged()
+      await turns(() => env.sockets.length === 1)
+      env.socket().open(env.stored.value!.device)
+      await turns(() => env.link.status().state === "online")
+      for (let step = 0; step < 36; step++) {
+        jest.advanceTimersByTime(hour)
+        await flush()
+      }
+      // One mint at each 12-hour refresh (12, 24 and 36 h), and none in between.
+      expect(env.tickets()).toBe(4)
+      jest.advanceTimersByTime(60_000)
+      await flush()
+      env.link.stop()
+      expect(jest.getTimerCount()).toBe(0)
+    } finally {
+      env.link.stop()
+      jest.useRealTimers()
+    }
+  })
+
   test("the jobs cadence starts only once the relay's hello arrives", async () => {
     const env = setup({
       jobs: { want: () => true, offer: () => {} },

@@ -187,6 +187,36 @@ before, so no existing case changes meaning.
 - Mutation: remove the `readRemoteSwitch` read; the case goes red.
 - Recorded: (verifier)
 
+## 2026-11-21, EV-11-refresh-retry
+
+**The gap.** `packages/desktop/src/main/remote-link.ts` `refresh()` sent nothing when the ticket mint failed, with no
+retry. A connection kept only for jobs refreshes every 12 hours, so two failures in a row let the relay close the
+computer `TICKET_EXPIRED` (deviations EV-11 (g)).
+
+**The fix.** `refresh(retry = false)`: when the connection is jobs-only (`jobsOnly()`), the socket is still the one the
+refresh started on, and the mint answers `{ refused: "unavailable", retryMs }` or throws, one retry is scheduled after
+`Math.min(retryMs || 60_000, 30 * 60_000)` in a new `state.refreshRetry` timer. The retry runs `refresh(true)`, which
+never schedules another, so a second failure waits for the next 12-hour refresh. `signed-out`, `not-in-plan` and
+`local-off` are not retried. A successful refresh clears a pending retry; `teardown()` (every close, `want(false)` that
+closes the connection, and `stop()`) clears it, and so does the jobs cadence ending while a phone's cadence takes over.
+
+**Ruling recorded (lead, from the branch spec).** One bounded retry for jobs-only links on `unavailable` or a throw;
+none for signed-out, not-in-plan or local-off.
+
+**Tests** (`packages/desktop/src/main/remote-link.test.ts`, describe "jobs (R-C2)", Bun's fake timers, the app's own
+timing):
+
+- "a jobs-only refresh whose mint fails is tried once more after its delay, never a third time, and stop() clears it":
+  the 12-hour mint answers 503 and its retry, 10 minutes later and not a millisecond before, sends the refresh; the
+  24-hour mint cannot reach vectordev.ai and its retry a minute later fails, after which nothing is minted until 36
+  hours; with that refresh's retry pending, `stop()` leaves `jest.getTimerCount()` at 0 (as J10 checks).
+- "a jobs-only refresh refused for the plan, the sign-in or Vector Local is not retried before the next one" (a guard;
+  it passes on main too).
+- Red-before: put back main's `packages/desktop/src/main/remote-link.ts`; the first case fails (no third mint 10
+  minutes after the failed one).
+- Mutation: drop the retry timer (return after the failed mint); the first case goes red.
+- Recorded: (verifier)
+
 ## Lane pointers to fold back
 
 - vector-everywhere-handoff.md:93 ("erasing the runner ledger on sign-out or account switch, before the offer key is
@@ -202,3 +232,5 @@ before, so no existing case changes meaning.
   open)"): closed here (P1-20). routeFacts now counts only `not-configured` as unconfigured, so an outage queues.
 - vector-everywhere-deviations.md, EV-17 (the router counts `remote-off` as no place, :50): `pending` now follows the
   same switch (EV-17 here). Codium's `remote` switch off pauses re-offers over HTTPS too; running jobs go on.
+- vector-everywhere-deviations.md:962 (EV-11 (g), "Refresh failures", recorded with no code): built here (EV-11). A
+  jobs-only refresh whose mint is unavailable or throws gets one retry after the mint's delay, at most 30 minutes.
