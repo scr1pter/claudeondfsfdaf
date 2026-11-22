@@ -2,6 +2,7 @@ export * as ComputerSettings from "./computer-model"
 
 import { Computer } from "@vectordevai/schema/computer"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
+import { Hands } from "@vectordevai/schema/hands"
 import { ComputerOnboarding } from "@/features/computer/onboarding-model"
 import type { dict } from "@/i18n/en"
 
@@ -84,6 +85,15 @@ export function status(view: View, supported: boolean): Pill | undefined {
 
 export function platformOf(backend: Computer.ComputerState["backend"] | undefined): Platform {
   return backend === "local-windows" ? "windows" : "macos"
+}
+
+/**
+ * The Hands guide on vectordev.ai, or nothing while the page is still an unrouted draft (Hands.DOCS_PUBLISHED), so
+ * Settings never offers a link that opens a 404.
+ */
+export function docsLink(published: boolean = Hands.DOCS_PUBLISHED): string | undefined {
+  if (!published) return
+  return `https://vectordev.ai/docs/${Hands.DOCS}`
 }
 
 /** Whether a company sets this field: an explicit lock, or the policy ceiling behind it. */

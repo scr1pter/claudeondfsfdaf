@@ -41,6 +41,13 @@ export const BANNER = "Vector is using your computer"
 /** The docs slug. */
 export const DOCS = "vector-hands"
 
+/**
+ * Whether vectordev.ai serves the docs page; the app links to it only then. The page is an unrouted draft until the
+ * owner publishes it with the Hands release (packages/web/test/docs-hands.test.ts pins both), so the Settings link
+ * stays hidden instead of opening a 404.
+ */
+export const DOCS_PUBLISHED: boolean = false
+
 /** The engine tool id. Never changes. */
 export const ID = "computer"
 
