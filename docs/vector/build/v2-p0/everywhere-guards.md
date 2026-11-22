@@ -133,6 +133,35 @@ answer 503. The limiter itself is run by the new cases below.
 - Mutation: move the switch read after `deps.binding`. The switch case goes red (one binding call).
 - Recorded: (verifier)
 
+## 2026-11-21, P1-20 EV-09-relay-unreachable
+
+**The gap.** `api/_lib/everywhere/router.ts` `routeFacts` set `configured: presence.reason !== "not-configured" &&
+presence.reason !== "unreachable"`. The relay adapter answers `unreachable` for any relay error or timeout, and
+routeFacts maps a thrown presence read to it too, so during a relay outage `queueBlock`
+(`packages/schema/src/everywhere-policy.ts`) answered `no-remote` and a job that could have waited for the sponsor's
+computer was refused with the "not set up" text.
+
+**The fix.** `configured: presence.reason !== "not-configured"`, with the comment above `routeFacts` updated. `online`
+stays false, so the laptop route is skipped; with the perk, the Remote switch on, a recently seen computer and
+wait-for-computer on, the job queues until its platform deadline. No new mechanism: `pending` (jobs-api.ts) re-offers
+waiting jobs when the computer asks.
+
+**Ruling recorded (lead, from the branch spec).** `unreachable` keeps the laptop configured; `pending` re-offers
+waiting jobs.
+
+**Tests** (`packages/web/test/everywhere-router.test.ts`):
+
+- "an unreachable relay or a presence read that throws queues for a recently seen computer instead of refusing": for
+  both outages the facts read configured and offline, `decideRoute` answers `queue`, `routeJob` moves the job to
+  `waiting`, and nothing is offered.
+- "a relay that is not set up still refuses no-remote, and a switched-off Remote still refuses remote-off".
+- The optional journey step (a queued job picked up through `pending` after the relay comes back) is not added: the
+  journey helpers are in `packages/web/test/lib/`, which everywhere-repository-port owns this wave, and `pending`'s
+  re-offer is already covered by everywhere-jobs-api.test.ts.
+- Red-before: put back main's `api/_lib/everywhere/router.ts`; the queue case fails (`configured: false`).
+- Mutation: restore the `&& presence.reason !== "unreachable"` clause; the queue case goes red.
+- Recorded: (verifier)
+
 ## Lane pointers to fold back
 
 - vector-everywhere-handoff.md:93 ("erasing the runner ledger on sign-out or account switch, before the offer key is
@@ -143,3 +172,6 @@ answer 503. The limiter itself is run by the new cases below.
 - vector-everywhere-handoff.md:426 ("Switch order"): built here (P1-8). The handoff reads Codium's `everywhere` switch
   before @vector's binding and the run's dedupe key, and hands back on `stop`, `no-new` or an unreadable switch. Both
   land before R-A6/Q13.
+- vector-everywhere-deviations.md:776 and :800 (EV-09, "The router" and "routeFacts counts `unreachable` as not
+  configured") and vector-everywhere-handoff.md:91 and :272 ("A relay outage refuses jobs that could wait (EV-09,
+  open)"): closed here (P1-20). routeFacts now counts only `not-configured` as unconfigured, so an outage queues.

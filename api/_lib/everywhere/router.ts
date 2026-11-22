@@ -14,7 +14,14 @@ export type Routing = {
   readonly view: (job: JobRecord) => JobView
 }
 
-/** Facts use the pre-admission counters. An accepted job must never count itself against its own route. */
+/**
+ * Facts use the pre-admission counters. An accepted job must never count itself against its own route.
+ *
+ * Only a relay that is not set up (`not-configured`) leaves the laptop unconfigured. An unreachable relay (any relay
+ * error or timeout, or a presence read that throws) keeps it configured but not online (EV-09, P1-20): the laptop route
+ * is skipped, and with the perk, the Remote switch on, a recently seen computer and wait-for-computer on, the job
+ * queues until its platform deadline. The computer's `pending` ask re-offers it once the relay is back.
+ */
 export async function routeFacts(input: {
   readonly ctx: JobsContext
   readonly ports: Ports
@@ -47,7 +54,7 @@ export async function routeFacts(input: {
     repository: input.repository,
     github: input.github,
     laptop: {
-      configured: presence.reason !== "not-configured" && presence.reason !== "unreachable",
+      configured: presence.reason !== "not-configured",
       perk: remotePerk,
       online: presence.online && Number.isSafeInteger(presence.computers) && presence.computers > 0,
       lastSeen: computer.lastSeen,

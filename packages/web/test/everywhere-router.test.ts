@@ -3,6 +3,7 @@ import { claimJob, declineJob, readJob, recordSeen } from "../../../api/_lib/eve
 import { safePorts } from "../../../api/_lib/everywhere/ports"
 import { routeJob } from "../../../api/_lib/everywhere/router"
 import { TIMING } from "../../../packages/schema/src/everywhere"
+import { decideRoute } from "../../../packages/schema/src/everywhere-policy"
 import { installFetchGuard } from "./lib/everywhere-fetch-guard"
 import { routerFixture } from "./lib/everywhere-router"
 
@@ -113,5 +114,37 @@ describe("Everywhere real routing transitions", () => {
     f.ports.prepareCloud = async () => ({ ticketHash: "b".repeat(64), commit: async () => { throw new Error("uncertain") } })
     expect((await routeJob(f.routing, job, await f.facts())).action).toBe("actions")
     expect((await readJob(f.store, job.jid))?.state).toBe("dispatched")
+  })
+
+  // P1-20 (EV-09-relay-unreachable): a relay outage is not a missing Remote set-up.
+  test("an unreachable relay or a presence read that throws queues for a recently seen computer instead of refusing", async () => {
+    const outages = [
+      async () => ({ online: false, computers: 0, reason: "unreachable" as const }),
+      async (): Promise<never> => { throw new Error("The relay did not answer") },
+    ]
+    for (const presence of outages) {
+      const f = routerFixture()
+      await recordSeen(f.context(), f.account, f.computer)
+      f.ports.presence = presence
+      const facts = await f.facts()
+      expect(facts.laptop).toMatchObject({ configured: true, online: false })
+      expect(decideRoute(facts)).toMatchObject({ action: "queue" })
+      const job = await f.create()
+      expect((await routeJob(f.routing, job, facts)).action).toBe("queue")
+      expect((await readJob(f.store, job.jid))?.state).toBe("waiting")
+      expect(f.calls.some((call) => call.kind === "offer")).toBe(false)
+    }
+  })
+
+  test("a relay that is not set up still refuses no-remote, and a switched-off Remote still refuses remote-off", async () => {
+    const unset = routerFixture()
+    await recordSeen(unset.context(), unset.account, unset.computer)
+    unset.ports.presence = async () => ({ online: false, computers: 0, reason: "not-configured" })
+    expect(decideRoute(await unset.facts())).toEqual({ action: "refuse", code: "no-place", why: { computer: "no-remote", actions: "none" } })
+    const off = routerFixture()
+    await recordSeen(off.context(), off.account, off.computer)
+    off.ports.presence = async () => ({ online: false, computers: 0, reason: "unreachable" })
+    off.ports.switch = async (name) => name === "remote" ? "stop" : "on"
+    expect(decideRoute(await off.facts())).toEqual({ action: "refuse", code: "no-place", why: { computer: "remote-off", actions: "none" } })
   })
 })
