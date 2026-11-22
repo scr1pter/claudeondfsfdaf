@@ -36,10 +36,12 @@ import {
   BOT_REFUSED,
   BRAIN_ATTACHED,
   BRAIN_CONTEXT_LABEL,
+  BRAIN_CONTEXT_REMOVED,
   BRAIN_CONTEXT_SHARE,
   BRAIN_NOT_ATTACHED,
   CANCEL_REPEAT_MS,
   DEADLINE_MISSING,
+  FALLBACK_TITLE,
   RESTORE_CONTEXT_SHARE,
   SERVICE_TASK,
   SESSION_HEADROOM,
@@ -3024,8 +3026,9 @@ describe("the Brain context (B08, BT07a)", () => {
    * any of the save's seams. With `share` the real archive exports and imports (and the counting export is dropped).
    * The fake GitHub lists `artifacts` for the restore, which goes through its transport (`restore` replaces seams), and
    * `sessions` replaces the phase's Session service. `catalog` runs on every catalog read (each provider list), and
-   * `time` replaces the fresh fake clock. Returns the run, its fakes, every model request body, the first task
-   * request's and vector-out's listing.
+   * `time` replaces the fresh fake clock. With `title` the model answers the summary turn, whose answer is the bundle's
+   * title, with it. Returns the run, its fakes, every model request body, the first task request's and vector-out's
+   * listing.
    */
   const brainRun = Effect.fn("AgentCodiumTest.brainRun")(function* (
     test: Effect.Success<ReturnType<typeof start>>,
@@ -3039,6 +3042,7 @@ describe("the Brain context (B08, BT07a)", () => {
       time?: ReturnType<typeof fakeClock>
       calls?: [string, Record<string, unknown>][]
       text?: string
+      title?: string
       session?: Partial<SessionSave>
       share?: PublicSessionShare.Interface
       artifacts?: FakeArtifact[]
@@ -3059,6 +3063,7 @@ describe("the Brain context (B08, BT07a)", () => {
     })
     yield* test.llm.tool("write", writeNotes(test.dir))
     yield* test.llm.text(input.text ?? "Wrote the notes.")
+    if (input.title !== undefined) yield* test.llm.text(input.title)
     const github = fakeGithub({
       roles: { alice: "write" },
       threads: [
@@ -3224,6 +3229,59 @@ describe("the Brain context (B08, BT07a)", () => {
       }),
     { git: true },
     60_000,
+  )
+
+  // BT07A-14 (lead ruling): what repeats the approved context is dropped from everything the run prints or posts, on
+  // every repository, as the posting check drops repeated memory; and the session that gets the block has a set title,
+  // so ensureTitle sends no title request carrying the start of the block.
+  it.instance(
+    "a desktop Brain run's reply that quotes approved memory loses those sentences in its title, body, comment and log and still publishes, and the title helper never gets the block",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* start()
+        const packed = yield* Effect.promise(() => pack())
+        const download = yield* Effect.promise(() => brainUploaded(packed.bytes))
+        const QUOTED = `${LESSON}: run the repository's test script.`
+        const KEPT = "Wrote the notes. The notes are in NOTES.md."
+        const row = yield* brainRun(test, {
+          answer: () => Response.json(download),
+          text: `Wrote the notes. As the approved lesson says, ${QUOTED} The notes are in NOTES.md.`,
+          title: QUOTED,
+        })
+        expect(row.run.result).toMatchObject({ exitCode: 0, outcome: "changes" })
+        expect(brainLines(row.run.lines)).toEqual([BRAIN_ATTACHED])
+        const out = yield* Effect.promise(() => bundleOf(test.dir))
+        expect(out.patch).toContain("NOTES.md")
+        // The quoted sentence is gone from the comment and the body; the title, nothing but the quote, is the fallback.
+        expect(out.summary).toMatchObject({ outcome: "changes", title: FALLBACK_TITLE, comment: KEPT })
+        expect(out.summary?.body.startsWith(`${KEPT}\n\n`)).toBe(true)
+        // Nor does the public log print it, and one fixed line says only that something was removed.
+        const output = JSON.stringify({ lines: row.run.lines, summary: out.summary })
+        expect(output).not.toContain(LESSON)
+        expect(output).not.toContain("run the repository's test script")
+        expect(row.run.lines.filter((line) => line === BRAIN_CONTEXT_REMOVED)).toHaveLength(1)
+        // The session was created with the fallback title, so no title request carries the block.
+        const sessionID = row.run.lines
+          .find((line) => line.startsWith("vector session "))!
+          .slice("vector session ".length)
+        const sessions = yield* Session.Service
+        expect((yield* sessions.get(sessionID as SessionID)).title).toBe(FALLBACK_TITLE)
+        expect(row.bodies.filter((body) => isTitle(body) && JSON.stringify(body).includes("brain_context"))).toEqual([])
+        // A reply that quotes nothing is posted unchanged, with no removal line.
+        const plain = yield* brainRun(test, {
+          answer: () => Response.json(download),
+          text: "Wrote the notes.",
+          title: "Notes for the repository",
+        })
+        expect(plain.run.result).toMatchObject({ exitCode: 0, outcome: "changes" })
+        const unchanged = yield* Effect.promise(() => bundleOf(test.dir))
+        expect(unchanged.summary).toMatchObject({ title: "Notes for the repository", comment: "Wrote the notes." })
+        expect(unchanged.summary?.body.startsWith("Wrote the notes.\n\n")).toBe(true)
+        expect(plain.run.lines).not.toContain(BRAIN_CONTEXT_REMOVED)
+        expect(guard.outside()).toEqual([])
+      }),
+    { git: true },
+    120_000,
   )
 
   it.instance(

@@ -177,3 +177,72 @@ any failure drops only the drafts, never the save.
   posting check, no network). If a codium Brain case other than the two above fails on a new `brain/proposals.json`,
   its run created a repository draft (for example through the skill learner, which pure mode turns off in production)
   and the case needs reading, not loosening.
+
+## 2026-11-22: BT07A-14, a desktop Brain run's output is screened against the approved context it was shown
+
+**The gap** (deviations BT07a items 14 and 5). A desktop Brain run's model is shown the Brain context its owner
+approved, and a reply can quote it. `record()` screens title, body and comment with `SessionPosting.headless`, which
+checks against the runner's own Brain, and that Brain deliberately never holds the approved context, so a quote was
+printed in the job log and posted. Separately, `ensureTitle` (`session/prompt.ts`) sends the first 1,500 characters of
+the first non-synthetic user text to the title helper, so the start of the `<brain_context>` block reached it.
+
+**Lead ruling (recorded here and in the lane's deviations log):** a match is dropped the way the posting check drops
+repeated memory (the whole sentence goes; an empty title becomes the fallback title and an empty body or comment
+`WITHHELD`), on every repository, whenever the model was shown the approved context. For the title helper: **the fixed
+title**, not the synthetic part. A synthetic part would change what reaches the model (the task would arrive as two
+text parts instead of one), and sending it needs `GithubRunHelpers.chat` in `github.run-helpers.ts`, which is not
+this branch's file. The session that gets the block is created with a set title instead, which leaves the task text
+exactly as before.
+
+**The fix:**
+
+- New `packages/engine/src/cli/cmd/github.brain-screen.ts` (pure; it imports nothing, so neither core's Brain graph
+  nor `session/posting.ts`, which is in #73, is loaded). `approvedScreen(approved)` decodes the exact approved bytes
+  (the run bundle JSON the block is built from), collects the prose of every memory entry (`text`) and skill (`text`,
+  `skill.description`, `skill.procedure`), and splits it and each screened text into sentences (a sentence ends at a
+  line break, or after `.`, `!` or `?` before whitespace). Sentences are compared with whitespace runs as one space, no
+  leading list or quote marker, no closing mark, in lower case. A screened sentence goes when it contains an approved
+  sentence of at least `MATCH_CHARS` (24) characters, or equals a shorter one. A skill's name, checks and commands and
+  the insight rows are left out of the match: they are identifiers, command lines and figures that a run's own evidence
+  repeats legitimately. Bytes that do not decode as a run bundle fail closed: every text comes back empty.
+  `screenApproved(parts, approved)` applies it to a run's title, body and comment (an absent part stays absent).
+- `github.agent.ts`:
+  - `readBrain` now answers the block's text with the exact approved bytes it was built from; `work()` takes the
+    approved bytes from this run's block, or from the kept Brain context when a restored history already holds the
+    block (the same bytes, by the restore's digest check), and passes them to `record()` as `Result.approved`.
+  - The job log's `clean` (the session events `subscribeSessionEvents` prints) runs the screen after the credential
+    redaction, so a reply's repeat never reaches a public log.
+  - `record()`, after `SessionPosting.headless`, runs `screenApproved` over title, body and comment when
+    `Result.approved` is set (new `withoutApproved`): an empty title becomes the fallback (the existing `title?.trim()
+    || fallback` rule), a body or comment that had text and is left empty becomes `WITHHELD`, and one fixed line
+    (`BRAIN_CONTEXT_REMOVED`: "Vector removed text that repeated the Brain context approved in the Vector app.") says
+    that something was removed, never what (P6 and INV-H1 clean). The run still publishes.
+  - The session that gets the block is created with the thread title or `FALLBACK_TITLE`. `ensureTitle` titles only a
+    session whose title is still the default, so it sends no title request at all for that session. A restored session
+    already holds an earlier real task, so `ensureTitle` titles none of its later requests either (unchanged).
+- Not edited: `session/prompt.ts` and `session/posting.ts` (#73).
+- The new module and its unit test are recorded here as new files beside listed ones; no other wave-B branch or open
+  PR names either (the other wave-B specs list `github.brain-screen.ts` only as this branch's file).
+
+**Tests:**
+
+- `packages/engine/test/cli/github.agent-codium.test.ts`, describe "the Brain context (B08, BT07a)", "a desktop Brain
+  run's reply that quotes approved memory loses those sentences in its title, body, comment and log and still
+  publishes, and the title helper never gets the block": the fake model's reply quotes the approved lesson's first
+  sentence and its summary turn (the bundle's title) answers only that sentence. The run publishes (`changes`, the
+  patch holds `NOTES.md`); `summary.json`'s title is `FALLBACK_TITLE`, its comment is the reply without the quoted
+  sentence and its body starts with it; no log line or summary field holds the lesson's marker or its words; the
+  removal line is logged once; the session was created with `FALLBACK_TITLE`; and no title helper request holds
+  `brain_context`. A second run whose reply and title quote nothing posts both unchanged and logs no removal line.
+  `brainRun` gains a `title` option (the summary turn's answer). Red on main: the title is the quote, the comment holds
+  it, and the session's title is not the fallback.
+- `packages/engine/test/cli/github.brain-screen.test.ts` (new, pure): the long and short matching rules and the kept
+  layout; a skill's prose matches, its name, checks, commands and the insight rows do not; absent parts; five kinds of
+  undecodable bytes fail closed; and a text's spans join back to the whole text.
+- Red-before: revert `packages/engine/src/cli/cmd/github.agent.ts` to the previous commit (the codium case fails on the
+  title, the comment, the log and the session title). The unit test fails without
+  `packages/engine/src/cli/cmd/github.brain-screen.ts` (new file: its import fails).
+- Mutations: (1) skip the screen (`record()` uses `posted` as it is, and `clean` stays `deps.credentials.redact`): the
+  codium case must fail on the comment, body, title and log; (2) drop the fixed title (create the session with
+  `{ permission: NO_QUESTIONS }` only): the codium case must fail on the session title, and on the title request when
+  the Codium catalog serves a title helper. Record each and the sha256 after the restore.

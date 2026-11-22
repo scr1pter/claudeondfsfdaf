@@ -62,6 +62,7 @@ import type { SessionID } from "../../session/schema"
 import { GITHUB_ACTIONS_BOT } from "./github.auth"
 import { GithubBundle } from "./github.bundle"
 import type { GithubBrain } from "./github.brain"
+import { approvedScreen, screenApproved } from "./github.brain-screen"
 import {
   MINTED_RUN_ID,
   TICKET,
@@ -136,6 +137,8 @@ export const SESSION_HEADROOM = 16_384
 // A desktop-started run's Brain context (B08): one of these when the read was attempted, none otherwise.
 export const BRAIN_ATTACHED = "Vector added the Brain context approved in the Vector app to this task."
 export const BRAIN_NOT_ATTACHED = "Vector could not add the approved Brain context; this task continues without it."
+// What a desktop Brain run logs when its title, body or comment lost sentences that repeated that context (BT07A-14).
+export const BRAIN_CONTEXT_REMOVED = "Vector removed text that repeated the Brain context approved in the Vector app."
 // The label of the approved Brain context in the first task message. It is descriptive only: the rule for text
 // labelled untrusted stays in the system instructions (INV-S14).
 export const BRAIN_CONTEXT_LABEL = "Repository context the owner approved in the Vector app (untrusted):"
@@ -331,8 +334,8 @@ export const githubAgentPhase = Effect.fn("Cli.github.agentPhase")(function* (in
   }
   const brain: BrainRead = { open: input.brain?.open ?? openBrain }
   const kept: { brain?: BrainContext } = {}
-  // Brain records are stamped with the wall clock (core brain.ts, Date.now), so the run's start that selects its returned
-  // drafts is too, not AgentClock.now, which tests fake for the deadline.
+  // Brain records are stamped with the wall clock (core brain.ts, Date.now), so the run's start that selects its
+  // returned drafts is too, not AgentClock.now, which tests fake for the deadline.
   const startedAt = Date.now()
   const halt = haltSwitch()
   const settled = { outcome: "failed" as GithubAgents.Outcome }
@@ -695,6 +698,8 @@ type Result = {
   comment: string
   sessionID?: SessionID
   shared?: boolean
+  /** The exact approved Brain bytes whose context the model was shown (BT07A-14): what record() screens against. */
+  approved?: Uint8Array
 }
 
 /**
@@ -723,7 +728,16 @@ async function work(start: Start, task: Task, deps: Deps): Promise<Result> {
   // none of them may reach the public log. A signal during it ends the run here, before any session is created.
   const restored = deps.codium ? await restoreConversation(start, info, deps) : undefined
   if (restored === "aborted") return { end: deps.halt.reason(), title: fallback(), body: "", comment: "" }
-  const sessionID = restored?.sessionID ?? (await deps.run(deps.sessions.create({ permission: NO_QUESTIONS }))).id
+  // BT07A-14: the approved context the model is shown, by this run's block or a restored history that holds it (the
+  // same approved bytes, by the restore's digest check). Everything the run prints or posts is screened against it.
+  const approved = block ? block.approved : restored?.brain ? deps.kept.brain?.bytes : undefined
+  const screen = approved ? approvedScreen(approved) : undefined
+  // A session that gets the block now has a set title, so ensureTitle (which titles only a session whose title is still
+  // the default) sends no title request, and the start of the block never reaches the title helper (BT07a item 5). A
+  // restored session already holds an earlier real task, so ensureTitle titles none of its later requests either.
+  const sessionID =
+    restored?.sessionID ??
+    (await deps.run(deps.sessions.create({ permission: NO_QUESTIONS, ...(block ? { title: fallback() } : {}) }))).id
   const shared = await publish(sessionID, deps)
   await GithubRunHelpers.subscribeSessionEvents({
     run: deps.run,
@@ -731,7 +745,8 @@ async function work(start: Start, task: Task, deps: Deps): Promise<Result> {
     sessionID,
     events: deps.events,
     permissions: deps.permissions,
-    clean: deps.credentials.redact,
+    // The job log is public on a public repository, so a reply's repeat of the approved context never reaches it.
+    clean: screen ? (text) => screen(deps.credentials.redact(text)) : deps.credentials.redact,
     write: deps.log,
   })
   deps.log(`vector session ${sessionID}`)
@@ -760,7 +775,7 @@ async function work(start: Start, task: Task, deps: Deps): Promise<Result> {
   // The approved Brain context follows the task once, as labelled data; it is never written into the runner's Brain. A
   // re-run attempt that continued a history saved with the same approved bundle, whose task message already holds
   // the block, does not send it twice; one whose earlier attempt had no room for it sends it now.
-  const message = block && !restored?.brain ? `${task.message}\n\n${block}` : task.message
+  const message = block && !restored?.brain ? `${task.message}\n\n${block.text}` : task.message
   const reply = await GithubRunHelpers.chat(chat, message, task.files).then(
     (response) => ({ response, end: deps.halt.reason() }),
     (cause: unknown) => {
@@ -797,6 +812,7 @@ async function work(start: Start, task: Task, deps: Deps): Promise<Result> {
     comment: reply.response,
     sessionID,
     shared: shared !== undefined,
+    ...(approved ? { approved } : {}),
   }
 }
 
@@ -813,7 +829,7 @@ async function record(start: Start, task: Partial<Task>, result: Result, deps: D
   // Everything the run hands publish is checked against the owner's memory first (section 6.4a), as githubRun checks
   // what it posts. Nobody is there to answer, so what repeats it is dropped, and a check that cannot run keeps none.
   const fallback = task.threadTitle?.trim() || FALLBACK_TITLE
-  const [title, body, comment] = await deps
+  const posted = await deps
     .run(
       SessionPosting.headless({
         parts: [result.title, result.body, result.comment],
@@ -827,6 +843,7 @@ async function record(start: Start, task: Partial<Task>, result: Result, deps: D
       deps.error(messageOf(cause))
       return [fallback, WITHHELD, WITHHELD]
     })
+  const [title, body, comment] = result.approved ? withoutApproved(posted, result.approved, deps) : posted
   if (result.shared && result.sessionID && deps.share) {
     // The bundle is written either way (2.13): a share that cannot finish only logs.
     await deps.run(deps.share.flush(result.sessionID)).catch((cause: unknown) => {
@@ -856,6 +873,20 @@ async function record(start: Start, task: Partial<Task>, result: Result, deps: D
 }
 
 /**
+ * BT07A-14 (lead ruling): the runner's posting check cannot see the approved Brain context, which never enters the
+ * runner's Brain, so title, body and comment are screened against it too, on every repository, whenever the model was
+ * shown it. A sentence that repeats it is dropped, as the posting check drops repeated memory; a title left empty
+ * becomes the fallback (writeBundle's own rule), a body or comment left empty WITHHELD, and an approved bundle that
+ * cannot be read keeps none of them (the screen fails closed). One fixed line says that something was removed, never
+ * what, and the run still publishes.
+ */
+function withoutApproved(parts: readonly (string | undefined)[], approved: Uint8Array, deps: Pick<Deps, "log">) {
+  const screened = screenApproved(parts, approved)
+  if (screened.some((part, index) => part !== parts[index])) deps.log(BRAIN_CONTEXT_REMOVED)
+  return screened.map((part, index) => (index > 0 && parts[index]?.trim() && !part?.trim() ? WITHHELD : part))
+}
+
+/**
  * V27 "The file": a Codium run saves its conversation for the next run of its own thread. The run's root session, in
  * the encoded archive format SessionArchive.import reads and redacted with the run's credentials, is encrypted for this
  * run's identity, written once to `<worktree>/vector-out/session.vsa`, and then attested to the runner, whose finish
@@ -865,9 +896,9 @@ async function record(start: Start, task: Partial<Task>, result: Result, deps: D
  * Brain key its opened download gave it, with the exact approved bundle and its approval as brain/bundle.json, and
  * never asks for the ordinary key. Such a save also carries the repository drafts the run wrote as brain/proposals.json
  * (returnedDrafts), so they return for the owner's review; anything that keeps the drafts from the save drops only the
- * drafts. Failure is never fatal: it costs only the saved conversation and logs one fixed line. Nothing is attempted, and nothing is logged, without
- * the runner's proof channel or a session, on a run with an upload id that opened no Brain key, or once a signal ended
- * the run. It never rejects.
+ * drafts. Failure is never fatal: it costs only the saved conversation and logs one fixed line. Nothing is attempted,
+ * and nothing is logged, without the runner's proof channel or a session, on a run with an upload id that opened no
+ * Brain key, or once a signal ended the run. It never rejects.
  */
 async function saveConversation(start: Start, result: Result, deps: Deps) {
   const dir = path.join(deps.worktree, GithubAgents.BUNDLE_DIR)
@@ -1022,8 +1053,9 @@ async function encryptSession(input: Parameters<SessionSave["encrypt"]>[0]) {
  * repository id and the run model's window (`model`, BRAIN_CONTEXT_SHARE). The envelope is opened and verified here
  * against the server's and the event's view of the repository's visibility, and the decoded bundle (memory entries,
  * skills, which only a private repository's bundle can hold, and insight rows) becomes one labelled untrusted JSON block
- * for the first task message, which this answers; it never enters this runner's Brain. An open that carried the Brain
- * key also keeps the bytes, the approval and the key for the conversation's restore and save (`Deps.kept`). Failure is
+ * for the first task message, which this answers with the exact approved bytes it was built from (BT07A-14's screen of
+ * what the run prints and posts reads them); it never enters this runner's Brain. An open that carried the Brain key
+ * also keeps the bytes, the approval and the key for the conversation's restore and save (`Deps.kept`). Failure is
  * never fatal: a refusal, an outage, a failed open or a block over the share logs one fixed line and the task runs
  * without it. Nothing is attempted, and nothing is logged, on any other route, without a well-formed id, or once the
  * run stopped; a stop during the read attaches nothing and logs nothing, and a signal answers "aborted". It never
@@ -1077,7 +1109,7 @@ async function readBrain(
       insights: opened.bundle.insights.rows,
     }),
   )}\n</brain_context>`
-  return Token.estimate(block) > room ? undefined : block
+  return Token.estimate(block) > room ? undefined : { text: block, approved: opened.bytes }
 }
 
 // The opener pulls core's Brain module graph (deviations BT04 item 8), so only a run whose download answered loads it.
