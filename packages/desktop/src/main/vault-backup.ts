@@ -8,6 +8,7 @@ import { VaultRemote } from "@vectordevai/core/vault/remote"
 import type { VaultStore } from "@vectordevai/core/vault/store"
 import { VaultBackup } from "@vectordevai/core/vault/vault"
 import { Vault } from "@vectordevai/schema/vault"
+import { VaultRestore } from "@vectordevai/schema/vault-restore"
 import { sizeWarning } from "./vault-github"
 
 // Brain Vault in the desktop app (WP A45): Settings → Memory → Backup and the nightly backup while the app is open.
@@ -535,21 +536,13 @@ export function createVaultBackup(deps: VaultDeps) {
             }
           }
           const read = await VaultBackup.read({ store, opened, ...(input.version ? { version: input.version } : {}) })
-          const totals = {
-            restored: 0,
-            active: 0,
-            pinned: 0,
-            waiting: 0,
-            skills: 0,
-            insights: 0,
-            known: 0,
-            refused: 0,
-            documents: 0,
-            unreadable: 0,
-          }
+          // The one restore tally the CLI and Settings → Memory → Backup share (@vectordevai/schema/vault-restore,
+          // R45a): learned sections come back as proposals whatever they were, so they are counted apart from
+          // memory's in use, pinned and waiting (B10), and a file this Vector cannot read counts once.
+          const totals = VaultRestore.emptyTotals()
           for (const { file, bytes } of read.files) {
             if (!(Vault.SECTIONS as readonly string[]).includes(file.section) || file.repository === undefined) {
-              totals.unreadable++
+              VaultRestore.addRestored(totals, file.section, { unreadable: true })
               continue
             }
             const { parts, documents } = file.section === "memory" ? restoreParts(bytes.toString("utf8")) :
@@ -566,21 +559,12 @@ export function createVaultBackup(deps: VaultDeps) {
                 })
                 .catch((error: unknown) => (error instanceof RestoreRefused ? undefined : Promise.reject(error)))
               if (!done) {
-                totals.unreadable++
+                VaultRestore.addRestored(totals, file.section, { unreadable: true })
                 break
               }
-              totals.restored += done.restored
-              totals.known += done.known
-              totals.refused += done.refused
-              // The engine brings learned sections back as proposals whatever they were, so they are counted apart
-              // from memory's in use, pinned and waiting (B10).
-              if (file.section === "skills" || file.section === "insights") {
-                totals[file.section] += done.restored
-                continue
-              }
-              totals.active += done.active
-              totals.pinned += done.pinned
-              totals.waiting += done.waiting
+              // A memory file's documents are counted once above (restoreParts sends each part without them), never
+              // from each part's answer.
+              VaultRestore.addRestored(totals, file.section, { ...done, documents: 0 })
             }
           }
           return {

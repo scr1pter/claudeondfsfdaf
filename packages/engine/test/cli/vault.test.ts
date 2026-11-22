@@ -12,7 +12,15 @@ import { VaultGitHub } from "@vectordevai/core/vault/github"
 import { VaultBackup } from "@vectordevai/core/vault/vault"
 import { Vault } from "@vectordevai/schema/vault"
 import { Git } from "../../src/git"
-import { githubCopy, gitRunner, restoredLine, restoreTotals, send } from "../../src/cli/cmd/vault"
+import {
+  githubCopy,
+  gitRunner,
+  leftOut,
+  restoredLine,
+  restoreFiles,
+  restoreTotals,
+  send,
+} from "../../src/cli/cmd/vault"
 import { tmpdir } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -68,6 +76,39 @@ describe("vector vault --github", () => {
       const opened = yield* Effect.promise(() => VaultBackup.unlock(other, created.code))
       const read = yield* Effect.promise(() => VaultBackup.read({ store: other, opened }))
       expect(read.files[0]!.bytes.toString("utf8")).toBe("I prefer tables")
+    }).pipe(Effect.scoped),
+  )
+
+  it.live("the vault's README names the desktop app and the CLI as what makes its backups (R45a)", () =>
+    Effect.gen(function* () {
+      const tmp = yield* Effect.acquireRelease(
+        Effect.promise(() => tmpdir()),
+        (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+      )
+      yield* Effect.promise(() => fs.mkdir(Global.Path.cache, { recursive: true }))
+      const remote = path.join(tmp.path, "remote.git")
+      bare(remote)
+      const git = yield* Git.Service
+      const store = VaultGitHub.store({
+        repo: "octo/brain-vault",
+        remote,
+        api: "https://api.github.test",
+        dir: path.join(tmp.path, "cache"),
+        git: gitRunner(git),
+        send: async () => new Response(null, { status: 404 }),
+      })
+      const created = yield* Effect.promise(() => VaultBackup.create(store, { cost: 2 ** 14 }))
+      const files = [
+        { path: "memory/personal.json", section: "memory" as const, bytes: encoder.encode("x"), repository: "" },
+      ]
+      yield* Effect.promise(() => VaultBackup.backup({ store, opened: created, files }))
+      // The desktop app writes the same GitHub vault (core vault/github.ts), so the README must not credit the CLI alone.
+      const readme = spawnSync("git", ["--git-dir", remote, "show", "main:README.md"], {
+        env: { ...process.env, ...ISOLATED },
+      })
+      expect(readme.stdout.toString()).toContain(
+        "Encrypted backups of a Vector Brain, made by Vector's Brain Vault (the desktop app or `vector vault backup --github`).",
+      )
     }).pipe(Effect.scoped),
   )
 
@@ -248,5 +289,52 @@ describe("vector vault restore's lines (B10)", () => {
       "1 in use (1 pinned), 2 waiting for your review as before, 1 learned skill to review.",
     )
     expect(restoredLine(none)).toBe("0 in use, 0 waiting for your review as before.")
+  })
+})
+
+describe("vector vault restore's files (R45a)", () => {
+  test("restore leaves a section it does not know unread", async () => {
+    // VaultBackup.read already moves a section this reader does not know to `skipped` when minReader allows it; the
+    // CLI's own dispatch is the second guard and must never hand such a file to VaultMemory.restore.
+    const calls: string[] = []
+    const file = (section: string, name: string): Vault.File => ({
+      path: name,
+      section,
+      size: 2,
+      chunks: [],
+      repository: "",
+    })
+    const results = await Effect.runPromise(
+      restoreFiles(
+        [
+          { file: file("memory", "memory/personal.json"), bytes: Buffer.from("{}") },
+          { file: file("future", "future/notes.json"), bytes: Buffer.from("{}") },
+        ],
+        (input) =>
+          Effect.sync(() => {
+            calls.push(input.section)
+            return {
+              unreadable: false as const,
+              restored: 1,
+              active: 1,
+              pinned: 0,
+              waiting: 0,
+              known: 0,
+              refused: 0,
+              batches: 1,
+              documents: 0,
+            }
+          }),
+      ),
+    )
+    expect(calls).toEqual(["memory"])
+    expect(results.map((result) => [result.section, result.done.unreadable])).toEqual([
+      ["memory", false],
+      ["future", true],
+    ])
+    const total = restoreTotals(results)
+    expect(total).toMatchObject({ restored: 1, active: 1, unreadable: 1 })
+    expect(restoredLine(total)).toBe("1 in use, 0 waiting for your review as before.")
+    expect(leftOut(total)).toBe("Left out: 1 file this version of Vector cannot read.")
   })
 })

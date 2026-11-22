@@ -17,6 +17,7 @@ import { VaultRemote } from "@vectordevai/core/vault/remote"
 import type { VaultStore } from "@vectordevai/core/vault/store"
 import { VectorAccount } from "@vectordevai/core/vector-account"
 import { Vault } from "@vectordevai/schema/vault"
+import { VaultRestore } from "@vectordevai/schema/vault-restore"
 import { Auth } from "@/auth"
 import { VaultMemory } from "@/brain/vault-memory"
 import { Git } from "@/git"
@@ -437,19 +438,7 @@ export const VaultRestoreCommand = effectCmd({
     const opened = yield* openFor({ store, local, backend, adopt: true })
     const read = yield* promise(() => VaultBackup.read({ store, opened, ...(args.id ? { version: args.id } : {}) }))
     const services = yield* VaultMemory.services()
-    const results: Restoring[] = []
-    for (const { file, bytes: content } of read.files) {
-      const done =
-        file.section === "memory" || file.section === "skills" || file.section === "insights"
-          ? yield* VaultMemory.restore(services, {
-              text: content.toString("utf8"),
-              section: file.section,
-              ...(file.repository !== undefined ? { repository: file.repository } : {}),
-              ...(file.worktree !== undefined ? { worktree: file.worktree } : {}),
-            })
-          : ({ unreadable: true } as const)
-      results.push({ section: file.section, done })
-    }
+    const results = yield* restoreFiles(read.files, (input) => VaultMemory.restore(services, input))
     const total = restoreTotals(results)
     UI.println(
       UI.Style.TEXT_SUCCESS_BOLD +
@@ -457,14 +446,8 @@ export const VaultRestoreCommand = effectCmd({
         UI.Style.TEXT_NORMAL,
     )
     UI.println(restoredLine(total))
-    const left = [
-      total.known ? `${total.known} already in memory here` : undefined,
-      total.refused ? `${total.refused} refused (forgotten here, or past what may wait for review)` : undefined,
-      total.unreadable
-        ? `${total.unreadable} file${total.unreadable === 1 ? "" : "s"} this version of Vector cannot read`
-        : undefined,
-    ].filter((item): item is string => item !== undefined)
-    if (left.length) UI.println(UI.Style.TEXT_DIM + `Left out: ${left.join(", ")}.` + UI.Style.TEXT_NORMAL)
+    const left = leftOut(total)
+    if (left) UI.println(UI.Style.TEXT_DIM + left + UI.Style.TEXT_NORMAL)
     if (read.skipped.length)
       UI.println(
         UI.Style.TEXT_DIM +
@@ -483,47 +466,54 @@ export const VaultRestoreCommand = effectCmd({
 /** One file of a version and what restoring it did. */
 export type Restoring = { readonly section: string; readonly done: VaultMemory.Restored }
 
-/**
- * The restore's tally, as the desktop counts it (vault-backup.ts, R45-25): the engine brings learned skills and
- * workflow insights back as proposals whatever they were, answering them as waiting, so they are counted apart from
- * memory's in use, pinned and waiting, never as "waiting for your review as before" (B10).
- */
-export function restoreTotals(results: readonly Restoring[]) {
-  const total = {
-    restored: 0,
-    active: 0,
-    pinned: 0,
-    waiting: 0,
-    skills: 0,
-    insights: 0,
-    known: 0,
-    refused: 0,
-    unreadable: 0,
-    documents: 0,
-  }
-  for (const { section, done } of results) {
-    if (done.unreadable) {
-      total.unreadable++
-      continue
-    }
-    total.restored += done.restored
-    total.known += done.known
-    total.refused += done.refused
-    total.documents += done.documents
-    if (section === "skills" || section === "insights") {
-      total[section] += done.restored
-      continue
-    }
-    total.active += done.active
-    total.pinned += done.pinned
-    total.waiting += done.waiting
-  }
-  return total
+/** What `restoreFiles` hands VaultMemory.restore for one file. */
+export type RestoreInput = {
+  readonly text: string
+  readonly section: Vault.Section
+  readonly repository?: string
+  readonly worktree?: string
 }
 
 /**
- * What came back, as Settings → Memory → Backup says it (memory-backup-model.ts restoreLine): "as before" is memory's,
- * and a restore of learned content only names no memory.
+ * Restores each file of a version through `restore` (VaultMemory.restore), in order. A section this version of Vector
+ * does not know is left unread and counted as a file it cannot read; VaultBackup.read already moves such files to
+ * `skipped` when the version's minReader allows it, so this is the second guard, never a write.
+ */
+export function restoreFiles<E, R>(
+  files: readonly { readonly file: Vault.File; readonly bytes: Buffer }[],
+  restore: (input: RestoreInput) => Effect.Effect<VaultMemory.Restored, E, R>,
+) {
+  return Effect.gen(function* () {
+    const results: Restoring[] = []
+    for (const { file, bytes: content } of files) {
+      const done =
+        file.section === "memory" || file.section === "skills" || file.section === "insights"
+          ? yield* restore({
+              text: content.toString("utf8"),
+              section: file.section,
+              ...(file.repository !== undefined ? { repository: file.repository } : {}),
+              ...(file.worktree !== undefined ? { worktree: file.worktree } : {}),
+            })
+          : ({ unreadable: true } as const)
+      results.push({ section: file.section, done })
+    }
+    return results
+  })
+}
+
+/**
+ * The restore's tally, as the desktop counts it (vault-backup.ts, R45-25), through the one shared rule
+ * (@vectordevai/schema/vault-restore, R45a): the engine brings learned skills and workflow insights back as proposals
+ * whatever they were, answering them as waiting, so they are counted apart from memory's in use, pinned and waiting,
+ * never as "waiting for your review as before" (B10).
+ */
+export function restoreTotals(results: readonly Restoring[]) {
+  return VaultRestore.restoreTotals(results)
+}
+
+/**
+ * What came back, as Settings → Memory → Backup says it (memory-backup-model.ts restoreLine), from the shared phrases:
+ * "as before" is memory's, and a restore of learned content only names no memory.
  */
 export function restoredLine(total: {
   readonly active: number
@@ -532,14 +522,19 @@ export function restoredLine(total: {
   readonly skills: number
   readonly insights: number
 }) {
-  const memory = total.active || total.pinned || total.waiting || !(total.skills || total.insights)
-  const parts = [
-    memory ? `${total.active} in use${total.pinned ? ` (${total.pinned} pinned)` : ""}` : undefined,
-    memory ? `${total.waiting} waiting for your review as before` : undefined,
-    total.skills ? `${total.skills} learned skill${total.skills === 1 ? "" : "s"} to review` : undefined,
-    total.insights ? `${total.insights} workflow insight${total.insights === 1 ? "" : "s"} to review` : undefined,
-  ].filter((part): part is string => part !== undefined)
-  return `${parts.join(", ")}.`
+  return `${VaultRestore.restoredParts(total).join(", ")}.`
+}
+
+/** What a restore left out, as one line, or undefined when it left nothing out. */
+export function leftOut(total: { readonly known: number; readonly refused: number; readonly unreadable: number }) {
+  const left = [
+    total.known ? `${total.known} already in memory here` : undefined,
+    total.refused ? `${total.refused} refused (forgotten here, or past what may wait for review)` : undefined,
+    total.unreadable
+      ? `${total.unreadable} file${total.unreadable === 1 ? "" : "s"} this version of Vector cannot read`
+      : undefined,
+  ].filter((item): item is string => item !== undefined)
+  return left.length ? `Left out: ${left.join(", ")}.` : undefined
 }
 
 export const VaultForgetCommand = effectCmd({
