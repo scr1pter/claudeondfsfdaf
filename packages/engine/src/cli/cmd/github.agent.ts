@@ -1297,8 +1297,26 @@ function refusal(refused: string): { refused: string } {
   return { refused }
 }
 
-function messageOf(cause: unknown) {
-  return cause instanceof Error ? cause.message : String(cause)
+/**
+ * An error's own words for a log line. An Error keeps its message. A turn's stored session error, which chat hands own
+ * key's reportError, is a `{name, data}` object, not an Error: its `data.message`, else its `message`, else its `name`
+ * (deviations BT08a item 1, where String() printed "[object Object]"). Anything else is String(). On Codium, errorLine
+ * replaces gateway text with the reason line and reportError prints nothing (P6), so this never reaches a Codium log
+ * with a gateway's words.
+ */
+export function messageOf(cause: unknown) {
+  if (cause instanceof Error) return cause.message
+  if (typeof cause === "object" && cause !== null) {
+    const data = "data" in cause ? cause.data : undefined
+    const detail =
+      typeof data === "object" && data !== null && "message" in data && typeof data.message === "string"
+        ? data.message
+        : undefined
+    if (detail) return detail
+    if ("message" in cause && typeof cause.message === "string" && cause.message) return cause.message
+    if ("name" in cause && typeof cause.name === "string" && cause.name) return cause.name
+  }
+  return String(cause)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

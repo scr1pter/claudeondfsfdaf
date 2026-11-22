@@ -35,3 +35,28 @@ test helper, not a test file (no `.test.` in its name), and no other open PR or 
 - Check for the Bun-turn holder: both files' case counts unchanged and green (`bun test --timeout 30000
   test/cli/github.agent-codium.test.ts`, then the journey file, from `packages/engine`; the journey's follow-up cases
   run on Linux only).
+
+## 2026-11-21: BT08A-OBS (b), `messageOf` no longer prints "[object Object]"
+
+**The gap** (deviations BT08a item 1, second observation). `messageOf` in `github.agent.ts` was
+`cause instanceof Error ? cause.message : String(cause)`. Own key's `reportError` gets an assistant turn's stored
+session error, a `{name, data}` object (`MessageV2.fromError(...).toObject()`), so the line read
+"Agent error: [object Object]"; the next line (`errorLine`) still carried the message.
+
+**The fix.** `messageOf` (now exported, for its unit test) keeps an Error's message; for any other object it answers
+its `data.message`, else its `message`, else its `name` (each only when a non-empty string), else `String(cause)`.
+P6 is unchanged: on Codium `errorLine` replaces gateway text with the reason line, and `reportError` is a no-op.
+
+**Tests** (`packages/engine/test/cli/github.agent-phase.test.ts`, CI lane: this file starts `bun -e` through the
+shell tool):
+
+- "an own-key turn's stored error logs the provider's message, never [object Object]" (describe "refusals"): a
+  writer's own-key dispatch whose model answers 400 `{error: {message: "boom", code: "MODEL_PLAN_RUN_LIMIT"}}` (the
+  same body shape the case above it pins as "APIError: limit"). It logs `error: Agent error: boom` and no line holds
+  "[object Object]".
+- "messageOf reads a stored session error's own words, never [object Object]" (describe "routing, models and the
+  command line"): `data.message`, then `message`, then `name`, an Error, a string, and `{}` falling back to String().
+- Red-before: put back main's body of `messageOf` in `packages/engine/src/cli/cmd/github.agent.ts`
+  (`return cause instanceof Error ? cause.message : String(cause)`) and keep the `export`, or the test file cannot
+  import it. Both cases fail. That is also the mutation ("revert to `String(cause)`"); record its sha256 after the
+  restore.

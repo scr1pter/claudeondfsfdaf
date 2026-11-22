@@ -31,6 +31,7 @@ import {
   agentModel,
   agentRoute,
   githubAgentPhase,
+  messageOf,
   readOnlyGithub,
   readOnlyQuery,
   type AgentPhaseInput,
@@ -954,6 +955,34 @@ describe("refusals", () => {
     { git: true },
     120_000,
   )
+
+  it.instance(
+    "an own-key turn's stored error logs the provider's message, never [object Object]",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* setup()
+        yield* Effect.promise(() => commitSetup(test.dir))
+        const github = fakeGithub({ roles: { alice: "write" } })
+        const event = yield* Effect.promise(() => eventFile({ inputs: {}, sender: alice }))
+        const env = stepEnv({
+          event,
+          eventName: "workflow_dispatch",
+          thread: `dispatch-${RUN_ID}`,
+          github: github.url,
+          prompt: "Write the notes",
+        })
+        const credentials = yield* Effect.promise(() => holder("own-key"))
+        // The session keeps the turn's error as a {name, data} object, not an Error; chat hands it to reportError.
+        yield* test.llm.error(400, { error: { message: "boom", code: "MODEL_PLAN_RUN_LIMIT" } })
+        const run = yield* phase({ env, credentials })
+        github.stop()
+        expect(run.result).toMatchObject({ exitCode: 0, outcome: "failed" })
+        expect(run.lines).toContain("error: Agent error: boom")
+        expect(run.lines.filter((line) => line.includes("[object Object]"))).toEqual([])
+      }),
+    { git: true },
+    120_000,
+  )
 })
 
 describe("routing, models and the command line", () => {
@@ -1055,6 +1084,15 @@ describe("routing, models and the command line", () => {
     expect(route("schedule", { schedule: "* * * * *" })).toEqual({ refused: SCHEDULE_NOT_YET })
     expect(route("push", {})).toEqual({ refused: "Nothing to do: push events do not start agent tasks." })
     expect(() => route("issue_comment", { action: "created" })).toThrow()
+  })
+
+  test("messageOf reads a stored session error's own words, never [object Object]", () => {
+    expect(messageOf({ name: "APIError", data: { message: "boom" } })).toBe("boom")
+    expect(messageOf({ name: "APIError", data: { message: "" }, message: "outer" })).toBe("outer")
+    expect(messageOf({ name: "UnknownError", data: {} })).toBe("UnknownError")
+    expect(messageOf(new Error("plain"))).toBe("plain")
+    expect(messageOf("text")).toBe("text")
+    expect(messageOf({})).toBe("[object Object]")
   })
 
   test("afterMention takes the writer's text after the first mention", () => {
