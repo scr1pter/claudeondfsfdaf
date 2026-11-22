@@ -95,6 +95,10 @@ export async function prepareCloudRun(
   // the prompt is exactly that job's line; without one, no prompt may be a job's line, which the run would otherwise
   // read as a job no ticket names.
   if (jobOfActionsPrompt(trigger.prompt) !== trigger.jobId) throw invalidRequest()
+  // EV-25: GitHub is never a Vector everywhere job's run source (its jobs run on the binder's computer or hand back),
+  // so a job id from github-comment, github-dispatch or github-schedule is refused. Narrowing it to slack, linear and
+  // jira waits for those to be enabled sources (R-C8/R-A8, the owner's step).
+  if (trigger.jobId !== undefined && trigger.source.startsWith("github-")) throw invalidRequest()
   if (trigger.purpose === "scheduled") return { ok: false, reason: "purpose-unavailable" }
   if (
     !Schema.is(Account)(trigger.account) ||

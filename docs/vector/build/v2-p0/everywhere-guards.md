@@ -272,6 +272,31 @@ pin the job prompt line and GitHub sources ...") whose CI run records the red, t
   no-`jobId` row of the start case goes red; restrict `unspent` to the 404 again and the engine busy case goes red.
 - Recorded: (verifier)
 
+## 2026-11-21, EV-25-restrict-jobId (the github-* half)
+
+**The gap.** `prepareCloudRun` accepted a `jobId` for any run source. The handoff (:343) asks to restrict `jobId` to
+slack, linear and jira when R-C8/R-A8 lands. Doing all of it now would refuse every `jobId`, because those three are not
+in `ENABLED_SOURCES` (`packages/schema/src/codium-run-trigger.ts`).
+
+**The fix (the github-* half now).** Right after EV-28's check: a `jobId` with a `trigger.source` that starts with
+`github-` (`github-comment`, `github-dispatch`, `github-schedule`) answers `invalidRequest()`. GitHub jobs never take
+the Actions route (the router hands them back, and `Ports.prepareCloud` excludes `github`), so nothing sends that
+combination today; this only narrows.
+
+**Ruling recorded (lead, from the branch spec).** The github-* half now; the slack/linear/jira narrowing waits for the
+owner's R-C8.
+
+**Owner item (R-C8).** When slack, linear and jira become enabled run sources, narrow `jobId` to those three and move
+the start route's `jobId` cases (which use `ops` today) to an enabled platform source.
+
+**Tests** (`packages/web/test/cloud-agents-start.test.ts`, in the test-only commit before EV-28's fix): "EV-25: a job id
+on a GitHub source is refused, even with the job's own line", for each of the three sources, with no store command, no
+entitlement call and no dispatch.
+
+- Red-before: the case fails in CI on the test-only commit, and still on EV-28's fix commit (each source prepares).
+- Mutation: drop the `github-` check; the case goes red.
+- Recorded: (verifier)
+
 ## Lane pointers to fold back
 
 - vector-everywhere-handoff.md:93 ("erasing the runner ledger on sign-out or account switch, before the offer key is
@@ -291,3 +316,6 @@ pin the job prompt line and GitHub sources ...") whose CI run records the red, t
   jobs-only refresh whose mint is unavailable or throws gets one retry after the mint's delay, at most 30 minutes.
 - vector-everywhere-deviations.md, EV-28 (b) (:3776, the exact job line with no `jobId` is accepted) and EV-28's
   busy read: closed here (EV-28 (a), (b), (c)).
+- vector-everywhere-handoff.md:343 ("Restrict `jobId` to slack, linear and jira when R-C8/R-A8 lands"): the github-*
+  half is built here (EV-25); the slack/linear/jira narrowing stays the owner's R-C8 step, with the start route's
+  `jobId` cases moved to an enabled platform source then.
