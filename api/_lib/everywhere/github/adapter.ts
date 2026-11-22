@@ -1,5 +1,6 @@
 import { ACCOUNT_ID_PATTERN, BODY_LIMITS, GITHUB_EVENTS, TERMINAL_STATES, TIMING, createJobId, decodeGithubReference, githubThreadUrl, isRepositoryName, type InboundTrigger } from "../../../../packages/schema/src/everywhere.js"
 import { decideRoute } from "../../../../packages/schema/src/everywhere-policy.js"
+import { enforceRateLimit } from "../../abuse.js"
 import { ApiError, json, readJson, requireMethod, type ApiRequest, type ApiResponse } from "../../http.js"
 import { platformOn, readConfig, type EverywhereConfig } from "../config.js"
 import { useOnce } from "../dedupe.js"
@@ -10,6 +11,7 @@ import type { PlatformAdapter } from "../platform.js"
 import { safePorts, type Ports, type Repository } from "../ports.js"
 import { routeFacts } from "../router.js"
 import { productionContext } from "../runtime.js"
+import { admits, type SwitchState } from "../switch.js"
 import { githubStatus, type GithubStatusPort } from "./status.js"
 
 /** The verifier owns signature/audience=handoff/current workflow/ref/SHA/runner checks. Raw claims are insufficient. */
@@ -39,6 +41,14 @@ export function createGithubAdapter(input: { readonly context: () => JobsContext
   }
 }
 
+/**
+ * The handoff's own client-address budget (P1-8, handoff EV-31): the mint's numbers (cloud-agents-api.ts `ipLimit`, 120
+ * in five minutes, persistent) under a scope of its own, so a handoff burst never spends the mint's budget.
+ */
+function handoffLimit(request: ApiRequest, response: ApiResponse) {
+  return enforceRateLimit(request, response, { scope: "everywhere-github-handoff-ip", limit: 120, windowSeconds: 300, requirePersistent: true })
+}
+
 export function createGithubHandoff(deps: {
   readonly verify?: (token: string, now: number) => Promise<GithubHandoffIdentity | undefined>
   /** Current active binding; this port owns revocation/suspension and immutable repository/binder checks. */
@@ -49,8 +59,11 @@ export function createGithubHandoff(deps: {
   readonly status?: GithubStatusPort
   readonly now?: () => number
   readonly sleep?: (ms: number) => Promise<void>
+  /** Throws a 429 (or a 503 when its counter is unavailable) ApiError. Default: handoffLimit. */
+  readonly limit?: (request: ApiRequest, response: ApiResponse) => Promise<void>
 } = {}) {
   const now = deps.now ?? Date.now
+  const limit = deps.limit ?? handoffLimit
   const context = deps.context ?? productionContext
   const sleep = deps.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const adapter = createGithubAdapter({ context, status: deps.status })
@@ -62,6 +75,8 @@ export function createGithubHandoff(deps: {
       if (!deps.verify || !deps.binding) return json(response, 501, { error: { code: "HANDOFF_UNAVAILABLE" } })
       const config = (deps.config ?? readConfig)()
       if (!platformOn(config, "github")) return json(response, 404, { error: { code: "EVERYWHERE_OFF" } })
+      // Before the RS256 verifier, so a burst costs one counter each (P1-8). Its 429 or 503 is answered by the catch.
+      await limit(request, response)
       const authorization = request.headers.authorization
       const token = typeof authorization === "string" ? /^Bearer ([A-Za-z0-9_.-]{20,16384})$/.exec(authorization)?.[1] : undefined
       const identity = token ? await deps.verify(token, now()) : undefined
@@ -75,6 +90,13 @@ export function createGithubHandoff(deps: {
       // "2026-11-20, EV-31" (d). GITHUB_EVENTS and the verifier keep the event for when an App check equal to verifyRun exists.
       if (identity.runAttempt !== 1 || identity.eventName === "pull_request_review_comment" ||
         !(GITHUB_EVENTS as readonly string[]).includes(identity.eventName)) return back()
+      // Codium's `everywhere` switch first (P1-8, handoff EV-31 "Switch order"): `stop` and `no-new` hand back before
+      // @vector's binding is read or the run's dedupe key is kept, and a switch that cannot be read reads `stop`, as in
+      // switch.ts. routeFacts reads it again below.
+      const ports = deps.ports ?? safePorts(config)
+      let switched: SwitchState
+      try { switched = await ports.switch("everywhere") } catch { switched = "stop" }
+      if (!admits(switched, "new")) return back()
       const binding = await deps.binding(identity.repositoryId)
       // The mint's route rules too (cloud-agents-api.ts): the owner the repository was bound under and its default ref.
       if (!binding || !ACCOUNT_ID_PATTERN.test(binding.account) || binding.githubId !== identity.actorId || !positive(binding.installationId) ||
@@ -95,7 +117,6 @@ export function createGithubHandoff(deps: {
         throw new ApiError(400, "HANDOFF_INVALID", "Invalid handoff reference.")
       const ctx = context()
       if (!await useOnce(ctx.store, everywhereKeys.handoff(identity.repositoryId, identity.runId), KEEP_MS.handoff)) return back()
-      const ports = deps.ports ?? safePorts(config)
       // The token's signed visibility wins over the binding's: only `private` is unshared (EV-31 (e)).
       const repository = { ...binding.repository, shared: identity.repositoryVisibility === undefined ? binding.repository.shared : identity.repositoryVisibility !== "private" }
       const trigger: InboundTrigger = { platform: "github", installation: `github:${binding.installationId}`, deliveryId: String(identity.runId),

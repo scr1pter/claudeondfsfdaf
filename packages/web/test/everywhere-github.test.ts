@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
+import { ABUSE_RATE_LIMIT_SCRIPT } from "../../../api/_lib/abuse"
 import { createGithubAdapter, createGithubHandoff, type GithubHandoffBinding, type GithubHandoffIdentity } from "../../../api/_lib/everywhere/github/adapter"
 import type { GithubStatusPort } from "../../../api/_lib/everywhere/github/status"
 import { TRANSITION_SCRIPT, claimJob, createJob, declineJob, finishGithubOffer, offerJob, openReply, readJob, reportJob, settleJob, type JobsContext } from "../../../api/_lib/everywhere/jobs"
@@ -22,9 +23,10 @@ function fixture() {
     workflowVersion: "fixture-v1", defaultRef: "refs/heads/main", repository: { id: 101, fullName: "acme/app", shared: false } }
   const token = randomBytes(32).toString("hex")
   const body = { kind: "issue", issue: 7, commentId: 99, thread: "acme/app#7", workflowVersion: "fixture-v1" }
+  // `limit` stands in for the handoff's Redis-backed IP limiter (P1-8), which its own case below runs.
   const deps = { config: () => ({ ...f.config, platforms: new Set(["github"] as const) }), context: f.context, ports: f.ports,
     now: () => f.fake.clock.now, sleep: f.routing.sleep, verify: async (provided: string) => provided === token ? identity : undefined,
-    binding: async () => binding }
+    binding: async () => binding, limit: async () => undefined }
   const request = async () => {
     harness.mount({ "/handoff": createGithubHandoff(deps) })
     return harness.call("POST", "/handoff", { body, token })
@@ -439,4 +441,106 @@ test("an issues handoff without bodySha256 gets 400 and keeps nothing, and with 
     bodySha256,
   })
   expect(offers).toBe(1)
+})
+
+// P1-8 (EV-31-handoff-hardening): the handoff's own IP limit before the verifier, and the switch before the binding.
+
+/** A loopback Redis REST answering only the abuse limiter's script, one counter per key. Answers a restore. */
+function limiterRedis() {
+  const counts = new Map<string, number>()
+  const commands: string[][] = []
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const command = ((await request.json()) as unknown[]).map(String)
+      commands.push(command)
+      if (command[0] !== "EVAL" || command[1] !== ABUSE_RATE_LIMIT_SCRIPT || command[2] !== "1") return new Response(null, { status: 400 })
+      const count = (counts.get(command[3]!) ?? 0) + 1
+      counts.set(command[3]!, count)
+      return Response.json({ result: [count, Number(command[4])] })
+    },
+  })
+  const names = ["KV_REST_API_URL", "KV_REST_API_TOKEN", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"]
+  const saved = names.map((name) => [name, process.env[name]] as const)
+  process.env.KV_REST_API_URL = server.url.origin
+  process.env.KV_REST_API_TOKEN = "handoff-limit-fixture"
+  delete process.env.UPSTASH_REDIS_REST_URL
+  delete process.env.UPSTASH_REDIS_REST_TOKEN
+  return {
+    commands,
+    close() {
+      for (const [name, value] of saved) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      server.stop(true)
+    },
+  }
+}
+
+test("the 121st handoff from one address in five minutes gets 429 before the verifier, and another address still reaches it", async () => {
+  const redis = limiterRedis()
+  try {
+    const f = fixture()
+    let verified = 0
+    // The route's own limiter, as production builds it (productionHandoffDeps passes none).
+    harness.mount({ "/handoff": createGithubHandoff({ ...f.deps, limit: undefined, verify: async () => { verified++; return undefined } }) })
+    const from = (address: string) => harness.call("POST", "/handoff", { token: f.token, headers: { "x-forwarded-for": address } })
+    for (let call = 0; call < 120; call++) expect((await from("203.0.113.7")).status).toBe(401)
+    expect(verified).toBe(120)
+    const limited = await from("203.0.113.7")
+    expect([limited.status, limited.body, limited.headers.get("x-ratelimit-limit")]).toEqual([429, { error: { code: "RATE_LIMITED" } }, "120"])
+    expect(verified).toBe(120)
+    expect((await from("203.0.113.8")).status).toBe(401)
+    expect(verified).toBe(121)
+    const keys = [...new Set(redis.commands.map((command) => command[3]))]
+    expect(keys).toHaveLength(2)
+    expect(keys.every((key) => key?.startsWith("vector:abuse:everywhere-github-handoff-ip:"))).toBe(true)
+    expect([...new Set(redis.commands.map((command) => command[4]))]).toEqual(["300"])
+  } finally {
+    redis.close()
+  }
+})
+
+test("the limiter runs after the 501 and flag-off 404 answers and before the verifier", async () => {
+  const f = fixture()
+  const order: string[] = []
+  const limit = async () => { order.push("limit") }
+  const verify = async (provided: string) => { order.push("verify"); return provided === f.token ? f.identity : undefined }
+  harness.mount({ "/unavailable": createGithubHandoff({ ...f.deps, verify: undefined, limit }) })
+  expect((await harness.call("POST", "/unavailable", { token: f.token })).status).toBe(501)
+  harness.mount({ "/off": createGithubHandoff({ ...f.deps, config: () => ({ ...f.config, platforms: new Set<"github">() }), limit, verify }) })
+  expect((await harness.call("POST", "/off", { token: f.token })).status).toBe(404)
+  expect(order).toEqual([])
+  harness.mount({ "/handoff": createGithubHandoff({ ...f.deps, limit, verify }) })
+  expect((await harness.call("POST", "/handoff", { token: "not-a-handoff-token-but-long-enough" })).status).toBe(401)
+  expect(order).toEqual(["limit", "verify"])
+})
+
+test("a stopped, no-new or unreadable everywhere switch hands back before the binding is read or the run's dedupe key kept", async () => {
+  const switches: [string, () => Promise<"on" | "no-new" | "stop">][] = [
+    ["stop", async () => "stop"],
+    ["no-new", async () => "no-new"],
+    ["unreadable", async () => { throw new Error("Codium's switch could not be read") }],
+  ]
+  for (const [name, read] of switches) {
+    const f = fixture()
+    let bindings = 0
+    f.ports.switch = read
+    harness.mount({ "/handoff": createGithubHandoff({ ...f.deps, binding: async () => { bindings++; return f.binding } }) })
+    const answer = await harness.call("POST", "/handoff", { token: f.token, body: f.body })
+    expect({ name, status: answer.status, body: answer.body, bindings }).toEqual({ name, status: 200, body: { handled: false }, bindings: 0 })
+    expect(f.fake.read(everywhereKeys.handoff(101, 1001))).toBeUndefined()
+    expect(f.fake.sorted(everywhereKeys.jobs(f.account))).toHaveLength(0)
+    expect(f.calls.some((call) => call.kind === "offer")).toBe(false)
+  }
+  // On: the binding is read and the run goes on to its offer, as before.
+  const f = fixture()
+  let bindings = 0
+  harness.mount({ "/handoff": createGithubHandoff({ ...f.deps, binding: async () => { bindings++; return f.binding } }) })
+  await harness.call("POST", "/handoff", { token: f.token, body: f.body })
+  expect(bindings).toBe(1)
+  expect(f.fake.read(everywhereKeys.handoff(101, 1001))).toBeDefined()
+  expect(f.calls.some((call) => call.kind === "offer")).toBe(true)
 })

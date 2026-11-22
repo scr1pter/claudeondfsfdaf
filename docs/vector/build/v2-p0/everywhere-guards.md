@@ -88,8 +88,58 @@ the fixture signs in as. A lease with no account is now dropped by design, which
   case goes red (A's receipt still in the ledger at the replay record).
 - Recorded: (verifier)
 
+## 2026-11-21, P1-8 EV-31-handoff-hardening
+
+**The gap.** In `api/_lib/everywhere/github/adapter.ts` `createGithubHandoff`, a request that passed the 501 and 404
+checks went straight to the RS256 verifier with no rate limit. After it, @vector's binding was read and the run's
+dedupe key written before anything read Codium's `everywhere` switch (only `routeFacts`, later, read it), so a stopped
+switch still cost a binding read and a dedupe key.
+
+**The fix.**
+
+- A new dep `limit?: (request, response) => Promise<void>`. Its default `handoffLimit` is
+  `enforceRateLimit(request, response, { scope: "everywhere-github-handoff-ip", limit: 120, windowSeconds: 300,
+  requirePersistent: true })` from `api/_lib/abuse.ts`: the mint's `ipLimit` numbers under a scope of its own, so
+  `api/_lib/cloud-agents-api.ts` (in #75) is not edited and the handoff never spends the mint's budget. It runs after
+  the 501 and 404 answers and before the verifier; its 429 (or 503 with no counter) goes through the existing catch.
+- `ports` is computed before the binding. Right after the identity, run attempt and event checks, the handler reads
+  `ports.switch("everywhere")`; a value `admits(state, "new")` refuses (`stop`, `no-new`), or a read that throws (read
+  as `stop`, as switch.ts does), hands back `200 { handled: false }` with no binding read and no dedupe key.
+  `routeFacts` still reads the switch again later.
+- `api/everywhere/github/handoff.ts` and `api/_lib/everywhere/runtime.ts` are unchanged: production passes no
+  `limit`, so it gets the default.
+
+**Ruling recorded (lead, from the branch spec).** Own limiter scope `everywhere-github-handoff-ip`, 120 per 300 s,
+persistent; an unreadable switch reads `stop`.
+
+**Fixture change (not a loosening).** The handoff fixtures in `everywhere-github.test.ts` (`fixture()`) and
+`everywhere-github-live.test.ts` (`world()`) now pass `limit: async () => undefined`: the default limiter needs a
+persistent Redis counter, which those files never configure, so without the stand-in every existing handoff case would
+answer 503. The limiter itself is run by the new cases below.
+
+**Tests** (`packages/web/test/everywhere-github.test.ts`):
+
+- "the 121st handoff from one address in five minutes gets 429 before the verifier, and another address still reaches
+  it": the route with its default limiter over a loopback Redis REST fake that runs only `ABUSE_RATE_LIMIT_SCRIPT`
+  (pointed at by `KV_REST_API_URL` for the case, restored after). 120 calls reach a counting verifier (401 each), the
+  121st gets 429 `RATE_LIMITED` with no verifier call, another address still reaches it, and every counter key is
+  under the handoff's scope with a 300 s window.
+- "the limiter runs after the 501 and flag-off 404 answers and before the verifier".
+- "a stopped, no-new or unreadable everywhere switch hands back before the binding is read or the run's dedupe key
+  kept": zero binding calls, no `handoff` dedupe key, no job and no offer for each; with the switch on, one binding
+  read, the dedupe key and the offer, as before.
+- Red-before: put back main's `api/_lib/everywhere/github/adapter.ts`. All three new cases fail (121 verifier calls and
+  a 401 on the 121st; no limiter call; one binding read under `stop`).
+- Mutation: move the switch read after `deps.binding`. The switch case goes red (one binding call).
+- Recorded: (verifier)
+
 ## Lane pointers to fold back
 
 - vector-everywhere-handoff.md:93 ("erasing the runner ledger on sign-out or account switch, before the offer key is
   pinned"): built here (P1-7). The ledger is bound to the token's account; a sign-out erases runner.json at the next
   verification or recovery; another account's receipts and leases are dropped, not settled.
+- vector-everywhere-handoff.md:423 (EV-31 loose ends, "an IP rate limit before R-A6"): built here (P1-8), with its own
+  scope `everywhere-github-handoff-ip`, 120 per 300 s, persistent, after the 404 and before the verifier.
+- vector-everywhere-handoff.md:426 ("Switch order"): built here (P1-8). The handoff reads Codium's `everywhere` switch
+  before @vector's binding and the run's dedupe key, and hands back on `stop`, `no-new` or an unreadable switch. Both
+  land before R-A6/Q13.
