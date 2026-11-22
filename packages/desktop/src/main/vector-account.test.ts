@@ -556,6 +556,74 @@ test("the roadmap vote is read and sent from the main process with the account t
   expect((await app.controller.roadmap({ kind: "read" })).ok).toBe(false)
 })
 
+test("a race's Codium estimate is asked from the main process with the account token, in the dialog's shape only", async () => {
+  // B06 (web-api-polish): the Race dialog's band of the month. The account token never reaches the renderer.
+  const race = {
+    kind: "race",
+    lanes: ["deepseek/deepseek-v4.1-flash-1017", "openai/gpt-6-luna"],
+    judge: "anthropic/claude-haiku-5.5",
+    task: "small",
+  }
+  const signedOut = fixture()
+  expect(await signedOut.controller.estimate(race)).toEqual({
+    ok: false,
+    code: "SIGN_IN",
+    message: "Sign in to Vector to see Codium estimates.",
+  })
+  expect(signedOut.fetched).toEqual([])
+
+  const app = await signedIn()
+  app.state.billing = () => Response.json({ share: "1–2%", todayShare: "2–5%" })
+  const answer = await app.controller.estimate(race)
+  expect(answer).toEqual({ ok: true, estimate: { share: "1–2%", todayShare: "2–5%" } })
+  expect(app.fetched).toEqual(["https://vectordev.ai/api/model-plans/estimate"])
+  expect(app.requests[0]!.method).toBe("POST")
+  expect(JSON.parse(String(app.requests[0]!.body))).toEqual(race)
+  expect(app.requests[0]!.redirect).toBe("error")
+  expect(new Headers(app.requests[0]!.headers).get("authorization")).toBe(`Bearer ${app.token}`)
+  expect(new Headers(app.requests[0]!.headers).get("content-type")).toBe("application/json")
+  expect(JSON.stringify(answer)).not.toContain(app.token)
+
+  // Only a race the dialog builds leaves the main process: no other kind, no model ref with its provider prefix, no
+  // repeated lane, no judge missing, no task size other than small or large, two to four lanes.
+  app.fetched.length = 0
+  for (const input of [
+    undefined,
+    "race",
+    { ...race, kind: "playbook" },
+    { ...race, kind: "model" },
+    { ...race, task: "medium" },
+    { ...race, task: undefined },
+    { ...race, judge: undefined },
+    { ...race, judge: "vector-plan/anthropic/claude-haiku-5.5" },
+    { ...race, lanes: ["vector-plan/deepseek/deepseek-v4.1-flash-1017", "openai/gpt-6-luna"] },
+    { ...race, lanes: ["deepseek/deepseek-v4.1-flash-1017"] },
+    { ...race, lanes: ["a/1", "b/2", "c/3", "d/4", "e/5"] },
+    { ...race, lanes: ["openai/gpt-6-luna", "openai/gpt-6-luna"] },
+    { ...race, lanes: ["openai/gpt-6-luna", 5] },
+    { ...race, lanes: "openai/gpt-6-luna" },
+  ])
+    expect(await app.controller.estimate(input)).toEqual({
+      ok: false,
+      message: "Vector could not ask for that estimate.",
+    })
+  expect(app.fetched).toEqual([])
+
+  // vectordev.ai's refusal comes back as its own words; an answer that is not an object is not an estimate.
+  app.state.billing = () =>
+    Response.json(
+      { error: { code: "MODEL_PLAN_UPGRADE_REQUIRED", message: "Change your Codium plan to use this model." } },
+      { status: 403 },
+    )
+  expect(await app.controller.estimate(race)).toEqual({
+    ok: false,
+    code: "MODEL_PLAN_UPGRADE_REQUIRED",
+    message: "Change your Codium plan to use this model.",
+  })
+  app.state.billing = () => Response.json(["not", "an", "estimate"])
+  expect((await app.controller.estimate(race)).ok).toBe(false)
+})
+
 test("the signed-in name is kept for the sidebar, and older sign-ins without one still work", async () => {
   const app = fixture()
   app.state.name = "  Ada Lovelace  "

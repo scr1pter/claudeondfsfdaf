@@ -431,6 +431,7 @@ const api: ElectronAPI = {
     cancelDeletion: () => ipcRenderer.invoke("vector-account-cancel-deletion"),
     deleteAccount: (email) => ipcRenderer.invoke("vector-account-delete", email),
     roadmap: (request) => ipcRenderer.invoke("vector-account-roadmap", request),
+    estimate: (request) => ipcRenderer.invoke("vector-account-estimate", request),
     onChange: (callback) => {
       const handler = (_event: unknown, status: Parameters<typeof callback>[0]) => callback(status)
       ipcRenderer.on("vector-account-changed", handler)

@@ -54,6 +54,16 @@ export type VectorRoadmapRequest =
 /** vectordev.ai's answer, which the app decodes (settings-v2/roadmap-model.ts), or why there is none. */
 export type VectorRoadmapResult = { ok: true; roadmap: unknown } | { ok: false; code?: string; message: string }
 
+/**
+ * What the Race dialog asks vectordev.ai before a race on Codium models (B06): roughly how much of the month two to
+ * four lanes doing one task of this size, and a judge reading their reports, would use. The ids are Codium's model ids
+ * (`provider/model`, without the `vector-plan/` of a model ref).
+ */
+export type VectorEstimateRequest = { kind: "race"; lanes: string[]; judge: string; task: "small" | "large" }
+
+/** vectordev.ai's bands, which the app decodes (features/race/estimate-band.ts), or why there are none. */
+export type VectorEstimateResult = { ok: true; estimate: unknown } | { ok: false; code?: string; message: string }
+
 export type VectorAccountPlatform = {
   status(): Promise<VectorAccountStatus>
   start(): Promise<VectorAccountStatus>
@@ -75,6 +85,8 @@ export type VectorAccountPlatform = {
   deleteAccount?(email: string): Promise<VectorDeletionResult>
   /** Reads the roadmap vote, votes or nominates, with the account token kept in the desktop main process. */
   roadmap?(request: VectorRoadmapRequest): Promise<VectorRoadmapResult>
+  /** Asks vectordev.ai for a race's band of the Codium month, with the account token kept in the main process. */
+  estimate?(request: VectorEstimateRequest): Promise<VectorEstimateResult>
   onChange(listener: (status: VectorAccountStatus) => void): () => void
 }
 

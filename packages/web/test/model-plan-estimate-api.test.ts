@@ -6,7 +6,7 @@ import { codiumKey } from "../../../api/_lib/codium-keys"
 import { drainOutbox } from "../../../api/_lib/codium-provision"
 import { readModelPlanAccount, reconcileModelPlanAccount } from "../../../api/_lib/model-plan-account"
 import { createRunVerifierRegistry } from "../../../api/_lib/model-plan-caller"
-import type { ModelPlanCatalogOptions } from "../../../api/_lib/model-plan-catalog-policy"
+import { gatewayPlanModels, type ModelPlanCatalogOptions } from "../../../api/_lib/model-plan-catalog-policy"
 import {
   ESTIMATE_BANDS,
   estimateAnswer,
@@ -29,6 +29,8 @@ const SECRET = "fixture-cli-token-secret-that-is-long-enough"
 const DAY = 86_400_000
 const DEEPSEEK = "deepseek/deepseek-v4.1-flash-1017"
 const KIMI = "moonshotai/kimi-k3.1-pro"
+const HAIKU = "anthropic/claude-haiku-5.5"
+const LUNA = "openai/gpt-6-luna"
 const BANDS = [...ESTIMATE_BANDS.map(([, name]) => name), "over 40%", "more than your month"]
 const served: ModelPlanCatalogOptions = { qualify: () => true }
 
@@ -349,7 +351,9 @@ describe("the route", () => {
       [503, "MODEL_PLAN_MODEL_UNAVAILABLE"],
       // The hosted form exists since WP A51; it answers only where the cloud computer can be started (not here).
       [503, "HOSTED_UNAVAILABLE"],
-      [400, "CODIUM_ESTIMATE_KIND"],
+      // The race form exists since B06 (web-api-polish): a body without lanes, a judge and a task size is malformed.
+      [400, "MODEL_PLAN_REQUEST"],
+      // A playbook is not estimated yet (24-playbook, the owner's call).
       [400, "CODIUM_ESTIMATE_KIND"],
       [400, "MODEL_PLAN_REQUEST"],
       [400, "MODEL_PLAN_REQUEST"],
@@ -469,5 +473,135 @@ describe("the route", () => {
     expect(await code(mintCliToken(user, Date.now(), "desktop").token)).toEqual([401, "CODIUM_SIGN_IN_REQUIRED"])
     for (const band of new Set(estimateKeys(fakes).map((key) => JSON.parse(fakes.store.get(key)!).answer.share)))
       expect(BANDS).toContain(band)
+  })
+})
+
+describe("the race form", () => {
+  // B06 (web-api-polish): each lane is one typical task of the size asked on its model and the judge one small task on
+  // its own, from the reviewed ranges (tasks per $10 of plan price), on Plus's fixture month (4 USD, a quarter a day).
+  const race = (lanes: string[], judge: string, task: "small" | "large") => ({ kind: "race", lanes, judge, task })
+  const rank = (band: unknown) => BANDS.indexOf(band as string)
+
+  test("a race answers bands of the month and of today, with no amount, from the snapshot alone", async () => {
+    const { fakes, token } = await plus()
+    // DeepSeek and GPT-6 Luna lanes and a Haiku judge doing small tasks come to about 36,000 micro-dollars once each
+    // task and their sum are on the grid: 1–2% of the month and 2–5% of today's limit (every rounding errs upward, P2).
+    // Without the judge's small task the same race would read "under 1%": the judge counts.
+    expect(await estimate(race([DEEPSEEK, LUNA], HAIKU, "small"), token)).toEqual({
+      status: 200,
+      body: { share: "1–2%", todayShare: "2–5%" },
+    })
+    // Large lane tasks (the low end of each range); the judge still reads one small task.
+    expect(await estimate(race([DEEPSEEK, LUNA], HAIKU, "large"), token)).toEqual({
+      status: 200,
+      body: { share: "5–10%", todayShare: "20–40%" },
+    })
+    expect(fakes.stripe.calls).toEqual([])
+    expect(fakes.openRouter.calls).toEqual([])
+  })
+
+  test("the same race asked twice answers the same kept step", async () => {
+    const { fakes, token } = await plus()
+    const question = race([DEEPSEEK, LUNA], HAIKU, "small")
+    const first = await estimate(question, token)
+    expect(estimateKeys(fakes)).toHaveLength(1)
+    const [key] = estimateKeys(fakes)
+    // Cost step 26 (each task and their sum rounded up to the 1.5× grid), the step the model form's answers use too.
+    expect(key!.split(":").at(-1)).toBe("26")
+    expect(await estimate(question, token)).toEqual(first)
+    // One kept answer per (account, period, phase, daily share, step), shared with every other form at that step.
+    expect(estimateKeys(fakes)).toEqual([key!])
+    expect(JSON.parse(fakes.store.get(key!)!).answer).toEqual(first.body)
+  })
+
+  test("large tasks and more lanes never lower the band, and answers stay on the bands' grid", async () => {
+    const { token } = await plus()
+    const asked: Record<string, unknown>[] = []
+    const ask = async (lanes: string[], judge: string, task: "small" | "large") => {
+      const answer = await estimate(race(lanes, judge, task), token)
+      expect(answer.status).toBe(200)
+      asked.push(answer.body)
+      return answer.body
+    }
+    for (const [lanes, judge] of [
+      [[DEEPSEEK, LUNA], HAIKU],
+      [[DEEPSEEK, HAIKU], LUNA],
+      [[LUNA, HAIKU], DEEPSEEK],
+    ] as const) {
+      const small = await ask([...lanes], judge, "small")
+      const large = await ask([...lanes], judge, "large")
+      expect(rank(large.share)).toBeGreaterThanOrEqual(rank(small.share))
+      expect(rank(large.todayShare)).toBeGreaterThanOrEqual(rank(small.todayShare))
+      // A third lane on top of the same two never answers lower, small or large.
+      for (const task of ["small", "large"] as const) {
+        const two = await ask([...lanes], judge, task)
+        const three = await ask([...lanes, judge], judge, task)
+        expect(rank(three.share)).toBeGreaterThanOrEqual(rank(two.share))
+        expect(rank(three.todayShare)).toBeGreaterThanOrEqual(rank(two.todayShare))
+      }
+    }
+    for (const body of asked) {
+      expect(Object.keys(body).sort()).toEqual(["share", "todayShare"])
+      expect(BANDS).toContain(body.share as string)
+      expect(BANDS).toContain(body.todayShare as string)
+    }
+  })
+
+  test("a run token is accepted, as on the model form", async () => {
+    const { id } = await plus()
+    const registry = createRunVerifierRegistry()
+    registry.register("vrt_", async (token) => {
+      if (token !== "vrt_fixture.signature") throw new Error("unknown run")
+      return {
+        account: { id },
+        kind: "run",
+        purpose: "race",
+        run: { id: "run_race", source: "github-comment", deadline: Date.now() + 3_600_000, service: "cloud-agents" },
+      }
+    })
+    current.options = { ...served, runVerifiers: registry }
+    expect(await estimate(race([DEEPSEEK, LUNA], HAIKU, "small"), "vrt_fixture.signature")).toEqual({
+      status: 200,
+      body: { share: "1–2%", todayShare: "2–5%" },
+    })
+  })
+
+  test("a lane or judge outside the plan, unknown, staged or unranged gets the model form's answers", async () => {
+    const { fakes, token } = await plus()
+    const answers = [
+      await estimate(race([DEEPSEEK, KIMI], HAIKU, "small"), token),
+      await estimate(race([DEEPSEEK, LUNA], KIMI, "large"), token),
+      await estimate(race([DEEPSEEK, "fixture/unknown"], HAIKU, "small"), token),
+      await estimate(race([DEEPSEEK, "openai/gpt-6.1-sol"], HAIKU, "small"), token),
+      await estimate(race([DEEPSEEK], HAIKU, "small"), token),
+      await estimate(race([DEEPSEEK, LUNA, HAIKU, KIMI, "google/gemini-4-argon"], HAIKU, "small"), token),
+      await estimate(race([DEEPSEEK, DEEPSEEK], HAIKU, "small"), token),
+      await estimate({ ...race([DEEPSEEK, LUNA], HAIKU, "small"), task: "medium" }, token),
+      await estimate({ kind: "race", lanes: [DEEPSEEK, LUNA], task: "small" }, token),
+      await estimate({ kind: "playbook", id: "fixture-playbook" }, token),
+    ]
+    expect(answers.map((answer) => [answer.status, (answer.body.error as { code: string }).code])).toEqual([
+      [403, "MODEL_PLAN_UPGRADE_REQUIRED"],
+      [403, "MODEL_PLAN_UPGRADE_REQUIRED"],
+      [400, "MODEL_PLAN_MODEL"],
+      [503, "MODEL_PLAN_MODEL_UNAVAILABLE"],
+      [400, "MODEL_PLAN_REQUEST"],
+      [400, "MODEL_PLAN_REQUEST"],
+      [400, "MODEL_PLAN_REQUEST"],
+      [400, "MODEL_PLAN_REQUEST"],
+      [400, "MODEL_PLAN_REQUEST"],
+      [400, "CODIUM_ESTIMATE_KIND"],
+    ])
+    expect(answers[0]!.body.error).toMatchObject({ plan: "vector-50", planName: "Pro" })
+    // A served model on the plan with no reviewed range is not estimated: no figure is made up for it.
+    const catalog = gatewayPlanModels()
+    current.options = { ...served, models: [...catalog, { ...catalog[0]!, id: "fixture/no-range" }] }
+    const unranged = await estimate(race([DEEPSEEK, "fixture/no-range"], HAIKU, "small"), token)
+    expect(unranged).toMatchObject({ status: 400, body: { error: { code: "CODIUM_ESTIMATE_KIND" } } })
+    for (const answer of [...answers, unranged]) {
+      expect(JSON.stringify(answer.body)).not.toMatch(/\$|usd|credit|cents/i)
+      expect(JSON.stringify(answer.body).match(/:\s*-?\d/g) ?? []).toEqual([])
+    }
+    expect(estimateKeys(fakes)).toEqual([])
   })
 })

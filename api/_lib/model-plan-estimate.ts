@@ -14,7 +14,12 @@ import {
   verifiedGatewayModel,
   type ModelPlanCatalogOptions,
 } from "./model-plan-catalog-policy.js"
-import { requireModelPlans } from "./model-plan-config.js"
+import {
+  CODIUM_TASK_RANGES,
+  requireModelPlans,
+  type CodiumBillingConfig,
+  type ModelPlanModel,
+} from "./model-plan-config.js"
 import { persistentStore } from "./persistent-store.js"
 import { ApiError, handleApiError, json, readJson, requireMethod, type ApiRequest, type ApiResponse } from "./http.js"
 import { Hosted } from "../../packages/schema/src/hosted.js"
@@ -48,6 +53,12 @@ const Body = Schema.Struct({
   requests: Schema.optional(Schema.Number),
 })
 const HostedBody = Schema.Struct({ kind: Schema.Literal("hosted"), minutes: Schema.Number, size: Schema.String })
+const RaceBody = Schema.Struct({
+  kind: Schema.Literal("race"),
+  lanes: Schema.Array(Schema.String),
+  judge: Schema.String,
+  task: Schema.Literals(["small", "large"]),
+})
 
 /**
  * `POST /api/model-plans/estimate` (§4.13, model form): roughly what a request would use, as a band of the month and
@@ -60,6 +71,7 @@ const HostedBody = Schema.Struct({ kind: Schema.Literal("hosted"), minutes: Sche
  * over, so asking again after a carry raised the pool says nothing new; the ramp's end, which raises the pool about
  * threefold, starts fresh answers. A pool can also fall inside a phase (a carry's source charge refunded or reversed,
  * M6): a kept answer from a higher pool step would then understate, so it is worked out again and replaces the kept one.
+ * The hosted form (A51) and the race form (B06) answer through the same steps and bands; playbooks are not estimated.
  */
 export async function handleModelPlanEstimate(
   request: ApiRequest,
@@ -70,7 +82,7 @@ export async function handleModelPlanEstimate(
   try {
     requireMethod(request, "POST")
     requireTrustedJsonRequest(request, MAX_BYTES)
-    requireModelPlans()
+    const config = requireModelPlans()
     // Account tokens, marked or not, and run tokens through their verifiers, with chat's sign-in answers. A browser
     // session is not an estimate caller.
     const account = (
@@ -89,26 +101,18 @@ export async function handleModelPlanEstimate(
       await answerStep(response, account, snapshot, step, fetcher)
       return
     }
+    const race = raceEstimateBody(raw)
+    if (race) {
+      const { snapshot, step } = await raceEstimateStep(account, race, config.plans, fetcher, options)
+      await answerStep(response, account, snapshot, step, fetcher)
+      return
+    }
     const body = estimateBody(raw)
-    const catalog = options.models ?? gatewayPlanModels()
-    const model = catalog.find((candidate) => candidate.id === body.model)
-    // As chat answers: a staged candidate is not served yet; anything else outside the catalog is an invalid request.
-    if (!model && CODIUM_TIER_MODELS.some((candidate) => candidate.id === body.model)) throw modelUnavailable()
-    if (!model) throw new ApiError(400, "MODEL_PLAN_MODEL", "Choose a model available in Vector Codium.")
+    const model = catalogModel(options.models ?? gatewayPlanModels(), body.model)
     if (!(await servedPlanModels(options, fetcher)).some((served) => served.id === model.id)) throw modelUnavailable()
     const snapshot = await requireEntitlement(account, "codium", fetcher)
     if (!snapshot.plan) throw new ApiError(402, "MODEL_PLAN_REQUIRED", "Choose a Vector Codium plan to use this model.")
-    const now = Date.now()
-    const view = planView(model, snapshot.plan, options.qualify ?? verifiedGatewayModel, now)
-    if (!view.access)
-      throw new ApiError(403, "MODEL_PLAN_UPGRADE_REQUIRED", "Change your Codium plan to use this model.", {
-        detail: {
-          plan: view.lock,
-          planName: CodiumPlan.name(view.lock),
-          ...(model.previewUntil ? { previewUntil: model.previewUntil } : {}),
-        },
-      })
-    if (!view.served) throw modelUnavailable()
+    const view = includedView(model, snapshot.plan, options.qualify ?? verifiedGatewayModel, Date.now())
     const step = estimateStep({
       inputTokens: Math.min(body.inputTokens, view.effective.contextLength),
       outputTokens: Math.min(body.outputTokens, view.effective.maxOutputTokens),
@@ -204,6 +208,55 @@ async function hostedEstimateStep(
   }
 }
 
+/**
+ * The race form (`{kind: "race", lanes, judge, task}`, B06): two to four lanes that each do one task of the size asked
+ * on their model, and a judge that reads their reports. Every lane and the judge get the model form's answers (an
+ * unknown model 400, a staged or unserved one 503, no plan 402, a model above the plan 403 with the plan it needs).
+ * No new figure is assumed (lead ruling, v2-p0/web-api-polish.md): a task is the reviewed typical-task range of its
+ * model (`CODIUM_TASK_RANGES`, tasks per $10 of plan price; the low end is a large task, the high end a small one), so
+ * one task uses the plan's month over that many tasks, and the judge counts as one small task on its model. A model
+ * without a reviewed range is not estimated. Each task is put on the 1.5× grid and so is their sum, as the model form's
+ * units and cost are (P2); the answer is a band, never an amount (P1).
+ */
+async function raceEstimateStep(
+  account: string,
+  body: { lanes: readonly string[]; judge: string; task: "small" | "large" },
+  plans: CodiumBillingConfig["plans"],
+  fetcher: typeof fetch,
+  options: ModelPlanCatalogOptions,
+) {
+  const catalog = options.models ?? gatewayPlanModels()
+  const lanes = body.lanes.map((id) => catalogModel(catalog, id))
+  const judge = catalogModel(catalog, body.judge)
+  const served = await servedPlanModels(options, fetcher)
+  if ([...lanes, judge].some((model) => !served.some((candidate) => candidate.id === model.id)))
+    throw modelUnavailable()
+  const snapshot = await requireEntitlement(account, "codium", fetcher)
+  const plan = plans.find((candidate) => candidate.id === snapshot.plan)
+  if (!plan) throw new ApiError(402, "MODEL_PLAN_REQUIRED", "Choose a Vector Codium plan to use this model.")
+  const now = Date.now()
+  for (const model of [...lanes, judge]) includedView(model, plan.id, options.qualify ?? verifiedGatewayModel, now)
+  const monthMicro = plan.credits * 1_000_000
+  const price = plan.price
+  const taskMicro = (model: ModelPlanModel, task: "small" | "large") => {
+    const range = CODIUM_TASK_RANGES[model.id]
+    if (!range) throw new ApiError(400, "CODIUM_ESTIMATE_KIND", "This kind of estimate is not available yet.")
+    return monthMicro / ((range[task === "large" ? 0 : 1] * price) / 10)
+  }
+  const tasks = [...lanes.map((model) => taskMicro(model, body.task)), taskMicro(judge, "small")]
+  const cost = tasks.reduce((sum, micro) => sum + gridValue(Math.ceil(micro)), 0)
+  return { snapshot, step: stepOf(Math.max(1, Math.ceil(cost))) }
+}
+
+/** The race form's body, or undefined when the body is not a race estimate. */
+function raceEstimateBody(raw: unknown) {
+  if (typeof raw !== "object" || raw === null || !("kind" in raw) || raw.kind !== "race") return undefined
+  const body = Option.getOrUndefined(Schema.decodeUnknownOption(RaceBody)(raw))
+  if (!body || body.lanes.length < 2 || body.lanes.length > 4 || new Set(body.lanes).size !== body.lanes.length)
+    throw new ApiError(400, "MODEL_PLAN_REQUEST", "Include two to four different lane models, a judge and a task size.")
+  return { lanes: body.lanes, judge: body.judge, task: body.task }
+}
+
 /** The hosted form's body, or undefined when the body is not a hosted estimate. Other kinds are refused as before. */
 function hostedEstimateBody(raw: unknown) {
   if (typeof raw !== "object" || raw === null || !("kind" in raw) || raw.kind !== "hosted") return undefined
@@ -271,8 +324,43 @@ function gridValue(value: number) {
   return value <= 0 ? 0 : Math.ceil(ESTIMATE_STEP ** stepOf(value))
 }
 
+/**
+ * The catalog model `id` names, with chat's answers: a staged candidate is not served yet (503); anything else outside
+ * the catalog is an invalid request (400).
+ */
+function catalogModel(catalog: readonly ModelPlanModel[], id: string) {
+  const model = catalog.find((candidate) => candidate.id === id)
+  if (!model && CODIUM_TIER_MODELS.some((candidate) => candidate.id === id)) throw modelUnavailable()
+  if (!model) throw new ApiError(400, "MODEL_PLAN_MODEL", "Choose a model available in Vector Codium.")
+  return model
+}
+
+/**
+ * How a served model appears on `plan`, refused as chat refuses it: 403 with the plan its lock names (and a preview's
+ * end) when the plan may not use it, 503 when the variant that plan gets is not qualified.
+ */
+function includedView(
+  model: ModelPlanModel,
+  plan: CodiumPlan.PlanId,
+  qualify: (model: ModelPlanModel) => boolean,
+  now: number,
+) {
+  const view = planView(model, plan, qualify, now)
+  if (!view.access)
+    throw new ApiError(403, "MODEL_PLAN_UPGRADE_REQUIRED", "Change your Codium plan to use this model.", {
+      detail: {
+        plan: view.lock,
+        planName: CodiumPlan.name(view.lock),
+        ...(model.previewUntil ? { previewUntil: model.previewUntil } : {}),
+      },
+    })
+  if (!view.served) throw modelUnavailable()
+  return view
+}
+
 function estimateBody(raw: unknown) {
-  // Hosted minutes have their form above (A51); races (B06) and playbooks (Track B) get theirs with their packages.
+  // Hosted minutes (A51) and races (B06) have their forms above; playbooks (Track B) get theirs once a playbook carries
+  // a usage figure to estimate from (24-playbook, the owner's call).
   if (typeof raw === "object" && raw !== null && "kind" in raw)
     throw new ApiError(400, "CODIUM_ESTIMATE_KIND", "This kind of estimate is not available yet.")
   const body = Option.getOrUndefined(Schema.decodeUnknownOption(Body)(raw))

@@ -3,6 +3,8 @@ import type {
   VectorAccountStatus,
   VectorBillingResult,
   VectorDeletionResult,
+  VectorEstimateRequest,
+  VectorEstimateResult,
   VectorRoadmapResult,
 } from "@vectordevai/app/vector-account"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
@@ -331,6 +333,43 @@ export function createVectorAccount(deps: Dependencies) {
       if (!payload || typeof payload !== "object" || Array.isArray(payload))
         return { ok: false, message: "Vector could not load the roadmap vote. Try again shortly." }
       return { ok: true, roadmap: payload }
+    },
+    /**
+     * The Race dialog's Codium estimate (B06): vectordev.ai's band of the month for a race, never an amount. Only a
+     * race of two to four different Codium lanes, a judge and a task size is sent; the token goes only to vectordev.ai.
+     */
+    async estimate(input: unknown): Promise<VectorEstimateResult> {
+      const request = estimateRequest(input)
+      if (!request) return { ok: false, message: "Vector could not ask for that estimate." }
+      const secret = await token().catch(() => undefined)
+      if (!secret) return { ok: false, code: "SIGN_IN", message: "Sign in to Vector to see Codium estimates." }
+      const response = await deps
+        .fetch(ESTIMATE_URL, {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            authorization: `Bearer ${secret}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(request),
+          redirect: "error",
+          signal: AbortSignal.timeout(15_000),
+        })
+        .catch(() => undefined)
+      if (!response)
+        return { ok: false, message: "Vector could not reach vectordev.ai. Check your connection and try again." }
+      const payload: unknown = await response.json().catch(() => undefined)
+      if (!response.ok) {
+        const error = apiError(payload)
+        return {
+          ok: false,
+          ...(error?.code ? { code: error.code } : {}),
+          message: error?.message ?? "Vector could not estimate this race. Try again shortly.",
+        }
+      }
+      if (!payload || typeof payload !== "object" || Array.isArray(payload))
+        return { ok: false, message: "Vector could not estimate this race. Try again shortly." }
+      return { ok: true, estimate: payload }
     },
     async start() {
       if (!(await deps.available())) return fail(secureStorageError)
@@ -688,6 +727,27 @@ function roadmapRequest(input: unknown): { body?: Record<string, string> } | und
       ...(value.detail ? { detail: value.detail } : {}),
     },
   }
+}
+
+const ESTIMATE_URL = `${ModelPlanStatus.API_URL}/estimate`
+// A Codium model id as vectordev.ai's catalog names it (api/_lib/model-plan-config.ts): `provider/model`, one slash.
+const CODIUM_MODEL_ID = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.:-]+$/
+
+/**
+ * A race estimate the Race dialog may ask for, as the body vectordev.ai takes, or undefined for anything else: two to
+ * four different lane ids, a judge id and a task size. vectordev.ai checks the models against the plan itself.
+ */
+function estimateRequest(input: unknown): VectorEstimateRequest | undefined {
+  if (!input || typeof input !== "object") return
+  const value = input as Record<string, unknown>
+  const lanes = value.lanes
+  const judge = value.judge
+  const task = value.task
+  if (value.kind !== "race" || (task !== "small" && task !== "large")) return
+  if (!Array.isArray(lanes) || lanes.length < 2 || lanes.length > 4 || new Set(lanes).size !== lanes.length) return
+  const ids: unknown[] = [...lanes, judge]
+  if (!ids.every((id) => typeof id === "string" && id.length <= 200 && CODIUM_MODEL_ID.test(id))) return
+  return { kind: "race", lanes: lanes.map(String), judge: String(judge), task }
 }
 
 function apiError(payload: unknown) {

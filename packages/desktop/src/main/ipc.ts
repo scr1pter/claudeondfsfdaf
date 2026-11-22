@@ -302,6 +302,7 @@ export function registerIpcHandlers(deps: Deps) {
   handle("vector-account-cancel-deletion", () => vectorAccount.cancelDeletion())
   handle("vector-account-delete", (_event, email: unknown) => vectorAccount.deleteAccount(email))
   handle("vector-account-roadmap", (_event, input: unknown) => vectorAccount.roadmap(input))
+  handle("vector-account-estimate", (_event, input: unknown) => vectorAccount.estimate(input))
   handle("github-agents-status", (_event, cwd: string) => githubAgents.status(cwd))
   handle("github-agents-setup-preview", (_event, input: Parameters<GithubAgentsAPI["preview"]>[0]) =>
     githubAgents.preview(input),
