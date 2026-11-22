@@ -103,6 +103,13 @@ resume after, also on failure).
   `VECTOR_COMPUTER_SOCKET` (`POST /v1/computer {v: 1, input}`, the same input as the local tool), mark tool-call bounds on
   `/v1/tool` (with the call's process group), and use `/v1/git` for clone, fetch and push. Its Codium requests must go
   to the run-API host with no credential and no `Sec-Fetch-*` header (Node's fetch adds `sec-fetch-mode` by itself).
+  - 2026-11-22, branch `hosted-engine-agent` (item 23): the engine side is built and stays a no-op unless the agent's
+    environment is hostd's (core `HostedAgent.read`). Codium goes to the run-API host through node:https with no
+    credential; the engine's hostd client, the computer action transport, the shell tool's bounds (two begins: one
+    before the command starts, one with its process group) and git through `/v1/git` are in. Not wired yet: the
+    computer tool's backend choice, a caller for git, and the handoff wait (`GET /v1/status` carries no `handoff`).
+    Push answers one fixed line until the git-token route below exists. Details:
+    `docs/vector/build/v2-p0/hosted-engine-agent.md`.
 - **A55:** recordings are 1-minute segments in `/run/vector/rec/<session>/seg-NNNNN.ts` on the computer; uploading them
   for the report is A55's (hostd has no upload for them yet). Repository jobs need `POST
   /api/hosted/sessions/<id>/git-token {repository, access}` → `{token, expiresAt}` (a one-repository installation token,
