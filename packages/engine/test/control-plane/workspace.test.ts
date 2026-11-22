@@ -35,6 +35,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FreeModelGuests, GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "@vectordevai/server/request-owner"
+import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
 
 const originalEnv = {
   VECTOR_AUTH_CONTENT: process.env.VECTOR_AUTH_CONTENT,
@@ -95,6 +96,12 @@ type FetchCall = {
   headers: Headers
   bodyText?: string
   json?: unknown
+}
+
+// A Vector everywhere job's session: its commands run only in the offline sandbox, and the marks never change.
+const MARKS = {
+  [UNATTENDED_KEY]: { by: "everywhere", jid: "vej_fixture", platform: "slack" },
+  [UNATTENDED_SHELL_KEY]: UNATTENDED_SHELL_OFFLINE,
 }
 
 function unique(prefix: string) {
@@ -1637,6 +1644,167 @@ describe("workspace sync state", () => {
                     event.payload.properties.info.title === "from history",
                 ),
               ).toBe(true)
+              yield* workspace.remove(info.id)
+            } finally {
+              captured.dispose()
+            }
+          }),
+        { git: true },
+      )
+    })
+  })
+
+  // EV-16: a remote workspace is the owner's own engine, but its history may still not drop or change a session's
+  // unattended marks, or delete a session of a marked lineage (handlers/sync.ts checks /sync/replay the same way).
+  it.live("sync history skips an update dropping unattended marks, the session's later events and a deletion", () => {
+    const history: unknown[] = []
+    return Effect.gen(function* () {
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const url = new URL(req.url, "http://localhost")
+          if (url.pathname === "/marks/global/event") return HttpServerResponse.fromWeb(eventStreamResponse())
+          if (url.pathname === "/marks/sync/history") return HttpServerResponse.fromWeb(Response.json(history))
+          return HttpServerResponse.text("unexpected", { status: 500 })
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessionSvc = yield* SessionNs.Service
+            const instance = yield* requireInstance
+            const type = unique("marks-replay")
+            const info = workspaceInfo(instance.project.id, type)
+            yield* insertWorkspace(info)
+            registerAdapter(instance.project.id, type, remoteAdapter(`${url}/marks`).adapter)
+            const updated = yield* sessionSvc.create({ title: "marked", metadata: MARKS })
+            const deleted = yield* sessionSvc.create({ title: "marked too", metadata: MARKS })
+            const plain = yield* sessionSvc.create({ title: "plain" })
+            for (const session of [updated, deleted, plain]) yield* attachSessionToWorkspace(session.id, info.id)
+            // The session's next event (`after` 1), or a later one.
+            const replayed = Effect.fn("WorkspaceTest.replayed")(function* (
+              session: SessionNs.Info,
+              type: string,
+              changes: Partial<SessionNs.Info>,
+              after = 1,
+            ) {
+              return {
+                id: `evt_${unique("marks")}`,
+                aggregate_id: session.id,
+                seq: ((yield* sessionSequence(session.id)) ?? -1) + after,
+                type,
+                data: { sessionID: session.id, info: { ...session, workspaceID: info.id, ...changes } },
+              }
+            })
+            history.push(
+              yield* replayed(updated, "session.updated.1", { title: "unmarked", metadata: {} }),
+              // The same session's event after the refused one keeps the marks. It is skipped too, instead of failing
+              // on its sequence and stopping every event after it.
+              yield* replayed(updated, "session.updated.1", { title: "renamed" }, 2),
+              yield* replayed(deleted, "session.deleted.1", {}),
+              // Last, so once it has landed the ones before it have been decided.
+              yield* replayed(plain, "session.updated.1", { title: "plain from history" }),
+            )
+
+            yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+            yield* eventuallyEffect(
+              Effect.gen(function* () {
+                expect((yield* sessionSvc.get(plain.id).pipe(Effect.orDie)).title).toBe("plain from history")
+              }),
+            )
+            const kept = yield* sessionSvc.get(updated.id).pipe(Effect.orDie)
+            expect(kept.title).toBe("marked")
+            expect(kept.metadata?.[UNATTENDED_KEY]).toEqual(MARKS[UNATTENDED_KEY])
+            expect(kept.metadata?.[UNATTENDED_SHELL_KEY]).toBe(UNATTENDED_SHELL_OFFLINE)
+            const still = yield* sessionSvc.get(deleted.id).pipe(Effect.orDie)
+            expect(still.metadata?.[UNATTENDED_KEY]).toEqual(MARKS[UNATTENDED_KEY])
+            yield* workspace.remove(info.id)
+          }),
+        { git: true },
+      )
+    })
+  })
+
+  it.live("SSE skips a sync event that drops an unattended session's marks, and forwards nothing of it", () => {
+    let markedSession: SessionNs.Info | undefined
+    let markedWorkspace: WorkspaceV2.ID | undefined
+    let markedSeq = 0
+    return Effect.gen(function* () {
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const url = new URL(req.url, "http://localhost")
+          if (url.pathname === "/marks-sse/global/event")
+            return HttpServerResponse.fromWeb(
+              eventStreamResponse(
+                [
+                  {
+                    directory: "remote-dir",
+                    project: "remote-project",
+                    payload: {
+                      type: "sync",
+                      syncEvent: {
+                        id: `evt_${unique("marks-sse")}`,
+                        aggregateID: markedSession!.id,
+                        seq: markedSeq,
+                        type: "session.updated.1",
+                        data: {
+                          sessionID: markedSession!.id,
+                          info: { ...markedSession!, workspaceID: markedWorkspace, title: "unmarked", metadata: {} },
+                        },
+                      },
+                    },
+                  },
+                  // Last, so once it is forwarded the sync event before it has been decided.
+                  { directory: "remote-dir", project: "remote-project", payload: { type: "custom.after-marks" } },
+                ],
+                false,
+              ),
+            )
+          if (url.pathname === "/marks-sse/sync/history") return HttpServerResponse.fromWeb(Response.json([]))
+          return HttpServerResponse.text("unexpected", { status: 500 })
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessionSvc = yield* SessionNs.Service
+            const instance = yield* requireInstance
+            const captured = captureGlobalEvents()
+            try {
+              const type = unique("marks-sse")
+              const info = workspaceInfo(instance.project.id, type)
+              yield* insertWorkspace(info)
+              registerAdapter(instance.project.id, type, remoteAdapter(`${url}/marks-sse`).adapter)
+              const session = yield* sessionSvc.create({ title: "marked", metadata: MARKS })
+              yield* attachSessionToWorkspace(session.id, info.id)
+              markedSession = session
+              markedWorkspace = info.id
+              markedSeq = ((yield* sessionSequence(session.id)) ?? -1) + 1
+
+              yield* workspace.startWorkspaceSyncing(instance.project.id)
+
+              yield* eventuallyEffect(
+                Effect.sync(() =>
+                  expect(
+                    captured.events.some(
+                      (event) => event.workspace === info.id && event.payload.type === "custom.after-marks",
+                    ),
+                  ).toBe(true),
+                ),
+              )
+              const kept = yield* sessionSvc.get(session.id).pipe(Effect.orDie)
+              expect(kept.title).toBe("marked")
+              expect(kept.metadata?.[UNATTENDED_KEY]).toEqual(MARKS[UNATTENDED_KEY])
+              expect(kept.metadata?.[UNATTENDED_SHELL_KEY]).toBe(UNATTENDED_SHELL_OFFLINE)
+              expect(
+                captured.events.some((event) => event.workspace === info.id && event.payload.type === "sync"),
+              ).toBe(false)
               yield* workspace.remove(info.id)
             } finally {
               captured.dispose()
