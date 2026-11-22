@@ -239,3 +239,36 @@ omissions.
   subagent cannot hand work to VectorScope: the connect tool refuses a subagent (`tool/connect.ts` `SUBAGENT`, :101
   and :385) and the hub refuses one again ("A subagent cannot hand work to another member.", `connect/hub.ts:955`), so
   a child-session hand-off run cannot exist, and the filter fails closed.
+
+## 2026-11-21: tasks-pane-continue-copy, a finished task no longer sends people to a session that refuses prompts
+
+Files: `packages/app/src/features/background-tasks/background-tasks-pane.tsx` and two new files beside it,
+`task-continue-copy.ts` and `task-continue-copy.test.ts` (no other wave-B branch or open PR names them). Not behind a
+flag: this is the one change on this branch a person sees with Connect off.
+
+**Problem.** Under a finished task that cannot be continued from the pane, the message box said "This task has
+finished. Open its session to continue; your draft is kept." The child session page refuses prompts
+(`i18n/en.ts:261` "Subagent sessions cannot be prompted.", and `:263` "This is a subagent. Talk to it from Background
+tasks."), so the advice looped back to the pane.
+
+**Change.** The note comes from a new pure module, `task-continue-copy.ts`: `taskMessageNote(editable)` returns
+`TASK_DELIVERED_COPY` ("Delivered at the next safe step. Your conversation stays open.", byte for byte the old running
+branch) or `TASK_FINISHED_COPY` ("This task has finished and takes no more messages. Ask in your conversation to
+continue its work; your draft is kept."). The pane renders `taskMessageNote(editable())` in place of the inline
+strings. Hard-coded English, as the pane's other task copy; no i18n key is added, and no other locale has the old
+string. `background-tasks.ts` (codium-multiagent-tests' this wave) is not touched; the "Delivered at the next safe
+step" branch and the resumable and ask-to-continue branches are unchanged.
+
+**Tests (must fail without the fix).**
+
+- `task-continue-copy.test.ts`: "a finished task that takes no more messages points to the conversation, never to its
+  session", "a running task's note is unchanged", and "the pane shows this note and no longer sends people to the
+  task's session" (reads `background-tasks-pane.tsx` and checks it renders `taskMessageNote(editable())` and no longer
+  contains "Open its session"; the app has no rendering test for the pane).
+- Red before: revert `background-tasks-pane.tsx` (the third case fails) and remove `task-continue-copy.ts` (the first
+  two fail to load).
+- Mutation: put the old sentence back in `TASK_FINISHED_COPY`. The first case goes red.
+
+**Held.** The fallback also shows for a task that is still live but whose engine says it takes no messages
+(`controls.message` false, not continuable because it is live). Both the old and the new copy then say "finished".
+That predates this item and is left for the pane's owner.
