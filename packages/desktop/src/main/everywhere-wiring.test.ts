@@ -2,7 +2,7 @@ import { installFetchGuard } from "../../../web/test/lib/everywhere-fetch-guard"
 import { afterEach, expect, jest, test } from "bun:test"
 import os from "node:os"
 import { generateKeyPairSync, randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, stat, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Egress } from "@vectordevai/core/local-mode/egress"
@@ -16,7 +16,7 @@ import type { PermissionV1 } from "@vectordevai/schema/permission-v1"
 import { offerPublicKey, signOffer } from "../../../../api/_lib/everywhere/offer"
 import { unattendedRules, type RunnerEngine } from "./everywhere-engine"
 import type { RepositoryMapping, RunnerGit } from "./everywhere-git"
-import { createLedger, type RunnerLedger } from "./everywhere-ledger"
+import { createLedger, ledgerFile, type RunnerLedger } from "./everywhere-ledger"
 import { OFFER_KEYS } from "./everywhere-offer"
 import type { RunnerDeps, SafeWorktree } from "./everywhere-runner"
 import { everywhereSettings } from "./everywhere-settings"
@@ -763,7 +763,8 @@ test("with the setting off, locked, malformed or unreadable, nothing connects, a
     for (const [name, config, status] of cases) {
       const env = computer(config)
       env.config.status = status
-      // A lease a crash left behind: nothing is settled for it while jobs are off.
+      // A lease a crash left behind: nothing is settled for it while jobs are off. It was recorded for the signed-in
+      // account (P1-7: a lease of no account or another one is dropped, not settled).
       const jid = createJobId(Date.now())
       const lease = randomId()
       env.memory.store.value = {
@@ -772,6 +773,7 @@ test("with the setting off, locked, malformed or unreadable, nothing connects, a
         jobs: [{ jid, startedAt: Date.now(), lease }],
         offers: {},
         pending: [],
+        account: ACCOUNT,
       }
       try {
         await env.link.setEnabled(true)
@@ -814,12 +816,14 @@ test("an offer that arrives while the last run's leases are recovered waits for 
   const folders = await folderFixture()
   const env = computer(off(folders.project))
   const stale = createJobId(Date.now())
+  // Recorded for the signed-in account (P1-7).
   env.memory.store.value = {
     day: new Date().toISOString().slice(0, 10),
     count: 1,
     jobs: [{ jid: stale, startedAt: Date.now(), lease: randomId() }],
     offers: {},
     pending: [],
+    account: ACCOUNT,
   }
   const recovery = deferred()
   env.service.hooks.settle = async (body) => {
@@ -846,6 +850,128 @@ test("an offer that arrives while the last run's leases are recovered waits for 
   } finally {
     env.stop()
     await folders.cleanup()
+  }
+})
+
+// P1-7 (final-review-ledger-erase): runner.json is bound to the signed-in account before anything reads it.
+const OTHER = randomUUID()
+const OTHER_TOKEN = `vct_${Buffer.from(JSON.stringify({ v: 1, sub: OTHER })).toString("base64url")}.fixture-signature`
+const signedFor = (account: string, jid = createJobId(Date.now())) =>
+  signOffer(SIGNING, { account, jid, now: Date.now() }).offer
+
+test("a lease and a receipt another account left are dropped at recovery, never settled with this sign-in", async () => {
+  const folders = await folderFixture()
+  const env = computer(on(folders.project))
+  const jid = createJobId(Date.now())
+  const lease = randomId()
+  env.memory.store.value = {
+    day: new Date().toISOString().slice(0, 10),
+    count: 1,
+    jobs: [{ jid, startedAt: Date.now(), lease }],
+    offers: {},
+    pending: [{ jid, lease, outcome: "changes", summary: "Fixed retry handling." }],
+    account: OTHER,
+  }
+  try {
+    await env.link.setEnabled(true)
+    env.begin()
+    // The ask waits for recovery.
+    await until(() => env.service.of("pending").length === 1)
+    expect(env.service.of("settle")).toEqual([])
+    expect(env.memory.store.value).toEqual({
+      day: new Date().toISOString().slice(0, 10),
+      count: 0,
+      jobs: [],
+      offers: {},
+      pending: [],
+      account: ACCOUNT,
+    })
+  } finally {
+    env.stop()
+    await folders.cleanup()
+  }
+})
+
+test("a switched account's first verified offer finds the last account's receipt gone, and nothing of it is settled", async () => {
+  const folders = await folderFixture()
+  const current = { token: TOKEN }
+  const env = computer(on(folders.project), { token: async () => current.token })
+  try {
+    await env.link.setEnabled(true)
+    env.begin()
+    await until(() => env.service.of("pending").length === 1)
+    // A result of the first account's that could not be delivered, still in the ledger when the sign-in changes.
+    const earlier = createJobId(Date.now())
+    env.memory.store.value = {
+      day: new Date().toISOString().slice(0, 10),
+      count: 1,
+      jobs: [],
+      offers: { [randomId()]: Date.now() + 3_600_000 },
+      pending: [{ jid: earlier, lease: randomId(), outcome: "changes", summary: "Fixed retry handling." }],
+      account: ACCOUNT,
+    }
+    current.token = OTHER_TOKEN
+    const gate = deferred()
+    env.memory.store.hold = gate.promise
+    const jid = createJobId(Date.now())
+    const ran = env.wiring.offer(signedFor(OTHER, jid))
+    // Held at the replay record: the offer's signature checked out, nothing is recorded or reserved yet.
+    await until(() => env.memory.store.verified === 1)
+    expect(env.memory.store.value).toEqual({
+      day: new Date().toISOString().slice(0, 10),
+      count: 0,
+      jobs: [],
+      offers: {},
+      pending: [],
+      account: OTHER,
+    })
+    gate.resolve()
+    expect(await ran).toBe(true)
+    expect(env.service.of("claim").map((item) => item.body?.jid)).toEqual([jid])
+    expect(env.service.of("settle").map((item) => [item.body?.jid, item.authorization])).toEqual([
+      [jid, `Bearer ${OTHER_TOKEN}`],
+    ])
+  } finally {
+    env.stop()
+    await folders.cleanup()
+  }
+})
+
+test("signing out erases runner.json at the next offer, which is refused with nothing sent", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "everywhere-sign-out-"))
+  const file = path.join(directory, "runner.json")
+  const service = jobsService()
+  const jid = createJobId(Date.now())
+  const lease = randomId()
+  await ledgerFile(file).write({
+    day: new Date().toISOString().slice(0, 10),
+    count: 1,
+    jobs: [{ jid, startedAt: Date.now(), lease }],
+    offers: {},
+    pending: [{ jid, lease, outcome: "changes", summary: "Fixed retry handling." }],
+    account: ACCOUNT,
+  })
+  const wiring = createEverywhereJobs({
+    engine: { url: ENGINE, password: "owner-secret" },
+    token: async () => {
+      throw new Error("Signed out")
+    },
+    events: async function* () {},
+    ledgerPath: file,
+    keys: KEYS,
+    service: { url: SERVICE, fetcher: service.fetcher },
+    fetcher: fetcherOf(async () => {
+      throw new Error("No engine request is expected")
+    }),
+    localPolicy: () => LocalPolicy.OFF,
+  })
+  try {
+    expect(await wiring.offer(signed())).toBe(false)
+    await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(service.requests).toEqual([])
+  } finally {
+    wiring.stop()
+    await rm(directory, { recursive: true, force: true })
   }
 })
 

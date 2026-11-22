@@ -1,19 +1,28 @@
-import { JOB_ID_PATTERN, RANDOM_ID_PATTERN, decodeSettle, type Settle } from "@vectordevai/schema/everywhere"
+import { ACCOUNT_ID_PATTERN, JOB_ID_PATTERN, RANDOM_ID_PATTERN, decodeSettle, type Settle } from "@vectordevai/schema/everywhere"
 import { constants } from "node:fs"
 import { mkdir, open, rename, rm } from "node:fs/promises"
 import { randomBytes } from "node:crypto"
 import path from "node:path"
 
 export type InFlight = { readonly jid: string; readonly startedAt: number; readonly lease?: string; readonly sessionID?: string }
-export type RunnerLedger = { readonly day: string; readonly count: number; readonly jobs: readonly InFlight[]; readonly offers: Readonly<Record<string, number>>; readonly pending?: readonly Settle[] }
+/**
+ * `account` (P1-7) is the vectordev.ai account the jobs, offers and receipts were recorded for. A file without one was
+ * written before the ledger was bound, or by a runner no sign-in bound (the runner's own tests).
+ */
+export type RunnerLedger = { readonly day: string; readonly count: number; readonly jobs: readonly InFlight[]; readonly offers: Readonly<Record<string, number>>; readonly pending?: readonly Settle[]; readonly account?: string }
 
 /** Storage is outside every job worktree. VE-21 supplies the private atomic file adapter. */
 export function createLedger(input: {
   readonly read: () => Promise<unknown>
   readonly write: (state: RunnerLedger) => Promise<void>
+  /** Removes the stored state (ledgerFile's erase). Absent, a signed-out bind writes an empty, unbound state instead. */
+  readonly erase?: () => Promise<void>
   readonly now: () => number
 }) {
   let tail = Promise.resolve()
+  // The account the last bind named. A ledger with nothing stored yet records it with its first write, so binding an
+  // empty ledger writes nothing.
+  let bound: string | undefined
   function serial<T>(work: () => Promise<T>): Promise<T> {
     const result = tail.then(work)
     tail = result.then(() => undefined, () => undefined)
@@ -22,17 +31,41 @@ export function createLedger(input: {
   async function load(): Promise<RunnerLedger & { readonly pending: readonly Settle[] }> {
     const day = new Date(input.now()).toISOString().slice(0, 10)
     const raw = await input.read()
-    if (raw === undefined) return { day, count: 0, jobs: [], offers: {}, pending: [] }
+    if (raw === undefined) return { day, count: 0, jobs: [], offers: {}, pending: [], ...(bound === undefined ? {} : { account: bound }) }
     if (typeof raw !== "object" || raw === null) throw new Error("Everywhere ledger is unavailable")
     const state = raw as Partial<RunnerLedger>
     if (typeof state.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(state.day) || !Number.isSafeInteger(state.count) || state.count! < 0 || !Array.isArray(state.jobs) || typeof state.offers !== "object" || state.offers === null) throw new Error("Everywhere ledger is invalid")
     if (state.jobs.some((job) => !JOB_ID_PATTERN.test(job.jid) || !Number.isSafeInteger(job.startedAt) || job.startedAt < 0 || (job.lease !== undefined && !RANDOM_ID_PATTERN.test(job.lease)) || (job.sessionID !== undefined && !/^ses[A-Za-z0-9_]+$/.test(job.sessionID)))) throw new Error("Everywhere ledger is invalid")
+    if (state.account !== undefined && (typeof state.account !== "string" || !ACCOUNT_ID_PATTERN.test(state.account))) throw new Error("Everywhere ledger is invalid")
     if (state.pending !== undefined && (!Array.isArray(state.pending) || state.pending.length > 32 || state.pending.some((result) => !decodeSettle(result).ok) || new Set(state.pending.map((result) => result.jid)).size !== state.pending.length)) throw new Error("Everywhere ledger is invalid")
     const offers = Object.fromEntries(Object.entries(state.offers).filter(([id, expires]) => RANDOM_ID_PATTERN.test(id) && Number.isSafeInteger(expires) && expires > input.now()))
-    return { day, count: state.day === day ? state.count! : 0, jobs: state.jobs, offers, pending: state.pending ?? [] }
+    return { day, count: state.day === day ? state.count! : 0, jobs: state.jobs, offers, pending: state.pending ?? [], ...(state.account === undefined ? {} : { account: state.account }) }
   }
   return {
     inspect: () => serial(load),
+    /**
+     * Binds the ledger to the signed-in account (P1-7), before anything reads its offers, receipts or leases. Signed out
+     * (undefined), nothing is kept: the file is erased. Another account, or a file from before binding that still holds
+     * jobs, offers or receipts, starts a fresh state for this account; the previous account's unsent receipts are
+     * dropped (their jobs end on the server by timeout) and its in-flight jobs are not resumed. The same account, or an
+     * unbound file with nothing in it, keeps what is stored.
+     */
+    bind: (account: string | undefined) => serial(async () => {
+      if (account !== undefined && !ACCOUNT_ID_PATTERN.test(account)) throw new Error("Invalid Everywhere account")
+      bound = account
+      if (account === undefined) {
+        // A damaged file is erased too: nothing of a signed-out account is read again.
+        if (await input.read().catch(() => null) === undefined) return
+        if (input.erase) await input.erase()
+        else await input.write({ day: new Date(input.now()).toISOString().slice(0, 10), count: 0, jobs: [], offers: {}, pending: [] })
+        return
+      }
+      // Nothing stored yet reads as bound to `account` already, so it writes nothing.
+      const state = await load()
+      if (state.account === account) return
+      const empty = state.account === undefined && state.jobs.length === 0 && state.pending.length === 0 && Object.keys(state.offers).length === 0
+      await input.write(empty ? { ...state, account } : { day: state.day, count: 0, jobs: [], offers: {}, pending: [], account })
+    }),
     reserve: (jid: string, caps: { atOnce: number; perDay: number }) => serial(async () => {
       if (!JOB_ID_PATTERN.test(jid)) return false
       const state = await load()
@@ -104,6 +137,10 @@ export function ledgerFile(file: string) {
         } finally { await handle.close() }
         await rename(temporary, file)
       } finally { await rm(temporary, { force: true }) }
+    },
+    /** Signed out (P1-7): the file goes, receipts and replay records with it. */
+    async erase() {
+      await rm(file, { force: true })
     },
   }
 }

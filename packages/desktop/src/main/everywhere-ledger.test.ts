@@ -111,3 +111,111 @@ test("receipt growth cannot replace the ledger with a file beyond its read ceili
     expect(await storage.read()).toEqual(state)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
+
+// P1-7 (final-review-ledger-erase): the ledger is bound to the signed-in account before anything reads it.
+const ACCOUNT_A = "0d6c1f3e-2a4b-4c5d-8e6f-7a8b9c0d1e2f"
+const ACCOUNT_B = "9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a"
+
+function memoryLedger(initial: unknown, now: () => number) {
+  const store: { value: unknown; writes: number } = { value: initial, writes: 0 }
+  const ledger = createLedger({
+    read: async () => store.value,
+    write: async (state) => {
+      store.writes += 1
+      store.value = structuredClone(state)
+    },
+    now,
+  })
+  return { ledger, store }
+}
+
+test("a file from before binding that holds a receipt, a lease or an offer is cleared for the first account bound", async () => {
+  const now = Date.now()
+  const day = new Date(now).toISOString().slice(0, 10)
+  const jid = createJobId(now)
+  const lease = randomId()
+  for (const legacy of [
+    { day, count: 2, jobs: [], offers: {}, pending: [{ jid, lease, outcome: "changes", summary: "Fixed retry handling." }] },
+    { day, count: 2, jobs: [{ jid, startedAt: now, lease }], offers: {}, pending: [] },
+    { day, count: 2, jobs: [], offers: { [randomId()]: now + 3_600_000 }, pending: [] },
+  ]) {
+    const { ledger, store } = memoryLedger(legacy, () => now)
+    await ledger.bind(ACCOUNT_A)
+    expect(store.value).toEqual({ day, count: 0, jobs: [], offers: {}, pending: [], account: ACCOUNT_A })
+    expect(await ledger.inspect()).toEqual({ day, count: 0, jobs: [], offers: {}, pending: [], account: ACCOUNT_A })
+  }
+})
+
+test("binding another account starts a fresh state, and binding the same account again keeps everything", async () => {
+  const now = Date.now()
+  const day = new Date(now).toISOString().slice(0, 10)
+  const { ledger, store } = memoryLedger(undefined, () => now)
+  await ledger.bind(ACCOUNT_A)
+  // Nothing stored yet: binding writes nothing, and the first write records the account.
+  expect(store.writes).toBe(0)
+  const jid = createJobId(now)
+  const lease = randomId()
+  expect(await ledger.reserve(jid, { atOnce: 1, perDay: 20 })).toBe(true)
+  await ledger.update({ jid, lease, startedAt: now })
+  await ledger.remember({ jid, lease, outcome: "changes", summary: "Fixed retry handling." })
+  expect(await ledger.useOnce(randomId(), now + 3_600_000)).toBe(true)
+  const kept = structuredClone(store.value) as RunnerLedger
+  expect(kept.account).toBe(ACCOUNT_A)
+  expect(kept.pending).toHaveLength(1)
+  const writes = store.writes
+  await ledger.bind(ACCOUNT_A)
+  expect(store.writes).toBe(writes)
+  expect(store.value).toEqual(kept)
+  // A then B: A's receipt, lease and replay records are gone before B reads anything.
+  await ledger.bind(ACCOUNT_B)
+  expect(store.value).toEqual({ day, count: 0, jobs: [], offers: {}, pending: [], account: ACCOUNT_B })
+  expect(await ledger.reserve(jid, { atOnce: 1, perDay: 20 })).toBe(true)
+  expect((store.value as RunnerLedger).account).toBe(ACCOUNT_B)
+})
+
+test("an unbound file with nothing in it is adopted, keeping today's count", async () => {
+  const now = Date.now()
+  const day = new Date(now).toISOString().slice(0, 10)
+  const { ledger, store } = memoryLedger({ day, count: 3, jobs: [], offers: {}, pending: [] }, () => now)
+  await ledger.bind(ACCOUNT_A)
+  expect(store.value).toEqual({ day, count: 3, jobs: [], offers: {}, pending: [], account: ACCOUNT_A })
+})
+
+test("a stored account that is not an account id fails closed, and binding one refuses", async () => {
+  const now = Date.now()
+  const day = new Date(now).toISOString().slice(0, 10)
+  const damaged = memoryLedger({ day, count: 0, jobs: [], offers: {}, pending: [], account: "someone" }, () => now)
+  await expect(damaged.ledger.inspect()).rejects.toThrow("invalid")
+  const { ledger, store } = memoryLedger(undefined, () => now)
+  await expect(ledger.bind("someone")).rejects.toThrow("Invalid Everywhere account")
+  expect(store.writes).toBe(0)
+})
+
+test("signing out erases the ledger file, a damaged one too, and a fresh sign-in starts from an empty ledger", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "everywhere-ledger-bind-"))
+  const file = path.join(directory, "runner.json")
+  const now = Date.now()
+  try {
+    const signedIn = createLedger({ ...ledgerFile(file), now: () => now })
+    await signedIn.bind(ACCOUNT_A)
+    const jid = createJobId(now)
+    const lease = randomId()
+    expect(await signedIn.reserve(jid, { atOnce: 1, perDay: 20 })).toBe(true)
+    await signedIn.update({ jid, lease, startedAt: now })
+    await signedIn.remember({ jid, lease, outcome: "changes", summary: "Fixed retry handling." })
+    expect(JSON.parse(await readFile(file, "utf8")).account).toBe(ACCOUNT_A)
+    await signedIn.bind(undefined)
+    await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" })
+    // The next sign-in, in this process or the next one, finds nothing of the last account.
+    const next = createLedger({ ...ledgerFile(file), now: () => now })
+    await next.bind(ACCOUNT_A)
+    expect(await next.inspect()).toMatchObject({ count: 0, jobs: [], offers: {}, pending: [], account: ACCOUNT_A })
+    await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(await next.reserve(createJobId(now), { atOnce: 1, perDay: 20 })).toBe(true)
+    const written = JSON.parse(await readFile(file, "utf8")) as RunnerLedger
+    expect({ account: written.account, jobs: written.jobs.length, pending: written.pending }).toEqual({ account: ACCOUNT_A, jobs: 1, pending: [] })
+    await writeFile(file, "corrupt")
+    await next.bind(undefined)
+    await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" })
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})

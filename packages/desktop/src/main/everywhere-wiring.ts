@@ -153,6 +153,12 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
   const keys = deps.keys ?? OFFER_KEYS
   const ledger = deps.ledger ?? createLedger({ ...ledgerFile(deps.ledgerPath), now })
   const token = () => deps.token().catch(() => undefined)
+  // The account the sign-in was minted for, read without verifying it (only vectordev.ai can): an offer for another
+  // account is refused by the verifier's own signature check all the same. Undefined while signed out.
+  const signedIn = async () => {
+    const account = tokenClaims(await token())?.sub
+    return account && ACCOUNT_ID_PATTERN.test(account) ? account : undefined
+  }
   const git: RunnerDeps["git"] =
     deps.git ??
     // No identity and no authentication: a commit refuses and git sends no sign-in, until the push path is wired.
@@ -307,11 +313,24 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
       return settings
     },
     verify: async (offer) => {
-      // The account the sign-in was minted for, read without verifying it (only vectordev.ai can): an offer for another
-      // account is refused by the verifier's own signature check all the same.
-      const account = tokenClaims(await token())?.sub
-      if (!account || !ACCOUNT_ID_PATTERN.test(account)) return undefined
-      return createOfferVerifier({ account, keys, now, useOnce: ledger.useOnce })(offer)
+      const account = await signedIn()
+      // Signed out, or a sign-in that cannot be read (P1-7): nothing of the last account is kept on this computer.
+      if (!account) {
+        await ledger.bind(undefined).catch(() => log("Vector everywhere could not clear its job ledger."))
+        return undefined
+      }
+      return createOfferVerifier({
+        account,
+        keys,
+        now,
+        // Bound only once the offer's signature checked out, so a refused offer writes nothing; and before the replay
+        // record is read, so a switched account never reads, reserves beside or settles the previous one's offers,
+        // receipts or leases (P1-7).
+        useOnce: async (id, expiresAt) => {
+          await ledger.bind(account)
+          return ledger.useOnce(id, expiresAt)
+        },
+      })(offer)
     },
     ledger,
     jobs: {
@@ -351,8 +370,13 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
     const link = state.link
     if (next === "on") {
       state.interval = setInterval(() => void requestPending(), PENDING_EVERY_MS)
-      // Once per process, at the first "on": a computer that takes no jobs sends nothing, a stored lease included.
-      state.recovered ??= runner.recover().catch(() => log("Vector everywhere could not recover its last jobs."))
+      // Once per process, at the first "on": a computer that takes no jobs sends nothing, a stored lease included. The
+      // ledger is bound to the signed-in account first, so only that account's leases and receipts are settled, with its
+      // own sign-in; signed out, the file is erased and nothing is settled (P1-7).
+      state.recovered ??= (async () => {
+        await ledger.bind(await signedIn())
+        await runner.recover()
+      })().catch(() => log("Vector everywhere could not recover its last jobs."))
       queueMicrotask(() => {
         void link?.jobsChanged().catch(() => undefined)
         if (link?.status().state === "online") void requestPending()
