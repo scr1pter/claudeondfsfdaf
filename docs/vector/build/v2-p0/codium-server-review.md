@@ -73,8 +73,9 @@ an optional `options` argument, default `w.options`):
 
 **Red-before (to record).** Revert `api/_lib/hosted-crons.ts` and `api/_lib/hosted-sessions.ts` to origin/main
 (`edbc4a8c3`): the test file then fails to load (`hostedDiskNoticeKey` is not exported). For a red run per case,
-revert only `hosted-crons.ts` (the P1-10 commit `f65a4206c` adds only the key helper to `hosted-sessions.ts`): (a), (b), (e) and (f) see no email, (c) keeps no marker to erase and fails at its first marker
-check; (d) and (g) pass on main, as negatives do.
+revert only `hosted-crons.ts` (the P1-10 commit `f65a4206c` adds only the key helper to `hosted-sessions.ts`): (a),
+(b), (e) and (f) see no email, (c) keeps no marker to erase and fails at its first marker check; (d) and (g) pass on
+main, as negatives do.
 
 **Mutations (to record).**
 - Drop `added === 1 &&` in `applyHostedTransition`: (a)'s replay and catch-up each send again (3 emails, expected 1).
