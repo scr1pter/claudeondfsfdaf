@@ -160,7 +160,7 @@ function world(
       ports: change.ports ?? f.ports,
       now: () => f.fake.clock.now,
       sleep: change.sleep ?? f.routing.sleep,
-      // The route's Redis-backed IP limiter (P1-8) is run by everywhere-github.test.ts; here it lets every call through.
+      // The route's Redis-backed IP limiter (P1-8) runs in everywhere-github.test.ts; here it lets every call through.
       limit: async () => undefined,
     })
   const call = async (bearer: string | undefined, body: unknown = BODY, change: Parameters<typeof route>[0] = {}) => {

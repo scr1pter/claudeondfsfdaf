@@ -371,8 +371,8 @@ export function createEverywhereJobs(deps: EverywhereJobsDeps) {
     if (next === "on") {
       state.interval = setInterval(() => void requestPending(), PENDING_EVERY_MS)
       // Once per process, at the first "on": a computer that takes no jobs sends nothing, a stored lease included. The
-      // ledger is bound to the signed-in account first, so only that account's leases and receipts are settled, with its
-      // own sign-in; signed out, the file is erased and nothing is settled (P1-7).
+      // ledger is bound to the signed-in account first, so only that account's leases and receipts are settled, with
+      // its own sign-in; signed out, the file is erased and nothing is settled (P1-7).
       state.recovered ??= (async () => {
         await ledger.bind(await signedIn())
         await runner.recover()
