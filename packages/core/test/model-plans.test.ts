@@ -1,5 +1,7 @@
 import { afterAll, expect, test } from "bun:test"
 import { mkdtemp } from "node:fs/promises"
+import { createServer, request as httpRequest } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { Effect, Fiber, Layer, Stream } from "effect"
@@ -8,6 +10,7 @@ import { FetchHttpClient } from "effect/unstable/http"
 import { LLM, LLMError } from "@vectordevai/llm"
 import { LLMClient, RequestExecutor } from "@vectordevai/llm/route"
 import { FreeModels } from "../src/free-models"
+import { HostedAgent } from "../src/hosted-agent"
 import { ModelPlans } from "../src/model-plans"
 import { ModelPlanStatus } from "../src/model-plan-status"
 import { ModelV2 } from "../src/model"
@@ -1192,4 +1195,280 @@ test("automatic choices try connected providers, then shared free models, and ne
   // Codium alone is still not chosen for the person; they pick one of its models themselves.
   expect(ModelPlanStatus.automaticProviders([codium])).toEqual([])
   expect(ModelPlanStatus.automaticProviders([])).toEqual([])
+})
+
+// ── A cloud computer (item 23): the engine there holds no account token ─────────────────────────────────────────────
+
+const hosted: HostedAgent.Info = {
+  runHost: "hosted-run.example.com",
+  session: `hs_${"a".repeat(26)}`,
+  socket: "/run/vector/hostd/actions.sock",
+}
+const stream200 = () => new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
+const browserShaped = (name: string) => /^(?:sec-fetch-|origin$|cookie$|authorization$|proxy-authorization$)/.test(name)
+
+test("the engine reads a cloud computer only from hostd's exact environment", () => {
+  const env = {
+    VECTOR_HOSTED: "1",
+    VECTOR_HOSTED_SESSION: hosted.session,
+    VECTOR_HOSTED_RUN_HOST: hosted.runHost,
+    VECTOR_COMPUTER_SOCKET: hosted.socket,
+  }
+  expect(HostedAgent.read(env)).toEqual(hosted)
+  expect(HostedAgent.read({})).toBeUndefined()
+  expect(HostedAgent.read({ ...env, VECTOR_HOSTED: "true" })).toBeUndefined()
+  expect(HostedAgent.read({ ...env, VECTOR_HOSTED_RUN_HOST: "https://hosted-run.example.com" })).toBeUndefined()
+  expect(HostedAgent.read({ ...env, VECTOR_HOSTED_RUN_HOST: "localhost" })).toBeUndefined()
+  expect(HostedAgent.read({ ...env, VECTOR_HOSTED_SESSION: "hs_short" })).toBeUndefined()
+  expect(HostedAgent.read({ ...env, VECTOR_COMPUTER_SOCKET: "relative/actions.sock" })).toBeUndefined()
+  expect(HostedAgent.read({ ...env, VECTOR_COMPUTER_SOCKET: undefined })).toBeUndefined()
+  expect(HostedAgent.chatURL(hosted)).toBe("https://hosted-run.example.com/api/model-plans/chat")
+  expect(HostedAgent.catalogURL(hosted)).toBe("https://hosted-run.example.com/api/model-plans/models")
+})
+
+test("a hosted agent sends Codium to the run-API host with no credential and no Sec-Fetch header", async () => {
+  const calls: { url: string; init: RequestInit }[] = []
+  const tokens: (string | undefined)[] = []
+  let credentialReads = 0
+  const response = await ModelPlans.createFetch({
+    modelID: codiumModel.id,
+    credential: async () => {
+      credentialReads++
+      return "vct_must-never-be-sent.token"
+    },
+    catalog: async (value) => {
+      tokens.push(value)
+      return active
+    },
+    request: async (url, init) => {
+      calls.push({ url, init })
+      return stream200()
+    },
+    hosted: () => hosted,
+  })("https://attacker.invalid/chat", {
+    headers: {
+      Authorization: "injected",
+      "Sec-Fetch-Mode": "cors",
+      Origin: "https://attacker.invalid",
+      Cookie: "a=b",
+      "X-Vector-Purpose": "title",
+    },
+    body: JSON.stringify({ messages: [{ role: "user", content: "hello" }] }),
+  })
+  expect(response.status).toBe(200)
+  expect(calls).toHaveLength(1)
+  const call = calls[0]!
+  expect(new URL(call.url).host).toBe("hosted-run.example.com")
+  expect(call.url).toBe("https://hosted-run.example.com/api/model-plans/chat")
+  expect(call.init.redirect).toBe("error")
+  const headers = new Headers(call.init.headers)
+  expect(headers.get("authorization")).toBeNull()
+  expect([...headers.keys()].filter(browserShaped)).toEqual([])
+  expect(headers.get("x-vector-client")).toBe(InstallationVersion)
+  expect(headers.get("x-vector-catalog")).toBe("2")
+  expect(headers.get("x-vector-purpose")).toBe("title")
+  expect(JSON.parse(String(call.init.body))).toEqual({
+    messages: [{ role: "user", content: "hello" }],
+    model: codiumModel.id,
+    max_tokens: Math.min(8192, codiumModel.maxOutputTokens),
+    stream: true,
+    stream_options: { include_usage: true },
+  })
+  // The account credential is never read there, and the catalog is read with no token.
+  expect(credentialReads).toBe(0)
+  expect(tokens).toEqual([undefined])
+})
+
+test("a hosted agent refuses what the gateway would refuse without sending anything", async () => {
+  const sent: string[] = []
+  const attempt = (modelID: string, catalog: ModelPlans.Catalog) =>
+    ModelPlans.createFetch({
+      modelID,
+      credential: async () => undefined,
+      catalog: async () => catalog,
+      request: async (url) => {
+        sent.push(url)
+        return stream200()
+      },
+      hosted: () => hosted,
+    })("https://hosted-run.example.com/api/model-plans/chat", {
+      body: JSON.stringify({ messages: [{ role: "user", content: "hello" }] }),
+    })
+  const code = async (response: Response) => ((await response.json()) as { error: { code: string } }).error.code
+  expect(await code(await attempt(codiumModel.id, off))).toBe("CODIUM_UNAVAILABLE")
+  expect(await code(await attempt("vendor/retired", active))).toBe("MODEL_PLAN_MODEL")
+  expect(await code(await attempt(ModelPlans.AUTO_ID, active))).toBe("CODIUM_AUTO")
+  expect(sent).toEqual([])
+})
+
+test("a hosted agent reads the catalog from the run-API host with no token, so Codium lists signed out", async () => {
+  const seen: { url: string; init: RequestInit }[] = []
+  const client = ModelPlans.createClient({
+    request: async (url, init) => {
+      seen.push({ url, init })
+      return Response.json(active)
+    },
+    hosted: () => hosted,
+  })
+  expect(await client.catalog(undefined)).toEqual(active)
+  // A token a caller holds is never sent there: the session's catalog is the one kept.
+  expect(await client.catalog("vct_must-never-be-sent.token")).toEqual(active)
+  expect(seen).toHaveLength(1)
+  expect(seen[0]!.url).toBe("https://hosted-run.example.com/api/model-plans/models")
+  expect(seen[0]!.init.redirect).toBe("error")
+  const headers = new Headers(seen[0]!.init.headers)
+  expect(headers.get("authorization")).toBeNull()
+  expect([...headers.keys()].filter(browserShaped)).toEqual([])
+  expect(headers.get("x-vector-catalog")).toBe("2")
+  // Switched off (Vector Local, VECTOR_DISABLE_MODELS_FETCH, a first run's hold), it reads nothing there either.
+  const disabled = ModelPlans.createClient({
+    request: async () => Promise.reject(new Error("must not be called")),
+    disabled: () => true,
+    hosted: () => hosted,
+  })
+  expect(await disabled.catalog(undefined)).toEqual(off)
+})
+
+test("outside hosted mode the request is byte-identical to today", async () => {
+  const calls: { url: string; init: RequestInit }[] = []
+  const signal = new AbortController().signal
+  await ModelPlans.createFetch({
+    modelID: codiumModel.id,
+    credential: async () => "account",
+    catalog: async () => active,
+    request: async (url, init) => {
+      calls.push({ url, init })
+      return stream200()
+    },
+    hosted: () => undefined,
+  })("https://attacker.invalid/chat", {
+    signal,
+    body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
+  })
+  expect(calls).toHaveLength(1)
+  expect(calls[0]!.url).toBe("https://vectordev.ai/api/model-plans/chat")
+  expect(Object.keys(calls[0]!.init)).toEqual(["method", "redirect", "signal", "headers", "body"])
+  expect(calls[0]!.init.signal).toBe(signal)
+  expect(calls[0]!.init).toEqual({
+    method: "POST",
+    redirect: "error",
+    signal,
+    headers: {
+      "X-Vector-Client": InstallationVersion,
+      "X-Vector-Catalog": "2",
+      "X-Vector-Purpose": "chat",
+      "Content-Type": "application/json",
+      Authorization: "Bearer account",
+    },
+    body: JSON.stringify({
+      messages: [{ role: "user", content: "hi" }],
+      model: codiumModel.id,
+      max_tokens: Math.min(8192, codiumModel.maxOutputTokens),
+      stream: true,
+      stream_options: { include_usage: true },
+    }),
+  })
+  expect(Object.keys(calls[0]!.init.headers as Record<string, string>)).toEqual([
+    "X-Vector-Client",
+    "X-Vector-Catalog",
+    "X-Vector-Purpose",
+    "Content-Type",
+    "Authorization",
+  ])
+
+  const reads: { url: string; init: RequestInit }[] = []
+  const client = ModelPlans.createClient({
+    request: async (url, init) => {
+      reads.push({ url, init })
+      return Response.json(active)
+    },
+    hosted: () => undefined,
+  })
+  expect(await client.catalog(undefined)).toEqual(off)
+  expect(reads).toEqual([])
+  expect(await client.catalog("account")).toEqual(active)
+  expect(reads).toHaveLength(1)
+  expect(reads[0]!.url).toBe(ModelPlans.CATALOG_URL)
+  expect(Object.keys(reads[0]!.init)).toEqual(["headers", "redirect", "signal"])
+  expect(reads[0]!.init.headers).toEqual({
+    "X-Vector-Client": InstallationVersion,
+    "X-Vector-Catalog": "2",
+    Authorization: "Bearer account",
+    accept: "application/json",
+  })
+  expect(Object.keys(reads[0]!.init.headers as Record<string, string>)).toEqual([
+    "X-Vector-Client",
+    "X-Vector-Catalog",
+    "Authorization",
+    "accept",
+  ])
+  expect(reads[0]!.init.redirect).toBe("error")
+  expect(reads[0]!.init.signal).toBeInstanceOf(AbortSignal)
+})
+
+test("a hosted Codium request goes out with only its own headers and follows no redirect", async () => {
+  const seen: { method?: string; url?: string; headers: Record<string, unknown>; body: string }[] = []
+  const server = createServer(async (request, response) => {
+    let body = ""
+    for await (const chunk of request) body += chunk
+    seen.push({ method: request.method, url: request.url, headers: request.headers, body })
+    if (request.url === "/moved")
+      return void response.writeHead(302, { location: "https://elsewhere.example.com/" }).end()
+    response.writeHead(200, { "content-type": "text/event-stream" })
+    response.write("data: one\n\n")
+    response.end("data: [DONE]\n\n")
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = (server.address() as AddressInfo).port
+  // node:https's request, pointed at this local server: the same options and headers, over a plain local connection.
+  const connect: ModelPlans.Connect = (options, callback) =>
+    httpRequest({ ...options, host: "127.0.0.1", port }, callback)
+  const url = "https://hosted-run.example.com/api/model-plans/chat"
+  try {
+    const response = await ModelPlans.hostedRequest(
+      "vector-codium",
+      url,
+      {
+        method: "POST",
+        redirect: "error",
+        headers: { "X-Vector-Client": InstallationVersion, "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: [] }),
+      },
+      connect,
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toBe("text/event-stream")
+    expect(await response.text()).toBe("data: one\n\ndata: [DONE]\n\n")
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({
+      method: "POST",
+      url: "/api/model-plans/chat",
+      body: JSON.stringify({ messages: [] }),
+    })
+    expect(Object.keys(seen[0]!.headers).filter(browserShaped)).toEqual([])
+    expect(seen[0]!.headers["x-vector-client"]).toBe(InstallationVersion)
+    // A credential or a browser's header is refused before anything is sent.
+    for (const header of ["Authorization", "Sec-Fetch-Mode", "Origin", "Cookie"])
+      await expect(
+        ModelPlans.hostedRequest(
+          "vector-codium",
+          url,
+          { method: "POST", headers: { [header]: "x" }, body: "{}" },
+          connect,
+        ),
+      ).rejects.toThrow(header.toLowerCase())
+    expect(seen).toHaveLength(1)
+    // A redirect is never followed.
+    await expect(
+      ModelPlans.hostedRequest(
+        "vector-codium",
+        "https://hosted-run.example.com/moved",
+        { method: "GET", redirect: "error" },
+        connect,
+      ),
+    ).rejects.toThrow("redirect")
+    expect(seen.map((item) => item.url)).toEqual(["/api/model-plans/chat", "/moved"])
+  } finally {
+    server.close()
+  }
 })
