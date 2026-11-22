@@ -16,6 +16,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Global } from "@vectordevai/core/global"
 import { AppProcess } from "@vectordevai/core/process"
+import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { createJobId } from "@vectordevai/schema/everywhere"
 import { GlobalBus } from "../../src/bus/global"
@@ -46,17 +47,23 @@ interface Call {
   readonly cwd?: string
   readonly env?: Record<string, string | undefined>
   readonly extendEnv?: boolean
+  readonly options?: AppProcess.RunOptions
   readonly marked: boolean
 }
+// `after` may change what a finished call answers, as a process that behaved otherwise would have.
 class Recorder extends Context.Service<
   Recorder,
-  { readonly calls: Call[]; readonly before: ((call: Call) => void)[] }
+  {
+    readonly calls: Call[]
+    readonly before: ((call: Call) => void)[]
+    readonly after: ((call: Call, result: AppProcess.RunResult) => AppProcess.RunResult)[]
+  }
 >()("EverywhereWorktreeTest.Recorder") {}
-// Set only around createUnattended, so its own commands are told apart from the instance's background git without
-// assuming anything about the commands themselves.
+// Set only around the service call under test (createUnattended, or a reset that must be refused), so its own commands
+// are told apart from the instance's background git without assuming anything about the commands themselves.
 const Marked = Context.Reference<boolean>("EverywhereWorktreeTest.Marked", { defaultValue: () => false })
 
-const recorderLayer = Layer.sync(Recorder, () => ({ calls: [], before: [] }))
+const recorderLayer = Layer.sync(Recorder, () => ({ calls: [], before: [], after: [] }))
 const recorderNode = LayerNode.make({ service: Recorder, layer: recorderLayer, deps: [] })
 const observedProcess = Layer.effect(
   AppProcess.Service,
@@ -67,19 +74,20 @@ const observedProcess = Layer.effect(
       ...original,
       run: (command, options) =>
         Effect.gen(function* () {
-          if (command._tag === "StandardCommand") {
-            const call = {
-              command: command.command,
-              args: command.args,
-              cwd: command.options.cwd,
-              env: command.options.env,
-              extendEnv: command.options.extendEnv,
-              marked: yield* Marked,
-            }
-            recorder.calls.push(call)
-            recorder.before.forEach((hook) => hook(call))
+          if (command._tag !== "StandardCommand") return yield* original.run(command, options)
+          const call = {
+            command: command.command,
+            args: command.args,
+            cwd: command.options.cwd,
+            env: command.options.env,
+            extendEnv: command.options.extendEnv,
+            options,
+            marked: yield* Marked,
           }
-          return yield* original.run(command, options)
+          recorder.calls.push(call)
+          recorder.before.forEach((hook) => hook(call))
+          const result = yield* original.run(command, options)
+          return recorder.after.reduce((answer, hook) => hook(call, answer), result)
         }),
     })
   }),
@@ -100,6 +108,7 @@ const layer = LayerNode.compile(
   ],
 )
 const it = testEffect(layer)
+const wintest = process.platform === "win32" ? it.instance : it.instance.skip
 
 const sha256 = (file: string) => readFile(file).then((bytes) => createHash("sha256").update(bytes).digest("hex"))
 const present = (file: string) =>
@@ -608,6 +617,146 @@ describe("Worktree.createUnattended", () => {
           service.run(["show-ref", "--verify", "--quiet", `refs/heads/${input.branch}`], { cwd: f.ctx.directory }),
         )
         expect(ref.exitCode).toBe(1)
+      }),
+    { git: true },
+  )
+})
+
+// EV-12 test gaps (deviations EV-12, M17 and M18, the cross-process race and the Windows program lookup): what the
+// create asks of the process boundary, a cut-off answer, a second engine process racing for the same job, and which
+// git.exe Windows runs.
+describe("Worktree.createUnattended at the process boundary (EV-12 test gaps)", () => {
+  afterEach(() => disposeAllInstances())
+
+  it.instance(
+    "every unattended git call has the runner's 60 second limit and 8 MiB output cap",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const recorder = yield* Recorder
+        const input = yield* job(f.base)
+        recorder.calls.length = 0
+        yield* create(input)
+        const own = recorder.calls.filter((call) => call.marked)
+        expect(own.some((call) => call.args.includes("worktree") && call.args.includes("add"))).toBe(true)
+        for (const call of own)
+          expect(call.options).toMatchObject({
+            timeout: "60 seconds",
+            maxOutputBytes: 8 * 1024 * 1024,
+            maxErrorBytes: 2 * 1024,
+          })
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "a git answer cut off at the cap is refused, so a configuration listing that may hide a setting never passes",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const recorder = yield* Recorder
+        const input = yield* job(f.base)
+        // git's own answer to the repository-config listing, as if it had run past the 8 MiB cap.
+        recorder.after.push((call, result) =>
+          call.marked && call.args.includes("--list") ? { ...result, stdoutTruncated: true } : result,
+        )
+        expect(yield* refusal(input)).toBe(UNSAFE)
+        recorder.after.length = 0
+        yield* untouched(input)
+        expect(recorder.calls.some((call) => call.marked && call.args.includes("worktree"))).toBe(false)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "a second engine process creating the same job at the same moment: exactly one wins, and git holds one worktree",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const input = yield* job(f.base)
+        const child = Bun.spawn(
+          [process.execPath, path.join(import.meta.dir, "worktree-race-child.ts"), JSON.stringify(input)],
+          {
+            cwd: path.resolve(import.meta.dir, "../.."),
+            env: { ...process.env },
+            stdin: "pipe",
+            stdout: "pipe",
+            stderr: "pipe",
+          },
+        )
+        const stderr = new Response(child.stderr).text()
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            if (child.exitCode === null) child.kill()
+          }),
+        )
+        // The child's lines for the test, in order; its logs share stdout.
+        const reader = child.stdout.getReader()
+        const decoder = new TextDecoder()
+        const pending = { text: "" }
+        const next = async (): Promise<Record<string, unknown>> => {
+          for (;;) {
+            const end = pending.text.indexOf("\n")
+            if (end !== -1) {
+              const line = pending.text.slice(0, end).trim()
+              pending.text = pending.text.slice(end + 1)
+              if (line.startsWith("EV12-RACE ")) return JSON.parse(line.slice("EV12-RACE ".length))
+              continue
+            }
+            const chunk = await reader.read()
+            if (chunk.done) throw new Error(`The second process ended early: ${await stderr}`)
+            pending.text += decoder.decode(chunk.value, { stream: true })
+          }
+        }
+
+        // The same repository, project and data folder, so both race for one folder and one branch.
+        expect(yield* Effect.promise(() => next())).toEqual({
+          ready: true,
+          project: f.ctx.project.id,
+          data: Global.Path.data,
+        })
+        child.stdin.write("go\n")
+        child.stdin.flush()
+        const [mine, theirs] = yield* Effect.all([Effect.exit(create(input)), Effect.promise(() => next())], {
+          concurrency: "unbounded",
+        })
+        expect(yield* Effect.promise(() => child.exited)).toBe(0)
+
+        expect([Exit.isSuccess(mine), "created" in theirs].filter(Boolean)).toHaveLength(1)
+        // The reservation decided it: the loser never reached `worktree add`.
+        const lost = Exit.isFailure(mine) ? (Cause.squash(mine.cause) as Error).message : theirs.refused
+        expect(lost).toBe(RESERVED)
+        expect(readdirSync(path.join(f.ctx.directory, ".git", "worktrees"))).toEqual([input.jid])
+        expect(yield* hasBranch(f.ctx.directory, input.branch)).toBe(true)
+      }),
+    { git: true },
+    30_000,
+  )
+
+  // A platform guard: elsewhere the program is "git" found on PATH, and a bare name never searches the working folder.
+  wintest(
+    "on Windows a git.exe or git.com in the repository is never the git that runs",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const recorder = yield* Recorder
+        const input = yield* job(f.base)
+        const program = UntrustedGit.program()
+        expect(program !== undefined && path.isAbsolute(program)).toBe(true)
+        // Not programs at all: whichever of them ran would fail every command, so the create could not succeed.
+        const planted = ["git.exe", "git.com"].map((name) => path.join(f.ctx.directory, name))
+        yield* Effect.promise(() => Promise.all(planted.map((file) => writeFile(file, "not a program\r\n"))))
+        recorder.calls.length = 0
+        const made = yield* create(input).pipe(
+          Effect.ensuring(Effect.promise(() => Promise.all(planted.map((file) => rm(file, { force: true }))))),
+        )
+        expect(made.branch).toBe(input.branch)
+        const own = recorder.calls.filter((call) => call.marked)
+        expect(own.length).toBeGreaterThan(0)
+        for (const call of own) {
+          expect(call.command).toBe(program!)
+          expect(FSUtil.contains(f.ctx.directory, call.command)).toBe(false)
+        }
       }),
     { git: true },
   )

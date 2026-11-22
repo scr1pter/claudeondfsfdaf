@@ -45,3 +45,23 @@ The drafter did not hold the Bun turn, so nothing here was run when it was writt
 **Mutation** (verifier to run): in `remove`, `const hardened = expectedBranch !== undefined`. Expected: (a) red. Restore and record the file's sha256.
 
 **Evidence:** not run yet (no Bun turn). Results go here.
+
+## 2026-11-21, EV-12-test-gaps
+
+**The gap** (deviations EV-12, mutations M17 and M18 survived; the cross-process race and the Windows program lookup were untested). `unattendedGit` passes `timeout: "60 seconds"`, `maxOutputBytes` 8 MiB and `maxErrorBytes` 2 KiB to `AppProcess.run` and answers -1 for `stdoutTruncated`, and `UntrustedGit.program()` picks the git it runs, but no test pinned any of them: removing the time limit (M17) or the cut-off check (M18) left every case green.
+
+**Tests only** (`packages/engine/test/everywhere/worktree.test.ts`, describe "Worktree.createUnattended at the process boundary (EV-12 test gaps)"). The file's observing `AppProcess` layer now also records each call's run options and lets a case change a finished call's answer (`Recorder.after`), still in front of the real process.
+
+- (i) "every unattended git call has the runner's 60 second limit and 8 MiB output cap": every marked call (the create's own) carries `timeout: "60 seconds"`, `maxOutputBytes: 8 MiB` and `maxErrorBytes: 2 KiB`, without waiting 60 s.
+- (ii) "a git answer cut off at the cap is refused, so a configuration listing that may hide a setting never passes": git's real answer to the repository-config listing comes back marked `stdoutTruncated`; the create is refused as unsafe configuration, before any `worktree` command, and neither the branch nor the folder exists.
+- (iii) "a second engine process creating the same job at the same moment: exactly one wins, and git holds one worktree": the test spawns a second Bun process (`worktree-race-child.ts`, new, beside the test; no other wave-B branch or open PR names it) with the same environment. It loads the same repository as an instance with a bootstrap that does nothing, reports its project id and data folder (asserted equal to the test's, so both race for one folder and one branch), waits for "go" on stdin, and runs the same `createUnattended`. Both creates then run at once: exactly one succeeds, the loser is refused "This job's branch or folder is already reserved.", `.git/worktrees` holds only the jid, and the branch exists. The case keeps the file's existing 30 s budget.
+- (iv) "on Windows a git.exe or git.com in the repository is never the git that runs": `wintest` (`it.instance` on win32, `it.instance.skip` elsewhere, as project/worktree-remove.test.ts does) is a platform guard, not a skip of a failing test: elsewhere the program is "git" from PATH. Bogus `git.exe` and `git.com` files are planted in the repository's root during the create; it succeeds, and every marked call ran `UntrustedGit.program()`, an absolute path outside the repository.
+
+**Red runs** (a tests-only change has no unfixed state, so each mutation is the red run; verifier to run, each restored and its sha256 recorded):
+
+- M17: drop `timeout: UNATTENDED_TIMEOUT` from `unattendedGit`'s run options (`packages/engine/src/worktree/index.ts`): (i) red.
+- M18: drop `if (result.stdoutTruncated) return { code: -1, text: "", error }` from `unattendedGit`: (ii) red (the create succeeds).
+- Cwd-first lookup: make `UntrustedGit.program()` (`packages/core/src/untrusted-git.ts`) return the bare name `"git"` on win32: (iv) red on a Windows runner (the recorded command is not the absolute path, and the planted file is what Windows starts). Locally on macOS or Linux (iv) is skipped, so this one is recorded from the Windows CI shard.
+- (iii) has no single-line mutation in the module: replacing the exclusive `fs.makeDirectory(directory)` with `{ recursive: true }` makes the in-process race test's loser reach `worktree add` (its message becomes the FAILED one), and (iii) too when the timing overlaps; record what it shows.
+
+**Evidence:** not run yet (no Bun turn). Results go here.
