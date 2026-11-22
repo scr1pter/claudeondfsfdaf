@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { randomBytes } from "node:crypto"
+import { createCloudPorts } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
 import { setMapping } from "../../../api/_lib/everywhere/identity"
 import { expectedBranch, readJob, readJobBody, recordSeen } from "../../../api/_lib/everywhere/jobs"
@@ -26,6 +27,7 @@ import {
   onlyJob,
   slowStore,
 } from "./lib/everywhere-journey"
+import { accountBindingsStore, bindingFields, privateApp } from "./lib/everywhere-cloud-agents"
 import { FakeSlack, slackFixture } from "./lib/everywhere-slack"
 import { realRedis, testEverywhereStore, type RealRedis } from "./lib/everywhere-store"
 
@@ -38,7 +40,10 @@ import { realRedis, testEverywhereStore, type RealRedis } from "./lib/everywhere
  * its own. Codium's store is the Codium fakes'. The offer key is generated here and reaches the computer through the
  * verifier's `keys` parameter; OFFER_KEYS is never touched. Nothing leaves loopback: the fetch guard fails any test
  * that tries, and J5 proves it is in place. The platform-neutral half is lib/everywhere-journey.ts (EV-20), which the
- * Linear and Jira journeys share.
+ * Linear and Jira journeys share. Since EV-19 the mapped repository is resolved by production's own ports,
+ * `createCloudPorts`, over @vector's binding store and the App's live read as fakes, not by the router fixture's
+ * stand-in: the connector's private binding of acme/app is what admits the job, and its `shared: false` is what lets
+ * the computer push.
  */
 
 const native = new FakeSlack()
@@ -97,7 +102,13 @@ async function world(options: {
   const slow = slowStore(f.store, f.fake.clock, { gated: true })
   const ack = Promise.withResolvers<void>()
   const slackContext = () => ({ ...f.context(), store: slow.store })
-  const ports = journeyPorts(journey, f)
+  // EV-19: production's ports with the flag on (runtime.ts spreads createCloudPorts over the fixture's): the mapped
+  // repository resolves only through the connector's own @vector binding of acme/app, read live as private.
+  const vector = accountBindingsStore(() => ({
+    [f.account]: [bindingFields({ repositoryId: "101", account: f.account, with: { repository: "acme/app" } })],
+  }))
+  const cloud = createCloudPorts({ store: vector.store, app: privateApp() })
+  const ports = journeyPorts(journey, { ...f, ports: { ...f.ports, ...cloud } })
 
   // The router's offer poll: the computer acts while the server waits, then the server's clock moves on.
   const slept: number[] = []

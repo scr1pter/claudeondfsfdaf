@@ -7,7 +7,7 @@ import { sha256Hex } from "./signature.js"
 import { platformOn, readConfig, type EverywhereConfig } from "./config.js"
 import { claimDelivery, finishDelivery } from "./dedupe.js"
 import { createJobEvents } from "./events.js"
-import { findMapping, readMappingSnapshot, readLinkSnapshot, installationAuthority, readInstallSnapshot } from "./identity.js"
+import { findMapping, readMappingSnapshot, readLinkSnapshot, installationAuthority, readInstallSnapshot, type InstallRecord } from "./identity.js"
 import { cancelJob, createJob, openReply, readJob, sweepAccount, type JobsContext } from "./jobs.js"
 import { everywhereKeys } from "./keys.js"
 import { readCounts } from "./limits.js"
@@ -38,14 +38,15 @@ export function createIntake(adapter: PlatformAdapter, deps: IntakeDeps = {}) {
   const context = (): JobsContext => ({ store, now: now(), keys: config().dataKeys, offer: config().offer, accountAuthority: ports.accountAuthority })
   const events = createJobEvents(context, platforms)
 
-  async function repository(parsed: ParsedTrigger, mapping: Awaited<ReturnType<typeof readMappingSnapshot>>): Promise<Repository | undefined> {
+  /** EV-19: the mapped repository resolves only through the installation connector's own @vector bindings (ports.ts). */
+  async function repository(parsed: ParsedTrigger, mapping: Awaited<ReturnType<typeof readMappingSnapshot>>, installation: InstallRecord): Promise<Repository | undefined> {
     const repositories = mapping?.record.repositories
     const named = parsed.trigger.repository?.fullName
     const selected = named
       ? repositories?.find((item) => item.fullName.toLowerCase() === named.toLowerCase())
       : repositories?.length === 1 ? repositories[0] : undefined
     if (!selected || !Number.isSafeInteger(selected.id) || selected.id! <= 0 || !isRepositoryName(selected.fullName)) return undefined
-    const resolved = await ports.repository?.(selected.fullName)
+    const resolved = await ports.repository?.(selected.fullName, { connector: installation.connector })
     // An id or visibility copied from a webhook cannot widen the mapped repository's authority.
     if (!resolved || resolved.fullName.toLowerCase() !== selected.fullName.toLowerCase()) return undefined
     if (selected.id !== undefined && resolved.id !== selected.id) return undefined
@@ -127,7 +128,7 @@ export function createIntake(adapter: PlatformAdapter, deps: IntakeDeps = {}) {
     const counts = await readCounts(store, subject, now())
     const mappingKey = everywhereKeys.repo(trigger.installation, parsed.place)
     const mapping = await readMappingSnapshot(store, trigger.installation, parsed.place)
-    const resolved = await repository(parsed, mapping)
+    const resolved = await repository(parsed, mapping, installation)
     const facts = await routeFacts({ ctx: context(), ports, trigger, sponsor, repository: resolved, counts, receivedAt: now() })
     const decision = decideRoute(facts)
     if (decision.action === "refuse" || decision.action === "hand-back") {

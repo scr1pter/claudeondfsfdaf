@@ -4,6 +4,7 @@ import {
   ACTIONS_JOB_PROMPT,
   JOB_ID_PATTERN,
   PLATFORMS,
+  isRepositoryName,
   type PlatformId,
 } from "../../../../packages/schema/src/everywhere.js"
 import type { SwitchState } from "../../../../packages/schema/src/everywhere-policy.js"
@@ -16,7 +17,7 @@ import { persistentStore } from "../../persistent-store.js"
 import type { GithubHandoffBinding, GithubHandoffIdentity } from "../github/adapter.js"
 import type { ActionsOutcome, ActionsRunEnd, JobRecord, JobsContext } from "../jobs.js"
 import { everywhereKeys } from "../keys.js"
-import type { Ports, PreparedDispatch } from "../ports.js"
+import type { Ports, PreparedDispatch, Repository } from "../ports.js"
 import { getValue, type Store } from "../store.js"
 
 /*
@@ -32,6 +33,10 @@ import { getValue, type Store } from "../store.js"
  * @vector's records: the listeners hold Vector everywhere's store, and the reader only lists runs.
  *
  * VE-31 (EV-31, R-A5): the GitHub handoff's binding port and verifier (`createHandoffBinding`, `createHandoffVerifier`).
+ *
+ * EV-19: the repository port. A mapped or named `owner/name` resolves only to a binding the installation's connector
+ * holds in @vector (the bind proved the binder's write access), read live with the App's single-repository token, which
+ * checks the installation and the binder's access again on every read. `shared` is false only for a live "private".
  */
 
 export type CloudPortsDeps = {
@@ -39,8 +44,9 @@ export type CloudPortsDeps = {
   readonly store?: typeof persistentStore
   /**
    * The live read with the App's single-repository token: github-app.ts attachmentRepository. GitHub's `private` is
-   * also true for an internal repository, so only a `visibility` of "private" is private; until the helper answers
-   * that field, a repository it does not call public reads "internal".
+   * also true for an internal repository, so only a `visibility` of "private" is private; the helper answers that field
+   * only when GitHub names one of its three words, and a repository it does not call public with no such field reads
+   * "internal" (not private).
    */
   readonly app?: {
     readonly attachmentRepository: (
@@ -63,7 +69,7 @@ export type CloudPortsDeps = {
 
 export function createCloudPorts(
   deps: CloudPortsDeps = {},
-): Pick<Ports, "cloudSource" | "binding" | "visibility" | "prepareCloud"> {
+): Pick<Ports, "cloudSource" | "binding" | "visibility" | "repository" | "prepareCloud"> {
   const sources = deps.sources ?? ENABLED_SOURCES
   const liveMode = deps.liveMode
   // Jira has no Actions route whatever the sources say (EV-30): a Jira job must end before 50 minutes from intake
@@ -83,6 +89,21 @@ export function createCloudPorts(
     visibility: async (repositoryId: number) => {
       const binding = await currentBinding(repositoryId, deps.store)
       return binding && liveVisibility(binding, deps.app)
+    },
+    // EV-19: never rejects. An unknown or another account's name, a suspended binding, one with no installation, a
+    // failed store or App read, and a module that fails to load all answer none, so the trigger asks for a repository.
+    repository: async (fullName: string, scope: { readonly connector: string }): Promise<Repository | undefined> => {
+      if (!isRepositoryName(fullName) || !ACCOUNT_ID_PATTERN.test(scope.connector)) return undefined
+      const folded = fullName.toLowerCase()
+      const bindings = await connectorBindings(scope.connector.toLowerCase(), deps.store).catch(() => undefined)
+      const binding = bindings?.find((entry) => entry.repository.toLowerCase() === folded)
+      if (!binding || binding.suspended || !binding.installationId) return undefined
+      const id = Number(binding.repositoryId)
+      if (!Number.isSafeInteger(id) || id <= 0) return undefined
+      const visibility = await liveVisibility(binding, deps.app)
+      if (visibility === undefined) return undefined
+      // The binding's own spelling, whatever case the mapping or the command used.
+      return { id, fullName: binding.repository, shared: visibility !== "private" }
     },
   }
   // Absent until a platform is an enabled run source and the mode is read live, so routing reads no binding.
@@ -299,9 +320,17 @@ async function readBinding(repositoryId: number, store: typeof persistentStore) 
   return bindingFor(String(repositoryId), store)
 }
 
+/** The connector's own @vector bindings (EV-19), loaded on first use like `readBinding`. The account is lowercase. */
+async function connectorBindings(account: string, store = persistentStore) {
+  const { bindingsForAccount } = await import("../../cloud-agents-binding.js")
+  return bindingsForAccount(account, store)
+}
+
 /**
  * The helper also refuses an archived or disabled repository, a moved default branch, a suspended or another owner's
  * installation and a binder without write access, and each of those reads as a failed read, which counts as public.
+ * "private" needs GitHub's own `visibility` word (EV-19); `internal` stays not private, since an Enterprise-internal
+ * repository is visible beyond the binder.
  */
 async function liveVisibility(binding: RepoBinding, app: NonNullable<CloudPortsDeps["app"]> = defaultApp) {
   if (!binding.installationId) return undefined

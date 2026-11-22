@@ -165,7 +165,7 @@ export function createSlackAdapter(deps: SlackDeps): PlatformAdapter {
       }
       return { ...parsed, trigger: { ...parsed.trigger, actor, context } }
     },
-    control: async (parsed) => {
+    control: async (parsed, installation) => {
       const command = slackCommand(parsed.trigger.task)
       if (!command || command.name === "stop") return false
       const view = { ...triggerView(parsed.trigger), reply: parsed.reply }
@@ -191,9 +191,13 @@ export function createSlackAdapter(deps: SlackDeps): PlatformAdapter {
         await ephemeral(view, online ? "Your computer has checked in recently. Task availability also depends on your Remote Control settings, local mapping and caps." : "Your computer has not checked in recently. Open Vector and check Remote Control settings.")
         return true
       }
-      const repository = isRepositoryName(command.argument) ? await deps.ports.repository?.(command.argument) : undefined
+      // EV-19: resolved through the workspace connector's own @vector bindings, from the installation snapshot the intake
+      // already read (no second read). The mapping keeps the verified id and name only: checkRepositories refuses any
+      // other field, `shared` included, and the write still checks the connector and the perk.
+      const repository = isRepositoryName(command.argument) ? await deps.ports.repository?.(command.argument, { connector: installation.connector }) : undefined
       if (!repository) { await ephemeral(view, "That repository cannot be verified. Connect GitHub and choose a repository in Vector settings."); return true }
-      const mapped = await setMappingByWord(ctx(), { ...identity, place: parsed.place, repository, maySponsor: (account) => deps.ports.perk(account, "everywhere") })
+      const mapped = await setMappingByWord(ctx(), { ...identity, place: parsed.place, repository: { fullName: repository.fullName, id: repository.id },
+        maySponsor: (account) => deps.ports.perk(account, "everywhere") })
       await ephemeral(view, mapped.ok ? "The repository mapping for this channel was updated." : "This repository mapping could not be changed. Ask the workspace connector to update it in Vector settings.")
       return true
     },

@@ -15,6 +15,8 @@ import type { RunSource } from "../../../../packages/schema/src/codium-run-trigg
  */
 
 export const BINDING_KEY = "vector:cloud-agents:binding:"
+/** An account's binding set, as bindingsForAccount reads it (EV-19). */
+export const BINDINGS_KEY = "vector:cloud-agents:bindings:"
 export const VECTOR_RUN_KEY = "vector:cloud-agents:run:"
 
 export type Command = readonly (string | number)[]
@@ -61,7 +63,36 @@ export function bindingStore(answer: () => Record<string, string> | undefined | 
   return { store, commands }
 }
 
-/** A stand-in for attachmentRepository; `visibility` is the field EV-29 asks github-app.ts to add (no package yet). */
+/**
+ * The account binding sets behind bindingsForAccount's two reads (EV-19): its SMEMBERS script on `bindings:<account>`,
+ * then one READ of every member's binding hash, so @vector's real decoder and its account check run. `sets` maps an
+ * account to the bindings its set lists; a listed binding may name another account, as a stale member would. "down"
+ * throws like a lost store. It also answers bindingFor's one-key READ.
+ */
+export function accountBindingsStore(sets: () => Readonly<Record<string, readonly Record<string, string>[]>> | "down") {
+  const commands: Command[] = []
+  const store = async (command: Command) => {
+    commands.push(command)
+    const value = sets()
+    if (value === "down") throw new Error("store down")
+    expect(command[0]).toBe("EVAL")
+    const count = Number(command[2])
+    const keys = command.slice(3, 3 + count).map(String)
+    if (keys[0]!.startsWith(BINDINGS_KEY)) {
+      expect(count).toBe(1)
+      return (value[keys[0]!.slice(BINDINGS_KEY.length)] ?? []).map((fields) => fields.repositoryId)
+    }
+    const all = Object.values(value).flat()
+    return keys.map((key) => {
+      expect(key.startsWith(BINDING_KEY)).toBe(true)
+      const fields = all.find((entry) => `${BINDING_KEY}${entry.repositoryId}` === key)
+      return fields ? Object.entries(fields).flat() : []
+    })
+  }
+  return { store, commands }
+}
+
+/** A stand-in for attachmentRepository; `visibility` is GitHub's own word, which github-app.ts answers since EV-19. */
 export function stubApp(answer: () => Promise<{ publicRepository: boolean; visibility?: string }>) {
   const calls: RepoBinding[] = []
   return {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
+import { createCloudPorts } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
 import { setMapping, type RepoRef } from "../../../api/_lib/everywhere/identity"
 import { createJiraRoutes } from "../../../api/_lib/everywhere/jira/a2a"
@@ -17,6 +18,7 @@ import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { createLinearAdapter, type LinearDeps } from "../../../api/_lib/everywhere/linear/adapter"
 import { linearPlan } from "../../../api/_lib/everywhere/linear/render"
 import { createLinearWebhook } from "../../../api/_lib/everywhere/linear/routes"
+import type { Ports } from "../../../api/_lib/everywhere/ports"
 import type { Store } from "../../../api/_lib/everywhere/store"
 import type { ApiRequest, ApiResponse } from "../../../api/_lib/http"
 import { DEVICE_BYTES, FRAME } from "../../../packages/relay/src/protocol"
@@ -24,6 +26,7 @@ import { OFFER_PATTERN, TIMING } from "../../../packages/schema/src/everywhere"
 import { renderResult } from "../../../packages/schema/src/everywhere-policy"
 import { unattendedRules } from "../../desktop/src/main/everywhere-engine"
 import type { RouteAnswer } from "./lib/everywhere-account"
+import { accountBindingsStore, bindingFields, privateApp } from "./lib/everywhere-cloud-agents"
 import { NativeJira, jiraFixture } from "./lib/everywhere-jira"
 import {
   CASE_MS,
@@ -49,10 +52,12 @@ import { realRedis, testEverywhereStore, type RealRedis } from "./lib/everywhere
  * harness EV-19 built for Slack (lib/everywhere-journey.ts). Everything the job crosses is the real code: the signed
  * Linear webhook route and the FIT-verified Jira A2A route, the intake and router, the relay adapter against the relay
  * Worker on 127.0.0.1, the jobs routes and the sweep on a loopback server, and on the computer the desktop's own jobs
- * client, offer verifier, ledger and runner. The stand-ins are the engine, git, the worktree, the pull request, the
- * router fixture's repository port (EV-19 deviation (i)) and `privateResult`, which production does not set (EV-20
- * deviation (c)). Every key and credential is generated here; Linear and Jira are the loopback fakes in
- * lib/everywhere-linear.ts and lib/everywhere-jira.ts. Nothing leaves loopback, and G1 proves the guard is in place.
+ * client, offer verifier, ledger and runner. The stand-ins are the engine, git, the worktree, the pull request and
+ * `privateResult`, which production does not set (EV-20 deviation (c)). Since EV-19 the mapped repository is resolved
+ * by production's own ports, `createCloudPorts`, over @vector's binding store and the App's live read as fakes
+ * (`vectorPorts`), not by the router fixture's stand-in (EV-19 deviation (i), closed). Every key and credential is
+ * generated here; Linear and Jira are the loopback fakes in lib/everywhere-linear.ts and lib/everywhere-jira.ts.
+ * Nothing leaves loopback, and G1 proves the guard is in place.
  */
 
 const linear = new FakeLinear()
@@ -67,6 +72,23 @@ const journey = installJourney([linear, jira])
 const LINEAR_FIRST_ACTIVITY_MS = 10_000
 
 type Private = { readonly account: string; readonly jid: string; readonly text: string }
+
+/**
+ * EV-19: production's ports with the flag on (runtime.ts spreads createCloudPorts over the fixture's): a mapped
+ * repository resolves only through the connector's own @vector bindings, each read live as private.
+ */
+function vectorPorts(f: { readonly account: string; readonly ports: Ports }, repositories: readonly RepoRef[]): Ports {
+  const vector = accountBindingsStore(() => ({
+    [f.account]: repositories.map((repository) =>
+      bindingFields({
+        repositoryId: String(repository.id),
+        account: f.account,
+        with: { repository: repository.fullName },
+      }),
+    ),
+  }))
+  return { ...f.ports, ...createCloudPorts({ store: vector.store, app: privateApp() }) }
+}
 
 /** The job ids the sponsor has, from whichever store the journey runs on. */
 async function jobsOf(store: Store, account: string) {
@@ -101,7 +123,7 @@ async function linearWorld(options: {
   const slow = slowStore(f.store, f.fake.clock, { gated: true })
   const ack = Promise.withResolvers<void>()
   const context = () => ({ ...f.context(), store: slow.store })
-  const ports = journeyPorts(journey, f)
+  const ports = journeyPorts(journey, { ...f, ports: vectorPorts(f, options.repositories) })
   const slept: number[] = []
   const sleep = async (ms: number) => {
     slept.push(ms)
@@ -201,7 +223,7 @@ async function jiraWorld(options: { readonly computer: boolean; readonly store?:
   // Jira's answer itself needs the store (the FIT replay record and the task admission), so the gate is open.
   const slow = slowStore(f.store, f.fake.clock, { gated: false })
   const context = () => ({ ...f.context(), store: slow.store })
-  const ports = journeyPorts(journey, f)
+  const ports = journeyPorts(journey, { ...f, ports: vectorPorts(f, [{ id: 101, fullName: "acme/app" }]) })
   const slept: number[] = []
   const sleep = async (ms: number) => {
     slept.push(ms)

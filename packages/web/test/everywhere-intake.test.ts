@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
+import { randomUUID } from "node:crypto"
+import { createCloudPorts } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
 import { createIntake } from "../../../api/_lib/everywhere/intake"
 import { eraseInstallation } from "../../../api/_lib/everywhere/erase"
@@ -9,6 +11,7 @@ import { readCounts } from "../../../api/_lib/everywhere/limits"
 import { setJson } from "../../../api/_lib/everywhere/store"
 import { createJobId } from "../../../packages/schema/src/everywhere"
 import { RouteHarness } from "./lib/everywhere-account"
+import { accountBindingsStore, bindingFields, privateApp } from "./lib/everywhere-cloud-agents"
 import { installFetchGuard } from "./lib/everywhere-fetch-guard"
 import { routerFixture } from "./lib/everywhere-router"
 
@@ -168,3 +171,32 @@ test("disabled platforms and forged signatures never read the store", async () =
   expect((await harness.call("POST", "/forged", { body: {} })).status).toBe(401)
   expect(reads).toBe(0)
 })
+
+// EV-19: production's repository port (createCloudPorts over @vector's binding store and the App's live read, both
+// fakes) is what admits a mapped repository: the connector's own private binding creates the job, and a mapping whose
+// repository only another account bound still asks for the repository, with no job.
+test.each(["the connector", "another account"] as const)(
+  "a mapped repository bound by %s, resolved by production's repository port",
+  async (owner) => {
+    const f = await ready()
+    const binder = owner === "the connector" ? f.account : randomUUID()
+    const app = privateApp()
+    const vector = accountBindingsStore(() => ({
+      [binder]: [bindingFields({ repositoryId: "101", account: binder, with: { repository: "acme/app" } })],
+    }))
+    const ports = { ...f.ports, repository: createCloudPorts({ store: vector.store, app }).repository }
+    const intake = createIntake(f.adapter, { config: { ...f.config, offer: f.context().offer }, store: f.store, ports,
+      now: () => f.fake.clock.now, sleep: f.routing.sleep })
+    const jid = createJobId(f.fake.clock.now)
+    await intake.process(f.parsed, { jid, platform: "slack", installation: f.trigger.installation, shared: false, reply: f.parsed.reply })
+    if (owner === "the connector") {
+      expect((await readJob(f.store, jid))?.repository).toEqual({ id: 101, fullName: "acme/app", shared: false })
+      expect(f.calls.map((call) => call.kind)).not.toContain("repository")
+      expect(app.calls.map((binding) => binding.repositoryId)).toEqual(["101"])
+    } else {
+      expect(await readJob(f.store, jid)).toBeUndefined()
+      expect(f.calls.map((call) => call.kind)).toEqual(["ack", "repository"])
+      expect(app.calls).toEqual([])
+    }
+  },
+)

@@ -27,7 +27,13 @@ export type Ports = {
     readonly codiumMode?: boolean
   } | undefined>
   readonly visibility?: (repositoryId: number) => Promise<"public" | "private" | "internal" | undefined>
-  readonly repository?: (fullName: string) => Promise<Repository | undefined>
+  /**
+   * EV-19: a mapped or named repository, resolved only through the installation connector's own @vector bindings and
+   * the App's live read (adapters/cloud-agents.ts); there is no free lookup by name. `scope.connector` is the
+   * installation's connector account. `shared` is false only when GitHub reads the repository private now. Absent (the
+   * flag off), nothing resolves and every trigger asks for a repository.
+   */
+  readonly repository?: (fullName: string, scope: { readonly connector: string }) => Promise<Repository | undefined>
   /**
    * Whether this platform's jobs may run in Actions: it is an enabled run source (R-C8/R-A8). Absent, none may. Routing
    * reads no binding or visibility for a platform that may not.
@@ -62,7 +68,8 @@ export type Ports = {
  * ports it is the only grant. productionPorts (runtime.ts) replaces presence, offer and perk with the relay adapter
  * (adapters/remote.ts, EV-09) once the flag and the offer key are set; its read-only plan check joins the allowlist for
  * `everywhere` only once the laptop route is wired and the owner lists the perk. With the flag on it also replaces
- * binding and visibility with @vector's, and adds cloudSource (adapters/cloud-agents.ts, EV-29).
+ * binding and visibility with @vector's, and adds cloudSource (adapters/cloud-agents.ts, EV-29) and the repository
+ * port (EV-19). These ports keep `repository` absent.
  */
 export function safePorts(config: EverywhereConfig = readConfig()): Ports {
   return {

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
+import { createCloudPorts } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
-import { findLink, issueLinkCode, recordInstall, redeemLinkCode, setMapping } from "../../../api/_lib/everywhere/identity"
+import { findLink, findMapping, issueLinkCode, recordInstall, redeemLinkCode, setMapping } from "../../../api/_lib/everywhere/identity"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { claimJob, openReply, readJob, readJobBody, recordSeen } from "../../../api/_lib/everywhere/jobs"
 import { createSlackAdapter } from "../../../api/_lib/everywhere/slack/adapter"
@@ -9,6 +10,7 @@ import { parseSlack, slackInstallations } from "../../../api/_lib/everywhere/sla
 import { createSlackRoutes } from "../../../api/_lib/everywhere/slack/routes"
 import { setJson } from "../../../api/_lib/everywhere/store"
 import { RouteHarness } from "./lib/everywhere-account"
+import { accountBindingsStore, bindingFields, privateApp } from "./lib/everywhere-cloud-agents"
 import { installFetchGuard } from "./lib/everywhere-fetch-guard"
 import { FakeSlack, slackFixture } from "./lib/everywhere-slack"
 
@@ -221,5 +223,35 @@ test("signed feedback never follows response URLs or creates approvals or jobs",
   expect(response.status).toBe(200)
   await drainAfter()
   expect(native.calls).toHaveLength(0)
+  expect(f.fake.sorted(everywhereKeys.jobs(f.account))).toEqual([])
+})
+
+// EV-19: `repo owner/name` resolves through production's repository port (createCloudPorts over @vector's binding store
+// and the App's live read, both fakes): a private repository the workspace's connector bound updates the channel's
+// mapping with its verified id, and one the connector never bound keeps the "cannot be verified" reply.
+test("repo owner/name maps a private repository the connector bound, and an unbound one cannot be verified", async () => {
+  const f = await ready()
+  await setJson(f.store, everywhereKeys.link(f.installation, "U0ALICE01"), { account: f.account, linkedAt: f.fake.clock.now })
+  const app = privateApp()
+  const vector = accountBindingsStore(() => ({
+    [f.account]: [bindingFields({ repositoryId: "101", account: f.account, with: { repository: "acme/app" } })],
+  }))
+  f.ports.repository = createCloudPorts({ store: vector.store, app }).repository
+  const replies = () => native.calls.filter((call) => call.method === "chat.postEphemeral").map((call) => call.body.text)
+
+  expect((await f.send(f.envelope("<@U0BOT0001> repo Acme/App"))).status).toBe(200)
+  await drainAfter()
+  expect(replies()).toEqual(["The repository mapping for this channel was updated."])
+  expect((await findMapping(f.store, f.installation, "C123"))?.repositories).toEqual([{ fullName: "acme/app", id: 101 }])
+  expect(app.calls.map((binding) => binding.repositoryId)).toEqual(["101"])
+
+  native.calls = []
+  expect((await f.send(f.envelope("<@U0BOT0001> repo acme/tools"))).status).toBe(200)
+  await drainAfter()
+  expect(replies()).toEqual([
+    "That repository cannot be verified. Connect GitHub and choose a repository in Vector settings.",
+  ])
+  expect((await findMapping(f.store, f.installation, "C123"))?.repositories).toEqual([{ fullName: "acme/app", id: 101 }])
+  expect(app.calls).toHaveLength(1)
   expect(f.fake.sorted(everywhereKeys.jobs(f.account))).toEqual([])
 })

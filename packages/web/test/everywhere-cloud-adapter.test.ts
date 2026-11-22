@@ -41,7 +41,9 @@ import { githubAppFixture } from "./github-app-fixture"
 import { everywhereEnv, RouteHarness, secret } from "./lib/everywhere-account"
 import {
   BINDING_KEY,
+  BINDINGS_KEY,
   VECTOR_RUN_KEY,
+  accountBindingsStore,
   bindingFields,
   bindingStore,
   liveModes,
@@ -411,25 +413,167 @@ describe("the binding and visibility ports", () => {
     expect(none.calls).toEqual([])
   })
 
+  // EV-19 flipped this case (2026-11-21): attachmentRepository now answers GitHub's `visibility`, so a private
+  // repository reads "private" and only it reaches prepareCloudRun; an internal one stays not private (EV-29 (c)).
   test.each([
-    ["private", false],
-    ["internal", true],
+    ["private", "private", 1],
+    ["internal", "internal", 0],
+    ["an odd word", "internal", 0],
   ] as const)(
-    "B3: through the real helper, GitHub's private:true with visibility %s reads internal, so there is no route",
-    async (visibility) => {
+    "B3: through the real helper, GitHub's private:true with visibility %s reads %s, and only private reaches prepareCloudRun",
+    async (visibility, expected, prepared) => {
       await using fixture = await githubAppFixture()
-      Object.assign(fixture.state.repository, { private: true, visibility })
+      Object.assign(fixture.state.repository, {
+        private: true,
+        visibility: visibility === "an odd word" ? "secret" : visibility,
+      })
       const account = randomUUID()
       const w = world({
         app: fixture.app,
         fields: () => bindingFields({ repositoryId: fixture.repositoryId, account }),
       })
-      // attachmentRepository answers only `publicRepository` today, so private and internal look the same (EV-29 (c)).
-      expect(await w.ports.visibility!(Number(fixture.repositoryId))).toBe("internal")
-      expect(
-        await w.ports.prepareCloud!({ ...w.input, sponsor: account, repositoryId: Number(fixture.repositoryId) }),
-      ).toBeUndefined()
-      expect(w.prep.state.triggers).toEqual([])
+      expect(await w.ports.visibility!(Number(fixture.repositoryId))).toBe(expected)
+      const ready = await w.ports.prepareCloud!({
+        ...w.input,
+        sponsor: account,
+        repositoryId: Number(fixture.repositoryId),
+      })
+      expect(ready === undefined ? 0 : 1).toBe(prepared)
+      expect(w.prep.state.triggers).toHaveLength(prepared)
+      expect(fixture.tokens.size).toBe(0)
+      expect(guard.violations).toEqual([])
+    },
+  )
+})
+
+/*
+ * EV-19: the repository port. A name resolves only to a binding the installation's connector holds in @vector, through
+ * bindingsForAccount's real decoder behind a stub store, and only with a live read: `shared` is false only for GitHub's
+ * "private". Every refusal answers none, and the port never rejects.
+ */
+describe("the repository port (EV-19)", () => {
+  /** The connector's bindings, `account`'s set holding repository 123 (fixture-owner/project) unless `sets` says. */
+  function resolver(
+    change: {
+      readonly sets?: (account: string) => ReturnType<Parameters<typeof accountBindingsStore>[0]>
+      readonly app?: CloudPortsDeps["app"]
+    } = {},
+  ) {
+    const account = randomUUID()
+    const store = accountBindingsStore(() =>
+      change.sets ? change.sets(account) : { [account]: [bindingFields({ repositoryId: "123", account })] },
+    )
+    const app = privateApp()
+    const ports = createCloudPorts({ store: store.store, app: change.app ?? app })
+    return { account, store, app, ports }
+  }
+
+  test.each([
+    ["private", { publicRepository: false, visibility: "private" }, false],
+    ["public", { publicRepository: true, visibility: "public" }, true],
+    ["internal", { publicRepository: false, visibility: "internal" }, true],
+    ["private:true with no visibility field", { publicRepository: false }, true],
+  ] as const)("RP1: a %s repository the connector bound resolves with shared %s", async (_, answer, shared) => {
+    const app = stubApp(async () => answer)
+    const r = resolver({ app })
+    expect(await r.ports.repository!("fixture-owner/project", { connector: r.account })).toEqual({
+      id: 123,
+      fullName: "fixture-owner/project",
+      shared,
+    })
+    expect(app.calls.map((binding) => binding.repositoryId)).toEqual(["123"])
+    // bindingsForAccount's two reads: the connector's set, then the bindings it lists.
+    expect(r.store.commands.map((command) => String(command[3]))).toEqual([
+      `${BINDINGS_KEY}${r.account}`,
+      `${BINDING_KEY}123`,
+    ])
+  })
+
+  test("RP2: a name in another case resolves to the binding's own spelling, and the connector's case does not matter", async () => {
+    const r = resolver()
+    for (const name of ["FIXTURE-OWNER/Project", "fixture-owner/PROJECT"])
+      expect(await r.ports.repository!(name, { connector: r.account.toUpperCase() })).toEqual({
+        id: 123,
+        fullName: "fixture-owner/project",
+        shared: false,
+      })
+  })
+
+  test.each([
+    ["an unknown name", (account: string) => ({ [account]: [bindingFields({ repositoryId: "123", account })] }), "acme/other"],
+    [
+      "another account's binding",
+      () => {
+        const other = randomUUID()
+        return { [other]: [bindingFields({ repositoryId: "123", account: other })] }
+      },
+      "fixture-owner/project",
+    ],
+    [
+      "a stale set member whose binding is another account's",
+      (account: string) => ({ [account]: [bindingFields({ repositoryId: "123", account: randomUUID() })] }),
+      "fixture-owner/project",
+    ],
+    [
+      "a suspended binding",
+      (account: string) => ({
+        [account]: [bindingFields({ repositoryId: "123", account, with: { suspended: "binder-left" } })],
+      }),
+      "fixture-owner/project",
+    ],
+    [
+      "a binding with no installation",
+      (account: string) => ({ [account]: [bindingFields({ repositoryId: "123", account, drop: ["installationId"] })] }),
+      "fixture-owner/project",
+    ],
+    ["a store that is down", (): "down" => "down", "fixture-owner/project"],
+  ] as const)("RP3: %s answers none and reads nothing from GitHub", async (_, sets, name) => {
+    const r = resolver({ sets })
+    expect(await r.ports.repository!(name, { connector: r.account })).toBeUndefined()
+    expect(r.app.calls).toEqual([])
+  })
+
+  test("RP4: a live read that is rejected or unreachable answers none", async () => {
+    const failing = stubApp(async () => {
+      throw new Error("GITHUB_UNAVAILABLE")
+    })
+    const r = resolver({ app: failing })
+    expect(await r.ports.repository!("fixture-owner/project", { connector: r.account })).toBeUndefined()
+    expect(failing.calls).toHaveLength(1)
+  })
+
+  test("RP5: a name that is not owner/name or a connector that is not an account reads nothing", async () => {
+    const r = resolver()
+    for (const [name, connector] of [
+      ["not a repository", r.account],
+      ["fixture-owner/..", r.account],
+      ["fixture-owner/project", "not-an-account"],
+      ["fixture-owner/project", ""],
+    ] as const)
+      expect(await r.ports.repository!(name, { connector })).toBeUndefined()
+    expect(r.store.commands).toEqual([])
+  })
+
+  test.each([
+    ["private", false],
+    ["internal", true],
+  ] as const)(
+    "RP6: through the real helper, GitHub's private:true with visibility %s resolves with shared %s",
+    async (visibility, shared) => {
+      await using fixture = await githubAppFixture()
+      Object.assign(fixture.state.repository, { private: true, visibility })
+      const account = randomUUID()
+      const ports = createCloudPorts({
+        store: accountBindingsStore(() => ({
+          [account]: [bindingFields({ repositoryId: fixture.repositoryId, account })],
+        })).store,
+        app: fixture.app,
+      })
+      expect(await ports.repository!("fixture-owner/project", { connector: account })).toEqual({
+        id: Number(fixture.repositoryId),
+        fullName: "fixture-owner/project",
+        shared,
+      })
       expect(fixture.tokens.size).toBe(0)
       expect(guard.violations).toEqual([])
     },
@@ -772,10 +916,16 @@ describe("productionPorts", () => {
   test("S1: with the flag off production has safePorts' binding and no visibility, cloudSource or prepareCloud", () =>
     withLoopbackKv(async (kv) => {
       const ports = productionPorts(readConfig({}))
-      expect({ prepare: ports.prepareCloud, visibility: ports.visibility, source: ports.cloudSource }).toEqual({
+      expect({
+        prepare: ports.prepareCloud,
+        visibility: ports.visibility,
+        source: ports.cloudSource,
+        repository: ports.repository,
+      }).toEqual({
         prepare: undefined,
         visibility: undefined,
         source: undefined,
+        repository: undefined,
       })
       expect(await ports.binding(123)).toBeUndefined()
       expect(kv.requests).toEqual([])
@@ -786,6 +936,8 @@ describe("productionPorts", () => {
     withLoopbackKv(async (kv) => {
       const ports = productionPorts(readConfig(everywhereEnv()))
       expect(ports.prepareCloud).toBeUndefined()
+      // EV-19: with the flag on the repository port is @vector's; building it read nothing.
+      expect(typeof ports.repository).toBe("function")
       expect((["slack", "linear", "jira"] as const).map((platform) => ports.cloudSource!(platform))).toEqual([
         false,
         false,

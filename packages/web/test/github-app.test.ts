@@ -35,6 +35,42 @@ test("desktop attachment visibility comes from current repository metadata with 
   expect(fixture.tokens.size).toBe(0)
 })
 
+// EV-19/EV-30: GitHub's own `visibility` word, answered only when it is one of the three; `private` alone never names
+// it, so an internal repository (private: true) is never read as private.
+test("attachment metadata answers GitHub's visibility word only when it is public, private or internal", async () => {
+  await using fixture = await githubAppFixture()
+  const binding: RepoBinding = {
+    repositoryId: fixture.repositoryId,
+    ownerId: "456",
+    repository: "fixture-owner/project",
+    account: "11111111-1111-4111-8111-111111111111",
+    visibility: "private",
+    defaultRef: "refs/heads/main",
+    generation: 1,
+    binder: { githubId: String(fixture.state.binder.id), login: fixture.state.binder.login },
+    workflowVersion: "3",
+    boundAt: Date.now(),
+    installationId: "600",
+  }
+  const cases = [
+    { private: true, visibility: "private", answer: { publicRepository: false, visibility: "private" } },
+    { private: false, visibility: "public", answer: { publicRepository: true, visibility: "public" } },
+    { private: true, visibility: "internal", answer: { publicRepository: false, visibility: "internal" } },
+    { private: true, visibility: "Private", answer: { publicRepository: false } },
+    { private: true, visibility: "secret", answer: { publicRepository: false } },
+    { private: true, visibility: 1, answer: { publicRepository: false } },
+  ] as const
+  for (const item of cases) {
+    Object.assign(fixture.state.repository, { private: item.private, visibility: item.visibility })
+    expect({ item: item.visibility, read: await fixture.app.attachmentRepository(binding) }).toStrictEqual({
+      item: item.visibility,
+      read: { repositoryId: fixture.repositoryId, generation: 1, ...item.answer },
+    })
+  }
+  expect(fixture.state.minted.every((item) => Object.keys(item.body.permissions).join() === "metadata")).toBe(true)
+  expect(fixture.tokens.size).toBe(0)
+})
+
 test.each(["binder-left", "default-moved", "owner-moved"] as const)(
   "desktop attachment metadata refuses %s and revokes its credential",
   async (change) => {

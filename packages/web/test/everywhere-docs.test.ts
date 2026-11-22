@@ -549,12 +549,14 @@ describe("the owner's go-live guides", () => {
         'Rewrite step 3 of "Set it up" when the production repository port and the Linear and Jira mapping route land.',
       ),
     ).toBe(port && mapping)
+    // EV-19 closed the repository port gate (2026-11-21, branch everywhere-repository-port): no guide names it any more,
+    // so the page's step 3 note above went with it.
     for (const platform of TRACKERS) {
       const before = section(guide(platform), "Before you start")
       expect({ platform, port: before.includes("production repository port"), pub8: before.includes("PUB-8") }).toEqual(
         {
           platform,
-          port: true,
+          port: false,
           pub8: true,
         },
       )

@@ -596,10 +596,15 @@ export function createGithubApp(
         )) !== "ok"
       )
         throw denied("ACTOR_NOT_ALLOWED", "Reconnect this repository before attaching context.")
+      // EV-19/EV-30: GitHub's `private` is also true for an internal repository, so everywhere reads `visibility`. It is
+      // answered only when GitHub names one of its three words; any other answer leaves it out, which reads as not
+      // private. Additive: the desktop attachment callers ignore it.
+      const visibility = githubVisibility(repository.visibility)
       return {
         repositoryId: binding.repositoryId,
         generation: binding.generation,
         publicRepository: !repository.private,
+        ...(visibility ? { visibility } : {}),
       }
     } finally {
       await revoke(credential.token)
@@ -831,6 +836,13 @@ function workflowModeOf(file: Record<string, unknown> | undefined, slug: string)
   if (header.mode === "own-key") return header.mode
   const handles = [...text.matchAll(/^[ \t]*const handle = (.*)$/gm)].map((match) => match[1])
   return header.handle === slug && handles.length === 1 && handles[0] === JSON.stringify(slug) ? header.mode : undefined
+}
+
+const VISIBILITIES = ["public", "private", "internal"] as const
+
+/** GitHub's repository `visibility`, only when it is exactly one of its three words. */
+function githubVisibility(value: unknown): (typeof VISIBILITIES)[number] | undefined {
+  return VISIBILITIES.find((visibility) => visibility === value)
 }
 
 function storeUnavailable() {

@@ -16,7 +16,8 @@ import { everywhereStore } from "./store.js"
 
 /**
  * Unwired services remain unavailable; account guards use the actual deletion key. With the feature off this is
- * safePorts exactly, with no new read. With it on, binding, visibility and cloudSource are @vector's (VE-30a,
+ * safePorts exactly, with no new read and no repository port. With it on, binding, visibility, cloudSource and the
+ * repository port (EV-19: the connector's own @vector bindings, read live) are @vector's (VE-30a,
  * adapters/cloud-agents.ts), but there is still no prepareCloud, so routing reads neither: it needs an enabled platform
  * source (R-C8/R-A8, the owner's) and EV-30's live mode read. The laptop route's presence, offer and plan check (VE-20,
  * adapters/remote.ts) join only once offers can be signed too. Every port is a closure, so building them does no I/O.
