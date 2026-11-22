@@ -465,8 +465,13 @@ describe("what the page says", () => {
     // Continue is for a finished job; while one runs the page says so in its place.
     expect(CONTINUE_NOTE).toContain("only once it has finished")
     expect(JOB_RUNNING).toContain("once it has finished")
-    // Trust does not hold the folder's own instruction files: the new session reads them from its first message.
-    expect(CONTINUE_NOTE).toContain("still reads its AGENTS.md and other instruction files")
+    // EV-21's hold (engine session/instruction.ts): while the folder is untrusted, a new session there reads only the
+    // instruction and rules files whose bytes the job's base already had, never ones the job added or changed.
+    expect(CONTINUE_NOTE).not.toContain("still reads its AGENTS.md")
+    expect(CONTINUE_NOTE).toContain(
+      "reads only the instruction and rules files the repository already had, not ones the job added or changed",
+    )
+    expect(CONTINUE_NOTE).toContain("Read what changed before you continue or run anything there.")
   })
 
   test("copy is plain: no price, token, claim or the word project", () => {

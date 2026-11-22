@@ -297,6 +297,35 @@ entitlement call and no dispatch.
 - Mutation: drop the `github-` check; the case goes red.
 - Recorded: (verifier)
 
+## 2026-11-21, FU-CONTINUE_NOTE (code part)
+
+**The gap.** `packages/app/src/components/settings-v2/everywhere-model.ts` `CONTINUE_NOTE`, and its doc comment, still
+said a new session in the job's folder "still reads its AGENTS.md and other instruction files from its first message".
+Since #70 (`v2-p0/job-instruction-hold.md`), the engine holds every instruction, rules and memory file in an untrusted
+job checkout unless its bytes equal the job's base blob at that path, and holds all of them when `.git` is broken or
+redirected.
+
+**The fix.** The note's middle sentence now reads: "Vector keeps the folder untrusted, so its settings, formatters and
+language servers stay off, and a new session there reads only the instruction and rules files the repository already
+had, not ones the job added or changed, unless you trust it." "only once it has finished", "Vector keeps the folder
+untrusted" and "Read what changed before you continue or run anything there." are kept, and the doc comment is
+rewritten to describe the hold. The copy stays free of `$`, "token" and "project" (the copy test checks it).
+`PAGE_DESCRIPTION`'s "This page shows those settings and changes none of them." is untouched (everywhere-docs.test.ts
+reads it as the EV-21 write-path gate). Nothing else renders this text (`everywhere.tsx` uses the constant). This is
+in-app copy behind `VECTOR_EVERYWHERE_ENABLED` (off, the tab hidden for everyone), not website copy. The spec's §10
+line is the v2-docs-foldback branch's (FU 8.1).
+
+**Test** (`packages/app/src/components/settings-v2/everywhere-model.test.ts`, "what the page says"): the old
+`toContain("still reads its AGENTS.md and other instruction files")` becomes `not.toContain("still reads its
+AGENTS.md")`, `toContain("reads only the instruction and rules files the repository already had, not ones the job
+added or changed")` and `toContain("Read what changed before you continue or run anything there.")`, with the comment
+above them updated.
+
+- Red-before: put back main's `packages/app/src/components/settings-v2/everywhere-model.ts`; the case fails on the old
+  sentence.
+- Mutation: restore the old middle sentence; the case goes red.
+- Recorded: (verifier)
+
 ## Lane pointers to fold back
 
 - vector-everywhere-handoff.md:93 ("erasing the runner ledger on sign-out or account switch, before the offer key is
