@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
+import { createAccountApi } from "../../../api/_lib/everywhere/account-api"
 import { createCloudPorts } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
 import { setMapping, type RepoRef } from "../../../api/_lib/everywhere/identity"
@@ -9,23 +10,26 @@ import { readJiraTask } from "../../../api/_lib/everywhere/jira/task-store"
 import {
   expectedBranch,
   openReply,
+  openSummary,
   readJob,
   readJobBody,
   recordSeen,
   type JobRecord,
+  type JobsContext,
 } from "../../../api/_lib/everywhere/jobs"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { createLinearAdapter, type LinearDeps } from "../../../api/_lib/everywhere/linear/adapter"
 import { linearPlan } from "../../../api/_lib/everywhere/linear/render"
 import { createLinearWebhook } from "../../../api/_lib/everywhere/linear/routes"
 import type { Ports } from "../../../api/_lib/everywhere/ports"
+import { jobPagePrivateResult } from "../../../api/_lib/everywhere/runtime"
 import type { Store } from "../../../api/_lib/everywhere/store"
 import type { ApiRequest, ApiResponse } from "../../../api/_lib/http"
 import { DEVICE_BYTES, FRAME } from "../../../packages/relay/src/protocol"
 import { OFFER_PATTERN, TIMING } from "../../../packages/schema/src/everywhere"
 import { renderResult } from "../../../packages/schema/src/everywhere-policy"
 import { unattendedRules } from "../../desktop/src/main/everywhere-engine"
-import type { RouteAnswer } from "./lib/everywhere-account"
+import { FakeAccounts, testAccount, type RouteAnswer } from "./lib/everywhere-account"
 import { accountBindingsStore, bindingFields, privateApp } from "./lib/everywhere-cloud-agents"
 import { NativeJira, jiraFixture } from "./lib/everywhere-jira"
 import {
@@ -45,15 +49,17 @@ import {
   slowStore,
 } from "./lib/everywhere-journey"
 import { FakeLinear, linearFixture } from "./lib/everywhere-linear"
-import { realRedis, testEverywhereStore, type RealRedis } from "./lib/everywhere-store"
+import { realRedis, testAccountAuthority, testEverywhereStore, type RealRedis } from "./lib/everywhere-store"
 
 /*
  * VE-22b (EV-20): the laptop journeys for Linear and Jira (spec §8 VE-22, §9; E1, E4, E5, E8, E12, E17), on the
  * harness EV-19 built for Slack (lib/everywhere-journey.ts). Everything the job crosses is the real code: the signed
  * Linear webhook route and the FIT-verified Jira A2A route, the intake and router, the relay adapter against the relay
  * Worker on 127.0.0.1, the jobs routes and the sweep on a loopback server, and on the computer the desktop's own jobs
- * client, offer verifier, ledger and runner. The stand-ins are the engine, git, the worktree, the pull request and
- * `privateResult`, which production does not set (EV-20 deviation (c)). Since EV-19 the mapped repository is resolved
+ * client, offer verifier, ledger and runner. The stand-ins are the engine, git, the worktree, the pull request and,
+ * in L1, L2, A1 and A2, a recording `privateResult`. L3 and A3 run production's own (runtime.ts `jobPagePrivateResult`,
+ * EV-23 (c), lead ruling of 2026-11-21): the summary stays sealed in the job record for the requester's job page, the
+ * outbox drains, and the history route answers it to the requester alone. Since EV-19 the mapped repository is resolved
  * by production's own ports, `createCloudPorts`, over @vector's binding store and the App's live read as fakes
  * (`vectorPorts`), not by the router fixture's stand-in (EV-19 deviation (i), closed). Every key and credential is
  * generated here; Linear and Jira are the loopback fakes in lib/everywhere-linear.ts and lib/everywhere-jira.ts.
@@ -72,6 +78,71 @@ const journey = installJourney([linear, jira])
 const LINEAR_FIRST_ACTIVITY_MS = 10_000
 
 type Private = { readonly account: string; readonly jid: string; readonly text: string }
+
+/**
+ * Which `privateResult` the world's adapter has: a recording stand-in, or production's (runtime.ts
+ * `jobPagePrivateResult`, EV-23 (c)) behind the same recording, so the journey asserts the same deliveries either way.
+ */
+type PrivateResult = "stand-in" | "production"
+
+/** EV-23 (c): the account service `requireAccountUser` asks, for the history route the requester reads. */
+const accounts = new FakeAccounts()
+beforeAll(() => {
+  accounts.start()
+})
+afterAll(async () => {
+  await accounts.stop()
+})
+
+/** The account routes' history read over the journey's own store (account-api.ts; contract 3.12). */
+function historyRoute(f: {
+  readonly env: Record<string, string>
+  readonly store: Store
+  readonly fake: { readonly clock: { readonly now: number } }
+}) {
+  return createAccountApi({
+    env: f.env,
+    store: f.store,
+    accountAuthority: testAccountAuthority,
+    now: () => f.fake.clock.now,
+    notify: async () => {},
+    exchanges: {},
+  }).history
+}
+
+/**
+ * EV-23 (c) after a settled shared-place job ran with production's `privateResult`: the record still holds the sealed
+ * summary with the reply's `summaryOnPage` mark, the outbox entry is gone (no 503 loop), and GET history answers the
+ * summary, cleaned as posts are, to the requester alone; another account's history has no such job and no such text.
+ */
+async function expectSummaryOnPage(
+  f: { readonly account: string; readonly store: Store; readonly context: () => JobsContext },
+  jid: string,
+) {
+  const job = await readJob(f.store, jid)
+  if (!job) throw new Error("The journey's job is missing.")
+  expect(job.shared).toBe(true)
+  expect(openReply(f.context(), job)).toMatchObject({ summaryOnPage: true })
+  expect(openSummary(f.context(), job)).toBe(SUMMARY)
+  expect(await f.store(["ZSCORE", everywhereKeys.jobsPosts(), jid])).toBeNull()
+  const requester = accounts.add({
+    id: f.account,
+    email: "requester@example.com",
+    token: `session-${randomBytes(18).toString("base64url")}`,
+  })
+  const other = accounts.add(testAccount("other@example.com"))
+  const mine = await journey.harness.call("GET", "/api/everywhere/history", { token: requester.token })
+  expect(mine.status).toBe(200)
+  expect(mine.body.jobs.find((each: { readonly jid: string }) => each.jid === jid)).toMatchObject({
+    jid,
+    shared: true,
+    summary: SUMMARY,
+  })
+  const theirs = await journey.harness.call("GET", "/api/everywhere/history", { token: other.token })
+  expect(theirs.status).toBe(200)
+  expect(theirs.body.jobs).toEqual([])
+  expect(theirs.text).not.toContain(SUMMARY)
+}
 
 /**
  * EV-19: production's ports with the flag on (runtime.ts spreads createCloudPorts over the fixture's): a mapped
@@ -103,6 +174,7 @@ async function linearWorld(options: {
   readonly computer: boolean
   readonly repositories: readonly RepoRef[]
   readonly store?: Store
+  readonly privateResult?: PrivateResult
 }) {
   const f = await linearFixture(linear, { store: options.store })
   expect((await f.link()).ok).toBe(true)
@@ -131,6 +203,7 @@ async function linearWorld(options: {
     f.fake.clock.advance(ms)
   }
   const privates: Private[] = []
+  const production = jobPagePrivateResult(context)
   const deps: LinearDeps = {
     config: () => f.config,
     context,
@@ -139,6 +212,7 @@ async function linearWorld(options: {
     sleep,
     privateResult: async (input) => {
       privates.push({ account: input.account, jid: input.jid, text: input.text })
+      if (options.privateResult === "production") await production(input)
     },
   }
   const adapter = createLinearAdapter(deps)
@@ -149,7 +223,7 @@ async function linearWorld(options: {
     context,
     now: () => f.fake.clock.now,
     platforms: { linear: adapter },
-    routes: { "/api/linear/webhook": createLinearWebhook(deps) },
+    routes: { "/api/linear/webhook": createLinearWebhook(deps), "/api/everywhere/history": historyRoute(f) },
   })
   linear.answer = (operation) => {
     if (operation === "create" && slow.timing.slow) {
@@ -193,6 +267,7 @@ async function linearWorld(options: {
     timing: slow.timing,
     slept,
     privates,
+    summary: options.privateResult === "production" ? ("kept" as const) : ("erased" as const),
     send,
     sentAt: () => sent.at,
   }
@@ -205,7 +280,11 @@ type LinearWorld = Awaited<ReturnType<typeof linearWorld>>
  * (with `computer`) one computer on the relay. The A2A answer is the first signal: the clock is read, and the slow
  * store ends, the moment the answer is written. The first `myself` read waits until `myself.open` resolves.
  */
-async function jiraWorld(options: { readonly computer: boolean; readonly store?: Store }) {
+async function jiraWorld(options: {
+  readonly computer: boolean
+  readonly store?: Store
+  readonly privateResult?: PrivateResult
+}) {
   const f = await jiraFixture(jira, { store: options.store })
   const mapped = await setMapping(f.context(), {
     account: f.account,
@@ -231,6 +310,7 @@ async function jiraWorld(options: { readonly computer: boolean; readonly store?:
     f.fake.clock.advance(ms)
   }
   const privates: Private[] = []
+  const production = jobPagePrivateResult(context)
   const deps: JiraDeps = {
     config: () => f.config,
     context,
@@ -239,6 +319,7 @@ async function jiraWorld(options: { readonly computer: boolean; readonly store?:
     sleep,
     privateResult: async (input) => {
       privates.push({ account: input.account, jid: input.jid, text: input.text })
+      if (options.privateResult === "production") await production(input)
     },
   }
   const adapter = createJiraAdapter(deps).adapter
@@ -264,6 +345,7 @@ async function jiraWorld(options: { readonly computer: boolean; readonly store?:
         })
         await routes.a2a(request, response)
       },
+      "/api/everywhere/history": historyRoute(f),
     },
   })
 
@@ -328,6 +410,7 @@ async function jiraWorld(options: { readonly computer: boolean; readonly store?:
     timing: slow.timing,
     slept,
     privates,
+    summary: options.privateResult === "production" ? ("kept" as const) : ("erased" as const),
     myself,
     system,
     answers,
@@ -572,7 +655,14 @@ async function linearJourney(w: LinearWorld) {
   // 8 and 9. Settle; the session gets the completed plan with the job page and the PR, then one response with only
   // the outcome and the link (E17); the summary goes to the requester's private surface alone.
   const resultMark = linear.calls.length
-  const settled = await expectSettled(w, { store: w.f.store, context: w.f.context, jid, branch, device: w.device })
+  const settled = await expectSettled(w, {
+    store: w.f.store,
+    context: w.f.context,
+    jid,
+    branch,
+    device: w.device,
+    summary: w.summary,
+  })
   const result = linearSince(resultMark)
   expect(result.map((call) => call.operation)).toEqual(["session", "create"])
   expect(result[0]!.variables).toEqual({
@@ -843,7 +933,14 @@ async function jiraJourney(w: JiraWorld) {
 
   // 8 and 9. Settle; the task completes with only the outcome and the link (E17), the summary goes to the private
   // surface alone.
-  const settled = await expectSettled(w, { store: w.f.store, context: w.f.context, jid, branch, device: w.device })
+  const settled = await expectSettled(w, {
+    store: w.f.store,
+    context: w.f.context,
+    jid,
+    branch,
+    device: w.device,
+    summary: w.summary,
+  })
   const rendered = renderResult({
     platform: "jira",
     route: "laptop",
@@ -955,6 +1052,40 @@ test(
   "A2: with no computer online a Jira job waits only 10 minutes, then GetTask ends with Jira's own text",
   async () => {
     await jiraOfflineJourney(await jiraWorld({ computer: false }))
+  },
+  CASE_MS,
+)
+
+test(
+  "L3: with production's privateResult, L1's journey keeps the shared session's summary for the requester's job page: the post completes, the outbox drains and history answers it to the requester alone (EV-23 (c))",
+  async () => {
+    const w = await linearWorld({
+      computer: true,
+      repositories: [
+        { id: 101, fullName: "acme/app" },
+        { id: 102, fullName: "acme/tools" },
+      ],
+      privateResult: "production",
+    })
+    const settled = await linearJourney(w)
+    expectLinearKept(w, settled)
+    await expectSummaryOnPage(w.f, settled.jid)
+  },
+  CASE_MS,
+)
+
+test(
+  "A3: with production's privateResult, A1's journey keeps the Jira task's summary for the requester's job page: the task completes, the outbox drains and history answers it to the requester alone (EV-23 (c))",
+  async () => {
+    const w = await jiraWorld({ computer: true, privateResult: "production" })
+    const run = await jiraJourney(w)
+    await expectJiraKept(w, run.task, run.settled)
+    expect((await readJiraTask(w.f.store, run.task))?.record).toMatchObject({
+      state: "COMPLETED",
+      jid: run.settled.jid,
+      privateDelivered: true,
+    })
+    await expectSummaryOnPage(w.f, run.settled.jid)
   },
   CASE_MS,
 )

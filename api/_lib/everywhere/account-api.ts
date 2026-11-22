@@ -49,10 +49,12 @@ import { everywhereStore, type Store } from "./store.js"
  * installations, repository mappings, the OAuth finish, and two reads: the account's jobs of the last 30 days and its
  * audit log of the last 90 (E16), each capped at 100 and holding ids, fixed codes and times only (E18 for the jobs:
  * only the account's own, never the task, a device or a lease). The one free text either read answers is a job's
- * `summary`: the sealed settle summary of a job in a private place (a Slack DM) that the signed-in account asked for and
- * whose post has not gone out, cleaned by sanitizeReply as posts are (`privateSummary`); a shared place's is never
- * answered. Whether it stays is the lead's 3.12/3.7 ruling (EV-23). Every route authenticates the browser session through
- * `requireAccountUser` (a bearer token, never a cookie) and answers 404 before any store read while the feature is off.
+ * `summary`: the sealed settle summary of a job the signed-in account asked for, cleaned by sanitizeReply as posts are
+ * (`privateSummary`). In a private place (a Slack DM) it is one whose post has not gone out; in a shared place it is
+ * the one this page keeps for the account that asked (EV-23 (c), the lead's 3.12/3.7 ruling of 2026-11-21: the job page
+ * is the private surface, and the summary stays in the job record's `summaryEnc`). Every route authenticates the
+ * browser session through `requireAccountUser` (a bearer token, never a cookie) and answers 404 before any store read
+ * while the feature is off.
  * There is no `allow` route: teammates are not allowed to spend anyone's runs until the owner says yes (Q2).
  *
  * Bodies are small JSON objects. Answers carry ids, platforms and times, never a token or a code's hash.
@@ -98,12 +100,15 @@ export type AccountJob = {
   readonly ending?: Ending
   readonly repository: string
   readonly issue?: string
-  /** The reply went to a shared place: its summary is never answered here. */
+  /** The reply went to a shared place: its summary is answered here only to the account that asked (EV-23 (c)). */
   readonly shared: boolean
   readonly receivedAt: number
   readonly endedAt?: number
   readonly prUrl?: string
-  /** A private place's summary not yet posted, for the account that asked, cleaned as posts are (`privateSummary`). */
+  /**
+   * The summary the record still holds, for the account that asked only, cleaned as posts are (`privateSummary`): a
+   * private place's not yet posted, or a shared place's kept for this page (EV-23 (c)).
+   */
   readonly summary?: string
 }
 
@@ -458,11 +463,12 @@ function accountJob(job: JobRecord, summary: string | undefined): AccountJob {
 }
 
 /**
- * A settle summary still held for a job in a private place (a Slack DM), only for the account that asked. A summary
- * is erased once posted (3.2), so this is one whose post has not gone out. A shared place's summary is never answered
- * (the private result surface is not built). It is opened only while the installation is the one the job ran under
- * (`install`, its current record): after a disconnect, or any install after the job was received, it stays hidden
- * (E13). The computer cleans a summary before settle, but the server does not rely on it: the text goes through
+ * A settle summary the job record still holds, only for the account that asked. In a private place (a Slack DM) a
+ * summary is erased once posted (3.2), so this is one whose post has not gone out. In a shared place it is the one the
+ * production Linear and Jira `privateResult` kept for this page (EV-23 (c), lead ruling of 2026-11-21), or a Slack
+ * channel job's before its private post goes out; never another account's. It is opened only while the installation
+ * is the one the job ran under (`install`, its current record): after a disconnect, or any install after the job was
+ * received, it stays hidden (E13). The computer cleans a summary before settle, but the server does not rely on it: the text goes through
  * `sanitizeReply` as the post does (3.7), so a secret or code is withheld and a link to another host removed.
  */
 function privateSummary(session: Session, job: JobRecord, install: { readonly record: InstallRecord } | undefined) {
@@ -477,9 +483,9 @@ function privateSummary(session: Session, job: JobRecord, install: { readonly re
   return clean === "" ? undefined : clean
 }
 
-/** A private place's job that the signed-in account asked for and that still holds a sealed summary. */
+/** A job the signed-in account asked for that still holds a sealed summary, in a private or a shared place (EV-23 (c)). */
 function summaryHeld(session: Session, job: JobRecord) {
-  return !job.shared && job.requester.account === session.account && job.summaryEnc !== undefined
+  return job.requester.account === session.account && job.summaryEnc !== undefined
 }
 
 function accountAuditEntry(entry: AuditEntry, account: string): AccountAuditEntry {

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto"
 import { createCloudPorts } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
 import { setMapping } from "../../../api/_lib/everywhere/identity"
-import { expectedBranch, readJob, readJobBody, recordSeen } from "../../../api/_lib/everywhere/jobs"
+import { expectedBranch, openReply, readJob, readJobBody, recordSeen } from "../../../api/_lib/everywhere/jobs"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { createSlackAdapter, type SlackDeps } from "../../../api/_lib/everywhere/slack/adapter"
 import { createSlackRoutes } from "../../../api/_lib/everywhere/slack/routes"
@@ -424,6 +424,12 @@ test(
     expect(String(reply.text)).toContain(PR_URL)
     expect(String(reply.text)).toContain(CHECKS)
     expect(native.calls.some((call) => call.method === "chat.postEphemeral")).toBe(false)
+    // EV-23 (c): only production's Linear and Jira privateResult keeps a summary for the job page. A Slack direct
+    // message's summary is erased once posted (3.2), with no keep mark on the reply.
+    const posted = await readJob(w.f.store, run.jid)
+    if (!posted) throw new Error("The journey's job is missing.")
+    expect(posted.summaryEnc).toBeUndefined()
+    expect(openReply(w.f.context(), posted)).not.toHaveProperty("summaryOnPage")
   },
   CASE_MS,
 )

@@ -227,6 +227,89 @@ job failed `not-started` at 900 s although the run was live (pinned by cloud-ada
 call `startDispatched(ctx, input.ticketHash, input.rid)` without the jid (drop the `jobId` cross-check): S2 goes red,
 the other job moves to `running`.
 
+## 2026-11-22, P1-12 EV-23 (c) the private result surface
+
+**The gap.** `configuredPlatforms` accepted a `privateResult`, but `productionPlatformDeps()` passed none, so Linear's
+and Jira's `finish` threw 503 `LINEAR_/JIRA_PRIVATE_DELIVERY_UNAVAILABLE` on every result with private text and
+events.ts re-queued the post every 60 s until the record expired. The history read (`summaryHeld`) refused any shared
+job, the page model dropped a summary on any shared job, and the copy said the page never shows them.
+
+**Lead ruling (recorded, 3.12/3.7).** vectordev-ai's job page is the private surface for a shared place's summary,
+answered only to the account that asked (spec 3.12 already lists "the summary for jobs in shared places"). The summary
+stays where it already lives, the job record's sealed `summaryEnc`, and is not copied anywhere: no new store key. The
+existing erase paths keep covering it (installation erase clears it through `clearSummary` over the ended-jobs set
+from #71, account erase deletes the record) and it lasts until the record's own expiry.
+
+**Keep mechanism (one, explicit, recorded).** A `summaryOnPage: true` mark on the job's sealed reply, written only by
+production's `privateResult` (`jobPagePrivateResult` in runtime.ts). events.ts `finish` now calls
+`clearPostedSummary` (jobs.ts), which erases the summary after a confirmed post exactly as before unless that mark is
+on the reply, read in the same fenced step. Slack (direct message, ephemeral and channel posts) never gets the mark, so
+it still clears; `clearSummary`, the erase step, never keeps.
+
+**The fix.**
+
+- `api/_lib/everywhere/runtime.ts`: `jobPagePrivateResult(context)`, passed as `privateResult` by
+  `productionPlatformDeps()`. It reads the job, refuses (409 `EVERYWHERE_PRIVATE_RESULT_HELD`, so the post stays queued
+  and retries) unless the job exists and its sponsor and its requester are both the delivering account, resolves with
+  no mark when the job holds no summary, and otherwise writes `summaryOnPage: true` through `updateJobReply` (503 on a
+  lost write, so the post retries). It writes no text and no key; it is idempotent. The existing exports keep their
+  shapes (`productionContext`, `productionHandoffDeps` and the rest), as everywhere-guards needs.
+- `api/_lib/everywhere/jobs.ts`: `clearPostedSummary(ctx, jid)` beside `clearSummary`.
+- `api/_lib/everywhere/events.ts`: `finish` calls `clearPostedSummary`; header comment names the mark.
+- `api/_lib/everywhere/account-api.ts`: `summaryHeld` drops `!job.shared` and keeps the requester check and
+  `summaryEnc !== undefined`; the installedAt guard in `privateSummary` stays. Header comments updated.
+- `packages/web/src/components/marketing/everywhere/everywhere-model.ts`: `readJob` keeps `summary` on a shared job,
+  and `sharedSummary` now reads "The summary of a job in a shared place is kept only for the account that asked."
+  (an unrouted component, not a public claim).
+- `api/everywhere/history.ts`: comment only. The Linear and Jira adapters are unchanged: they already persist
+  `privateDelivered`.
+
+**Not done here, for the lead (outside this branch's files).** EverywhereView.tsx still draws a summary only for a
+private place's job (`!job.shared && job.summary !== undefined`) and shows the `sharedSummary` note on a shared one, as
+the item spec says to keep. So the kept summary reaches the history answer and the page model, but the view does not
+draw it yet; drawing it is a one-line change in `packages/web/src/components/marketing/everywhere/EverywhereView.tsx`,
+which this branch may not edit. The new copy says only what holds with the view as it is.
+
+**Tests.**
+
+- `packages/web/test/everywhere-pages.test.ts`:
+  - "history answers a summary to the account that asked, in a private or a shared place, and the view shows a shared
+    job's note instead (EV-23 (c))" (was "the jobs view hides summaries for shared places", **tripwire flip**): the
+    channel and tracker summaries are now answered to Alice, who asked; the summary Bob asked for in Alice's place is
+    still never answered, and Bob's own history answers none of them. The model keeps the shared summaries; the view
+    still draws only the private one, with the note twice.
+  - "readJobs keeps a summary on a shared job, ..." (was "readJobs drops a summary on a shared job in a forged answer
+    and keeps the job", **tripwire flip**).
+  - New: "production's privateResult keeps a shared Linear job's summary in its own record for the requester's job
+    page, holds another account's, and an erase still removes it (EV-23 (c))": the mark is written twice with no new
+    store key; another account's job, the wrong account and a missing job are refused `EVERYWHERE_PRIVATE_RESULT_HELD`;
+    `clearPostedSummary` keeps the marked summary and erases the other; history answers it to the requester and not to
+    Bob; `clearSummary` (installation erase) removes it.
+- `packages/web/test/everywhere-journey-laptop-tracker.test.ts`: new L3 (Linear) and A3 (Jira) run L1's and A1's whole
+  journeys with production's `privateResult` behind the same recording: the post completes, the outbox drains (no 503
+  loop), the record keeps the sealed summary with the mark, and the history route (the real account API over the
+  journey's store, with the fake account service) answers it to the requester alone. L1, L2, A1 and A2 keep their
+  recording stand-in. The 503 held-post runs stay in everywhere-linear-render.test.ts and everywhere-jira-render.test.ts
+  (unchanged). `packages/web/test/lib/everywhere-journey.ts` `expectSettled` takes `summary: "kept"` for these two.
+- `packages/web/test/everywhere-journey-laptop.test.ts` J2: a Slack direct message's summary is still erased after its
+  post, with no keep mark on the reply (the guard against keeping too much).
+- `packages/web/test/everywhere-docs.test.ts`, **tripwire flip**: the Linear and Jira guides' "Before you start" now
+  expects no "`privateResult`" (`summary: false`). The draft page pattern ("In Linear and Jira ... summar") stays, with
+  its comment updated: the page still claims no Linear or Jira summary.
+
+**Red-before** (for the runner): revert `api/_lib/everywhere/account-api.ts` (the `summaryHeld` hunk): both pages
+history cases answer no shared summary. Revert `packages/web/src/components/marketing/everywhere/everywhere-model.ts`:
+the readJobs case drops it. Revert `api/_lib/everywhere/events.ts` to `clearSummary`: L3 and A3 fail at
+`expectSettled` (the summary is erased) and at the history read. Reverting all five EV-23 source files
+(`account-api.ts`, `events.ts`, `jobs.ts`, `runtime.ts`, `everywhere-model.ts`) also makes the tests that import
+`jobPagePrivateResult` and `clearPostedSummary` fail to load. **Mutation:** in events.ts always clear
+(`clearSummary(ctx, job.jid)` in place of `clearPostedSummary`): L3 and A3 go red.
+
+**Docs.** The Linear and Jira guides' "Summaries are held ... (`privateResult`) is not built" bullet is replaced by
+what holds: the summary stays off the shared place, sealed in the job record for the job page, answered only to the
+account that asked, and the page's jobs list still shows a note instead. No availability wording; the draft page is
+unchanged.
+
 ## Lane pointers to fold back
 
 For the fold-back after this branch merges (item wave-b-lane-pointers). v2-docs-foldback owns these files this wave
@@ -243,3 +326,8 @@ and cannot call these gates closed before this branch merges.
   per dispatch) stays open. The body route re-reads visibility live (E11) since P1-6.
 - `vector-everywhere-deviations.md` EV-30 (k) and the handoff's EV-27 lost-start note: closed 2026-11-21 by P1-17, the
   body route's one fallback (`reconcileLostStart`). A run that never reads its body still ends `not-started` (L7).
+- `vector-everywhere-handoff.md` :184, "Summaries on the job page", and the deviations' EV-23 (c): closed 2026-11-22
+  by P1-12. Record the ruling above (the job page is the private surface; `summaryEnc` stays on the record, no new
+  key) and the `summaryOnPage` keep mark. Open follow-up: EverywhereView.tsx still draws only a private place's summary.
+- The tracker journey's header used to cite EV-20 deviation (c) ("`privateResult`, which production does not set"):
+  production sets it since P1-12; L3 and A3 run it.

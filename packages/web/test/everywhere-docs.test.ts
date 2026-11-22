@@ -147,7 +147,8 @@ const PAGE_DENY: { pattern: RegExp; guards: string }[] = [
   { pattern: /\bSLA\b/, guards: "guarantees" },
   // Nothing about availability: the page is unreleased.
   { pattern: /\bnow available\b|\bcoming soon\b|\bbeta\b|\bpreview\b/i, guards: "availability" },
-  // Linear and Jira post no summary until `privateResult` exists (EV-23 (c)).
+  // Linear and Jira post no summary: since EV-23 (c) a shared place's summary is kept for the requester's job page
+  // alone, which the draft page does not describe.
   { pattern: /\bIn Linear and Jira\b[^.]*\bsummar/i, guards: "EV-23 (c)" },
   // The desktop page cannot write the settings yet, and older engines refuse a file with them (EV-21, Ruling on (a)).
   { pattern: /\bsettings file\b/i, guards: "EV-21 (a)" },
@@ -561,13 +562,15 @@ describe("the owner's go-live guides", () => {
         },
       )
     }
+    // EV-23 (c) closed the held-summaries gate (2026-11-21, branch everywhere-repository-port): production's Linear and
+    // Jira `privateResult` keeps a shared place's summary for the requester's job page, so no guide names it as unbuilt.
     for (const platform of ["linear", "jira"] as const) {
       const before = section(guide(platform), "Before you start")
       expect({
         platform,
         mapping: before.includes("cannot be mapped"),
         summary: before.includes("`privateResult`"),
-      }).toEqual({ platform, mapping: true, summary: true })
+      }).toEqual({ platform, mapping: true, summary: false })
     }
     // Wording that promises routes not built is a gate exactly while it is there.
     for (const platform of ["slack", "linear"] as const)

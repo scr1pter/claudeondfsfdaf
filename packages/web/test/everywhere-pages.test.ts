@@ -29,10 +29,13 @@ import {
 } from "../../../api/_lib/everywhere/identity"
 import {
   claimJob,
+  clearPostedSummary,
   clearSummary,
   createJob,
   jobEraser,
   offerJob,
+  openReply,
+  readJob,
   refuseJob,
   settleJob,
   type JobRecord,
@@ -42,6 +45,7 @@ import {
 import { KEEP_MS, USER_ID_PATTERNS, everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { linearOAuthCallback } from "../../../api/_lib/everywhere/linear/install"
 import { platformExchanges } from "../../../api/_lib/everywhere/oauth-exchanges"
+import { jobPagePrivateResult } from "../../../api/_lib/everywhere/runtime"
 import { slackOAuthCallback } from "../../../api/_lib/everywhere/slack/install"
 import { storeUnavailable } from "../../../api/_lib/everywhere/store"
 import {
@@ -2281,7 +2285,7 @@ describe("the jobs", () => {
     expect(render(b.model)).toContain(EVERYWHERE_COPY.jobsCapped)
   })
 
-  test("the jobs view hides summaries for shared places", async () => {
+  test("history answers a summary to the account that asked, in a private or a shared place, and the view shows a shared job's note instead (EV-23 (c))", async () => {
     await install(SLACK, alice)
     await install(LINEAR, alice)
     const dm = await settled(
@@ -2312,14 +2316,29 @@ describe("the jobs", () => {
     const byJid = Object.fromEntries(answer.body.jobs.map((job: { jid: string }) => [job.jid, job]))
     expect(Object.keys(byJid)).toHaveLength(4)
     expect(byJid[dm.job.jid].summary).toBe(DM_SUMMARY)
-    for (const job of [channel, tracker, theirs]) expect(byJid[job.job.jid]).not.toHaveProperty("summary")
-    for (const text of [CHANNEL_SUMMARY, TRACKER_SUMMARY, THEIR_SUMMARY]) expect(answer.text).not.toContain(text)
+    // EV-23 (c), lead ruling of 2026-11-21: the job page is the private surface for a shared place's summary, so the
+    // account that asked gets its channel and tracker summaries too. Another account's summary is never answered.
+    expect(byJid[channel.job.jid].summary).toBe(CHANNEL_SUMMARY)
+    expect(byJid[tracker.job.jid].summary).toBe(TRACKER_SUMMARY)
+    expect(byJid[theirs.job.jid]).not.toHaveProperty("summary")
+    expect(answer.text).not.toContain(THEIR_SUMMARY)
+    // Bob asked for one of Alice's jobs, but history lists only the jobs an account sponsors: his answers none of these.
+    const bobs = await harness.call("GET", EVERYWHERE_ROUTES.history, { token: bob.token })
+    expect(bobs.status).toBe(200)
+    for (const text of [DM_SUMMARY, CHANNEL_SUMMARY, TRACKER_SUMMARY, THEIR_SUMMARY]) expect(bobs.text).not.toContain(text)
 
     const b = browser(loopback, { activity: true })
     await b.model.setSession(as(alice))
+    // The model keeps a shared job's summary as the server sent it (readJobs)...
+    const read = ready(b.model).jobs ?? []
+    expect(read.find((job) => job.jid === channel.job.jid)?.summary).toBe(CHANNEL_SUMMARY)
+    expect(read.find((job) => job.jid === tracker.job.jid)?.summary).toBe(TRACKER_SUMMARY)
+    expect(read.find((job) => job.jid === theirs.job.jid)).not.toHaveProperty("summary")
     const html = render(b.model)
     expect(count(html, DM_SUMMARY)).toBe(1)
     expect(html).toContain(`<p class="everywhere-summary">${DM_SUMMARY}</p>`)
+    // ...and the view still draws only a private place's summary, with the note on each shared job: drawing a shared
+    // one is EverywhereView.tsx's, outside branch everywhere-repository-port (its docs entry, EV-23).
     for (const text of [CHANNEL_SUMMARY, TRACKER_SUMMARY, THEIR_SUMMARY]) expect(html).not.toContain(text)
     expect(count(html, EVERYWHERE_COPY.sharedSummary)).toBe(2)
     expect(html).toContain("ENG-123")
@@ -2400,11 +2419,11 @@ describe("the jobs", () => {
     )
   })
 
-  test("readJobs drops a summary on a shared job in a forged answer and keeps the job", async () => {
+  test("readJobs keeps a summary on a shared job, which the server answers only to the account that asked (EV-23 (c)), and the view shows the note instead", async () => {
     const shared = forgedJob({ shared: true, summary: CHANNEL_SUMMARY })
     const read = readJobs({ jobs: [shared], capped: false, skipped: 0 })
     expect(read?.items).toHaveLength(1)
-    expect(read?.items[0]).not.toHaveProperty("summary")
+    expect(read?.items[0]?.summary).toBe(CHANNEL_SUMMARY)
     expect(read?.skipped).toBe(0)
     const own = forgedJob({ summary: DM_SUMMARY })
     expect(readJobs({ jobs: [own], capped: false, skipped: 0 })?.items[0]?.summary).toBe(DM_SUMMARY)
@@ -2414,6 +2433,64 @@ describe("the jobs", () => {
     const html = render(b.model)
     expect(html).not.toContain(CHANNEL_SUMMARY)
     expect(html).toContain(EVERYWHERE_COPY.sharedSummary)
+  })
+
+  test("production's privateResult keeps a shared Linear job's summary in its own record for the requester's job page, holds another account's, and an erase still removes it (EV-23 (c))", async () => {
+    await install(LINEAR, alice)
+    const tracker = await settled(
+      await seedJob({ account: alice, installation: LINEAR, userId: LINEAR_USER, shared: true, issue: "ENG-123" }),
+      { summary: TRACKER_SUMMARY },
+    )
+    fake.clock.advance(1_000)
+    // In the same shared place, but another account asked: production's privateResult holds it, so the post retries.
+    const theirs = await settled(
+      await seedJob({
+        account: alice,
+        installation: LINEAR,
+        userId: LINEAR_USER,
+        shared: true,
+        issue: "ENG-124",
+        requester: bob.id,
+      }),
+      { summary: THEIR_SUMMARY },
+    )
+    const privateResult = jobPagePrivateResult(jobsCtx)
+    const keys = [...fake.data.keys()].sort()
+    await privateResult({ account: alice.id, jid: tracker.job.jid, text: "Rendered private result" })
+    // A retried post marks it again. Nothing is copied anywhere: no key is created, only the job's own record changes.
+    await privateResult({ account: alice.id, jid: tracker.job.jid, text: "Rendered private result" })
+    expect([...fake.data.keys()].filter((key) => !keys.includes(key))).toEqual([])
+    for (const input of [
+      { account: alice.id, jid: theirs.job.jid },
+      { account: bob.id, jid: tracker.job.jid },
+      { account: alice.id, jid: `vej_${"0".repeat(22)}` },
+    ])
+      await expect(privateResult({ ...input, text: "Rendered private result" })).rejects.toMatchObject({
+        code: "EVERYWHERE_PRIVATE_RESULT_HELD",
+      })
+    // After the confirmed post (events.ts): the kept summary stays, and every other one is erased as before.
+    expect(await clearPostedSummary(jobsCtx(), tracker.job.jid)).toBe(false)
+    expect(await clearPostedSummary(jobsCtx(), theirs.job.jid)).toBe(true)
+    const kept = await readJob(jobsCtx().store, tracker.job.jid)
+    if (!kept) throw new Error("The tracker job is missing.")
+    expect(kept.summaryEnc).toBeString()
+    expect(openReply(jobsCtx(), kept)).toMatchObject({ summaryOnPage: true })
+    expect((await readJob(jobsCtx().store, theirs.job.jid))?.summaryEnc).toBeUndefined()
+
+    const answer = await harness.call("GET", EVERYWHERE_ROUTES.history, { token: alice.token })
+    expect(answer.status).toBe(200)
+    const byJid = Object.fromEntries(answer.body.jobs.map((job: { jid: string }) => [job.jid, job]))
+    expect(byJid[tracker.job.jid]).toMatchObject({ shared: true, issue: "ENG-123", summary: TRACKER_SUMMARY })
+    expect(byJid[theirs.job.jid]).not.toHaveProperty("summary")
+    expect(answer.text).not.toContain(THEIR_SUMMARY)
+    expect((await harness.call("GET", EVERYWHERE_ROUTES.history, { token: bob.token })).text).not.toContain(
+      TRACKER_SUMMARY,
+    )
+    // Installation erase removes it through clearSummary, which never keeps it (account erase deletes the record).
+    expect(await clearSummary(jobsCtx(), tracker.job.jid)).toBe(true)
+    const erased = await harness.call("GET", EVERYWHERE_ROUTES.history, { token: alice.token })
+    expect(erased.body.jobs.find((job: { jid: string }) => job.jid === tracker.job.jid)).not.toHaveProperty("summary")
+    expect(erased.text).not.toContain(TRACKER_SUMMARY)
   })
 
   test("each job's platform, route, state, outcome, reason, ending and pull request link", async () => {

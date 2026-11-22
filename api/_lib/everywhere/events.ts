@@ -1,6 +1,6 @@
 import { renderEnd, renderRefusal, renderResult } from "../../../packages/schema/src/everywhere-policy.js"
 import type { JobEvents } from "./jobs-api.js"
-import { checkJobAuthority, clearSummary, openReply, openSummary, readJob, type EndedJob, type JobRecord, type JobsContext } from "./jobs.js"
+import { checkJobAuthority, clearPostedSummary, openReply, openSummary, readJob, type EndedJob, type JobRecord, type JobsContext } from "./jobs.js"
 import { everywhereKeys } from "./keys.js"
 import type { JobView, Platforms } from "./platform.js"
 import { setValue } from "./store.js"
@@ -10,7 +10,11 @@ export function jobView(ctx: JobsContext, job: JobRecord): JobView {
     reply: openReply(ctx, job) ?? {}, job }
 }
 
-/** A summary is erased only after its adapter confirms the post, never after a failed delivery. */
+/**
+ * A summary is erased only after its adapter confirms the post, never after a failed delivery. One kept for the job
+ * page stays (EV-23 (c)): the keep is explicit, the `summaryOnPage` mark that only the production Linear and Jira
+ * `privateResult` writes on the job's reply (runtime.ts), and `clearPostedSummary` reads it in the same fenced step.
+ */
 export function createJobEvents(context: () => JobsContext, platforms: Platforms | (() => Platforms)): JobEvents {
   const adapters = () => typeof platforms === "function" ? platforms() : platforms
   const finish = async (job: JobRecord, ending?: EndedJob["ending"]) => {
@@ -34,7 +38,7 @@ export function createJobEvents(context: () => JobsContext, platforms: Platforms
         })
         await adapter.finish(view, rendered)
       }
-      await clearSummary(ctx, job.jid)
+      await clearPostedSummary(ctx, job.jid)
       await ctx.store(["ZREM", everywhereKeys.jobsPosts(), job.jid])
     } catch (error) {
       await ctx.store(["ZADD", everywhereKeys.jobsPosts(), ctx.now + 60_000, job.jid])

@@ -21,7 +21,7 @@ These gates are in the code or with the lead, not yours. Check that each one is 
 - Listing Codium's `everywhere` perk needs EV-21's four preconditions first (spec §10, "Codium listing", note of 2026-11-20).
 - The `help` text promises a route that is not built: `renderHelp` in `packages/schema/src/everywhere-policy.ts` says "(or in GitHub Actions)" for Slack and Linear. That wording changes before go-live (R-A4, R-C8).
 - Linear teams and Jira keys cannot be mapped yet: no account route turns owner/name into a verified repository id (vector-everywhere-handoff.md, "Linear teams and Jira keys cannot be mapped", EV-22).
-- Summaries are held: Linear and Jira post only the outcome and the pull request link, and the private result surface (`privateResult`) is not built, so a summary reaches no one. The lead rules on EV-23 (c) before Linear or Jira goes live.
+- Summaries stay off the shared place: Linear and Jira post only the outcome and the pull request link. The summary stays sealed in the job's own record for the job page on vectordev.ai, where the history read answers it only to the account that asked, until the record expires or an erase removes it (EV-23 (c), lead ruling of 2026-11-21). The jobs list on that page still shows a note for a shared place's job instead of its summary.
 
 ## Keys (once, for every platform)
 

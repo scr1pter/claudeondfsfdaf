@@ -1252,6 +1252,25 @@ export async function updateJobReply(ctx: JobsContext, jid: string, patch: Reado
   }, () => false)
 }
 
+/**
+ * After a confirmed post (events.ts): erases the summary, unless the job's reply says it was kept for the job page
+ * (EV-23 (c), lead ruling of 2026-11-21: only the production `privateResult` of Linear and Jira, runtime.ts
+ * `jobPagePrivateResult`, sets `summaryOnPage`). Every other post, Slack's direct message and ephemeral included,
+ * erases it as before. A kept summary stays in the record's own `summaryEnc` until the record expires, installation
+ * erase removes it (`clearSummary`, which never keeps it) or account erase deletes the record.
+ */
+export async function clearPostedSummary(ctx: JobsContext, jid: string): Promise<boolean> {
+  return change<boolean>(
+    ctx,
+    jid,
+    (job) =>
+      job.summaryEnc && openReply(ctx, job)?.summaryOnPage !== true
+        ? { next: withoutKeys(next(job, {}), "summaryEnc"), done: () => true }
+        : { answer: false },
+    () => false,
+  )
+}
+
 /** Erases a posted summary from an ended job's record (3.2: erased once posted). */
 export async function clearSummary(ctx: JobsContext, jid: string): Promise<boolean> {
   return change<boolean>(

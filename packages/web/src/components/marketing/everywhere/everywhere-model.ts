@@ -195,7 +195,7 @@ export const EVERYWHERE_COPY = {
   jobsEmpty: "No job in the last 30 days.",
   jobsCapped: "Only the 100 newest are shown.",
   jobsUnread: "Your jobs could not be read.",
-  sharedSummary: "This page does not show summaries of jobs in shared places.",
+  sharedSummary: "The summary of a job in a shared place is kept only for the account that asked.",
   pullRequest: "Pull request",
   focusMissing: "That job is not among your jobs of the last 30 days.",
   received: "Received",
@@ -421,7 +421,10 @@ export type EverywhereJob = {
   readonly receivedAt: number
   readonly endedAt?: number
   readonly prUrl?: string
-  /** Only for a job in a private place: a summary on a shared job is dropped. */
+  /**
+   * The summary the server answers to the account that asked: a private place's not yet posted, or a shared place's
+   * kept for this page (EV-23 (c)). The view still shows a shared job's note instead (EverywhereView.tsx).
+   */
   readonly summary?: string
 }
 export type EverywhereAuditEntry = {
@@ -1158,8 +1161,8 @@ export function landingProblemOf(status: number, code?: string, reason?: string)
 
 /**
  * The account's jobs (GET history), each entry decoded on its own: a malformed one is skipped and counted. A summary
- * is kept only on a job in a private place; on a shared one it is dropped and the job kept. `skipped` adds the records
- * the server could not read.
+ * is kept on a job in a private or a shared place: the server answers it only to the account that asked (EV-23 (c),
+ * account-api.ts `summaryHeld`). `skipped` adds the records the server could not read.
  */
 export function readJobs(value: unknown) {
   if (!isRecord(value) || !Array.isArray(value.jobs) || typeof value.capped !== "boolean") return undefined
@@ -1214,8 +1217,8 @@ function readJob(item: unknown): EverywhereJob | undefined {
     receivedAt: item.receivedAt,
     ...(typeof item.endedAt === "number" ? { endedAt: item.endedAt } : {}),
     ...(typeof item.prUrl === "string" ? { prUrl: item.prUrl } : {}),
-    // A shared place's summary is never shown here, whatever an answer holds.
-    ...(typeof item.summary === "string" && !item.shared ? { summary: item.summary } : {}),
+    // EV-23 (c): a shared place's summary is kept too; the server sends it only to the account that asked.
+    ...(typeof item.summary === "string" ? { summary: item.summary } : {}),
   }
 }
 

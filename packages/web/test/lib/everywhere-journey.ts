@@ -503,7 +503,8 @@ export async function onlyJob(store: Store, account: string): Promise<JobRecord>
 /**
  * Step 8: the pushing gate opens, the offer ends true, and the job settles `changes` with the pull request in its
  * repository; the body and then the summary are erased once the result is posted (E4), the outbox entry is gone, the
- * ledger is empty, and nothing was logged, refused or asked.
+ * ledger is empty, and nothing was logged, refused or asked. `summary: "kept"` is the one exception (EV-23 (c)):
+ * production's Linear and Jira `privateResult` keeps a shared place's summary, sealed in the record, for the job page.
  */
 export async function expectSettled(
   computer: JourneyComputer,
@@ -513,6 +514,7 @@ export async function expectSettled(
     readonly jid: string
     readonly branch: string
     readonly device: string
+    readonly summary?: "erased" | "kept"
   },
 ): Promise<JobRecord> {
   computer.gates.pushing.open.resolve()
@@ -524,7 +526,8 @@ export async function expectSettled(
   expect(settled).toMatchObject({ state: "settled", outcome: "changes", route: "laptop", device: input.device })
   if (!settled) throw new Error("The journey's job is missing.")
   expect(settled.result).toEqual({ branch: input.branch, prUrl: PR_URL, headSha: HEAD, files: 1, checks: "skipped" })
-  expect(settled.summaryEnc).toBeUndefined()
+  if (input.summary === "kept") expect(settled.summaryEnc).toBeString()
+  else expect(settled.summaryEnc).toBeUndefined()
   expect(await readJobBody(input.context(), input.jid)).toBeUndefined()
   expect(await input.store(["ZSCORE", everywhereKeys.jobsPosts(), input.jid])).toBeNull()
   const ledger = await computer.ledger.inspect()
