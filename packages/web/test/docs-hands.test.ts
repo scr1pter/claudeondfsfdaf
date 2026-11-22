@@ -13,6 +13,8 @@ test("the unreleased feature's page stays out of the published docs until Hands 
   expect(docsNav.flatMap((group) => group.links).filter((link) => link.id === Hands.DOCS)).toEqual([])
   expect(await Bun.file(new URL(`../src/pages/docs/${Hands.DOCS}.astro`, import.meta.url)).exists()).toBe(false)
   expect(handsReleasePreview.availability).toContain("Unreleased")
+  // Publishing the page changes this test, and with it the constant that brings back the app's Settings docs link.
+  expect(Hands.DOCS_PUBLISHED).toBe(false)
 })
 
 test("the draft page keeps the stable docs id, the shared brand and the release stage", () => {

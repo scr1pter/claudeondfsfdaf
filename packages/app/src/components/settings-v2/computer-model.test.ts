@@ -208,6 +208,17 @@ describe("Settings status pill", () => {
   })
 })
 
+describe("docs link", () => {
+  test("Settings links to the Hands guide only once vectordev.ai serves it", () => {
+    expect(ComputerSettings.docsLink(false)).toBeUndefined()
+    expect(ComputerSettings.docsLink(true)).toBe(`https://vectordev.ai/docs/${Hands.DOCS}`)
+    expect(ComputerSettings.docsLink(true)).toBe("https://vectordev.ai/docs/vector-hands")
+    // The guide is an unrouted draft until the owner publishes it with the Hands release, so the link stays hidden.
+    expect(Hands.DOCS_PUBLISHED).toBe(false)
+    expect(ComputerSettings.docsLink()).toBeUndefined()
+  })
+})
+
 describe("company locks", () => {
   test("explicit locks and the policy ceiling both lock a field", () => {
     const open = settings()
