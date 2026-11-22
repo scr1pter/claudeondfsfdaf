@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { PlaybookCheck } from "@vectordevai/core/playbooks/check"
+import { CODIUM_ROLE } from "@vectordevai/core/playbooks/codium-role"
 
 // WP A36 and B07: the saved-workflow part of the playbook check. A playbook runs on the plan of whoever installs it, so
 // it names a model only as a Codium role (`codium:floor`, `codium:default` or `codium:ceiling`, which the engine
@@ -92,5 +93,41 @@ describe("the saved-workflow check", () => {
     expect(issues(nested("my-own-flow"))).toEqual([
       { path: "/stages", message: "A Vector Playbook may nest only other personal Vector Playbooks." },
     ])
+  })
+})
+
+describe("the Codium role pattern", () => {
+  test("CODIUM_ROLE takes the three roles and nothing else, and answers the role", () => {
+    for (const role of ["floor", "default", "ceiling"]) {
+      expect(CODIUM_ROLE.test(`codium:${role}`)).toBe(true)
+      expect(CODIUM_ROLE.exec(`codium:${role}`)?.[1]).toBe(role)
+    }
+    for (const model of [
+      "codium:max",
+      "codium:",
+      "codium:floor ",
+      " codium:floor",
+      "Codium:default",
+      "codium:ceiling:x",
+      "codium:Floor",
+      "lmstudio/test-model",
+    ])
+      expect({ model, role: CODIUM_ROLE.test(model) }).toEqual({ model, role: false })
+    // Shared by the check and the engine's runner, so it keeps no state between calls.
+    expect(CODIUM_ROLE.global || CODIUM_ROLE.sticky).toBe(false)
+  })
+
+  test("the playbook check and the engine's runner use the one constant, with no copy of the pattern", async () => {
+    const read = (file: string) => Bun.file(new URL(file, import.meta.url)).text()
+    const runs = await read("../../../engine/src/orchestration/runs.ts")
+    const check = await read("../../src/playbooks/check.ts")
+    expect(runs).toContain('from "@vectordevai/core/playbooks/codium-role"')
+    expect(runs).toContain("CODIUM_ROLE.exec(")
+    expect(check).toContain('from "./codium-role"')
+    for (const [file, source] of [
+      ["runs.ts", runs],
+      ["check.ts", check],
+    ])
+      expect({ file, copies: source.match(/codium:\((\?:)?floor/g) ?? [] }).toEqual({ file, copies: [] })
   })
 })

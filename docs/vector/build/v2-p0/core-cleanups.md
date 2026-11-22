@@ -82,9 +82,70 @@ leaves a section it does not know unread" goes red, because the fake restore is 
 
 **Owner part (not built).** The `vector vault` docs section waits on OWNER "vault-visibility" (open-items OWNER #28).
 
+## 2026-11-22: playbooks-shared-constants, a database-free allowlist and one Codium role pattern
+
+**Still open on `edbc4a8c3`.** `packages/core/src/playbooks/commands.ts` re-exported the skill command allowlist from
+`../brain/skill`, whose imports load drizzle, BrainDatabase and `effect/app-node` (and with it `global.ts`, which
+creates Vector's folders). Its own comment said so. The Codium role pattern was written twice:
+`/^codium:(?:floor|default|ceiling)$/` in core `playbooks/check.ts` and `/^codium:(floor|default|ceiling)$/` in engine
+`orchestration/runs.ts`, which also cast the role to `"floor" | "default" | "ceiling"`. #73 touches core
+`brain/brain.ts` and `brain/knowledge.ts`. This branch leaves both alone. `brain/skill.ts` is in no open PR.
+
+**Change.**
+
+- New `packages/core/src/brain/skill-commands.ts`: `TARGETS`, `DENY_WORDS`, `CHECK_ENV`, `simple`, `helper`, `check`,
+  `target` and their private helpers (`parts`, `unquote`, `script`, `checker`, `task`, the helper and runner tables)
+  moved here from `brain/skill.ts` unchanged. `normal` moved too and is exported, because `skill.ts`'s `match` and
+  `diverged` still use it. Its one import is `./document/sniff` for `SECRET_FILE`. That module is pure string code
+  over `fflate` and `htmlparser2`, with no database and no `global.ts`, and the playbook check already imports it.
+- `brain/skill.ts` re-exports the seven public names
+  (`export { TARGETS, DENY_WORDS, CHECK_ENV, simple, helper, check, target } from "./skill-commands"`) and imports
+  `check`, `helper`, `normal` and `target` for its own use. Every importer of `BrainSkill.*` keeps working.
+- `playbooks/commands.ts` imports and re-exports from `../brain/skill-commands`. Its comment now says that importing
+  it loads no Brain database. `commands.test.ts`'s identity case ("the allowlist is BrainSkill's own, not a copy")
+  still holds, because both namespaces re-export the same bindings.
+- New pure `packages/core/src/playbooks/codium-role.ts`: `CODIUM_ROLE = /^codium:(floor|default|ceiling)$/` (no `g`
+  or `y` flag, so the shared object keeps no state) and `CodiumRole`. `CodiumRole` is `CodiumModelSelection.Role`, a
+  type-only import, which is the same `"floor" | "default" | "ceiling"` that `provider.playbookModel` takes. `check.ts`
+  uses `CODIUM_ROLE.test`. `runs.ts` uses `CODIUM_ROLE.exec(target.model ?? "")?.[1] as CodiumRole | undefined` and
+  drops the later cast. The lead ruling picked a new module over exporting from `check.ts`, because `check.ts` imports
+  `brain/scan` and the workflow spec.
+
+**Tests (fail without).**
+
+- `packages/core/test/playbooks/commands.test.ts`: "the allowlist module loads no Brain database". It is a static
+  scan, with no subprocess. Neither `playbooks/commands.ts` nor `brain/skill-commands.ts` names `./database`,
+  `../brain/skill`, `drizzle-orm`, `global` or `effect/app-node`. Following every value import (not `import type`)
+  from `playbooks/commands.ts` reaches neither `brain/skill.ts`, `brain/database.ts`, `global.ts`,
+  `effect/app-node.ts` nor the `drizzle-orm` package. Red with `playbooks/commands.ts` put back: it names
+  `../brain/skill`.
+- `packages/core/test/playbooks/check.test.ts`: "CODIUM_ROLE takes the three roles and nothing else, and answers the
+  role" (it refuses `codium:max`, `codium:floor ` with a trailing space, `Codium:default`, `codium:ceiling:x` and
+  others), and "the playbook check and the engine's runner use the one constant, with no copy of the pattern" (a
+  source scan: neither `runs.ts` nor `check.ts` holds a `codium:(floor` or `codium:(?:floor` literal). Red without:
+  `codium-role.ts` does not exist. With the module but `check.ts` and `runs.ts` put back, the source scan is red.
+- Unchanged and expected to stay green: the rest of `commands.test.ts` (the identity case included),
+  `core/test/brain/skill-commands.test.ts`, `skill.test.ts`, and engine `test/orchestration/runs.test.ts` and
+  `owner-models.test.ts`.
+
+**Red-before.** Put back `packages/core/src/playbooks/commands.ts` (database scan red), and
+`packages/core/src/playbooks/check.ts` with `packages/engine/src/orchestration/runs.ts` (pattern scan red).
+
+**Mutation.** In `playbooks/commands.ts`, import `check` and `helper` from `../brain/skill` again: "the allowlist module
+loads no Brain database" goes red.
+
+**Runs.** Pending the Bun turn: `bun test --timeout 30000 test/playbooks/commands.test.ts`, then
+`test/playbooks/check.test.ts` and `test/brain/skill-commands.test.ts` from `packages/core`, then
+`bun test --timeout 30000 test/orchestration/runs.test.ts` from `packages/engine`, and a typecheck of core and engine.
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/codium-deviations.md`, R45a "For the lead", item 2 (PR5): built on branch `core-cleanups` as
   `@vectordevai/schema/vault-restore`. See `v2-p0/core-cleanups.md`, 2026-11-22 pr5-vault-followups.
 - `docs/vector/build/codium-a45-desktop-vault-notes.md`, the README note ("from the desktop that wording is slightly
   off"): the README now names the desktop app and the CLI (`core-cleanups`).
+- `docs/vector/build/codium-deviations.md`, B01/R36 review points 2 and 7, and "For the lead" items 1 and 2 of that
+  review: the database-free allowlist is `brain/skill-commands.ts`, re-exported by `brain/skill.ts` and
+  `playbooks/commands.ts`. The one Codium role constant is `CODIUM_ROLE` in core `playbooks/codium-role.ts`, used by
+  `check.ts` and engine `orchestration/runs.ts` (`core-cleanups`). With the allowlist split, loading the playbook
+  check no longer creates Vector's folders. The XDG roots that local runs set stay as they are.

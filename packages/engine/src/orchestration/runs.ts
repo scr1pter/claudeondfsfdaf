@@ -7,6 +7,7 @@ import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { isFreeModelRef } from "@vectordevai/schema/free-model"
 import { WorkflowPlan } from "@vectordevai/core/orchestration/plan"
 import { WorkflowSpec } from "@vectordevai/core/orchestration/spec"
+import { CODIUM_ROLE, type CodiumRole } from "@vectordevai/core/playbooks/codium-role"
 import { Playbooks } from "@vectordevai/schema/playbooks"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { Token } from "@/util/token"
@@ -199,7 +200,7 @@ const layer = Layer.effect(
           ]) {
             const next = catalog.find((item) => item.name === target.agent)
             if (!next) continue
-            const role = /^codium:(floor|default|ceiling)$/.exec(target.model ?? "")?.[1]
+            const role = CODIUM_ROLE.exec(target.model ?? "")?.[1] as CodiumRole | undefined
             const trustedPlaybook = named?.source === "user" && Playbooks.validName(named.name)
             if ((target.model ?? "").startsWith("codium:") &&
               (!role || !trustedPlaybook || !provider.playbookModel || guest || Config.local().enabled)) {
@@ -207,7 +208,7 @@ const layer = Layer.effect(
               continue
             }
             const resolved = role && provider.playbookModel ? yield* provider.playbookModel(
-              role as "floor" | "default" | "ceiling", Token.estimate(target.verifier ? stage.verify!.prompt : stage.prompt),
+              role, Token.estimate(target.verifier ? stage.verify!.prompt : stage.prompt),
             ) : undefined
             const chosenModel = resolved ? `${resolved.providerID}/${resolved.modelID}` : target.model
             if (resolved) {

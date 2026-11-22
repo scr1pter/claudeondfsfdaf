@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import fs from "node:fs"
+import path from "node:path"
 import { BrainSkill } from "@vectordevai/core/brain/skill"
 import { PlaybookCheck } from "@vectordevai/core/playbooks/check"
 import { PlaybookCommands } from "@vectordevai/core/playbooks/commands"
@@ -8,7 +10,66 @@ import { PlaybookCommands } from "@vectordevai/core/playbooks/commands"
 // BrainSkill's command cases (packages/core/test/brain/skill-commands.test.ts) through the playbook module. The second
 // block is the playbook check built on it.
 
+const SRC = path.join(import.meta.dir, "../../src")
+const CORE = "@vectordevai/core/"
+// Value imports and re-exports, and imports for effect only. `import type` and `export type` load nothing at run time.
+const IMPORT = /^(?:import|export)\s+(?!type\b)[\w$*\s,]*(?:\{[^}]*\})?[\w$*\s,]*\bfrom\s+"([^"]+)"|^import\s+"([^"]+)"/gm
+
+/** What a module names in its value imports. */
+function specifiers(file: string) {
+  return [...fs.readFileSync(file, "utf8").matchAll(IMPORT)].map((match) => (match[1] ?? match[2])!)
+}
+
+/** Every core file a module loads at run time, following relative and core imports, and the packages it names. */
+function loaded(entry: string) {
+  const files = new Set<string>()
+  const packages = new Set<string>()
+  const visit = (file: string) => {
+    if (files.has(file)) return
+    files.add(file)
+    for (const spec of specifiers(file)) {
+      const local = spec.startsWith(".")
+        ? path.resolve(path.dirname(file), spec)
+        : spec.startsWith(CORE)
+          ? path.join(SRC, spec.slice(CORE.length))
+          : undefined
+      const found = local
+        ? [`${local}.ts`, local.replace(/\.js$/, ".ts"), path.join(local, "index.ts")].find(
+            (candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile(),
+          )
+        : undefined
+      if (found) visit(found)
+      else packages.add(spec)
+    }
+  }
+  visit(entry)
+  return {
+    files: [...files].map((file) => path.relative(SRC, file).split(path.sep).join("/")),
+    packages: [...packages],
+  }
+}
+
 describe("the skill command allowlist (same cases as BrainSkill)", () => {
+  test("the allowlist module loads no Brain database", () => {
+    // Before, playbooks/commands.ts imported ../brain/skill, which loads drizzle, BrainDatabase and global.ts (which
+    // creates Vector's folders). The allowlist now lives in brain/skill-commands.ts, which BrainSkill re-exports.
+    for (const file of ["playbooks/commands.ts", "brain/skill-commands.ts"])
+      expect({
+        file,
+        named: specifiers(path.join(SRC, file)).filter((spec) =>
+          /(^|\/)database$|(^|\/)brain\/skill$|^\.\/skill$|drizzle-orm|(^|\/)global$|effect\/app-node/.test(spec),
+        ),
+      }).toEqual({ file, named: [] })
+    const reached = loaded(path.join(SRC, "playbooks/commands.ts"))
+    expect(reached.files).toContain("brain/skill-commands.ts")
+    expect(
+      reached.files.filter((file) =>
+        ["brain/skill.ts", "brain/database.ts", "global.ts", "effect/app-node.ts"].includes(file),
+      ),
+    ).toEqual([])
+    expect(reached.packages.filter((name) => name.startsWith("drizzle-orm") || name.includes("app-node"))).toEqual([])
+  })
+
   test("the allowlist is BrainSkill's own, not a copy", () => {
     expect(PlaybookCommands.TARGETS).toBe(BrainSkill.TARGETS)
     expect(PlaybookCommands.DENY_WORDS).toBe(BrainSkill.DENY_WORDS)
