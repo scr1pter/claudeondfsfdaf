@@ -3,6 +3,7 @@ import { randomBytes, randomInt, randomUUID } from "node:crypto"
 import { GithubAgents } from "@vectordevai/core/github-agents"
 import { mintCliToken } from "../../../api/_lib/cli-token"
 import { mintRunToken } from "../../../api/_lib/cloud-agents-run-token"
+import { createRunHooks } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { ENV_NAMES, platformOn, readConfig } from "../../../api/_lib/everywhere/config"
 import {
   READ_BODY_ONCE_SCRIPT,
@@ -117,6 +118,9 @@ let checks: StoreCommand[]
 /** What the live visibility read answers (EV-30), and the repository ids it was asked about. */
 let visible: "public" | "private" | "internal" | undefined
 let visibilityReads: number[]
+/** @vector's live records of runs by `account:rid` (EV-27), and the live reads the route made. */
+let lives: Map<string, { readonly ticketHash?: string }>
+let liveReads: string[]
 beforeEach(() => {
   fake = new FakeStore()
   store = testEverywhereStore(fake.fetch)
@@ -126,6 +130,8 @@ beforeEach(() => {
   checks = []
   visible = "private"
   visibilityReads = []
+  lives = new Map()
+  liveReads = []
 })
 
 function ctx(extra: Partial<JobsContext> = {}): JobsContext {
@@ -256,6 +262,10 @@ function deps(extra: Partial<BodyRouteDeps> = {}): BodyRouteDeps {
     visibility: async (repositoryId) => {
       visibilityReads.push(repositoryId)
       return visible
+    },
+    liveRun: async (account, rid) => {
+      liveReads.push(`${account}:${rid}`)
+      return lives.get(`${account}:${rid}`)
     },
     ...extra,
   }
@@ -884,6 +894,107 @@ describe("the live visibility read (EV-30)", () => {
     expect((await read(job.jid, runToken(ALICE, job.rid))).status).toBe(404)
     expect((await read(job.jid, "vrt_forged.signature")).status).toBe(401)
     expect(visibilityReads).toEqual([REPOSITORY])
+  })
+})
+
+/*
+ * EV-27: a run whose start event was lost. The start hook never ran, so there is no `run:<rid>` link and the job is
+ * still `dispatched`; the run's first body read finds nothing. Once, @vector's live record of the run names its ticket,
+ * the start is reconciled through startDispatched with the path jid as its job id, and the read is tried again: the body
+ * is served once, the job is `running` as this run, and a later settle settles it. Everything else stays a 404 that
+ * moves nothing.
+ */
+describe("a lost start event (EV-27)", () => {
+  test("S1: the run's first read serves the body once and moves the job to running; a second read is 410; a later settle settles it", async () => {
+    const sent = await dispatched()
+    const rid = runId()
+    const token = runToken(ALICE, rid)
+    lives.set(`${ALICE}:${rid}`, { ticketHash: sent.hash })
+    expect(fake.read(everywhereKeys.run(rid))).toBeUndefined()
+    const first = await read(sent.jid, token)
+    expect(first.status).toBe(200)
+    expect(first.body).toEqual({ task: TASK, context: [{ from: "teammate", text: CONTEXT_TEXT }], outside: "slack" })
+    expect(await readJob(store, sent.jid)).toMatchObject({ state: "running", route: "actions", rid })
+    expect(fake.read(everywhereKeys.run(rid))?.value).toBe(sent.jid)
+    expect(fake.read(everywhereKeys.runSettle(rid))?.value).toBe(sent.jid)
+    expect(fake.read(marker({ rid }))?.value).toBe("1")
+    expect(liveReads).toEqual([`${ALICE}:${rid}`])
+    const second = await read(sent.jid, token)
+    expect([second.status, second.body]).toEqual([410, GONE])
+    // The 410 is not a 404: no second reconcile.
+    expect(liveReads).toEqual([`${ALICE}:${rid}`])
+    // The settle listener finds the job through the settle index the reconcile wrote.
+    const hooks = createRunHooks({
+      store,
+      load: async () => ({ context: () => ctx(), settled: async () => {}, switch: async () => "on" }),
+    })
+    await hooks.settle(rid, { outcome: "changes" }, new AbortController().signal)
+    expect(await readJob(store, sent.jid)).toMatchObject({ state: "settled", outcome: "changes", rid })
+  })
+
+  test("S2: a live run whose ticket names another job gets 404 and moves neither job", async () => {
+    const mine = await dispatched()
+    const other = await dispatched()
+    const rid = runId()
+    lives.set(`${ALICE}:${rid}`, { ticketHash: other.hash })
+    const answer = await read(mine.jid, runToken(ALICE, rid))
+    expect([answer.status, answer.body]).toEqual([404, NOT_FOUND])
+    expect((await readJob(store, mine.jid))?.state).toBe("dispatched")
+    expect((await readJob(store, other.jid))?.state).toBe("dispatched")
+    expect(fake.read(everywhereKeys.run(rid))).toBeUndefined()
+    expect(liveReads).toEqual([`${ALICE}:${rid}`])
+  })
+
+  test("S3: no live run, a live run with no ticket and a live read that fails each get 404 and move nothing", async () => {
+    const sent = await dispatched()
+    const rid = runId()
+    const token = runToken(ALICE, rid)
+    for (const liveRun of [
+      async () => undefined,
+      async () => ({}),
+      async (): Promise<never> => {
+        throw new Error("PERSISTENT_STORE_UNAVAILABLE")
+      },
+    ]) {
+      const answer = await read(sent.jid, token, { deps: { liveRun } })
+      expect([answer.status, answer.body]).toEqual([404, NOT_FOUND])
+    }
+    expect((await readJob(store, sent.jid))?.state).toBe("dispatched")
+    expect(fake.read(everywhereKeys.run(rid))).toBeUndefined()
+  })
+
+  test("S4: another account's run naming this job's ticket gets 404 and moves nothing", async () => {
+    const sent = await dispatched()
+    const rid = runId()
+    lives.set(`${BOB}:${rid}`, { ticketHash: sent.hash })
+    const answer = await read(sent.jid, runToken(BOB, rid))
+    expect([answer.status, answer.body]).toEqual([404, NOT_FOUND])
+    expect((await readJob(store, sent.jid))?.state).toBe("dispatched")
+    expect(fake.read(everywhereKeys.run(rid))).toBeUndefined()
+    expect(liveReads).toEqual([`${BOB}:${rid}`])
+  })
+
+  test("S5: under the stop switch the route answers before any live read or reconcile", async () => {
+    const sent = await dispatched()
+    const rid = runId()
+    lives.set(`${ALICE}:${rid}`, { ticketHash: sent.hash })
+    everywhere = "stop"
+    const mark = fake.commands.length
+    const answer = await read(sent.jid, runToken(ALICE, rid))
+    expect([answer.status, answer.body]).toEqual([404, OFF])
+    expect(since(mark)).toEqual([])
+    expect(liveReads).toEqual([])
+    expect((await readJob(store, sent.jid))?.state).toBe("dispatched")
+  })
+
+  test("S6: a job that already started as another run is not taken by this one", async () => {
+    const job = await running()
+    const rid = runId()
+    lives.set(`${ALICE}:${rid}`, { ticketHash: job.hash })
+    const answer = await read(job.jid, runToken(ALICE, rid))
+    expect([answer.status, answer.body]).toEqual([404, NOT_FOUND])
+    expect(await readJob(store, job.jid)).toMatchObject({ state: "running", rid: job.rid })
+    expect((await read(job.jid, runToken(ALICE, job.rid))).status).toBe(200)
   })
 })
 

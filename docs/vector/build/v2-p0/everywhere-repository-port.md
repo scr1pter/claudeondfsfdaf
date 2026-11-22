@@ -185,6 +185,48 @@ P1-11's `visibility`), `api/_lib/everywhere/adapters/cloud-agents.ts` (this comm
 **Docs.** The three guides' Actions fallback bullet now says the live workflow read is built and the route waits on
 `EVERYWHERE_BODY_MIN_CLI` (unset until the release EV-28 needs) and on R-C8.
 
+## 2026-11-21, P1-17 EV-27 a lost start event
+
+**The gap.** The body route called `readRunBody` once. `readRunBody` refuses whenever `run:<rid>` is missing, and only
+the start hook (`startDispatched`) writes that link, so a run whose start event was lost got 404 on every read and its
+job failed `not-started` at 900 s although the run was live (pinned by cloud-adapter L7).
+
+**The fix.**
+
+- `api/_lib/everywhere/jobs.ts` `reconcileLostStart(ctx, { jid, account, rid, repository, ticketHash })`: refuses bad
+  ids; reads the job and requires its sponsor to be the token's account, the Actions route and the token's repository;
+  a job already `running` answers whether it runs as this rid (no move); otherwise only a `dispatched` job goes on, to
+  `startDispatched(ctx, ticketHash, rid, jid)` with the path jid as `jobId`, which takes the job only through
+  `ticket:<hash>`, refuses a ticket naming another job and writes `run:<rid>` and `run:<rid>:settle` under the job's
+  guards. A lost race with a late start event is read back. The account and repository checks come before the move, so
+  another account's run never moves a job (the item listed the reconcile as optional in jobs.ts; `cloud-agents-ledger.ts`
+  stays read-only).
+- `api/everywhere/jobs/[jid]/body.ts`: only when the first `readRunBody` answers 404, once, the route reads
+  `deps.liveRun(claims.sub, claims.rid)` (default: `liveRun` from `cloud-agents-ledger.ts`, loaded on first use), and a
+  record with a `ticketHash` goes to `reconcileLostStart`; when that leaves the job `running` as this run the route
+  calls `readRunBody` again, which checks the link, the record (sponsor, rid, repository, not shared, platform on) and
+  the read-once marker as before. A failed or empty live read leaves the 404. The stop switch, the token check and the
+  P1-6 visibility read all come before. No new log line.
+
+**Tests** (`packages/web/test/everywhere-body-api.test.ts`, "a lost start event (EV-27)"; `deps()` now passes a
+`liveRun` stand-in over a map, empty by default, so every existing 404 case reads no live record):
+
+- S1: a dispatched job whose start was lost serves its body once on the run's first read, the job is `running` with the
+  rid and both links, a second read is 410 with no second live read, and the settle listener (`createRunHooks`) then
+  settles it through the new `run:<rid>:settle`.
+- S2: a live run whose ticket names another job: 404, neither job moves, no link.
+- S3: no live run, a record with no ticket and a failing live read: 404, nothing moves.
+- S4: another account's run naming this job's ticket: 404, nothing moves.
+- S5: the stop switch answers 404 `EVERYWHERE_OFF` before any live read, reconcile or store command.
+- S6: a job already running as another run is not taken.
+- `packages/web/test/everywhere-cloud-adapter.test.ts` L7 is unchanged except its comment: a settle with no body read
+  still ends `not-started`.
+
+**Red-before** (for the runner): revert `api/everywhere/jobs/[jid]/body.ts` to its P1-6 state and drop
+`reconcileLostStart` from `api/_lib/everywhere/jobs.ts`: S1 answers 404 and the job stays `dispatched`. **Mutation:**
+call `startDispatched(ctx, input.ticketHash, input.rid)` without the jid (drop the `jobId` cross-check): S2 goes red,
+the other job moves to `running`.
+
 ## Lane pointers to fold back
 
 For the fold-back after this branch merges (item wave-b-lane-pointers). v2-docs-foldback owns these files this wave
@@ -199,3 +241,5 @@ and cannot call these gates closed before this branch merges.
 - `vector-everywhere-handoff.md`, wherever EV-30 is listed open (the live mode reader in "Left open"): built 2026-11-21
   by P1-6; the route waits on `EVERYWHERE_BODY_MIN_CLI` (EV-28, the owner's release) and R-C8. EV-29 (h) (fewer reads
   per dispatch) stays open. The body route re-reads visibility live (E11) since P1-6.
+- `vector-everywhere-deviations.md` EV-30 (k) and the handoff's EV-27 lost-start note: closed 2026-11-21 by P1-17, the
+  body route's one fallback (`reconcileLostStart`). A run that never reads its body still ends `not-started` (L7).

@@ -1129,6 +1129,38 @@ export async function startDispatched(
   )
 }
 
+/**
+ * EV-27: the body route's one fallback for a run whose start event was lost. With no start there is no `run:<rid>`
+ * link, so the run's first body read finds nothing and the job would fail `not-started` at 900 s although its run is
+ * live. `ticketHash` is the one @vector's live record of this run holds (`liveRun`), never a caller's. Only the job's own
+ * sponsor's run of the job's repository may move it, and only while it is a `dispatched` Actions job; the move is
+ * `startDispatched` itself, which takes the job only through `ticket:<hash>` and only when that ticket names this job
+ * (the path jid as `jobId`), so a live run whose ticket names another job moves nothing. Answers whether the job is now
+ * `running` as this run, whether this step moved it or a late start event won the race; the body read that follows
+ * checks everything again.
+ */
+export async function reconcileLostStart(
+  ctx: JobsContext,
+  input: {
+    readonly jid: string
+    readonly account: string
+    readonly rid: string
+    readonly repository: string
+    readonly ticketHash: string
+  },
+): Promise<boolean> {
+  if (!JOB_ID_PATTERN.test(input.jid) || !RID_PATTERN.test(input.rid) || !TICKET_HASH_PATTERN.test(input.ticketHash))
+    return false
+  const job = await readJob(ctx.store, input.jid)
+  if (!job || !sponsored(job, input.account) || job.route !== "actions" || String(job.repository.id) !== input.repository)
+    return false
+  if (job.state === "running") return job.rid === input.rid
+  if (job.state !== "dispatched") return false
+  if ((await startDispatched(ctx, input.ticketHash, input.rid, input.jid)).ok) return true
+  const current = await readJob(ctx.store, input.jid)
+  return current?.state === "running" && current.rid === input.rid
+}
+
 /** What @vector's settle hook says about a run (EV-30): its id and its outcome, mapped to this module's words. */
 export type RunSettle = { readonly rid: string; readonly outcome: ActionsOutcome }
 export type RunSettled =

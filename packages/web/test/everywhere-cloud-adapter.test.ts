@@ -1304,7 +1304,9 @@ describe("the run hooks (VE-30b)", () => {
       expect(h.f.fake.commands.slice(mark)).toEqual([["GET", everywhereKeys.runSettle(h.rid)]])
       expect(h.state.loads).toBe(0)
       expect((await readJob(h.f.store, h.job.jid))?.state).toBe("dispatched")
-      // Recorded in EV-30 (k): the run did start, but the post says it did not; EV-27's body-route fallback is the fix.
+      // EV-30 (k): a run whose start was lost and that never reads its body still ends `not-started` here. One that does
+      // read it is reconciled by EV-27's body-route fallback and settles normally (everywhere-body-api.test.ts, "a lost
+      // start event (EV-27)").
       h.f.fake.clock.advance(TIMING.dispatchStartMs)
       expect((await sweepDue(h.f.context())).map((entry) => [entry.job.state, entry.ending])).toEqual([
         ["failed", "not-started"],
