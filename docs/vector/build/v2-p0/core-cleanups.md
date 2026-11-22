@@ -138,6 +138,57 @@ loads no Brain database" goes red.
 `test/playbooks/check.test.ts` and `test/brain/skill-commands.test.ts` from `packages/core`, then
 `bun test --timeout 30000 test/orchestration/runs.test.ts` from `packages/engine`, and a typecheck of core and engine.
 
+## 2026-11-22: bun-worker-terminate-while-loading, terminate a worker only once it has settled
+
+**Still open on `edbc4a8c3`.** In core `brain/worker/host.ts`, the start timer called `void worker.terminate()` when a
+worker had not sent `ready` within `ready` ms, possibly while its entry module was still loading. That is the Bun
+1.3.14 freed-VM crash class that `patches/@opentui%2Fcore@0.3.4.patch` works around, flagged in
+`ci-harness-repairs.md` (the Worker.terminate entry). In engine `cli/cmd/tui.ts`, `stop()` called
+`worker.terminate()` after a shutdown RPC that can time out after 5 s. If `stop()` runs before the worker is open, after
+an early signal, it terminates a loading worker. host.ts's own `stop()` terminates only `state.worker`, which is set
+after `ready`, so that worker has always settled, and it stays as it is.
+
+**Change.**
+
+- New `packages/core/src/util/worker-settled.ts` (`WorkerSettled`). `thread(worker)` handles a `node:worker_threads`
+  Worker, which settles on `online`, `error` or `exit`. `web(worker)` handles Bun's web Worker, which settles on
+  `open`, `error` or `close`. Each listens from right after `new Worker(...)` and answers a `terminate` function that
+  terminates the worker once it has settled, and only once however often it is called. There is no timeout, as in
+  the opentui patch.
+- host.ts `start()`: `const terminate = WorkerSettled.thread(worker)` right after the worker is made. The start timer
+  still rejects at the same `ready` deadline. Only the terminate waits (`void terminate()`). A worker that never
+  settles is never terminated. host.ts already calls `worker.unref()`, so it never keeps the process alive. The
+  comment says so.
+- tui.ts: `const terminate = WorkerSettled.web(worker)` right after `new Worker(file)`. `stop()` calls
+  `void terminate()` in place of `worker.terminate()`, not awaited, because a worker that never opens must not hold
+  `stop()`, and the command calls `process.exit(0)` after it. For a worker that is open, terminate runs in a microtask
+  before `stop()`'s caller goes on, as before.
+- No deadline changed: the 5 s shutdown RPC wait and the `ready` start deadline are the same.
+
+**Tests (fail without).** `packages/core/test/util/worker-settled.test.ts` uses a fake EventEmitter worker and a fake
+EventTarget worker, with no thread and no timer:
+
+- 'a node:worker_threads worker is terminated only after "online"' (and after `"error"` and `"exit"`), "and once";
+- 'a web worker is terminated only after "open"' (and after `"error"` and `"close"`), "and once";
+- "a node:worker_threads worker that is already online is terminated at once when asked";
+- "a worker that never settles is never terminated";
+- "the brain reader's start timeout and the TUI's stop terminate through it, never directly": a source pin. host.ts's
+  `start()` calls `WorkerSettled.thread(worker)` and holds no `.terminate()`. tui.ts calls `WorkerSettled.web(worker)`
+  and its `stop()` holds no `worker.terminate()`. The pin is there because host.ts has no worker-factory seam to
+  inject a fake into. Adding one would change the module's constructor for a test only.
+
+Red without: the module does not exist. With the module kept but `packages/core/src/brain/worker/host.ts` and
+`packages/engine/src/cli/cmd/tui.ts` put back, the source pin is red. The existing `engine/test/cli/tui/thread.test.ts`
+source checks (lazy imports) are untouched.
+
+**Mutation.** In `terminateWhenSettled`, call `worker.terminate()` at once instead of after `settled`: every "is
+terminated only after" case goes red.
+
+**Runs.** Pending the Bun turn: `bun test --timeout 30000 test/util/worker-settled.test.ts` from `packages/core`, then
+`test/brain/worker.test.ts`, and engine `test/cli/tui/thread.test.ts`.
+
+**Owner item.** The upstream Bun report stays OWNER #44 (upstream-bun-reports).
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/codium-deviations.md`, R45a "For the lead", item 2 (PR5): built on branch `core-cleanups` as
@@ -149,3 +200,5 @@ loads no Brain database" goes red.
   `playbooks/commands.ts`. The one Codium role constant is `CODIUM_ROLE` in core `playbooks/codium-role.ts`, used by
   `check.ts` and engine `orchestration/runs.ts` (`core-cleanups`). With the allowlist split, loading the playbook
   check no longer creates Vector's folders. The XDG roots that local runs set stay as they are.
+- `docs/vector/build/ci-harness-repairs.md`, the Worker.terminate-while-loading note: host.ts's start timeout and
+  tui.ts's `stop()` now terminate through core `util/worker-settled.ts` (`core-cleanups`).

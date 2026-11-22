@@ -14,6 +14,7 @@ import { writeHeapSnapshot } from "v8"
 import { ServerAuth } from "@/server/auth"
 import { validateSession } from "../tui/validate-session"
 import { win32InstallCtrlCGuard } from "@vectordevai/tui/terminal-win32"
+import { WorkerSettled } from "@vectordevai/core/util/worker-settled"
 
 declare global {
   const VECTOR_WORKER_PATH: string
@@ -210,6 +211,10 @@ export const TuiThreadCommand = cmd({
       const cwd = Filesystem.resolve(process.cwd())
 
       const worker = new Worker(file)
+      // Bun crashes the process when a worker is terminated while its entry module still loads, as stop() could after
+      // an early signal, so it is terminated only once it is open, has failed or has closed (core
+      // util/worker-settled.ts).
+      const terminate = WorkerSettled.web(worker)
       const client = Rpc.client<typeof rpc>(worker)
       const { routeUsageReport } = await import("@/cli/vector-account")
       routeUsageReport((report) => client.call("usageReport", report))
@@ -224,7 +229,8 @@ export const TuiThreadCommand = cmd({
         stopped = true
         process.off("SIGUSR2", reload)
         await withTimeout(client.call("shutdown", undefined), 5000).catch(() => {})
-        worker.terminate()
+        // Not awaited: a worker that never opens is never terminated, and the process exits after stop() anyway.
+        void terminate()
       }
 
       const prompt = await input(args.prompt)
