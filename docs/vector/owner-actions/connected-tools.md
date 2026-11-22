@@ -22,7 +22,7 @@ This is a checklist, not authorization to turn Connect on, publish a page, add a
 - **What exists.** The @vector on GitHub row is list-only (CN-13, `packages/engine/src/connect/adapters/github-agent.ts`): its installed state and CLI pin come from the repository's workflow file, and it has no actions.
 - **The question.** May the local agent post a `/vector` request to hand a fix to @vector on GitHub, asking you every time?
 - **On yes.** A later package adds an always-asked `task` action to `github-agent.ts`, with its own tests. **On no.** The row stays list-only.
-- Whether `connect` is withheld on GitHub Actions (`GithubAgents.withheldOnActions`) is @vector's owner's decision, not this one.
+- _22 Nov 2026 (branch `connect-permission-rulings`, lead ruling of 21 Nov 2026):_ `connect` is withheld on GitHub Actions (`GithubAgents.withheldOnActions` in core `github-agents.ts`), so a run on Actions is never offered it, even with `VECTOR_EXPERIMENTAL_CONNECT` set in its environment. The `task` action is not built in v2: the row stays list-only. A later yes to `task` is still yours, after v2.
 
 ## 4. Publishing the docs page
 

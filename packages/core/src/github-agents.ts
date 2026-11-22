@@ -74,8 +74,10 @@ export function onActionsRunner(env: Readonly<Record<string, string | undefined>
 }
 
 // Bridged tools drive the user's own browser or computer, which a run on GitHub Actions must never reach. The set holds
-// the tool ids the registry offers and the registry keys the contract names, so either spelling is withheld.
-const WITHHELD = new Set(["browser", "vector_cloud", "vectorcloud", "research_browser", "researchbrowser"])
+// the tool ids the registry offers and the registry keys the contract names, so either spelling is withheld. Connect
+// hands code to the other connected members, which a run on Actions must not reach either (CW-22, lead ruling
+// 2026-11-21): `connect` is withheld even when the run's environment opts in to it.
+const WITHHELD = new Set(["browser", "vector_cloud", "vectorcloud", "research_browser", "researchbrowser", "connect"])
 
 export function withheldOnActions(toolId: string) {
   return WITHHELD.has(toolId) || computerUse(toolId)

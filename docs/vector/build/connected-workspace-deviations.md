@@ -2301,3 +2301,11 @@ Docs only. PR #38 merged as `7e440a27` on 16 Nov.
   takes the runtime flags as a fourth argument (default `{ client: "cli" }`). With the flag check removed (the reason
   kept), the first two fail. `test/connect/hands.test.ts` lists the new reason in `REASONS` (its typecheck requires
   every reason), 10 pass; `test/connect/place.test.ts` 9 pass. Hands stays off by default; the pilot stays off.
+
+## 2026-11-22 — CW-22: `connect` is withheld on GitHub Actions; `task` is not built in v2
+
+- Lead ruling of 21 Nov 2026, branch `connect-permission-rulings`. Supersedes the CN-13 entry's "Held, owner-gated"
+  bullet on the Actions withholding and the CN-01 hold list's "`GithubAgents.withheldOnActions` is @vector's decision":
+  core `github-agents.ts` `WITHHELD` now holds `connect`, so engine `tool/registry.ts` `actionsWithheld` (read per
+  call, unchanged) never offers it on Actions, even with `VECTOR_EXPERIMENTAL_CONNECT` set there. CW-22's `task` action
+  is not built in v2; the row stays list-only. Tests, mutation and evidence: v2-p0/connect-permission-rulings.md.

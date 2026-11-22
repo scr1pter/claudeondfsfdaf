@@ -81,7 +81,7 @@ The vector-codium.yml failures are inherited, not lane-caused. Each red shard ha
 ### 1.4 Held capabilities that stay off even with Connect on
 
 - Automatic repair (A13), connected workflow stages and automatic swarm review (B4, B5).
-- CW-22's `task` action (a fix handed to @vector on GitHub) and the Actions withholding (`GithubAgents.withheldOnActions`, @vector's decision).
+- CW-22's `task` action (a fix handed to @vector on GitHub) and the Actions withholding (`GithubAgents.withheldOnActions`, @vector's decision). _22 Nov 2026 (branch `connect-permission-rulings`, lead ruling of 21 Nov 2026):_ the Actions withholding is done, since `connect` is in core `github-agents.ts` `WITHHELD`; the `task` action stays held and is not built in v2 (v2-p0/connect-permission-rulings.md).
 - The hosted-computer adapter (`connect/adapters/hosted-computer.ts`, Codium's per spec §6), its reserved slot and any `cloud` hand-off. `connect_cloud` exists and always asks (CN-14), and no member declares `cloud`.
 - Vector Remote: `VECTOR_REMOTE_ENABLED` and its outside security review.
 - The cloud-workspaces pilot and any real supervisor host.

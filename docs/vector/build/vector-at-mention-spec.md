@@ -331,6 +331,7 @@ Tests: `packages/engine/test/cli/github.publish.test.ts` › "patch validator re
 
 **INV-S13. No computer use or bridged tools on Actions.** With `GITHUB_ACTIONS=true`, the registry never offers `browser`, `vectorcloud`, `researchbrowser` or any tool id, MCP tool names included, matching `/^computer(?:$|[_-])/i`, even when their bridge variables are set. Hands' E5 must call the same predicate (cross-lane, section 5). The gateway refuses the same computer-use names for run tokens on its side (403 `MODEL_PLAN_BLOCKED`).
 Test: `packages/engine/test/tool/registry-actions.test.ts` › "bridged and computer tools never register in Actions" (V03)
+_22 Nov 2026 (CW-22, lead ruling of 21 Nov 2026, branch `connect-permission-rulings`):_ `connect` joins the withheld ids, because Connect hands code to other connected members: with `GITHUB_ACTIONS=true` the registry never offers it, even when `VECTOR_EXPERIMENTAL_CONNECT` is set. The match is the exact id, so `connected`, `reconnect` and the `connect_fix` agent's name are not withheld. Tests: core `test/github-agents.test.ts` › "bridged, computer and Connect tools are withheld, close names are not"; `registry-actions.test.ts` › "explicit Connect opt-in offers it to build without changing private GitHub tool fences".
 
 **INV-S14. Repository work only, and thread text is data.**
 - Every Actions task session carries `REPO_WORK_POLICY` (2.17) and the untrusted-data rule in its system instructions, never in the user turn.

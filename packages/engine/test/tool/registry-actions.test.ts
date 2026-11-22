@@ -218,6 +218,8 @@ describe("the registry on GitHub Actions", () => {
       }),
   )
 
+  // CW-22 (lead ruling 2026-11-21): Connect hands code to other members, so the same opt-in offers it to no agent on
+  // Actions. The registry was built outside Actions, so this also proves the withholding is read per call.
   connectedIt.instance("explicit Connect opt-in offers it to build without changing private GitHub tool fences", () =>
     Effect.gen(function* () {
       yield* environment({ ...CLOUD_BRIDGE, GITHUB_ACTIONS: "false" })
@@ -232,6 +234,8 @@ describe("the registry on GitHub Actions", () => {
         }),
       )
       expect(withheld(actions.build)).toEqual([])
+      expect(actions.ids).not.toContain("connect")
+      expect(actions.build).not.toContain("connect")
     }),
   )
 
