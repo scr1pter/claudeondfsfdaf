@@ -1,10 +1,13 @@
+import http from "node:http"
 import { NodeHttpClient } from "@vectordevai/core/effect/platform-node"
 import { Cause, Context, Effect, Exit, FileSystem, Layer, Option, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpIncomingMessage } from "effect/unstable/http"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
+import type { HostedAgent } from "@vectordevai/core/hosted-agent"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Computer } from "@vectordevai/schema/computer"
+import { isRecord } from "@/util/record"
 
 export class ComputerError extends Schema.TaggedErrorClass<ComputerError>()("ComputerError", {
   code: Computer.ComputerErrorCode,
@@ -243,5 +246,165 @@ function aborted(signal: AbortSignal) {
     return Effect.sync(() => signal.removeEventListener("abort", stop))
   })
 }
+
+// ── A cloud computer's daemon ─────────────────────────────────────────────────────────────────────────────────────
+
+/** hostd's paths on its socket (packages/hosted-computer/src/hostd.ts). */
+export type HostdPath = "/v1/computer" | "/v1/tool" | "/v1/git" | "/v1/status"
+export type HostdAnswer = { readonly status: number; readonly body: unknown }
+
+export class HostdError extends Error {
+  constructor(
+    readonly code: "unavailable" | "timeout" | "stopped",
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+/**
+ * One request to hostd, the cloud computer's daemon (contract WP A54), over the Unix socket it gives the agent
+ * (HostedAgent's `socket`, which only the agent's user can open): JSON in, the status and the JSON answer out. It stays
+ * on this computer and carries no credential, so Vector Local decides it as this computer's bridge, as it decides the
+ * desktop's. Failing to reach or read hostd, its deadline and `signal` reject with HostdError; hostd's own refusals
+ * come back as answers.
+ */
+export function hostd(input: {
+  readonly socket: string
+  readonly method: "GET" | "POST"
+  readonly path: HostdPath
+  readonly body?: unknown
+  readonly timeoutMs: number
+  readonly signal?: AbortSignal
+  /** The tool the request is for, in Vector Local's log. */
+  readonly tool?: string
+}): Promise<HostdAnswer> {
+  const text = input.body === undefined ? undefined : JSON.stringify(input.body)
+  const bytes = text === undefined ? undefined : Buffer.byteLength(text)
+  if (bytes !== undefined && bytes > Computer.LIMITS.bridgeBodyBytes)
+    return Promise.reject(new HostdError("unavailable", "The cloud computer request is too large."))
+  const decision = Egress.decide({
+    source: "computer-bridge",
+    url: `http://localhost${input.path}`,
+    method: input.method,
+    ...(input.tool ? { tool: input.tool } : {}),
+    ...(bytes === undefined ? {} : { bytes }),
+  })
+  if (decision.decision !== "allow")
+    return Promise.reject(new HostdError("unavailable", "The cloud computer's daemon is unavailable."))
+  if (input.signal?.aborted) return Promise.reject(new HostdError("stopped", "The cloud computer request was stopped."))
+  return new Promise<HostdAnswer>((resolve, reject) => {
+    let settled = false
+    const finish = (error: HostdError | undefined, answer?: HostdAnswer) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      input.signal?.removeEventListener("abort", stop)
+      if (error || !answer) reject(error)
+      else resolve(answer)
+    }
+    const request = http.request(
+      {
+        socketPath: input.socket,
+        method: input.method,
+        path: input.path,
+        headers: {
+          accept: "application/json",
+          ...(bytes === undefined ? {} : { "content-type": "application/json", "content-length": String(bytes) }),
+        },
+      },
+      (response) => {
+        const chunks: Buffer[] = []
+        let size = 0
+        response.on("data", (chunk: Buffer) => {
+          size += chunk.length
+          if (size <= Computer.LIMITS.bridgeResponseBytes) return void chunks.push(chunk)
+          finish(new HostdError("unavailable", "The cloud computer's answer is too large."))
+          response.destroy()
+        })
+        response.on("end", () => {
+          let body: unknown
+          try {
+            body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
+          } catch {
+            return finish(
+              new HostdError("unavailable", "The cloud computer's daemon gave an answer Vector could not read."),
+            )
+          }
+          finish(undefined, { status: response.statusCode ?? 0, body })
+        })
+        response.on("error", () => finish(new HostdError("unavailable", "The cloud computer's daemon is unavailable.")))
+      },
+    )
+    const timer = setTimeout(() => {
+      finish(new HostdError("timeout", "The cloud computer's daemon did not answer in time."))
+      request.destroy()
+    }, input.timeoutMs)
+    const stop = () => {
+      finish(new HostdError("stopped", "The cloud computer request was stopped."))
+      request.destroy()
+    }
+    input.signal?.addEventListener("abort", stop, { once: true })
+    request.on("error", () => finish(new HostdError("unavailable", "The cloud computer's daemon is unavailable.")))
+    request.end(text)
+  })
+}
+
+/** hostd's computer action format (packages/hosted-computer/src/actions.ts `PROTOCOL`). */
+export const HOSTED_PROTOCOL = 1
+/**
+ * The local format's actions a cloud computer cannot do, and hostd's own words refusing them and `ui_N` references
+ * (packages/hosted-computer/src/actions.ts `UNSUPPORTED` and `toStep`). They are refused here, before the socket.
+ */
+export const HOSTED_UNSUPPORTED: readonly Computer.ToolAction[] = ["list_apps", "open_app", "focus_window", "read_ui"]
+export const HOSTED_UNSUPPORTED_MESSAGE =
+  "A cloud computer has one screen and no app list; use screenshots and coordinates."
+export const HOSTED_REF_MESSAGE = "Accessibility references are not available on a cloud computer; use coordinates."
+// A batch is at most 10 steps of at most 30 seconds each (Computer.LIMITS); hostd answers within its own budgets.
+const HOSTED_ACTION_MS = 6 * 60_000
+
+/** Why hostd would refuse `input` as unsupported, in the order hostd reads its steps; nothing when it would not. */
+export function hostedRefusal(input: Computer.ToolInput) {
+  for (const step of input.actions?.length ? [...input.actions, input] : [input]) {
+    if (HOSTED_UNSUPPORTED.includes(step.action)) return HOSTED_UNSUPPORTED_MESSAGE
+    if (step.ref !== undefined) return HOSTED_REF_MESSAGE
+  }
+  return undefined
+}
+
+/**
+ * One computer action on the cloud computer this engine runs on: `POST /v1/computer {v: 1, input}`, the same input as
+ * the local tool's. hostd's answer (packages/hosted-computer/src/computer.ts `ActionResult`) comes back as it is, an
+ * action it could not carry out included (`ok: false` with its code and message). It is for a cloud computer only
+ * (HostedAgent); Hands, its flag and the desktop's bridge are untouched.
+ */
+export const hosted = Effect.fn("ComputerTransport.hosted")(function* (
+  agent: Pick<HostedAgent.Info, "socket">,
+  input: Computer.ToolInput,
+  options?: { readonly signal?: AbortSignal; readonly format?: "jpeg" | "webp" },
+) {
+  const refused = hostedRefusal(input)
+  if (refused) return yield* new ComputerError({ code: "unsupported_action", message: refused })
+  const answer = yield* Effect.tryPromise({
+    try: () =>
+      hostd({
+        socket: agent.socket,
+        method: "POST",
+        path: "/v1/computer",
+        body: { v: HOSTED_PROTOCOL, input, ...(options?.format === "webp" ? { format: "webp" } : {}) },
+        timeoutMs: HOSTED_ACTION_MS,
+        tool: "computer",
+        ...(options?.signal ? { signal: options.signal } : {}),
+      }),
+    catch: (error) =>
+      error instanceof HostdError
+        ? new ComputerError({ code: error.code, message: error.message })
+        : new ComputerError({ code: "unavailable", message: "The cloud computer is unavailable." }),
+  })
+  // hostd answers an input it could not read, or an unknown version, with 400 and its reason.
+  if ((answer.status === 200 || answer.status === 400) && isRecord(answer.body) && typeof answer.body.ok === "boolean")
+    return answer.body
+  return yield* new ComputerError({ code: "unavailable", message: "The cloud computer did not take the action." })
+})
 
 export * as ComputerTransport from "./transport"
