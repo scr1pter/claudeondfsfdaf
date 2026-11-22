@@ -4,15 +4,16 @@ import { Global } from "@vectordevai/core/global"
 import { InstanceStore } from "@/project/instance-store"
 import { Project } from "@/project/project"
 import { Database } from "@vectordevai/core/database/database"
-import { eq } from "drizzle-orm"
+import { eq, sql } from "drizzle-orm"
 import { ProjectTable } from "@vectordevai/core/project/sql"
+import { SessionTable } from "@vectordevai/core/session/sql"
 import type { ProjectV2 } from "@vectordevai/core/project"
 import { Slug } from "@vectordevai/core/util/slug"
 import { errorMessage } from "../util/error"
 import { GlobalBus } from "@/bus/global"
 import { Git } from "@/git"
 import { gitEnvironment, refusal } from "@vectordevai/core/git"
-import { Effect, Layer, Path, Schema, Scope, Context, Option } from "effect"
+import { Cause, Effect, Layer, Path, Schema, Scope, Context, Option } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { AppProcess } from "@vectordevai/core/process"
@@ -21,6 +22,7 @@ import { FileLock } from "@/tool/file-lock"
 import { WorktreeEvent } from "@vectordevai/schema/worktree-event"
 import { BRANCH_PATTERN, HEAD_SHA_PATTERN, JOB_ID_PATTERN } from "@vectordevai/schema/everywhere"
 import { GIT_HARDENING, fetchRef, runnerGitEnvironment, safeRepositoryConfig } from "@vectordevai/core/everywhere/git"
+import { UNATTENDED_KEY } from "@vectordevai/core/everywhere/frame"
 import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { lstatSync } from "node:fs"
 import { normalize } from "node:path"
@@ -142,6 +144,23 @@ const UNATTENDED_TIMEOUT = "60 seconds"
 const UNATTENDED_OUTPUT_BYTES = 8 * 1024 * 1024
 // Enough of git's own stderr to name why it failed. git keeps writing past it, and it is not counted as cut off.
 const UNATTENDED_ERROR_BYTES = 2 * 1024
+// EV-12: a job's checkout that nothing has touched for this long goes at a later create, at most this many per create.
+const UNATTENDED_KEEP = 7 * 24 * 60 * 60 * 1000
+const UNATTENDED_SWEEP = 20
+const UNATTENDED_RESET = "A Vector everywhere checkout cannot be reset; remove it instead."
+
+// One of core everywhere/publish.ts branchFor's two forms for this job id: the only branches a job's checkout gives up.
+// A branch the job switched its checkout to may be anyone's.
+function jobBranch(jid: string, branch: string) {
+  return (
+    BRANCH_PATTERN.test(branch) && (branch === `vector/ve-${jid.slice(-12)}` || branch.endsWith(`-${jid.slice(-8)}`))
+  )
+}
+
+// When a path last changed, a link's own time rather than its target's, and 0 when nothing is there.
+function changedAt(target: string) {
+  return lstatSync(target, { throwIfNoEntry: false })?.mtimeMs ?? 0
+}
 
 function failedRemoves(...chunks: string[]) {
   return chunks.filter(Boolean).flatMap((chunk) =>
@@ -488,6 +507,137 @@ const layer: Layer.Layer<
       return worktree.code === 0 && safeRepositoryConfig(worktree.text)
     })
 
+    // EV-12: whether a folder is a Vector everywhere job's checkout, <data>/everywhere-worktree/<project>/<jid>, or a
+    // folder below one. It is decided by where the folder is, never by git: the job may write anything in its folder,
+    // its .git marker included. Folders compare as canonical() compares them (real paths, case folded on Windows), as
+    // session/instruction.ts jobBase does.
+    const unattendedPlace = Effect.fnUntraced(function* (directory: string) {
+      const parent = pathSvc.join(yield* canonical(Global.Path.data), "everywhere-worktree")
+      const relative = pathSvc.relative(parent, yield* canonical(directory))
+      if (
+        relative === "" ||
+        relative === ".." ||
+        relative.startsWith(`..${pathSvc.sep}`) ||
+        pathSvc.isAbsolute(relative)
+      )
+        return undefined
+      const [project, jid] = relative.split(pathSvc.sep)
+      return project && jid && JOB_ID_PATTERN.test(jid) ? { project, jid } : undefined
+    })
+
+    // The newest change time of these paths. A path that cannot be read counts as changed now.
+    const lastChange = (targets: string[]) =>
+      Effect.try({ try: () => Math.max(0, ...targets.map(changedAt)), catch: (error) => error }).pipe(
+        Effect.orElseSucceed(() => Date.now()),
+      )
+
+    // EV-12: nothing else ever removes a Vector everywhere checkout, so each create first removes this project's that
+    // nothing has touched for UNATTENDED_KEEP: the folder, its .git marker and its git index and HEAD all older than
+    // that, no session in the folder or below it updated since, and no session there but the job's own (a session
+    // continued from the job keeps its checkout, whatever its age). Only folders named by a job id directly in
+    // <data>/everywhere-worktree/<this project> are looked at, never through a link (so never task-worktree or another
+    // project's folder), never the current job's own, oldest first and at most UNATTENDED_SWEEP each time. Git runs
+    // only when there is something to remove, only while the repository's configuration can run no program, and always
+    // as the create's own git: a registered checkout goes with `worktree remove --force` (a checkout the desktop's
+    // trust check refused included), a folder git does not know is deleted, and then each removed job's own branches
+    // that no worktree checks out are deleted. Nothing here fails the create: an error is logged, and what is left
+    // waits for the next create.
+    const sweepUnattended = Effect.fnUntraced(
+      function* (projectID: ProjectV2.ID, cwd: string, common: string, own: string) {
+        const root = pathSvc.join(Global.Path.data, "everywhere-worktree", projectID)
+        const base = yield* canonical(root)
+        if (base !== folded(pathSvc.join(yield* canonical(Global.Path.data), "everywhere-worktree", projectID))) return
+        const names = (yield* fs.readDirectoryEntries(root).pipe(Effect.orElseSucceed((): FSUtil.DirEntry[] => [])))
+          .filter((entry) => entry.type === "directory" && JOB_ID_PATTERN.test(entry.name) && entry.name !== own)
+          .map((entry) => entry.name)
+          .sort()
+        const cutoff = Date.now() - UNATTENDED_KEEP
+        const stale: string[] = []
+        for (const name of names) {
+          if (stale.length >= UNATTENDED_SWEEP) break
+          const folder = pathSvc.join(root, name)
+          const admin = pathSvc.join(common, "worktrees", name)
+          const changed = yield* lastChange([
+            folder,
+            pathSvc.join(folder, ".git"),
+            pathSvc.join(admin, "index"),
+            pathSvc.join(admin, "HEAD"),
+          ])
+          if (changed < cutoff) stale.push(name)
+        }
+        if (!stale.length) return
+        // Every session, by where it ran: the job's own root session carries the job's id in its unattended mark.
+        const sessions = yield* db
+          .select({
+            directory: SessionTable.directory,
+            parentID: SessionTable.parent_id,
+            updated: SessionTable.time_updated,
+            jid: sql<unknown>`json_extract(${SessionTable.metadata}, ${`$."${UNATTENDED_KEY}".jid`})`,
+          })
+          .from(SessionTable)
+          .all()
+          .pipe(Effect.orDie)
+        const places = new Map<string, string>()
+        for (const directory of new Set(sessions.map((row) => row.directory)))
+          places.set(directory, yield* canonical(directory))
+        // A session updated since the cutoff keeps the folder, and so does any other root session than the job's own
+        // (one continued from the job, whatever its age); a session below a root is decided by its root.
+        const kept = (folder: string, jid: string) =>
+          sessions.some((row) => {
+            const place = places.get(row.directory)
+            if (place === undefined || !FSUtil.contains(folder, place)) return false
+            return row.updated >= cutoff || (row.parentID === null && row.jid !== jid)
+          })
+        const removable = yield* Effect.filter(stale, (name) =>
+          canonical(pathSvc.join(root, name)).pipe(
+            Effect.map((folder) => pathSvc.dirname(folder) === base && !kept(folder, name)),
+          ),
+        )
+        if (!removable.length || !(yield* unattendedConfig(cwd))) return
+        const listed = yield* unattendedGit(["worktree", "list", "--porcelain"], cwd)
+        if (listed.code !== 0) return
+        const entries = parseWorktreeList(listed.text)
+        const removed: string[] = []
+        for (const name of removable) {
+          const folder = pathSvc.join(root, name)
+          // As createUnattended registered the sandbox: the real path in its native case.
+          const placed = yield* Effect.try({ try: () => FSUtil.realpath(folder), catch: () => undefined }).pipe(
+            Effect.orElseSucceed(() => folder),
+          )
+          const entry = yield* locateWorktree(entries, yield* canonical(folder))
+          if (entry?.path && (yield* unattendedGit(["worktree", "remove", "--force", entry.path], cwd)).code !== 0)
+            continue
+          const deleted = yield* fs.remove(folder, { recursive: true, force: true }).pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.logWarning("unattended worktree sweep could not delete a folder", {
+                jid: name,
+                error: error.message,
+              }).pipe(Effect.as(false)),
+            ),
+          )
+          if (!deleted) continue
+          yield* project.removeSandbox(projectID, placed).pipe(Effect.catchCause(() => Effect.void))
+          removed.push(name)
+        }
+        if (!removed.length) return
+        const refs = yield* unattendedGit(["for-each-ref", "--format=%(refname)", "refs/heads/vector/"], cwd)
+        const left = yield* unattendedGit(["worktree", "list", "--porcelain"], cwd)
+        if (refs.code !== 0 || left.code !== 0) return
+        const held = new Set(parseWorktreeList(left.text).flatMap((item) => (item.branch ? [item.branch] : [])))
+        for (const ref of refs.text.split("\n").map((line) => line.trim())) {
+          const branch = ref.replace(/^refs\/heads\//, "")
+          if (!ref || held.has(ref) || !removed.some((jid) => jobBranch(jid, branch))) continue
+          yield* unattendedGit(["branch", "-D", branch], cwd)
+        }
+      },
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("unattended worktree sweep failed", { cause }),
+      ),
+    )
+
     const createUnattended: Interface["createUnattended"] = Effect.fn("Worktree.createUnattended")(function* (input) {
       const ctx = yield* InstanceState.context
       if (ctx.project.vcs !== "git")
@@ -521,10 +671,13 @@ const layer: Layer.Layer<
       const failed = new CreateFailedError({
         message: "The unattended worktree could not be created. Its reservation is kept, so this job id is not reused.",
       })
+      const commonDir = pathSvc.resolve(ctx.worktree, common.text.trim())
       // The lock orders this with every other worktree change in this process. Across processes the exclusive mkdir
       // reserves the folder and git's ref lock the branch.
-      return yield* FileLock.forTree(pathSvc.resolve(ctx.worktree, common.text.trim()))(
+      return yield* FileLock.forTree(commonDir)(
         Effect.gen(function* () {
+          // EV-12: this project's job checkouts that nothing has touched for a week go first, never this job's own.
+          yield* sweepUnattended(ctx.project.id, ctx.worktree, commonDir, input.jid)
           // The authoritative check: git's own worktree add and reset follow with nothing else awaited in between.
           if (!(yield* unattendedConfig(ctx.worktree)))
             return yield* new CreateFailedError({
@@ -703,12 +856,16 @@ const layer: Layer.Layer<
 
     const remove = Effect.fn("Worktree.remove")(function* (input: RemoveInput, expectedBranch?: string) {
       const ctx = yield* InstanceState.context
+      // EV-12: a Vector everywhere checkout, found by where it is, is removed as a task's is: hooks, fsmonitor and LFS
+      // smudging off, whatever the caller passed.
+      const place = yield* unattendedPlace(input.directory)
+      const hardened = expectedBranch !== undefined || place !== undefined
       const removeGit = (args: string[], options: { cwd: string }) =>
         git(
-          expectedBranch
+          hardened
             ? ["-c", "core.fsmonitor=false", "-c", "core.longpaths=true", "-c", `core.hooksPath=${os.devNull}`, ...args]
             : args,
-          { ...options, ...(expectedBranch ? { env: { GIT_LFS_SKIP_SMUDGE: "1" } } : {}) },
+          { ...options, ...(hardened ? { env: { GIT_LFS_SKIP_SMUDGE: "1" } } : {}) },
         )
       if (ctx.project.vcs !== "git") {
         return yield* new NotGitError({ message: "Worktrees are only supported for Git repositories" })
@@ -735,7 +892,7 @@ const layer: Layer.Layer<
       if (!entry?.path) {
         const directoryExists = yield* fs.exists(directory).pipe(Effect.orDie)
         if (directoryExists) {
-          yield* stopFsmonitor(directory, expectedBranch !== undefined)
+          yield* stopFsmonitor(directory, hardened)
           yield* cleanDirectory(directory)
         }
         return true
@@ -743,7 +900,7 @@ const layer: Layer.Layer<
 
       // Git may return the original casing when a caller supplied a normalized Windows path.
       yield* store.disposeDirectory(entry.path)
-      yield* stopFsmonitor(entry.path, expectedBranch !== undefined)
+      yield* stopFsmonitor(entry.path, hardened)
       const removed = yield* removeGit(["worktree", "remove", "--force", entry.path], { cwd: ctx.worktree })
       if (removed.code !== 0) {
         const next = yield* removeGit(["worktree", "list", "--porcelain"], { cwd: ctx.worktree })
@@ -763,7 +920,10 @@ const layer: Layer.Layer<
 
       yield* cleanDirectory(entry.path)
 
-      const branch = expectedBranch ?? entry.branch?.replace(/^refs\/heads\//, "")
+      const listed = entry.branch?.replace(/^refs\/heads\//, "")
+      // A job's checkout gives up only the job's own branch; any other branch it checks out stays.
+      const owned = place === undefined || (listed !== undefined && jobBranch(place.jid, listed))
+      const branch = expectedBranch ?? (owned ? listed : undefined)
       if (branch) {
         const deleted = yield* removeGit(["branch", "-D", branch], { cwd: ctx.worktree })
         if (deleted.code !== 0) {
@@ -866,6 +1026,10 @@ const layer: Layer.Layer<
       if (ctx.project.vcs !== "git") {
         return yield* new NotGitError({ message: "Worktrees are only supported for Git repositories" })
       }
+
+      // EV-12 (lead ruling): a Vector everywhere checkout is refused before any git or start script runs. Resetting an
+      // unattended job's checkout has no use, and refusing is the only way to be sure its start scripts never run.
+      if (yield* unattendedPlace(input.directory)) return yield* new ResetFailedError({ message: UNATTENDED_RESET })
 
       const directory = yield* canonical(input.directory)
       const primary = yield* canonical(ctx.worktree)

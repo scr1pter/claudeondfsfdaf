@@ -2,18 +2,21 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { $ } from "bun"
 import { createHash } from "node:crypto"
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
-import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Cause, ConfigProvider, Context, Effect, Exit, Layer, Scope } from "effect"
 import { HttpRouter } from "effect/unstable/http"
 import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
+import { UNATTENDED_KEY } from "@vectordevai/core/everywhere/frame"
 import { GIT_HARDENING, fetchRef, runnerGitEnvironment } from "@vectordevai/core/everywhere/git"
 import { branchFor } from "@vectordevai/core/everywhere/publish"
+import { Database } from "@vectordevai/core/database/database"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Global } from "@vectordevai/core/global"
 import { AppProcess } from "@vectordevai/core/process"
+import { SessionTable } from "@vectordevai/core/session/sql"
 import { createJobId } from "@vectordevai/schema/everywhere"
 import { GlobalBus } from "../../src/bus/global"
 import { Config } from "../../src/config/config"
@@ -25,12 +28,13 @@ import { InstanceStore } from "../../src/project/instance-store"
 import { Project } from "../../src/project/project"
 import { Event } from "../../src/server/event"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
+import { SessionID } from "../../src/session/schema"
 import { FileLock } from "../../src/tool/file-lock"
 import { Worktree } from "../../src/worktree"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, provideInstance, tmpdir } from "../fixture/fixture"
 import { useManagedPolicyFixture } from "../fixture/managed-policy"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import { waitGlobalBusEvent } from "../server/global-bus"
 
 // EV-12: Vector everywhere's unattended checkout, against real git in a disposable repository that has a start script
@@ -81,7 +85,15 @@ const observedProcess = Layer.effect(
   }),
 ).pipe(Layer.provide(Layer.merge(recorderLayer, LayerNode.compile(AppProcess.node))))
 const layer = LayerNode.compile(
-  LayerNode.group([Worktree.node, FSUtil.node, Git.node, Project.node, InstanceStore.node, recorderNode]),
+  LayerNode.group([
+    Worktree.node,
+    FSUtil.node,
+    Git.node,
+    Project.node,
+    InstanceStore.node,
+    Database.node,
+    recorderNode,
+  ]),
   [
     [InstanceStore.bootstrapNode, InstanceBootstrap.node],
     [AppProcess.node, observedProcess],
@@ -191,6 +203,32 @@ const UNSAFE = "The repository's git configuration can run programs. No unattend
 const BASE = "The base is not this job's fetched commit."
 const RESERVED = "This job's branch or folder is already reserved."
 const FAILED = "The unattended worktree could not be created. Its reservation is kept, so this job id is not reused."
+const RESET = "A Vector everywhere checkout cannot be reset; remove it instead."
+
+const hasBranch = Effect.fn("EverywhereWorktreeTest.hasBranch")(function* (cwd: string, branch: string) {
+  const service = yield* Git.Service
+  return (yield* service.run(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { cwd })).exitCode === 0
+})
+
+// The folders git lists as worktrees of the repository, compared as FileLock compares folders.
+const worktrees = (cwd: string) =>
+  git(cwd, ["worktree", "list", "--porcelain"]).pipe(
+    Effect.map((text) =>
+      text
+        .split("\n")
+        .filter((line) => line.startsWith("worktree "))
+        .map((line) => FileLock.key(line.slice("worktree ".length))),
+    ),
+  )
+
+// Positive control: plain git in this repository fires its hooks, so a marker left later is a hook that ran.
+const control = Effect.fn("EverywhereWorktreeTest.control")(function* (cwd: string, hook: string) {
+  const service = yield* Git.Service
+  yield* service.run(["branch", "vector/control"], { cwd })
+  expect(yield* Effect.promise(() => present(hook))).toBe(true)
+  yield* git(cwd, ["branch", "-D", "vector/control"])
+  yield* Effect.promise(() => rm(hook))
+})
 
 describe("Worktree.createUnattended", () => {
   afterEach(() => disposeAllInstances())
@@ -570,6 +608,225 @@ describe("Worktree.createUnattended", () => {
           service.run(["show-ref", "--verify", "--quiet", `refs/heads/${input.branch}`], { cwd: f.ctx.directory }),
         )
         expect(ref.exitCode).toBe(1)
+      }),
+    { git: true },
+  )
+})
+
+// EV-12 hardening: a Vector everywhere checkout is told apart by where it is, never by git. The owner-only remove and
+// reset routes reach Worktree.remove and Worktree.reset for any folder, so a job's checkout is removed with git
+// hardened as a task's is, and only its own vector/ve-* branch goes; a reset is refused before anything runs; and a
+// later create sweeps this project's checkouts nothing has touched for a week. Ordinary worktrees are unchanged.
+describe("Worktree.remove, Worktree.reset and the sweep of Vector everywhere checkouts (EV-12)", () => {
+  afterEach(() => disposeAllInstances())
+
+  it.instance(
+    "remove without a reserved branch runs no hook and deletes only the job's own branch",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const worktree = yield* Worktree.Service
+        yield* control(f.ctx.directory, f.hook)
+
+        // The repository's core.hooksPath (.husky, committed and checked out in the job's checkout too).
+        const first = yield* create(yield* job(f.base))
+        expect(yield* worktree.remove({ directory: first.directory })).toBe(true)
+        expect(yield* Effect.promise(() => present(first.directory))).toBe(false)
+        expect(yield* hasBranch(f.ctx.directory, first.branch)).toBe(false)
+        expect(yield* worktrees(f.ctx.directory)).not.toContain(FileLock.key(first.directory))
+        expect(yield* Effect.promise(() => present(f.hook))).toBe(false)
+
+        // The job switched its checkout to another branch, which may be anyone's: it stays.
+        const switched = yield* create(yield* job(f.base))
+        yield* git(switched.directory, ["switch", "--quiet", "-c", "feature/kept"])
+        expect(yield* worktree.remove({ directory: switched.directory })).toBe(true)
+        expect(yield* Effect.promise(() => present(switched.directory))).toBe(false)
+        expect(yield* hasBranch(f.ctx.directory, "feature/kept")).toBe(true)
+        expect(yield* Effect.promise(() => present(f.hook))).toBe(false)
+
+        // The repository's own .git/hooks instead.
+        yield* git(f.ctx.directory, ["config", "--unset", "core.hooksPath"])
+        for (const name of ["post-checkout", "reference-transaction"])
+          yield* FSUtil.Service.use((fs) =>
+            fs.writeWithDirs(
+              path.join(f.ctx.directory, ".git", "hooks", name),
+              `#!/bin/sh\necho "$0 $PWD" >> '${f.hook.replaceAll("\\", "/")}'\n`,
+              0o755,
+            ),
+          ).pipe(Effect.orDie)
+        yield* control(f.ctx.directory, f.hook)
+        const second = yield* create(yield* job(f.base))
+        expect(yield* worktree.remove({ directory: second.directory })).toBe(true)
+        expect(yield* Effect.promise(() => present(second.directory))).toBe(false)
+        expect(yield* hasBranch(f.ctx.directory, second.branch)).toBe(false)
+        expect(yield* Effect.promise(() => present(f.hook))).toBe(false)
+        expect(yield* Effect.promise(() => present(f.start))).toBe(false)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "reset of a job's checkout, or of a folder in it, is refused before any git, hook or start script runs",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const worktree = yield* Worktree.Service
+        const recorder = yield* Recorder
+        const made = yield* create(yield* job(f.base))
+        yield* Effect.promise(() => writeFile(path.join(made.directory, "a.txt"), "job\n"))
+        yield* control(f.ctx.directory, f.hook)
+        recorder.calls.length = 0
+
+        // Marked, so the reset's own commands (and a start script it forked) are told apart from the instance's.
+        for (const directory of [made.directory, path.join(made.directory, ".husky")]) {
+          const exit = yield* Effect.exit(worktree.reset({ directory }).pipe(Effect.provideService(Marked, true)))
+          if (Exit.isSuccess(exit)) throw new Error(`reset ${directory}`)
+          const error = Cause.squash(exit.cause)
+          expect(error).toBeInstanceOf(Worktree.ResetFailedError)
+          expect((error as Error).message).toBe(RESET)
+        }
+        expect(recorder.calls.filter((call) => call.marked)).toEqual([])
+        expect(yield* Effect.promise(() => readFile(path.join(made.directory, "a.txt"), "utf8"))).toBe("job\n")
+        expect(yield* Effect.promise(() => present(f.hook))).toBe(false)
+        expect(yield* Effect.promise(() => present(f.start))).toBe(false)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "the next create sweeps this project's job checkouts nothing touched for a week, and nothing else",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const recorder = yield* Recorder
+        const project = yield* Project.Service
+        const { db } = yield* Database.Service
+        const day = 24 * 60 * 60 * 1000
+        // A folder, its .git marker and its git index and HEAD, as nothing had touched them for `days`.
+        const age = (folder: string, days: number) =>
+          Effect.promise(async () => {
+            const when = new Date(Date.now() - days * day)
+            const admin = path.join(f.ctx.directory, ".git", "worktrees", path.basename(folder))
+            for (const file of [path.join(admin, "index"), path.join(admin, "HEAD"), path.join(folder, ".git")])
+              if (await present(file)) await utimes(file, when, when)
+            await utimes(folder, when, when)
+          })
+        // A session in `directory` last updated `days` ago: the job's own root session when `jid` is given (its
+        // unattended mark names the job), one below `parent`, or else another root session (one continued from it).
+        const session = Effect.fn("EverywhereWorktreeTest.session")(function* (
+          directory: string,
+          days: number,
+          owner: { jid?: string; parent?: SessionID } = {},
+        ) {
+          const id = SessionID.descending()
+          yield* db
+            .insert(SessionTable)
+            .values({
+              id,
+              project_id: f.ctx.project.id,
+              parent_id: owner.parent,
+              slug: id,
+              directory,
+              title: "EV-12 sweep",
+              version: "test",
+              metadata: owner.jid
+                ? { [UNATTENDED_KEY]: { by: "everywhere", jid: owner.jid, platform: "slack" } }
+                : undefined,
+              time_created: Date.now() - days * day,
+              time_updated: Date.now() - days * day,
+            })
+            .run()
+            .pipe(Effect.orDie)
+          return id
+        })
+        yield* control(f.ctx.directory, f.hook)
+
+        // Every create sweeps, so the checkouts are all made before anything is aged.
+        const staleInput = yield* job(f.base)
+        const stale = yield* create(staleInput)
+        const fresh = yield* create(yield* job(f.base))
+        const usedInput = yield* job(f.base)
+        const used = yield* create(usedInput)
+        const continued = yield* create(yield* job(f.base))
+        // The job's own session and one below it, last updated 8 days ago, do not keep its checkout.
+        const own = yield* session(stale.directory, 8, { jid: staleInput.jid })
+        yield* session(stale.directory, 8, { parent: own })
+        // The job's own session updated a day ago, in a folder below the checkout, does.
+        yield* session(path.join(used.directory, "packages", "app"), 1, { jid: usedInput.jid })
+        // So does a session continued from the job, however old.
+        yield* session(continued.directory, 8)
+        // A reserved folder git does not know (a create that failed after its mkdir), with the job's branch left.
+        const loose = createJobId(Date.now())
+        const looseFolder = path.join(f.root, loose)
+        yield* Effect.promise(() => mkdir(looseFolder, { recursive: true }))
+        yield* git(f.ctx.directory, ["branch", branchFor(loose), f.base])
+        // A branch under vector/ that is no job's.
+        yield* git(f.ctx.directory, ["branch", "vector/other", f.base])
+        // Old folders outside <data>/everywhere-worktree/<this project>: a task checkout and another project's job.
+        const task = path.join(Global.Path.data, "task-worktree", f.ctx.project.id, `ses_ev12${Date.now()}`)
+        const other = path.join(Global.Path.data, "everywhere-worktree", `ev12-${Date.now()}`, createJobId(Date.now()))
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            await removeFolder(task)
+            await removeFolder(path.dirname(other))
+          }),
+        )
+        for (const folder of [task, other]) yield* Effect.promise(() => mkdir(folder, { recursive: true }))
+        for (const folder of [stale.directory, used.directory, continued.directory, looseFolder, task, other])
+          yield* age(folder, 8)
+        yield* age(fresh.directory, 1)
+        const input = yield* job(f.base)
+        recorder.calls.length = 0
+
+        const next = yield* create(input)
+
+        expect(yield* Effect.promise(() => present(next.directory))).toBe(true)
+        expect(yield* Effect.promise(() => present(stale.directory))).toBe(false)
+        expect(yield* hasBranch(f.ctx.directory, stale.branch)).toBe(false)
+        expect(yield* worktrees(f.ctx.directory)).not.toContain(FileLock.key(stale.directory))
+        expect((yield* project.sandboxes(f.ctx.project.id)).map((item) => FileLock.key(item))).not.toContain(
+          FileLock.key(stale.directory),
+        )
+        expect(yield* Effect.promise(() => present(looseFolder))).toBe(false)
+        expect(yield* hasBranch(f.ctx.directory, branchFor(loose))).toBe(false)
+        for (const kept of [fresh, used, continued]) {
+          expect(yield* Effect.promise(() => present(kept.directory))).toBe(true)
+          expect(yield* hasBranch(f.ctx.directory, kept.branch)).toBe(true)
+        }
+        for (const folder of [task, other]) expect(yield* Effect.promise(() => present(folder))).toBe(true)
+        expect(yield* hasBranch(f.ctx.directory, "vector/other")).toBe(true)
+        expect(yield* Effect.promise(() => present(f.hook))).toBe(false)
+        expect(yield* Effect.promise(() => present(f.start))).toBe(false)
+        // The sweep ran git, and only as the create's own hardened git.
+        const swept = recorder.calls.filter((call) => call.marked)
+        expect(swept.some((call) => call.args.includes("worktree") && call.args.includes("remove"))).toBe(true)
+        for (const call of swept) expect(call.args.slice(0, GIT_HARDENING.length)).toEqual([...GIT_HARDENING])
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "an ordinary worktree's reset and remove are unchanged",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const worktree = yield* Worktree.Service
+        const directory = path.join(Global.Path.data, "worktree", f.ctx.project.id, `ev12-${Date.now().toString(36)}`)
+        yield* Effect.addFinalizer(() => Effect.promise(() => removeFolder(directory)))
+        yield* git(f.ctx.directory, ["worktree", "add", "--quiet", "-b", "feature/ordinary", directory, f.base])
+
+        // Reset still puts the default branch back and runs the project's start script there.
+        expect(yield* worktree.reset({ directory })).toBe(true)
+        expect(yield* Effect.promise(() => readFile(path.join(directory, "a.txt"), "utf8"))).toBe("head\n")
+        yield* pollWithTimeout(
+          Effect.promise(() => present(f.start)).pipe(Effect.map((ran) => (ran ? true : undefined))),
+          "The ordinary worktree's start script did not run.",
+        )
+
+        // Remove still deletes the folder and its branch, whatever the branch is called.
+        expect(yield* worktree.remove({ directory })).toBe(true)
+        expect(yield* Effect.promise(() => present(directory))).toBe(false)
+        expect(yield* hasBranch(f.ctx.directory, "feature/ordinary")).toBe(false)
       }),
     { git: true },
   )
