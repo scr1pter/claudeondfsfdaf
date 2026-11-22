@@ -19,12 +19,18 @@ import {
 import { FoundingMember } from "./FoundingMember"
 import "./model-plans.css"
 
-export type ModelPlansPreview = { config: ModelPlanConfig; status: ModelPlanStatus }
+/** Status's usage history (A32): each UTC date of this period so far, with its share of the month from 0 to 1. */
+export type UsageShare = { day: string; used: number }
+export type ModelPlansPreview = { config: ModelPlanConfig; status: ModelPlanStatus & { history?: UsageShare[] } }
 
 const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 })
 const price = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })
 const date = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" })
 const time = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })
+const stripDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+const DAY_MS = 86_400_000
+/** As many days as the desktop's Settings → Usage strip (codium-usage-model.ts HISTORY_STRIP_DAYS). */
+const HISTORY_STRIP_DAYS = 31
 
 export function ModelPlans(props: { accessToken: string; preview?: ModelPlansPreview | true }) {
   const preview: ModelPlansPreview | undefined =
@@ -63,7 +69,11 @@ export function ModelPlans(props: { accessToken: string; preview?: ModelPlansPre
         signal: controller.signal,
       })
         .then((response) => readAccountApiResponse(response, "Vector could not load your model plan. Try again."))
-        .then(readModelPlanStatus),
+        .then((value) => {
+          // The shared reader keeps the fields every page uses; this page alone draws the usage history.
+          const history = readUsageHistory(value.history)
+          return { ...readModelPlanStatus(value), ...(history ? { history } : {}) }
+        }),
     ])
       .then(([config, status]) => {
         if (!controller.signal.aborted) setData({ config, status })
@@ -92,6 +102,7 @@ export function ModelPlans(props: { accessToken: string; preview?: ModelPlansPre
   const caps = monthly && CodiumPlan.isPlanId(monthly.id) ? ENTITLEMENTS[monthly.id] : undefined
   const listed = new Set(status?.listed)
   const meters = status?.meters
+  const strip = monthly ? usageStrip(status?.history) : undefined
 
   const openBilling = (request: ModelPlanAction) => {
     if (props.preview || !props.accessToken || pending.current || !data) return
@@ -260,6 +271,46 @@ export function ModelPlans(props: { accessToken: string; preview?: ModelPlansPre
               </div>
             )}
           </dl>
+          {strip && (
+            <figure className="model-plans-history">
+              <ol
+                aria-label="Codium usage by day"
+                style={{
+                  display: "flex",
+                  alignItems: "flex-end",
+                  gap: "2px",
+                  height: "48px",
+                  margin: 0,
+                  padding: 0,
+                  listStyle: "none",
+                }}
+              >
+                {strip.map((day) => (
+                  <li
+                    key={day.day}
+                    title={day.label}
+                    aria-label={day.label}
+                    style={{ flex: "1 1 0", height: "100%", display: "flex", alignItems: "flex-end" }}
+                  >
+                    <span
+                      style={{
+                        display: "block",
+                        width: "100%",
+                        height: `${day.height}%`,
+                        minHeight: day.height > 0 ? "2px" : 0,
+                        background: "currentColor",
+                        opacity: day.period ? 0.6 : 0.15,
+                      }}
+                    />
+                  </li>
+                ))}
+              </ol>
+              <figcaption>
+                Each bar is one day’s share of this month’s Codium usage, by UTC date. It counts all your Codium work,
+                wherever it ran.
+              </figcaption>
+            </figure>
+          )}
           {status?.founding && !preview && (
             <FoundingMember accessToken={props.accessToken} number={status.founding.number} />
           )}
@@ -437,6 +488,58 @@ export function ModelPlans(props: { accessToken: string; preview?: ModelPlansPre
       )}
     </section>
   )
+}
+
+/**
+ * Status's `history` as this page reads it: each well-formed UTC date once, with a share of the month from 0 to 1.
+ * Anything malformed is dropped; nothing is left, nothing is drawn.
+ */
+export function readUsageHistory(value: unknown): UsageShare[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const shares = new Map<string, number>()
+  for (const entry of value.slice(0, 62)) {
+    if (!entry || typeof entry !== "object") continue
+    const day: unknown = Reflect.get(entry, "day")
+    const used: unknown = Reflect.get(entry, "used")
+    if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(`${day}T00:00:00Z`)))
+      continue
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || used > 1) continue
+    shares.set(day, used)
+  }
+  return shares.size ? [...shares].map(([day, used]) => ({ day, used })) : undefined
+}
+
+/**
+ * The account page's usage strip, as the desktop's Settings → Usage draws it (A32): the last 31 UTC dates up to the
+ * newest one in the history, each a day's share of this month as a whole percent ("<1%" when it rounds to 0), its bar
+ * scaled to the busiest day. Dates before the period have no share. Percentages only: never tokens or prices.
+ */
+export function usageStrip(history: unknown) {
+  const days = readUsageHistory(history)
+  if (!days) return undefined
+  const shares = new Map(days.map((entry) => [entry.day, entry.used]))
+  const dates = [...shares.keys()].sort()
+  const first = dates[0]!
+  const last = Date.parse(`${dates[dates.length - 1]!}T00:00:00Z`)
+  const peak = Math.max(0.01, ...shares.values())
+  return Array.from({ length: HISTORY_STRIP_DAYS }, (_, index) => {
+    const at = last - (HISTORY_STRIP_DAYS - 1 - index) * DAY_MS
+    const day = new Date(at).toISOString().slice(0, 10)
+    const used = shares.get(day)
+    const period = day >= first
+    const share =
+      used === undefined
+        ? period
+          ? "not available"
+          : "before this period"
+        : `${used < 0.005 ? "<1%" : `${Math.round(used * 100)}%`} of this month`
+    return {
+      day,
+      label: `${stripDate.format(at)}: ${share}`,
+      period,
+      height: used === undefined ? 0 : Math.round((used / peak) * 100),
+    }
+  })
 }
 
 function UsageRow(props: { label: string; left: number | undefined; detail?: string }) {

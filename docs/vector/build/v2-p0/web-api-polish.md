@@ -132,3 +132,54 @@ and each check downloaded the whole snapshot (`share/snapshot.ts` `readSnapshot`
 done on branch web-api-polish (ETag and 304 after every check; drafted SQL `meta` action for the owner)."
 
 Runs: (to record by the Bun-turn holder)
+
+## 2026-11-21: website-cli-codium-polish, the account usage strip and the `vector codium` vote line
+
+**Before.** The website account page (`packages/web/src/components/marketing/account/ModelPlans.tsx`) showed this
+month's share, today's share, meters, the forecast and the ramp, but no usage history, although the status API answers
+`history` (`api/_lib/model-plan-status.ts`) and the desktop draws it (Settings → Usage). `vector codium` never mentioned
+the roadmap vote, which the desktop shows as Settings › Roadmap vote when the plan includes the listed `vote`.
+
+**Change.**
+
+- Account page: a strip of the last 31 UTC dates up to the newest one in `history`, one bar per date scaled to the
+  busiest day, each labelled "Nov 3: 25% of this month" ("<1%" when it rounds to 0, "before this period" before the
+  period's first date, "not available" for a missing date inside it), with the desktop's caption. Shown only with a
+  plan and a well-formed history; hidden otherwise. Percentages only. The shared status reader
+  (`packages/web/src/lib/model-plans.ts`, not in this branch's files) drops `history`, so this page reads it from the
+  same response itself (`readUsageHistory`, `usageStrip`, exported from `ModelPlans.tsx`). Styles are inline because
+  `model-plans.css` is not in this branch's files.
+- `vector codium`: `codiumVoteLine(status)` prints "Your plan includes the roadmap vote: open Settings › Roadmap vote
+  in Vector." when the signed-in, readable status has a plan, lists `vote` and its entitlements say `vote: true` (the
+  desktop's `roadmapTab` rule, plus the listing); nothing otherwise.
+- Not added: the `/docs/codium` vote line. It is public website copy saying a perk exists, so it is the owner's
+  (public-copy-O1-O9, open-items OWNER #27). Recommendation: add it only once `vote` is publicly listed.
+
+**Lead rulings (recorded here).** 31 days, as the desktop's `HISTORY_STRIP_DAYS` (the triage said "30-day"; the
+desktop's math is reused so both strips show the same dates). The tab is named by its real label, "Roadmap vote".
+
+**Tests.**
+
+- `packages/web/test/model-plans-history.test.ts` (new): "a status with history draws a bar per day with its share in
+  percent, never tokens or dollars"; "no history, an empty or malformed one, or no plan: no strip"; "the strip ends on
+  the newest date, marks dates before the period and scales bars to the busiest day". Red on main: `usageStrip` is not
+  exported and no strip is drawn.
+- `packages/engine/test/cli/models-codium.test.ts`: "vector codium names the roadmap vote only when the signed-in plan
+  includes the listed vote" (a fake status decoded by `ModelPlanStatus.fromRemote`). Red on main: `codiumVoteLine` is
+  not exported.
+- `packages/app/src/features/economics/codium-no-figures.test.ts` is untouched and still applies.
+- Mutations (to record): drop the history guard in `usageStrip` (`if (!days) return undefined`): "no history ... no
+  strip" goes red (the render throws on an empty history). Drop the vote check in `codiumVoteLine`
+  (`status.entitlements?.vote !== true`): the "not included" case goes red. Restore and record the sha256 of
+  `ModelPlans.tsx` and `codium.ts`.
+
+Runs: (to record by the Bun-turn holder)
+
+## Owner items to report
+
+- 24-playbook: a usage figure per playbook (stage count and task size in the playbook record, from
+  `script/playbooks-publish.ts`), or drop the playbook band from v2. Until then `kind: "playbook"` answers 400
+  `CODIUM_ESTIMATE_KIND`. Recommendation: drop it from v2 and record the descope in codium-deviations.
+- The `/docs/codium` vote line (public-copy-O1-O9): public copy, the owner's.
+- Re-applying `docs/vector/owner-actions/sql/public-shares.sql` in Supabase to add the `meta` action. After that, a
+  later change may switch the share GET to `meta` plus the ETag compare.

@@ -7,6 +7,16 @@ import { effectCmd } from "../effect-cmd"
 import { UI } from "../ui"
 import { tokenMarked } from "../vector-account"
 
+/**
+ * The roadmap vote line (WP A34): only when the signed-in account's status lists the vote and its plan includes it, as
+ * the desktop's Roadmap vote tab shows (roadmapTab); nothing otherwise. vectordev.ai still decides every vote.
+ */
+export function codiumVoteLine(status: ModelPlanStatus.Status) {
+  if (!status.signedIn || status.error || !status.plan) return undefined
+  if (!status.listed?.includes("vote") || status.entitlements?.vote !== true) return undefined
+  return "Your plan includes the roadmap vote: open Settings › Roadmap vote in Vector."
+}
+
 /** Public Actions logs never contain account status, plan names or usage notices. */
 export const codiumStatus = Effect.fn("Cli.codium")(function* (
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -29,6 +39,8 @@ export const codiumStatus = Effect.fn("Cli.codium")(function* (
     : yield* Effect.promise(() => ModelPlanStatus.salesOpen(ModelPlans.plansCatalog))
   UI.println(UI.Style.TEXT_NORMAL_BOLD + "Vector Codium" + UI.Style.TEXT_NORMAL)
   for (const line of ModelPlanStatus.describe(status)) UI.println(line)
+  const vote = codiumVoteLine(status)
+  if (vote) UI.println(vote)
   if (!status.signedIn && open) UI.println(`See plans: ${ModelPlanStatus.PURCHASE_URL}`)
   if (!status.signedIn && open === false) UI.println("Vector Codium is not available right now.")
   // Codium accepts only a grant minted for a Vector client; a token copied from the website reads status but

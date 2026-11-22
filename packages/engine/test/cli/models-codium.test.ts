@@ -1,6 +1,8 @@
 // The `vector models` line for Vector Codium, from the listing the engine provider builds (A20). Pure: no process.
 import { expect, test } from "bun:test"
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { ModelPlans } from "@vectordevai/core/model-plans"
+import { codiumVoteLine } from "../../src/cli/cmd/codium"
 import { codiumLines, modelForOutput } from "../../src/cli/cmd/models"
 import { fromModelPlans } from "../../src/provider/provider"
 
@@ -70,4 +72,41 @@ test("verbose Codium model JSON marks billing instead of advertising zero prices
   expect(modelForOutput("vector-plan", model)).toEqual({ id: "test", billing: "codium", limit: { context: 100000 } })
   expect(modelForOutput("own-provider", model)).toBe(model)
   expect(model).toHaveProperty("cost")
+})
+
+test("vector codium names the roadmap vote only when the signed-in plan includes the listed vote", () => {
+  // website-cli-codium-polish: the line follows the desktop's Roadmap vote tab (WP A34). The status is a fake, decoded
+  // the way fetchStatus decodes vectordev.ai's answer.
+  const remote = {
+    enabled: true,
+    access: true,
+    plan: { id: "vector-100", name: "Max", renewsAt: 1_790_000_000_000, cancelAtPeriodEnd: false },
+    purchased: { bought: false },
+    empty: false,
+    low: false,
+  }
+  const status = (body: Record<string, unknown>) => ModelPlanStatus.fromRemote(remote, { ...remote, ...body })
+  const voting = status({ listed: ["vote"], entitlements: { vote: true, nominate: false } })
+  expect(codiumVoteLine(voting)).toBe("Your plan includes the roadmap vote: open Settings › Roadmap vote in Vector.")
+  // Not listed, not included, or listed without the plan's answer: no line.
+  for (const body of [
+    {},
+    { listed: ["vote"], entitlements: { vote: false } },
+    { listed: [], entitlements: { vote: true } },
+    { listed: ["vote"] },
+  ])
+    expect(codiumVoteLine(status(body))).toBeUndefined()
+  // Signed out, a status that could not be read, or no plan: no line either.
+  const signedOut = {
+    signedIn: false,
+    enabled: true,
+    access: false,
+    purchased: { bought: false },
+    empty: false,
+    low: false,
+  }
+  expect(codiumVoteLine(signedOut)).toBeUndefined()
+  expect(codiumVoteLine({ ...voting, error: "Vector could not load your Codium usage." })).toBeUndefined()
+  expect(codiumVoteLine({ ...voting, plan: undefined })).toBeUndefined()
+  expect(codiumVoteLine(voting)).not.toMatch(/\d|credit|\$|token/i)
 })
