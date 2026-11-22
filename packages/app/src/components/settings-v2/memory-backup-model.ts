@@ -1,5 +1,6 @@
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { Vault } from "@vectordevai/schema/vault"
+import { VaultRestore } from "@vectordevai/schema/vault-restore"
 import type { VaultRestoreResult, VaultStatus, VaultVersions } from "@/context/platform"
 
 /*
@@ -82,18 +83,14 @@ export function nextLine(status: VaultStatus, now: number) {
 
 /**
  * What a restore did, as one line. "As before" is memory's: learned skills and workflow insights always come back as
- * proposals for review (B10), whatever they were when the backup was made.
+ * proposals for review (B10), whatever they were when the backup was made. What came back is worded by the phrases the
+ * CLI shares (@vectordevai/schema/vault-restore, R45a); what was left out and the notes are the tab's own.
  */
 export function restoreLine(result: VaultRestoreResult) {
   const totals = result.totals
   if (!result.ok || !totals) return result.message
-  // A restore of learned content only names no memory, so "0 in use, 0 waiting … as before" would say nothing.
-  const memory = totals.active || totals.pinned || totals.waiting || !(totals.skills || totals.insights)
   const parts = [
-    memory ? `${totals.active} in use${totals.pinned ? ` (${totals.pinned} pinned)` : ""}` : undefined,
-    memory ? `${totals.waiting} waiting for your review as before` : undefined,
-    totals.skills ? `${totals.skills} learned skill${totals.skills === 1 ? "" : "s"} to review` : undefined,
-    totals.insights ? `${totals.insights} workflow insight${totals.insights === 1 ? "" : "s"} to review` : undefined,
+    ...VaultRestore.restoredParts(totals),
     totals.known ? `${totals.known} already in memory` : undefined,
     totals.refused ? `${totals.refused} refused (forgotten here, or past what may wait for review)` : undefined,
   ].filter((part): part is string => part !== undefined)

@@ -30,7 +30,7 @@ export type Send = (url: string, init: RequestInit) => Promise<Response>
 
 const BRANCH = "refs/heads/main"
 const LOCAL = "refs/vault/main"
-const README = `# Brain Vault\n\nEncrypted backups of a Vector Brain, made by \`vector vault backup --github\`.\n\nEverything here is encrypted on the computer that made it. Keep this repository private, and keep your recovery\ncode: without it these backups cannot be restored, by you or by anyone else.\n`
+const README = `# Brain Vault\n\nEncrypted backups of a Vector Brain, made by Vector's Brain Vault (the desktop app or \`vector vault backup --github\`).\n\nEverything here is encrypted on the computer that made it. Keep this repository private, and keep your recovery\ncode: without it these backups cannot be restored, by you or by anyone else.\n`
 const DELETED = `# Brain Vault\n\nThis vault was deleted. Delete the repository on GitHub to remove its history too.\n`
 const IDENTITY = {
   GIT_AUTHOR_NAME: "Vector Brain Vault",
