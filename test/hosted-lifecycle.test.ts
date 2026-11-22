@@ -16,6 +16,7 @@ import { mintDownloadToken } from "../api/_lib/hosted-tokens"
 import { HOSTED_DISK_GB_MAX } from "../api/_lib/hosted-rates"
 import {
   hostedDiskDueKey,
+  hostedDiskNoticeKey,
   hostedDownloadEgressKey,
   hostedDownloadUploadedKey,
   hostedGenerationKey,
@@ -24,7 +25,7 @@ import {
   hostedUsageKey,
   readSessionRecord,
 } from "../api/_lib/hosted-sessions"
-import { ledgerBackend, type LedgerBackend } from "./hosted-fixture"
+import { ledgerBackend, SERVICE_ROLE, SUPABASE_ORIGIN, type LedgerBackend } from "./hosted-fixture"
 import {
   ACCOUNT_ID,
   DAY,
@@ -85,10 +86,15 @@ const beat = (w: HostedWorld, id: string, body: Record<string, unknown>, fetcher
  * Moves the account to `patch` and runs the `hosted` provisioner's work on the change, as the outbox does (with the
  * fake clock and provider; the provisioner itself passes the real ones).
  */
-async function transition(w: HostedWorld, patch: Partial<EntitlementSnapshot>, cause: TransitionCause = "owner") {
+async function transition(
+  w: HostedWorld,
+  patch: Partial<EntitlementSnapshot>,
+  cause: TransitionCause = "owner",
+  options: HostedWorld["options"] = w.options,
+) {
   const from = w.snapshot()
   const to = w.setSnapshot(patch)
-  await applyHostedTransition({ account: ACCOUNT_ID, from, to, cause }, w.options)
+  await applyHostedTransition({ account: ACCOUNT_ID, from, to, cause }, options)
   return to
 }
 
@@ -580,5 +586,227 @@ describe("download-only starts in §4.4's row (H1a)", () => {
     await endedWithDisk(other)
     process.env.VECTOR_HOSTED_MIN_GENERATION = "three"
     expect((await startDownload(other)).status).toBe(201)
+  })
+})
+
+// P1-10: the kept disks' notice (§4.4 "kept 14 days for download (with a notice)"), sent once from the transition that
+// set the date, or by the nightly job when that send failed. Resend and Supabase's admin API are fakes; every address
+// is an example.com one.
+describe("the kept disks' notice (P1-10)", () => {
+  const ADDRESS = "subscriber@example.com"
+  const SENDER = "Vector <notices@example.com>"
+  const ENDED = { state: "ended", reason: "canceled" } as const
+  const noticeDate = (at: number) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }).format(at)
+  const due = (w: HostedWorld) => w.fakes.store.zset(hostedDiskDueKey()).get(ACCOUNT_ID)
+  const marker = (w: HostedWorld) => w.fakes.store.get(hostedDiskNoticeKey(ACCOUNT_ID))
+
+  /** Resend's key and the sender, as the vault notice and purchase confirmations use them (Supabase's are the world's). */
+  function noticeOn(overrides: Record<string, string | undefined> = {}) {
+    restore()
+    restore = hostedSessionEnvironment({ RESEND_API_KEY: "re_fixture_notice", VECTOR_PURCHASE_EMAIL_FROM: SENDER, ...overrides })
+  }
+
+  /**
+   * The world's options with Supabase's admin API answering the account's identity (the address the notice goes to),
+   * recording each identity looked up and each email's idempotency key and raw body on its way to the fake Resend.
+   */
+  function noticed(w: HostedWorld) {
+    const lookups: string[] = []
+    const keys: string[] = []
+    const bodies: string[] = []
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const headers = new Headers(init?.headers)
+      if (url.origin === SUPABASE_ORIGIN && url.pathname.startsWith("/auth/v1/admin/users/")) {
+        if (headers.get("apikey") !== SERVICE_ROLE || headers.get("authorization") !== `Bearer ${SERVICE_ROLE}`)
+          return new Response("unauthorized", { status: 401 })
+        const id = decodeURIComponent(url.pathname.slice("/auth/v1/admin/users/".length))
+        lookups.push(id)
+        return id === ACCOUNT_ID ? Response.json({ id, email: ADDRESS }) : new Response("{}", { status: 404 })
+      }
+      if (url.href === "https://api.resend.com/emails") {
+        keys.push(headers.get("idempotency-key") ?? "")
+        bodies.push(String(init?.body ?? ""))
+      }
+      return w.fetcher(input, init)
+    }) as typeof fetch
+    return { options: { ...w.options, fetcher }, lookups, keys, bodies }
+  }
+
+  test("(a) an ended plan with a computer emails the date once; a replay of the transition sends none", async () => {
+    noticeOn()
+    const w = await hostedWorld(ledger)
+    const notice = noticed(w)
+    await running(w)
+    const from = w.snapshot()
+    const to = w.setSnapshot(ENDED)
+    const change = { account: ACCOUNT_ID, from, to, cause: "ended" as const }
+    await applyHostedTransition(change, notice.options)
+    const until = due(w)!
+    expect(until).toBe(w.fakes.clock.now + Hosted.ENDED_DISK_DAYS * DAY)
+    expect(w.fakes.mail.sent).toHaveLength(1)
+    const mail = w.fakes.mail.sent[0]!
+    expect(mail.from).toBe(SENDER)
+    expect(mail.to as unknown).toEqual([ADDRESS])
+    expect(mail.subject).toBe(`Your cloud computer's files are kept until ${noticeDate(until)}`)
+    // The date, how to download (the app's own labels) and that the disks are deleted after it.
+    expect(mail.text).toContain(`Its disks are kept until ${noticeDate(until)} so you can download your files.`)
+    expect(mail.text).toContain(`choose "Download your files" under "Your cloud computer's files"`)
+    expect(mail.text).toContain("After that date Vector deletes the disks")
+    expect(notice.lookups).toEqual([ACCOUNT_ID])
+    expect(notice.keys).toEqual([`hosted-disk-notice-${ACCOUNT_ID}-${until}`])
+    // Recorded for that date, kept a day past it.
+    expect(marker(w)).toBe(String(until))
+    expect(w.fakes.store.pttl(hostedDiskNoticeKey(ACCOUNT_ID))).toBe(until - w.fakes.clock.now + DAY)
+    // The outbox replaying the change, and the sweep's catch-up, find the date set: no second email.
+    w.advance(MINUTE)
+    await applyHostedTransition(change, notice.options)
+    await applyHostedTransition({ account: ACCOUNT_ID, to: w.snapshot(), cause: "ended" }, notice.options)
+    expect(due(w)).toBe(until)
+    expect(w.fakes.mail.sent).toHaveLength(1)
+    // Nor does the nightly job: the notice for this date is recorded.
+    w.advance(DAY)
+    expect((await runHostedNightly(notice.options)).noticed).toBe(0)
+    expect(w.fakes.mail.sent).toHaveLength(1)
+  })
+
+  test("(b) a plan that comes back sends nothing and forgets the notice; a later end emails the new date", async () => {
+    noticeOn()
+    const w = await hostedWorld(ledger)
+    const notice = noticed(w)
+    await running(w)
+    await transition(w, ENDED, "ended", notice.options)
+    const first = due(w)!
+    expect(w.fakes.mail.sent).toHaveLength(1)
+    w.advance(2 * DAY)
+    await transition(w, { state: "active", reason: undefined }, "first_payment", notice.options)
+    expect(w.fakes.mail.sent).toHaveLength(1)
+    expect(due(w)).toBeUndefined()
+    expect(marker(w)).toBeUndefined()
+    w.advance(3 * DAY)
+    await transition(w, ENDED, "ended", notice.options)
+    const second = due(w)!
+    expect(second).toBe(first + 5 * DAY)
+    expect(w.fakes.mail.sent).toHaveLength(2)
+    expect(w.fakes.mail.sent[1]!.text).toContain(`kept until ${noticeDate(second)}`)
+    expect(notice.keys).toEqual([
+      `hosted-disk-notice-${ACCOUNT_ID}-${first}`,
+      `hosted-disk-notice-${ACCOUNT_ID}-${second}`,
+    ])
+    expect(marker(w)).toBe(String(second))
+  })
+
+  test("(c) account deletion (closing) sends nothing and erases the notice's record (P5)", async () => {
+    noticeOn()
+    const quiet = await hostedWorld(ledger)
+    const quietNotice = noticed(quiet)
+    await running(quiet)
+    await transition(quiet, { state: "ended", reason: "closing" }, "closing", quietNotice.options)
+    expect(quiet.fakes.mail.sent).toEqual([])
+    expect(quietNotice.lookups).toEqual([])
+
+    const w = await hostedWorld(ledger)
+    const notice = noticed(w)
+    await running(w)
+    await transition(w, ENDED, "ended", notice.options)
+    expect(marker(w)).toBe(String(due(w)))
+    await transition(w, { state: "ended", reason: "closing" }, "closing", notice.options)
+    expect(w.fakes.mail.sent).toHaveLength(1)
+    expect(marker(w)).toBeUndefined()
+  })
+
+  test("(d) a lost dispute and a refund offer no download, so neither the end nor the night sends a notice", async () => {
+    noticeOn()
+    const lost = await hostedWorld(ledger)
+    const lostNotice = noticed(lost)
+    await running(lost)
+    await transition(lost, { state: "frozen", reason: "disputed" }, "disputed", lostNotice.options)
+    await transition(lost, { state: "ended", reason: "disputed" }, "ended", lostNotice.options)
+    expect(due(lost)).toBe(lost.fakes.clock.now + Hosted.LOST_DISPUTE_DISK_DAYS * DAY)
+    lost.advance(DAY)
+    expect((await runHostedNightly(lostNotice.options)).noticed).toBe(0)
+    expect(lost.fakes.mail.sent).toEqual([])
+    expect(lostNotice.lookups).toEqual([])
+    expect(marker(lost)).toBeUndefined()
+
+    const refunded = await hostedWorld(ledger)
+    const refundedNotice = noticed(refunded)
+    await running(refunded)
+    await transition(refunded, { state: "ended", reason: "refunded" }, "refunded", refundedNotice.options)
+    expect(due(refunded)).toBe(refunded.fakes.clock.now + Hosted.ENDED_DISK_DAYS * DAY)
+    refunded.advance(DAY)
+    expect((await runHostedNightly(refundedNotice.options)).noticed).toBe(0)
+    expect(refunded.fakes.mail.sent).toEqual([])
+    expect(refundedNotice.lookups).toEqual([])
+  })
+
+  test("(e) the notice names no amount, price or currency", async () => {
+    noticeOn()
+    const w = await hostedWorld(ledger)
+    const notice = noticed(w)
+    await running(w)
+    // A move to a plan without a cloud computer is an end for the disks too, with a download from the current period.
+    await transition(w, { plan: "vector-50" }, "downgrade", notice.options)
+    expect(w.fakes.mail.sent).toHaveLength(1)
+    expect(notice.bodies).toHaveLength(1)
+    const { subject, text } = w.fakes.mail.sent[0]!
+    for (const copy of [subject, text, notice.bodies[0]!]) {
+      expect(copy).not.toContain("$")
+      expect(copy).not.toMatch(/\d\s*USD/i)
+      expect(copy).not.toMatch(/cents?\b/i)
+      expect(copy).not.toMatch(/\b(?:price|charged?|credits?|dollars?|EUR|GBP)\b/i)
+    }
+  })
+
+  test("(f) a send that fails at the transition records nothing; the next nightly job sends it once", async () => {
+    noticeOn()
+    const w = await hostedWorld(ledger)
+    const notice = noticed(w)
+    await running(w)
+    w.fakes.mail.fail = true
+    await transition(w, ENDED, "ended", notice.options)
+    const until = due(w)!
+    expect(until).toBe(w.fakes.clock.now + Hosted.ENDED_DISK_DAYS * DAY)
+    expect(w.fakes.mail.sent).toEqual([])
+    expect(notice.keys).toHaveLength(1)
+    expect(marker(w)).toBeUndefined()
+    w.advance(DAY)
+    w.fakes.mail.fail = false
+    expect((await runHostedNightly(notice.options)).noticed).toBe(1)
+    expect(w.fakes.mail.sent).toHaveLength(1)
+    // The date the transition set, under the same idempotency key as the failed send.
+    expect(w.fakes.mail.sent[0]!.text).toContain(`kept until ${noticeDate(until)}`)
+    expect(notice.keys).toEqual([`hosted-disk-notice-${ACCOUNT_ID}-${until}`, `hosted-disk-notice-${ACCOUNT_ID}-${until}`])
+    expect(marker(w)).toBe(String(until))
+    w.advance(DAY)
+    expect((await runHostedNightly(notice.options)).noticed).toBe(0)
+    expect(w.fakes.mail.sent).toHaveLength(1)
+  })
+
+  test("(g) with Resend or its sender not configured nothing is sent, and the transition still sets the date", async () => {
+    // The hosted world's own settings: no Resend key.
+    const w = await hostedWorld(ledger)
+    const notice = noticed(w)
+    await running(w)
+    await transition(w, ENDED, "ended", notice.options)
+    expect(due(w)).toBe(w.fakes.clock.now + Hosted.ENDED_DISK_DAYS * DAY)
+    w.advance(DAY)
+    expect((await runHostedNightly(notice.options)).noticed).toBe(0)
+    expect(w.fakes.mail.sent).toEqual([])
+    expect(notice.lookups).toEqual([])
+    expect(notice.keys).toEqual([])
+    expect(marker(w)).toBeUndefined()
+
+    // A key with no sender.
+    noticeOn({ VECTOR_PURCHASE_EMAIL_FROM: undefined })
+    const unsent = await hostedWorld(ledger)
+    const unsentNotice = noticed(unsent)
+    await running(unsent)
+    await transition(unsent, ENDED, "ended", unsentNotice.options)
+    expect(due(unsent)).toBe(unsent.fakes.clock.now + Hosted.ENDED_DISK_DAYS * DAY)
+    expect(unsent.fakes.mail.sent).toEqual([])
+    expect(unsentNotice.lookups).toEqual([])
+    expect(marker(unsent)).toBeUndefined()
   })
 })

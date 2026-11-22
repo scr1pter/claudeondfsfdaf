@@ -1944,6 +1944,11 @@ export async function hostedComputers(account: string, snapshot: EntitlementSnap
 
 /** Accounts whose computers' disks are to be deleted, scored by when (§4.4's ended and lost-dispute retention). */
 export const hostedDiskDueKey = () => codiumKey("hosted", "disk-due")
+/**
+ * The deletion date (ms) the subscriber was emailed about (hosted-crons.ts `sendHostedDiskNotice`, P1-10): set once the
+ * notice for that date is sent, lapsing a day after it; deleted when the plan comes back and on account deletion (P5).
+ */
+export const hostedDiskNoticeKey = (account: string) => codiumKey("hosted", "disk-notice", account)
 
 /**
  * The person deletes one of their computers and its saved disk. Refused while a session runs on it. This is also the

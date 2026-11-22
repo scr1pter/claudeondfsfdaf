@@ -46,6 +46,7 @@ import {
   hostedBeatKey,
   hostedComputersKey,
   hostedDiskDueKey,
+  hostedDiskNoticeKey,
   hostedDownloadEgressKey,
   hostedDownloadUploadedKey,
   hostedEgressKey,
@@ -425,8 +426,9 @@ function liveHosted(snapshot: EntitlementSnapshot | undefined) {
  * - frozen: every session stopped now; the disks are kept with no deletion date until the dispute closes;
  * - ended, or a plan without a cloud computer: every session stopped; the disks are kept 14 days for download (H1a's
  *   download-only start, whose first confirmed upload on each computer charges that retention to the final period,
- *   shorter when it cannot cover it), then deleted; after a lost dispute they are kept 30 days at Vector's cost, with no
- *   download.
+ *   shorter when it cannot cover it), then deleted, and the subscriber is emailed the date once (P1-10,
+ *   `sendHostedDiskNotice`); after a lost dispute they are kept 30 days at Vector's cost, with no download and no
+ *   notice.
  * A download-only session is left running while the plan still lets it download, and ended otherwise.
  */
 export async function applyHostedTransition(t: Transition, options: SessionOptions = {}) {
@@ -446,6 +448,8 @@ export async function applyHostedTransition(t: Transition, options: SessionOptio
       fetcher,
     )
     await store(["ZREM", hostedDiskDueKey(), t.account], fetcher)
+    // The notice was for the date just lifted: a later end sets a new date and sends again (P1-10).
+    await store(["DEL", hostedDiskNoticeKey(t.account)], fetcher)
   } else await store(["HDEL", hostedRosterKey(), t.account], fetcher)
 
   const access = hostedAccess(to, "on", now)
@@ -475,7 +479,118 @@ export async function applyHostedTransition(t: Transition, options: SessionOptio
   if (!computers.length) return
   const until =
     now + (to.state === "ended" && to.reason === "disputed" ? Hosted.LOST_DISPUTE_DISK_DAYS : Hosted.ENDED_DISK_DAYS) * DAY
-  await store(["ZADD", hostedDiskDueKey(), "NX", until, t.account], fetcher)
+  const added = await store(["ZADD", hostedDiskDueKey(), "NX", until, t.account], fetcher)
+  // The subscriber is emailed the date once, by the call that set it: a replay or the sweep's catch-up finds it set,
+  // and sends nothing. Only where the plan lets them download (`final` or `current`): a lost dispute, a refund, a fraud
+  // warning and an end by Vector offer no download, so they get no notice (lead ruling, P1-10). A notice that could
+  // not be sent now is sent by the nightly job; it never fails the transition.
+  if (added === 1 && downloadOffered(download)) await noticeDisk(t.account, until, options)
+}
+
+// ── The kept disks' notice (P1-10) ─────────────────────────────────────────────────────────────────────────────────
+
+const NOTICE_DATE = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" })
+
+/** Whether the plan lets the subscriber download the kept disks' files, so the notice has something to offer. */
+function downloadOffered(access: ReturnType<typeof hostedDownloadAccess>) {
+  return access === "final" || access === "current"
+}
+
+/**
+ * Supabase's admin API, for the address the notice goes to (the same settings and checks as vault-store.ts and
+ * hosted-ledger.ts read, which keep theirs private): https only, plain http to a loopback host outside production.
+ */
+function noticeSupabase() {
+  const url = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "") ?? ""
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? ""
+  const origin = URL.parse(url)
+  const local =
+    process.env.NODE_ENV !== "production" &&
+    process.env.VERCEL_ENV !== "production" &&
+    origin?.protocol === "http:" &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(origin.hostname)
+  if (
+    !key ||
+    !origin ||
+    origin.username ||
+    origin.password ||
+    origin.search ||
+    origin.hash ||
+    origin.pathname !== "/" ||
+    (origin.protocol !== "https:" && !local)
+  )
+    return undefined
+  return { url, key }
+}
+
+/**
+ * The kept disks' notice (§4.4 "kept 14 days for download (with a notice)", P1-10), modelled on the Brain Vault's
+ * read-only notice (vault-store.ts `sendVaultNotice`): the date the disks are deleted, how to download the files (the
+ * app's own labels) and that the disks are deleted after that date. No amount and no plan detail. The address comes
+ * from the account's Supabase identity: the hosted `account` is the Supabase user id, as the vault's `user` is (both
+ * are the provisioner's `t.account`). The idempotency key names the account and the date, so a send retried within
+ * Resend's window goes once. Answers `sent`; `gone` when the identity no longer exists (no one to tell); `unsent` when
+ * Resend, its sender or Supabase is not configured, or a call failed (the nightly job tries again). Never throws.
+ */
+export async function sendHostedDiskNotice(
+  account: string,
+  until: number,
+  options: SessionOptions = {},
+): Promise<"sent" | "gone" | "unsent"> {
+  const key = process.env.RESEND_API_KEY?.trim()
+  const from = process.env.VECTOR_PURCHASE_EMAIL_FROM?.trim()
+  const target = noticeSupabase()
+  if (!key || !from || !target) return "unsent"
+  const fetcher = options.fetcher ?? fetch
+  const identity = await fetcher(`${target.url}/auth/v1/admin/users/${encodeURIComponent(account)}`, {
+    headers: { apikey: target.key, authorization: `Bearer ${target.key}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => undefined)
+  if (identity?.status === 404) return "gone"
+  if (!identity?.ok) return "unsent"
+  const record = (await identity.json().catch(() => undefined)) as { id?: unknown; email?: unknown } | undefined
+  if (record?.id !== account || typeof record.email !== "string" || !record.email.includes("@")) return "unsent"
+  const date = NOTICE_DATE.format(until)
+  const response = await fetcher("https://api.resend.com/emails", {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
+    headers: {
+      authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+      "idempotency-key": `hosted-disk-notice-${account}-${until}`,
+    },
+    body: JSON.stringify({
+      from,
+      to: [record.email],
+      subject: `Your cloud computer's files are kept until ${date}`,
+      text: [
+        "Your Vector Codium plan no longer includes a cloud computer, so it runs no more sessions.",
+        `Its disks are kept until ${date} so you can download your files. In the Vector app, choose "Download your files" under "Your cloud computer's files": Vector starts the computer once to pack its files for download.`,
+        "After that date Vector deletes the disks and the files on them.",
+      ].join("\n"),
+    }),
+  }).catch(() => undefined)
+  return response?.ok ? "sent" : "unsent"
+}
+
+/**
+ * Sends the notice for `until` and records it (`hosted:disk-notice:<account>`, lapsing a day after the date), or leaves
+ * it unrecorded for the nightly job when it could not be sent. An identity that is gone is recorded too: there is no
+ * one to tell. Never throws, so a notice never fails the transition that set the date.
+ */
+async function noticeDisk(account: string, until: number, options: SessionOptions) {
+  const fetcher = options.fetcher ?? fetch
+  const clock = options.clock ?? Date.now
+  try {
+    const sent = await sendHostedDiskNotice(account, until, options)
+    if (sent === "unsent") return sent
+    await store(["SET", hostedDiskNoticeKey(account), String(until), "PX", Math.max(1, until - clock() + DAY)], fetcher)
+    return sent
+  } catch {
+    return "unsent" as const
+  }
 }
 
 /** The account's sessions whose computer may be running. */
@@ -551,6 +666,7 @@ export async function eraseAccountHosted(account: string, options: SessionOption
       hostedSuspendKey(account),
       hostedTrueUpKey(account),
       hostedArchivesKey(account),
+      hostedDiskNoticeKey(account),
     ],
     fetcher,
   )
@@ -571,6 +687,8 @@ export type NightlyResult = {
   charged: number
   trued: number
   budgets: number
+  /** Kept disks' notices sent by this pass (P1-10), the ones the transition could not send. */
+  noticed: number
   skipped: number
   failed: number
 }
@@ -583,7 +701,9 @@ export type NightlyResult = {
  *   `chargeNightly`);
  * - true-up: the block charges of sessions that ended since the last pass, on computers running nothing now, are
  *   lowered towards the provider's actual cost plus 10% and never below it (WP A51's `trueUpCharge`, M8);
- * - the budget figures of every account whose plan includes a cloud computer (`hostedBudget`).
+ * - the budget figures of every account whose plan includes a cloud computer (`hostedBudget`);
+ * - the kept disks' notices the transition could not send (P1-10): each account whose disks' date is still ahead, with
+ *   no notice recorded for that date, while its plan lets it download.
  */
 export async function runHostedNightly(options: CronOptions = {}): Promise<NightlyResult> {
   const fetcher = options.fetcher ?? fetch
@@ -592,7 +712,7 @@ export async function runHostedNightly(options: CronOptions = {}): Promise<Night
   const budget = options.budgetMs ?? 250_000
   const left = () => budget - (clock() - started)
   const day = utcDay(started - DAY)
-  const result: NightlyResult = { day, deleted: 0, charged: 0, trued: 0, budgets: 0, skipped: 0, failed: 0 }
+  const result: NightlyResult = { day, deleted: 0, charged: 0, trued: 0, budgets: 0, noticed: 0, skipped: 0, failed: 0 }
   const provider = options.provider === undefined ? hostedProvider() : options.provider
 
   // Deletions.
@@ -696,6 +816,32 @@ export async function runHostedNightly(options: CronOptions = {}): Promise<Night
         fetcher,
       )
       result.budgets++
+    } catch {
+      result.failed++
+    }
+  }
+
+  // Notices (P1-10): last, so they never take time from the deletions, charges or budget figures; one left for want of
+  // time is sent the next night.
+  let pending: unknown = []
+  try {
+    pending = await store(
+      ["ZRANGEBYSCORE", hostedDiskDueKey(), `(${started}`, "+inf", "WITHSCORES", "LIMIT", 0, 200],
+      fetcher,
+    )
+  } catch {
+    result.failed++
+  }
+  const dates = Array.isArray(pending) ? pending : []
+  for (let index = 0; index + 1 < dates.length; index += 2) {
+    if (left() <= 30_000) break
+    const account = dates[index]
+    const until = Number(dates[index + 1])
+    if (typeof account !== "string" || !Number.isSafeInteger(until) || until <= started) continue
+    try {
+      if ((await store(["GET", hostedDiskNoticeKey(account)], fetcher)) === String(until)) continue
+      if (!downloadOffered(hostedDownloadAccess(await readSnapshot(account, fetcher)))) continue
+      if ((await noticeDisk(account, until, { fetcher, clock })) === "sent") result.noticed++
     } catch {
       result.failed++
     }
