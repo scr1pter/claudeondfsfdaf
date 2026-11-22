@@ -36,13 +36,16 @@ function question(id: string, kind?: "handoff" | "check_in"): { name: string; de
     },
   }
 }
+type Fixture = { id: string; title?: string; parentID?: string; internal?: string; metadata?: unknown }
 function fixture() {
   const state = {
     now: 10_000,
     owned: true,
     viewed: true,
     auto: false as boolean | Promise<boolean>,
-    session: session as (typeof session & { internal?: string }) | undefined,
+    session: session as Fixture | undefined,
+    // Other sessions a lookup may read, such as a helper's conversation.
+    others: {} as Record<string, Fixture | undefined>,
     preferences: { agent: true, permissions: true, permissionSound: true },
     sounds: 0,
     notifications: [] as { title: string; href: string }[],
@@ -51,7 +54,7 @@ function fixture() {
     phones: [] as string[],
   }
   const controller = createAskNotificationController({
-    resolve: async () => state.session,
+    resolve: async (id) => (id === sessionID ? state.session : state.others[id]),
     autoResponds: () => state.auto,
     desktopOwns: () => state.owned,
     preferences: () => state.preferences,
@@ -243,4 +246,89 @@ test("closing a server while the phone-turn check waits fences every later alert
   expect(fake.state.phones).toEqual([])
   expect(fake.state.notifications).toEqual([])
   expect(fake.state.toasts).toEqual([])
+})
+
+// Track B B09: a running helper's ask reaches the phones from the helper path (createHelperPhoneAlerts), titled with its
+// conversation; this controller must not send a second, helper-titled alert for it.
+const ROOT = { id: "ses_root", title: "Fix the login" }
+const helper = (subagent: Record<string, unknown> = { status: "running", rootSessionID: ROOT.id }): Fixture => ({
+  id: sessionID,
+  title: "Delete the build folder (@general subagent)",
+  parentID: ROOT.id,
+  metadata: { subagent },
+})
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+test("a helper's ask reaches the phones once, from the helper path, while the desktop still alerts", async () => {
+  const fake = fixture()
+  fake.state.viewed = false
+  fake.state.session = helper()
+  fake.state.others[ROOT.id] = ROOT
+  await fake.controller.observe(permission("p1", "bash"))
+  await settled()
+  expect(fake.state.phones).toEqual([])
+  expect(fake.state.sounds).toBe(1)
+  expect(fake.state.notifications).toHaveLength(1)
+  expect(fake.state.toasts).toHaveLength(1)
+  // A root conversation's ask still pushes its one alert.
+  fake.state.session = session
+  fake.state.now += 5000
+  await fake.controller.observe(permission("p2", "bash"))
+  await settled()
+  expect(fake.state.phones).toEqual([sessionID])
+  fake.controller.close()
+})
+
+test("a helper's ask in the conversation open on this computer reaches the phones from here, titled with the conversation", async () => {
+  // The helper path stays quiet while its conversation is the one looked at, so this alert is the only one.
+  const fake = fixture()
+  fake.state.viewed = true
+  fake.state.session = helper()
+  fake.state.others[ROOT.id] = ROOT
+  await fake.controller.observe(question("q1"))
+  await settled()
+  expect(fake.state.phones).toEqual([ROOT.id])
+  fake.controller.close()
+})
+
+test("a helper the helper path does not cover keeps its phone alert", async () => {
+  for (const [label, current, root] of [
+    ["not running", helper({ status: "completed" }), ROOT],
+    ["no lifecycle record", { ...helper(), metadata: undefined }, ROOT],
+    ["conversation unreadable", helper(), undefined],
+    ["conversation internal", helper(), { ...ROOT, internal: "vectorscope.review" }],
+  ] as const) {
+    const fake = fixture()
+    fake.state.viewed = false
+    fake.state.session = current
+    fake.state.others[ROOT.id] = root
+    await fake.controller.observe(permission(`per_${label}`, "bash"))
+    await settled()
+    expect({ label, phones: fake.state.phones }).toEqual({ label, phones: [sessionID] })
+    fake.controller.close()
+  }
+})
+
+test("closing a server while a helper's conversation is read sends no phone alert", async () => {
+  const phones: string[] = []
+  const lookup = Promise.withResolvers<Fixture | undefined>()
+  const controller = createAskNotificationController({
+    resolve: async (id) => (id === sessionID ? helper() : lookup.promise),
+    autoResponds: () => false,
+    desktopOwns: () => false,
+    preferences: () => ({ agent: true, permissions: true, permissionSound: false }),
+    copy: () => ({ title: "Fixture", description: "Fixture" }),
+    notify() {},
+    sound() {},
+    phoneAlert: (current) => phones.push(current.id),
+    viewed: () => true,
+    toast: () => 1,
+    dismissToast() {},
+    now: () => 10_000,
+  })
+  await controller.observe(question("q_closing"))
+  controller.close()
+  lookup.resolve(ROOT)
+  await settled()
+  expect(phones).toEqual([])
 })
