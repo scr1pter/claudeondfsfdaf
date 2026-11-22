@@ -610,8 +610,62 @@ export function createGithubApp(
       await revoke(credential.token)
     }
   }
+
+  /**
+   * EV-30: the live mode of `.github/workflows/vector.yml` on the binding's default branch, and the CLI version the file
+   * pins (EV-28), for everywhere's Actions route. The same installation and repository checks as attachmentRepository,
+   * then one single-repository token with contents and metadata read only, revoked after the read. Any failure, a
+   * missing file included, answers undefined, which everywhere reads as no Actions route. Only the mode literal and the
+   * version leave this method; nothing of the file is logged or kept.
+   */
+  async function workflowMode(binding: RepoBinding): Promise<WorkflowRead | undefined> {
+    try {
+      const config = configuration()
+      if (!config || !binding.installationId || binding.suspended) return undefined
+      const jwt = await appJwt(config)
+      const installation = await api(`/app/installations/${githubId(binding.installationId)}`, jwt, { missing: true })
+      if (
+        !installation ||
+        githubId(installation.id) !== binding.installationId ||
+        githubId(installation.app_id) !== config.id ||
+        githubId(githubRecord(installation.account).id) !== binding.ownerId ||
+        installation.suspended_at !== null
+      )
+        return undefined
+      const credential = await mint(
+        jwt,
+        binding.installationId,
+        { repositoryId: binding.repositoryId, ownerId: binding.ownerId },
+        { contents: "read", metadata: "read" },
+      )
+      try {
+        const root = `/repos/${credential.repository}`
+        const repository = await api(root, credential.token)
+        if (
+          githubId(repository?.id) !== binding.repositoryId ||
+          githubId(githubRecord(repository?.owner).id) !== binding.ownerId ||
+          repository?.archived !== false ||
+          repository.disabled !== false ||
+          typeof repository.default_branch !== "string" ||
+          `refs/heads/${repository.default_branch}` !== binding.defaultRef
+        )
+          return undefined
+        const file = await api(
+          `${root}/contents/${GithubAgents.WORKFLOW_FILE}?ref=${encodeURIComponent(binding.defaultRef)}`,
+          credential.token,
+          { missing: true },
+        )
+        return workflowPinOf(file, config.slug)
+      } finally {
+        await revoke(credential.token)
+      }
+    } catch {
+      return undefined
+    }
+  }
   return {
     attachmentRepository,
+    workflowMode,
     async ownerArtifact(
       binding: RepoBinding,
       run: { runId: string; thread: string; startedAt: number; endedAt: number },
@@ -843,6 +897,38 @@ const VISIBILITIES = ["public", "private", "internal"] as const
 /** GitHub's repository `visibility`, only when it is exactly one of its three words. */
 function githubVisibility(value: unknown): (typeof VISIBILITIES)[number] | undefined {
   return VISIBILITIES.find((visibility) => visibility === value)
+}
+
+/** What workflowMode answers (EV-30): the file's mode, and `cli` only when every pin in it names one plain version. */
+export type WorkflowRead = { readonly mode: WorkflowMode; readonly cli?: string }
+
+const decodeWorkflowVersion = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
+)
+
+/**
+ * EV-28/EV-30: the mode by workflowModeOf's own rule, unchanged, and the CLI version the file pins. The generator writes
+ * the version twice, in the `# vector-workflow:` header's `version` and in each `npm install -g @vectordevai/cli@<v>`
+ * step (core review/workflow.ts, read here, not imported, as workflowModeOf's note says). `cli` is answered only when
+ * the header names a plain `major.minor.patch` and every install step pins exactly it; otherwise the mode comes back
+ * alone, which everywhere reads as no Actions route.
+ */
+function workflowPinOf(file: Record<string, unknown> | undefined, slug: string): WorkflowRead | undefined {
+  const mode = workflowModeOf(file, slug)
+  if (!mode) return undefined
+  // workflowModeOf accepted the content as base64 with a `# vector-workflow: ` first line.
+  const text = Buffer.from(String(file?.content ?? "").replace(/\s/g, ""), "base64").toString("utf8")
+  const first = text.split(/\r?\n/, 1)[0] ?? ""
+  const version = Option.getOrUndefined(decodeWorkflowVersion(first.slice("# vector-workflow: ".length)))?.version
+  const pins = [...text.matchAll(/npm install -g @vectordevai\/cli@(\S+)/g)].map((match) => match[1])
+  const cli =
+    version !== undefined &&
+    /^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(version) &&
+    pins.length > 0 &&
+    pins.every((pin) => pin === version)
+      ? version
+      : undefined
+  return { mode, ...(cli ? { cli } : {}) }
 }
 
 function storeUnavailable() {

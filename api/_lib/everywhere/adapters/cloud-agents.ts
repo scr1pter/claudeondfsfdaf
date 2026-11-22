@@ -30,7 +30,8 @@ import { getValue, type Store } from "../store.js"
  *
  * VE-30b (EV-30, R-A2, R-A3): the listeners on @vector's run hooks (`createRunHooks`, registered by run-hooks.ts) and
  * the cron's reader of how an overdue run ended (`createActionsRunEnd`). Neither ever holds a store that can write
- * @vector's records: the listeners hold Vector everywhere's store, and the reader only lists runs.
+ * @vector's records: the listeners hold Vector everywhere's store, and the reader only lists runs. The live mode reader
+ * (`createLiveMode`, EV-30) reads the workflow through the App and waits on EVERYWHERE_BODY_MIN_CLI (EV-28).
  *
  * VE-31 (EV-31, R-A5): the GitHub handoff's binding port and verifier (`createHandoffBinding`, `createHandoffVerifier`).
  *
@@ -52,26 +53,61 @@ export type CloudPortsDeps = {
     readonly attachmentRepository: (
       binding: RepoBinding,
     ) => Promise<{ readonly publicRepository: boolean; readonly visibility?: string }>
+    /**
+     * EV-30: github-app.ts workflowMode, the live mode of `.github/workflows/vector.yml` on the default branch and the
+     * CLI version it pins. Optional, so an attachment-only stand-in still fits; absent, no mode is read.
+     */
+    readonly workflowMode?: (
+      binding: RepoBinding,
+    ) => Promise<{ readonly mode: WorkflowMode; readonly cli?: string } | undefined>
   }
   /** Default: prepareCloudRun (R-A1). */
   readonly prepare?: typeof prepareCloudRun
   /**
-   * The live read of `.github/workflows/vector.yml` at the default branch, with the App's single-repository token (no
-   * production builder yet: EV-29 and EV-30 closed without one, and it is the lane work "the live mode reader" in
-   * Left open). "codium" means the workflow is in Codium mode by workflowModeOf's rule (github-app.ts) and its pinned
-   * CLI reads the job body (EV-28); anything else, or a failed read, is no Actions route. Without it there is no
-   * prepareCloud.
+   * The live mode read. "codium" means the workflow is in Codium mode by workflowModeOf's rule (github-app.ts) and its
+   * pinned CLI reads the job body (EV-28); anything else, or a failed read, is no Actions route. Default (EV-30):
+   * `createLiveMode` over the App's workflowMode, installed only while EVERYWHERE_BODY_MIN_CLI (or a test's
+   * `minimumCli`) is set. Without a reader there is no prepareCloud.
    */
   readonly liveMode?: (binding: RepoBinding) => Promise<WorkflowMode | undefined>
+  /** Tests only: stands in for EVERYWHERE_BODY_MIN_CLI, which production leaves unset until a release exists. */
+  readonly minimumCli?: string
   /** Default: ENABLED_SOURCES, which reserves slack, linear and jira until the owner says yes (R-C8/R-A8). */
   readonly sources?: ReadonlySet<RunSource>
+}
+
+/**
+ * EV-28/EV-30: the oldest published CLI whose agent phase reads an everywhere job's body by reference. Releases are the
+ * owner's and none carries it yet, so it is unset: the default live mode reader is not installed, `createLiveMode`
+ * answers no mode, and the Actions route fails closed. Setting it to that release's `major.minor.patch` is a one-line
+ * follow-up (docs/vector/build/v2-p0/everywhere-repository-port.md, owner items).
+ */
+export const EVERYWHERE_BODY_MIN_CLI = undefined as string | undefined
+
+/**
+ * EV-30: the live mode reader over the App's workflowMode. "codium" only for a Codium workflow whose pinned CLI is at
+ * least the minimum; "own-key" for an own-key one; none while the minimum is unset (no read at all), for a binding with
+ * no installation, a Codium file with no single plain pin or an older one, an App with no workflowMode, or a failed read.
+ */
+export function createLiveMode(deps: Pick<CloudPortsDeps, "app" | "minimumCli"> = {}) {
+  const minimum = deps.minimumCli ?? EVERYWHERE_BODY_MIN_CLI
+  return async (binding: RepoBinding): Promise<WorkflowMode | undefined> => {
+    const app = deps.app ?? defaultApp
+    if (minimum === undefined || !binding.installationId || !app.workflowMode) return undefined
+    const read = await app.workflowMode(binding).catch(() => undefined)
+    if (read?.mode !== "codium") return read?.mode
+    return read.cli !== undefined && cliAtLeast(read.cli, minimum) ? "codium" : undefined
+  }
 }
 
 export function createCloudPorts(
   deps: CloudPortsDeps = {},
 ): Pick<Ports, "cloudSource" | "binding" | "visibility" | "repository" | "prepareCloud"> {
   const sources = deps.sources ?? ENABLED_SOURCES
-  const liveMode = deps.liveMode
+  // EV-30: the App's live mode read, only once a pinned-CLI minimum exists; until then there is no reader, so no
+  // prepareCloud and no read per dispatch.
+  const liveMode =
+    deps.liveMode ?? ((deps.minimumCli ?? EVERYWHERE_BODY_MIN_CLI) === undefined ? undefined : createLiveMode(deps))
   // Jira has no Actions route whatever the sources say (EV-30): a Jira job must end before 50 minutes from intake
   // (4.4), and an Actions run takes @vector's plan limit, up to 120 minutes.
   const cloudSource = (platform: PlatformId) => platform !== "github" && platform !== "jira" && sources.has(platform)
@@ -345,6 +381,20 @@ const defaultApp: NonNullable<CloudPortsDeps["app"]> = {
     const { githubApp } = await import("../../github-app.js")
     return githubApp.attachmentRepository(binding)
   },
+  workflowMode: async (binding) => {
+    const { githubApp } = await import("../../github-app.js")
+    return githubApp.workflowMode(binding)
+  },
+}
+
+/** Plain `major.minor.patch` only: a prerelease, a tag or anything else is never at least the minimum. */
+function cliAtLeast(version: string, minimum: string) {
+  const parse = (value: string) => /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/.exec(value)?.slice(1).map(Number)
+  const have = parse(version)
+  const need = parse(minimum)
+  if (!have || !need) return false
+  for (let index = 0; index < 3; index++) if (have[index] !== need[index]) return have[index]! > need[index]!
+  return true
 }
 
 async function defaultPrepare(...input: Parameters<typeof prepareCloudRun>) {

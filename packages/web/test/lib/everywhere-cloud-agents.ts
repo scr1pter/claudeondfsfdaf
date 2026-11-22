@@ -105,6 +105,19 @@ export function stubApp(answer: () => Promise<{ publicRepository: boolean; visib
 }
 export const privateApp = () => stubApp(async () => ({ publicRepository: false, visibility: "private" }))
 
+/** privateApp with EV-30's live workflow read: `answer` is what github-app.ts workflowMode would say. */
+export function modeApp(answer: () => Promise<{ mode: "codium" | "own-key"; cli?: string } | undefined>) {
+  const modes: RepoBinding[] = []
+  return {
+    ...privateApp(),
+    modes,
+    workflowMode: async (binding: RepoBinding) => {
+      modes.push(binding)
+      return answer()
+    },
+  }
+}
+
 export function preparer(answer?: () => Promise<Awaited<ReturnType<typeof prepareCloudRun>>>) {
   const state = {
     triggers: [] as CloudRunTrigger[],

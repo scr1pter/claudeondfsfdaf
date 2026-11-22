@@ -114,6 +114,9 @@ let everywhere: SwitchState | undefined
 let live: string
 /** The live-run checks the route made. */
 let checks: StoreCommand[]
+/** What the live visibility read answers (EV-30), and the repository ids it was asked about. */
+let visible: "public" | "private" | "internal" | undefined
+let visibilityReads: number[]
 beforeEach(() => {
   fake = new FakeStore()
   store = testEverywhereStore(fake.fetch)
@@ -121,6 +124,8 @@ beforeEach(() => {
   everywhere = undefined
   live = "ok"
   checks = []
+  visible = "private"
+  visibilityReads = []
 })
 
 function ctx(extra: Partial<JobsContext> = {}): JobsContext {
@@ -247,6 +252,10 @@ function deps(extra: Partial<BodyRouteDeps> = {}): BodyRouteDeps {
     runTokens: {
       store: liveStore,
       revokedBefore: async () => undefined,
+    },
+    visibility: async (repositoryId) => {
+      visibilityReads.push(repositoryId)
+      return visible
     },
     ...extra,
   }
@@ -817,6 +826,64 @@ describe("the body route", () => {
     ])
     expect(fake.read(marker(other))).toBeUndefined()
     expect((await read(other.jid, runToken(ALICE, other.rid))).status).toBe(200)
+  })
+})
+
+/*
+ * EV-30 (E11): the repository's visibility is read again live at the body read, before the store EVAL. Only "private"
+ * goes on; a repository made public since the dispatch, an internal one, an unreadable one and a read that throws all
+ * get the 404 a missing job gets, with nothing read or written in the store, so the read stays unspent.
+ */
+describe("the live visibility read (EV-30)", () => {
+  test("V1: a job dispatched private whose repository is now public gets 404 before any store command, and stays readable", async () => {
+    const job = await running()
+    const token = runToken(ALICE, job.rid)
+    visible = "public"
+    const mark = fake.commands.length
+    const answer = await read(job.jid, token)
+    expect([answer.status, answer.body]).toEqual([404, NOT_FOUND])
+    expect(since(mark)).toEqual([])
+    expect(visibilityReads).toEqual([REPOSITORY])
+    expect(fake.read(marker(job))).toBeUndefined()
+    expect((await readJob(store, job.jid))?.state).toBe("running")
+    visible = "private"
+    expect((await read(job.jid, token)).status).toBe(200)
+    expect(visibilityReads).toEqual([REPOSITORY, REPOSITORY])
+  })
+
+  test.each([
+    ["internal", async (): Promise<"internal"> => "internal"],
+    ["unreadable", async (): Promise<undefined> => undefined],
+    [
+      "a read that rejects",
+      async (): Promise<never> => {
+        throw new Error("GITHUB_UNAVAILABLE")
+      },
+    ],
+    [
+      "a read that throws before its promise",
+      (): Promise<never> => {
+        throw new Error("module failed to load")
+      },
+    ],
+  ] as const)("V2: a repository whose live read is %s gets 404 before any store command", async (_, visibility) => {
+    const job = await running()
+    const mark = fake.commands.length
+    const answer = await read(job.jid, runToken(ALICE, job.rid), { deps: { visibility } })
+    expect([answer.status, answer.body]).toEqual([404, NOT_FOUND])
+    expect(since(mark)).toEqual([])
+    expect(fake.read(marker(job))).toBeUndefined()
+    expect((await read(job.jid, runToken(ALICE, job.rid))).status).toBe(200)
+  })
+
+  test("V3: a private repository's read goes on, and the read follows the token check and the stop switch", async () => {
+    const job = await running()
+    expect((await read(job.jid, runToken(ALICE, job.rid))).status).toBe(200)
+    expect(visibilityReads).toEqual([REPOSITORY])
+    everywhere = "stop"
+    expect((await read(job.jid, runToken(ALICE, job.rid))).status).toBe(404)
+    expect((await read(job.jid, "vrt_forged.signature")).status).toBe(401)
+    expect(visibilityReads).toEqual([REPOSITORY])
   })
 })
 

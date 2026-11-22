@@ -19,8 +19,10 @@ import { everywhereStore } from "./store.js"
  * safePorts exactly, with no new read and no repository port. With it on, binding, visibility, cloudSource and the
  * repository port (EV-19: the connector's own @vector bindings, read live) are @vector's (VE-30a,
  * adapters/cloud-agents.ts), but there is still no prepareCloud, so routing reads neither: it needs an enabled platform
- * source (R-C8/R-A8, the owner's) and EV-30's live mode read. The laptop route's presence, offer and plan check (VE-20,
- * adapters/remote.ts) join only once offers can be signed too. Every port is a closure, so building them does no I/O.
+ * source (R-C8/R-A8, the owner's) and the live mode read, which EV-30 built over the App (createLiveMode) and installs
+ * only once EVERYWHERE_BODY_MIN_CLI names a published CLI that reads the job body (EV-28; unset, a release is the
+ * owner's). The laptop route's presence, offer and plan check (VE-20, adapters/remote.ts) join only once offers can be
+ * signed too. Every port is a closure, so building them does no I/O.
  */
 export function productionPorts(config: EverywhereConfig = readConfig(), fetcher?: typeof fetch) {
   const ports = { ...safePorts(config), accountAuthority: codiumAccountAuthority }

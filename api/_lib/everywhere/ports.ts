@@ -39,7 +39,11 @@ export type Ports = {
    * reads no binding or visibility for a platform that may not.
    */
   readonly cloudSource?: (platform: PlatformId) => boolean
-  /** Absent until a platform is an enabled run source (R-C8/R-A8) and the workflow mode is read live (EV-30). */
+  /**
+   * Absent until a platform is an enabled run source (R-C8/R-A8) and the workflow mode can be read live: EV-30 built the
+   * reader (adapters/cloud-agents.ts createLiveMode), which is installed only once EVERYWHERE_BODY_MIN_CLI names the
+   * published CLI that reads the job body (EV-28), and that is unset until the owner publishes one.
+   */
   readonly prepareCloud?: (input: {
     readonly jid: string
     readonly source: Exclude<PlatformId, "github">

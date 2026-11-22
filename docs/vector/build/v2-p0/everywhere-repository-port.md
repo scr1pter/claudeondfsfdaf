@@ -107,6 +107,84 @@ who connected the workspace has connected to Vector with the Vector GitHub App. 
 unchanged, and the page's header comment says that half still waits on EV-22 (the guides' "cannot be mapped" bullet).
 No availability wording was added, and the page stays an unrouted draft.
 
+## 2026-11-21, P1-6 EV-30 the live workflow mode and the body route's live visibility read
+
+**The gap.** `createCloudPorts` had no production live mode reader (`liveMode` was a dependency nothing supplied), so
+there could be no `prepareCloud`; `liveVisibility` never read "private" (fixed by P1-11's `visibility` field); and the
+body route (`api/everywhere/jobs/[jid]/body.ts`) checked the flag, the token and the switch, then read the body without
+re-reading the repository's visibility, so a job dispatched private whose repository was made public since would still
+hand over its body. `runtime.ts`, `ports.ts` and `cloud-agents.ts` still named EV-30's reader as missing.
+
+**Lead rulings (recorded).**
+
+- `EVERYWHERE_BODY_MIN_CLI` lives in `api/_lib/everywhere/adapters/cloud-agents.ts` (not packages/schema) and stays
+  unset: the CLI that reads the job body (EV-28) needs a release, and releases are the owner's. While it is unset the
+  reader answers no mode and the Actions route fails closed. A test-only override comes through `deps.minimumCli`.
+- `internal` stays not private (an Enterprise-internal repository is visible beyond the binder).
+- `visibility` comes only from GitHub's word (P1-11's ruling); the item's `repository.private` fallback is not built.
+
+**The fix.**
+
+- `api/_lib/github-app.ts` gains `workflowMode(binding)`: the same installation and repository checks as
+  `attachmentRepository` (installation id, App, owner, not suspended; repository id, owner, not archived or disabled,
+  default branch equal to the binding's `defaultRef`), one single-repository token with `{ contents: "read",
+  metadata: "read" }`, one GET of `/repos/<repo>/contents/.github/workflows/vector.yml?ref=<defaultRef>` (404 is
+  undefined), `workflowModeOf(file, slug)` unchanged, the token revoked in `finally`, and any failure answering
+  undefined. It answers `{ mode, cli? }` (`WorkflowRead`): `cli` is the version the file pins, given only when the
+  `# vector-workflow:` header's `version` is a plain `major.minor.patch` and every `npm install -g @vectordevai/cli@<v>`
+  step names exactly it (`workflowPinOf`, which reads the generator's output without importing workflow.ts). It does not
+  run `verifyBinder`: `prepareCloud` reads visibility, which does, just before the mode.
+- `api/_lib/everywhere/adapters/cloud-agents.ts`: `EVERYWHERE_BODY_MIN_CLI` (unset), `createLiveMode(deps)` (none while
+  the minimum is unset, with no read; none for a binding with no installation, an App with no `workflowMode`, a failed
+  read, a Codium file with no single plain pin or one older than the minimum; "own-key" for own-key; "codium" for a
+  Codium pin at least the minimum, compared by `cliAtLeast` on plain versions only), `defaultApp.workflowMode` (the App
+  loaded on first use), and `createCloudPorts` installs `createLiveMode` as the default `liveMode` only when a minimum
+  exists. With `ENABLED_SOURCES` empty (R-C8 is the owner's) `prepareCloud` still does not appear either way. The `app`
+  dependency's `workflowMode` is optional, so the attachment-only stand-ins still fit.
+- `api/everywhere/jobs/[jid]/body.ts`: after the switch check and before `readRunBody` (the store EVAL), the route
+  reads `deps.visibility(claims.repo)`, default `createCloudPorts().visibility` (@vector's binding and the App's read).
+  Anything but "private", a failed, rejected or synchronously throwing read included, is the same 404 `NOT_FOUND`, with
+  no store command, so no marker and no write.
+- Stale EV-30 comments fixed in `runtime.ts`, `ports.ts` (`prepareCloud`) and `cloud-agents.ts` (`liveMode`, the module
+  header).
+- Step 6 (fewer reads per dispatch): **not done.** `prepareCloud` still makes the binding read, the visibility read and
+  now the mode read, each with its own token. Sharing one `attachmentRepository` answer for visibility and mode would
+  change the live `attachmentRepository`'s permissions or add a second code path to it; P1-11's ruling keeps that change
+  strictly additive. It stays open as EV-29 (h).
+- The item's Done ("a codium binding stores `workflowMode`") already holds on main: the bind path records R-A9's mode
+  (github-app.test.ts "R-A9: bind reads the workflow mode …") and the binding port maps it (cloud-adapter B1).
+
+**Tests.**
+
+- `packages/web/test/github-app.test.ts`, "EV-30: workflowMode reads the default branch's workflow and answers its mode
+  and pinned CLI only": codium and own-key from the real generator with their pin, CRLF lines, a mismatched install step,
+  a mismatched header version and no install step (mode only), another App's handle, no content, a header that is not
+  JSON and base64 outside its alphabet (undefined); one read at `refs/heads/main` each time; every token contents and
+  metadata read only and revoked; 404, 403 and 503 on the file, a moved default branch, an archived repository, a
+  suspended installation, another owner, no installation and the App off all answer undefined.
+- `packages/web/test/github-app-fixture.ts`: a `{ contents: "read", metadata: "read" }` token is the `mode` purpose,
+  which may read only the repository and the workflow file.
+- `packages/web/test/everywhere-cloud-adapter.test.ts`, "the live mode reader (EV-30)": LM1 pins
+  `EVERYWHERE_BODY_MIN_CLI` unset, the reader answering none with no read, and no `prepareCloud` even with an enabled
+  source; LM2 the version rule with a test-only minimum; LM3 a failed read, an App without the read and no installation;
+  LM4 `createCloudPorts` with `minimumCli` installing the reader, so a Codium pin at least the minimum reaches
+  prepareCloudRun and an older one does not; LM5 the same through the real App fixture, with the attachment token then
+  the mode token, both revoked. `packages/web/test/lib/everywhere-cloud-agents.ts` gains `modeApp`.
+- `packages/web/test/everywhere-body-api.test.ts`, "the live visibility read (EV-30)": V1 a job dispatched private whose
+  repository is now public gets 404 with no store command at all and stays readable once it is private again; V2
+  internal, unreadable, a rejecting read and a synchronously throwing read each get 404 with no store command; V3 a
+  private read goes on, and the read comes after the token check and the stop switch. The file's `deps()` now passes a
+  `visibility` stand-in (answering "private") to every existing case.
+
+**Red-before** (for the runner): revert `api/_lib/github-app.ts` (its `workflowMode` and `workflowPinOf` hunks; keep
+P1-11's `visibility`), `api/_lib/everywhere/adapters/cloud-agents.ts` (this commit's hunks) and
+`api/everywhere/jobs/[jid]/body.ts`. The github-app case has no `workflowMode`, LM1 to LM5 have no `createLiveMode` or
+`EVERYWHERE_BODY_MIN_CLI`, and V1 and V2 answer 200. **Mutation:** in body.ts make the read's `.catch` answer
+"private": V2's rejecting and throwing cases go red (200).
+
+**Docs.** The three guides' Actions fallback bullet now says the live workflow read is built and the route waits on
+`EVERYWHERE_BODY_MIN_CLI` (unset until the release EV-28 needs) and on R-C8.
+
 ## Lane pointers to fold back
 
 For the fold-back after this branch merges (item wave-b-lane-pointers). v2-docs-foldback owns these files this wave
@@ -118,3 +196,6 @@ and cannot call these gates closed before this branch merges.
   journeys use `createCloudPorts` over fakes. Record the three EV-19 rulings above (connector bindings, `visibility`
   only from GitHub's word, `internal` not private) and the Slack `repo` command fix.
 - "Current gates" in the lane docs: drop the repository port gate.
+- `vector-everywhere-handoff.md`, wherever EV-30 is listed open (the live mode reader in "Left open"): built 2026-11-21
+  by P1-6; the route waits on `EVERYWHERE_BODY_MIN_CLI` (EV-28, the owner's release) and R-C8. EV-29 (h) (fewer reads
+  per dispatch) stays open. The body route re-reads visibility live (E11) since P1-6.

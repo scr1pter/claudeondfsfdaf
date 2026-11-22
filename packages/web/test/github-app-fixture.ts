@@ -175,15 +175,19 @@ export async function githubAppFixture(input: { store?: typeof persistentStore }
         const purpose =
           Object.keys(body.permissions).length === 1 && body.permissions.metadata === "read"
             ? "attachment"
-            : body.permissions.actions === "read"
-              ? "validation"
-              : body.permissions.actions === "write"
-                ? body.permissions.contents
-                  ? "task"
-                  : "dispatch"
-                : body.permissions.contents === "write"
-                  ? "publish"
-                  : "review"
+            : Object.keys(body.permissions).length === 2 &&
+                body.permissions.contents === "read" &&
+                body.permissions.metadata === "read"
+              ? "mode"
+              : body.permissions.actions === "read"
+                ? "validation"
+                : body.permissions.actions === "write"
+                  ? body.permissions.contents
+                    ? "task"
+                    : "dispatch"
+                  : body.permissions.contents === "write"
+                    ? "publish"
+                    : "review"
         state.events.push(`mint:${purpose}`)
         if (state.failFinalMint && purpose !== "validation") return new Response(null, { status: 503 })
         const token =
@@ -227,10 +231,16 @@ export async function githubAppFixture(input: { store?: typeof persistentStore }
         state.dispatches.push(await request.json())
         return new Response(null, { status: state.dispatchStatus })
       }
-      expect(["validation", "attachment"]).toContain(token.purpose)
+      expect(["validation", "attachment", "mode"]).toContain(token.purpose)
       if (token.purpose === "attachment")
         expect(
           route === "/repos/fixture-owner/project" || route.startsWith("/user/") || route.includes("/collaborators/"),
+        ).toBe(true)
+      // EV-30: the live workflow read's token reads only the repository and its workflow file.
+      if (token.purpose === "mode")
+        expect(
+          route === "/repos/fixture-owner/project" ||
+            route === "/repos/fixture-owner/project/contents/.github/workflows/vector.yml",
         ).toBe(true)
       if (route === "/repos/fixture-owner/project") return Response.json(state.repository)
       if (route === "/repos/fixture-owner/project/actions/runs/1000") return Response.json(state.run)

@@ -715,6 +715,118 @@ test("R-A9: verifyRun on an issue comment and installation() make no contents re
   expect(fixture.tokens.size).toBe(0)
 })
 
+// EV-30: everywhere's live mode read. The default branch's file, with the attachment read's installation and repository
+// checks and its own contents-read token, revoked after the read; the mode by workflowModeOf's rule and the CLI version
+// the generator pinned (EV-28), checked against the real generator's output.
+test("EV-30: workflowMode reads the default branch's workflow and answers its mode and pinned CLI only", async () => {
+  await using fixture = await githubAppFixture()
+  const binding: RepoBinding = {
+    repositoryId: fixture.repositoryId,
+    ownerId: "456",
+    repository: "fixture-owner/project",
+    account: "11111111-1111-4111-8111-111111111111",
+    visibility: "private",
+    defaultRef: "refs/heads/main",
+    generation: 1,
+    binder: { githubId: String(fixture.state.binder.id), login: fixture.state.binder.login },
+    workflowVersion: "3",
+    boundAt: Date.now(),
+    installationId: "600",
+  }
+  const cli = GithubAgents.MIN_AGENTS_CLI
+  const codiumOptions: AgentsWorkflowOptions = {
+    mode: "codium",
+    provider: "vector",
+    model: "vector-plan",
+    keys: [],
+    autoReview: false,
+    version: cli,
+    handle: fixture.config.slug,
+  }
+  const codium = buildAgentsWorkflow(codiumOptions)
+  const ownKey = buildAgentsWorkflow({
+    mode: "own-key",
+    provider: "anthropic",
+    model: "claude-x",
+    keys: ["ANTHROPIC_API_KEY"],
+    autoReview: false,
+    version: cli,
+  })
+  const pin = `npm install -g @vectordevai/cli@${cli} `
+  expect(codium).toContain(pin)
+  const cases: { name: string; content?: string; base64?: string; read?: { mode: string; cli?: string } }[] = [
+    { name: "codium", content: codium, read: { mode: "codium", cli } },
+    { name: "own-key", content: ownKey, read: { mode: "own-key", cli } },
+    { name: "codium with CRLF lines", content: codium.replaceAll("\n", "\r\n"), read: { mode: "codium", cli } },
+    {
+      name: "an install step pinning another version",
+      content: codium.replace(pin, pin.replace(cli, "9.9.9")),
+      read: { mode: "codium" },
+    },
+    {
+      name: "a header pinning another version",
+      content: codium.replace(`"version":"${cli}"`, '"version":"9.9.9"'),
+      read: { mode: "codium" },
+    },
+    {
+      name: "no install step",
+      content: codium.replaceAll(pin, "npm install -g other-package "),
+      read: { mode: "codium" },
+    },
+    { name: "codium for another App", content: buildAgentsWorkflow({ ...codiumOptions, handle: "vector-other" }) },
+    { name: "no content" },
+    { name: "a header that is not JSON", content: `# vector-workflow: {\n${codium.split("\n").slice(1).join("\n")}` },
+    {
+      name: "base64 with characters outside its alphabet",
+      content: codium,
+      base64: Buffer.from(codium).toString("base64").replace(/.{60}/g, "$&*"),
+    },
+  ]
+  for (const item of cases) {
+    fixture.state.workflowContent = item.content
+    fixture.state.workflowBase64 = item.base64
+    fixture.state.workflowReads.length = 0
+    expect({ name: item.name, read: await fixture.app.workflowMode(binding) }).toStrictEqual({
+      name: item.name,
+      read: item.read,
+    })
+    // One read, at the binding's default branch.
+    expect(fixture.state.workflowReads).toEqual(["refs/heads/main"])
+    expect(fixture.tokens.size).toBe(0)
+  }
+  // Every token is a single-repository contents and metadata read, and every one was revoked.
+  expect(
+    fixture.state.minted.every(
+      (item) => JSON.stringify(item.body.permissions) === '{"contents":"read","metadata":"read"}',
+    ),
+  ).toBe(true)
+  expect(fixture.state.events.filter((event) => event.startsWith("revoke:")).length).toBe(fixture.state.minted.length)
+  // A missing file, a failed read and every refused check answer undefined, with every token revoked.
+  fixture.state.workflowContent = codium
+  fixture.state.workflowBase64 = undefined
+  const contents = "/repos/fixture-owner/project/contents/.github/workflows/vector.yml"
+  fixture.state.failPath = contents
+  for (const status of [404, 403, 503]) {
+    fixture.state.failStatus = status
+    expect({ status, read: await fixture.app.workflowMode(binding) }).toStrictEqual({ status, read: undefined })
+  }
+  fixture.state.failPath = ""
+  expect(await fixture.app.workflowMode(binding)).toStrictEqual({ mode: "codium", cli })
+  for (const change of ["default-moved", "archived", "suspended", "owner-moved", "no-installation", "app-off"] as const) {
+    const edited = { ...binding }
+    if (change === "default-moved") fixture.state.repository.default_branch = "new-default"
+    if (change === "archived") fixture.state.repository.archived = true
+    if (change === "suspended") fixture.state.suspended = true
+    if (change === "owner-moved") edited.ownerId = "999"
+    if (change === "no-installation") delete edited.installationId
+    if (change === "app-off") fixture.state.enabled = false
+    expect({ change, read: await fixture.app.workflowMode(edited) }).toStrictEqual({ change, read: undefined })
+    Object.assign(fixture.state.repository, { default_branch: "main", archived: false })
+    Object.assign(fixture.state, { suspended: false, enabled: true })
+  }
+  expect(fixture.tokens.size).toBe(0)
+})
+
 test("missing installations grant no verification and cache failures fail closed", async () => {
   await using fixture = await runFixture()
   fixture.state.installed = false

@@ -1,12 +1,16 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { randomBytes, randomUUID } from "node:crypto"
+import { buildAgentsWorkflow } from "@vectordevai/core/review/workflow"
 import { GithubAgents } from "../../core/src/github-agents"
+import type { RepoBinding } from "../../../api/_lib/cloud-agents-binding"
 import { notifyRunSettle, notifyRunStart } from "../../../api/_lib/cloud-agents-runs"
 import { cloudAgentsEnabled } from "../../../api/_lib/model-plan-config"
 import {
   ACTIONS_OUTCOME,
+  EVERYWHERE_BODY_MIN_CLI,
   createActionsRunEnd,
   createCloudPorts,
+  createLiveMode,
   createRunHooks,
   createHandoffBinding,
   type CloudPortsDeps,
@@ -47,6 +51,7 @@ import {
   bindingFields,
   bindingStore,
   liveModes,
+  modeApp,
   preparer,
   privateApp,
   runId,
@@ -354,6 +359,147 @@ describe("prepareCloud", () => {
     // Only the adapter's binding read reached the store: prepareCloudRun said source-unavailable before its ticket.
     expect(store.commands).toHaveLength(1)
     expect(store.commands.some((command) => command.some((part) => String(part).includes("ticket")))).toBe(false)
+  })
+})
+
+/** A binding of repository 123 as @vector's decoder reads `bindingFields`, for the live mode reader. */
+function repoBinding(account: string, change: Partial<RepoBinding> = {}): RepoBinding {
+  return {
+    repositoryId: "123",
+    ownerId: "456",
+    repository: "fixture-owner/project",
+    account,
+    visibility: "private",
+    defaultRef: "refs/heads/main",
+    generation: 1,
+    binder: { githubId: "790", login: "fixture-binder" },
+    workflowVersion: "3",
+    boundAt: Date.now(),
+    installationId: "600",
+    workflowMode: "codium",
+    ...change,
+  }
+}
+
+/*
+ * EV-30: the live mode reader over the App's workflowMode, and EV-28's pinned-CLI minimum. Production leaves the minimum
+ * unset until the owner publishes a CLI that reads the job body, so there is no reader and no prepareCloud; a test sets
+ * it through `minimumCli`.
+ */
+describe("the live mode reader (EV-30)", () => {
+  const MIN = GithubAgents.MIN_AGENTS_CLI
+
+  test("LM1 (EV-28): the pinned-CLI minimum is unset, so the reader answers none with no read and there is no prepareCloud", async () => {
+    expect(EVERYWHERE_BODY_MIN_CLI).toBeUndefined()
+    const app = modeApp(async () => ({ mode: "codium", cli: MIN }))
+    expect(await createLiveMode({ app })(repoBinding(randomUUID()))).toBeUndefined()
+    expect(app.modes).toEqual([])
+    // An enabled source and an App that reads modes are not enough: with no minimum there is no prepareCloud at all.
+    const account = randomUUID()
+    const store = bindingStore(() => bindingFields({ repositoryId: "123", account }))
+    expect(createCloudPorts({ store: store.store, app, sources: sources("slack") }).prepareCloud).toBeUndefined()
+    expect(createCloudPorts({ app, sources: sources("slack", "linear") }).prepareCloud).toBeUndefined()
+    expect({ store: store.commands.length, modes: app.modes.length, visibility: app.calls.length }).toEqual({
+      store: 0,
+      modes: 0,
+      visibility: 0,
+    })
+  })
+
+  test.each([
+    ["a codium workflow pinning the minimum", { mode: "codium", cli: "1.99.121" }, "codium"],
+    ["a codium workflow pinning a newer patch", { mode: "codium", cli: "1.99.122" }, "codium"],
+    ["a codium workflow pinning a newer major", { mode: "codium", cli: "2.0.0" }, "codium"],
+    ["a codium workflow pinning an older minor", { mode: "codium", cli: "1.98.999" }, undefined],
+    ["a codium workflow pinning a prerelease", { mode: "codium", cli: "2.0.0-beta.1" }, undefined],
+    ["a codium workflow with no single pin", { mode: "codium" }, undefined],
+    ["an own-key workflow", { mode: "own-key", cli: "2.0.0" }, "own-key"],
+    ["no workflow mode", undefined, undefined],
+  ] as const)("LM2: with a test-only minimum, %s reads %s", async (_, read, expected) => {
+    expect(MIN).toBe("1.99.121")
+    const app = modeApp(async () => read)
+    const binding = repoBinding(randomUUID())
+    expect(await createLiveMode({ app, minimumCli: MIN })(binding)).toBe(expected)
+    expect(app.modes).toEqual([binding])
+  })
+
+  test("LM3: a read that fails, an App without the read and a binding with no installation answer none", async () => {
+    const failing = modeApp(async () => {
+      throw new Error("GITHUB_UNAVAILABLE")
+    })
+    expect(await createLiveMode({ app: failing, minimumCli: MIN })(repoBinding(randomUUID()))).toBeUndefined()
+    expect(failing.modes).toHaveLength(1)
+    expect(await createLiveMode({ app: privateApp(), minimumCli: MIN })(repoBinding(randomUUID()))).toBeUndefined()
+    const app = modeApp(async () => ({ mode: "codium", cli: MIN }))
+    const uninstalled = repoBinding(randomUUID(), { installationId: undefined })
+    expect(await createLiveMode({ app, minimumCli: MIN })(uninstalled)).toBeUndefined()
+    expect(app.modes).toEqual([])
+  })
+
+  test("LM4: with a test-only minimum createCloudPorts installs the App's reader, and only a Codium pin at least the minimum reaches prepareCloudRun", async () => {
+    const account = randomUUID()
+    const app = modeApp(async () => ({ mode: "codium", cli: MIN }))
+    const prep = preparer()
+    const store = bindingStore(() => bindingFields({ repositoryId: "123", account }))
+    const options = { store: store.store, prepare: prep.prepare, sources: sources("slack"), minimumCli: MIN }
+    const ports = createCloudPorts({ ...options, app })
+    const jid = createJobId(Date.now())
+    const input = {
+      jid,
+      source: "slack" as const,
+      sponsor: account,
+      requestedBy: { platform: "slack", userId: "U0ALICE01" },
+      repositoryId: 123,
+      bodyReference: jid,
+    }
+    expect((await ports.prepareCloud!(input))?.ticketHash).toBe(prep.state.ticketHash)
+    expect({ visibility: app.calls.length, mode: app.modes.length, prepare: prep.state.triggers.length }).toEqual({
+      visibility: 1,
+      mode: 1,
+      prepare: 1,
+    })
+    const older = modeApp(async () => ({ mode: "codium", cli: "1.0.0" }))
+    expect(await createCloudPorts({ ...options, app: older }).prepareCloud!(input)).toBeUndefined()
+    expect(older.modes).toHaveLength(1)
+    expect(prep.state.triggers).toHaveLength(1)
+  })
+
+  test("LM5: through the real App, a private Codium repository whose default-branch workflow pins the minimum reaches prepareCloudRun", async () => {
+    await using fixture = await githubAppFixture()
+    Object.assign(fixture.state.repository, { private: true, visibility: "private" })
+    fixture.state.workflowContent = buildAgentsWorkflow({
+      mode: "codium",
+      provider: "vector",
+      model: "vector-plan",
+      keys: [],
+      autoReview: false,
+      version: MIN,
+      handle: fixture.config.slug,
+    })
+    const account = randomUUID()
+    const prep = preparer()
+    const ports = createCloudPorts({
+      store: bindingStore(() => bindingFields({ repositoryId: fixture.repositoryId, account })).store,
+      app: fixture.app,
+      prepare: prep.prepare,
+      sources: sources("slack"),
+      minimumCli: MIN,
+    })
+    const jid = createJobId(Date.now())
+    const prepared = await ports.prepareCloud!({
+      jid,
+      source: "slack",
+      sponsor: account,
+      requestedBy: { platform: "slack", userId: "U0ALICE01" },
+      repositoryId: Number(fixture.repositoryId),
+      bodyReference: jid,
+    })
+    expect(prepared?.ticketHash).toBe(prep.state.ticketHash)
+    // The visibility read's metadata token, then the mode read's contents token, each revoked.
+    expect(fixture.state.minted.map((item) => item.purpose)).toEqual(["attachment", "mode"])
+    expect(fixture.state.workflowReads).toEqual(["refs/heads/main"])
+    expect(fixture.tokens.size).toBe(0)
+    expect(guard.violations).toEqual([])
   })
 })
 
