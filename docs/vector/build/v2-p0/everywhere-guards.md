@@ -2,7 +2,8 @@
 
 Branch `everywhere-guards`, cut from origin/main `edbc4a8c3`. It covers wave B's branch 5 of 19: P1-7
 final-review-ledger-erase, P1-8 EV-31-handoff-hardening, P1-20 EV-09-relay-unreachable, EV-17-pending-remote-switch,
-EV-11-refresh-retry, EV-28-prepareCloudRun, EV-25-restrict-jobId and FU-CONTINUE_NOTE, one commit each.
+EV-11-refresh-retry, EV-28-prepareCloudRun, EV-25-restrict-jobId and FU-CONTINUE_NOTE, one commit each, plus a
+test-only commit before EV-28 (the start route's Valkey-backed cases, for a CI red-before) and a comment rewrap.
 
 Everything stays dormant: `VECTOR_EVERYWHERE_ENABLED` stays off, `OFFER_KEYS` stays empty, `LAPTOP_ROUTE_WIRED` stays
 false and `ENABLED_SOURCES` is unchanged. The two changes on the live @vector run start (EV-28 and EV-25) only refuse
@@ -348,3 +349,12 @@ above them updated.
 - vector-everywhere-handoff.md:343 ("Restrict `jobId` to slack, linear and jira when R-C8/R-A8 lands"): the github-*
   half is built here (EV-25); the slack/linear/jira narrowing stays the owner's R-C8 step, with the start route's
   `jobId` cases moved to an enabled platform source then.
+- v2-p0/job-instruction-hold.md:57 (Follow-ups, "narrow `CONTINUE_NOTE`"): the code part is built here
+  (FU-CONTINUE_NOTE); the spec's §10 "Codium listing" line for instruction files is the v2-docs-foldback branch's (FU
+  8.1).
+
+## Owner items
+
+- R-C8: when slack, linear and jira become enabled run sources, narrow a run start's `jobId` to those three (EV-25's
+  other half) and move the start route's `jobId` cases to an enabled platform source.
+- Nothing here changes a flag, production configuration or website copy.
