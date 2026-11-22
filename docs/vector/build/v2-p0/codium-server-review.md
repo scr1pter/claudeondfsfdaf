@@ -150,6 +150,24 @@ provider makes the computer again).
 
 **Risk.** One provider list call (the account's prefix, one page) before `claimComputer` on every download start.
 
+## 2026-11-21, a15-a16-phase-review: the review A15 and A16 never had
+
+**The gap.** `codium-deviations.md` ("Phase reviews still to run", line 2256, and "Deferred: ... review coverage for
+A15 and A16", line 2277): no recorded phase-review range includes A15 (`73cd78a4`) or A16 (`071dfe37`).
+
+**The review.** Written as "A15/A16 phase review (2026-11-21)" in `docs/vector/build/codium-p2-repairs.md`: what was
+read, the checklist (marked and unmarked callers, revocation on sign-out, deletion and plan end, `expect` on every
+consumer, one-time codes, rate limits, catalog staging), and the result.
+
+**Result: no confirmed finding in the four files** (`model-plan-caller.ts`, `desktop-account.ts`,
+`account/cli-exchange.ts`, `model-plan-models.ts`). Nothing is fixed, so no test or mutation applies; the task allows a
+zero-finding close when what was read is recorded. Three observations go to the lead, none a defect against the
+contract and none in this branch's files to change: sign-out does not revoke a `cli` grant at the server (A16's
+deliberate choice), `/models` and status have no per-account rate limit (the contract asks for none), and S3's list of
+run-token routes omits estimate, which accepts run tokens by design (`model-plan-estimate.ts` is web-api-polish's).
+Nothing was found in `cloud-agents-api.ts` (#75), the desktop or engine `vector-account.ts`, so nothing is held for
+another branch.
+
 ## Lane pointers to fold back
 
 For the fold-back after merge (wave-b-lane-pointers). `codium-deviations.md` is in the queued `codium-run-headroom`
@@ -163,3 +181,6 @@ branch, so it is not edited here.
   (line 5387): add "Built 2026-11-21: a download start lists the account's computers at the provider before the lease
   and the hold; a computer it no longer lists is refused (409, the date's answer), an unreadable provider 503
   (v2-p0/codium-server-review.md, hosted-r12). Open: a listed computer whose disk expired at the provider."
+- `docs/vector/build/codium-deviations.md`, "Phase reviews still to run" (line 2256) and the 8 Nov "Deferred: ...
+  review coverage for A15 and A16" (line 2277): add "Closed 2026-11-21: A15/A16 phase review, no confirmed finding
+  (codium-p2-repairs.md, 'A15/A16 phase review (2026-11-21)'; v2-p0/codium-server-review.md)."

@@ -32,3 +32,58 @@ Files ran individually through `vector-serial` from package directories with thi
 - Web Astro check passed across 187 files with zero errors, zero warnings and 101 informational hints.
 
 Total: **116 passing tests across four files**. Both behavioral regressions failed against unchanged source first. The first broader owner run then exposed a test assertion that compared a one-row array to the full four-tier projection; it was narrowed to the intended plan row and the complete file passed. Independent targeted review closed with no confirmed blocker in the portal, dashboard or historical-name exception changes. Parent-coordinated full pre-push checks, push and phase CI remain pending.
+
+## A15/A16 phase review (2026-11-21)
+
+No recorded phase review covered A15 (`73cd78a4`, the staged catalog) or A16 (`071dfe37`, marked callers and token
+revocation): both lie between P2's `d04a2808` and P3's range (`codium-deviations.md`, "Phase reviews still to run").
+This is that review, by a reviewer who wrote neither package, on origin/main `edbc4a8c3` (wave B branch
+`codium-server-review`; record in `v2-p0/codium-server-review.md`). It is a static review: no test was run for it.
+
+**Read in full.** `api/_lib/model-plan-caller.ts`, `api/_lib/desktop-account.ts`, `api/account/cli-exchange.ts`,
+`api/account/cli-code.ts`, `api/_lib/model-plan-models.ts`, `api/_lib/cli-token.ts` and `api/_lib/revocation.ts`.
+**Read in part.** The callers' exchange, sign-out and answer checks in `packages/desktop/src/main/vector-account.ts`
+(`logout`, `consume`) and `packages/engine/src/cli/vector-account.ts` (`signOut`, `exchange`); the run verifiers'
+revocation (`cloud-agents-run-token.ts` `requireLive`, `hosted-run.ts`, `hosted-sessions.ts` `runTokenRevoked`); chat's
+catalog gate (`model-plan-chat.ts`, `gatewayPlanModels` and `verifiedGatewayModel` in `model-plan-catalog-policy.ts`);
+`modelPlansMinClient` and `modelPlanRequireMarkedTokens` (`model-plan-config.ts`); estimate's caller gate; the test
+names and cases of `packages/web/test/model-plan-caller.test.ts`, `desktop-account.test.ts`,
+`model-plan-models-api.test.ts` and `test/model-plan-cli-tokens.test.ts`; `codium-a15-catalog-notes.md` and
+`codium-a16-callers-notes.md`.
+
+**Checklist.**
+- Marked and unmarked callers: chat and `/models` accept a `vct_` grant only with a signed `desktop` or `cli` claim
+  unless `MODEL_PLAN_REQUIRE_MARKED_TOKENS=false` (default true); an unmarked grant let through by the override, or by
+  estimate's explicit `unmarked`, is a `cli` caller, never `desktop`. Headers choose a purpose hint only; run-only
+  purposes from a header count as `task`. Holds.
+- Token revocation: account deletion writes the account-wide mark (`revokeAccountTokens`), which every `vct_`, `vrt_`
+  and `vht_` caller check reads, failing closed on a store error; a single `cli` grant's `jti` mark is checked at every
+  use. A freeze moves `runs:revoked-before`, read by both run verifiers. A plan's end needs no token revocation: chat
+  and `/models` read the snapshot. Sign-out (desktop `logout`, CLI `signOut`) deletes the local credential only; A16
+  made single revocation an internal helper with no request-facing route by design (`codium-a16-callers-notes.md`,
+  "PKCE and revocation"). Holds as designed.
+- Code purpose (`expect`): both consumers of `/api/account/cli-exchange` send it (desktop `sign-in` or `delete`, CLI
+  `cli`), the server refuses a code saved for another purpose before consuming it (`c3fad4228`), and each client still
+  checks the credential it got (desktop: a `desktop` claim; CLI: a `cli` claim with a `jti` for the same user). Holds.
+- Replay and one-time use: the exchange's Lua reads, checks state, PKCE challenge, expiry and purpose, and deletes in
+  one step; a wrong binding never burns the code; the record also lapses after 300 seconds. Holds.
+- Rate limits: code mint 20 per 5 minutes per IP and 10 per account; exchange 30 per 5 minutes per IP and 8 per code,
+  all persistent (fail closed); chat per minute from the plan's caps; estimate 20 a minute per account. `/models` and
+  status have none (observation 2).
+- Catalog staging: `/models` lists only `servedPlanModels` (catalog minus `models-off` minus routes without accepted
+  evidence); chat refuses a staged candidate (503), anything outside the catalog (400), a switched-off or unqualified
+  route (503) and a locked model (403) before any hold; old clients get unlocked, non-manual models only.
+  `CODIUM_CATALOG_UPDATED` is pinned by `model-plan-entitlements.test.ts`. Holds.
+
+**Findings.** None confirmed in the four reviewed files, so nothing is fixed and no mutation applies. A review with no
+finding is a valid close (the task's own rule); what was read is listed above.
+
+**Observations for the lead (not defects against the contract; nothing changed).**
+1. Sign-out does not revoke a `cli` grant at the server: a copied `cli` token stays valid until it expires (90 days)
+   or the account is deleted. A16 chose this deliberately; a request-facing revoke route would be a new public route.
+2. `/models` and status carry no per-account rate limit. The contract asks for none (§4.12: store reads only), and both
+   are polled; a limit would need its own ruling.
+3. Contract text: S3 (`codium-build-spec.md`) lists chat, `/models` and the services' own endpoints as the only places
+   run tokens are accepted, while estimate accepts them through their verifiers by design (`model-plan-estimate.ts`,
+   pinned by `model-plan-estimate-api.test.ts`). Left to the spec's owner; `model-plan-estimate.ts` is in another
+   wave-B branch.
