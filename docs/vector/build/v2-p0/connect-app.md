@@ -272,3 +272,27 @@ step" branch and the resumable and ask-to-continue branches are unchanged.
 **Held.** The fallback also shows for a task that is still live but whose engine says it takes no messages
 (`controls.message` false, not continuable because it is live). Both the old and the new copy then say "finished".
 That predates this item and is left for the pane's owner.
+
+## Lane pointers to fold back
+
+For the fold-back after merge (later item wave-b-lane-pointers). `connected-workspace-deviations.md` belongs to
+connect-permission-rulings this wave, so nothing below is written there yet.
+
+- `connected-workspace-deviations.md`, CN-10 entry, Held, first bullet ("*CN-09's replay-window request is not
+  built.*", about :1243 at `edbc4a8c3`): built by `connect-app` on 2026-11-21. The marker carries `savedAt`, and a
+  retry of a marker at least 24 h old or of unknown age waits for an explicit confirmation. See "CN-10-savedAt" in
+  `v2-p0/connect-app.md`.
+- `connected-workspace-deviations.md`, CN-15 entry (2026-11-15, CW-24a), Held, "*Wording inside a cloud workspace*"
+  (about :1610): the unpinned surfaces are done by `connect-app` (core `frame.ts`, engine `tool/connect.ts`, app
+  `connect-model.ts`). Still open: 28-pinned (core `policy.ts`, engine `hub.ts:691` and `adapters/vectorscope.ts:850`),
+  engine `connect/note.ts:79` and `connect/owner.ts:262`, and the app's run-result labels. See "CN-15 wording" in
+  `v2-p0/connect-app.md`.
+- `connected-workspace-deviations.md`, the A13 holds (:231 and :275): the Connected tools card now shows the repair
+  option disabled ("not available yet; reports only") and reads a saved repair as report; A13 stays the owner's. See
+  "B4" in `v2-p0/connect-app.md`.
+- `connected-workspace-deviations.md`, CN-12 entry, Held, first bullet ("The empty-state copy ... can show above
+  connect rows, and the launcher badge does not count connect runs", about :1397): the empty state is fixed by
+  `connect-app`; the badge and the child-session runs (third bullet) are accepted omissions by lead ruling, with the
+  reasons in "CN-12" in `v2-p0/connect-app.md`.
+- Codium polish (triage item 21, which planned `v2-p0/codium-polish.md` beside item 22): tasks-pane-continue-copy was
+  built here instead. See "tasks-pane-continue-copy" in `v2-p0/connect-app.md`.
