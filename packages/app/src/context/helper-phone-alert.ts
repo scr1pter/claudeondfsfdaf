@@ -22,15 +22,26 @@ export function helperPhoneAlert(value: unknown, now: number) {
         ? { at: interrupted.at, label: "A helper was interrupted", waiting: false }
         : undefined
   if (!event || !Number.isFinite(event.at) || event.at > now || now - event.at > 5 * 60_000) return undefined
-  return { parent, label: event.label, waiting: event.waiting, key: `${info.id}:${event.at}:${event.label}` }
+  // The request a wait is for (the engine's `Waiting` always names it), so auto-accept's answer can be recognized.
+  const request = event.waiting ? waiting?.requestID : undefined
+  const requestID = typeof request === "string" ? request : undefined
+  return {
+    parent,
+    label: event.label,
+    waiting: event.waiting,
+    key: `${info.id}:${event.at}:${event.label}`,
+    ...(requestID ? { requestID } : {}),
+  }
 }
 
 type Session = { title?: string | null; parentID?: string; internal?: string }
 
-// How long a helper's wait must stand before the phones hear of it. A request auto-accept answers is gone well within
-// it: the engine clears the helper's `waiting` once the request is answered, and that cleared state would otherwise
-// have reached the phone as a "needs you" nobody needed (Track B B09). An interruption is never answered that way, so
-// it goes at once.
+// How long a helper's wait must stand before the phones hear of it. A request auto-accept answers is usually gone well
+// within it: the engine clears the helper's `waiting` once the request is answered, and that cleared state would
+// otherwise have reached the phone as a "needs you" nobody needed (Track B B09). A request this app's auto-accept is
+// answering is known at once (`answering`, B09a-1), so its wait sends nothing however long the answer takes; the
+// settle stays for a request the app never saw answered (another computer's auto-accept, an older engine). An
+// interruption is never answered that way, so it goes at once.
 const SETTLE_MS = 3_000
 
 /**
@@ -45,9 +56,13 @@ export function createHelperPhoneAlerts(input: {
   viewed(directory: string, sessionID: string): boolean
   disposed(): boolean
   send(alert: PhoneAlert): unknown
+  /** Whether auto-accept is answering this request (permission-answering.ts): its wait needs nobody. */
+  answering?(requestID: string): boolean
   now?: () => number
   settleMs?: number
 }) {
+  const answered = (notice: { requestID?: string }) =>
+    notice.requestID !== undefined && input.answering?.(notice.requestID) === true
   const sent = new Set<string>()
   // The notice each helper's latest update carries, by session id: a settled notice alerts only while it is the latest.
   const latest = new Map<string, string>()
@@ -65,10 +80,12 @@ export function createHelperPhoneAlerts(input: {
     latest.set(id, notice.key)
     sent.add(notice.key)
     if (sent.size > 500) sent.delete(sent.values().next().value!)
+    // Checked before and after the settle: the answer may be marked while the wait settles (B09a-1).
+    if (answered(notice)) return
     if (notice.waiting) await new Promise((resolve) => setTimeout(resolve, input.settleMs ?? SETTLE_MS))
     if (latest.get(id) !== notice.key) return
     latest.delete(id)
-    if (input.disposed()) return
+    if (answered(notice) || input.disposed()) return
     const session = await input.lookup(directory, notice.parent)
     if (
       input.disposed() ||

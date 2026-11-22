@@ -64,6 +64,48 @@ describe("createHelperPhoneAlerts", () => {
     expect(sent).toEqual([])
   })
 
+  // Track B B09a-1: the settle alone let a wait through when auto-accept's answer took longer than it to clear.
+  function answeringFixture(answering: (requestID: string) => boolean) {
+    const sent: PhoneAlert[] = []
+    const alerts = createHelperPhoneAlerts({
+      lookup: async (_directory, sessionID) => (sessionID === "ses_root" ? ROOT : undefined),
+      allowed: sessionNotificationAllowed,
+      viewed: () => false,
+      disposed: () => false,
+      send: (alert) => sent.push(alert),
+      answering,
+      now: () => NOW,
+      settleMs: 10,
+    })
+    return { sent, alerts }
+  }
+
+  test("a wait that auto-accept is answering sends nothing even when the answer lands after the settle", async () => {
+    const { sent, alerts } = answeringFixture((id) => id === "per_1")
+    await alerts("/repo", waiting(NOW - 1, "per_1"))
+    // The engine has not cleared the wait: no update comes for three settles.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(sent).toEqual([])
+    // The helper's next request, which auto-accept is not answering, still alerts once its wait has stood.
+    await alerts("/repo", waiting(NOW - 2, "per_2"))
+    expect(sent).toEqual([{ event: "needsYou", title: "A helper needs you: Fix the login", route: "sessions" }])
+  })
+
+  test("a wait whose answer auto-accept starts during the settle sends nothing", async () => {
+    const answering = new Set<string>()
+    const { sent, alerts } = answeringFixture((id) => answering.has(id))
+    const pending = alerts("/repo", waiting(NOW - 1, "per_1"))
+    answering.add("per_1")
+    await pending
+    expect(sent).toEqual([])
+  })
+
+  test("a wait names its request; an interruption names none", () => {
+    expect(helperPhoneAlert(waiting(NOW - 1, "per_9"), NOW)?.requestID).toBe("per_9")
+    const interrupted = helper({ interruption: { at: NOW - 1, cause: "crash" } })
+    expect(helperPhoneAlert(interrupted, NOW)?.requestID).toBeUndefined()
+  })
+
   test("a late update repeating a wait answered during the settle sends nothing", async () => {
     const { sent, alerts } = fixture()
     const pending = alerts("/repo", waiting(NOW - 10))

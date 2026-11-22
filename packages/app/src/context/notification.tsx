@@ -26,6 +26,7 @@ import { useCodiumPurchase } from "@/components/codium-purchase"
 import { createNotificationEventGate, sessionNotificationAllowed } from "./notification-event-gate"
 import { alertTitle, sendPhoneAlert } from "./phone-alerts"
 import { createHelperPhoneAlerts } from "./helper-phone-alert"
+import { isAnswering } from "./permission-answering"
 
 type NotificationBase = {
   directory?: string
@@ -453,6 +454,8 @@ function createServerNotificationState(input: {
     viewed: viewedInCurrentSession,
     disposed: () => meta.disposed,
     send: (alert) => sendPhoneAlert(platform, settings.notifications, alert),
+    // A wait auto-accept is answering sends nothing, however late the engine clears it (Track B B09a-1).
+    answering: isAnswering,
   })
   const unsub = serverSDK().event.listen((e) => {
     const event = e.details

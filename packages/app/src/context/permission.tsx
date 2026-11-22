@@ -16,6 +16,7 @@ import {
   phoneTurnAllows,
   sessionLineage,
 } from "./permission-auto-respond"
+import { clearAnswering, markAnswering } from "./permission-answering"
 
 type PermissionRespondFn = (input: {
   sessionID: string
@@ -129,6 +130,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
         .client.permission.respond(input)
         .catch(() => {
           responded.delete(input.permissionID)
+          // The answer did not go, so the request waits for a person again (Track B B09a-1).
+          clearAnswering(input.permissionID)
         })
     }
 
@@ -177,7 +180,11 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
 
     function autoRespond(permission: PermissionRequest, directory?: string) {
       void willAutoRespond(permission, directory).then((answer) => {
-        if (answer) respondOnce(permission, directory)
+        if (!answer) return
+        // Marked before the answer is sent: a helper waiting on this request needs nobody, so the paired phones are
+        // not told of the wait however late the engine clears it (Track B B09a-1). A held request is never marked.
+        markAnswering(permission.id)
+        respondOnce(permission, directory)
       })
     }
 
