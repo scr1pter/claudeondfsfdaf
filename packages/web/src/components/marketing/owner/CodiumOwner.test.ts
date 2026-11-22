@@ -261,6 +261,23 @@ describe("private Codium owner frontend", () => {
     expect(html).toContain("Applies only while the Everywhere flag is set.")
   })
 
+  test("EV-07/EV-08: an unreadable switch keeps its row, its label and its setter, marked Unreadable", () => {
+    const html = render({
+      ...summary,
+      switches: [{ name: "remote", value: "on", changedAt: 0 }],
+      unreadableSwitches: ["everywhere"],
+    })
+    const row = (name: string) =>
+      new RegExp(`<form class="owner-switch"><label for="owner-switch-${name}">.*?</form>`).exec(html)?.[0] ?? ""
+    expect(row("everywhere")).toContain(">Everywhere</label>")
+    expect(row("everywhere")).toContain("Unreadable: the stored record could not be read. Setting a value rewrites it.")
+    expect(switchOptions(html, "everywhere").map((option) => option.value)).toEqual(["on", "no-new", "stop"])
+    // Any value can be applied, On included: writing one replaces the record that could not be read.
+    expect(row("everywhere")).toContain('<button class="owner-button" type="submit">Apply</button>')
+    expect(row("remote")).toContain(">Remote</label>")
+    expect(row("remote")).not.toContain("Unreadable")
+  })
+
   test("every switch offers exactly the values Codium's writeSwitch accepts", () => {
     // The page hand-codes its choices; this pins them to SWITCH_VALUES for every listed switch, so they cannot drift.
     const html = render({

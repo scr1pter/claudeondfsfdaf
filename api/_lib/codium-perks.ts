@@ -5,7 +5,7 @@ import { githubAppConfiguration } from "./github-app.js"
 import { githubServerConfigured } from "./github-app-server.js"
 import { modelPlansEnabled } from "./model-plan-config.js"
 import { reviewPanelServed, secondOpinionServed } from "./model-plan-models.js"
-import { readDisabledSet, readSwitch, type SwitchName } from "./codium-switches.js"
+import { readDisabledSet, readSwitch, type SwitchName, type SwitchValue } from "./codium-switches.js"
 import { hostedSessionsConfigured } from "./hosted-sessions.js"
 import { opsConfigured } from "./ops-worker.js"
 import { playbooksReady } from "./playbooks.js"
@@ -122,20 +122,22 @@ export async function listedPerks(
   const candidates = PERK_IDS.filter((perk) => configured.has(perk))
   if (!candidates.length) return new Set()
   try {
-    const names = [
-      ...new Set<SwitchName>(["codium", ...candidates.flatMap((perk) => (switches[perk] ? [switches[perk]!] : []))]),
-    ]
-    const [disabled, states, ready] = await Promise.all([
+    const names = [...new Set<SwitchName>(candidates.flatMap((perk) => (switches[perk] ? [switches[perk]!] : [])))]
+    const [disabled, codium, states, ready] = await Promise.all([
+      // `perks-off` is a kill list and `codium` gates everything, so either one failing still lists nothing.
       readDisabledSet("perks-off", fetcher),
-      Promise.all(names.map(async (name) => [name, await readSwitch(name, fetcher)] as const)),
+      readSwitch("codium", fetcher),
+      // EV-07/EV-08 (lead ruling, 2026-11-21): every other switch settles on its own. One that cannot be read counts
+      // as not `on` for the perks mapped to it only, so a corrupt `everywhere` record no longer hides Remote.
+      Promise.all(names.map(async (name) => [name, await readSwitch(name, fetcher).catch(() => undefined)] as const)),
       Promise.all(
         candidates.map(
           async (perk) => [perk, (await (options.services ?? perkServices)[perk]?.(fetcher)) === true] as const,
         ),
       ),
     ])
-    const state = new Map(states)
-    if (state.get("codium") !== "on") return new Set()
+    if (codium !== "on") return new Set()
+    const state = new Map<SwitchName, SwitchValue | undefined>(states)
     const services = new Map(ready)
     const listed = new Set(
       candidates.filter(
@@ -159,7 +161,8 @@ export async function listedPerks(
     }
     return listed
   } catch {
-    // An unavailable/corrupt store or configured service cannot advertise stale capabilities.
+    // An unavailable store, a corrupt `perks-off` or `codium` record, or a failing service check cannot advertise
+    // stale capabilities.
     return new Set()
   }
 }

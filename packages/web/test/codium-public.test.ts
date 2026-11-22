@@ -108,13 +108,23 @@ describe("A27 public perk listing", () => {
     expect(await listedPerks(killed.fetcher, { services: all })).toEqual(new Set(["remote", "alerts"]))
   })
 
-  test("unreadable or corrupt runtime data lists nothing, without leaking partial successes", async () => {
+  test("unreadable or corrupt runtime data hides the perks it gates, without leaking partial successes", async () => {
+    // 2026-11-21, EV-07/EV-08 (lead ruling): this case used to read "a corrupt `remote` switch lists nothing". That
+    // reading is superseded: a perk switch that cannot be read counts as not `on` for its own perks only, so the
+    // switchless `priority` stays listed. An unavailable store, or a corrupt `codium` or `perks-off`, still lists
+    // nothing (fail closed).
     process.env.CODIUM_LISTED_PERKS = "remote,priority"
     const unavailable = (async (_input: RequestInfo | URL) => new Response(null, { status: 503 })) as typeof fetch
     expect(await listedPerks(unavailable, { services: all })).toEqual(new Set())
     const corrupt = codiumFakes()
     corrupt.store.set(codiumKey("switch", "remote"), "invalid")
-    expect(await listedPerks(corrupt.fetcher, { services: all })).toEqual(new Set())
+    expect(await listedPerks(corrupt.fetcher, { services: all })).toEqual(new Set(["priority"]))
+    const corruptCodium = codiumFakes()
+    corruptCodium.store.set(codiumKey("switch", "codium"), "invalid")
+    expect(await listedPerks(corruptCodium.fetcher, { services: all })).toEqual(new Set())
+    const corruptKills = codiumFakes()
+    corruptKills.store.members(codiumKey("perks-off")).add("not a perk id!")
+    expect(await listedPerks(corruptKills.fetcher, { services: all })).toEqual(new Set())
     const off = codiumFakes()
     off.store.set(codiumKey("switch", "codium"), "off")
     expect(await listedPerks(off.fetcher, { services: all })).toEqual(new Set())
@@ -165,13 +175,14 @@ describe("A27 public perk listing", () => {
     remoteOff.store.set(codiumKey("switch", "remote"), "off")
     expect(await listed(remoteOff)).toEqual(new Set())
 
-    // `no-new` and `stop` hide the perk. `off` is not an everywhere value, so it and garbage fail closed: nothing
-    // at all is listed while everywhere is a candidate.
+    // `no-new` and `stop` hide the perk. `off` is not an everywhere value, so it and garbage cannot be read and fail
+    // closed for the everywhere perk. 2026-11-21, EV-07/EV-08 (lead ruling): they used to hide every listed perk;
+    // that reading is superseded, and a corrupt `everywhere` record now hides only everywhere, so Remote stays listed.
     for (const [value, expected] of [
       ["no-new", ["remote"]],
       ["stop", ["remote"]],
-      ["off", []],
-      ["garbage", []],
+      ["off", ["remote"]],
+      ["garbage", ["remote"]],
     ] as const) {
       const fakes = codiumFakes()
       fakes.store.set(codiumKey("switch", "everywhere"), value)
