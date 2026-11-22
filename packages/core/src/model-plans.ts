@@ -3,11 +3,14 @@ export * as ModelPlans from "./model-plans"
 import path from "node:path"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createHash, randomUUID } from "node:crypto"
+import type { ClientRequest, IncomingMessage } from "node:http"
+import { request as httpsRequest, type RequestOptions } from "node:https"
 import { Context, Duration, Effect, Layer, Option, Schema } from "effect"
 import { makeGlobalNode } from "./effect/app-node"
 import { Egress } from "./local-mode/egress"
 import { Flag } from "./flag/flag"
 import { Global } from "./global"
+import { HostedAgent } from "./hosted-agent"
 import { ModelPlanStatus } from "./model-plan-status"
 import { StartupHold } from "./startup-hold"
 
@@ -107,13 +110,15 @@ export function createClient(
     now?: () => number
     disabled?: () => boolean
     timeout?: number
+    /** The cloud computer this engine runs on (HostedAgent.read), where the catalog is read without a token. */
+    hosted?: () => HostedAgent.Info | undefined
   } = {},
 ) {
   const request = input.request ?? fetch
   const now = input.now ?? Date.now
   const accounts = new Map<string, Entry>()
   const account = (token: string) => {
-    // Keyed by digest so the account token is never kept as a map key.
+    // Keyed by digest so the account token (or a cloud computer's session) is never kept as a map key.
     const digest = createHash("sha256").update(token).digest("hex")
     const current = accounts.get(digest) ?? restore(digest)
     accounts.delete(digest)
@@ -141,13 +146,24 @@ export function createClient(
       .then(() => rename(temporary, file))
       .catch(() => rm(temporary, { force: true }).catch(() => undefined))
   }
-  const load = (token: string, current: Entry) => {
-    const read = ++current.reads
-    const pending: Promise<Catalog> = request(CATALOG_URL, {
+  // The signed-in account's catalog from vectordev.ai.
+  const signedIn = (token: string) => () =>
+    request(CATALOG_URL, {
       headers: { ...clientHeaders(), Authorization: `Bearer ${token}`, accept: "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(10_000),
     })
+  // A cloud computer's catalog from the run-API host, with no credential: the provider's proxy adds the session's run
+  // token for that host only (HostedAgent).
+  const hostedRead = (agent: HostedAgent.Info) => () =>
+    request(HostedAgent.catalogURL(agent), {
+      headers: { ...clientHeaders(), accept: "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(10_000),
+    })
+  const load = (current: Entry, send: () => Promise<Response>) => {
+    const read = ++current.reads
+    const pending: Promise<Catalog> = send()
       .then(async (response) =>
         response.status === 401 || response.status === 403
           ? OFF
@@ -171,17 +187,27 @@ export function createClient(
     return pending
   }
   const catalog = async (token: string | undefined, options: CatalogOptions = {}): Promise<Catalog> => {
+    // A cloud computer has no account token: its catalog is the session's, whatever token a caller holds, and it is
+    // kept under the session as an account's is kept under its token.
+    const agent = (input.hosted ?? HostedAgent.read)()
+    if (agent) {
+      if (input.disabled?.()) return OFF
+      return readCatalog(`hosted:${agent.runHost}:${agent.session}`, hostedRead(agent), options)
+    }
     if (!token || input.disabled?.()) return OFF
-    const current = account(token)
+    return readCatalog(token, signedIn(token), options)
+  }
+  const readCatalog = async (key: string, send: () => Promise<Response>, options: CatalogOptions): Promise<Catalog> => {
+    const current = account(key)
     await current.restored
     if (options.force) {
       // The kept catalog stops counting as fresh, so a plain read meanwhile joins this one as it would a lapsed entry.
       current.expires = 0
-      current.pending = load(token, current)
+      current.pending = load(current, send)
       return current.pending
     }
     if (current.value && current.expires > now()) return current.value
-    current.pending ??= load(token, current)
+    current.pending ??= load(current, send)
     if (options.wait && !current.value) return current.pending
     // Provider listing never waits long on vectordev.ai: it answers with the last catalog seen, here or on disk, or
     // OFF on a first read, and the refresh lands for the next caller.
@@ -338,12 +364,16 @@ export const node = makeGlobalNode({
       // (StartupHold) keeps them back until the person has chosen how to run models; nothing is kept while it holds,
       // so the next read after it reaches vectordev.ai.
       disabled: () => Flag.VECTOR_DISABLE_MODELS_FETCH || Egress.policy().enabled || StartupHold.held(),
-      request: plansCatalog,
+      // On a cloud computer the catalog comes from the run-API host, through node:https (hostedRequest).
+      request: (url, init) =>
+        HostedAgent.read() ? hostedRequest("plans-catalog", url, init) : plansCatalog(url, init),
     })
     return Service.of({
       catalog: (token, options) => Effect.promise(() => client.catalog(token, options)),
-      // A Codium model call is decided as one: refused while Vector Local is on.
-      request: (url, init) => Egress.fetch("vector-codium", url, init),
+      // A Codium model call is decided as one: refused while Vector Local is on. On a cloud computer it goes to the
+      // run-API host through node:https (hostedRequest), which sends no header fetch may add on its own.
+      request: (url, init) =>
+        HostedAgent.read() ? hostedRequest("vector-codium", url, init) : Egress.fetch("vector-codium", url, init),
     })
   }),
   deps: [],
@@ -383,15 +413,19 @@ export async function resolveRoute(input: {
   if (input.modelID === AUTO_ID && input.auto !== "default") return { refused: localAnswer(400, "CODIUM_AUTO") }
   const token = await input.credential()
   if (!token) return { refused: localAnswer(401, "SIGN_IN_REQUIRED") }
-  const catalog = await input.catalog(token)
-  if (!catalog.enabled) return { refused: localAnswer(503, "CODIUM_UNAVAILABLE") }
-  // A catalog keeps Auto only while its three models are usable (parse), so its default can be sent as it is.
-  const id =
-    input.modelID === AUTO_ID ? catalog.models.find((model) => model.id === AUTO_ID)?.auto?.default : input.modelID
-  const model = catalog.models.find((model) => model.id === id && model.id !== AUTO_ID)
-  if (!model) return { refused: localAnswer(400, input.modelID === AUTO_ID ? "CODIUM_AUTO" : "MODEL_PLAN_MODEL") }
+  const model = catalogModel(input.modelID, await input.catalog(token))
+  if ("status" in model) return { refused: model }
   // A missing plan or balance is left to the gateway: a purchase made a moment ago must work at once.
   return { token, model }
+}
+
+/** The catalog entry a request for `modelID` goes to, or the answer the gateway would give when there is none. */
+function catalogModel(modelID: string, catalog: Catalog): Model | ReturnType<typeof localAnswer> {
+  if (!catalog.enabled) return localAnswer(503, "CODIUM_UNAVAILABLE")
+  // A catalog keeps Auto only while its three models are usable (parse), so its default can be sent as it is.
+  const id = modelID === AUTO_ID ? catalog.models.find((model) => model.id === AUTO_ID)?.auto?.default : modelID
+  const model = catalog.models.find((model) => model.id === id && model.id !== AUTO_ID)
+  return model ?? localAnswer(400, modelID === AUTO_ID ? "CODIUM_AUTO" : "MODEL_PLAN_MODEL")
 }
 
 function localAnswer(status: number, code: string) {
@@ -439,14 +473,21 @@ export function serializeRequest(body: unknown, model: Model) {
   return text
 }
 
-export function createFetch(input: {
+export type FetchInput = {
   modelID: string
   credential: () => Promise<string | undefined>
-  catalog: (token: string) => Promise<Catalog>
+  /** The chat path's catalog. On a cloud computer it is read with no token (undefined). */
+  catalog: (token: string | undefined) => Promise<Catalog>
   request?: (url: string, init: RequestInit) => Promise<Response>
-}) {
+  /** The cloud computer this engine runs on; HostedAgent.read when left out. */
+  hosted?: () => HostedAgent.Info | undefined
+}
+
+export function createFetch(input: FetchInput) {
   return Object.assign(
     async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const agent = (input.hosted ?? HostedAgent.read)()
+      if (agent) return hostedChat(input, agent, init)
       const route = await resolveRoute(input)
       // Nothing is sent; the SDK reads this answer as the gateway's, so the turn gets the same message and action. It
       // passes the same boundary as a gateway answer, so a final one (Codium switched off) is never retried.
@@ -479,6 +520,165 @@ export function createFetch(input: {
     },
     { preconnect: fetch.preconnect },
   )
+}
+
+/**
+ * A Codium request from a cloud computer (HostedAgent): to the run-API host, with no Authorization header and no
+ * `Sec-Fetch-*` header. The account credential is never read there; the provider's proxy adds the session's run token
+ * for that host only, and the gateway checks the plan with it. Destination, headers and body are fixed as createFetch
+ * fixes them elsewhere.
+ */
+async function hostedChat(input: FetchInput, agent: HostedAgent.Info, init: RequestInit | undefined) {
+  // Codium Auto is a listing entry, refused as resolveRoute refuses it for createFetch.
+  const model =
+    input.modelID === AUTO_ID
+      ? localAnswer(400, "CODIUM_AUTO")
+      : catalogModel(input.modelID, await input.catalog(undefined))
+  if ("status" in model)
+    return finalAnswer(
+      new Response(model.body, { status: model.status, headers: { "content-type": "application/json" } }),
+    )
+  const body =
+    typeof init?.body === "string"
+      ? Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(init.body))
+      : undefined
+  const send = input.request ?? ((url: string, options: RequestInit) => hostedRequest("vector-codium", url, options))
+  const response = await send(HostedAgent.chatURL(agent), {
+    method: "POST",
+    redirect: "error",
+    signal: init?.signal,
+    headers: {
+      ...clientHeaders(),
+      "X-Vector-Purpose": ModelPlanStatus.purpose(new Headers(init?.headers).get("x-vector-purpose")),
+      "Content-Type": "application/json",
+    },
+    body: serializeRequest(body, model),
+  })
+  return finalAnswer(response)
+}
+
+/** The headers a request to the run-API host never carries: it refuses one that looks like a browser's (S7). */
+const HOSTED_FORBIDDEN = /^(?:origin|cookie|authorization|proxy-authorization|sec-fetch-.*)$/i
+// The statuses whose answer has no body (fetch's null-body statuses).
+const NULL_BODY = [101, 204, 205, 304]
+
+/** How hostedRequest opens its connection: node:https's request. Tests hand a stand-in. */
+export type Connect = (options: RequestOptions, callback: (response: IncomingMessage) => void) => ClientRequest
+
+/**
+ * A Codium request from a cloud computer, decided by Vector Local as `source` like any other, then sent with node:https
+ * rather than fetch: a runtime's fetch may add `sec-fetch-mode` on its own (Node's does), and the run-API host refuses
+ * a request that carries any `Sec-Fetch-*` header, an `Origin`, a cookie or a credential (S7,
+ * api/_lib/hosted-tokens.ts). It sends exactly the headers it is given, refuses those four kinds before anything is
+ * sent, and follows no redirect.
+ */
+export function hostedRequest(
+  source: "vector-codium" | "plans-catalog",
+  url: string,
+  init: RequestInit,
+  connect: Connect = httpsRequest,
+) {
+  return Egress.fetch(source, url, init, (target, options) => hostedSend(target, options ?? {}, connect))
+}
+
+function hostedSend(target: RequestInfo | URL, init: RequestInit, connect: Connect) {
+  return new Promise<Response>((resolve, reject) => {
+    const url = new URL(target instanceof Request ? target.url : String(target))
+    if (url.protocol !== "https:" || url.username || url.password)
+      return reject(new TypeError("A cloud computer sends Codium requests to an https address only."))
+    const headers: Record<string, string> = Object.fromEntries(new Headers(init.headers))
+    const forbidden = Object.keys(headers).find((name) => HOSTED_FORBIDDEN.test(name))
+    if (forbidden) return reject(new TypeError(`A cloud computer does not send the ${forbidden} header to Vector.`))
+    const body = init.body ?? undefined
+    if (body !== undefined && typeof body !== "string")
+      return reject(new TypeError("A cloud computer sends a Codium request's body as text only."))
+    if (body !== undefined) headers["content-length"] = String(Buffer.byteLength(body))
+    const signal = init.signal ?? undefined
+    if (signal?.aborted) return reject(signal.reason)
+    // Vector Local's company certificate authorities (LocalCA), when it added any.
+    const tls = (init as { tls?: { ca?: string | string[] } }).tls
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined
+    let answered = false
+    let ended = false
+    const fail = (error: unknown) => {
+      if (ended) return
+      ended = true
+      signal?.removeEventListener("abort", abort)
+      if (!answered) {
+        answered = true
+        return reject(error)
+      }
+      controller?.error(error)
+    }
+    const abort = () => {
+      fail(signal?.reason)
+      request.destroy()
+    }
+    const request = connect(
+      {
+        method: init.method ?? "GET",
+        host: url.hostname,
+        port: url.port ? Number(url.port) : 443,
+        path: `${url.pathname}${url.search}`,
+        headers,
+        ...(tls?.ca ? { ca: tls.ca } : {}),
+      },
+      (response) => {
+        const status = response.statusCode ?? 0
+        if (status >= 300 && status < 400 && init.redirect !== "manual") {
+          response.resume()
+          request.destroy()
+          return fail(
+            new TypeError(`${url.origin} answered a Codium request with a redirect, which Vector does not follow.`),
+          )
+        }
+        if (status < 200 || status > 599) {
+          response.resume()
+          request.destroy()
+          return fail(new TypeError(`${url.origin} gave an answer Vector could not read.`))
+        }
+        const answer = new Headers()
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (Array.isArray(value)) for (const item of value) answer.append(name, item)
+          else if (value !== undefined) answer.set(name, value)
+        }
+        const meta = { status, statusText: response.statusMessage ?? "", headers: answer }
+        if (NULL_BODY.includes(status)) {
+          response.resume()
+          answered = true
+          ended = true
+          signal?.removeEventListener("abort", abort)
+          return resolve(new Response(null, meta))
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          start(next) {
+            controller = next
+          },
+          cancel() {
+            ended = true
+            signal?.removeEventListener("abort", abort)
+            response.destroy()
+          },
+        })
+        response.on("data", (chunk: Buffer) => {
+          if (!ended) controller?.enqueue(new Uint8Array(chunk))
+        })
+        response.on("end", () => {
+          if (ended) return
+          ended = true
+          signal?.removeEventListener("abort", abort)
+          controller?.close()
+        })
+        response.on("error", fail)
+        response.on("close", () => fail(new Error(`${url.origin} closed the answer before it ended.`)))
+        answered = true
+        resolve(new Response(stream, meta))
+      },
+    )
+    request.on("error", fail)
+    signal?.addEventListener("abort", abort, { once: true })
+    request.end(body)
+  })
 }
 
 /**
