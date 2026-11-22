@@ -15,7 +15,7 @@ import {
 } from "../api/_lib/hosted-api"
 import { hostedAccount, hostedRunningKey, readLine } from "../api/_lib/hosted-ledger"
 import { markAccountDeleting } from "../api/_lib/codium-tombstone"
-import { bootArguments, computerName, hostedComputerKey } from "../api/_lib/hosted-provider"
+import { accountComputerPrefix, bootArguments, computerName, hostedComputerKey } from "../api/_lib/hosted-provider"
 import { vercelProvider, type VercelSandboxSdk } from "../api/_lib/hosted-provider-vercel"
 import { applyHostedTransition, reapHostedSessions, runHostedNightly } from "../api/_lib/hosted-crons"
 import {
@@ -1039,6 +1039,8 @@ describe("download-only starts for an ended plan's kept disk (H1a)", () => {
   /** The retention line of computer 1's kept window, named by the disk's deletion date. */
   const RETENTION = (w: HostedWorld) => `hr-${NAME()}-${w.fakes.store.zset(hostedDiskDueKey()).get(ACCOUNT_ID)}`
   const rows = async () => (await ledger.rows()).filter((row) => row.account === hostedAccount(ACCOUNT_ID))
+  /** The one provider call a start makes before anything is held: the account's computers (H1a R12). */
+  const LISTED = () => `list ${accountComputerPrefix(ACCOUNT_ID)}`
 
   test("an ended plan inside the window starts one; the computer is asked only to pack and upload, never a job", async () => {
     const w = await hostedWorld(ledger)
@@ -1052,7 +1054,7 @@ describe("download-only starts for an ended plan's kept disk (H1a)", () => {
     expect(session.download).toEqual({ requestedAt: w.fakes.clock.now })
     expect(session.deadline).toBe(w.fakes.clock.now + 15 * MINUTE)
     expectNoAmounts(answer.body)
-    expect(w.provider.calls).toEqual([`start ${NAME()}`, `boot ${NAME()}`])
+    expect(w.provider.calls).toEqual([LISTED(), `start ${NAME()}`, `boot ${NAME()}`])
     expect(w.fakes.store.get(hostedJobKey(session.id))).toBeUndefined()
     // One block, held from the final period's key (switched off and past its period, as an ended plan's is).
     const running = JSON.parse(w.fakes.store.hash(hostedRunningKey(ACCOUNT_ID)).get(session.id)!)
@@ -1317,7 +1319,8 @@ describe("download-only starts for an ended plan's kept disk (H1a)", () => {
     })
     expectNoAmounts(answer.body.error.message)
     expect(await rows()).toEqual(before)
-    expect(w.provider.calls).toEqual([])
+    // Only the listing (H1a R12), which comes before the hold: nothing was started.
+    expect(w.provider.calls).toEqual([LISTED()])
     expect(w.fakes.store.hash(hostedLeaseKey(ACCOUNT_ID)).size).toBe(0)
   })
 
@@ -1333,8 +1336,50 @@ describe("download-only starts for an ended plan's kept disk (H1a)", () => {
     const unreadable = await startDownload(w)
     expect(unreadable.status).toBe(503)
     expect(await rows()).toEqual(before)
-    expect(w.provider.calls).toEqual([])
+    // Only each start's listing (H1a R12), which comes before the hold: nothing was started.
+    expect(w.provider.calls).toEqual([LISTED(), LISTED()])
     expect(w.fakes.store.zset(`vector:codium:test:held:${SEEDED}`).size).toBe(0)
+  })
+
+  test("a download start whose disk the provider no longer has is refused and holds nothing; an unreadable provider is 503 (H1a R12)", async () => {
+    const expectNothingHeld = async (w: HostedWorld, status: number, code: string, message: string) => {
+      const before = await rows()
+      const sessions = [...w.fakes.store.zset(hostedSessionsKey(ACCOUNT_ID)).keys()]
+      const running = [...w.fakes.store.hash(hostedRunningKey(ACCOUNT_ID)).keys()]
+      const held = [...w.fakes.store.zset(`vector:codium:test:held:${SEEDED}`).keys()]
+      w.provider.calls.length = 0
+      const answer = await startDownload(w)
+      expect([answer.status, answer.body.error]).toEqual([status, { code, message }])
+      expectNoAmounts(answer.body)
+      // The provider was only read: no computer started, no lease, no block, no session, nothing charged.
+      expect(w.provider.calls).toEqual([LISTED()])
+      expect(w.fakes.store.hash(hostedLeaseKey(ACCOUNT_ID)).size).toBe(0)
+      expect([...w.fakes.store.zset(hostedSessionsKey(ACCOUNT_ID)).keys()]).toEqual(sessions)
+      expect([...w.fakes.store.hash(hostedRunningKey(ACCOUNT_ID)).keys()]).toEqual(running)
+      expect([...w.fakes.store.zset(`vector:codium:test:held:${SEEDED}`).keys()]).toEqual(held)
+      expect(await rows()).toEqual(before)
+    }
+    // The provider no longer has computer 1 (deleted at the provider, its disk with it), though its date still stands.
+    const gone = await hostedWorld(ledger)
+    await endedWithDisk(gone)
+    gone.provider.computers.delete(NAME())
+    await expectNothingHeld(gone, 409, "HOSTED_DOWNLOAD_UNAVAILABLE", "This computer's disk is no longer kept.")
+    expect(gone.provider.computers.has(NAME())).toBe(false)
+
+    // The provider cannot be read: refused as unavailable (fail closed); once it answers again the start goes ahead.
+    const down = await hostedWorld(ledger)
+    await endedWithDisk(down)
+    down.provider.fail.list = true
+    await expectNothingHeld(
+      down,
+      503,
+      "HOSTED_UNAVAILABLE",
+      "The cloud computer is temporarily unavailable. Try again shortly.",
+    )
+    down.provider.fail.list = false
+    const again = await startDownload(down)
+    expect(again.status).toBe(201)
+    expect(again.body.session).toMatchObject({ computer: 1, mode: "download" })
   })
 
   test("a provider that cannot start the computer charges no retention and no block time (PR3)", async () => {

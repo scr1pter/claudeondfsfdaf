@@ -22,9 +22,11 @@ import { chargeRetention, closeBlock, hostedAccount, hostedLedgerConfigured, ope
 import {
   MAX_COMPUTERS,
   TIMEOUT_GRACE_MS,
+  accountComputerPrefix,
   bootHostedComputer,
   computerName,
   destroyHostedComputer,
+  hostedProvider,
   hostedProviderConfigured,
   setHostedRunToken,
   startHostedComputer,
@@ -794,6 +796,8 @@ export async function startHostedDownload(
       "Too little time is left before this computer's disk is deleted.",
     )
   if (!(await knownComputers(account, fetcher)).includes(input.computer)) throw request("Choose one of your computers.")
+  // The provider must still have the computer, before any lease or block is held for it (H1a R12).
+  await requireListedComputer(account, input.computer, options)
   const id = newSessionId()
   const computer = await claimComputer(
     account,
@@ -888,6 +892,24 @@ async function knownComputers(account: string, fetcher: typeof fetch) {
 
 function diskGone() {
   return new ApiError(409, "HOSTED_DOWNLOAD_UNAVAILABLE", "This computer's disk is no longer kept.")
+}
+
+/**
+ * H1a R12: a download-only start asks the provider for the account's computers before anything is held, and is refused
+ * as a passed date is (`diskGone`, the schema table's 409 for a start that cannot be served) when the provider no
+ * longer lists this one: its disk is gone, so a block held for it would pay for an empty computer the provider makes
+ * afresh. A provider that cannot be read refuses it too (503, fail closed), with nothing held. The provider's listing
+ * carries no disk state of its own (`ComputerStatus`), so a listed computer whose saved disk expired at the provider is
+ * not caught here (codium-server-review.md, hosted-r12).
+ */
+async function requireListedComputer(account: string, computer: number, options: SessionOptions) {
+  const provider = options.provider === undefined ? hostedProvider() : options.provider
+  if (!provider?.configured()) throw unavailable()
+  const name = computerName(account, computer)
+  const listed = await provider.list(accountComputerPrefix(account)).catch(() => {
+    throw unavailable()
+  })
+  if (!listed.some((item) => item.name === name)) throw diskGone()
 }
 
 /** A start that failed before any block was held: the lease and the record go, nothing was charged. */

@@ -93,6 +93,63 @@ its listing are the owner's. Resend and `VECTOR_PURCHASE_EMAIL_FROM` are already
 confirmations. At that switch-on the nightly pass also emails any account whose disks were already dated with no
 notice recorded (none today, since no hosted plan is live).
 
+## 2026-11-21, hosted-r12: a download start asks the provider for the computer before anything is held
+
+**The gap.** H1a R12 (`codium-deviations.md`, "**R12, not checked.**", line 5142; H1b's R7, line 5387, declined it to
+a later server package): `startHostedDownload` checked the disk's date, the margin and `knownComputers`, then claimed
+the computer and held a block, without asking the provider whether the computer still exists. A start whose computer
+the provider no longer has made one afresh from the base snapshot and paid a block for an empty computer.
+
+**The fix** (`api/_lib/hosted-sessions.ts` only): after the `knownComputers` check and before `claimComputer`,
+`requireListedComputer` reads `provider.list(accountComputerPrefix(account))` through the same `options.provider`
+injection the file's other provider calls use (default `hostedProvider()`), and:
+- refuses a computer the listing does not name with `diskGone()`: 409 `HOSTED_DOWNLOAD_UNAVAILABLE`, "This computer's
+  disk is no longer kept.", the answer a start already gets once the date passed;
+- refuses with 503 `HOSTED_UNAVAILABLE` when the provider is not configured or its listing throws (lead ruling: fail
+  closed).
+Either way nothing is held: no lease, no block, no session record, no ledger line, no provider start.
+
+**Drafter's deviation for the lead: 409, not the spec's 410.** The branch spec says 410. The schema's error table
+(`packages/schema/src/hosted.ts:77-79`) gives `HOSTED_DOWNLOAD_UNAVAILABLE` 409 "for a start or a request that cannot
+be served" and 410 only "once a session's packed files are gone", `test/hosted-copy.test.ts` pins a refused start to
+the table's status, and the same start already answers 409 with the same message when the date has passed. A 410 here
+would give one refusal two statuses; no client reads the difference (`hostedErrorText` shows the server's words). To
+take 410 instead, swap `diskGone()` for a 410 `ApiError` in `requireListedComputer` and change the first
+`expectNothingHeld` call's status.
+
+**What the listing cannot see (finding, for the lead and the owner).** `ComputerStatus` carries no disk state, and
+Vercel keeps listing a stopped sandbox whose saved disk expired (`start` meets `snapshot_not_found` and remakes it,
+`hosted-provider-vercel.ts:201-211`). The provider keeps a disk the plan's `diskDays` after its last stop, set at each
+start and never moved afterwards (`codium-deviations.md` line 1924: "the SDK cannot change an existing snapshot's
+expiry"; "Disks after a plan ends (14 days, dispute holds) stay A53's provisioner's job"). Max's `diskDays` is 7
+(`codium-entitlements.ts:197`), so an ended Max plan's disk can expire at the provider days before its 14-day window
+ends, and a frozen account's disks, "kept with no date", expire the same way. Such a start still resumes an empty
+computer; its retention is charged only if that empty computer's upload is confirmed (PR3). The list check is the
+spec's and closes the computer-gone case; the expired-disk case needs a provider capability or a provisioner step at
+the end (for example, resuming and stopping each computer once with the window's retention), which is outside this
+branch's files (`api/_lib/hosted-provider.ts`, `api/_lib/hosted-provider-vercel.ts`). Not fixed here; reported.
+
+**Tests** (`test/hosted-sessions-api.test.ts`, describe "download-only starts for an ended plan's kept disk (H1a)"):
+- new, "a download start whose disk the provider no longer has is refused and holds nothing; an unreadable provider is
+  503 (H1a R12)": computer 1 removed from the fake provider gives 409 with the message above, one `list` call and
+  nothing else, no lease, no new session, no running block, no pool hold, no ledger line; the provider's `fail.list`
+  gives 503 `HOSTED_UNAVAILABLE` with the same nothing-held checks, and the next start, once the provider answers,
+  gets 201.
+- changed on purpose, each to name the one new read: the first case's provider calls are now
+  `[list <prefix>, start, boot]`; "a final period that cannot hold the block" and "a provider that no longer answers for
+  the final key" expected no provider call and now expect exactly the listing (`[list <prefix>]`, and one per start).
+  The refusal is still made before any start, lease or hold, and those assertions are unchanged. Not a loosening:
+  each still pins the exact call list.
+
+**Red-before (to record).** Revert `api/_lib/hosted-sessions.ts` to the P1-10 commit (`git diff HEAD~1 HEAD --
+api/_lib/hosted-sessions.ts` is the fix): the new case gets 201 where 409 is expected, and the three changed
+assertions fail on the missing `list` call.
+
+**Mutation (to record).** Remove the `requireListedComputer` call: the new case's first start answers 201 (the fake
+provider makes the computer again).
+
+**Risk.** One provider list call (the account's prefix, one page) before `claimComputer` on every download start.
+
 ## Lane pointers to fold back
 
 For the fold-back after merge (wave-b-lane-pointers). `codium-deviations.md` is in the queued `codium-run-headroom`
@@ -102,3 +159,7 @@ branch, so it is not edited here.
   it as 5613-5614) and "The email notice of the 14 days (R11)" (line 5773; triage 5716): add "Built 2026-11-21:
   `sendHostedDiskNotice` emails the date once, from the transition that set it or the nightly job
   (v2-p0/codium-server-review.md, P1-10)."
+- `docs/vector/build/codium-deviations.md`, H1a "**R12, not checked.**" (line 5142) and H1b "**R7, H1a's R12**"
+  (line 5387): add "Built 2026-11-21: a download start lists the account's computers at the provider before the lease
+  and the hold; a computer it no longer lists is refused (409, the date's answer), an unreadable provider 503
+  (v2-p0/codium-server-review.md, hosted-r12). Open: a listed computer whose disk expired at the provider."
