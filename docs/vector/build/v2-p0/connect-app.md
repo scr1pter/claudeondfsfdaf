@@ -196,3 +196,46 @@ every repair path on it, so it already runs a saved `repair` as `report` (`conne
 
 **Held.** A13 stays the owner's. When the owner turns repair on, core's `REPAIR_AVAILABLE` and this constant change
 together; the pin test fails until both do.
+
+## 2026-11-21: CN-12, the Background tasks pane's empty state steps aside for connected runs
+
+Files: `packages/app/src/features/connect/task-rows-section.tsx`,
+`packages/app/src/features/background-tasks/background-tasks-pane.tsx` and
+`packages/app/e2e/regression/connected-tools.spec.ts`. Behind `VECTOR_EXPERIMENTAL_CONNECT`: with Connect off,
+`connections` is false, the section never reads or renders, it reports 0 rows, and the pane is as before.
+
+**Problem.** The pane's fallback "No background tasks" showed whenever there were no subagents, commands or
+interrupted tasks, even while `ConnectTaskRows` listed connect runs below it (CN-12 Held, first bullet).
+
+**Lead ruling (recorded).** Fix the empty state; the launcher badge and the child-session listing are accepted
+omissions.
+
+**Change.**
+
+- `ConnectTaskRows` takes an optional `onRows(count)`, called with the number of rows shown whenever it changes, so 0
+  while hidden, refused, off or not yet read, and 0 again when the section unmounts.
+- The pane holds `connectRows` (a signal set from `onRows`), and the empty-state fallback renders only when
+  `!computerCard() && connectRows() === 0`. The subagent list, the Hands card and the section itself are unchanged.
+
+**Tests (must fail without the fix).**
+
+- `e2e/regression/connected-tools.spec.ts`: "the Tasks pane hides its empty state while a connected run is listed, and
+  shows it again when none is". With one connect run and no subagents the pane lists the run and does not say "No
+  background tasks"; after an event whose owner read returns no runs, the section is gone and the empty state shows.
+  It runs in `connect-app-validation.yml` and test.yml's app e2e job, as the other cases in this spec do. The app has
+  no rendering test for the pane, so a unit test would not reach the fallback.
+- Red before: revert `background-tasks-pane.tsx` (and `task-rows-section.tsx`, which then only drops an unused prop).
+- Mutation: remove `&& connectRows() === 0`. The first half of the case goes red.
+- `e2e/regression/background-commands.spec.ts` ("No background tasks" with no connections) and `hands-run.spec.ts`
+  (not shown beside the Hands card) are unchanged and still hold: the first has no connected runs, and the second
+  keeps the `!computerCard()` condition.
+
+**Accepted omissions (recorded).**
+
+- Launcher badge. `background-tasks-button.tsx:17` counts `tasks.runningCount()` only. Connect rows come from an
+  owner-only, throttled `/runs` read that runs only while the pane is mounted; counting them on the closed pane would
+  need an always-on read per event, and Connect is off by default (Q1). Revisit with Q1.
+- Child sessions. `features/connect/task-rows.ts:36` keeps only runs whose requester is the root conversation. A
+  subagent cannot hand work to VectorScope: the connect tool refuses a subagent (`tool/connect.ts` `SUBAGENT`, :101
+  and :385) and the hub refuses one again ("A subagent cannot hand work to another member.", `connect/hub.ts:955`), so
+  a child-session hand-off run cannot exist, and the filter fails closed.

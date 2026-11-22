@@ -727,3 +727,27 @@ test("connected runs scroll in their own box below a long task list, so the last
   await last.click()
   await expect.poll(() => cancels).toEqual(["/experimental/connect/runs/cr_bulk_9/cancel"])
 })
+
+// CN-12: a connected run is a background task, so the pane's empty state never shows beside one, and comes back once
+// none is listed.
+test("the Tasks pane hides its empty state while a connected run is listed, and shows it again when none is", async ({
+  page,
+}) => {
+  const app = await setup(page, { capabilities: { connections: true } })
+  let runs: unknown[] = [rootRun("cr_only")]
+  await page.route(/\/experimental\/connect(?:\/.*)?(?:\?|$)/, (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === "/experimental/connect") return reply(route, [vectorscopeMember])
+    return reply(route, url.pathname === "/experimental/connect/runs" ? runs : [])
+  })
+  await app.open()
+  const panel = await openTasks(page)
+  const section = panel.locator('[data-component="connect-task-rows"]')
+  await expect(section.getByRole("listitem")).toHaveCount(1)
+  await expect(panel.locator("article.vector-bg-tasks-card")).toHaveCount(0)
+  await expect(panel).not.toContainText("No background tasks")
+  runs = []
+  await app.send("connect.run.updated", { sessionID: rootID, run: rootRun("cr_only") })
+  await expect(section).toHaveCount(0)
+  await expect(panel.getByText("No background tasks", { exact: true })).toBeVisible()
+})
