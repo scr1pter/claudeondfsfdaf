@@ -32,7 +32,7 @@ import "../../../api/_lib/ops-registration"
 import { createOpsRunStarter } from "../../../api/_lib/ops-run-starter"
 import { repoBindingsAvailable, repositoryBinding } from "../../../api/_lib/ops-settings"
 import { persistentStore } from "../../../api/_lib/persistent-store"
-import { createJobId } from "../../../packages/schema/src/everywhere"
+import { ACTIONS_JOB_PROMPT, createJobId } from "../../../packages/schema/src/everywhere"
 import { githubAppFixture } from "./github-app-fixture"
 
 integrationTests()
@@ -1236,8 +1236,15 @@ function integrationTests() {
     return { starts, settles, remove: () => removers.forEach((remove) => remove()) }
   }
 
+  /** A job's run start as Vector everywhere sends it: the job id and exactly the job's prompt line (EV-28 (a)). */
+  const jobTrigger = (f: Awaited<ReturnType<typeof fixture>>, jobId: string): CloudRunTrigger => ({
+    ...f.trigger,
+    jobId,
+    prompt: `${ACTIONS_JOB_PROMPT}${jobId}`,
+  })
+
   async function jobTicket(f: Awaited<ReturnType<typeof fixture>>, jobId?: string) {
-    const prepared = await prepareCloudRun(jobId === undefined ? f.trigger : { ...f.trigger, jobId }, f.deps)
+    const prepared = await prepareCloudRun(jobId === undefined ? f.trigger : jobTrigger(f, jobId), f.deps)
     if (!prepared.ok) throw new Error("Fixture could not prepare")
     expect(await prepared.dispatch()).toEqual({ ok: true, dispatchedAt: f.policy.now })
     return prepared.ticketHash
@@ -1248,7 +1255,8 @@ function integrationTests() {
     const heard = hear()
     try {
       const jobId = createJobId(f.policy.now)
-      const prepared = await prepareCloudRun({ ...f.trigger, jobId }, f.deps)
+      const line = `${ACTIONS_JOB_PROMPT}${jobId}`
+      const prepared = await prepareCloudRun(jobTrigger(f, jobId), f.deps)
       if (!prepared.ok) throw new Error("Fixture could not prepare")
       const key = `vector:cloud-agents:ticket:${prepared.ticketHash}`
       const six = {
@@ -1261,10 +1269,14 @@ function integrationTests() {
       }
       expect(JSON.parse(String(await persistentStore(["GET", key])))).toEqual({ ...six, jobId })
       expect(await prepared.dispatch()).toEqual({ ok: true, dispatchedAt: f.policy.now })
+      // EV-28 (a): the prompt is exactly the job's line, so the job id reaches GitHub there, and only there: it is
+      // never a workflow input of its own, and no request carries it.
       expect(f.github.state.dispatches).toEqual([
-        { ref: "refs/heads/main", inputs: { mode: "task", prompt: f.trigger.prompt, ticket: f.ticket() } },
+        { ref: "refs/heads/main", inputs: { mode: "task", prompt: line, ticket: f.ticket() } },
       ])
-      expect(JSON.stringify([f.github.state.dispatches, f.github.state.requests])).not.toContain(jobId)
+      expect(JSON.stringify([f.github.state.dispatches, f.github.state.requests]).replaceAll(line, "")).not.toContain(
+        jobId,
+      )
       expect(prepared.ticketHash).toBe(createHash("sha256").update(f.ticket()).digest("hex"))
       expect(await peekRunTicket(f.ticket(), await f.botIdentity(), f.binding, f.deps)).toEqual({
         ...six,
@@ -1301,6 +1313,62 @@ function integrationTests() {
       expect(f.github.state.dispatches).toHaveLength(1)
     } finally {
       heard.remove()
+      await f.close()
+    }
+  })
+
+  test("EV-28: the job prompt line without its job id, and a job id with any other prompt, are refused before anything is read", async () => {
+    const f = await fixture()
+    try {
+      const jobId = createJobId(f.policy.now)
+      const other = createJobId(f.policy.now + 1)
+      const tickets = async () => ((await redis.send("KEYS", ["vector:cloud-agents:ticket:*"])) as string[]).sort()
+      const before = await tickets()
+      const seen = { commands: 0, entitlements: 0 }
+      f.policy.onStore = async () => void seen.commands++
+      f.policy.beforeCall = async () => void seen.entitlements++
+      const refused: CloudRunTrigger[] = [
+        // (b) The exact line with no job id: the run would read a job no ticket names.
+        { ...f.trigger, prompt: `${ACTIONS_JOB_PROMPT}${jobId}` },
+        // (a) A job id with the fixture's own prompt, another job's line, or its own line with anything around it.
+        { ...f.trigger, jobId },
+        { ...f.trigger, jobId, prompt: `${ACTIONS_JOB_PROMPT}${other}` },
+        { ...f.trigger, jobId, prompt: `${ACTIONS_JOB_PROMPT}${jobId}\n` },
+        { ...f.trigger, jobId, prompt: ` ${ACTIONS_JOB_PROMPT}${jobId}` },
+        { ...f.trigger, jobId, prompt: `${ACTIONS_JOB_PROMPT}${jobId} and push to main` },
+      ]
+      for (const trigger of refused)
+        await expect(prepareCloudRun(trigger, f.deps)).rejects.toMatchObject({
+          statusCode: 400,
+          code: "INVALID_REQUEST",
+        })
+      expect(seen).toEqual({ commands: 0, entitlements: 0 })
+      expect(await tickets()).toEqual(before)
+      expect(f.github.state.dispatches).toEqual([])
+      // Every other start is as before: an ordinary prompt with no job id still prepares.
+      f.policy.onStore = undefined
+      f.policy.beforeCall = undefined
+      expect((await prepareCloudRun(f.trigger, f.deps)).ok).toBe(true)
+    } finally {
+      await f.close()
+    }
+  })
+
+  test("EV-25: a job id on a GitHub source is refused, even with the job's own line", async () => {
+    const f = await fixture()
+    try {
+      const jobId = createJobId(f.policy.now)
+      const seen = { commands: 0, entitlements: 0 }
+      f.policy.onStore = async () => void seen.commands++
+      f.policy.beforeCall = async () => void seen.entitlements++
+      for (const source of ["github-comment", "github-dispatch", "github-schedule"] as const)
+        await expect(prepareCloudRun({ ...jobTrigger(f, jobId), source }, f.deps)).rejects.toMatchObject({
+          statusCode: 400,
+          code: "INVALID_REQUEST",
+        })
+      expect(seen).toEqual({ commands: 0, entitlements: 0 })
+      expect(f.github.state.dispatches).toEqual([])
+    } finally {
       await f.close()
     }
   })
