@@ -35,7 +35,8 @@ test("viewer accepts only exact public IDs and fixed credential-free Vector fetc
     })
     return Response.json(snapshot)
   })
-  expect(result).toEqual(snapshot)
+  // An answer without the API's ETag is read as before, with nothing to revalidate by.
+  expect(result).toEqual({ snapshot })
 })
 
 test("public reader rejects malformed, private, mismatched and oversized snapshots", async () => {
@@ -84,9 +85,9 @@ test("opted-in computer screenshots pass the viewer boundary only as exact, boun
     },
   })
   const shot = { name: "screen.png", mediaType: "image/png", url: png }
-  expect<unknown>(await readSnapshot(id, signal(), async () => Response.json(computer([shot])))).toEqual(
-    computer([shot]),
-  )
+  expect<unknown>(await readSnapshot(id, signal(), async () => Response.json(computer([shot])))).toEqual({
+    snapshot: computer([shot]),
+  })
   // The viewer refuses fields the public schema does not define, such as a local path beside the image.
   await expect(
     readSnapshot(id, signal(), async () => Response.json(computer([{ ...shot, path: "/Users/me/screen.png" }]))),
@@ -101,6 +102,64 @@ test("expired and removed copies expose no transcript; temporary failures remain
     expect(await readSnapshot(id, signal(), async () => new Response(null, { status }))).toBeUndefined()
   expect(await readSnapshot(id, signal(), async () => Response.json({ ...snapshot, expiresAt: 1 }))).toBeUndefined()
   await expect(readSnapshot(id, signal(), async () => new Response(null, { status: 503 }))).rejects.toThrow()
+})
+
+test("the reader sends back the copy's ETag and reads no 304 body; removed copies still expose nothing", async () => {
+  // D7 (web-api-polish): the viewer checks every 15 s; an unchanged copy answers 304 with no body.
+  const etag = `W/"${"0123456789abcdef".repeat(2)}"`
+  const sent: RequestInit[] = []
+  const first = await readSnapshot(id, signal(), async (_input, init) => {
+    sent.push(init!)
+    return Response.json(snapshot, { headers: { etag } })
+  })
+  expect(first).toEqual({ snapshot, etag })
+  expect(sent[0]!.headers).toEqual({ Accept: "application/json" })
+
+  // The next check sends that ETag. A 304 is not-modified, and its body is cancelled, never read.
+  const body = { cancelled: false, read: false }
+  const notModified = {
+    status: 304,
+    ok: false,
+    headers: new Headers({ etag }),
+    body: {
+      cancel: async () => {
+        body.cancelled = true
+      },
+      getReader: () => {
+        body.read = true
+        throw new Error("A 304 body must not be read")
+      },
+    },
+  } as unknown as Response
+  const second = await readSnapshot(
+    id,
+    signal(),
+    async (_input, init) => {
+      sent.push(init!)
+      return notModified
+    },
+    etag,
+  )
+  expect(second).toEqual({ notModified: true })
+  expect(sent[1]!.headers).toEqual({ Accept: "application/json", "If-None-Match": etag })
+  expect(sent[1]).toMatchObject({ credentials: "omit", cache: "no-store", redirect: "error" })
+  expect(body).toEqual({ cancelled: true, read: false })
+
+  // Removed and expired copies still expose nothing when the check carries an ETag.
+  for (const status of [404, 410])
+    expect(await readSnapshot(id, signal(), async () => new Response(null, { status }), etag)).toBeUndefined()
+  // A 304 to a check that sent no ETag says nothing about this copy, and an ETag of another form is never sent back.
+  await expect(readSnapshot(id, signal(), async () => new Response(null, { status: 304 }))).rejects.toThrow()
+  await readSnapshot(
+    id,
+    signal(),
+    async (_input, init) => {
+      sent.push(init!)
+      return Response.json(snapshot, { headers: { etag: '"strong-and-unknown"' } })
+    },
+    'W/"not-hex"',
+  ).then((value) => expect(value).toEqual({ snapshot }))
+  expect(sent[2]!.headers).toEqual({ Accept: "application/json" })
 })
 
 test("production shell survives the actual prune script and has the owned rewrite and privacy headers", async () => {

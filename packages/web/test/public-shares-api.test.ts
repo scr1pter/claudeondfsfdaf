@@ -388,6 +388,110 @@ test("revocation, expiry and account deletion hide public content and prevent re
   expect(Number(rows[0].deleted_at)).toBeGreaterThan(0)
 })
 
+// D7 (web-api-polish): the viewer revalidates every 15 s with the copy's ETag. A public GET goes through `fetch`
+// directly here, because a 304 has no body to rebuild a Response from.
+async function view(id: string, etag?: string) {
+  const response = await fetch(
+    `${state.origin}/api/shares/${id}`,
+    etag === undefined ? {} : { headers: { "if-none-match": etag } },
+  )
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  return {
+    status: response.status,
+    etag: response.headers.get("etag"),
+    cacheControl: response.headers.get("cache-control"),
+    contentType: response.headers.get("content-type"),
+    bytes: bytes.byteLength,
+    body: bytes.byteLength && response.status === 200 ? JSON.parse(new TextDecoder().decode(bytes)) : undefined,
+  }
+}
+
+test("a GET with the current ETag answers 304 with no body, and a new revision changes the ETag", async () => {
+  const input = fixture()
+  const created = await (await send("POST", undefined, input)).json()
+  const first = await view(input.id)
+  expect(first.status).toBe(200)
+  expect(first.etag).toMatch(/^W\/"[a-f0-9]{32}"$/)
+  expect(first.cacheControl).toBe("no-store")
+  expect(first.body.archive).toEqual(input.archive)
+  // The current ETag, alone, in a list, or in its strong form (If-None-Match compares weakly): 304 with no body.
+  for (const header of [first.etag!, `W/"${"0".repeat(32)}", ${first.etag}`, first.etag!.slice(2)]) {
+    const unchanged = await view(input.id, header)
+    expect(unchanged).toMatchObject({ status: 304, etag: first.etag, bytes: 0, contentType: null })
+  }
+  // Another ETag or `*` reads the copy in full.
+  for (const header of [`W/"${"0".repeat(32)}"`, "*", ""])
+    expect(await view(input.id, header)).toMatchObject({ status: 200, etag: first.etag })
+  // A live update makes a new revision: the old ETag reads the new copy, with a new ETag that revalidates it.
+  const updated = await send("PUT", input.id, {
+    secret: input.secret,
+    revision: created.revision,
+    archive: { ...input.archive, title: "Revalidated" },
+  })
+  expect(updated.status).toBe(200)
+  const second = await view(input.id, first.etag!)
+  expect(second.status).toBe(200)
+  expect(second.body).toMatchObject({ revision: 1, archive: { title: "Revalidated" } })
+  expect(second.etag).toMatch(/^W\/"[a-f0-9]{32}"$/)
+  expect(second.etag).not.toBe(first.etag)
+  expect(await view(input.id, second.etag!)).toMatchObject({ status: 304, bytes: 0 })
+})
+
+test("a deleted, expired or revoked share answers 404 even with its last ETag", async () => {
+  // Unshared.
+  const removed = fixture()
+  expect((await send("POST", undefined, removed)).status).toBe(200)
+  const removedTag = (await view(removed.id)).etag!
+  expect(await view(removed.id, removedTag)).toMatchObject({ status: 304 })
+  expect((await send("DELETE", removed.id, { secret: removed.secret })).status).toBe(200)
+  expect(await view(removed.id, removedTag)).toMatchObject({ status: 404, etag: null })
+  // Expired.
+  const expired = fixture()
+  expect((await send("POST", undefined, expired)).status).toBe(200)
+  const expiredTag = (await view(expired.id)).etag!
+  await database`update public.vector_public_shares set expires_at = 1 where id = ${expired.id}`
+  expect(await view(expired.id, expiredTag)).toMatchObject({ status: 404, etag: null })
+  // The owner's sign-ins revoked: the revocation check runs before the ETag is compared.
+  const revoked = fixture()
+  expect((await send("POST", undefined, revoked)).status).toBe(200)
+  const revokedTag = (await view(revoked.id)).etag!
+  try {
+    await redis.send("SET", [`vector:cli-revoked:${state.owner}`, "1"])
+    expect(await view(revoked.id, revokedTag)).toMatchObject({ status: 404, etag: null })
+  } finally {
+    await redis.send("DEL", [`vector:cli-revoked:${state.owner}`])
+  }
+  expect(await view(revoked.id, revokedTag)).toMatchObject({ status: 304 })
+})
+
+test("the drafted meta action applies read's checks and returns its public info without the snapshot", async () => {
+  // Not used by the API yet (public-shares.md): the owner applies the SQL before a later change switches the GET.
+  const call = async (request: Record<string, unknown>) => {
+    const rows = await database.begin(async (transaction) => {
+      await transaction`set local role service_role`
+      return transaction`select public.vector_public_share(${request}::jsonb) as result`
+    })
+    return rows[0].result as Record<string, unknown>
+  }
+  const input = fixture()
+  expect((await send("POST", undefined, input)).status).toBe(200)
+  const read = await call({ action: "read", id: input.id })
+  expect(read).toMatchObject({ status: "ok", owner: state.owner, archive: input.archive })
+  expect(await call({ action: "meta", id: input.id })).toEqual({ ...read, archive: null })
+  expect(await call({ action: "meta", id: "f".repeat(32) })).toEqual({
+    status: "not_found",
+    owner: null,
+    info: null,
+    archive: null,
+  })
+  await database`update public.vector_public_shares set expires_at = 1 where id = ${input.id}`
+  expect(await call({ action: "meta", id: input.id })).toMatchObject({ status: "not_found", archive: null })
+  const removed = fixture()
+  expect((await send("POST", undefined, removed)).status).toBe(200)
+  expect((await send("DELETE", removed.id, { secret: removed.secret })).status).toBe(200)
+  expect(await call({ action: "meta", id: removed.id })).toMatchObject({ status: "not_found", owner: null })
+})
+
 test("single CLI revocation stops share mutations while sibling grants and existing public links remain usable", async () => {
   const user = { id: state.owner, email: "fixture@example.test" }
   const token = mintCliToken(user, Date.now(), "cli").token
