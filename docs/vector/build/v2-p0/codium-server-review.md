@@ -71,9 +71,9 @@ an optional `options` argument, default `w.options`):
   `fail`, a 503).
 - "(g) with Resend or its sender not configured nothing is sent, and the transition still sets the date".
 
-**Red-before (to record).** Revert `api/_lib/hosted-crons.ts` and `api/_lib/hosted-sessions.ts` to origin/main: the
-test file then fails to load (`hostedDiskNoticeKey` is not exported). For a red run per case, revert only
-`hosted-crons.ts`: (a), (b), (e) and (f) see no email, (c) keeps no marker to erase and fails at its first marker
+**Red-before (to record).** Revert `api/_lib/hosted-crons.ts` and `api/_lib/hosted-sessions.ts` to origin/main
+(`edbc4a8c3`): the test file then fails to load (`hostedDiskNoticeKey` is not exported). For a red run per case,
+revert only `hosted-crons.ts` (the P1-10 commit `f65a4206c` adds only the key helper to `hosted-sessions.ts`): (a), (b), (e) and (f) see no email, (c) keeps no marker to erase and fails at its first marker
 check; (d) and (g) pass on main, as negatives do.
 
 **Mutations (to record).**
@@ -141,9 +141,9 @@ branch's files (`api/_lib/hosted-provider.ts`, `api/_lib/hosted-provider-vercel.
   The refusal is still made before any start, lease or hold, and those assertions are unchanged. Not a loosening:
   each still pins the exact call list.
 
-**Red-before (to record).** Revert `api/_lib/hosted-sessions.ts` to the P1-10 commit (`git diff HEAD~1 HEAD --
-api/_lib/hosted-sessions.ts` is the fix): the new case gets 201 where 409 is expected, and the three changed
-assertions fail on the missing `list` call.
+**Red-before (to record).** Put back `api/_lib/hosted-sessions.ts` as the P1-10 commit `f65a4206c` left it (the
+r12 commit `1721da3d9` changes only this source file): the new case gets 201 where 409 is expected, and the three
+changed assertions fail on the missing `list` call.
 
 **Mutation (to record).** Remove the `requireListedComputer` call: the new case's first start answers 201 (the fake
 provider makes the computer again).
