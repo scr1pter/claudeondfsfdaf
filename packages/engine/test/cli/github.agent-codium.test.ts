@@ -19,6 +19,7 @@ import { TestClock } from "effect/testing"
 import { Brain } from "@vectordevai/core/brain/brain"
 import type { BrainExport } from "@vectordevai/core/brain/export"
 import { BrainRunBundle } from "@vectordevai/core/brain/run-bundle"
+import { RunProposalsCodec } from "@vectordevai/core/brain/run-proposals-codec"
 import { Database } from "@vectordevai/core/database/database"
 import { EventV2 } from "@vectordevai/core/event"
 import { GithubAgents } from "@vectordevai/core/github-agents"
@@ -3892,58 +3893,107 @@ describe("the Brain context (B08, BT07a)", () => {
       240_000,
     )
 
+    // v2 item 26 (B08 "drafts return for review"), reversing BT07b item 2's gap by lead ruling: the run's held repository
+    // drafts return beside the approved bundle, only as unpinned proposals; any failure drops only the drafts.
+    const LESSON_DRAFT = "PROPOSAL-LESSON-7: run the parser fixtures before a release."
+    const memoryCall: [string, Record<string, unknown>] = [
+      "memory",
+      { action: "add", kind: "lesson", scope: "repository", text: LESSON_DRAFT },
+    ]
+
     it.instance(
-      "a memory write in a desktop Brain run is held for review, never proposed, so the saved conversation carries no returned drafts",
+      "a desktop Brain run returns its held repository drafts in brain/proposals.json under the Brain key",
       () =>
         Effect.gen(function* () {
           const test = yield* start()
           const packed = yield* Effect.promise(() => pack())
           const download = yield* Effect.promise(() => brainUploaded(packed.bytes))
-          const PROPOSAL = "PROPOSAL-LESSON-7"
-          const row = yield* brainRun(test, {
-            answer: () => Response.json(download),
-            calls: [
-              [
-                "memory",
-                {
-                  action: "add",
-                  kind: "lesson",
-                  scope: "repository",
-                  text: `${PROPOSAL}: run the parser fixtures before a release.`,
-                },
-              ],
-            ],
-          })
+          const row = yield* brainRun(test, { answer: () => Response.json(download), calls: [memoryCall] })
           expect(row.run.result).toMatchObject({ exitCode: 0, outcome: "changes" })
           // The agent can write memory here: the memory tool is offered to the run's first task request.
           const tools = (Array.isArray(row.first?.tools) ? row.first.tools : []).map(
             (item: { function?: { name?: string } }) => item.function?.name,
           )
           expect(tools).toContain("memory")
-          // The task text is outside content, so the write waits for review under an outside hold: quarantined, never
-          // the "proposed" status that CloudBrain.proposals and BrainRunProposals.select collect. Here the hold is the
-          // taint's: the fixture repository holds no settings of its own (so its memory is not held as untrusted) and
-          // this process carries no agent marker, so the task part's `github` outside mark decides it.
+          // The task text is outside content, so the write waits for review under an outside hold: quarantined at home.
+          // Here the hold is the taint's: the fixture repository holds no settings of its own (so its memory is not held
+          // as untrusted) and this process carries no agent marker, so the task part's `github` outside mark decides it.
           const instruction = yield* Instruction.Service
           const brain = yield* Brain.Service
           const place = yield* instruction.place()
           expect(place.held).toBe(false)
           const written = (yield* brain.list(place, { scope: "repository", filter: "review" })).filter((entry) =>
-            entry.text.includes(PROPOSAL),
+            entry.text.includes(LESSON_DRAFT),
           )
           expect(written.map((entry) => ({ status: entry.status, hold: entry.hold }))).toEqual([
             { status: "quarantined", hold: "web" },
           ])
-          expect(
-            (yield* brain.list(place, { scope: "repository", filter: "all" })).filter(
-              (entry) => entry.status === "proposed",
-            ),
-          ).toEqual([])
-          // The saved conversation carries the session and the approved bundle only.
-          const saved = yield* Effect.promise(async () => openSaved(await fs.readFile(sessionPath(test.dir))))
-          expect(saved?.manifest.files.map((entry) => entry.path)).toEqual(["session.json", "brain/bundle.json"])
-          expect(saved?.proposals).toBeUndefined()
+          // The save carries the session, the approved bundle as approved, and the draft, all under the Brain key, with no
+          // request beyond brain-download and the settle.
+          expect(row.cloud.requests).toEqual([brainRequest, settle("changes")])
           expect(sessionLines(row.run.lines)).toEqual([SESSION_SAVED])
+          const saved = yield* Effect.promise(async () => openSaved(await fs.readFile(sessionPath(test.dir))))
+          expect(saved?.manifest.files.map((entry) => entry.path)).toEqual([
+            "session.json",
+            "brain/bundle.json",
+            "brain/proposals.json",
+          ])
+          expect(Buffer.from(saved?.brain ?? []).equals(packed.bytes)).toBe(true)
+          expect(saved?.manifest.files[2]).toMatchObject({
+            kind: "brain-proposals",
+            origin: { repositoryId: REPOSITORY_ID, thread: `dispatch-${RUN_ID}`, rid: RID },
+          })
+          expect(saved?.manifest.files[2]?.approval).toBeUndefined()
+          // It opens as the desktop opens it: one unpinned proposal in repository scope, whatever its status at home.
+          const file = RunProposalsCodec.parse({
+            path: RunProposalsCodec.PATH,
+            bytes: saved?.proposals ?? new Uint8Array(),
+            publicRepository: true,
+          })
+          expect(
+            file.memory.entries.map((item) => ({
+              text: item.text,
+              kind: item.kind,
+              scope: item.scope,
+              status: item.status,
+              pinned: item.pinned,
+            })),
+          ).toEqual([{ text: LESSON_DRAFT, kind: "lesson", scope: "repository", status: "proposed", pinned: false }])
+          expect(file.memory.skills ?? []).toEqual([])
+          expect(guard.outside()).toEqual([])
+        }),
+      { git: true },
+      60_000,
+    )
+
+    it.instance(
+      "a non-Brain Codium run writes no proposals, though its agent wrote a repository draft",
+      () =>
+        Effect.gen(function* () {
+          const test = yield* start()
+          // A ticket dispatch with no upload id: no brain-download, so no Brain key, and its save asks for the ordinary key.
+          const row = yield* brainRun(test, {
+            ticket: { upload: "" },
+            calls: [memoryCall],
+            session: { artifactKey: async () => ({ status: "ok", key: ARTIFACT_KEY }) },
+          })
+          expect(row.run.result).toMatchObject({ exitCode: 0, outcome: "changes" })
+          expect(downloads(row.cloud.requests)).toEqual([])
+          expect(row.calls.open).toBe(0)
+          const instruction = yield* Instruction.Service
+          const brain = yield* Brain.Service
+          const place = yield* instruction.place()
+          expect(
+            (yield* brain.list(place, { scope: "repository", filter: "review" })).filter((entry) =>
+              entry.text.includes(LESSON_DRAFT),
+            ),
+          ).toHaveLength(1)
+          expect(sessionLines(row.run.lines)).toEqual([SESSION_SAVED])
+          const saved = yield* Effect.promise(async () =>
+            openSaved(await fs.readFile(sessionPath(test.dir)), ARTIFACT_KEY),
+          )
+          expect(saved?.manifest.files.map((entry) => entry.path)).toEqual(["session.json"])
+          expect(saved?.proposals).toBeUndefined()
           expect(guard.outside()).toEqual([])
         }),
       { git: true },

@@ -107,3 +107,73 @@ text is untrusted") is unchanged: the publisher still sanitizes every byte of th
   `plain: true` from `github.agent.ts` `work()` (the codium and journey assertions fail).
 - Mutation: make plain mode fall through to the markup branch (delete the `if (plain) { ... continue }` block in
   `formatChecks`); the evidence and publish cases must fail. Record the sha256 after the restore.
+
+## 2026-11-21: v2 item 26 (B08-PROPOSALS), a desktop Brain run's drafts return for review
+
+**The gap** (deviations BT07b item 2). B08 promises that drafts return for review (`codium-build-spec.md` B08), but a
+desktop Brain run never wrote `brain/proposals.json`: every memory write of a GitHub run is held as `quarantined`
+(its task text is outside content), while `CloudBrain.proposals` and core's `BrainRunProposals.select` kept only
+`proposed` records, and `github.agent.ts` never called `CloudBrain.proposals`. The desktop's returned-proposals preview
+refuses an artifact without that file, so the Brain-key artifact had no production reader.
+
+**Lead ruling (recorded here and in the lane's deviations log):** build it. Drafts return as proposals, unpinned, and
+any failure drops only the drafts, never the save.
+
+**The fix:**
+
+- `packages/core/src/brain/run-proposals.ts`: `select` accepts `proposed` or `quarantined` repository records created
+  at or after the run's start, not private, no file mirror (archived, active and every other status stay home). `pack`
+  writes every packed entry and skill with `status: "proposed"` and `pinned: false`, so nothing arrives active,
+  approved or pinned; the codec (`run-proposals-codec.ts`) is unchanged and still refuses any other status on decode.
+  Skills stay off for a public repository.
+- `packages/engine/src/brain/run-bundle.ts` `CloudBrain.proposals`: the same widening in both list filters (memory
+  and skills); `place.held` still answers nothing, and the `SessionPosting.check` screen is unchanged.
+- `packages/engine/src/cli/cmd/github.agent.ts`: `writeConversation`, on a desktop Brain run only (the save under the
+  Brain key its download gave it), packs the run's drafts with `CloudBrain.proposals` (new `returnedDrafts`) and seals
+  them as the `brain/proposals.json` attachment beside the session and the approved bundle. `startedAt` is the
+  phase's start by the wall clock (Brain records are stamped with `Date.now()`; `AgentClock.now` is faked by tests for
+  the deadline). The skills decision is public when either the approval or the event says public (stricter than the
+  approval's view alone). The budget is the least of what the session and the bundle leave of the save's size bound
+  (`sessionBytes - SESSION_HEADROOM`, the same bound the "too large" check uses) and the codec's combined 512 KiB for
+  the bundle and the drafts. Any failure drops only the drafts: an error or refusal from `CloudBrain.proposals`
+  (caught), no room (nothing packed), and a seal that refuses the drafts (the save seals again without them). The
+  Brain module graph is imported only on that path. `SessionSave.encrypt` gains the optional `proposals` field the
+  codec already accepted. The header and `saveConversation`/`writeConversation` docblocks are updated.
+- The Brain-key save stays (deviations BT07b items 3 and 10, option 2): with drafts returning it has a production
+  reader. Its stored-data inventory line is in the lane's deviations log (internal docs; the Privacy page is not
+  touched).
+
+**Tests:**
+
+- `packages/core/test/brain/run-proposals.test.ts`, "quarantined repository drafts of this run return as unpinned
+  proposals; older, private, personal, mirrored and archived ones stay home": a quarantined draft and skill of the run
+  pack as `proposed`, unpinned (from a pinned fixture), and the others do not; a public repository packs the entry and
+  no skill. Red on main (nothing packs).
+- `packages/engine/test/cli/github.agent-codium.test.ts`, describe "the Brain history (B08, BT07b)":
+  - "a desktop Brain run returns its held repository drafts in brain/proposals.json under the Brain key" replaces
+    BT07b's "a memory write in a desktop Brain run is held for review, never proposed, so the saved conversation
+    carries no returned drafts", whose last assertions pinned the gap this item closes (a tripwire the ruling flips,
+    not a loosening). The fake model's `memory` `add` is still stored `quarantined` with hold `web` at home; the save,
+    under the Brain key with no request beyond brain-download and the settle, lists `session.json`,
+    `brain/bundle.json` and `brain/proposals.json`, the bundle as approved, the drafts with kind `brain-proposals`
+    and this run's origin and no approval, and the drafts open through `RunProposalsCodec.parse` (as the desktop
+    opens them, as public) as one `proposed`, unpinned repository lesson and no skill. Red on main.
+  - "a non-Brain Codium run writes no proposals, though its agent wrote a repository draft": a ticket dispatch with an
+    empty upload id saves under the ordinary key with only `session.json`. Green on main as well: it guards the Brain
+    run condition (mutation: call `returnedDrafts` on every save).
+  - Unchanged and still expected to hold: K1's "no proposals" (its model writes no memory).
+- `packages/desktop/src/main/github-agents-brain.test.ts`, "a desktop Brain run's held drafts, sealed as its save now
+  writes them, preview as proposals and import unapproved once" (BT07b item 14's deferred desktop case): drafts stored
+  `quarantined`, packed by core's `BrainRunProposals.pack` (the function `CloudBrain.proposals` delegates to) and
+  sealed beside the approved bundle under the run's Brain key, preview through `previewReturned` as `proposed`,
+  unpinned records and import once through `importReturned` (a second import is refused). Red on main: the fixture's
+  pack returns nothing ("Fixture drafts did not pack"). The engine's own `CloudBrain.proposals` over a real runner
+  Brain is covered by the codium case above; the desktop test does not load the engine's runtime.
+- Red-before: revert `packages/core/src/brain/run-proposals.ts` (core, codium and desktop cases fail), and separately
+  `packages/engine/src/brain/run-bundle.ts` or the `returnedDrafts` call in `github.agent.ts` (the codium case fails).
+- Mutation: keep `status === "proposed"` only in `select`; the core case must fail. Record the sha256 after the
+  restore.
+- Risk noted for the Bun-turn holder: every Brain-key save now runs `CloudBrain.proposals` (a local Brain read and the
+  posting check, no network). If a codium Brain case other than the two above fails on a new `brain/proposals.json`,
+  its run created a repository draft (for example through the skill learner, which pure mode turns off in production)
+  and the case needs reading, not loosening.

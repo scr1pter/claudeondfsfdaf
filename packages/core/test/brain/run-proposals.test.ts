@@ -99,3 +99,33 @@ test("returned drafts cannot replace initial approval or import active/pinned/pr
     ).toThrow("Invalid")
   }
 })
+// v2 item 26 (B08 "drafts return for review"): a GitHub run's memory writes are held as quarantined, and they return
+// all the same, only ever as unpinned proposals.
+test("quarantined repository drafts of this run return as unpinned proposals; older, private, personal, mirrored and archived ones stay home", async () => {
+  const held: BrainExport.Item = { ...draft, id: "held", status: "quarantined" }
+  const quarantined: BrainExport.File = {
+    ...memory,
+    entries: [
+      held,
+      { ...held, id: "held-old", createdAt: 1 },
+      { ...held, id: "held-private", private: true },
+      { ...held, id: "held-personal", scope: "personal" },
+      { ...held, id: "held-file", file: "MEMORY.md" },
+      { ...held, id: "held-archived", status: "archived" },
+    ],
+    skills: [{ ...skill, id: "held-skill", status: "quarantined" }],
+  }
+  const packed = await BrainRunProposals.pack({ ...input, memory: quarantined })
+  expect(packed).toBeDefined()
+  const file = BrainRunProposals.decode({ ...packed!, publicRepository: false })
+  expect(file.memory.entries.map((item) => [item.id, item.status, item.pinned])).toEqual([["held", "proposed", false]])
+  expect(file.memory.skills?.map((item) => [item.id, item.status, item.pinned])).toEqual([
+    ["held-skill", "proposed", false],
+  ])
+  // A public repository's drafts carry no skills.
+  const open = await BrainRunProposals.pack({ ...input, memory: quarantined, publicRepository: true })
+  expect(open).toBeDefined()
+  const shared = BrainRunProposals.decode({ ...open!, publicRepository: true })
+  expect(shared.memory.entries.map((item) => item.id)).toEqual(["held"])
+  expect(shared.memory.skills).toEqual([])
+})

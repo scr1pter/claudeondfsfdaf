@@ -13,8 +13,9 @@
 // session, and gives it to its first task message as labelled untrusted JSON; it never enters the runner's Brain, and
 // any failure runs the task without it. With the runner's session proof such a run saves its conversation, with the
 // exact approved bundle and its approval, only under the Brain key its download gave it, never the ordinary key, and a
-// re-run attempt of it continues that conversation only under the same approval (Brain history restriction). It writes
-// no returned Brain drafts (deviations BT07b). A Codium ticket dispatch whose whole prompt is Vector everywhere's job
+// re-run attempt of it continues that conversation only under the same approval (Brain history restriction). That save
+// also carries the repository drafts the run wrote, which return to the owner's desktop only as unpinned proposals
+// (B08 "drafts return for review"). A Codium ticket dispatch whose whole prompt is Vector everywhere's job
 // line (R-A4, the exception to INV-S14) reads that job's request once from vectordev.ai with its run token, after
 // begin's checks and before any model request, and frames it with core's frameTask: the pinned system instructions
 // gain the platform's everywhere policy, the task turn is the framed block, marked with the platform, whose task field
@@ -78,7 +79,13 @@ import { WRITE_PERMISSIONS, createReviewGitHub } from "./github.review-api"
 import { TASK_MENTIONS, mentionsFrom } from "./github.route"
 import { GithubRunHelpers } from "./github.run-helpers"
 import { GithubSecrets } from "./github.secrets"
-import type { ArtifactIdentity, ArtifactKey, BrainAttachment, DesktopBrainApproval } from "./github.session"
+import type {
+  ArtifactIdentity,
+  ArtifactKey,
+  BrainAttachment,
+  DesktopBrainApproval,
+  ProposalAttachment,
+} from "./github.session"
 import { GithubSessionProof } from "./github.session-proof"
 import { lookupSchedule, UNKNOWN_SCHEDULE } from "./github.schedule"
 import { sanitizeActionsLog } from "./github.output"
@@ -173,7 +180,7 @@ export type SessionExport = (
 /**
  * What a Codium run's conversation save uses (V27), each the real one by default: the ordinary conversation key client,
  * the session archive's export (absent when this process has no archive), the session codec (given the approved Brain
- * bundle on a desktop Brain run), and the runner's attestation of the written bytes.
+ * bundle and the run's returned drafts on a desktop Brain run), and the runner's attestation of the written bytes.
  */
 export type SessionSave = {
   artifactKey: typeof artifactKey
@@ -183,6 +190,7 @@ export type SessionSave = {
     key: ArtifactKey
     session: unknown
     brain?: BrainAttachment
+    proposals?: ProposalAttachment
   }) => Promise<Uint8Array>
   attest: (bytes: Uint8Array) => boolean
 }
@@ -323,6 +331,9 @@ export const githubAgentPhase = Effect.fn("Cli.github.agentPhase")(function* (in
   }
   const brain: BrainRead = { open: input.brain?.open ?? openBrain }
   const kept: { brain?: BrainContext } = {}
+  // Brain records are stamped with the wall clock (core brain.ts, Date.now), so the run's start that selects its returned
+  // drafts is too, not AgentClock.now, which tests fake for the deadline.
+  const startedAt = Date.now()
   const halt = haltSwitch()
   const settled = { outcome: "failed" as GithubAgents.Outcome }
   const phase = withGithubCallbacks((run) =>
@@ -351,6 +362,7 @@ export const githubAgentPhase = Effect.fn("Cli.github.agentPhase")(function* (in
         restore,
         brain,
         kept,
+        startedAt,
       }),
     ),
   ).pipe(Effect.tap((result) => Effect.sync(() => (settled.outcome = result.outcome ?? "failed"))))
@@ -429,6 +441,8 @@ type Deps = {
    * failed has no session, so it saves nothing (deviations BT07b item 4).
    */
   kept: { brain?: BrainContext }
+  /** When the phase started, by the wall clock Brain records are stamped with: the earliest a returned draft may be. */
+  startedAt: number
 }
 
 // What a phase that SIGINT or SIGTERM cancelled hands back: nobody reads it, and it writes no bundle (2.13).
@@ -849,8 +863,9 @@ async function record(start: Start, task: Partial<Task>, result: Result, deps: D
  * is absent. The key is the ordinary conversation key, except on a desktop Brain run (Brain history restriction): a
  * run that can download Brain context, whose download may already have recorded it at the server, saves only under the
  * Brain key its opened download gave it, with the exact approved bundle and its approval as brain/bundle.json, and
- * never asks for the ordinary key. It writes no brain/proposals.json (deviations BT07b item 2). Failure is never fatal:
- * it costs only the saved conversation and logs one fixed line. Nothing is attempted, and nothing is logged, without
+ * never asks for the ordinary key. Such a save also carries the repository drafts the run wrote as brain/proposals.json
+ * (returnedDrafts), so they return for the owner's review; anything that keeps the drafts from the save drops only the
+ * drafts. Failure is never fatal: it costs only the saved conversation and logs one fixed line. Nothing is attempted, and nothing is logged, without
  * the runner's proof channel or a session, on a run with an upload id that opened no Brain key, or once a signal ended
  * the run. It never rejects.
  */
@@ -889,8 +904,9 @@ async function saveConversation(start: Start, result: Result, deps: Deps) {
  * cannot save its conversation spends none of its artifact-key requests; a desktop Brain run makes none, since its key
  * came with its download. Its approved bundle travels in the same encrypted zip, so the size counts it too; it is
  * written as approved (the desktop's posting check screened it at pack time, and its digest binds it), while the
- * session is redacted. Only the write's own refusal of a vector-out that is not a real directory comes after the key,
- * where it guards the write itself. Any throw is the caller's "failed".
+ * session is redacted. Its returned drafts (returnedDrafts) take only what the session and the bundle leave of the size
+ * bound, so they never make a conversation too large to save. Only the write's own refusal of a vector-out that is not
+ * a real directory comes after the key, where it guards the write itself. Any throw is the caller's "failed".
  */
 async function writeConversation(start: Start, sessionID: SessionID, paths: { dir: string; file: string }, deps: Deps) {
   const identity = conversationIdentity(start, deps.env)
@@ -900,11 +916,8 @@ async function writeConversation(start: Start, sessionID: SessionID, paths: { di
   if (local.privacy === "owner-only") return "failed"
   const text = deps.credentials.redact(JSON.stringify(local))
   const brain = deps.kept.brain
-  if (
-    Buffer.byteLength(text) + (brain?.bytes.byteLength ?? 0) >
-    GithubAgents.PATCH_LIMITS.sessionBytes - SESSION_HEADROOM
-  )
-    return "too-large"
+  const used = Buffer.byteLength(text) + (brain?.bytes.byteLength ?? 0)
+  if (used > GithubAgents.PATCH_LIMITS.sessionBytes - SESSION_HEADROOM) return "too-large"
   const conversation = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(text))
   if (conversation === undefined) return "failed"
   const answer = brain
@@ -917,12 +930,25 @@ async function writeConversation(start: Start, sessionID: SessionID, paths: { di
       })
   if (deps.signal.aborted) return "aborted"
   if (answer.status !== "ok") return "failed"
-  const bytes = await deps.session.encrypt({
-    identity,
-    key: answer.key,
-    session: conversation,
-    ...(brain ? { brain: { path: "brain/bundle.json" as const, bytes: brain.bytes, approval: brain.approval } } : {}),
-  })
+  const key = answer.key
+  // B08: a desktop Brain run's repository drafts travel in the same zip, within what the session and the bundle leave
+  // of the size bound. Anything that keeps them out (none written, an error, no room, a seal that refuses them) drops
+  // only the drafts: the save goes on exactly as it would without them.
+  const drafts = brain
+    ? await returnedDrafts(start, brain, GithubAgents.PATCH_LIMITS.sessionBytes - SESSION_HEADROOM - used, deps).catch(
+        () => undefined,
+      )
+    : undefined
+  if (deps.signal.aborted) return "aborted"
+  const seal = (proposals?: ProposalAttachment) =>
+    deps.session.encrypt({
+      identity,
+      key,
+      session: conversation,
+      ...(brain ? { brain: { path: "brain/bundle.json" as const, bytes: brain.bytes, approval: brain.approval } } : {}),
+      ...(proposals ? { proposals } : {}),
+    })
+  const bytes = drafts ? await seal(drafts).catch(() => seal()) : await seal()
   if (deps.signal.aborted) return "aborted"
   // The first point where vector-out may be created; each write is new, exclusive and private, as writeBundle's are.
   await fs.mkdir(paths.dir, { recursive: true, mode: 0o700 })
@@ -930,6 +956,33 @@ async function writeConversation(start: Start, sessionID: SessionID, paths: { di
   await fs.rm(paths.file, { force: true, recursive: true })
   await fs.writeFile(paths.file, bytes, { flag: "wx", mode: 0o600 })
   return deps.session.attest(bytes) ? "saved" : "failed"
+}
+
+// The codec's combined budget for a save's approved bundle and its drafts (github.session.ts encryptConversation).
+const DRAFT_BUDGET = 512 * 1024
+
+/**
+ * B08 "drafts return for review" (v2 item 26): the repository drafts a desktop Brain run's agent wrote, as
+ * CloudBrain.proposals packs them for brain/proposals.json. Only records this run created (at or after the phase's
+ * start) in repository scope, never private ones or file mirrors; the runner's memory tool holds every write of a
+ * GitHub run as quarantined, and each returns only as an unpinned proposal, through the posting check. Skills return
+ * only when neither the approval nor the event says the repository is public. `room` is what the session and the bundle
+ * leave of the save's size bound, and the codec's combined budget for the bundle and the drafts bounds it too. Answers
+ * undefined when nothing was written or nothing fits. The Brain module graph loads only here, on a Brain-key save.
+ */
+async function returnedDrafts(start: Start, brain: BrainContext, room: number, deps: Deps) {
+  const maxBytes = Math.min(room, DRAFT_BUDGET - brain.bytes.byteLength)
+  if (maxBytes <= 0) return undefined
+  const { CloudBrain } = await import("@/brain/run-bundle")
+  const packed = await deps.run(
+    CloudBrain.proposals({
+      originalSource: "desktop",
+      startedAt: deps.startedAt,
+      publicRepository: brain.approval.publicRepository || start.publicRepository,
+      maxBytes,
+    }),
+  )
+  return packed ? { path: "brain/proposals.json" as const, bytes: packed.bytes } : undefined
 }
 
 /**

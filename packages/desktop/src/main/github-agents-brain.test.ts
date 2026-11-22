@@ -499,6 +499,48 @@ test("what a desktop Brain run saves today, with no returned drafts, previews no
   expectDomains(desk, packed.key.key)
 })
 
+// v2 item 26 (B08 "drafts return for review"): a GitHub run's memory writes are held as quarantined at home, and its
+// engine now packs them beside the approved bundle with core's BrainRunProposals.pack (which CloudBrain.proposals calls),
+// each as an unpinned proposal.
+test("a desktop Brain run's held drafts, sealed as its save now writes them, preview as proposals and import unapproved once", async () => {
+  const artifact = await brainArtifact({ publicRun: false, drafts: "held" })
+  const proposals = artifact.proposals!
+  using desk = returnedDesk(artifact)
+  const preview = await desk.brain.previewReturned(RETURNED)
+  expect(preview).toMatchObject({ sha256: proposals.sha256, publicRepository: false })
+  const file = RunProposalsCodec.parse({
+    path: RunProposalsCodec.PATH,
+    bytes: proposals.bytes,
+    publicRepository: false,
+  })
+  expect(JSON.parse(preview.text)).toEqual(file)
+  expect(
+    [...file.memory.entries, ...(file.memory.skills ?? [])].map((record) => [record.id, record.status, record.pinned]),
+  ).toEqual([
+    ["d1", "proposed", false],
+    ["s1", "proposed", false],
+  ])
+  expect(await desk.brain.importReturned({ previewId: preview.id, approvedSha256: preview.sha256 })).toEqual(
+    ENGINE_ANSWER,
+  )
+  expect(desk.seen.engine.map((request) => [request.path, request.json])).toEqual([
+    [
+      "/experimental/brain/run-proposals/import?directory=%2Ffixture",
+      {
+        path: "brain/proposals.json",
+        base64url: BrainUpload.base64url(proposals.bytes),
+        sha256: proposals.sha256,
+        publicRepository: false,
+      },
+    ],
+  ])
+  await expect(desk.brain.importReturned({ previewId: preview.id, approvedSha256: preview.sha256 })).rejects.toThrow(
+    "Review and approve this exact attachment again",
+  )
+  expect(desk.seen.engine).toHaveLength(1)
+  expectDomains(desk, artifact.key.key)
+})
+
 // Zeroing the cached plaintext (`clear` and `take`'s refusal) cannot be seen through the ports, so these variants pin
 // what can: the preview is gone, nothing reaches the import endpoint, and the first account does not revive it. An
 // account change this controller never observes is the main process's to retire (github-agents.ts `invalidateAuthority`).
@@ -546,7 +588,8 @@ test("an account change or sign-out retires a returned preview before any import
 /** Seals what the engine's save writes for a desktop Brain run, zipped as GitHub serves the uploaded artifact. */
 async function brainArtifact(input: {
   publicRun: boolean
-  drafts: "none" | "lessons" | "lessons-and-skill"
+  // "held": the run's drafts as a GitHub run's memory writes are stored at home, quarantined (v2 item 26).
+  drafts: "none" | "lessons" | "lessons-and-skill" | "held"
   // Leave the approved bundle (and its approval) out of the sealed artifact.
   bundle?: false
 }) {
@@ -589,6 +632,7 @@ async function brainArtifact(input: {
   // brain-download's Brain key, derived by the server (the fixture answer's own key is not used); the owner read
   // derives the same key from the run record.
   const key = cloudBrainArtifactKey(CLAIMS, { sha256: bundle.sha256, publicRepository: input.publicRun }, MASTER)
+  const held = input.drafts === "held" ? { status: "quarantined" as const } : {}
   const proposals =
     input.drafts === "none"
       ? undefined
@@ -600,7 +644,7 @@ async function brainArtifact(input: {
             exportedAt: STARTED + 2,
             documents: [],
             entries: [
-              draft({ id: "d1" }),
+              draft({ id: "d1", ...held }),
               draft({ id: "a1", status: "active", text: "An active entry stays home." }),
               draft({ id: "p1", private: true, text: "A private draft stays home." }),
               draft({ id: "o1", createdAt: STARTED - 1, text: "An older draft stays home." }),
@@ -608,6 +652,7 @@ async function brainArtifact(input: {
             skills: [
               draft({
                 id: "s1",
+                ...held,
                 kind: "skill",
                 text: "Check the parser",
                 skill: {

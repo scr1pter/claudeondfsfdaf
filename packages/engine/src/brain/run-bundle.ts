@@ -64,7 +64,11 @@ export const preview = Effect.fn("CloudBrain.preview")(function* (input: {
   })
 })
 
-/** The GitHub artifact writer supplies original source/run start from its authenticated live-run record. */
+/**
+ * The GitHub artifact writer supplies original source/run start from its authenticated live-run record. A draft is a
+ * repository record the run wrote, proposed or quarantined: every memory write of a GitHub run is held as quarantined,
+ * since its task text is outside content, and BrainRunProposals.pack returns each one only as an unpinned proposal.
+ */
 export const proposals = Effect.fn("CloudBrain.proposals")(function* (input: {
   readonly originalSource: "desktop"; readonly startedAt: number; readonly publicRepository: boolean; readonly maxBytes: number
 }) {
@@ -76,7 +80,7 @@ export const proposals = Effect.fn("CloudBrain.proposals")(function* (input: {
   if (place.held) return undefined
   const items: BrainExport.Item[] = []
   for (const entry of (yield* brain.list(place, { scope: "repository", filter: "review" })).filter((entry) =>
-    entry.status === "proposed" && entry.createdAt >= input.startedAt && !entry.private && !entry.source).slice(0, BrainRunProposals.LIMIT.entries)) {
+    draft(entry.status) && entry.createdAt >= input.startedAt && !entry.private && !entry.source).slice(0, BrainRunProposals.LIMIT.entries)) {
     const detail = yield* brain.get(place, entry.id, { personal: false })
     items.push({ id: entry.id, scope: entry.scope, kind: entry.kind, status: entry.status, text: entry.text,
       paths: entry.paths, pinned: false, evidence: detail?.evidence ?? [], createdAt: entry.createdAt,
@@ -84,7 +88,7 @@ export const proposals = Effect.fn("CloudBrain.proposals")(function* (input: {
   }
   const drafts: BrainExport.Item[] = []
   if (!input.publicRepository) for (const entry of (yield* skills.list(place, "review")).filter((entry) =>
-    entry.status === "proposed" && entry.scope === "repository" && entry.createdAt >= input.startedAt && !entry.private && !entry.source).slice(0, BrainRunProposals.LIMIT.skills)) {
+    draft(entry.status) && entry.scope === "repository" && entry.createdAt >= input.startedAt && !entry.private && !entry.source).slice(0, BrainRunProposals.LIMIT.skills)) {
     if (!entry.skill) continue
     const detail = yield* skills.get(place, entry.id)
     drafts.push({ id: entry.id, scope: entry.scope, kind: "skill", status: entry.status, text: entry.text,
@@ -102,6 +106,11 @@ export const proposals = Effect.fn("CloudBrain.proposals")(function* (input: {
   return yield* Effect.tryPromise({ try: () => BrainRunProposals.pack({ ...input, memory, screen: async () => allowed }),
     catch: () => new Refused({ message: "Could not prepare this run's returned Brain drafts." }) })
 })
+
+// What a returned draft's status may be at home (CloudBrain.proposals).
+function draft(status: string) {
+  return status === "proposed" || status === "quarantined"
+}
 
 /** The desktop's authenticated artifact adapter calls this only after explicit owner import and local decryption. */
 export const importProposals = Effect.fn("CloudBrain.importProposals")(function* (file: {

@@ -22,11 +22,15 @@ const parts = (items: readonly BrainExport.Item[]) =>
     ].join("\n"),
   )
 
-/** Only proposed records created during this run, without docs, private material, file mirrors, pins, or live stats. */
+/**
+ * Only drafts created during this run, without docs, private material, file mirrors, pins, or live stats. A draft is a
+ * proposed record or a quarantined one: a GitHub run's memory writes are held as quarantined (its task text is outside
+ * content), and they return for the owner's review all the same, only ever as proposals (`pack`).
+ */
 export function select(input: { memory: BrainExport.File; startedAt: number; publicRepository: boolean }) {
   const eligible = (item: BrainExport.Item) =>
     item.scope === "repository" &&
-    item.status === "proposed" &&
+    (item.status === "proposed" || item.status === "quarantined") &&
     item.createdAt >= input.startedAt &&
     !item.private &&
     !item.file
@@ -63,16 +67,17 @@ export async function pack(input: {
   const allowed = await input.screen(selected.parts)
   if (allowed.length !== selected.parts.length)
     throw new Error("The Brain posting check did not cover every returned draft.")
+  // Every packed draft is a proposal and unpinned, whatever its status at home: it never arrives active or approved,
+  // and the codec's decoder accepts nothing else.
+  const draft = (item: BrainExport.Item): BrainExport.Item => ({ ...item, status: "proposed", pinned: false })
   const memory: BrainExport.File = {
     format: "vector-memory",
     version: 1,
     scope: "repository",
     exportedAt: input.memory.exportedAt,
     documents: [],
-    entries: selected.entries.filter((_, index) => allowed[index] === true).map((item) => ({ ...item, pinned: false })),
-    skills: selected.skills
-      .filter((_, index) => allowed[selected.entries.length + index] === true)
-      .map((item) => ({ ...item, pinned: false })),
+    entries: selected.entries.filter((_, index) => allowed[index] === true).map(draft),
+    skills: selected.skills.filter((_, index) => allowed[selected.entries.length + index] === true).map(draft),
   }
   if (!memory.entries.length && !memory.skills?.length) return undefined
   const file = Schema.encodeSync(File)({ format: "vector-brain-proposals", version: 1, memory })
