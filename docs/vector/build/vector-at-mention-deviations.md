@@ -1234,3 +1234,14 @@ The phase review of BT01 to BT13 on `brain-transport` at `748a3d39`. The cheap, 
 2. **Item 7, stale notes (done).** `codium-a40-remote-api-notes.md` (the GitHub runs row and the "Not done" bullet) and `codium-a49-ship-desk-notes.md` (the "Not done" bullet) now say the reader is registered (BT11) and what it answers while the service is off; dated notes, history kept.
 3. **Item 2, the runtime switch (proposal for the lead, not changed).** Keep as built: the reader, and now the binding reader and fix starter, gate on `cloudAgentsEnabled()` (the env switches) only, not on Codium's `cloudAgents` runtime switch, and Remote answers `available: true` with an empty list while the service is off. Reasons: the runtime switch would add a store read per call with no fetcher seam; records written while the service was on stay listable for their 90 days, as the service's own run list behaves; and no client reads `available` yet. The lead confirms or overrules in the PR body.
 
+
+## 2026-11-22 v2 leftovers on branch vector-agent-fixes (BT08a item 1, BT07b items 2, 3 and 10, BT07a items 5 and 14, BT08b item 1, BT13 item 2, BT05 item 12)
+
+Pointers only; each item's reasons, tests and red-before runs are in `docs/vector/build/v2-p0/vector-agent-fixes.md`.
+
+1. **BT08b item 1 (the version bump question): closed, no bump (lead ruling).** No v3 file without the publish step's
+   `VECTOR_PROMPT` can exist: the v3 constants landed after the newest published release (1.99.110) and no release tag
+   contains them, `MIN_AGENTS_CLI` (1.99.121) is above every released and current CLI (the desktop is at 1.99.120),
+   and the GitHub App is unregistered. Reopen, and bump `WORKFLOW_VERSION` and `MIN_CODIUM_WORKFLOW_VERSION` together,
+   only if a CLI at or above 1.99.121 was published to npm from a development branch. This also answers progress
+   "BT08b"'s deferred question.
