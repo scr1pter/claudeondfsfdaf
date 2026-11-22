@@ -63,6 +63,8 @@ export const TIMEOUT_POSITIVE_REFUSAL =
   "A background command's timeout must be a positive number of milliseconds; leave it out to let the command run until it exits."
 export const UNAVAILABLE_REFUSAL =
   "Background commands are not available here; run it in the foreground with a timeout."
+export const CLOUD_COMPUTER_REFUSAL =
+  "A cloud computer does not start background commands. Run the command without background."
 
 /** Whether an ID names a background command rather than a subagent. */
 export function isID(id: string) {
@@ -95,6 +97,16 @@ export function timeoutRefusal(timeout: number | undefined) {
  */
 export function isolationRefusal(input: { platform: NodeJS.Platform; required: boolean }) {
   return input.platform === "win32" && input.required ? ProcessIsolation.REFUSAL : undefined
+}
+
+/**
+ * Why the engine on a cloud computer (HostedAgent) may not start a background command; nothing elsewhere. The shell
+ * tool runs every command there inside hostd's tool-call bounds, and hostd kills what a call leaves running when the
+ * call ends; a background command is started by ShellJobs outside those bounds, so it would run unbounded. Item 23
+ * fails closed (lead ruling, 2026-11-21): no command runs unbounded there (v2-p0/hosted-engine-agent.md).
+ */
+export function cloudComputerRefusal(hosted: boolean) {
+  return hosted ? CLOUD_COMPUTER_REFUSAL : undefined
 }
 
 export type StartInput = {

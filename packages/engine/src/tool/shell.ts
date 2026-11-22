@@ -1,5 +1,6 @@
 import { Effect, Exit, Fiber, Option, Stream } from "effect"
 import os from "os"
+import { randomUUID } from "node:crypto"
 import { createWriteStream } from "node:fs"
 import * as Tool from "./tool"
 import path from "path"
@@ -36,10 +37,13 @@ import type { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { LocalCommand } from "@vectordevai/core/local-mode/command"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { ComputerCommand } from "@vectordevai/core/util/computer-command"
+import { HostedAgent } from "@vectordevai/core/hosted-agent"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerSession } from "@/computer/session"
+import { ComputerTransport } from "@/computer/transport"
 import { Session } from "@/session/session"
 import { UnattendedShell } from "@/session/unattended-shell"
+import { isRecord } from "@/util/record"
 
 export { Parameters } from "./shell/prompt"
 
@@ -1909,6 +1913,54 @@ export const ShellPermission = Effect.gen(function* () {
   }
 })
 
+/** Why a command on a cloud computer did not run: hostd did not open its tool-call bounds. */
+export const HOSTED_BOUNDS_REFUSAL =
+  "The cloud computer did not open this command's bounds, so Vector did not run it. Try again."
+/** Why a command on a cloud computer that ran is reported as failed: hostd did not confirm closing its bounds. */
+export const HOSTED_BOUNDS_UNCLOSED =
+  "The command ran, but the cloud computer did not confirm that nothing it started is still running."
+// hostd notes the agent's processes on `begin` and kills what a call left on `end`; each answers within this.
+const HOSTED_BOUNDS_MS = 15_000
+
+/**
+ * A shell call's tool-call bounds on a cloud computer (hostd's `POST /v1/tool`, contract WP A54). `open` comes before
+ * the process starts, so hostd's note of the processes already running holds nothing of the command; `group` comes once
+ * the command's process group exists, with its id; `close` comes once the command has ended, and hostd then kills what
+ * it left running: the processes in its group, and any that left the agent's process tree. Each answers whether hostd
+ * took it, and the shell tool fails the call closed when it did not (lead ruling, 2026-11-21): a failed open runs
+ * nothing, a failed group stops the command, and a failed close reports the call as failed.
+ */
+function hostedBounds(socket: string) {
+  const id = randomUUID()
+  const group = `${id}.group`
+  const call = (body: { phase: "begin" | "end"; id: string; pgid?: number }, signal?: AbortSignal) =>
+    ComputerTransport.hostd({
+      socket,
+      method: "POST",
+      path: "/v1/tool",
+      body,
+      timeoutMs: HOSTED_BOUNDS_MS,
+      tool: "shell",
+      ...(signal ? { signal } : {}),
+    }).then(
+      (answer) => answer.status === 200 && isRecord(answer.body) && answer.body.ok === true,
+      () => false,
+    )
+  let closed: Promise<boolean> | undefined
+  return {
+    open: (signal: AbortSignal) => Effect.promise(() => call({ phase: "begin", id }, signal)),
+    group: (pgid: number | undefined) =>
+      Effect.promise(() => (pgid === undefined ? Promise.resolve(true) : call({ phase: "begin", id: group, pgid }))),
+    // Sent once: the call's own path closes, and its scope closes after an interruption.
+    close: Effect.promise(() => {
+      closed ??= Promise.all([call({ phase: "end", id: group }), call({ phase: "end", id })]).then((answers) =>
+        answers.every(Boolean),
+      )
+      return closed
+    }),
+  }
+}
+
 export const ShellTool = Tool.define(
   ShellID.ToolID,
   Effect.gen(function* () {
@@ -2001,6 +2053,10 @@ export const ShellTool = Tool.define(
         },
       })
 
+      // On a cloud computer every command runs inside hostd's tool-call bounds (hostedBounds); elsewhere there is none.
+      const hosted = HostedAgent.read()
+      const bounds = hosted ? hostedBounds(hosted.socket) : undefined
+
       const code: number | null = yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Effect.addFinalizer(closeSink)
@@ -2015,7 +2071,17 @@ export const ShellTool = Tool.define(
           )
           // Permission and environment hooks can wait while computer activity changes. Check after those waits.
           yield* beforeSpawn
+          if (bounds) {
+            // The scope closes them too, so an interrupted call still ends its bounds.
+            yield* Effect.addFinalizer(() => bounds.close.pipe(Effect.asVoid))
+            if (!(yield* bounds.open(ctx.abort))) return yield* Effect.die(new Error(HOSTED_BOUNDS_REFUSAL))
+          }
           const handle = yield* spawner.spawn(command)
+          // A POSIX command starts detached, as its process group's leader (cmd), so the group's id is its pid.
+          if (bounds && !(yield* bounds.group(process.platform === "win32" ? undefined : handle.pid))) {
+            yield* handle.kill({ killSignal: "SIGKILL" }).pipe(Effect.ignore)
+            return yield* Effect.die(new Error(HOSTED_BOUNDS_REFUSAL))
+          }
 
           const output = yield* Effect.forkScoped(
             Stream.runForEach(Stream.decodeText(handle.all), (chunk) =>
@@ -2116,6 +2182,8 @@ export const ShellTool = Tool.define(
           if ((exit.kind !== "exit" || Exit.isFailure(exit.result)) && (yield* handle.isRunning)) {
             yield* handle.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.orDie)
           }
+          // The command has ended, by itself, on abort or on timeout: hostd kills what it left running.
+          if (bounds && !(yield* bounds.close)) return yield* Effect.die(new Error(HOSTED_BOUNDS_UNCLOSED))
 
           return exit.kind === "exit" ? yield* exit.result : null
         }),
@@ -2240,6 +2308,7 @@ export const ShellTool = Tool.define(
               const ops = ctx.extra?.promptOps as TaskPromptOps | undefined
               if (params.background) {
                 const refused =
+                  ShellJobs.cloudComputerRefusal(HostedAgent.read() !== undefined) ??
                   ShellJobs.refusal({ subagent: ctx.parentID !== undefined, enabled: flags.backgroundSubagents }) ??
                   (Option.isNone(jobs) || !ops ? ShellJobs.UNAVAILABLE_REFUSAL : undefined) ??
                   ShellJobs.timeoutRefusal(params.timeout) ??
