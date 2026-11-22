@@ -40,7 +40,7 @@ import {
   type Refused,
 } from "./jobs.js"
 import { everywhereStore, type Store } from "./store.js"
-import { admits, codiumSwitches, readEverywhereSwitch, type CodiumSwitches } from "./switch.js"
+import { admits, codiumSwitches, readEverywhereSwitch, readRemoteSwitch, type CodiumSwitches } from "./switch.js"
 import { productionJobEvents } from "./runtime.js"
 
 /*
@@ -316,6 +316,11 @@ export function createJobsApi(deps: JobsApiDeps = {}) {
     if (s.stopped) return json(response, 200, { offers: [], waiting: 0, action: "stop" })
     // A computer that cannot take a job right now is not offered one: the job keeps waiting until it can, or expires.
     if (!ready.takesJobs || ready.localMode) return json(response, 200, { offers: [], waiting: 0 })
+    // Codium's `remote` switch pauses offers over this route as it does over the relay, where the router counts
+    // `remote-off` as no place (EV-17). Running jobs are not ended: it pauses offers only, and an unreadable switch
+    // reads `stop`.
+    if (!admits(await readRemoteSwitch(deps.switches ?? codiumSwitches(deps.fetcher ?? fetch)), "running"))
+      return json(response, 200, { offers: [], waiting: 0 })
     const result = await offerWaiting(s.ctx, s.account)
     json(response, 200, result)
   })

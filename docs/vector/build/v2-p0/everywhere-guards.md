@@ -162,6 +162,31 @@ waiting jobs.
 - Mutation: restore the `&& presence.reason !== "unreachable"` clause; the queue case goes red.
 - Recorded: (verifier)
 
+## 2026-11-21, EV-17-pending-remote-switch
+
+**The gap.** `api/_lib/everywhere/jobs-api.ts` `pending` read only the `everywhere` switch (through `session()`).
+Codium's `remote` switch (`switch.ts` `readRemoteSwitch`) was never read there, so with Remote switched off a computer
+still got waiting jobs re-offered over HTTPS, while the router treats `remote-off` as no place (deviations :50).
+
+**The fix.** In `pending`, after `recordSeen`, the `stopped` check and the readiness check, the route reads
+`readRemoteSwitch(deps.switches ?? codiumSwitches(deps.fetcher ?? fetch))`; unless it admits `"running"` the answer is
+`{ offers: [], waiting: 0 }` and `offerWaiting` is not called. The computer is still recorded as seen, running jobs are
+not ended, and an unreadable switch reads `stop` (switch.ts).
+
+**Ruling recorded (lead, from the branch spec).** The remote switch pauses offers only; running jobs are not ended.
+
+**Fixture change (not a loosening).** `everywhere-jobs-api.test.ts`'s Codium switches fake answered `undefined` for
+`remote`, which `readRemoteSwitch` reads as "Codium does not list it", so `stop`. It now answers a `remote` variable that
+starts at `on` in `beforeEach`, as Codium answers for a missing record. Nothing read the remote switch on these routes
+before, so no existing case changes meaning.
+
+**Tests** (`packages/web/test/everywhere-jobs-api.test.ts`, describe "pending"):
+
+- "with Codium's remote switch off, a waiting job is not offered and keeps waiting; switched on, it is (EV-17)".
+- Red-before: put back main's `api/_lib/everywhere/jobs-api.ts`; the switched-off ask is answered with the offer.
+- Mutation: remove the `readRemoteSwitch` read; the case goes red.
+- Recorded: (verifier)
+
 ## Lane pointers to fold back
 
 - vector-everywhere-handoff.md:93 ("erasing the runner ledger on sign-out or account switch, before the offer key is
@@ -175,3 +200,5 @@ waiting jobs.
 - vector-everywhere-deviations.md:776 and :800 (EV-09, "The router" and "routeFacts counts `unreachable` as not
   configured") and vector-everywhere-handoff.md:91 and :272 ("A relay outage refuses jobs that could wait (EV-09,
   open)"): closed here (P1-20). routeFacts now counts only `not-configured` as unconfigured, so an outage queues.
+- vector-everywhere-deviations.md, EV-17 (the router counts `remote-off` as no place, :50): `pending` now follows the
+  same switch (EV-17 here). Codium's `remote` switch off pauses re-offers over HTTPS too; running jobs go on.

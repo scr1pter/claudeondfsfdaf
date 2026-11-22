@@ -72,6 +72,8 @@ function device() {
 let fake: FakeStore
 let env: Record<string, string>
 let everywhere: SwitchState | undefined
+/** Codium's `remote` switch as Codium stores it (EV-17): Codium lists it, and a missing record reads `on`. */
+let remote: "on" | "off"
 let ended: EndedJob[]
 let settled: JobRecord[]
 let claimedEvents: JobRecord[]
@@ -94,7 +96,7 @@ function deps(extra: Partial<JobsApiDeps> = {}): JobsApiDeps {
     accountAuthority: testAccountAuthority,
     fetcher: fake.fetch,
     now: () => fake.clock.now,
-    switches: async (name) => (name === "everywhere" ? everywhere : undefined),
+    switches: async (name) => (name === "everywhere" ? everywhere : remote),
     events,
     ...extra,
   }
@@ -115,6 +117,7 @@ beforeEach(() => {
   fake = new FakeStore()
   env = { ...everywhereEnv(), ...OFFER_ENV }
   everywhere = undefined
+  remote = "on"
   ended = []
   settled = []
   claimedEvents = []
@@ -633,5 +636,24 @@ describe("pending", () => {
   test("a malformed device or readiness value is 400", async () => {
     expect((await pending("laptop", { jobs: "1" })).status).toBe(400)
     expect((await pending(device(), { jobs: "yes" })).status).toBe(400)
+  })
+
+  test("with Codium's remote switch off, a waiting job is not offered and keeps waiting; switched on, it is (EV-17)", async () => {
+    await seedJobAuthority(ctx(), slackJob())
+    const verdict = await createJob(ctx(), slackJob())
+    if (!verdict.ok) throw new Error("not created")
+    const jid = verdict.job.jid
+    await queueJob(ctx(), jid, fake.clock.now + 60 * 60_000)
+    const computer = device()
+    const ready = { jobs: "1", remote: "1", room: "1", projects: "1" }
+    remote = "off"
+    expect((await pending(computer, ready)).body).toEqual({ offers: [], waiting: 0 })
+    expect((await readJob(ctx().store, jid))?.state).toBe("waiting")
+    // The computer was still seen: the switch pauses offers, nothing else.
+    expect((await readComputer(ctx().store, ALICE.id)).lastSeen).toBe(fake.clock.now)
+    remote = "on"
+    const answer = await pending(computer, ready)
+    expect(answer.body.waiting).toBe(1)
+    expect(answer.body.offers).toHaveLength(1)
   })
 })
