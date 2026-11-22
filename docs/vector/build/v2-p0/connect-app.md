@@ -78,3 +78,79 @@ is that old, or of unknown age, needs an explicit confirmation before a retry se
 **Held.** The engine still decides replay on its own clock; the app's window is a client-side guard and counts from
 `savedAt`, which is never later than the engine's settlement. A marker restored into another tab's session storage
 keeps its `savedAt`, as it keeps its key.
+
+## 2026-11-21: CN-15 wording on the unpinned surfaces (28)
+
+Files: `packages/core/src/connect/frame.ts`, `packages/engine/src/tool/connect.ts`,
+`packages/app/src/features/connect/connect-model.ts`, and the tests `packages/core/test/connect/frame.test.ts`,
+`packages/engine/test/connect/place.test.ts` and `packages/app/src/features/connect/connect-model.test.ts`.
+`packages/engine/src/tool/connect.txt` is unchanged: the cloud sentence is appended in code, so the file stays
+byte-identical. Behind `VECTOR_EXPERIMENTAL_CONNECT` (the tool is offered only while it is on), and the cloud words
+show only on an engine whose supervisor set `VECTOR_CLOUD_WORKSPACE_WORKER=1` (`RuntimeFlags.cloudWorkspace`).
+`VECTOR_WORKSPACES_ENABLED` stays off.
+
+**Problem.** On a Vector cloud workspace's engine the hub already moves a member of this engine from `local` to
+`vector-cloud` (engine `connect/members.ts:157-160`), but what the model and the app read about a review still said
+"this computer (local)" and "no charge (local model)" (core `frame.ts` `describeSendsTo` and `describeCost`, printed by
+`tool/connect.ts` for review, status and findings), and the app said "This computer" and "Your model server".
+
+**Lead ruling (recorded).** "Vector cloud workspace" wording only when the engine runs in a cloud workspace; byte for
+byte today's words otherwise.
+
+**Change.**
+
+- Core `frame.ts`: a new `Where = { cloudWorkspace?: boolean }`. `describeSendsTo(sendsTo, where?)` says "your Vector
+  cloud workspace" for `this-computer` when set (never "local"). `describeCost(cost, sendsTo?, where?)` says "no charge
+  (model in your Vector cloud workspace)" for a local cost sent to `this-computer` when set. `frame(result, options)`
+  takes `cloudWorkspace` and passes it to both. Unset or false, every string is today's.
+- A local cost sent to a listed model server keeps "no charge (local model)" and "your model server X (local)" in a
+  cloud workspace. The ruling covers "this computer" only, and a model server the user lists is not the workspace.
+- Engine `tool/connect.ts`: reads `RuntimeFlags.cloudWorkspace` once at tool init and passes it to the review frame,
+  the findings line and the status lines (`describe`). The description is `placeDescription(DESCRIPTION,
+  cloudWorkspace)`: connect.txt exactly when unset, and in a cloud workspace connect.txt plus one paragraph,
+  `CLOUD_WORKSPACE_NOTE` ("This engine runs in the user's Vector cloud workspace, so "this computer" above means that
+  workspace."). No snapshot under `packages/engine/test/tool/__snapshots__` holds the connect description (checked:
+  none of the four snapshot files mentions connect or VectorScope), so none changes.
+- App `connect-model.ts`: `destinationLabel(destination, place?)` says "Your Vector cloud workspace" for
+  `this-computer` when `place.cloudWorkspace` is set, and `memberRows` sets it from the member (`place ===
+  "vector-cloud"`; only a member the hub moved pairs `vector-cloud` with `this-computer`, and the native Vector Cloud
+  member has no `sendsTo`). `costLabel(result, place?)` says "Model in your Vector cloud workspace" for a local cost
+  sent to `this-computer` when set. Unset, both are today's.
+- Not touched: core `connect/policy.ts`, engine `connect/hub.ts` and `connect/adapters/vectorscope.ts` (pinned; see
+  28-pinned below).
+
+**Tests (must fail without the fix).**
+
+- `packages/core/test/connect/frame.test.ts`: "a cloud workspace engine names this computer as the workspace, never
+  local; unset, nothing changes". It pins today's strings literally ("this computer (local)", "no charge (local
+  model)") for unset, `{}` and `false`, and that a frame with `cloudWorkspace: false` equals one without it.
+- `packages/engine/test/connect/place.test.ts`, inside "the hub in a cloud workspace": "in a cloud workspace, the
+  connect tool's review, status and findings say where the diff went" and its pair "without the marker, ...". The
+  cloud case runs the real connect tool (the graph of `test/tool/connect.test.ts`, with the fake review member and a
+  local-model cost) and checks that review, status and findings say "your Vector cloud workspace", never "this
+  computer", that review and status say "Cost: no charge (model in your Vector cloud workspace).", and that the
+  description ends with the note. The unset case checks today's words and that the description is connect.txt.
+- `packages/app/src/features/connect/connect-model.test.ts`: "a member the hub moved to a cloud workspace sends code to
+  that workspace; unset, labels are today's".
+- Red before: revert `packages/core/src/connect/frame.ts`, `packages/engine/src/tool/connect.ts` and
+  `packages/app/src/features/connect/connect-model.ts`. (`CLOUD_WORKSPACE_NOTE` is imported by the place test, so
+  with `connect.ts` reverted the place file does not load; revert only `frame.ts` to see the cloud cases fail on their
+  assertions.)
+- Mutation: make `describeSendsTo` ignore `where` (always "this computer (local)" for `this-computer`). The frame case
+  and the cloud place case go red.
+
+**Remaining (not this item's files).**
+
+- 28-pinned stays blocked until #73 merges and a VectorScope repin is signed off: core `connect/policy.ts:306` (the
+  per-run permission prompt, "It leaves this computer, so connect asks every time"), `:370` and `:966-968` (`place()`),
+  and engine `connect/adapters/vectorscope.ts:850` (VectorScope's "sent the diff to ..." line). The policy.ts:306 line
+  is an in-app permission prompt; if the owner reads "never edit consent text" as covering it, the cloud variant needs
+  the owner's OK.
+- Other model-facing frames still print the unset words in a cloud workspace: engine `connect/hub.ts:691` (the
+  background result written into the tool part; pinned), `connect/note.ts:79` (the background note) and
+  `connect/owner.ts:262`. note.ts and owner.ts are not pinned, but they are not in this branch's files; each needs only
+  `cloudWorkspace` passed to `ConnectFrame.frame`. A follow-up item.
+- App callers that show a run's result do not know the engine's place, so they keep today's labels:
+  `findings-card.tsx:190`, `task-rows.ts:116-117` and `:152`, and `phone/remote/model.ts:640`. `task-rows.ts` has the
+  member and could pass `{ cloudWorkspace: member.place === "vector-cloud" }`. Not in this branch's files; a follow-up
+  item. `directory-review.tsx` reviews a desktop native workspace, which is always this computer, so it passes nothing.

@@ -4,6 +4,8 @@ import path from "node:path"
 import { ConfigProvider, Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
+import { Database } from "@vectordevai/core/database/database"
+import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { Global } from "@vectordevai/core/global"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { ModelV2 } from "@vectordevai/core/model"
@@ -25,8 +27,15 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Git } from "@/git"
 import { Permission } from "@/permission"
+import { Provider } from "@/provider/provider"
 import { MessageID, PartID, type SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
+import { SessionStatus } from "@/session/status"
+import { TaskLimits } from "@/task/limits"
+import { TaskNotify } from "@/task/notify"
+import { CLOUD_WORKSPACE_NOTE, ConnectTool } from "@/tool/connect"
+import DESCRIPTION from "@/tool/connect.txt"
+import { Truncate } from "@/tool/truncate"
 import type { Tool } from "@/tool/tool"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { it, testEffect } from "../lib/effect"
@@ -385,6 +394,55 @@ const reviewOf = (sessionID: SessionID, directory: string) =>
     background: false,
   }) as ConnectHub.StartRequest
 
+// The connect tool over the fake member above, its result costed as a local model.
+const localCost: Connect.Result = { ...clean, cost: { kind: "local" } }
+const toolScope: ConnectAdapter.Adapter = { ...scope, handle: () => Effect.succeed(localCost) }
+
+const noGuests = Layer.succeed(
+  FreeModelGuests.Service,
+  FreeModelGuests.Service.of({ mark: () => Effect.void, marked: () => Effect.succeed(false) }),
+)
+
+const toolGraph = (cloudWorkspace: boolean) =>
+  AppNodeBuilder.build(
+    LayerNode.group([
+      ConnectHub.nodeWith([toolScope]),
+      Session.node,
+      SpendGuard.node,
+      EventV2Bridge.node,
+      RuntimeFlags.node,
+      FreeModelGuests.node,
+      Truncate.node,
+      Agent.node,
+      BackgroundJob.node,
+      Config.node,
+      Database.node,
+      Provider.node,
+      SessionStatus.node,
+      TaskNotify.node,
+      TaskLimits.node,
+    ]),
+    [
+      [RuntimeFlags.node, RuntimeFlags.layer({ experimentalConnect: true, cloudWorkspace })],
+      [FreeModelGuests.node, noGuests],
+    ],
+  )
+
+const cloudTool = testEffect(toolGraph(true))
+const plainTool = testEffect(toolGraph(false))
+
+// What a tool call of the session runtime lends the connect tool: a sized Work request whose asks are all allowed.
+const toolCall = (sessionID: SessionID): Tool.Context => ({
+  sessionID,
+  messageID: MessageID.ascending(),
+  agent: "build",
+  abort: new AbortController().signal,
+  extra: { taskSize: { tier: "standard" } },
+  messages: [],
+  metadata: () => Effect.void,
+  ask: () => Effect.void,
+})
+
 const setup = Effect.gen(function* () {
   handled.count = 0
   const test = yield* TestInstance
@@ -476,6 +534,43 @@ describe("the hub in a cloud workspace", () => {
       expect(handled.count).toBe(1)
     }),
   )
+
+  // CN-15: what the connect tool tells the model about a review in this engine, over the same fake member with a
+  // local-model cost, and the tool's description. The graph is the connect tool's own (test/tool/connect.test.ts),
+  // with the task tool's services a worktree fix would start its child through.
+  for (const [where, runner] of [
+    ["in a cloud workspace", cloudTool],
+    ["without the marker", plainTool],
+  ] as const)
+    runner.instance(`${where}, the connect tool's review, status and findings say where the diff went`, () =>
+      Effect.gen(function* () {
+        const sessions = yield* Session.Service
+        const hub = yield* ConnectHub.Service
+        const tool = yield* (yield* ConnectTool).init()
+        const requester = yield* sessions.create({ title: "Requester" })
+        yield* say(requester.id, "review my changes")
+        const reviewed = yield* tool.execute({ action: "review" }, toolCall(requester.id))
+        const [found] = yield* hub.runs({ sessionID: requester.id })
+        if (!found) throw new Error("the review saved no run")
+        const status = yield* tool.execute({ action: "status", run: found.id }, toolCall(requester.id))
+        const findings = yield* tool.execute({ action: "findings", run: found.id }, toolCall(requester.id))
+        const cloud = runner === cloudTool
+        for (const output of [reviewed.output, status.output, findings.output]) {
+          if (cloud) {
+            expect(output).toContain("Where the diff went: your Vector cloud workspace.")
+            expect(output).not.toContain("this computer (local)")
+            expect(output).not.toMatch(/this computer/i)
+          } else expect(output).toContain("Where the diff went: this computer (local).")
+        }
+        for (const output of [reviewed.output, status.output])
+          expect(output).toContain(
+            cloud ? "Cost: no charge (model in your Vector cloud workspace)." : "Cost: no charge (local model).",
+          )
+        // The description gains one sentence in a cloud workspace and is connect.txt exactly without the marker.
+        if (cloud) expect(tool.description).toEndWith(`\n\n${CLOUD_WORKSPACE_NOTE}`)
+        else expect(tool.description).toBe(DESCRIPTION)
+      }),
+    )
 })
 
 // ---------------------------------------------------------------------------------------------------------------

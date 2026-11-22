@@ -145,6 +145,29 @@ describe("framing a result for the model", () => {
     expect(ConnectFrame.describeCost({ kind: "local" }, "provider:ollama")).toBe("no charge")
   })
 
+  // CN-15: on a Vector cloud workspace's engine, "this computer" is that workspace.
+  test("a cloud workspace engine names this computer as the workspace, never local; unset, nothing changes", () => {
+    const cloud = { cloudWorkspace: true }
+    expect(ConnectFrame.describeSendsTo("this-computer", cloud)).toBe("your Vector cloud workspace")
+    expect(ConnectFrame.describeCost({ kind: "local" }, "this-computer", cloud)).toBe(
+      "no charge (model in your Vector cloud workspace)",
+    )
+    const text = ConnectFrame.frame(result(), { run: "cr_1", ...cloud })
+    expect(text).toContain("Where the diff went: your Vector cloud workspace.")
+    expect(text).toContain("Cost: no charge (model in your Vector cloud workspace).")
+    expect(text).not.toContain("this computer")
+    expect(text).not.toContain("(local")
+    // Unset, or false, the words are today's, literally.
+    for (const where of [undefined, {}, { cloudWorkspace: false }]) {
+      expect(ConnectFrame.describeSendsTo("this-computer", where)).toBe("this computer (local)")
+      expect(ConnectFrame.describeCost({ kind: "local" }, "this-computer", where)).toBe("no charge (local model)")
+    }
+    const plain = ConnectFrame.frame(result(), { run: "cr_1" })
+    expect(plain).toContain("Where the diff went: this computer (local).")
+    expect(plain).toContain("Cost: no charge (local model).")
+    expect(ConnectFrame.frame(result(), { run: "cr_1", cloudWorkspace: false })).toBe(plain)
+  })
+
   test("refused, failed and cancelled runs say so", () => {
     expect(
       ConnectFrame.frame(

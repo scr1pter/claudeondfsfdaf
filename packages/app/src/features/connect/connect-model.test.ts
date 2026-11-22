@@ -66,6 +66,25 @@ describe("Connected tools presentation", () => {
     expect(destinationLabel("vector-codium")).toBe("Vector Codium")
   })
 
+  // CN-15: in a Vector cloud workspace the hub moves a member of this engine to vector-cloud, and "this computer" is
+  // that workspace.
+  test("a member the hub moved to a cloud workspace sends code to that workspace; unset, labels are today's", () => {
+    const moved = { ...member, place: "vector-cloud", sendsTo: "this-computer" } satisfies Connect.Member
+    const row = memberRows([moved])[0]!
+    expect(row.placeLabel).toBe("Vector's servers")
+    expect(row.destinationLabel).toBe("Your Vector cloud workspace")
+    expect(memberRows([{ ...moved, place: "local" }])[0]?.destinationLabel).toBe("This computer")
+    expect(destinationLabel("this-computer", { cloudWorkspace: true })).toBe("Your Vector cloud workspace")
+    expect(destinationLabel("this-computer")).toBe("This computer")
+    expect(destinationLabel("this-computer", { cloudWorkspace: false })).toBe("This computer")
+    expect(costLabel({ sendsTo: "this-computer", cost: { kind: "local" } }, { cloudWorkspace: true })).toBe(
+      "Model in your Vector cloud workspace",
+    )
+    expect(costLabel({ sendsTo: "this-computer", cost: { kind: "local" } })).toBe("Your model server")
+    const server = { sendsTo: "model-server:gpu.lan:11434", cost: { kind: "local" } } as const
+    expect(costLabel(server, { cloudWorkspace: true })).toBe("Your model server")
+  })
+
   test("desktop discovery cannot replace engine members or add a connect action", () => {
     expect(memberRows([member], [{ ...member, title: "Replacement" }])[0]?.title).toBe("VectorScope")
     expect(memberRows([], [{ ...member, id: "external:unsafe" }])).toEqual([])

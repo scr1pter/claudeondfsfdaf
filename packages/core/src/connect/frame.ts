@@ -35,21 +35,34 @@ export function escapeUntrusted(text: string): string {
   return text.replace(FORMAT, "").replace(LESS, "&lt;")
 }
 
+/**
+ * Where the engine runs, for the words below. `cloudWorkspace` is true only on a Vector cloud workspace's engine
+ * (engine `RuntimeFlags.cloudWorkspace`, from its supervisor, never from a request). There "this computer" is that
+ * workspace, so it is named as such and never called local. Unset, every word is the same as before, byte for byte.
+ */
+export type Where = { readonly cloudWorkspace?: boolean }
+
 /** Where code went, in plain words. "local" is said only for this computer or a model server the user lists. */
-export function describeSendsTo(sendsTo: Connect.SendsTo): string {
-  if (sendsTo === "this-computer") return "this computer (local)"
+export function describeSendsTo(sendsTo: Connect.SendsTo, where: Where = {}): string {
+  if (sendsTo === "this-computer") return where.cloudWorkspace ? "your Vector cloud workspace" : "this computer (local)"
   if (sendsTo === "vector-codium") return "Vector Codium"
   if (sendsTo.startsWith("model-server:")) return `your model server ${sendsTo.slice("model-server:".length)} (local)`
   return `${sendsTo.slice("provider:".length)}, a model provider you configured`
 }
 
 /** What a run cost, in plain words. Vector Codium is plan usage, never dollars or tokens. */
-export function describeCost(cost: Connect.Cost | undefined, sendsTo?: Connect.SendsTo): string | undefined {
+export function describeCost(
+  cost: Connect.Cost | undefined,
+  sendsTo?: Connect.SendsTo,
+  where: Where = {},
+): string | undefined {
   if (!cost) return undefined
   if (cost.kind === "plan" || sendsTo === "vector-codium") return "Vector Codium plan usage"
   if (cost.kind === "priced")
     return cost.usd !== undefined ? `$${cost.usd.toFixed(2)}` : "priced; the amount is not known"
   if (cost.kind === "free") return "no charge (free model)"
+  if (cost.kind === "local" && where.cloudWorkspace && sendsTo === "this-computer")
+    return "no charge (model in your Vector cloud workspace)"
   if (cost.kind === "local") return Connect.isLocal(sendsTo) ? "no charge (local model)" : "no charge"
   return "not known"
 }
@@ -167,11 +180,12 @@ export function briefBlock(findings: readonly Connect.Finding[], options: { read
 
 /**
  * The text the model reads for a result: Vector's summary and verdict, where the diff went, the cost and the notes,
- * then the framing and the findings block. `run` is the run's id, which `since`, `fix` and `findings` take.
+ * then the framing and the findings block. `run` is the run's id, which `since`, `fix` and `findings` take, and
+ * `cloudWorkspace` words where the diff went for a Vector cloud workspace's engine (`Where`).
  */
 export function frame(
   result: Connect.Result,
-  options: { readonly run?: string; readonly maxChars?: number } = {},
+  options: { readonly run?: string; readonly maxChars?: number } & Where = {},
 ): string {
   const lines: string[] = []
   const shown = shownVerdict(result)
@@ -184,8 +198,9 @@ export function frame(
     if (result.summary) lines.push(result.summary)
     lines.push(`Verdict: ${VERDICT_WORDS[shown]}.`)
   }
-  if (result.sendsTo) lines.push(`Where the diff went: ${describeSendsTo(result.sendsTo)}.`)
-  const cost = describeCost(result.cost, result.sendsTo)
+  const where: Where = { cloudWorkspace: options.cloudWorkspace }
+  if (result.sendsTo) lines.push(`Where the diff went: ${describeSendsTo(result.sendsTo, where)}.`)
+  const cost = describeCost(result.cost, result.sendsTo, where)
   if (cost) lines.push(`Cost: ${cost}.`)
   if (result.cached) lines.push("VectorScope returned its stored review of this commit.")
   if (result.notes.length) lines.push("Notes:", ...result.notes.map((note) => `- ${note}`))

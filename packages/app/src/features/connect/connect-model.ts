@@ -60,9 +60,16 @@ export function placeLabel(place: Connect.Place) {
   return { local: "This computer", "your-cloud": "Your accounts", "vector-cloud": "Vector's servers" }[place]
 }
 
-export function destinationLabel(destination?: Connect.SendsTo) {
+/**
+ * Where the engine runs, for the labels below (CN-15). `cloudWorkspace` is true when the engine is a Vector cloud
+ * workspace's: the hub moves a member it runs from `local` to `vector-cloud` there, so "this computer" is that
+ * workspace. Unset, every label is the same as before.
+ */
+export type LabelPlace = { cloudWorkspace?: boolean }
+
+export function destinationLabel(destination?: Connect.SendsTo, place: LabelPlace = {}) {
   if (!destination) return "No destination reported"
-  if (destination === "this-computer") return "This computer"
+  if (destination === "this-computer") return place.cloudWorkspace ? "Your Vector cloud workspace" : "This computer"
   if (destination === "vector-codium") return "Vector Codium"
   if (destination.startsWith("model-server:")) return `Your model server: ${destination.slice(13)}`
   return `Your provider: ${destination.slice(9)}`
@@ -85,13 +92,16 @@ export function memberRows(members: readonly Connect.Member[], desktop: readonly
       off: "Off",
       "not-installed": "Not installed",
     }[member.state],
-    destinationLabel: destinationLabel(member.sendsTo),
+    // Only a member the hub moved from this engine to a cloud workspace sends to "this-computer" from vector-cloud.
+    destinationLabel: destinationLabel(member.sendsTo, { cloudWorkspace: member.place === "vector-cloud" }),
     reason: member.reason ?? (member.state === "ready" ? undefined : "This member is not ready."),
   }))
 }
 
-export function costLabel(result: Pick<Connect.Result, "cost" | "sendsTo">) {
+export function costLabel(result: Pick<Connect.Result, "cost" | "sendsTo">, place: LabelPlace = {}) {
   if (result.sendsTo === "vector-codium" || result.cost?.kind === "plan") return "Plan usage"
+  if (result.cost?.kind === "local" && place.cloudWorkspace && result.sendsTo === "this-computer")
+    return "Model in your Vector cloud workspace"
   if (result.cost?.kind === "local") return "Your model server"
   if (result.cost?.kind === "free") return "Free model"
   if (result.cost?.kind !== "priced" || result.cost.usd === undefined) return "Usage unavailable"
