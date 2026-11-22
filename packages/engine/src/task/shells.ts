@@ -65,6 +65,7 @@ export const UNAVAILABLE_REFUSAL =
   "Background commands are not available here; run it in the foreground with a timeout."
 export const CLOUD_COMPUTER_REFUSAL =
   "A cloud computer does not start background commands. Run the command without background."
+export const HOSTED_REFUSAL = "A GitHub run does not start background commands. Run the command without background."
 
 /** Whether an ID names a background command rather than a subagent. */
 export function isID(id: string) {
@@ -97,6 +98,16 @@ export function timeoutRefusal(timeout: number | undefined) {
  */
 export function isolationRefusal(input: { platform: NodeJS.Platform; required: boolean }) {
   return input.platform === "win32" && input.required ? ProcessIsolation.REFUSAL : undefined
+}
+
+/**
+ * Why a hosted GitHub agent run (ProcessIsolation.required()) may not start a background command, on every platform;
+ * nothing elsewhere. Spawn review section 6 Q3, decided by lead ruling (2026-11-21): refused at the shell tool, before
+ * any ask, row or slot, until native qualification (P1 #27). It is not refused in start: the Linux qualification tests
+ * start owned background shells under required isolation directly, and isolationRefusal stays as it is.
+ */
+export function hostedRefusal(required: boolean) {
+  return required ? HOSTED_REFUSAL : undefined
 }
 
 /**

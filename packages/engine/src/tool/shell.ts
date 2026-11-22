@@ -2308,6 +2308,7 @@ export const ShellTool = Tool.define(
               const ops = ctx.extra?.promptOps as TaskPromptOps | undefined
               if (params.background) {
                 const refused =
+                  ShellJobs.hostedRefusal(ProcessIsolation.required()) ??
                   ShellJobs.cloudComputerRefusal(HostedAgent.read() !== undefined) ??
                   ShellJobs.refusal({ subagent: ctx.parentID !== undefined, enabled: flags.backgroundSubagents }) ??
                   (Option.isNone(jobs) || !ops ? ShellJobs.UNAVAILABLE_REFUSAL : undefined) ??

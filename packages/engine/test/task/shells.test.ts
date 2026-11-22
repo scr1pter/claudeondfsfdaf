@@ -761,6 +761,13 @@ describe("background shell commands", () => {
       expect(ShellJobs.isolationRefusal({ platform: "win32", required: true })).toBe(ProcessIsolation.REFUSAL)
       expect(ShellJobs.isolationRefusal({ platform: "win32", required: false })).toBeUndefined()
       expect(ShellJobs.isolationRefusal({ platform: "linux", required: true })).toBeUndefined()
+      // A hosted GitHub run refuses a background command at the shell tool on every platform (spawn review section 6
+      // Q3, lead ruling 2026-11-21); the tool case runs in its own process (tool/shell-hosted-background.test.ts).
+      expect(ShellJobs.hostedRefusal(true)).toBe(ShellJobs.HOSTED_REFUSAL)
+      expect(ShellJobs.hostedRefusal(false)).toBeUndefined()
+      // A cloud computer refuses one too: ShellJobs would start it outside hostd's tool-call bounds (item 23).
+      expect(ShellJobs.cloudComputerRefusal(true)).toBe(ShellJobs.CLOUD_COMPUTER_REFUSAL)
+      expect(ShellJobs.cloudComputerRefusal(false)).toBeUndefined()
 
       const tool = yield* (yield* ShellTool).init()
       const asked: string[] = []
