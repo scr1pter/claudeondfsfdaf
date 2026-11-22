@@ -217,6 +217,61 @@ timing):
 - Mutation: drop the retry timer (return after the failed mint); the first case goes red.
 - Recorded: (verifier)
 
+## 2026-11-21, EV-28-prepareCloudRun
+
+**The gap.**
+
+- `api/_lib/cloud-agents-start.ts` `prepareCloudRun` checked a `jobId`'s pattern but never related it to the prompt.
+  An exact `Vector everywhere job vej_...` prompt with no `jobId` was accepted, and refused only after the run's seven
+  body reads (deviations EV-28 (b)).
+- `packages/engine/src/cli/cmd/github.cloud.ts` `everywhereJobBody` ended at once on any answer but the route's 404
+  NOT_FOUND, so the body route's 503 `EVERYWHERE_BUSY` (`api/everywhere/jobs/[jid]/body.ts`) ended the run.
+
+**The fix.**
+
+- (a) and (b), right after the existing `jobId` pattern check: `if (jobOfActionsPrompt(trigger.prompt) !==
+  trigger.jobId) throw invalidRequest()`. With a `jobId` the prompt must be exactly `${ACTIONS_JOB_PROMPT}${jobId}`;
+  without one, a prompt that is a job's line is refused. Both answer 400 `INVALID_REQUEST` before any store read or
+  entitlement call. The everywhere cloud adapter (`api/_lib/everywhere/adapters/cloud-agents.ts`) already sends
+  exactly the line with its `jobId`; every other start (no `jobId`, an ordinary prompt) is unchanged.
+- (c) `everywhereJobBody` reads a 503 whose body is exactly `{ error: { code: "EVERYWHERE_BUSY" } }` again, in the same
+  `EVERYWHERE_BODY_ATTEMPTS` budget and at the same `EVERYWHERE_BODY_RETRY_MS` pause as the 404 NOT_FOUND. That is safe
+  because `readRunBody` (`api/_lib/everywhere/jobs.ts`) throws `Busy` only after every attempt met a changed record
+  version (`code === -1`), so the once-only read was not spent. Any other 503 still ends the read at once.
+
+**Rulings recorded (lead, from the branch spec).** EV-28 (a), (b) and (c) as above.
+
+**Commit order (CI red-before).** The start route's cases run only against the disposable loopback Valkey
+(`VECTOR_TEST_REDIS_URL`, set in vector-at-mention.yml), so they come first in a test-only commit ("test(cloud-agents):
+pin the job prompt line and GitHub sources ...") whose CI run records the red, then this fix, then EV-25's.
+
+**Test changes that the ruling requires (not loosenings).**
+
+- `packages/web/test/cloud-agents-start.test.ts`: the existing `jobId` cases (R-A1, R-A2 and the RESERVE cases, through
+  a new `jobTrigger` helper used by `jobTicket`) now start with exactly the job's line, as the adapter does. R-A1's "it
+  never reaches GitHub" assertion now removes the exact line before checking: the job id reaches GitHub only inside
+  the prompt line (by EV-28 (a), and as R-A4 designed), never as a workflow input of its own or in any request.
+- `packages/engine/test/everywhere/github-agent-body.test.ts`: the "503 EVERYWHERE_BUSY" row leaves the two "any other
+  answer ends at once" lists (the client case, now titled "reads again only after the route's own 404 or busy answer,
+  ...", and the agent phase's "any other answer ends the run ..."), because (c) reads that answer again; the new case
+  below pins the new behaviour.
+
+**Tests.**
+
+- `packages/web/test/cloud-agents-start.test.ts`, "EV-28: the job prompt line without its job id, and a job id with any
+  other prompt, are refused before anything is read": the line with no `jobId`; a `jobId` with the fixture's prompt,
+  another job's line, its own line with a newline after it, a space before it or words after it. No store command, no
+  entitlement call, no ticket and no dispatch; an ordinary prompt with no `jobId` still prepares.
+- `packages/engine/test/everywhere/github-agent-body.test.ts`, "reads again after the route's own 503 EVERYWHERE_BUSY
+  within the same seven reads, and after no other 503 (EV-28 (c))": busy then 200 gives the body after one pause;
+  seven busy answers, or busy and not-linked answers mixed, give `unavailable` after seven reads a second apart;
+  another 503 code, busy at 429 and a 503 that is not the route's still end after one read.
+- Red-before: the start case fails in CI on the test-only commit (each refused start prepares on main). For the engine
+  case, put back main's `packages/engine/src/cli/cmd/github.cloud.ts`; busy then 200 is `unavailable` after one read.
+- Mutations: drop the `jobOfActionsPrompt` check (or narrow it to `trigger.jobId !== undefined`, removing (b)) and the
+  no-`jobId` row of the start case goes red; restrict `unspent` to the 404 again and the engine busy case goes red.
+- Recorded: (verifier)
+
 ## Lane pointers to fold back
 
 - vector-everywhere-handoff.md:93 ("erasing the runner ledger on sign-out or account switch, before the offer key is
@@ -234,3 +289,5 @@ timing):
   same switch (EV-17 here). Codium's `remote` switch off pauses re-offers over HTTPS too; running jobs go on.
 - vector-everywhere-deviations.md:962 (EV-11 (g), "Refresh failures", recorded with no code): built here (EV-11). A
   jobs-only refresh whose mint is unavailable or throws gets one retry after the mint's delay, at most 30 minutes.
+- vector-everywhere-deviations.md, EV-28 (b) (:3776, the exact job line with no `jobId` is accepted) and EV-28's
+  busy read: closed here (EV-28 (a), (b), (c)).

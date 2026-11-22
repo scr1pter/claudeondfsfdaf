@@ -205,7 +205,7 @@ describe("everywhereJobBody", () => {
     }
   })
 
-  test("reads again only after the route's own 404, a second apart and at most seven times", async () => {
+  test("reads again only after the route's own 404 or busy answer, a second apart and at most seven times", async () => {
     const linked = site([notFound, ok(slackBody)])
     expect(await everywhereJobBody({ jid: JID, holder: await holder("codium"), services: linked.services })).toEqual({
       status: "ok",
@@ -221,12 +221,12 @@ describe("everywhereJobBody", () => {
     expect(EVERYWHERE_BODY_RETRY_MS).toBe(1000)
     expect({ reads: never.reads.length, waits: never.waits }).toEqual({ reads: 7, waits: Array(6).fill(1000) })
 
-    // Any other answer may follow a spent read, so none is read again.
+    // Any other answer may follow a spent read, so none is read again. (The route's 503 EVERYWHERE_BUSY follows no
+    // spent read and is read again since EV-28 (c): the next case.)
     const once: [string, Answer][] = [
       ["404 EVERYWHERE_OFF", error(404, "EVERYWHERE_OFF")],
       ["410 EVERYWHERE_BODY_GONE", error(410, "EVERYWHERE_BODY_GONE")],
       ["503 PERSISTENT_STORE_UNAVAILABLE", error(503, "PERSISTENT_STORE_UNAVAILABLE")],
-      ["503 EVERYWHERE_BUSY", error(503, "EVERYWHERE_BUSY", { "retry-after": "2" })],
       ["401 RUN_TOKEN_INVALID", error(401, "RUN_TOKEN_INVALID")],
       ["500 INTERNAL_ERROR", error(500, "INTERNAL_ERROR")],
       ["a 404 that is not the route's", () => new Response("Not Found", { status: 404 })],
@@ -235,6 +235,51 @@ describe("everywhereJobBody", () => {
     for (const [name, answer] of once) {
       const cloud = site([answer, ok(slackBody)])
       const result = await everywhereJobBody({ jid: JID, holder: await holder("codium"), services: cloud.services })
+      expect({ name, result, reads: cloud.reads.length, waits: cloud.waits }).toEqual({
+        name,
+        result: { status: "unavailable" },
+        reads: 1,
+        waits: [],
+      })
+    }
+  })
+
+  test("reads again after the route's own 503 EVERYWHERE_BUSY within the same seven reads, and after no other 503 (EV-28 (c))", async () => {
+    // The route answers it only when every read met a changing job record (jobs.ts readRunBody): nothing was spent.
+    const busy = error(503, "EVERYWHERE_BUSY", { "retry-after": "2" })
+    const credentials = await holder("codium")
+    const settled = site([busy, ok(slackBody)])
+    expect(await everywhereJobBody({ jid: JID, holder: credentials, services: settled.services })).toEqual({
+      status: "ok",
+      body: slackBody,
+    })
+    expect({ reads: settled.reads.length, waits: settled.waits }).toEqual({
+      reads: 2,
+      waits: [EVERYWHERE_BODY_RETRY_MS],
+    })
+
+    // Seven busy answers, or busy and not-linked answers mixed, spend the one budget: seven reads a second apart.
+    for (const script of [
+      Array.from({ length: EVERYWHERE_BODY_ATTEMPTS }, () => busy),
+      [busy, notFound, busy, busy, notFound, busy, busy, ok(slackBody)],
+    ]) {
+      const cloud = site(script)
+      expect(await everywhereJobBody({ jid: JID, holder: credentials, services: cloud.services })).toEqual({
+        status: "unavailable",
+      })
+      expect({ reads: cloud.reads.length, waits: cloud.waits }).toEqual({ reads: 7, waits: Array(6).fill(1000) })
+    }
+
+    // Another 503, or the busy code at another status, still ends the read at once.
+    const once: [string, Answer][] = [
+      ["503 PERSISTENT_STORE_UNAVAILABLE", error(503, "PERSISTENT_STORE_UNAVAILABLE")],
+      ["503 INTERNAL_ERROR", error(503, "INTERNAL_ERROR")],
+      ["an EVERYWHERE_BUSY at 429", error(429, "EVERYWHERE_BUSY")],
+      ["a 503 that is not the route's", () => new Response("Service Unavailable", { status: 503 })],
+    ]
+    for (const [name, answer] of once) {
+      const cloud = site([answer, ok(slackBody)])
+      const result = await everywhereJobBody({ jid: JID, holder: credentials, services: cloud.services })
       expect({ name, result, reads: cloud.reads.length, waits: cloud.waits }).toEqual({
         name,
         result: { status: "unavailable" },
@@ -562,7 +607,7 @@ describe("the agent phase", () => {
         const rows: [string, Answer][] = [
           ["410 EVERYWHERE_BODY_GONE", error(410, "EVERYWHERE_BODY_GONE")],
           ["503 PERSISTENT_STORE_UNAVAILABLE", error(503, "PERSISTENT_STORE_UNAVAILABLE")],
-          ["503 EVERYWHERE_BUSY", error(503, "EVERYWHERE_BUSY", { "retry-after": "2" })],
+          // The route's 503 EVERYWHERE_BUSY is read again since EV-28 (c) (everywhereJobBody's own case).
           ["404 EVERYWHERE_OFF", error(404, "EVERYWHERE_OFF")],
           ["401 RUN_TOKEN_INVALID", error(401, "RUN_TOKEN_INVALID")],
           ["500 INTERNAL_ERROR", error(500, "INTERNAL_ERROR")],

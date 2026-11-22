@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto"
 import { Option, Schema } from "effect"
 import { GithubAgents } from "../../packages/core/src/github-agents.js"
-import { JOB_ID_PATTERN } from "../../packages/schema/src/everywhere.js"
+import { JOB_ID_PATTERN, jobOfActionsPrompt } from "../../packages/schema/src/everywhere.js"
 import { bindingFor, bindingKey, generationKey, type RepoBinding } from "./cloud-agents-binding.js"
 import {
   cloudAgentEntitlement,
@@ -91,6 +91,10 @@ export async function prepareCloudRun(
     throw invalidRequest()
   if (trigger.jobId !== undefined && (typeof trigger.jobId !== "string" || !JOB_ID_PATTERN.test(trigger.jobId)))
     throw invalidRequest()
+  // EV-28 (a) and (b): a job id and the Vector everywhere job prompt line come together, or not at all. With a job id
+  // the prompt is exactly that job's line; without one, no prompt may be a job's line, which the run would otherwise
+  // read as a job no ticket names.
+  if (jobOfActionsPrompt(trigger.prompt) !== trigger.jobId) throw invalidRequest()
   if (trigger.purpose === "scheduled") return { ok: false, reason: "purpose-unavailable" }
   if (
     !Schema.is(Account)(trigger.account) ||
