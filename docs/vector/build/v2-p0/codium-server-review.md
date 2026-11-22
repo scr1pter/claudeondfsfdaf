@@ -168,6 +168,23 @@ run-token routes omits estimate, which accepts run tokens by design (`model-plan
 Nothing was found in `cloud-agents-api.ts` (#75), the desktop or engine `vector-account.ts`, so nothing is held for
 another branch.
 
+## 2026-11-21, hosted-spend-route-drift: §4.19 no longer lists a route that was never built
+
+**The drift.** `codium-build-spec.md` §4.19 ("Services") lists `/api/hosted/{..., spend, ...}`. The route was never
+built: A53 recorded the drop (`codium-a53-hosted-sessions-notes.md`, "Not done"; `codium-deviations.md` line 2017),
+and `api/hosted/` holds no `spend` route. The hosted Vercel team's spend webhook is A13's
+`POST /api/owner/spend-vercel`, whose `team.kind === "hosted"` branch escalates the hosted switch to `no-new` at 75%
+and `stop` at 100% (`api/owner/spend-vercel.ts`).
+
+**The change.** One dated note under §4.19's "Services" line saying so. The list itself is left as written, so the
+note reads against it.
+
+**Lead ruling (recorded).** No alias route: a new public route is more surface for no gain.
+
+**Record.** This entry is the item's record (not `codium-records.md`, per the branch spec). Docs only: no test, no
+mutation. `codium-build-spec.md` is not a tokenomics, benchmark, dataset or budget file and no open PR touches it
+(checked against every open head and the queued branches on 2026-11-21).
+
 ## Lane pointers to fold back
 
 For the fold-back after merge (wave-b-lane-pointers). `codium-deviations.md` is in the queued `codium-run-headroom`
