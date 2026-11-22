@@ -73,6 +73,30 @@ test("connected settings keep an unsaved draft and focus when a run refreshes", 
   expect(app.capture.config).toEqual([])
 })
 
+// B4: repair after a run is not available yet (A13), so the option stays visible but cannot be chosen, and a saved
+// repair shows as what the engine runs: review and report.
+test("the After-run select keeps repair visible but disabled, and a saved repair reads as report", async ({ page }) => {
+  const app = await setup(page, {
+    capabilities: { connections: true },
+    globalConfig: { connect: { review: { after_run: "repair" } } },
+  })
+  await page.route(/\/experimental\/connect(?:\/runs)?(?:\?|$)/, (route) => reply(route, []))
+  await app.open()
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = page.locator(".settings-v2-workspace")
+  await settings.getByRole("tab", { name: "Agents", exact: true }).click()
+  const select = settings
+    .locator('[data-component="connected-tools"]')
+    .getByRole("combobox", { name: "After-run review", exact: true })
+  await expect(select).toHaveValue("report")
+  const repair = select.locator('option[value="repair"]')
+  await expect(repair).toBeDisabled()
+  await expect(repair).toHaveText(
+    "Review and ask the agent to repair blocking findings (not available yet; reports only)",
+  )
+  expect(app.capture.config).toEqual([])
+})
+
 test("Connected tools fixes an existing owned run through an identifier-only composer handoff", async ({ page }) => {
   const fixture = reviewRun()
   const run = { ...fixture, request: { ...fixture.request, directory, requester: { kind: "user", sessionID: rootID } } }

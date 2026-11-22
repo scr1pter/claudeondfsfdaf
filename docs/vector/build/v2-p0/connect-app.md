@@ -154,3 +154,45 @@ byte today's words otherwise.
   `findings-card.tsx:190`, `task-rows.ts:116-117` and `:152`, and `phone/remote/model.ts:640`. `task-rows.ts` has the
   member and could pass `{ cloudWorkspace: member.place === "vector-cloud" }`. Not in this branch's files; a follow-up
   item. `directory-review.tsx` reviews a desktop native workspace, which is always this computer, so it passes nothing.
+
+## 2026-11-21: B4, the Connected tools card no longer offers a repair that does not exist (29)
+
+Files: `packages/app/src/features/connect/connect-model.ts`, `connected-tools.tsx`, `connect-model.test.ts` and
+`packages/app/e2e/regression/connected-tools.spec.ts`. Core `connect/policy.ts` is not edited (pinned). Behind
+`VECTOR_EXPERIMENTAL_CONNECT` (the card shows only when the engine reports `connections`).
+
+**Problem.** The After-run select offered "Review and ask the agent to repair blocking findings", and
+`readReviewSettings` passed a saved `repair` through, so the page showed a choice that does nothing. Core
+`ConnectPolicy.REPAIR_AVAILABLE` is false (`policy.ts:536-537`, "A13 remains an owner decision"), and the engine gates
+every repair path on it, so it already runs a saved `repair` as `report` (`connect/owner.ts:713,727`,
+`connect/hub.ts:1691`, `task/notify.ts:892`).
+
+**Lead ruling (recorded).** The repair option stays visible but disabled, and a saved repair reads as report.
+
+**Change.**
+
+- `connect-model.ts`: a local `REPAIR_AVAILABLE = false`, with a comment naming core's. The app does not import core's
+  connect policy (it would pull core's review config and its dependencies into the app), so a test pins the two equal
+  by reading core's source line. `readReviewSettings` maps a saved `repair` to `report` while it is false, and
+  `parseReviewSettings` refuses `repair` with "Repair is not available yet; choose Review and report.". The
+  `ReviewSettings` type and the config schema still accept `repair`, so a config written earlier stays valid and the
+  engine keeps reading it as report.
+- `connected-tools.tsx`: the repair option is `disabled` while `REPAIR_AVAILABLE` is false and reads "Review and ask
+  the agent to repair blocking findings (not available yet; reports only)". "Applying a fix still asks for your
+  approval." is unchanged.
+
+**Tests (must fail without the fix).**
+
+- `connect-model.test.ts`: "while repair is unavailable a saved repair reads as report and a repair draft is refused"
+  and "the app's repair switch matches core's ConnectPolicy.REPAIR_AVAILABLE".
+- `e2e/regression/connected-tools.spec.ts`: "the After-run select keeps repair visible but disabled, and a saved repair
+  reads as report" (a saved `after_run: "repair"` shows as Review and report; the repair option is disabled and says
+  "not available yet"). It runs in the lanes that already run this spec (`connect-app-validation.yml` and
+  `test.yml`). `packages/app/e2e/tsconfig.json` (#73's) already lists `./regression/connected-tools.spec.ts`, so it is
+  not edited.
+- Red before: revert `connect-model.ts` and `connected-tools.tsx`.
+- Mutation: drop the `repair` to `report` mapping in `readReviewSettings`. The model case goes red (and the e2e
+  case's `toHaveValue("report")`).
+
+**Held.** A13 stays the owner's. When the owner turns repair on, core's `REPAIR_AVAILABLE` and this constant change
+together; the pin test fails until both do.

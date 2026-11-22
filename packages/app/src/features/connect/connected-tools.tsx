@@ -10,7 +10,14 @@ import { createConnectClient } from "./client"
 import { actionableFindings, taskReviewFixGuidance } from "./connect-model"
 import { actOnFindings } from "./findings-card-model"
 import { requestComposerPrompt } from "@/utils/composer-handoff"
-import { memberRows, parseReviewSettings, readReviewSettings, reviewSettingsPatch, verdictLabel } from "./connect-model"
+import {
+  memberRows,
+  parseReviewSettings,
+  readReviewSettings,
+  REPAIR_AVAILABLE,
+  reviewSettingsPatch,
+  verdictLabel,
+} from "./connect-model"
 
 export function ConnectedTools(props: {
   directory?: string
@@ -296,7 +303,12 @@ export function ConnectedTools(props: {
                   >
                     <option value="off">Off</option>
                     <option value="report">Review and report</option>
-                    <option value="repair">Review and ask the agent to repair blocking findings</option>
+                    {/* Shown but not selectable while repair is unavailable (A13); a saved repair reads as report. */}
+                    <option value="repair" disabled={!REPAIR_AVAILABLE}>
+                      {REPAIR_AVAILABLE
+                        ? "Review and ask the agent to repair blocking findings"
+                        : "Review and ask the agent to repair blocking findings (not available yet; reports only)"}
+                    </option>
                   </select>
                   <span class="settings-v2-row-description">Applying a fix still asks for your approval.</span>
                 </label>

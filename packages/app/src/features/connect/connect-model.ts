@@ -2,6 +2,14 @@ import type { Connect } from "@vectordevai/schema/connect"
 import type { Config } from "@vectordevai/sdk/v2/client"
 
 export const REVIEW_DEFAULTS = { after_run: "off", before_commit: "offer", max_rounds: 1, max_cost_usd: 2 } as const
+
+/**
+ * Whether the agent can be asked to repair blocking findings after a run. Mirrors core connect/policy.ts
+ * `ConnectPolicy.REPAIR_AVAILABLE` (A13, an owner decision), which the app does not import; connect-model.test.ts pins
+ * the two equal. While it is false the engine treats a saved `repair` as `report`, and so does this page.
+ */
+export const REPAIR_AVAILABLE = false
+
 export type ReviewSettings = {
   after_run: "off" | "report" | "repair"
   before_commit: "off" | "offer" | "run"
@@ -11,8 +19,10 @@ export type ReviewSettings = {
 
 export function readReviewSettings(config?: Pick<Config, "connect">): ReviewSettings {
   const review = config?.connect?.review
+  // A saved `repair` reviews and reports, as the engine runs it, so the page never shows a choice that does nothing.
+  const after_run = review?.after_run === "repair" && !REPAIR_AVAILABLE ? "report" : review?.after_run
   return {
-    after_run: review?.after_run ?? REVIEW_DEFAULTS.after_run,
+    after_run: after_run ?? REVIEW_DEFAULTS.after_run,
     before_commit: review?.before_commit ?? REVIEW_DEFAULTS.before_commit,
     max_rounds: review?.max_rounds ?? REVIEW_DEFAULTS.max_rounds,
     max_cost_usd: review?.max_cost_usd ?? REVIEW_DEFAULTS.max_cost_usd,
@@ -29,6 +39,8 @@ export function parseReviewSettings(draft: {
   const before_commit = draft.before_commit
   if (after_run !== "off" && after_run !== "report" && after_run !== "repair")
     throw new Error("Choose when to review completed work.")
+  if (after_run === "repair" && !REPAIR_AVAILABLE)
+    throw new Error("Repair is not available yet; choose Review and report.")
   if (before_commit !== "off" && before_commit !== "offer" && before_commit !== "run")
     throw new Error("Choose what to do before a commit.")
   const max_rounds = Number(draft.max_rounds)

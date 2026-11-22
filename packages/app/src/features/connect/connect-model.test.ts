@@ -9,6 +9,7 @@ import {
   metadataRunID,
   readReviewSettings,
   parseReviewSettings,
+  REPAIR_AVAILABLE,
   reviewSettingsPatch,
   verdictLabel,
   taskReviewFixGuidance,
@@ -56,6 +57,23 @@ describe("Connected tools presentation", () => {
     for (const max_rounds of ["0", "4", "1.5", "Infinity"])
       expect(() => parseReviewSettings({ ...draft, max_rounds })).toThrow("one and three")
     expect(() => parseReviewSettings({ ...draft, after_run: "always" })).toThrow()
+  })
+
+  // B4: repair after a run is not available (core ConnectPolicy.REPAIR_AVAILABLE, A13), and the engine runs a saved
+  // repair as report.
+  test("while repair is unavailable a saved repair reads as report and a repair draft is refused", () => {
+    expect(REPAIR_AVAILABLE).toBe(false)
+    expect(readReviewSettings({ connect: { review: { after_run: "repair" } } }).after_run).toBe("report")
+    expect(readReviewSettings({ connect: { review: { after_run: "report" } } }).after_run).toBe("report")
+    expect(readReviewSettings({ connect: { review: { after_run: "off" } } }).after_run).toBe("off")
+    const draft = { after_run: "repair", before_commit: "offer", max_rounds: "1", max_cost_usd: "2" }
+    expect(() => parseReviewSettings(draft)).toThrow("Repair is not available yet; choose Review and report.")
+    expect(parseReviewSettings({ ...draft, after_run: "report" }).after_run).toBe("report")
+  })
+
+  test("the app's repair switch matches core's ConnectPolicy.REPAIR_AVAILABLE", async () => {
+    const policy = await Bun.file(new URL("../../../../core/src/connect/policy.ts", import.meta.url)).text()
+    expect(policy).toMatch(new RegExp(`^export const REPAIR_AVAILABLE = ${REPAIR_AVAILABLE}\\r?$`, "m"))
   })
 
   test("separates where code runs from where the review model sends it", () => {
