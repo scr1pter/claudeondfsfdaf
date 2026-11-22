@@ -773,6 +773,8 @@ async function work(start: Start, task: Task, deps: Deps): Promise<Result> {
     runUrl: start.runUrl,
     shareUrl: shared?.url,
     trigger: start.route.kind === "dispatch" ? "Triggered by workflow_dispatch" : undefined,
+    // The publisher sanitizes the whole bundle body as model text (V21), so the evidence carries no markup to escape.
+    plain: true,
   })
   return {
     end,

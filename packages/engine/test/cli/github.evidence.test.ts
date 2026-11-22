@@ -335,6 +335,34 @@ describe("buildEvidenceBody", () => {
     expect(body).toContain("**Judge:** ⚠️ INCONCLUSIVE")
     expect(body.startsWith("## Vector evidence")).toBe(true)
   })
+
+  // BT08A-OBS (c): the v3 bundle body passes through the publisher's sanitizeModelText, which escapes HTML and turns
+  // every backtick into `'`, so the agent phase asks for evidence with neither.
+  test("plain mode writes no HTML and no backtick: one line per check, its output indented under it", () => {
+    const input = {
+      response: "Added the missing null check.",
+      changes: [{ file: "src/a`b.ts", additions: 12, deletions: 3 }],
+      messages: [
+        withParts(user()),
+        withParts(assistant(), [
+          bash("bun test src/a.test.ts", "3 pass\n\n0 fail", 0),
+          bash("bun run typecheck <a>\n  --pretty", "error TS2322: boom", 1),
+        ]),
+      ],
+      runUrl,
+    }
+    const body = buildEvidenceBody({ ...input, plain: true })
+    expect(body).not.toMatch(/<\/?(?:details|summary|code)>/)
+    expect(body).not.toContain("`")
+    expect(body).toContain("| src/a'b.ts | 12 | 3 |")
+    expect(body).toContain("- ✅ bun test src/a.test.ts (exit 0)\n\n      3 pass\n\n      0 fail\n")
+    expect(body).toContain("- ❌ bun run typecheck <a> --pretty (exit 1)\n\n      error TS2322: boom\n")
+    expect(body.startsWith("Added the missing null check.\n\n## Vector evidence")).toBe(true)
+    // Without the option the body keeps the markup the legacy own-key path posts directly.
+    const marked = buildEvidenceBody(input)
+    expect(marked).toContain("<summary>✅ <code>bun test src/a.test.ts</code> (exit 0)</summary>")
+    expect(marked).toContain("| `src/a'b.ts` | 12 | 3 |")
+  })
 })
 
 describe("fmtTokens", () => {

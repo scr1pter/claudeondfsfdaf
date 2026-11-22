@@ -60,3 +60,50 @@ shell tool):
   (`return cause instanceof Error ? cause.message : String(cause)`) and keep the `export`, or the test file cannot
   import it. Both cases fail. That is also the mutation ("revert to `String(cause)`"); record its sha256 after the
   restore.
+
+## 2026-11-21: BT08A-OBS (c), plain evidence in the v3 bundle body
+
+**The gap** (deviations BT08a item 1, first observation). `buildEvidenceBody` writes each check as `<details>`,
+`<summary>`, `<code>` and a backtick fence. The v3 publisher sanitizes the whole bundle body as model text
+(`github.publish.ts` `sanitizeModelText`: `<` and `>` become entities, every backtick becomes `'`), so a v3 pull
+request showed literal `&lt;details&gt;` and `'''text` lines.
+
+**Lead ruling (recorded here and in the lane's deviations log):** drop the markup in the bundle path only. V21 ("bundle
+text is untrusted") is unchanged: the publisher still sanitizes every byte of the body.
+
+**The fix** (`packages/engine/src/cli/cmd/github.evidence.ts`, `github.agent.ts`):
+
+- `EvidenceInput.plain`. In plain mode each check is one list line, `- ✅ <command> (exit 0)` (the icon and status as
+  before), with its output under it as an indented code block. The command is text, never a code span: whitespace
+  runs, line breaks included, become one space so a multi-line command cannot end its list item, and a backtick
+  becomes `'`. The changes table leaves out the code span around each file name (`escapeCell` already turns a backtick
+  in a name into `'`). Compacting and truncation run the same way in both modes.
+- The output block is indented six spaces, not four: the list item's content starts at column 2, and CommonMark needs
+  four more for a code block inside it (four spaces would fold the output into one paragraph). Blank lines stay blank
+  inside the block.
+- Only `github.agent.ts` `work()` (the v3 bundle path) passes `plain: true`. `github.run-helpers.ts`'s legacy own-key
+  path, which posts the body itself, keeps the markup (its file is unchanged).
+- Known limit, for the lead: inside the code block GitHub does not decode entities, so an output line with `<`, `>` or
+  `&` shows `&lt;`, `&gt;` or `&amp;` there, and a backtick in output shows as `'`. That is the cost of V21's
+  sanitizing, which this ruling keeps.
+
+**Tests:**
+
+- `packages/engine/test/cli/github.evidence.test.ts`, "plain mode writes no HTML and no backtick: one line per check,
+  its output indented under it": no `<details>`, `<summary>` or `<code>`, no backtick anywhere, the file cell without
+  a code span, each check's line and its six-space-indented output (a blank output line kept), and the default (no
+  option) still has the markup.
+- `packages/engine/test/cli/github.publish.test.ts`, "plain evidence publishes with no escaped markup or broken fence,
+  where the markup form would show both": `sanitizeModelText` of the markup body has `&lt;details&gt;` and `'''text`
+  (the bug); the plain body published through the real `publishBundle` has the list line and indented output and none
+  of `&lt;details&gt;`, `&lt;summary&gt;`, `&lt;code&gt;` or `'''`.
+- Wiring: `github.agent-codium.test.ts` (the BT06 follow-up case's first run) now expects
+  `- ✅ echo lint-run-one (exit 0)` and no `<details>`, `<summary>` or `<code>` in the bundle body, where it expected
+  `<code>echo lint-run-one</code> (exit 0)`. That is the new contract, equally strict, not a loosening. The journey's
+  follow-up case (`github.agents-journey.test.ts`, Linux) now expects the list line in the published pull request
+  body and no `&lt;details&gt;` or `'''`, where it checked only the command and "(exit 0)".
+- Red-before: revert `packages/engine/src/cli/cmd/github.evidence.ts` (the evidence and publish cases fail: the
+  former on a missing option, which the markup ignores, the latter on `&lt;details&gt;`), and separately drop
+  `plain: true` from `github.agent.ts` `work()` (the codium and journey assertions fail).
+- Mutation: make plain mode fall through to the markup branch (delete the `if (plain) { ... continue }` block in
+  `formatChecks`); the evidence and publish cases must fail. Record the sha256 after the restore.

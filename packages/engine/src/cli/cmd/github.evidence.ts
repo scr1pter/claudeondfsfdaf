@@ -64,6 +64,14 @@ export type EvidenceInput = {
   closes?: number
   /** Extra line under the response, e.g. "Triggered by workflow_dispatch". */
   trigger?: string
+  /**
+   * Plain text only: no HTML and no backticks. The v3 agent phase's bundle body passes through the publisher's
+   * sanitizeModelText, which turns `<` and `>` into entities and every backtick into `'` (V21: bundle text is
+   * untrusted), so markup there reaches the PR as literal `&lt;details&gt;` and `'''` fences. Each check is then one
+   * list line, its command as text, with its output as an indented code block under it. The legacy own-key path, which
+   * posts the body itself, keeps the markup.
+   */
+  plain?: boolean
 }
 
 export const CHECK_TAIL_LINES = 40
@@ -216,19 +224,20 @@ export function judgeTextFromMessages(messages: readonly SessionV1.WithParts[]):
 
 export function buildEvidenceBody(input: EvidenceInput): string {
   const checks = collectChecks(input.messages)
-  const full = assemble(input, input.response.trim(), formatChecks(checks))
+  const plain = input.plain === true
+  const full = assemble(input, input.response.trim(), formatChecks(checks, false, plain))
   if (full.length <= BODY_MAX_CHARS) return full
   // Too long: first shrink the check output (the usual culprit), then trim the
   // agent's response. The evidence sections and "Closes #N" always survive.
-  const compact = assemble(input, input.response.trim(), formatChecks(checks, true))
+  const compact = assemble(input, input.response.trim(), formatChecks(checks, true, plain))
   if (compact.length <= BODY_MAX_CHARS) return compact
   const marker = "\n\n_… response truncated; the full transcript is in the run log._"
-  const without = assemble(input, "", formatChecks(checks, true))
+  const without = assemble(input, "", formatChecks(checks, true, plain))
   // A present response also costs its separator lines; measure that exactly.
-  const overhead = assemble(input, "x", formatChecks(checks, true)).length - without.length - 1
+  const overhead = assemble(input, "x", formatChecks(checks, true, plain)).length - without.length - 1
   const room = BODY_MAX_CHARS - without.length - overhead - marker.length
   const response = room > 0 ? input.response.trim().slice(0, room) + marker : marker.trim()
-  return assemble(input, response, formatChecks(checks, true))
+  return assemble(input, response, formatChecks(checks, true, plain))
 }
 
 function assemble(input: EvidenceInput, response: string, checks: string[]): string {
@@ -237,7 +246,7 @@ function assemble(input: EvidenceInput, response: string, checks: string[]): str
   if (input.trigger) lines.push(input.trigger, "")
 
   lines.push("## Vector evidence", "")
-  lines.push("### Changes", "", ...formatChanges(input.changes), "")
+  lines.push("### Changes", "", ...formatChanges(input.changes, input.plain === true), "")
   lines.push("### Checks", "", ...checks, "")
   lines.push(formatCost(measureCost(input.messages)))
   lines.push(formatJudge(input.judge))
@@ -247,15 +256,17 @@ function assemble(input: EvidenceInput, response: string, checks: string[]): str
   return lines.join("\n")
 }
 
-function formatChanges(changes: EvidenceChange[]): string[] {
+function formatChanges(changes: EvidenceChange[], plain = false): string[] {
   if (!changes.length) return ["_No file changes._"]
   const rows = changes.slice(0, CHANGES_MAX_ROWS)
   const additions = changes.reduce((sum, c) => sum + c.additions, 0)
   const deletions = changes.reduce((sum, c) => sum + c.deletions, 0)
+  // escapeCell already turns a backtick in a name into `'`; plain mode also leaves out the code span around it.
+  const cell = (file: string) => (plain ? escapeCell(file) : `\`${escapeCell(file)}\``)
   const out = [
     "| File | + | − |",
     "| --- | ---: | ---: |",
-    ...rows.map((c) => `| \`${escapeCell(c.file)}\` | ${c.additions} | ${c.deletions} |`),
+    ...rows.map((c) => `| ${cell(c.file)} | ${c.additions} | ${c.deletions} |`),
   ]
   if (changes.length > rows.length) out.push(`| _… and ${changes.length - rows.length} more_ | | |`)
   const noun = changes.length === 1 ? "file" : "files"
@@ -263,7 +274,7 @@ function formatChanges(changes: EvidenceChange[]): string[] {
   return out
 }
 
-function formatChecks(checks: EvidenceCheck[], compact = false): string[] {
+function formatChecks(checks: EvidenceCheck[], compact = false, plain = false): string[] {
   if (!checks.length) return ["_No test, typecheck, lint or build commands were run._"]
   const shown = checks.slice(-(compact ? CHECK_COMPACT_COUNT : CHECK_MAX_COUNT))
   const out: string[] = []
@@ -275,6 +286,10 @@ function formatChecks(checks: EvidenceCheck[], compact = false): string[] {
       compact && check.output.length > CHECK_COMPACT_CHARS
         ? "…" + check.output.slice(-CHECK_COMPACT_CHARS)
         : check.output
+    if (plain) {
+      out.push(`- ${icon} ${plainCommand(check.command)} (${status})`, "", ...indented(output || "(no output)"), "")
+      continue
+    }
     const fence = fenceFor(output)
     out.push(
       "<details>",
@@ -349,6 +364,18 @@ function tail(text: string): string {
 // for the model's benefit; the summary line already carries the exit code.
 function stripShellMetadata(output: string): string {
   return output.replace(/\n*<shell_metadata>[\s\S]*?<\/shell_metadata>\s*$/, "")
+}
+
+// Plain mode's command: one line of text, never a code span. Any run of whitespace, line breaks included, becomes one
+// space, so a multi-line command cannot end its list item, and a backtick becomes `'`, as escapeCell writes it.
+function plainCommand(command: string): string {
+  return command.replace(/\s+/g, " ").trim().replace(/`/g, "'")
+}
+
+// Plain mode's output: an indented code block inside the check's list item. The item's content starts at column 2, so
+// each line is indented six spaces (two for the item, four for the block); a blank line stays blank inside the block.
+function indented(text: string): string[] {
+  return text.split("\n").map((line) => (line.trim() ? `      ${line}` : ""))
 }
 
 // A code fence must be longer than any backtick run inside it.

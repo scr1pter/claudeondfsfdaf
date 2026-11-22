@@ -3,6 +3,7 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { deflateSync } from "node:zlib"
 import { GithubAgents } from "@vectordevai/core/github-agents"
+import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { tmpdir } from "../fixture/fixture"
 import {
   createPublishGit,
@@ -15,6 +16,8 @@ import {
   type PublishPull,
 } from "../../src/cli/cmd/github.publish"
 import type { RunSummary } from "../../src/cli/cmd/github.bundle"
+import { buildEvidenceBody } from "../../src/cli/cmd/github.evidence"
+import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { lookupSchedule } from "../../src/cli/cmd/github.schedule"
 
 const REPOSITORY = "fixture-owner/project"
@@ -716,4 +719,54 @@ test("a schedule reuses neither a human proposal, a fork nor another stable sche
     expect(f.state.pulls[0]).toMatchObject({ head: "vector/schedule-daily-42-1", base: "main" })
     expect(f.state.updates).toEqual([])
   }
+})
+
+// BT08A-OBS (c): the publisher sanitizes the whole bundle body as model text (V21), so the agent phase's plain evidence
+// reaches the pull request with no escaped markup and no broken fence, while the markup form would not.
+test("plain evidence publishes with no escaped markup or broken fence, where the markup form would show both", async () => {
+  const sessionID = SessionID.make("ses_publish_evidence")
+  const messageID = MessageID.make("msg_publish_evidence")
+  const check: SessionV1.Part = {
+    id: PartID.ascending(),
+    sessionID,
+    messageID,
+    type: "tool",
+    callID: "c1",
+    tool: "bash",
+    state: {
+      status: "completed",
+      input: { command: "bun test" },
+      output: "1 pass",
+      title: "bun test",
+      metadata: { exit: 0, output: "1 pass", truncated: false },
+      time: { start: 0, end: 1 },
+    },
+  }
+  const user = {
+    id: messageID,
+    sessionID,
+    role: "user",
+    time: { created: 0 },
+    agent: "build",
+    model: { providerID: "openai", modelID: "gpt-4.1" },
+  } as SessionV1.User
+  const evidence = (plain: boolean) =>
+    buildEvidenceBody({
+      response: "Updated the source.",
+      changes: [{ file: "source.txt", additions: 1, deletions: 1 }],
+      messages: [{ info: user, parts: [check] }],
+      runUrl: "https://github.com/fixture-owner/project/actions/runs/42",
+      plain,
+    })
+  const marked = sanitizeModelText(evidence(false))
+  expect(marked).toContain("&lt;details&gt;")
+  expect(marked).toContain("'''text")
+  await using f = await fixture()
+  f.summary.body = evidence(true)
+  await f.save()
+  expect((await f.run()).outcome).toBe("changes")
+  const body = f.state.pulls[0]?.body ?? ""
+  expect(body).toContain("- ✅ bun test (exit 0)\n\n      1 pass\n")
+  expect(body).toContain("| source.txt | 1 | 1 |")
+  for (const markup of ["&lt;details&gt;", "&lt;summary&gt;", "&lt;code&gt;", "'''"]) expect(body).not.toContain(markup)
 })
