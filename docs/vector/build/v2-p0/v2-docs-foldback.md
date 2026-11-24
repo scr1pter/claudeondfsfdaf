@@ -1,6 +1,6 @@
 # v2-docs-foldback: the v2 leftover fold-back and the docs rulings
 
-Branch `v2-docs-foldback`. Its worktree was cut at origin/main `edbc4a8c3` and fast-forwarded, with no commit of its own yet, to origin/main `f3db26e12` (#88) before the first commit. It covers nine Vector v2 follow-up items, all documentation: FU-v2p0-foldback, FU-spec-3.13-endedjobs, FU-hosted-ops-deletion, FU-MODEL-PLANS-141, deferred-by-choice, everywhere-doc-drift, EV-06-fair-use, Q13-R-A6-laptop-first and DOC-BRANCHES. One commit per item. No code, test, flag, generated file or website copy changes, and nothing here says a feature is available.
+Branch `v2-docs-foldback`. Its worktree was cut at origin/main `edbc4a8c3` and fast-forwarded, with no commit of its own yet, to origin/main `f3db26e12` (#88) before the first commit. It covers nine Vector v2 follow-up items, all documentation: FU-v2p0-foldback, FU-spec-3.13-endedjobs, FU-hosted-ops-deletion, FU-MODEL-PLANS-141, deferred-by-choice, everywhere-doc-drift, EV-06-fair-use, Q13-R-A6-laptop-first and DOC-BRANCHES. One commit per item, plus one formatting commit for this file. No code, test, flag, generated file or website copy changes, and nothing here says a feature is available.
 
 This file is the docs entry for all nine. It replaces the three entries the triage named (`v2-p0-foldback.md`, `everywhere-guides-docs.md` and `owner-lane-rulings.md`), none of which was written.
 
@@ -14,7 +14,7 @@ cd packages/web && bun test --timeout 30000 test/everywhere-docs.test.ts
 cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
 ```
 
-`everywhere-docs.test.ts` reads `owner-actions/vector-everywhere-github.md` (item 8); `everywhere-lane.test.ts` names the lane's spec and deviations log as lane paths but does not read their text; `no-personal-paths.test.ts` scans every file under `docs/`. Then a Prettier check (the repository's pinned Prettier and root config) of every changed file. `v2-integration.md` is Prettier-formatted since #67 (`64659f494`); the lane logs were not Prettier-clean at main, so for them the check shows only whether this branch added a new difference.
+`everywhere-docs.test.ts` reads `owner-actions/vector-everywhere-github.md` (item 8); `everywhere-lane.test.ts` names the lane's spec and deviations log as lane paths but does not read their text; `no-personal-paths.test.ts` scans every file under `docs/`. Then a Prettier check (the repository's pinned Prettier and root config) of every changed file. `v2-integration.md` is Prettier-formatted since #67 (`64659f494`). Several of the other files were not Prettier-clean on main (the spec's and the handoff's unpadded tables, for example), so for them the check shows only whether this branch added a new difference.
 
 ## 2026-11-23, FU-v2p0-foldback: the four v2-p0 records folded into the lane docs
 
@@ -36,7 +36,7 @@ cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
 - `v2-p0/everywhere-push-guard.md`, `v2-p0/job-instruction-hold.md` and `v2-p0/hosted-download-billing.md`: each fold sentence now reads "Folded on 2026-11-23 … into …". `v2-p0/erase-gap-fixes.md` lists five folds, so its sentence is rewritten with the last of them (FU-MODEL-PLANS-141 below).
 - `v2-handoff.md`: a "Status on 23 Nov 2026" paragraph in the lead's log says the four records are folded.
 
-**Not called closed here.** Only what is on main is folded. Gates that open wave-B code branches close (the production repository port, EV-30's live mode read, EV-23's summaries, `CONTINUE_NOTE` and the rest) keep their open wording until those branches merge.
+**Not called closed here.** Only what is on main is folded. Gates that wave-B code branches still open will close (the production repository port, EV-30's live mode read, EV-23's summaries, `CONTINUE_NOTE` and the rest) keep their open wording until those branches merge.
 
 **Tests.** None (docs only).
 
@@ -112,7 +112,7 @@ With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fol
 
 **State on main.** No laptop-first exists. The owner's Q13 answer of 2026-11-11 (`owner-actions/vector-everywhere-github.md` :18) is "GitHub laptop-first only if @vector agrees", so the remaining call is @vector's, which is the lead's now. Every binding says `laptopFirst: false` (`vector-everywhere-handoff.md` :62), and the handoff answers 501, 404 or `{handled: false}` (github.md :20). Before laptop-first could run, EV-31's Left open also needs the handoff's IP rate limit and switch order, and the desktop's GitHub calls (thread read, private check, draft PR), which are not wired.
 
-**Lead ruling (2026-11-23).** Q13/R-A6: no laptop-first in v2. @vector's route job gets no `id-token: write` and no `laptopFirst` option. Revisit after the EV-31 handoff hardening and the EV-31 desktop push path (P1 items 8 and 14 of the v2 open-work list) are built. The owner can overrule this.
+**Lead ruling (2026-11-23).** Q13/R-A6: no laptop-first in v2. @vector's route job gets no `id-token: write` and no `laptopFirst` option. Revisit after the EV-31 handoff hardening (the IP rate limit and the switch order) and the EV-31 desktop push path (the GitHub thread, private check, draft PR, git auth and `github` egress labels) are built. The owner can overrule this.
 
 **What changed.**
 
