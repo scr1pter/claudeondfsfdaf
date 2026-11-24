@@ -2643,6 +2643,12 @@ it.instance(
       yield* addSubtask(chat.id, msg.id)
 
       const fiber = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.forkChild)
+      // Wait on the model server, not the database: the task tool stores the running part's metadata before its child
+      // prompts, so the poll below finds it on its first read once the child's request has arrived. Reading and
+      // decoding the whole history every 20 ms while the loop started the child cost this test its 5 s on Windows: job
+      // 136910992282 timed it out at 5084.81 ms, while "cancel propagates from slash command subtask to child session",
+      // the same flow waiting on llm.wait(1), took 3489.89 ms in that job.
+      yield* llm.wait(1)
 
       const tool = yield* pollWithTimeout(
         Effect.gen(function* () {
