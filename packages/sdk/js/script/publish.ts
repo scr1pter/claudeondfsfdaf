@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import path from "node:path"
 import { $ } from "bun"
+import { assertCleanArtifacts } from "../../../../script/artifact-audit"
 import { stageSdk, verifySdk } from "./stage"
 
 const directory = path.resolve(import.meta.dirname, "..")
@@ -12,6 +13,8 @@ if (publish && process.env.VECTOR_SDK_PUBLISH_APPROVED !== "true")
   )
 const output = process.argv.includes("--skip-build") ? path.join(directory, "dist-publish") : await stageSdk()
 await verifySdk(output)
+// The same byte audit as the CLI and plugin packages: nothing is packed or published until it passes.
+await assertCleanArtifacts([output])
 const manifest = await Bun.file(path.join(output, "package.json")).json()
 if (!publish) {
   await $`npm pack --offline --json`.cwd(output)

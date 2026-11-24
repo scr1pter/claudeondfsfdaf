@@ -111,3 +111,84 @@ request, the poll would still wait as before.
 
 **Not changed.** The sibling "running task tool preserves metadata after tool-call transition" polls the same way. It
 took 5542.86 ms of its 10 s in job 136910992282 (55%), so it is left as it is and noted here only.
+
+## 2026-11-23, AUDIT-SDK-UI: the SDK and UI publishers run the artifact audit
+
+**The gap.** The CLI publisher (`packages/engine/script/publish-vector.ts`) and the plugin publisher
+(`packages/plugin/script/publish.ts`) run `assertCleanArtifacts` (`script/artifact-audit.ts`) before npm sees a byte.
+The SDK and UI publishers did not: `packages/sdk/js/script/publish.ts` went from `verifySdk(output)` straight to
+`npm pack` or `npm publish`, and `packages/ui/script/publish.ts` went from `pack()` straight to `npm publish`. So a
+compiled SDK or UI file carrying the former product name, a retired upstream host or a borrowed credential would
+have been published.
+
+**The fix.**
+
+- SDK: `await assertCleanArtifacts([output])` right after `verifySdk(output)`, before the dry-run `npm pack` and the
+  `npm publish` path alike.
+- UI: `const packed = await pack()` then `await assertCleanArtifacts([packed])` before `npm publish`, inside the same
+  `try`, so the `finally` still removes the tarball when the audit refuses it. `pack()` returns
+  `path.resolve(<name>-<version>.tgz)` against the folder `publish.ts` has changed into, which is the same file
+  `npm publish ${tarball}` reads; the audit decompresses `.tgz` files.
+
+**Tests** (new file `packages/engine/test/compliance/sdk-ui-publish-audit.test.ts`, beside cli-packaging.test.ts; no
+open PR or other branch names it):
+
+- "the SDK publisher audits its staged package and refuses the former product name before npm runs": a temp tree with
+  the real `publish.ts` and `stage.ts` and the real audit at the same relative path, a staged `dist-publish` that
+  `verifySdk` accepts but whose `dist/index.js` carries the former name (taken from the real notice, as
+  cli-packaging.test.ts derives `formerName`; the name is never written), a fake `npm` first on PATH that records any
+  run, and `NPM_CONFIG_REGISTRY` pointing at a local fake registry that records any request. It runs
+  `script/publish.ts --skip-build --publish` with the publisher's own approval variable set, and expects a non-zero
+  exit, "Refusing to publish: 1 artifact audit violation(s)" (one: the compiled file; the notice lines are the
+  allowed license text), no npm run and no registry request.
+- "the UI publisher audits the tarball pack() made before npm publish runs": a source pin. It requires the audit
+  import, then `const packed = await pack()`, `await assertCleanArtifacts([packed])` and `npm publish` in that
+  order, inside the `try` and before the `finally`, and that `pack()` resolves the tarball path.
+
+**Lead ruling (UI, the spec's fallback).** The UI publisher is pinned in source, not run from a copy. It imports
+`@vectordevai/script`, which reads the git branch or the public npm registry when it loads, and `pack()` runs the
+real UI build and `bun pm pack`, several more cold processes on Windows. A run would need either a network host or a
+heavy fixture; the pin covers the order, which is the whole fix.
+
+**Red before (to run).** Both tests are new, so on main's sources: the SDK test fails at "artifact audit violation"
+(the fake npm ran `npm view` and `npm publish`, and the publisher stopped at "SDK publication failed"); the UI test
+fails at the import pin. Check with `git show origin/main:packages/sdk/js/script/publish.ts` and
+`git show origin/main:packages/ui/script/publish.ts` written over the two publishers, then restore them and compare
+sha256.
+
+**Mutations (to run).** A1: remove only the SDK `await assertCleanArtifacts([output])` line; the SDK test must go red.
+A2: remove only the UI `await assertCleanArtifacts([packed])` line; the UI test must go red. Restore each and compare
+sha256.
+
+**Notes.**
+
+- `packages/ui/tsconfig.json` has no `include`, so the UI typecheck now also reads `script/artifact-audit.ts` through
+  the import. That file already typechecks in the engine (artifact-audit.test.ts imports it) and in desktop
+  (`scripts/verify-notices.ts`), and it declares its own `Bun` type for that reason. `bun typecheck` in packages/ui
+  must be run to confirm. The SDK and plugin tsconfigs include only `src`.
+- A new engine test file shifts Bun's round-robin shard for every file sorted after it by one (windows-shard-split.md
+  explains the dealing). The 18-shard replay left the largest shard at 20.9 min of the 45-minute limit; check the PR
+  run's Windows shard times.
+- No publishing was run, and `VECTOR_SDK_PUBLISH_APPROVED` is set only inside the fixture's child process.
+
+## Verification still to run (the agent holding the Bun turn)
+
+One test file at a time, from `packages/engine`, with `bun test --timeout 30000 <file>`:
+
+1. `test/cli/import.test.ts`, then mutations I1 and I2.
+2. `test/session/prompt.test.ts` (the one test with `-t`, then the file), then mutation P1.
+3. `test/compliance/sdk-ui-publish-audit.test.ts`: red before on main's two publishers, green, mutations A1 and A2.
+4. `test/compliance/cli-packaging.test.ts` and `test/compliance/artifact-audit.test.ts` stay green.
+5. `bun typecheck` in packages/engine and packages/ui.
+6. Windows: the PR run's shards holding import.test.ts and prompt.test.ts; record the times in the sections above.
+
+## Lane pointers to fold back
+
+For the later wave-b-lane-pointers pass (no lane doc is in this branch's file list):
+
+- `docs/vector/build/ci-harness-repairs.md`, the "Measured on Windows CI" table's "import owner-only" row (19.6 s, 65%):
+  the structural cut it asks for is this entry's owner-only split.
+- `docs/vector/build/ci-harness-repairs.md`, the intermittent `prompt.test.ts` note: the running subtask test's
+  recurrence on #63 (job 136910992282) and its fix are in this entry.
+- `docs/vector/build/ci-harness-repairs.md`, the #52 helper build entry: the build-window report fix and the
+  per-phase budget, once windows-helper-compile-headroom lands after #86.
