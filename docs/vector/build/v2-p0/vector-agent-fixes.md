@@ -312,3 +312,18 @@ cloud-agent copy, and the app had no copy guard beyond `ACTIONS_COPY` (`agents-m
 "Automatic reviews" service summary) and `docs/vector/design/signature/specs/3-screens.md` (the same row) still say
 "Reviews every pull request in GitHub Actions". The redesign build should use "Reviews pull requests automatically"
 there, and the copy guard will catch the phrase if a redesign component under the three guarded places carries it.
+
+## 2026-11-23: the lane pointers the drafted items announced
+
+The sections above for BT08A-OBS (c), item 26, BT07A-14 and BT13-2 say their ruling or pointer is "recorded here and in
+the lane's deviations log", but the drafted commits wrote only BT08B-1's pointer there. The deviations log's section
+"2026-11-22 v2 leftovers on branch vector-agent-fixes" now holds them too: item 2 (BT08a item 1: `messageOf`, the plain
+evidence ruling with V21 unchanged, the shared fixture, and `mintEnv` still waiting with V24-carries), item 3 (BT07b
+item 2 closed; items 3 and 10, option 2; the Brain-key artifact's stored-data inventory line, internal docs only),
+item 4 (BT07a items 14 and 5) and item 5 (BT13 items 2 and 5, with the redesign files for the lead). Docs only, no
+test.
+
+**Lead ruling recorded with item 26 (BT07b item 3, the over-share choice):** keep the approved bundle in a Brain-key
+save even when it was over the share and not attached to the task, as built. Dropping it would also need a new check
+that a Brain-key restore requires `conversation.brain` (BT07b item 3), and with the drafts returning the artifact has a
+production reader either way. The inventory line names that case.

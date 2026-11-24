@@ -1245,3 +1245,34 @@ Pointers only; each item's reasons, tests and red-before runs are in `docs/vecto
    and the GitHub App is unregistered. Reopen, and bump `WORKFLOW_VERSION` and `MIN_CODIUM_WORKFLOW_VERSION` together,
    only if a CLI at or above 1.99.121 was published to npm from a development branch. This also answers progress
    "BT08b"'s deferred question.
+2. **BT08a item 1 (the journey's three observations): closed, except `mintEnv`.** The stored turn error's line:
+   `messageOf` reads a `{name, data}` error's `data.message`, then `message`, then `name`, before `String()`. The
+   evidence markup (lead ruling): the v3 bundle path asks `buildEvidenceBody` for plain evidence (one list line per
+   check, its output as an indented code block, no HTML, no backtick); V21 is unchanged, since the publisher still
+   sanitizes every byte of the body, and the legacy own-key path keeps the markup. The drifting `artifactZip` and archive
+   copies are one fixture, `packages/engine/test/cli/github.session-fixture.ts` (progress "BT08a"). The shared
+   `mintEnv` object stays open: `core/src/review/workflow.ts` is VectorScope's, so it waits with V24-carries.
+3. **BT07b item 2 (no `brain/proposals.json`): closed (lead ruling: build it); items 3 and 10: option 2.** A GitHub
+   run's memory writes are held as `quarantined`, so `BrainRunProposals.select` and `CloudBrain.proposals` now take
+   `proposed` or `quarantined` repository drafts the run created (never private ones or file mirrors), `pack` writes
+   each as an unpinned proposal, and a desktop Brain run's Brain-key save seals them as `brain/proposals.json` beside
+   the approved bundle; any failure drops only the drafts, never the save. With that reader the Brain-key save stays as
+   built (item 10, option 2), and item 3's over-share attachment stays too (dropping it would need a new restore check,
+   item 3). Stored-data inventory line, for owner step 11 and A60 (internal; the Privacy page is not touched): the
+   `vector-session-<thread>` Brain-key artifact, a GitHub Actions artifact in the customer's repository kept 7 days
+   (O12), holds the run's redacted session, an encrypted copy of the owner-approved Brain bundle with its approval
+   (`brain/bundle.json`, also when it was over the share) and the run's returned repository drafts
+   (`brain/proposals.json`, unpinned proposals within the 512 KiB budget shared with the bundle), all under the run's
+   Brain key; it is not erased on revocation (Vector has no delete path for an Actions artifact), and after revocation
+   the owner result read refuses the key.
+4. **BT07a items 14 and 5 (quotes of the approved context, and the title helper): closed (lead ruling).** The new pure
+   `packages/engine/src/cli/cmd/github.brain-screen.ts` drops every sentence that repeats the approved memory or skill
+   prose from the job log, the title, the body and the comment, on every repository, whenever the model was shown the
+   approved context; an empty title becomes the fallback, an empty body or comment `WITHHELD`, one fixed line says only
+   that something was removed, and approved bytes that do not decode keep nothing. Item 5: the session that gets the
+   block is created with a fixed title (not a synthetic part), so `ensureTitle` sends no title request at all.
+5. **BT13 items 2 and 5 (the INV-H1 phrase and the missing copy guard): closed.** `setup-card.tsx` says "Reviews pull
+   requests automatically.", the e2e spec matches, and the new app unit test
+   `packages/app/src/features/github-agents/copy-guard.test.ts` reads every GitHub agent surface for the banned words.
+   For the lead: the redesign's `docs/vector/design/signature/canvas/Connections.dc.html` and
+   `docs/vector/design/signature/specs/3-screens.md` still say "Reviews every pull request" (not edited here).
