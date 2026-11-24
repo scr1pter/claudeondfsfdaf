@@ -222,6 +222,60 @@ behavioral case can be added beside the pin. It would read 0 on main and 5000 he
 **Runs.** Pending the Bun turn: `bun test --timeout 30000 test/effect-sqlite-node.test.ts` from `packages/core`, and a
 typecheck of `packages/effect-sqlite-node`.
 
+## 2026-11-23: managed-policy-acl-followups, PowerShell reads no stdin for the Windows ACL check
+
+**Still open on `ab4b352d4`.** On Windows, `ConfigManaged.check` reads who may change a managed policy file through
+`powershellAcl` in `packages/core/src/config/managed.ts`: a synchronous `spawnSync` of `powershell.exe` with
+`["-NoProfile", "-NonInteractive", "-EncodedCommand", …]`, a 20 s timeout and the default piped stdin. PowerShell
+reads its standard input unless told not to, so an input pipe nobody writes to or closes could hold that read until
+the timeout. The follow-up was named in `ci-harness-repairs.md` (the `-InputFormat None` note after the
+`local-policy.test.ts` folder-test fix). The engine's own Windows shell holder already passes `-InputFormat`.
+
+**Change.** A new exported `aclCommand(paths)` answers the PowerShell run as `{ file, args, options }`, and
+`powershellAcl` spawns exactly that. The args gain `"-InputFormat", "None"` before `-EncodedCommand`, and the options
+gain `stdio: ["ignore", "pipe", "pipe"]`. Nothing else changes: the absolute `POWERSHELL`, the minimal environment,
+`encoding: "utf8"`, `windowsHide` and the 20 s timeout all stay. A failed read still answers no entries, so the check
+still fails closed. ACL_SCRIPT takes its paths from the `VECTOR_ACL_PATHS` variable and never reads stdin, so ignoring
+stdin takes nothing from it. `None` is one of the values PowerShell's `-InputFormat` takes, alongside `Text` and `XML`.
+
+**Lead ruling (recorded): keep the read synchronous.**
+
+- A complete ACL read is cached until a path's stat changes (`cachedAcl`), so PowerShell starts again only after a
+  path changes or after a failed or partial read.
+- The desktop's computer-use policy reader (`desktop/src/main/computer-policy.ts`) refreshes at most once per five
+  minutes. The 30 s Vector Local recheck in `desktop/src/main/local-mode.ts` reaches PowerShell only through that
+  cache.
+- The likely stall cause, an inherited stdin pipe, is removed here.
+- Every caller of `ConfigManaged.check` is synchronous, Vector Local's read at process start included. An async reader
+  would change all of them.
+
+Revisit only if a Windows run shows a stall with stdin ignored. The ruling sits as a comment above `powershellAcl`.
+
+**Test (fail without).** New `packages/core/test/config/managed-acl-args.test.ts`. It runs on every platform and starts
+no PowerShell:
+
+- "passes -InputFormat None before -EncodedCommand": `-InputFormat` is followed by `None`, comes before
+  `-EncodedCommand`, and the encoded script stays the last argument;
+- "ignores stdin and keeps the 20 s limit, the hidden window and the minimal environment": `stdio` is
+  `["ignore", "pipe", "pipe"]`, no `input`, timeout 20000, `windowsHide`, and only the four variables;
+- "the script takes its paths from VECTOR_ACL_PATHS, never from stdin": it decodes the script and finds no `$input`,
+  `[Console]::In`, `ReadLine(` or `Read-Host`;
+- "the reader starts PowerShell only through aclCommand": a source pin that `powershellAcl` spawns `aclCommand(paths)`
+  and that no `spawnSync(POWERSHELL` is left.
+
+The real PowerShell read stays covered on Windows by the engine's `config/managed-trust.test.ts`, which is unchanged.
+`engine/test/spawn-inventory.test.ts` still lists `managed.ts` as a fixed helper: it still imports `spawnSync` from
+`child_process`, and the program and its arguments are still fixed.
+
+**Red-before.** Put back `packages/core/src/config/managed.ts`. All four cases go red: `aclCommand` does not exist, and
+the source pin finds `spawnSync(` followed by `POWERSHELL`.
+
+**Mutation.** Drop `"-InputFormat", "None"` from `aclCommand`'s args: "passes -InputFormat None before
+-EncodedCommand" goes red.
+
+**Runs.** Pending the Bun turn: `bun test --timeout 30000 test/config/managed-acl-args.test.ts` and
+`bun test --timeout 30000 test/config/managed.test.ts` from `packages/core`, and a typecheck of `packages/core`.
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/codium-deviations.md`, R45a "For the lead", item 2 (PR5): built on branch `core-cleanups` as
@@ -235,3 +289,7 @@ typecheck of `packages/effect-sqlite-node`.
   check no longer creates Vector's folders. The XDG roots that local runs set stay as they are.
 - `docs/vector/build/ci-harness-repairs.md`, the Worker.terminate-while-loading note: host.ts's start timeout and
   tui.ts's `stop()` now terminate through core `util/worker-settled.ts` (`core-cleanups`).
+- `docs/vector/build/ci-harness-repairs.md`, the optional follow-ups after the `local-policy.test.ts` folder-test fix
+  (`-InputFormat None`, and the review of the synchronous 20 s `spawnSync`): `-InputFormat None` and an ignored stdin
+  are in core `config/managed.ts` (`aclCommand`). The read stays synchronous by lead ruling (`core-cleanups`, 2026-11-23
+  managed-policy-acl-followups).

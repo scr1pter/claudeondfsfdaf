@@ -1,6 +1,6 @@
 export * as ConfigManaged from "./managed"
 
-import { spawnSync } from "child_process"
+import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from "child_process"
 import { existsSync, realpathSync, statSync, type Stats } from "fs"
 import os from "os"
 import path from "path"
@@ -532,18 +532,44 @@ const ACL_SCRIPT = [
   "}",
 ].join("\n")
 
-function powershellAcl(paths: readonly string[]): ReturnType<AclReader> {
-  // Only what PowerShell needs: the user's own variables could load code into it (COR_PROFILER) or lock it down.
-  const result = spawnSync(
-    POWERSHELL,
-    ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ACL_SCRIPT, "utf16le").toString("base64")],
-    {
+/**
+ * How the Windows ACL reader starts PowerShell for `paths`. PowerShell reads its standard input unless told not to,
+ * and an inherited input pipe nobody writes to or closes can hold this synchronous read until its timeout, so it
+ * starts with `-InputFormat None` and an ignored stdin: ACL_SCRIPT takes its paths from VECTOR_ACL_PATHS, never from
+ * stdin. Exported so a test on any platform can read the arguments; the real read is covered on Windows by the
+ * engine's managed-trust test.
+ */
+export function aclCommand(paths: readonly string[]): {
+  readonly file: string
+  readonly args: readonly string[]
+  readonly options: SpawnSyncOptionsWithStringEncoding
+} {
+  return {
+    file: POWERSHELL,
+    args: [
+      "-NoProfile",
+      "-NonInteractive",
+      "-InputFormat",
+      "None",
+      "-EncodedCommand",
+      Buffer.from(ACL_SCRIPT, "utf16le").toString("base64"),
+    ],
+    options: {
       encoding: "utf8",
+      // Only what PowerShell needs: the user's own variables could load code into it (COR_PROFILER) or lock it down.
       env: { SystemRoot: WINDOWS, windir: WINDOWS, SystemDrive: "C:", VECTOR_ACL_PATHS: paths.join("\n") },
+      stdio: ["ignore", "pipe", "pipe"],
       timeout: 20_000,
       windowsHide: true,
     },
-  )
+  }
+}
+
+// Kept synchronous (lead ruling, core-cleanups): a complete read is cached until a path changes (cachedAcl), and every
+// caller of check() is synchronous, Vector Local's read at process start included (see the top of this file).
+function powershellAcl(paths: readonly string[]): ReturnType<AclReader> {
+  const command = aclCommand(paths)
+  const result = spawnSync(command.file, command.args, command.options)
   if (result.status !== 0) return { entries: {} }
   return parseAcl(result.stdout, paths)
 }
