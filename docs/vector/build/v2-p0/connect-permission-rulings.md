@@ -1,11 +1,27 @@
 # connect-permission-rulings: Connect permission rulings for v2
 
-Branch `connect-permission-rulings`, cut from origin/main `edbc4a8c3`. It covers six Vector v2 leftover items:
+Branch `connect-permission-rulings`, cut from origin/main `edbc4a8c3`, with origin/main `ab4b352d4` merged in on
+23 Nov 2026 (no merged commit touched this branch's files). It covers six Vector v2 leftover items:
 CW-22-github-handoff, CW-07-oldclient, CW-07-oldclient-wider, Q6-start-routes, hosted-computer-handoff and
 registry-ops-rows. This note replaces the planned `connect-oldclient-marker.md`, `actions-withhold-connect.md` and the
 `owner-lane-rulings.md` entries for Q6, hosted-computer-handoff and registry-ops-rows.
 
-Every lead ruling below was made on 21 Nov 2026 by the session that holds the lead role for v2.
+The item rulings were made on 21 Nov 2026 by the session that holds the lead role for v2; the rulings taken while
+drafting on 23 Nov 2026 (what is held, what is left unchanged) are marked in their sections, under the same role.
+
+| Item | State | Commit |
+|---|---|---|
+| CW-22-github-handoff | built | `66fc11c10` |
+| CW-07-oldclient | built | `fea749bc5` |
+| CW-07-oldclient-wider | built, except `prompt_source` (held: its pins are in two test files outside this branch) | `58edd87b4` |
+| Q6-start-routes | docs-only ruling | `9ffa05053` |
+| hosted-computer-handoff | docs-only ruling | `bfe60bbe7` |
+| registry-ops-rows | docs-only ruling | `338f6eedd` |
+
+New files, each named by no open PR and no other wave-B branch:
+`packages/schema/test/fixtures/199112/permission-policy.ts` (fixture),
+`packages/app/src/phone/remote/permission-view.test.ts` (beside `model.ts`) and
+`packages/engine/test/cli/run/permission-marker.test.ts` (the test folder of `cli/cmd/run/permission.shared.ts`).
 
 **Runs.** The drafter of this branch did not hold the Bun turn, so no test, typecheck or mutation was run while
 drafting. Each section names its proving test, the source files to revert for the red run, and the planned mutation.
@@ -96,6 +112,10 @@ not taken: it needs proof that every client reads through that boundary.
 
 **Known effect.** A 1.99.111 or 1.99.112 client lists the raw `after-web connect_write` or `after-web connect_cloud`
 as a pattern. It still asks every time, which is the point.
+
+**Scope.** The marker reaches clients that know the `after-web ` prefix, which arrived on 22 Oct 2026 (`6e9b5de6d`),
+before the 1.99.111 source (`ee6b9a41`, 25 Oct). A client older than 1.99.111 does not know it; for such a client the
+gap stays CN-14 (3)'s other remedy, raising the client floor, which is the owner's.
 
 **Tests (red before).**
 
@@ -226,9 +246,10 @@ follow-up above.
 
 ## 2026-11-23: Q6-start-routes, option (a) for v2 (lead ruling)
 
-**Evidence (main `ab4b352d4`).** Connect has its two review start routes, `POST /experimental/session/:sessionID/connect`
-and `POST /experimental/connect/review` (engine `server/routes/instance/httpapi/groups/connect.ts`), and its own
-request-key file ledger (`packages/engine/src/connect/directory-request.ts`). VectorScope has its own owner-only
+**Evidence (main `ab4b352d4`).** Connect has its two review start routes,
+`POST /experimental/session/:sessionID/connect` and `POST /experimental/connect/review` (engine
+`server/routes/instance/httpapi/groups/connect.ts`), and its own request-key file ledger
+(`packages/engine/src/connect/directory-request.ts`). VectorScope has its own owner-only
 `POST /experimental/session/:sessionID/review` (`groups/review.ts`) and `ReviewRequestTable` (core
 `review/request.sql.ts`, read by `review/request-store.ts`). Connect's reviews already run through VectorScope's review
 service (CW-20). `owner-actions/connected-tools.md` §2 lists (a) keep, (b) thin aliases over VectorScope's route with
@@ -240,7 +261,8 @@ Remote allowlist, the workspace supervisor's allowlist, the app's, the phone's a
 need VectorScope files and its owner's agreement while scope-finish (#73) is open. Consolidation is revisited after the
 redesign, with VectorScope's owner. No code, route, generated file or VectorScope doc changes.
 
-**Docs.** `owner-actions/connected-tools.md` §2 (dated line) and a dated pointer in `connected-workspace-deviations.md`.
+**Docs.** `owner-actions/connected-tools.md` §2 (dated line) and a dated pointer in
+`connected-workspace-deviations.md`.
 `connected-workspace-spec.md`'s status paragraph ("consolidating the start routes and ledger waits on Q6") is outside
 this branch's files and is left for the fold-back.
 
@@ -252,16 +274,17 @@ answered (a) for v2.
 ## 2026-11-23: hosted-computer-handoff, not in v2 (lead ruling)
 
 **Evidence (main `ab4b352d4`).** The `cloud` effect and the always-asked `connect_cloud` consent exist (CN-14); no
-member declares a `cloud` action, and the hosted-computer adapter (`connect/adapters/hosted-computer.ts`, Codium's per
-spec §6) is not on main (`connect/adapters/index.ts` lists VectorScope, Hands and the GitHub agent). So nothing can send
-code or a screen to the hosted computer today (`owner-actions/connected-tools.md` §5).
+member declares a `cloud` action, and the hosted-computer adapter (`connect/adapters/hosted-computer.ts`, Codium's
+per spec §6) is not on main (`connect/adapters/index.ts` lists VectorScope, Hands and the GitHub agent). So nothing can
+send code or a screen to the hosted computer today (`owner-actions/connected-tools.md` §5).
 
 **Ruling (lead, safest; spends nothing).** Not in v2: no member gets a `cloud` action, and `connect_cloud` stays
 unused. Whether any hand-off may ever send code to Codium's hosted computer, which spends money there, stays the
 owner's question for after v2. Of CN-14's four preconditions for the first member that declares `cloud`, (3), the
 old-client gap, is closed for 1.99.111 and 1.99.112 clients by CW-07-oldclient above; (1), (2) and (4) stay open.
 
-**Docs.** `owner-actions/connected-tools.md` §5 (dated line) and a dated pointer in `connected-workspace-deviations.md`.
+**Docs.** `owner-actions/connected-tools.md` §5 (dated line) and a dated pointer in
+`connected-workspace-deviations.md`.
 
 **Owner items.** Any later yes to sending code to the hosted computer (it spends money).
 
