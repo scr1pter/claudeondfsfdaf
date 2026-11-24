@@ -1,0 +1,76 @@
+# ci-windows-headroom: Windows CI headroom and the SDK and UI publish audit
+
+Branch `ci-windows-headroom`, cut from origin/main `f3db26e1` (#88): the worktree, made earlier at `edbc4a8c` (#74), was
+fast-forwarded to main with `git merge --ff-only` (no rebase, no reset). No feature flag changes. Nothing is
+published, and no CI deadline, test budget or helper build cap is raised.
+
+Items (all P2): windows-helper-compile-headroom, windows-engine-test-headroom and AUDIT-SDK-UI. This entry replaces
+the spec's three separate notes (helper-build-window.md, import-owner-only-split.md and publish-artifact-audit.md).
+
+## 2026-11-23, windows-helper-compile-headroom: held for #86
+
+**Not built on this branch.** Codex's PR #86 (hands-stop-measure, an open draft) edits both
+`.github/workflows/computer-helper.yml` and `packages/desktop/scripts/computer-workflow.test.ts`: it adds a Stop
+repeat diagnostic, a new input and new tests, and leaves the build-window report step alone.
+
+**Lead ruling.** Hold this item until #86 merges or is closed, and never stack on Codex's branch. These two files are
+not edited here while #86 is open, so this branch opens with the other two items only.
+
+**What stays to build** (from newest main once #86 is settled; find the step by its name, "Report the
+per-architecture native build window", because #86 moves its lines):
+
+- The report step only, still `if: always()`, `continue-on-error: true`, `timeout-minutes: 1` and read-only:
+  `configureStart` from the `CreationTimeUtc` of `<tree>/CMakeCache.txt` (main takes the earliest `CreationTimeUtc`
+  of any file in the tree, and one file carries a fixed 2001-01-01 time, so PR #62 job 137062668630 printed
+  `configureSeconds` 817008372.8); `generated` as the newest `.sln`/`.vcxproj` write not later than `firstObject`
+  (falling back to the `.sln` write; on main it lands after the first `.obj`, so `firstObjectSeconds` printed -3.0
+  for x64 and -1.7 for arm64); `buildSeconds = lastOutput - min(generated, firstObject)`; `"valid": false` when any
+  computed seconds value is negative or above 3600; and `capSeconds: 300`.
+- Extend the existing test "the per-architecture native build window report runs after the build, reads only and
+  cannot fail the job" in `computer-workflow.test.ts` (at :1751 on `ab4b352d`) to require the `CMakeCache.txt` start,
+  the `firstObject` bound and the `valid` guard, instead of a new test that could collide with #86's. Mutation:
+  restore the old `$start` line, which must turn it red.
+- Collect at least three windows-build samples (the branch's PR run plus two later runs) and record per-architecture
+  configure and build seconds here.
+- Ruling to record with it: warn when a helper build uses over 80% of the 300 s cap (240 s); never raise the cap; a
+  precompiled header stays owner-gated (a helperVersion bump and a Mac re-measure).
+  `packages/desktop/scripts/build-computer-helper.ts:467` (`timeoutMs: 300_000`) is a measured helper build input
+  and is never edited.
+
+## 2026-11-23, windows-engine-test-headroom: the owner-only import test, split
+
+**The problem.** `packages/engine/test/cli/import.test.ts` "an owner-only conversation keeps its marker on local export
+and refuses the portable format" ran four cold CLI processes (the import, a local export, `export --public` and
+`export --sanitize`) in one test on one 30 s budget. On a normal Windows VM it took 19.6 s, 65% of that budget (test.yml
+run 44848275007, job 136673698585, recorded in ci-harness-repairs.md), so a VM that is slow on first touch could still
+push it past 30 s. The record there asks for "a further structural cut, never a longer timeout".
+
+**The change** (test structure only, no source file):
+
+- A `describe("an owner-only conversation")` block whose own `beforeAll` (30 s) imports the owner-only copy of
+  `source.archive` into `source.db` once, one cold CLI process, exactly as the test did. Its home stays until the
+  block's `afterAll`, as it did through the old test's exports, since the imported session's directory is that home.
+- Three tests after it, each one CLI process on its own 30 s: "a local export keeps the owner-only marker", "the
+  portable format refuses an owner-only session" and "a sanitized export keeps owner-only or refuses (native)".
+- Every assertion of the old test is kept word for word: the two in the hook and the rest split over the three tests.
+- One assertion is added to the marker test: the local export has the source archive's engine
+  (`"engine" in` both), because a full local archive keeps its engine on import (`SessionArchive.import` in
+  `core/src/share/archive.ts`). The sanitized test then reads `native` from `source.archive` instead of starting a
+  second export. That is the only line whose input moved; the marker test's new assertion checks the two agree.
+- The file's header comment (:11-17) now describes the hook and the split tests. No budget changed: the hook and each
+  test have 30 s, `PROCESSES` (120 s) is untouched, and so is the file-level source hook.
+
+**Expected effect.** About one cold process per test (2 to 3.5 s on a normal Windows VM, so roughly 10-25% of each
+30 s budget) and one in the hook.
+
+**Proof still to run** (this drafter did not hold the Bun turn, so nothing here was run):
+
+- Green: `bun test --timeout 30000 test/cli/import.test.ts` from `packages/engine`, all tests passing.
+- Mutation I1 (local only): disable the `--public` refusal in `packages/engine/src/cli/cmd/export.ts` (the
+  `if (portable && local.privacy === "owner-only")` branch); "the portable format refuses an owner-only session" must go
+  red (exit code 0). Restore and compare sha256.
+- Mutation I2 (local only, never committed: `core/src/share/archive.ts` is in #73's file list): disable the owner-only
+  `audience.fenceIsolation` call in the import (archive.ts:671); "a local export keeps the owner-only marker" must go
+  red (privacy undefined). Restore and compare sha256.
+- Windows: the PR run's `engine (windows, shard N/18)` job that holds `test/cli/import.test.ts` (find it by file name,
+  not by number; #77 made 18 shards). Record the hook's and each test's time here.

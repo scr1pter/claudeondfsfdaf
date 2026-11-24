@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect } from "bun:test"
+import { afterAll, beforeAll, describe, expect } from "bun:test"
 import { Effect, Exit, Scope } from "effect"
 import { cliIt, withCliFixture } from "../lib/cli-process"
 import path from "node:path"
@@ -9,12 +9,12 @@ import path from "node:path"
 const PROCESSES = 120_000
 
 // A real local export of a session a real `vector serve` created, made once for the round trip and the owner-only
-// test: both used to start the server and export it themselves, two of the six cold CLI processes each ran on a 30 s
+// tests: both used to start the server and export it themselves, two of the six cold CLI processes each ran on a 30 s
 // budget (test.yml job 136531095350: 30 s on a normal Windows runner). The hook's 30 s is the owner-only test's former
 // budget, which covered these same two processes and four more. The server stops before any test runs, but the source
-// home and its database stay open until afterAll: the owner-only test imports into that database, so its import still
-// forks a source the database knows, as it did when it served, exported and imported in one home. The round trip
-// imports into a fresh home of its own.
+// home and its database stay open until afterAll: the owner-only hook imports into that database, so its import still
+// forks a source the database knows, as it did when it served, exported and imported in one home, and the owner-only
+// tests export from it. The round trip imports into a fresh home of its own.
 const sourceScope = Effect.runSync(Scope.make())
 let source: { id: string; archive: string; db: string }
 
@@ -218,37 +218,83 @@ cliIt.live(
   30_000,
 )
 
-cliIt.live(
-  "an owner-only conversation keeps its marker on local export and refuses the portable format",
-  ({ vector, home }) =>
-    Effect.gen(function* () {
-      // The source session's own database, so the import forks a known source that is not private.
-      const env = { VECTOR_AGENT_DB: source.db }
-      // A local archive's owner-only marker can only tighten what an import may disclose.
-      const file = path.join(home, "private.json")
-      yield* Effect.promise(() =>
-        Bun.write(file, JSON.stringify({ ...JSON.parse(source.archive), privacy: "owner-only" })),
-      )
-      const imported = yield* vector.spawn(["import", file], { env })
-      expect(imported.exitCode, imported.stderr).toBe(0)
-      const importedID = imported.stdout.match(/Imported session: (ses_\S+)/)?.[1]
-      expect(importedID).toBeDefined()
-      const local = yield* vector.spawn(["export", importedID!], { env })
-      expect(local.exitCode, local.stderr).toBe(0)
-      expect(JSON.parse(local.stdout).privacy).toBe("owner-only")
-      const portable = yield* vector.spawn(["export", "--public", importedID!], { env })
-      expect(portable.exitCode).not.toBe(0)
-      expect(portable.stdout + portable.stderr).toContain("cannot be exported in the portable format")
-      const sanitized = yield* vector.spawn(["export", "--sanitize", importedID!], { env })
-      const native = "engine" in JSON.parse(local.stdout)
-      if (native) expect(sanitized.exitCode).not.toBe(0)
-      else {
-        expect(sanitized.exitCode, sanitized.stderr).toBe(0)
-        expect(JSON.parse(sanitized.stdout).privacy).toBe("owner-only")
-      }
-    }),
-  30_000,
-)
+// An owner-only conversation keeps its marker on local export and refuses the portable format. This was one test of
+// four cold CLI processes, the import and three exports, on one 30 s budget: 19.6 s (65%) on a normal Windows VM (job
+// 136673698585), where a slow first-touch VM could still push it past its limit. Now the import runs once in this
+// block's own hook, under its own 30 s, and each check is one CLI process under its own 30 s. Every assertion is the
+// old test's, word for word. The import's home stays until this block's afterAll, as it did through the old test's
+// exports, since the imported session's directory is that home.
+describe("an owner-only conversation", () => {
+  const ownerOnlyScope = Effect.runSync(Scope.make())
+  let ownerOnlyID: string
+
+  beforeAll(async () => {
+    ownerOnlyID = await Effect.runPromise(
+      withCliFixture(({ vector, home }) =>
+        Effect.gen(function* () {
+          // The source session's own database, so the import forks a known source that is not private.
+          const env = { VECTOR_AGENT_DB: source.db }
+          // A local archive's owner-only marker can only tighten what an import may disclose.
+          const file = path.join(home, "private.json")
+          yield* Effect.promise(() =>
+            Bun.write(file, JSON.stringify({ ...JSON.parse(source.archive), privacy: "owner-only" })),
+          )
+          const imported = yield* vector.spawn(["import", file], { env })
+          expect(imported.exitCode, imported.stderr).toBe(0)
+          const importedID = imported.stdout.match(/Imported session: (ses_\S+)/)?.[1]
+          expect(importedID).toBeDefined()
+          return importedID!
+        }),
+      ).pipe(Scope.provide(ownerOnlyScope)),
+    )
+  }, 30_000)
+
+  afterAll(() => Effect.runPromise(Scope.close(ownerOnlyScope, Exit.void)))
+
+  cliIt.live(
+    "a local export keeps the owner-only marker",
+    ({ vector }) =>
+      Effect.gen(function* () {
+        const env = { VECTOR_AGENT_DB: source.db }
+        const local = yield* vector.spawn(["export", ownerOnlyID], { env })
+        expect(local.exitCode, local.stderr).toBe(0)
+        expect(JSON.parse(local.stdout).privacy).toBe("owner-only")
+        // A full local archive keeps its engine on import (SessionArchive.import), so the sanitized test can read the
+        // engine from the source archive instead of starting a second export.
+        expect("engine" in JSON.parse(local.stdout)).toBe("engine" in JSON.parse(source.archive))
+      }),
+    30_000,
+  )
+
+  cliIt.live(
+    "the portable format refuses an owner-only session",
+    ({ vector }) =>
+      Effect.gen(function* () {
+        const env = { VECTOR_AGENT_DB: source.db }
+        const portable = yield* vector.spawn(["export", "--public", ownerOnlyID], { env })
+        expect(portable.exitCode).not.toBe(0)
+        expect(portable.stdout + portable.stderr).toContain("cannot be exported in the portable format")
+      }),
+    30_000,
+  )
+
+  cliIt.live(
+    "a sanitized export keeps owner-only or refuses (native)",
+    ({ vector }) =>
+      Effect.gen(function* () {
+        const env = { VECTOR_AGENT_DB: source.db }
+        const sanitized = yield* vector.spawn(["export", "--sanitize", ownerOnlyID], { env })
+        // The local export's engine, which the marker test shows is the source archive's.
+        const native = "engine" in JSON.parse(source.archive)
+        if (native) expect(sanitized.exitCode).not.toBe(0)
+        else {
+          expect(sanitized.exitCode, sanitized.stderr).toBe(0)
+          expect(JSON.parse(sanitized.stdout).privacy).toBe("owner-only")
+        }
+      }),
+    30_000,
+  )
+})
 
 // F44b: the CLI's own `export --sanitize`, not only localArchive, keeps a child's lifecycle text out. A real `vector
 // serve` makes the parent and a child whose record holds a title and a mailbox entry; a plain export shows both and the
