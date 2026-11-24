@@ -2342,3 +2342,10 @@ Docs only. PR #38 merged as `7e440a27` on 16 Nov.
   stays unused and nothing sends code or a screen to Codium's hosted computer. Any later yes is the owner's, after v2,
   since it spends money. CN-14's precondition (3) is closed for 1.99.111 and 1.99.112 clients by the CW-07 entry above;
   (1), (2) and (4) stay open. No code changed. v2-p0/connect-permission-rulings.md.
+
+## 2026-11-23 — Connected tools lists no status-only rows in v2
+
+- Lead ruling, branch `connect-permission-rulings`: the list keeps only the members connect registers and the
+  tool-reached ones; Codium ops (On Call, Release Guard, Ship Desk), Remote and cloud workspaces get no status-only row
+  in v2 (spec §5's Codium ops row stays a later design). Revisited in the redesign. No code changed.
+  v2-p0/connect-permission-rulings.md.

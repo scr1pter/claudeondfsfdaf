@@ -267,6 +267,21 @@ old-client gap, is closed for 1.99.111 and 1.99.112 clients by CW-07-oldclient a
 
 **Test.** None (docs only).
 
+## 2026-11-23: registry-ops-rows, no status-only rows in v2 (lead ruling)
+
+**Evidence (main `ab4b352d4`).** The Connected tools list is built from the members `connect/adapters/index.ts`
+registers (VectorScope, Hands and the GitHub agent) and the tool-reached members; it has no Codium ops (On Call,
+Release Guard, Ship Desk), Remote or cloud-workspace rows. `connected-workspace-spec.md` §5 lists Codium ops as "status
+only" once "a design for Vector everywhere" exists.
+
+**Ruling (lead, safest; redesign UI is out of scope).** No status-only rows in v2: the list shows only members connect
+can describe from this computer. Rows for Codium ops, Remote and cloud workspaces are revisited in the redesign, which
+owns the Connected tools surfaces. No code, adapter or UI changes.
+
+**Docs.** A dated pointer in `connected-workspace-deviations.md`.
+
+**Test.** None (docs only).
+
 ## Restore hashes
 
 After each mutation, restore the file and compare its sha256 with the one below (the file as of the newest commit that
