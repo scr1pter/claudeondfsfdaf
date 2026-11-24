@@ -177,3 +177,72 @@ The spec reuses `setup` and the event stream from `e2e/utils/multiagent.ts` and 
 **Typecheck gap.** `packages/app/e2e/tsconfig.json` lists its files one by one (no glob) and is in #73's diff, so the new
 specs are not typechecked until it lists them; Playwright still runs them (`testDir: "./e2e"`). This goes under "Lane
 pointers to fold back" below.
+
+## 2026-11-23, isolation-git-calls-harness (harness half): the test runner stops a body Bun has timed out
+
+**The problem.** `packages/engine/test/lib/effect.ts` ran each test body (`isolatedRun`, `sharedRun`) with a bare
+`Effect.runPromise` and no abort signal. When Bun times a test out it moves on and kills the test's child processes, but
+the body keeps running into later tests and reports its failure "between tests" (multiagent-parity-deviations.md, SE-4:
+the CI12 continuation and finding (a); the SE-4 follow-up line now has a dated pointer here). Core's
+`packages/core/test/lib/effect.ts` has the same runner.
+
+**Correction to the spec.** Bun does not read a timeout from bunfig.toml (engine bunfig.toml says so). The default
+deadline is the `--timeout 30000` flag in each package's `test` script and in CI (test.yml), and Bun's own 5000 ms when
+no flag is given.
+
+**Lead ruling (built as written).** Abort at the test's explicit timeout (the `opts` number or `{ timeout }`), never
+earlier. For a test without one, abort at the run's `--timeout` only when this process's arguments carry it; otherwise
+the body runs exactly as before. Bun's 5000 ms default is never assumed, since a run started with `--timeout 30000`
+would then cut its tests at 5000 ms.
+
+**The change (both files, the same shape).**
+
+- `cliTimeout(argv)`: the run's `--timeout` from process arguments, `--timeout 30000` or `--timeout=30000`, or
+  undefined.
+- `testTimeout(opts, argv = process.argv)`: the test's own timeout when it has one (a non-positive or infinite one counts
+  as none), else `cliTimeout(argv)`.
+- `runTest(value, layer, opts, run?)`: when a deadline is known, runs the body with an `AbortController` whose `abort()`
+  fires at that deadline (`Effect.runPromise(effect, { signal })` interrupts the body's fiber, so its finalizers run and
+  the processes its scopes own are stopped) and clears the timer when the body ends; with no deadline it runs the body as
+  before (`Effect.runPromise(effect)`, no options).
+- The runners take an optional signal, and every helper (`effect`, `live` and, in the engine, `instance`, each with
+  `.only` and `.skip`) calls `runTest` with the same options it passes to Bun's `test`. The timer starts inside the test
+  callback, after Bun's own timer, so the abort can only come at Bun's deadline or a moment after it.
+- Unchanged: `cliIt.concurrent` (it runs its own `Effect.runPromise`), every deadline, and `awaitWithTimeout` and
+  `pollWithTimeout`.
+
+**Tests.** New `packages/engine/test/lib/effect-timeout.test.ts` and `packages/core/test/lib/effect-timeout.test.ts`
+(core's own red-before test), each calling the exported `runTest` directly:
+
+- a body that never ends (`Effect.never` with `Effect.onInterrupt`) and a 50 ms deadline is interrupted, its finalizer
+  runs, and the run settles as interrupted (bounded by a 2 s race, so a missing abort fails fast);
+- the same with `{ timeout: 50 }`;
+- a 400 ms deadline is not hit at 100 ms, then is;
+- a body that ends in time keeps its value;
+- `cliTimeout` and `testTimeout`: both spellings, a bare `--timeout`, a test's own timeout winning, and no deadline at
+  all when neither is known.
+
+**Red before (to run).** Put main's `test/lib/effect.ts` back in each package: each new test file fails to load
+(`runTest`, `testTimeout` and `cliTimeout` do not exist there).
+
+**Mutation (to run, in each package).** In `runTest`, call `run(value, layer)` without the signal: the three
+interruption cases must fail (the race answers "running"). Restore and compare the sha256.
+
+**Default deadline: still open until one Bun run confirms it.** Whether a test process started by `bun test --timeout
+30000` sees the flag in `process.argv` has not been checked; the drafter did not hold the Bun turn. The runner checks it
+once (for example, a throwaway `console.log(process.argv)` in a test file, never committed). If the flag is there, tests
+without their own timeout are interrupted at 30 s, the same deadline Bun uses. If it is not, `cliTimeout` finds nothing
+and those tests keep today's behaviour; the default-deadline case then stays open and is recorded here. Either way no
+test is ever cut before Bun's own deadline.
+
+**Proof.** Pending the Bun turn: the two new files, then the full engine lanes on CI (the runner change touches every
+engine and core test): `bun test --timeout 30000 test/lib/effect-timeout.test.ts` from `packages/engine` and from
+`packages/core`, then `task-manage.test.ts` and `run-process.test.ts` in the engine as the heaviest users of explicit
+deadlines.
+
+**Risk.** A body that Bun has timed out is now interrupted, so a failure that used to be reported "between tests" in
+the next test now ends inside the timed-out test. That is the point of the change, but it can surface latent interrupts
+in other engine tests; read such a failure before blaming the runner.
+
+**Still blocked.** The isolation half (fewer `git` calls in `packages/engine/src/task/isolation.ts`: one verify per
+operation, `rev-parse` cached per isolation) waits for #73, whose diff includes that file.

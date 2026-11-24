@@ -2016,6 +2016,10 @@ Remaining (left to CI and to later packages):
   - Prediction: each split uses at most about a quarter of its deadline on a normal Windows runner. Each split's Linux time, multiplied by its parent test's Windows/Linux ratio, gives at most about 6.9 s for a Work split, 6.1 s for a quick-lane split and 4.4 s for a question split (from the first run after the split; the final run gives 6.8, 5.9 and 4.4 s). A runner would then have to be about 4x slower than attempt 2 to time one out; attempt 1 was 2.00x per test. The extra boots add about 25 s to the shard.
 - SE-4: the task-manage timeout and the error between tests (CI12 is extended by SE-4).
 - Follow-ups, not done: fewer git processes per step on Windows (about 20-45 per send here; the R9 family; isolation git-call reductions are deferred), and a harness that interrupts a body Bun has timed out.
+  - (23 Nov 2026) The harness follow-up is built on branch `codium-multiagent-tests`: the engine's and core's
+    `test/lib/effect.ts` interrupt a body at its test's own deadline, never earlier (details and the open default-deadline
+    case in `v2-p0/codium-multiagent-tests.md`). The isolation git-call reductions stay open: `isolation.ts` is in #73's
+    diff.
 - No macOS runner. Spec 7.2 item 1's "Windows 6" stays CI10's to correct.
 
 Continuation (SE-4, 2026-11-08). Times are UTC.
