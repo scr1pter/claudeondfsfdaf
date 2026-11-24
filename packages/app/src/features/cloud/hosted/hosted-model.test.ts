@@ -8,7 +8,9 @@ import {
   computerShown,
   CONTROL_LINE,
   decodeApprove,
+  decodeComputers,
   decodeDownload,
+  decodeErase,
   decodeEstimate,
   decodeHostedStatus,
   decodeJob,
@@ -21,6 +23,9 @@ import {
   deliverByFromTime,
   DOWNLOAD_ACTION,
   DOWNLOAD_LINE,
+  ERASE_ACTION,
+  ERASE_CONFIRM,
+  ERASE_WAIT,
   handoffLine,
   hostedErrorText,
   hoursLine,
@@ -37,6 +42,8 @@ import {
   queueLine,
   rampLine,
   reasonLine,
+  REBUILD_LINE,
+  rebuildView,
   sessionControls,
   sessionLine,
   stateLabel,
@@ -523,6 +530,91 @@ describe("download-only start (H1c)", () => {
   test("a download link's end comes from the link", () => {
     expect(linkLine(NOW, () => "Nov 10, 9:00 PM")).toBe("Its link works until Nov 10, 9:00 PM.")
     expect(linkLine(undefined, () => "never")).toBeUndefined()
+  })
+})
+
+// v2 item hosted-erase-rebuild-ui: a computer below the image floor answers `rebuild: true` in the computers list, and
+// deleting it (with its disk) is the only rebuild. The screens show the line and the confirmed delete for that computer
+// alone, and never while a session runs on it.
+describe("rebuilds (H2a)", () => {
+  const listed = (computers: unknown[]) => decodeComputers({ computers })
+  const one = (patch: Record<string, unknown> = {}) => listed([{ computer: 1, running: false, included: true, ...patch }])
+
+  test("the computers list is read leniently, and keeps no generation", () => {
+    expect(listed([{ computer: 1, running: false, included: true, rebuild: true, generation: 2 }])).toEqual([
+      { computer: 1, running: false, included: true, rebuild: true },
+    ])
+    expect(listed([{ computer: 1, running: true, session: SESSION, included: true }, { computer: 2, included: false }])).toEqual([
+      { computer: 1, running: true, included: true, rebuild: false },
+      { computer: 2, running: false, included: false, rebuild: false },
+    ])
+    const odd = listed([
+      { computer: 0, rebuild: true },
+      { computer: 4, rebuild: true },
+      { computer: 1.5, rebuild: true },
+      { computer: "1", rebuild: true },
+      null,
+      { computer: 2, rebuild: "yes" },
+      { computer: 2, rebuild: true },
+    ])
+    expect(odd).toEqual([{ computer: 2, running: false, included: false, rebuild: false }])
+    for (const body of [undefined, null, [], {}, { computers: "1" }]) expect(decodeComputers(body)).toBeUndefined()
+  })
+
+  test("the rebuild line and the delete show only for a computer that answers rebuild: true", () => {
+    expect(rebuildView(one())).toEqual([])
+    expect(rebuildView(one({ rebuild: false }))).toEqual([])
+    expect(rebuildView(one({ rebuild: "true" }))).toEqual([])
+    expect(rebuildView(undefined)).toEqual([])
+    expect(rebuildView(one({ rebuild: true }))).toEqual([
+      { computer: 1, running: false, line: REBUILD_LINE, action: ERASE_ACTION, confirm: ERASE_CONFIRM },
+    ])
+    expect(REBUILD_LINE).toBe(
+      "This computer needs to be rebuilt before it can run a job. Delete it to rebuild it; its files are deleted.",
+    )
+    expect(ERASE_ACTION).toBe("Delete this computer")
+    expect(ERASE_CONFIRM).toBe("Delete this computer? Its disk and files are deleted. This cannot be undone.")
+    // Several computers: only the one to rebuild shows, and its line, button and confirmation name it.
+    const three = listed([
+      { computer: 1, running: false, included: true },
+      { computer: 2, running: false, included: true, rebuild: true },
+      { computer: 3, running: false, included: false },
+    ])
+    expect(rebuildView(three)).toEqual([
+      {
+        computer: 2,
+        running: false,
+        line: `Computer 2: ${REBUILD_LINE}`,
+        action: "Delete computer 2",
+        confirm: "Delete computer 2? Its disk and files are deleted. This cannot be undone.",
+      },
+    ])
+  })
+
+  test("a computer with a session on it waits: from the list, or from a live session in the status", () => {
+    expect(rebuildView(one({ running: true, rebuild: true }))).toEqual([
+      { computer: 1, running: true, line: REBUILD_LINE, action: ERASE_ACTION, confirm: ERASE_CONFIRM, note: ERASE_WAIT },
+    ])
+    const idle = one({ rebuild: true })
+    expect(rebuildView(idle, [decodeSession(session())!])[0]).toMatchObject({ running: true, note: ERASE_WAIT })
+    expect(rebuildView(idle, [decodeSession(session({ computer: 2 }))!])[0]).toMatchObject({ running: false })
+    expect(rebuildView(idle, [decodeSession(session({ computer: 2 }))!])[0]?.note).toBeUndefined()
+  })
+
+  test("a deletion's answer names the computer; a refusal shows vectordev.ai's own words", () => {
+    expect(decodeErase({ computer: 1, deleted: true })).toEqual({ computer: 1, deleted: true })
+    expect(decodeErase({ computer: 2, deleted: false })).toEqual({ computer: 2, deleted: false })
+    for (const body of [
+      undefined,
+      {},
+      { computer: 1 },
+      { computer: 0, deleted: true },
+      { computer: "1", deleted: true },
+      { computer: 1, deleted: "yes" },
+    ])
+      expect(decodeErase(body)).toBeUndefined()
+    const running = "A session is running on this computer. Stop it first."
+    expect(hostedErrorText({ status: 409, code: "HOSTED_SESSION_RUNNING", message: running })).toBe(running)
   })
 })
 

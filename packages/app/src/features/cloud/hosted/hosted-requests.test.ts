@@ -34,6 +34,23 @@ describe("hostedRoute", () => {
       expect(hostedRoute({ kind: "download-start", computer })).toBeUndefined()
   })
 
+  // v2 item hosted-erase-rebuild-ui: deleting a computer and its disk is H2a's only rebuild.
+  test("deleting a computer (H2a's rebuild) names one computer and the erase action, nothing else", () => {
+    for (const computer of [1, 2, 3])
+      expect(hostedRoute({ kind: "erase", computer })).toEqual({
+        path: "/api/hosted/computers",
+        method: "POST",
+        body: { computer, action: "erase" },
+      })
+    // The route takes only `computer` and `action`; whatever else the renderer adds is never sent.
+    expect(hostedRoute({ kind: "erase", computer: 2, action: "destroy", account: "someone", id: SESSION })?.body).toEqual({
+      computer: 2,
+      action: "erase",
+    })
+    for (const computer of [0, 4, 1.5, "1", undefined, null, -1, Number.NaN])
+      expect(hostedRoute({ kind: "erase", computer })).toBeUndefined()
+  })
+
   test("maps each request to its route, method and body", () => {
     expect(hostedRoute({ kind: "status" })).toEqual({ path: "/api/hosted/status", method: "GET" })
     expect(hostedRoute({ kind: "sessions" })).toEqual({ path: "/api/hosted/sessions", method: "GET" })

@@ -13,6 +13,8 @@ import {
   COMPOSER_ACTION,
   computerShown,
   decodeApprove,
+  decodeComputers,
+  decodeErase,
   decodeEstimate,
   decodeHostedStatus,
   decodeJobAnswer,
@@ -23,6 +25,7 @@ import {
   deliverByFromTime,
   DOWNLOAD_CONFIRM,
   DOWNLOAD_STARTED,
+  ERASE_DONE,
   handoffLine,
   HOSTED_LINE,
   hostedErrorText,
@@ -42,6 +45,7 @@ import {
   overnightShown,
   queueLine,
   rampLine,
+  rebuildView,
   sessionControls,
   sessionLine,
   SIZE_LABELS,
@@ -49,6 +53,7 @@ import {
   takeoverLine,
   timeInputValue,
   verdictLine,
+  type HostedComputerInfo,
   type HostedJob,
   type HostedSession,
   type HostedStatus,
@@ -66,6 +71,11 @@ import "./hosted.css"
 // customer with `computer` listed, the status is read every 10 minutes, and while it carries `kept` a quiet line says
 // how many days the files are kept, with "Download your files" (confirmed first: it starts the computer once) and,
 // once they are packed, "Open the download". The download-only session shows as a live session while it packs.
+//
+// A computer that must be rebuilt (`rebuild: true` in the computers list, H2a) shows one line in the bar with "Delete
+// this computer", confirmed first in the bar as Stop is, and waiting while a session runs on it. The list is read when
+// the cloud computer first shows, after each action, and when a start is refused for a rebuild; never at the status's
+// cadence, since both reads count against the same hourly limit.
 
 type Answer = Awaited<ReturnType<HostedPlatform["request"]>>
 type Result = { ok: true } | { ok: false; status?: number; code?: string; message: string }
@@ -88,6 +98,19 @@ const readers = new Map<() => Promise<Answer>, "computer" | "kept">()
 const [keptHidden, setKeptHidden] = createSignal<number>()
 let polling: ReturnType<typeof setTimeout> | undefined
 let reading: Promise<void> | undefined
+// The account's computers (H2a's rebuilds), shared by every composer in this window like the status.
+const [sharedComputers, setSharedComputers] = createSignal<HostedComputerInfo[]>()
+let readingComputers: Promise<void> | undefined
+
+/** Reads the computers list once with the asking composer's requests; concurrent asks share one request. */
+function readComputers(request: (input: HostedRequest) => Promise<Answer>) {
+  readingComputers ??= request({ kind: "computers" })
+    .then((answer) => {
+      if (answer.ok) setSharedComputers(decodeComputers(answer.body))
+    })
+    .finally(() => (readingComputers = undefined))
+  return readingComputers
+}
 
 /** Reads the status once with any composer's reader; concurrent asks share one request. */
 function readShared() {
@@ -140,6 +163,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     readers.delete(reader)
     if (readers.size === 0) {
       setSharedStatus(undefined)
+      setSharedComputers(undefined)
       schedule()
     }
   }
@@ -149,7 +173,10 @@ export function useHostedComputer(sessionID: () => string | undefined) {
       const first = readers.size === 0
       readers.set(reader, current)
       // A plan that changed while the app is open is read again now, at its own cadence from then on.
-      if (first || previous) void readShared().finally(schedule)
+      if (first || previous) {
+        void readShared().finally(schedule)
+        if (current === "computer") void readComputers(request)
+      }
     }),
   )
   onCleanup(leave)
@@ -160,11 +187,14 @@ export function useHostedComputer(sessionID: () => string | undefined) {
   const refresh = async () => {
     if (!visible()) return
     await reading
-    await readShared()
+    await readingComputers
+    await Promise.all([readShared(), shown() ? readComputers(request) : undefined])
     schedule()
   }
   const live = createMemo(() => (status()?.sessions ?? []).filter(isLive))
   const kept = createMemo(() => keptView(status()))
+  // The computers to rebuild (H2a), only while the plan includes the cloud computer.
+  const rebuild = createMemo(() => (shown() ? rebuildView(sharedComputers(), live()) : []))
   const [linked, { refetch: reconnect }] = createResource(
     () => shown() && sessionID() ? { client: sdk().client, sessionID: sessionID()! } : undefined,
     async (input) => input.client.experimental.hosted.jobs({ sessionID: input.sessionID }, { throwOnError: true })
@@ -196,6 +226,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     status,
     live,
     kept,
+    rebuild,
     refresh,
     request,
     sessionID,
@@ -273,13 +304,25 @@ export function HostedBar(props: { computer: HostedComputer }) {
         ? ({ ok: true } as const)
         : { ok: false, message: "Vector could not read the cloud computer's answer. Try again shortly." }
     })
+  // Deleting a computer to rebuild it (H2a), sent only once the person confirmed it; vectordev.ai refuses it while a
+  // session runs on that computer, in its own words. Its line leaves the bar once the list is read again, so the
+  // confirmation is a toast.
+  const erase = (computer: number) =>
+    act(`erase-${computer}`, "", async () => {
+      const answer = await props.computer.request({ kind: "erase", computer })
+      if (!answer.ok) return answer
+      if (!decodeErase(answer.body))
+        return { ok: false, message: "Vector could not read the cloud computer's answer. Try again shortly." }
+      showToast({ title: "Computer deleted", description: ERASE_DONE })
+      return { ok: true } as const
+    })
   const kept = () => {
     const view = props.computer.kept()
     return view && keptHidden() !== view.until ? view : undefined
   }
 
   return (
-    <Show when={props.computer.live().length > 0 || kept()}>
+    <Show when={props.computer.live().length > 0 || kept() || props.computer.rebuild().length > 0}>
       <div class="hosted-bar-stack">
         <For each={props.computer.live()}>
           {(session) => {
@@ -345,6 +388,56 @@ export function HostedBar(props: { computer: HostedComputer }) {
                         Stop now
                       </ButtonV2>
                     </Show>
+                  </Show>
+                </div>
+              </div>
+            )
+          }}
+        </For>
+        <For each={props.computer.rebuild()}>
+          {(item) => {
+            const key = `erase-${item.computer}`
+            return (
+              <div class="hosted-bar hosted-bar--quiet" role="status" data-component="hosted-rebuild">
+                <div class="hosted-bar-text">
+                  <span>{item.line}</span>
+                  <Show when={item.note}>{(line) => <span class="hosted-bar-meta">{line()}</span>}</Show>
+                  <Show when={confirming() === key}>
+                    <span class="hosted-bar-meta">{item.confirm}</span>
+                  </Show>
+                  <Show when={notice()?.id === key ? notice() : undefined}>
+                    {(shown) => (
+                      <span
+                        classList={{ "hosted-bar-meta": !shown().error, "hosted-bar-error": Boolean(shown().error) }}
+                      >
+                        {shown().text}
+                      </span>
+                    )}
+                  </Show>
+                </div>
+                <div class="hosted-bar-actions">
+                  <Show
+                    when={confirming() === key}
+                    fallback={
+                      <ButtonV2
+                        variant="ghost"
+                        disabled={busy() !== undefined || item.running}
+                        onClick={() => setConfirming(key)}
+                      >
+                        {item.action}
+                      </ButtonV2>
+                    }
+                  >
+                    <ButtonV2
+                      variant="danger"
+                      disabled={busy() !== undefined || item.running}
+                      onClick={() => void erase(item.computer)}
+                    >
+                      Delete it
+                    </ButtonV2>
+                    <ButtonV2 variant="ghost" onClick={() => setConfirming(undefined)}>
+                      Cancel
+                    </ButtonV2>
                   </Show>
                 </div>
               </div>
@@ -542,7 +635,11 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
           prompt: text.slice(0, LIMITS.prompt),
           ...(title() ? { title: title() } : {}),
         })
-        if (!answer.ok) return setProblem(hostedErrorText(answer))
+        if (!answer.ok) {
+          // Every computer must be rebuilt first (H2a): the bar above the composer then offers to delete it.
+          if (answer.code === "HOSTED_REBUILD_REQUIRED") void props.computer.refresh()
+          return setProblem(hostedErrorText(answer))
+        }
         if (!decodeSessionAnswer(answer.body)) return setProblem("Vector could not read the cloud computer's answer.")
         showToast({ title: "Vector is starting its cloud computer", description: "Watch it or take over from the bar above the composer." })
       } else {

@@ -3,7 +3,9 @@ import {
   accessLine,
   computerShown,
   decodeApprove,
+  decodeComputers,
   decodeDownload,
+  decodeErase,
   decodeHostedStatus,
   decodeJobs,
   decodeSessionAnswer,
@@ -11,6 +13,7 @@ import {
   DELIVER_LABEL,
   DOWNLOAD_CONFIRM,
   DOWNLOAD_STARTED,
+  ERASE_DONE,
   handoffLine,
   HOSTED_LINE,
   hostedErrorText,
@@ -27,6 +30,7 @@ import {
   overnightShown,
   queueLine,
   rampLine,
+  rebuildView,
   sessionControls,
   sessionLine,
   stateLabel,
@@ -54,6 +58,10 @@ import { Empty, Notice, Panel, type RouteProps } from "./parts"
 // After a plan ends, or no longer includes a cloud computer, the page shows only the kept disks' files (H1c): how many
 // days they are kept, "Download your files" (confirmed first: it starts the computer once to pack them, and shows no
 // ceiling because it runs no job), the download-only session's progress as a live session, and "Open the download".
+//
+// A computer that must be rebuilt (`rebuild: true` in the computers list, H2a) shows one line with "Delete this
+// computer", confirmed first, and waiting while a session runs on it. The list is read when the page opens and after
+// each action, not at the status's 15-second cadence.
 const POLL_MS = 15_000
 
 type Link = { id: string; label: string; url: string }
@@ -85,12 +93,21 @@ export function ComputerRoute(props: RouteProps) {
       return { error: hostedErrorText(cause instanceof PhoneApiError ? cause : undefined) }
     }
   })
+  // The account's computers, for H2a's rebuilds: only while the plan includes the cloud computer.
+  const [computers, { refetch: refetchComputers }] = createResource(included, async () => {
+    try {
+      return decodeComputers(await call({ kind: "computers" }))
+    } catch {
+      return undefined
+    }
+  })
   const timer = setInterval(() => {
     if (globalThis.document?.visibilityState !== "hidden") void refetch()
   }, POLL_MS)
   onCleanup(() => clearInterval(timer))
 
   const live = () => (status()?.status?.sessions ?? []).filter(isLive)
+  const rebuild = () => (included() ? rebuildView(computers.latest, live()) : [])
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal<string>()
   const [done, setDone] = createSignal<string>()
@@ -112,6 +129,7 @@ export function ComputerRoute(props: RouteProps) {
       setBusy(false)
       setConfirming(undefined)
       void refetch()
+      if (included()) void refetchComputers()
     }
   }
 
@@ -158,6 +176,14 @@ export function ComputerRoute(props: RouteProps) {
       if (!decodeSessionAnswer(await call({ kind: "download-start", computer })))
         throw new PhoneApiError(502, undefined, "Vector could not read the cloud computer's answer.")
       return DOWNLOAD_STARTED
+    })
+  // Deleting a computer to rebuild it (H2a), sent only once the person confirmed it; a refusal (a session running on
+  // it) shows vectordev.ai's own words.
+  const erase = (computer: number) =>
+    act(async () => {
+      if (!decodeErase(await call({ kind: "erase", computer })))
+        throw new PhoneApiError(502, undefined, "Vector could not read the cloud computer's answer.")
+      return ERASE_DONE
     })
   const approve = (job: HostedJob) =>
     act(async () => {
@@ -225,6 +251,51 @@ export function ComputerRoute(props: RouteProps) {
           {done()}
         </p>
       </Show>
+      <For each={rebuild()}>
+        {(item) => (
+          <div class="phone-card" data-component="phone-rebuild">
+            <div class="phone-row-text">
+              <span>{item.line}</span>
+              <Show when={item.note}>{(line) => <span class="phone-meta">{line()}</span>}</Show>
+              <Show when={confirming() === `erase-${item.computer}`}>
+                <span class="phone-meta">{item.confirm}</span>
+              </Show>
+            </div>
+            <div class="phone-actions">
+              <Show
+                when={confirming() === `erase-${item.computer}`}
+                fallback={
+                  <button
+                    type="button"
+                    class="phone-button phone-button--quiet"
+                    disabled={busy() || item.running}
+                    onClick={() => setConfirming(`erase-${item.computer}`)}
+                  >
+                    {item.action}
+                  </button>
+                }
+              >
+                <button
+                  type="button"
+                  class="phone-button phone-button--danger"
+                  disabled={busy() || item.running}
+                  onClick={() => void erase(item.computer)}
+                >
+                  Delete it
+                </button>
+                <button
+                  type="button"
+                  class="phone-button phone-button--quiet"
+                  disabled={busy()}
+                  onClick={() => setConfirming(undefined)}
+                >
+                  Cancel
+                </button>
+              </Show>
+            </div>
+          </div>
+        )}
+      </For>
       <Show
         when={live().length > 0}
         fallback={

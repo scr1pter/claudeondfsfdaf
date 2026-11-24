@@ -161,3 +161,98 @@ the worker's imports (`script/browser-imports.ts`) and must still find no Node o
 Runs: pending the Bun turn (`bun test --timeout 30000 src/phone/push-renewal.test.ts`, then
 `bun test --timeout 30000 src/phone/phone.test.ts` and `bun test --timeout 30000 src/phone/push.test.ts` from
 packages/app).
+
+## 2026-11-23, hosted-erase-rebuild-ui
+
+**The gap.** The API deletes a computer and its disk (`POST /api/hosted/computers {computer, action: "erase"}` in
+`api/_lib/hosted-api.ts`, `eraseHostedComputer` in `api/_lib/hosted-sessions.ts`), and the computers list answers
+`rebuild: true` for an included computer below the image floor (`hostedComputers`, H2a). No client sent erase
+(`hosted-requests.ts` had the `computers` GET only, and no screen read it), so nothing showed `rebuild`, and a person
+whose computers were all below the floor could only read the start's refusal ("This cloud computer needs to be
+rebuilt."), with no way to rebuild. No browser spec covered the kept files' "Download your files" offer either.
+
+**Lead rulings applied.** Erase and `rebuild` are built in today's screens: the Signature app map redraws the desktop
+cloud bar but says to build its one-line states from the code, and the phone is not in the canvas, so the redesign
+copies this code. Further rulings, recorded here:
+
+- "Delete this computer" is offered only on a computer that answers `rebuild: true`, the one case the server's own
+  comment names for it ("An ended plan's kept disk, or a computer the plan no longer includes, can only be downloaded,
+  so nothing asks to erase it"). Deleting a healthy computer stays off the screens.
+- The confirmation is the screens' own two-step pattern, as Stop and "Download your files" already are: the first tap
+  shows "Delete this computer? Its disk and files are deleted. This cannot be undone." with "Delete it" and "Cancel";
+  nothing is sent before "Delete it". Not a modal dialog.
+- The button waits (disabled, with "A session is running on it. Stop the session first.") while the computers list says
+  the computer runs a session or a live session in the status is on it. vectordev.ai still decides: its 409
+  `HOSTED_SESSION_RUNNING` shows in its own words.
+- The computers list is read when the cloud computer first shows (desktop) or the page opens (phone), after each
+  action, and on the desktop when a start is refused with `HOSTED_REBUILD_REQUIRED`; never at the status's cadence,
+  since the list and the status share the 600-an-hour `hosted-read` limit. Only while the plan includes the cloud
+  computer (an ended plan's page never asks).
+- After a deletion the desktop shows a toast ("Computer deleted", then the copy below), since its line leaves the bar
+  once the list is read again; the phone shows the same words at the top of the page.
+
+**The change.**
+
+- `packages/app/src/features/cloud/hosted/hosted-requests.ts`: request kind `erase` → `POST /api/hosted/computers`
+  with exactly `{computer, action: "erase"}`, the computer a whole number 1..3 (`LIMITS.computers`, the server's
+  `MAX_COMPUTERS`). The desktop's main process sends every screen request through `hostedRoute`
+  (`packages/desktop/src/main/hosted-client.ts`), so it needs no change.
+- `packages/app/src/features/cloud/hosted/hosted-model.ts`: `decodeComputers` (lenient; no generation is kept),
+  `rebuildView` (one item per `rebuild: true` computer, naming the computer when the account has several), `decodeErase`,
+  and the copy: `REBUILD_LINE` "This computer needs to be rebuilt before it can run a job. Delete it to rebuild it; its
+  files are deleted.", `ERASE_ACTION` "Delete this computer", `ERASE_CONFIRM`, `ERASE_WAIT` and `ERASE_DONE` "The
+  computer and its files were deleted. Vector makes it again for your next job." No amount, no promise.
+- `packages/app/src/features/cloud/hosted/hosted-composer.tsx`: the window-shared computers list beside the shared
+  status (`readComputers`), `rebuild` on `useHostedComputer`, one quiet row per computer to rebuild in the bar
+  (`data-component="hosted-rebuild"`), and the start dialog reading the list again on `HOSTED_REBUILD_REQUIRED`.
+- `packages/app/src/phone/routes/computer.tsx`: the same rows (`data-component="phone-rebuild"`) through the phone's API
+  helper.
+
+**Tests.**
+
+- `packages/app/src/features/cloud/hosted/hosted-requests.test.ts`: "deleting a computer (H2a's rebuild) names one
+  computer and the erase action, nothing else" (the body for 1..3, extra fields dropped, 0, 4, 1.5, "1", missing,
+  null, -1 and NaN refused).
+- `packages/app/src/features/cloud/hosted/hosted-model.test.ts`, describe "rebuilds (H2a)": "the computers list is read
+  leniently, and keeps no generation"; "the rebuild line and the delete show only for a computer that answers rebuild:
+  true"; "a computer with a session on it waits: from the list, or from a live session in the status"; "a deletion's
+  answer names the computer; a refusal shows vectordev.ai's own words". The file's copy guard ("no amount, price or
+  token count; no GitHub or Actions; no promise") reads the new copy and the phone page.
+- `test/hosted-clients.test.ts`, describe "deleting a computer to rebuild it, from the screens (H2a)": "the list says
+  which computer to rebuild; the erase waits while a session runs, then deletes it" (the real route with the floor set:
+  `rebuild: true` while a session runs, the erase refused 409 in the server's words, then deleted, and the list no
+  longer asks); "the phone's website session is accepted for both, and a bad computer number never leaves the screens".
+  `send` now routes `/api/hosted/computers` to `handleHostedComputers`.
+- New `packages/app/e2e/regression/hosted-kept-files.spec.ts` with the new fixture
+  `packages/app/e2e/fixtures/hosted-kept-files.html` and `.jsx` (new test files beside the listed spec; no other wave-B
+  branch or open PR names them): the phone's real Cloud computer page against `/api/hosted/*` answered by the spec. "an
+  ended plan's kept files: Download your files asks first, starts once, then Open the download"; "a computer to rebuild:
+  the line, Delete this computer confirmed first, the server's words, then the erase"; "a computer to rebuild with a
+  session on it: Delete this computer waits". The spec is not added to `packages/app/e2e/tsconfig.json`, which PR #73
+  touches; Playwright runs it from `testDir` (Vector Codium's browser picker takes specs a branch adds), but
+  `typecheck:e2e` does not cover it until that list is folded in after #73.
+
+Red-before: revert `hosted-requests.ts` and `hosted-model.ts` (and the two screens) to origin/main; the requests case
+fails (`erase` maps to nothing), the model file fails to import the new names, the hosted-clients cases fail ("the
+screens may not send"), and the e2e rebuild cases find no row. The kept-files e2e case covers existing behaviour (H1c)
+and passes before and after; it is the browser spec the item asked for. Mutation: drop the rebuild branch (remove
+`.filter((item) => item.rebuild)` in `rebuildView`); "the rebuild line and the delete show only for a computer that
+answers rebuild: true" fails.
+
+Runs: pending the Bun turn (`bun test --timeout 30000 src/features/cloud/hosted/hosted-requests.test.ts` and
+`bun test --timeout 30000 src/features/cloud/hosted/hosted-model.test.ts` from packages/app;
+`bun test --timeout 30000 test/hosted-clients.test.ts` from the repo root; then `src/phone/phone.test.ts`, whose copy
+rules read `routes/computer.tsx`). The e2e spec runs in CI (Vector Codium, `browser_specs` naming
+`hosted-kept-files.spec.ts`); not run locally.
+
+## Lane pointers to fold back
+
+For the fold-back after merge (wave-b-lane-pointers); this branch writes only into the lane docs it lists.
+
+- `docs/vector/build/codium-deviations.md`, A38 ("A38 phone app shell"): the phone's service worker now handles
+  `pushsubscriptionchange` (re-subscribes with the old key, the app registers it at its next start, a stale note on the
+  Alerts page when that fails); `v2-p0/codium-app-fixes.md`, "phone-pushsubscriptionchange".
+- `docs/vector/build/codium-a38-phone-app-notes.md:78` ("`pushsubscriptionchange` is not handled: the worker has no
+  session to re-register with. Opening Alerts again re-registers."): now handled; the same pointer.
+- `docs/vector/build/codium-a42-remote-phone-notes.md:102` ("`pushsubscriptionchange` is still not handled (A38's
+  note)"): now handled; the same pointer.

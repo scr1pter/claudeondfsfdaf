@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { Hosted } from "../packages/schema/src/hosted"
 import {
+  decodeComputers,
   decodeDownload,
+  decodeErase,
   decodeHostedStatus,
   decodeJob,
   decodeJobs,
@@ -13,6 +15,8 @@ import {
   handoffLine,
   hostedErrorText,
   keptView,
+  REBUILD_LINE,
+  rebuildView,
   sessionControls,
   stateLabel,
 } from "../packages/app/src/features/cloud/hosted/hosted-model"
@@ -22,7 +26,13 @@ import {
   viewerLinkAllowed,
   type HostedRequest,
 } from "../packages/app/src/features/cloud/hosted/hosted-requests"
-import { handleHostedHeartbeat, handleHostedSessionAction, handleHostedSessions, handleHostedStatus } from "../api/_lib/hosted-api"
+import {
+  handleHostedComputers,
+  handleHostedHeartbeat,
+  handleHostedSessionAction,
+  handleHostedSessions,
+  handleHostedStatus,
+} from "../api/_lib/hosted-api"
 import { HANDOFF_ALERT_GAP_MS, HANDOFF_ALERT_TITLE, handoffAlertHook } from "../api/_lib/hosted-handoff"
 import { HOSTED_JOB_SCRIPTS, type JobOptions } from "../api/_lib/hosted-jobs"
 import { handleHostedJobs } from "../api/_lib/hosted-jobs-api"
@@ -99,6 +109,8 @@ async function send(w: HostedWorld, request: HostedRequest, authorization = w.de
   if (route.path === "/api/hosted/sessions") return invoke((req, res) => handleHostedSessions(req, res, w.options), input)
   if (route.path === "/api/hosted/status") return invoke((req, res) => handleHostedStatus(req, res, w.options), input)
   if (route.path === "/api/hosted/jobs") return invoke((req, res) => handleHostedJobs(req, res, jobOptions(w)), input)
+  if (route.path === "/api/hosted/computers")
+    return invoke((req, res) => handleHostedComputers(req, res, w.options), input)
   throw new Error(`no route in this test for ${route.path}`)
 }
 
@@ -367,6 +379,51 @@ describe("the download-only start from the screens (H1c)", () => {
       expect({ file, gated: gate >= 0, asks }).toEqual({ file, gated: true, asks: true })
       expect(text).toContain("DOWNLOAD_CONFIRM")
     }
+  })
+})
+
+// v2 item hosted-erase-rebuild-ui: a computer below the image floor (H2a) is listed with `rebuild: true`, and the
+// screens' erase request is its only rebuild. The route takes exactly what the screens send.
+describe("deleting a computer to rebuild it, from the screens (H2a)", () => {
+  /** A refusal as the screens show it: vectordev.ai's own words. */
+  const refusal = (answer: { status: number; body: { error?: { code?: string; message?: string } } }) =>
+    hostedErrorText({ status: answer.status, code: answer.body.error?.code, message: answer.body.error?.message })
+
+  test("the list says which computer to rebuild; the erase waits while a session runs, then deletes it", async () => {
+    const w = await hostedWorld(ledger)
+    const session = await startOne(w)
+    expect((await beat(w, session.id, { booted: true, generation: 2 })).status).toBe(200)
+    process.env.VECTOR_HOSTED_MIN_GENERATION = "3"
+
+    const busy = decodeComputers((await send(w, { kind: "computers" })).body)
+    expect(busy).toEqual([{ computer: 1, running: true, included: true, rebuild: true }])
+    expect(rebuildView(busy)).toMatchObject([{ computer: 1, running: true, line: REBUILD_LINE }])
+    const refused = await send(w, { kind: "erase", computer: 1 })
+    expect([refused.status, refused.body.error?.code]).toEqual([409, "HOSTED_SESSION_RUNNING"])
+    expect(refusal(refused)).toBe("A session is running on this computer. Stop it first.")
+
+    expect(decodeSessionAnswer((await send(w, { kind: "stop", id: session.id })).body)?.state).toBe("ended")
+    const idle = decodeComputers((await send(w, { kind: "computers" })).body)
+    expect(idle).toEqual([{ computer: 1, running: false, included: true, rebuild: true }])
+    expect(rebuildView(idle)).toMatchObject([{ computer: 1, running: false }])
+
+    const erased = await send(w, { kind: "erase", computer: 1 })
+    expect(erased.status).toBe(200)
+    expect(decodeErase(erased.body)).toEqual({ computer: 1, deleted: true })
+    const after = decodeComputers((await send(w, { kind: "computers" })).body)
+    expect(after).toEqual([{ computer: 1, running: false, included: true, rebuild: false }])
+    expect(rebuildView(after)).toEqual([])
+  })
+
+  test("the phone's website session is accepted for both, and a bad computer number never leaves the screens", async () => {
+    const w = await hostedWorld(ledger)
+    const phone = w.sessionToken()
+    expect(decodeComputers((await send(w, { kind: "computers" }, phone)).body)).toEqual([
+      { computer: 1, running: false, included: true, rebuild: false },
+    ])
+    expect(decodeErase((await send(w, { kind: "erase", computer: 1 }, phone)).body)?.computer).toBe(1)
+    for (const computer of [0, MAX_COMPUTERS + 1, 1.5])
+      await expect(send(w, { kind: "erase", computer })).rejects.toThrow("the screens may not send")
   })
 })
 

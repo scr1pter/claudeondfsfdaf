@@ -20,6 +20,7 @@ export type HostedRequest =
   | { kind: "viewer"; id: string; mode: "view" | "control" }
   | { kind: "download"; id: string }
   | { kind: "download-start"; computer: number }
+  | { kind: "erase"; computer: number }
   | { kind: "estimate"; size: HostedSize; minutes: number }
   | { kind: "jobs" }
   | { kind: "job"; id: string }
@@ -123,6 +124,14 @@ export function hostedRoute(input: unknown): HostedRoute | undefined {
       return computer === undefined
         ? undefined
         : { path: "/api/hosted/sessions", method: "POST", body: { mode: "download", computer } }
+    }
+    case "erase": {
+      // Deleting one computer and its disk (H2a: the only rebuild of a computer below the image floor), sent only once
+      // the person confirmed it. vectordev.ai refuses it while a session runs on that computer.
+      const computer = whole(value.computer, 1, LIMITS.computers)
+      return computer === undefined
+        ? undefined
+        : { path: "/api/hosted/computers", method: "POST", body: { computer, action: "erase" } }
     }
     case "viewer":
       return SESSION.test(id) && (value.mode === "view" || value.mode === "control")

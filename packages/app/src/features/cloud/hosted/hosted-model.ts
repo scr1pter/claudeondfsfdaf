@@ -13,6 +13,10 @@
 // offer per computer: "Download your files" starts a download-only session, which packs the disk; its progress shows
 // as a live session; once its files are ready, "Open the download" hands over the usual link. The offer names a count
 // of days, never an amount, and promises no time.
+//
+// Rebuilds (H2a). A computer whose image is below the server's floor answers `rebuild: true` in the computers list, and
+// no job starts on it until it is made again. Deleting it (and its disk) is the only rebuild: the screens show one line
+// for each such computer and "Delete this computer", confirmed first, never while a session runs on it.
 
 import {
   downloadLinkAllowed,
@@ -381,6 +385,81 @@ export function decodeDownload(body: unknown, site?: string) {
   if (body.ready === false) return { ready: false as const }
   if (body.ready !== true || !downloadLinkAllowed(body.url, site) || !time(body.expiresAt)) return undefined
   return { ready: true as const, url: body.url as string, expiresAt: body.expiresAt }
+}
+
+// ── Rebuilds (H2a) ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export const REBUILD_LINE =
+  "This computer needs to be rebuilt before it can run a job. Delete it to rebuild it; its files are deleted."
+export const ERASE_ACTION = "Delete this computer"
+export const ERASE_CONFIRM = "Delete this computer? Its disk and files are deleted. This cannot be undone."
+export const ERASE_WAIT = "A session is running on it. Stop the session first."
+export const ERASE_DONE = "The computer and its files were deleted. Vector makes it again for your next job."
+
+/** One of the account's computers, as `GET /api/hosted/computers` lists it (never its image generation). */
+export type HostedComputerInfo = { computer: number; running: boolean; included: boolean; rebuild: boolean }
+
+/** The computers list, read leniently: an entry without a valid number is dropped; a repeat keeps its first. */
+export function decodeComputers(body: unknown): HostedComputerInfo[] | undefined {
+  if (!isRecord(body) || !Array.isArray(body.computers)) return undefined
+  const seen = new Set<number>()
+  return list(body.computers, (item) => {
+    if (!isRecord(item)) return undefined
+    const computer = item.computer
+    if (typeof computer !== "number" || !Number.isSafeInteger(computer) || computer < 1 || computer > LIMITS.computers)
+      return undefined
+    if (seen.has(computer)) return undefined
+    seen.add(computer)
+    const rebuild = item.rebuild === true
+    return { computer, running: item.running === true, included: item.included === true, rebuild }
+  })
+}
+
+export type RebuildItem = {
+  computer: number
+  /** A session runs on it now: "Delete this computer" waits (vectordev.ai refuses it then too). */
+  running: boolean
+  line: string
+  action: string
+  confirm: string
+  note?: string
+}
+
+/**
+ * One line per computer that must be rebuilt (`rebuild: true`, H2a), and nothing for any other computer. With several
+ * computers each line names its computer. A computer counts as running when the list says so or a live session in the
+ * status is on it (the status is read more often than the list).
+ */
+export function rebuildView(
+  computers: readonly HostedComputerInfo[] | undefined,
+  live: readonly Pick<HostedSession, "computer">[] = [],
+): RebuildItem[] {
+  const all = computers ?? []
+  const many = all.length > 1
+  return all
+    .filter((item) => item.rebuild)
+    .map((item) => {
+      const running = item.running || live.some((session) => session.computer === item.computer)
+      return {
+        computer: item.computer,
+        running,
+        line: many ? `Computer ${item.computer}: ${REBUILD_LINE}` : REBUILD_LINE,
+        action: many ? `Delete computer ${item.computer}` : ERASE_ACTION,
+        confirm: many
+          ? `Delete computer ${item.computer}? Its disk and files are deleted. This cannot be undone.`
+          : ERASE_CONFIRM,
+        ...(running ? { note: ERASE_WAIT } : {}),
+      }
+    })
+}
+
+/** A deletion's answer: which computer went, and whether the provider still had it. */
+export function decodeErase(body: unknown) {
+  if (!isRecord(body) || typeof body.deleted !== "boolean") return undefined
+  const computer = body.computer
+  if (typeof computer !== "number" || !Number.isSafeInteger(computer) || computer < 1 || computer > LIMITS.computers)
+    return undefined
+  return { computer, deleted: body.deleted }
 }
 
 // ── Copy ───────────────────────────────────────────────────────────────────────────────────────────────────────────

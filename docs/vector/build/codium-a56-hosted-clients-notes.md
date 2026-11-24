@@ -143,3 +143,13 @@ and not in the plan (`keptCandidate`), so allowlisted accounts see nothing befor
 gives the link's own end, for job sessions too. The phone now starts download-only sessions (no ceiling: no job runs);
 "The phone does not start or queue jobs" above still holds for jobs. `codium-deviations.md` "Codium finish: H1 clients
 (15 Nov 2026)".
+
+**Status, 23 Nov 2026 (branch `codium-app-fixes`, v2 item hosted-erase-rebuild-ui).** The clients now read the
+computers list and send the erase request (`{kind: "erase", computer}` → `POST /api/hosted/computers {computer,
+action: "erase"}`). A computer that answers `rebuild: true` (H2a) shows one line in the desktop's bar and on the phone's
+Cloud computer page, "This computer needs to be rebuilt before it can run a job. Delete it to rebuild it; its files are
+deleted.", with "Delete this computer" confirmed first and waiting while a session runs on it (the server's 409 shows in
+its own words). Only a computer to rebuild is offered the delete. The list is read when the cloud computer first shows,
+after each action and after a start refused for a rebuild, never at the status's cadence. New browser spec
+`packages/app/e2e/regression/hosted-kept-files.spec.ts` covers the kept files' offer and the rebuild. Evidence and
+rulings: `v2-p0/codium-app-fixes.md`.
