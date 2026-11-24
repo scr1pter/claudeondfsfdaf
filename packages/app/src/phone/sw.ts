@@ -1,20 +1,29 @@
 import { readAlertKey } from "./alert-keys"
 import { clickTarget, decodePushPayload, notificationFor, openAlert } from "./alerts"
+import type { PushManagerLike, SubscriptionLike } from "./push"
+import { browserRenewalStore, renewSubscription } from "./push-renewal"
 
-// The phone app's one service worker (WP A38), registered for the whole phone origin. It shows phone alerts and opens
-// the app where a tap points. It has no fetch handler: pages, the API and the live views always come from the network,
-// so nothing an account sees is cached on the phone, and a deploy reaches the next load. The build bundles it into one
-// classic script, /phone/sw.js.
+// The phone app's one service worker (WP A38), registered for the whole phone origin. It shows phone alerts, opens
+// the app where a tap points, and renews the push subscription when the browser changes it. It has no fetch handler:
+// pages, the API and the live views always come from the network, so nothing an account sees is cached on the phone,
+// and a deploy reaches the next load. The build bundles it into one classic script, /phone/sw.js.
 //
 // The DOM typings the app compiles against do not include a worker's scope, so it declares the little it uses.
 
 type Extendable = { waitUntil(promise: Promise<unknown>): void }
 type PushEventLike = Extendable & { data: { text(): string } | null }
 type NotificationEventLike = Extendable & { notification: { data: unknown; close(): void } }
+type SubscriptionChangeEventLike = Extendable & {
+  oldSubscription?: SubscriptionLike | null
+  newSubscription?: SubscriptionLike | null
+}
 type WindowClientLike = { url: string; focus(): Promise<unknown>; navigate(url: string): Promise<unknown> }
 type WorkerScope = {
   location: { origin: string }
-  registration: { showNotification(title: string, options: Record<string, unknown>): Promise<void> }
+  registration: {
+    showNotification(title: string, options: Record<string, unknown>): Promise<void>
+    pushManager?: PushManagerLike
+  }
   clients: {
     claim(): Promise<void>
     matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<readonly WindowClientLike[]>
@@ -24,6 +33,7 @@ type WorkerScope = {
   addEventListener(type: "install" | "activate", listener: (event: Extendable) => void): void
   addEventListener(type: "push", listener: (event: PushEventLike) => void): void
   addEventListener(type: "notificationclick", listener: (event: NotificationEventLike) => void): void
+  addEventListener(type: "pushsubscriptionchange", listener: (event: SubscriptionChangeEventLike) => void): void
 }
 
 const worker = self as unknown as WorkerScope
@@ -60,4 +70,23 @@ worker.addEventListener("notificationclick", (event) => {
       return open.focus()
     })(),
   )
+})
+
+// The browser changed or dropped this phone's push subscription. The worker subscribes again with the server key the
+// phone already used (no network needed) and leaves the new subscription for the app to register at its next open, or
+// a note for the Alerts page that alerts stopped (push-renewal.ts). Wrapped, and the renewal never throws, so a fault
+// here never blocks a push or a tap.
+worker.addEventListener("pushsubscriptionchange", (event) => {
+  try {
+    event.waitUntil(
+      renewSubscription({
+        oldSubscription: event.oldSubscription,
+        newSubscription: event.newSubscription,
+        pushManager: worker.registration.pushManager,
+        store: browserRenewalStore(),
+      }).catch(() => undefined),
+    )
+  } catch {
+    // Nothing more to do: the Alerts page offers to turn alerts on again.
+  }
 })

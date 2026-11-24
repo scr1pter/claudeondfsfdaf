@@ -84,3 +84,80 @@ Mutation: make `answering` ignored (`answered` always false); the first case fai
 
 Runs: pending the Bun turn (`bun test --timeout 30000 src/context/helper-phone-alert.test.ts` and
 `bun test --timeout 30000 src/context/permission-answering.test.ts` from packages/app).
+
+## 2026-11-23, phone-pushsubscriptionchange
+
+**The gap.** The phone's service worker (`packages/app/src/phone/sw.ts`) listened to install, activate, push and
+notificationclick only. When the browser rotates or drops the phone's push subscription it fires
+`pushsubscriptionchange`; nothing heard it, so the server kept the dead endpoint (deleted only on the push service's
+next 410) and the phone stopped alerting without a word, while the Alerts page just showed "off".
+
+**Lead ruling applied.** Re-subscribe in the worker with the old VAPID key, register on the next open, and show a stale
+notice if that fails. Further rulings, recorded here:
+
+- The record lives in an IndexedDB database of its own, `vector-phone-push` (store `renewal`, key `current`), not in
+  the alert keys' database `vector-phone`: a new store there would bump the version of the database the worker reads on
+  every push. A42 made the same call for `vector-phone-remote` (`codium-deviations.md`, A42).
+- The record is cleared on sign-out (`app.tsx` `leave`, beside `forgetAlertKeys`), so a later sign-in never registers a
+  renewal made under the earlier one, and when the person turns alerts on or off on the Alerts page (the stale note has
+  then done its job).
+- A registration the server refuses (any status but 0, 401, 408, 429 or 5xx: a lapsed plan's 402, an invalid
+  subscription's 400, a refused origin's 403) turns the record `stale`, so the Alerts page offers to turn alerts on
+  again, and turning them on says why in plain words (`alertsErrorText`). A retryable failure keeps it pending for the
+  next start.
+- The old endpoint is deleted (`DELETE /api/notify/subscribe {endpoint}`) only after the new subscription is
+  registered, and only when it differs. A failed delete still clears the record: the push service's 410 removes the old
+  endpoint on the next send.
+- With no `newSubscription` in the event and no server key on the old subscription, the worker takes the browser's
+  current subscription when there is one; otherwise the record is stale.
+- While the record is stale the page shows the switch as off even if the browser still holds a subscription (one the
+  server refused); "Turn on alerts" then reuses a same-key subscription and registers it again (`turnOnAlerts`).
+
+**The change.**
+
+- New `packages/app/src/phone/push-renewal.ts` (a new pure module beside the listed files; no other wave-B branch or
+  open PR names it): `renewSubscription` (the worker's side), `registerPending` (the app's side), `browserRenewalStore`,
+  `decodeRenewal`, `renewalNotice` and `STALE_NOTICE`. It imports only types, since the worker is bundled on its own
+  without path aliases (`src/phone/build.ts`). Neither function throws, and every storage call goes through a wrapper,
+  so a store that rejects or throws never fails the worker's or the app's call.
+- `packages/app/src/phone/sw.ts`: declares the event and `registration.pushManager` locally, as the file does for the
+  others, and adds the `pushsubscriptionchange` listener: `event.waitUntil(renewSubscription(…).catch(() => undefined))`
+  inside try/catch, so a fault never blocks push or notificationclick handling. Still no fetch handler.
+- `packages/app/src/phone/app.tsx`: `Signed` calls `registerPending` on mount with the same refreshed-session
+  `phoneApi` wrapper Remote uses; `leave` clears the record.
+- `packages/app/src/phone/routes/notifications.tsx`: reads the record; while it is stale, shows "Alerts stopped on this
+  phone. Turn them on again." above the switch; turning alerts on or off clears it.
+
+**Tests.** New `packages/app/src/phone/push-renewal.test.ts` (beside `push.test.ts`, which is unchanged; no other
+wave-B branch or open PR names the new file). Fakes only: the browser's push manager, the record's storage, and the
+site's API behind the real `phoneApi` (the wiring `app.tsx` uses), so the wire bodies and the bearer header are checked.
+No push service and no network.
+
+- "renewal without a new subscription subscribes again with the old key and keeps it pending"
+- "a new subscription the event already carries is kept pending without subscribing again"
+- "a subscribe failure keeps a stale record, and the Alerts page says alerts stopped" (also: no key and no current
+  subscription)
+- "storage that throws never makes the renewal throw" (a store that rejects, one that throws, and no push manager)
+- "a pending subscription is posted once, the old endpoint deleted and the record cleared"
+- "a failed delete of the old endpoint still clears the record; no old endpoint means no delete"
+- "a registration Vector cannot take now stays pending for the next start, and nothing is deleted" (offline, 401, 429,
+  503)
+- "a registration the server refuses turns stale, so the Alerts page offers to turn alerts on again" (402)
+- "storage that throws never makes the registration throw, and a stale record is not registered"
+- "a stored record is read leniently: anything malformed reads as no record"
+- Sources: "the service worker handles pushsubscriptionchange inside waitUntil, with a catch"; "the app registers a
+  pending renewal at start; sign-out and the Alerts switch clear the record".
+
+Red-before: delete `push-renewal.ts` and revert `sw.ts`, `app.tsx` and `routes/notifications.tsx` to origin/main; the
+file fails to import, and with the module alone restored the two source cases fail (no listener, no `registerPending`,
+no clears). Mutations: (1) skip the DELETE (drop the `if (record.oldEndpoint …)` statement in `registerPending`): "a
+pending subscription is posted once, the old endpoint deleted and the record cleared" fails; (2) skip storing (drop
+`await quietly(() => input.store.write(record))` in `renewSubscription`): "renewal without a new subscription subscribes
+again with the old key and keeps it pending" and "a subscribe failure keeps a stale record…" fail.
+
+Not covered here: a real browser's `pushsubscriptionchange` (no push service in tests). `src/phone/phone.test.ts` walks
+the worker's imports (`script/browser-imports.ts`) and must still find no Node or Bun module.
+
+Runs: pending the Bun turn (`bun test --timeout 30000 src/phone/push-renewal.test.ts`, then
+`bun test --timeout 30000 src/phone/phone.test.ts` and `bun test --timeout 30000 src/phone/push.test.ts` from
+packages/app).

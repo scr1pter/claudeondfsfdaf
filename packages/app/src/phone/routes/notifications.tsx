@@ -1,7 +1,8 @@
-import { createResource, createSignal, Match, Switch } from "solid-js"
+import { createResource, createSignal, Match, Show, Switch } from "solid-js"
 import { PHONE_SW_SCOPE } from "../config"
 import { alertsSupport } from "../environment"
 import { alertsErrorText, alertsState, turnOffAlerts, turnOnAlerts, type PushDeps, type PushManagerLike } from "../push"
+import { browserRenewalStore, renewalNotice } from "../push-renewal"
 import { planNotice } from "../status"
 import { InstallCard, Notice, Panel, type RouteProps } from "./parts"
 
@@ -19,11 +20,17 @@ export function browserPush(): PushDeps {
 }
 
 // Phone alerts on this phone (WP A38). Which events a computer sends is chosen on that computer, in Settings →
-// Notifications; the server's own alerts are titles only (P7).
+// Notifications; the server's own alerts are titles only (P7). When the browser changed the phone's subscription and it
+// could not be renewed (push-renewal.ts), the page says alerts stopped and offers to turn them on again, even while
+// the browser still holds a subscription the server refused.
 export function NotificationsRoute(props: RouteProps) {
   const support = alertsSupport(props.environment)
   const deps = support === "ready" ? browserPush() : undefined
   const [state, { mutate }] = createResource(() => deps && alertsState(deps))
+  const renewal = browserRenewalStore()
+  const [record, { mutate: setRecord }] = createResource(() => renewal.read().catch(() => undefined))
+  const stale = () => renewalNotice(record.latest)
+  const shown = () => (stale() && state() === "on" ? "off" : state())
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal<string>()
 
@@ -34,6 +41,9 @@ export function NotificationsRoute(props: RouteProps) {
     try {
       if (on) await turnOnAlerts(props.session, deps)
       else await turnOffAlerts(props.session, deps)
+      // Turned on or off by the person: the note that alerts stopped has done its job.
+      await renewal.clear().catch(() => undefined)
+      setRecord(undefined)
       mutate(await alertsState(deps))
     } catch (cause) {
       setProblem(alertsErrorText(cause))
@@ -45,6 +55,9 @@ export function NotificationsRoute(props: RouteProps) {
   return (
     <Panel title="Alerts">
       <Notice text={planNotice(props.status)} />
+      <Show when={support === "ready"}>
+        <Notice text={stale()} />
+      </Show>
       <Switch>
         <Match when={support === "install-first"}>
           <InstallCard
@@ -55,10 +68,10 @@ export function NotificationsRoute(props: RouteProps) {
         <Match when={support === "unsupported"}>
           <p>This browser cannot receive alerts. On iPhone and iPad they need iOS 16.4 or later.</p>
         </Match>
-        <Match when={state() === "denied"}>
+        <Match when={shown() === "denied"}>
           <p>Notifications for Vector are off in this phone's settings. Turn them on there, then come back.</p>
         </Match>
-        <Match when={state() === "on"}>
+        <Match when={shown() === "on"}>
           <p>
             This phone gets Vector alerts: a short title, such as the session's name, when an agent finishes or needs
             you.
@@ -72,7 +85,7 @@ export function NotificationsRoute(props: RouteProps) {
             Turn off alerts on this phone
           </button>
         </Match>
-        <Match when={state() === "off"}>
+        <Match when={shown() === "off"}>
           <p>
             Get a short alert on this phone when an agent finishes or needs you: a title such as the session's name.
           </p>

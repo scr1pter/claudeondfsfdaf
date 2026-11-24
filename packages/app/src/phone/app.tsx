@@ -14,6 +14,7 @@ import {
   type PhoneSession,
 } from "./auth"
 import { forgetAlertKey, forgetAlertKeys, saveAlertKey } from "./alert-keys"
+import { browserRenewalStore, registerPending } from "./push-renewal"
 import { MANAGE_URL, PHONE_VERSION_URL, PLANS_URL, phonePath } from "./config"
 import { readEnvironment } from "./environment"
 import { phoneFeatures, planNotice, routeFromPath, routeShown, type PhoneRoute, type PhoneStatus } from "./status"
@@ -123,6 +124,10 @@ export function PhoneApp() {
   const leave = async (config: AuthConfig) => {
     await signOut(config, storage, fetch)
     await forgetAlertKeys().catch(() => undefined)
+    // A renewed subscription waiting to be registered was this account's: the next sign-in must not take it.
+    await browserRenewalStore()
+      .clear()
+      .catch(() => undefined)
     setPhase({ kind: "signed-out", config })
     navigate(phonePath())
   }
@@ -201,6 +206,13 @@ function Signed(props: {
       }),
   )
   const route = () => routeFromPath(props.path)
+  // A subscription the service worker renewed while the app was closed is registered now (push-renewal.ts).
+  onMount(() => {
+    void registerPending({
+      api: async (path, init) => phoneApi(path, (await props.freshSession()) ?? props.session, init),
+      store: browserRenewalStore(),
+    })
+  })
   onMount(() => {
     const onVisible = () => {
       if (document.visibilityState !== "visible") return
