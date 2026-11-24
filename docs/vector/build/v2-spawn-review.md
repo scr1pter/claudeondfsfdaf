@@ -301,7 +301,7 @@ A useful trick: `requireIsolation()` cannot be reset, but off Linux `launch` **a
 | S6-2 | **The beforeSpawn recheck runs before the owned spawn:** wrap `ChildProcessSpawner` in a test layer that appends `"spawn"` and records whether `OwnedProcess.options(command)` is defined. The `beforeSpawn` appends `"recheck"`. Expect `["recheck", "spawn"]` and owned set. Windows variant: inside `beforeSpawn`, assert `store.forParent(root.id)` is empty, which proves the hook runs before `background.start` and so before the holder starts. | test.yml, POSIX and Windows |
 | S6-3 | **A waiting recheck leaves no durable row:** while `beforeSpawn` blocks on a deferred, `store.forParent` and `shells.list` are both `[]`. After it proceeds, one row with a PID and `cleanup: "pending"` exists. | test.yml |
 | S6-4 | Interrupting the start fiber while `beforeSpawn` waits starts no process, writes no row and releases the slot. | test.yml |
-| S6-5 | The recheck runs before the isolation plan, for background shells, foreground shells, PTY and MCP. In an off-Linux child fixture with `requireIsolation()`, a dying `beforeSpawn` (or a refusing `McpComputerPolicy`) yields its own message, not REFUSAL, and starts nothing. Added in HF-2 for PTY and MCP; the shell halves remain with the spawn test lanes. The PTY half is `packages/core/test/pty/pty-required-isolation.test.ts`, which runs on Linux only because every PTY suite skips Windows. The MCP half is the policy case of `packages/engine/test/mcp/computer-policy-isolation.test.ts`, which runs on the Linux and Windows engine shards. On Linux the refusal that decides the order is the launch floor's loader-environment guard. | test.yml Linux unit (PTY); Linux and Windows engine shards (MCP); shells: spawn test lanes. Planned as test.yml macOS (and Windows), but test.yml has no macOS unit or engine lane |
+| S6-5 | The recheck runs before the isolation plan, for background shells, foreground shells, PTY and MCP. In an off-Linux child fixture with `requireIsolation()`, a dying `beforeSpawn` (or a refusing `McpComputerPolicy`) yields its own message, not REFUSAL, and starts nothing. Added in HF-2 for PTY and MCP; of the shell halves, the Windows background half was added on 21 November 2026 and the foreground-shell half on 22 November 2026 (addenda below), and the POSIX background half remains with the spawn test lanes. The PTY half is `packages/core/test/pty/pty-required-isolation.test.ts`, which runs on Linux only because every PTY suite skips Windows. The MCP half is the policy case of `packages/engine/test/mcp/computer-policy-isolation.test.ts`, which runs on the Linux and Windows engine shards. On Linux the refusal that decides the order is the launch floor's loader-environment guard. | test.yml Linux unit (PTY); Linux and Windows engine shards (MCP); Windows engine shard (Windows background shell); Linux and Windows engine shards (foreground shell); POSIX background shell: spawn test lanes. Planned as test.yml macOS (and Windows), but test.yml has no macOS unit or engine lane |
 | S6-6 | Hands' PTY ordering test (H pty-session.test.ts) and terminal mocks (H packages/engine/test/tool/terminal.test.ts:151, 1338) pass unchanged. | test.yml |
 | S6-7 | The MCP computer policy judges the configured command: a denied `[cmd, ...args]` is refused while isolation is required, and the refusal text is the policy's, not bwrap's argv or REFUSAL. No transport or process is created. Added in HF-2 as a child fixture, `packages/engine/test/fixture/mcp-required-isolation.ts`, run by `packages/engine/test/mcp/computer-policy-isolation.test.ts` on the Linux and Windows engine shards. The status error equals the policy's text, and no client or marker exists. With a loader environment the launch floor refuses on every host, so that variant decides the order on Linux; the inherited-environment variant decides it only on Windows (pending). The child uses no module mock, so it cannot see a transport being constructed; `computer-policy.test.ts`'s fake transport keeps covering that. | test.yml Linux and Windows engine shards (child fixture). Planned as the sandbox lane (Linux) or a child fixture off Linux |
 | S6-8 | `ipc-security.test.ts` keeps both new tests. A new test checks that `remote-changed` and `vault-changed` are not sent to a registered computer overlay. | test.yml |
@@ -724,5 +724,27 @@ The HF-8 note above is left as written; this closes what it left open.
   spawn, `shells.ts` start and the POSIX branch of `run`), and the one spawn carries `OwnedProcess.options`. With the
   pre-spawn recheck removed from the POSIX branch it fails. Skipped on Windows, where the ChildProcessSpawner is not
   used; the Windows order is "allowed authority rechecks bracket durable admission before the command starts".
-- **Owed:** S6-5's foreground-shell half (the ShellTool harness under `requireIsolation()` in a child) is not added
-  here. `hands-current-state.md` is left to the Hands lane, which records HF-2 there.
+- **Added 22 November 2026 (was owed here):** S6-5's foreground-shell half, the ShellTool harness under
+  `requireIsolation()` in a child, is `packages/engine/test/computer/shell-required-isolation-foreground.test.ts`
+  (addendum below). `hands-current-state.md` is left to the Hands lane, which records HF-2 there.
+
+## Addendum, 22 November 2026: S6-5's foreground-shell half
+
+Branch `native-isolation-qual`; the dated entry with the red/green plan is `docs/vector/build/v2-p0/native-isolation-qual.md`.
+
+- **S6-5, foreground-shell half: added.** `packages/engine/test/computer/shell-required-isolation-foreground.test.ts`
+  has two parent tests, "S6-5: a foreground shell's after-screen recheck refuses before the isolation plan and starts
+  nothing" and "S6-5: a foreground shell's lease recheck refuses before the isolation plan and starts nothing". Each
+  starts its own child (`VECTOR_TEST_SHELL_FOREGROUND_REQUIRED_ISOLATION=1` or `=lease`) with the background case's
+  25 s kill and 30 s budget. The child calls `requireIsolation()`, gives the ShellTool the real CrossSpawnSpawner behind
+  a recording wrapper, and changes the computer state in the `shell.env` hook: after admission (which runs the same
+  recheck, `tool/shell.ts:1899-1900`), before the pre-spawn recheck (`:2017`). It asserts the recheck's own message
+  (the after-screen "fresh Allow once" refusal, or "Use the computer tool"), not `REFUSAL` nor the floor's text. It also
+  asserts zero recorded spawns, no marker file, and that the floor itself would refuse the same command and
+  environment. Off Linux the deciding refusal is `REFUSAL`; on Linux, where the held floor plans a command plainly, the
+  hook adds a loader variable, so the floor's loader-environment guard decides, as in the MCP half. Mutation: with
+  `yield* beforeSpawn` moved below `spawner.spawn(command)` both cases fail, because the spawn is recorded and the
+  floor's refusal is the cause. The Windows background inversion above is unchanged: there `REFUSAL` still wins at
+  admission, by design.
+
+Both native build switches and FLOOR stay false; no production activation is authorized by this addendum.
