@@ -748,3 +748,25 @@ Branch `native-isolation-qual`; the dated entry with the red/green plan is `docs
   admission, by design.
 
 Both native build switches and FLOOR stay false; no production activation is authorized by this addendum.
+
+## Addendum, 23 November 2026: §6 Q2 ruled refuse; S10-1 and S10-2's refuse option in the native lane
+
+Branch `native-isolation-qual`; the dated entry is `docs/vector/build/v2-p0/native-isolation-qual.md`. This adds to
+the sections above without rewriting them.
+
+- **§6 Q2: refuse (lead ruling, wave B).** This closes "§6 Q2: delegate versus refuse is still the native lane's or
+  the owner's call" in the 15 November addendum. Native plus `OwnedProcess` stays refused before any process exists
+  (`packages/core/src/cross-spawn-spawner.ts:409-412`, the throw at `:412`); no `delegate` is added to
+  `owned-process.ts`, so S10-2's delegate option is not built.
+- **S10-2, refuse option: added to the native lane, not yet dispatched.** The native Shell fixtures gain an `owned`
+  baseline round (`packages/engine/test/fixture/native-shell-engine.ts`): the spawner's own `REFUSAL` for an owned
+  command, then `ShellJobs.LIMIT` + 1 background starts that each die with the spawn refusal, every job row's cleanup
+  `confirmed`, and `full()` false, so the slot is released each time. This is also S10-3's shape for a refusal before
+  `launch`; S10-3's spawn-error-after-launch half stays open.
+- **S10-1: added to the native lane, not yet dispatched.** The engine fixture records every `process.kill` whose PID
+  is 0 or below during the rounds and refuses after any round that saw one; the host requires a zero count in the
+  engine summary. Under the native plan the only signaler is `nativeOwner`'s `send`, which is `killOne` (`:468`).
+- Both are also tied by source in `native-shell-ci/policy.test.ts` ("the owned refusal round and the one-signaler spy
+  are part of every baseline cell"), which test.yml runs.
+
+Both native build switches and FLOOR stay false; no production activation is authorized by this addendum.

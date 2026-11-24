@@ -595,4 +595,41 @@ that cell at that head.
   (`packages/core/src/cross-spawn-spawner.ts:405-411`, the throw at `:411`).
 - No runtime, environment or configuration switch was added in this lane.
 
+### 23 November 2026: §6 Q2 ruled, the pins checked, the owned round and S10-1 added, `/proc` blocked (item 27)
+
+Branch `native-isolation-qual`, cut from `main` `ab4b352d4`; the dated entry is
+`docs/vector/build/v2-p0/native-isolation-qual.md`. This adds to the sections above without rewriting them.
+
+- **Spawn review §6 Q2: refuse (lead ruling, wave B).** Native plus `OwnedProcess` stays refused before any process
+  exists (`packages/core/src/cross-spawn-spawner.ts:409-412` on `ab4b352d4`, the throw at `:412`). The delegate is not
+  built.
+- **"A reviewed reader re-pin before any native dispatch after a merge": closed for `main`.** `READER_SHA`
+  (`native-shell-ci/common.ts:11`) is `33c834a9…a762`, and the sha256 of `packages/core/src/directory-identity.ts` at
+  `ab4b352d4` is the same value. The re-pin is `7659d81a5`, after the reader's last change `b0752dda5` (comment only);
+  see `native-qualify-notes.md`, D95. `CATALOG_SHA` (`:12`) also matches `packages/web/public/models/api.json`. Both
+  are rechecked before each dispatch. Step 12 is still per SHA: the re-pinned reader has no step-12 run of record on
+  `main`.
+- **The native `owned` refusal case: added, not yet run.** `CASES` ends with `owned`
+  (`native-shell-payload.ts`); its engine round checks the spawner's own `REFUSAL` for an owned command, then nine
+  `ShellJobs.start` calls that each die with the spawn refusal, nine job rows with cleanup `confirmed`, and `full()`
+  false. The host checks the round and records it as `ownedRefusal` in the receipt.
+- **S10-1: added, not yet run.** The engine fixture records every `process.kill` with a PID of 0 or below and refuses
+  after any round that saw one; the host requires the summary's `groupSignals` to be 0.
+- **The engine sandbox `/proc` decision: blocked, not built.** The candidate (`--unshare-pid --proc /proc
+  --remount-ro /proc` in `ProcessIsolation.engineArguments`, `packages/core/src/process-isolation.ts:228-231`) puts
+  the engine, and with it the native holder it starts, in a private PID namespace. The holder then checks the broker by
+  `SO_PEERCRED` (`entry.py:334`), which reports PID 0 for a peer outside its PID namespace, and enters the keeper's
+  PID namespace with `setns` (`:767`), which the kernel allows only into the caller's own PID namespace or a
+  descendant; the keeper's is a sibling, created from the host PID namespace by Root's prepare (`:1748`). Every native
+  tool command would refuse. A host-namespace procfs (`--proc` without `--unshare-pid`) would let the engine open the
+  same-UID keeper's and payloads' `/proc/<pid>/ns` entries and bypass the broker. Run 19 (43867414546, job
+  133299448739, `probe-empty-abort-own-zero`) still supports the suspected Bun step-16 cause. The decision (an engine
+  PID namespace that Root's prepare creates around the keeper, a Bun-side start without the missing `/proc` reads, or
+  a Node-only qualification) goes to the owner, since it touches the held-off `FLOOR`'s engine sandbox.
+- **Still open:** the `/proc` decision (so the four Bun cells stay red at step 16), the eight-cell matrix and its run
+  on `main`, S10-3's spawn-error-after-launch half, a Bun witness of the two runner-home obligations, and folding
+  `ownedRefusal` into the receipt's `cases` with `native-shell-ci/manage.ts`. No native dispatch was made on
+  23 November 2026.
+- Invariants unchanged: `FLOOR` false, both native build switches false, `native-shell.yml` dispatch-only.
+
 No production activation is authorized by this document.

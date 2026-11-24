@@ -3075,3 +3075,24 @@ main; not a qualification; both native build switches and `FLOOR` false.
   both Python files parse. The proof is the `native-guard-unit.yml` run on this branch's PR. Locally,
   `process-isolation-linux.test.ts` (18 pass), `process-isolation-runtime.test.ts` (11 pass) and the native-shell
   `policy.test.ts` (11 pass) stay green. Both native build switches and `FLOOR` stay false.
+
+## 23 November 2026: §6 Q2 refuse, the owned round, S10-1, and the `/proc` candidate (NQ-27)
+
+Branch `native-isolation-qual` at `ab4b352d4`; the dated entry, with red/green plans and line references, is
+`docs/vector/build/v2-p0/native-isolation-qual.md`.
+
+- §6 Q2 is ruled refuse (lead, wave B). `CASES` gains `owned`, and the S10-1 `process.kill` recorder joins the engine
+  fixture; `policy.test.ts` gains a source tie for both (11 to 12 tests). Neither is dispatched yet.
+- Pins rechecked on `ab4b352d4`: `READER_SHA` and `CATALOG_SHA` still equal their files' sha256, so a dispatch would
+  pass `build.ts:57-60`.
+- D109. The engine sandbox `/proc` candidate (`--unshare-pid --proc /proc --remount-ro /proc`, "Blocker and its
+  decision owner" above) is not built. Code reading shows it cannot work with the broker: the native holder is the
+  engine's child, so it would share the private PID namespace, where `execute()`'s `SO_PEERCRED` check of the broker
+  (`entry.py:334`) sees PID 0 and its PID `setns` into the keeper's namespace (`:767`) fails, the keeper's namespace
+  being a sibling created from the host PID namespace (`:1748`). The decision list above gains this as its first
+  point; the three ways forward are in the v2-p0 entry. The four Bun cells are expected to stay red at step 16 until
+  one is chosen.
+- D110. The `owned` round is recorded in the host receipt as `ownedRefusal`, beside `cases`, because
+  `native-shell-ci/manage.ts`'s `assert` pins the ten earlier case rows (18 rows) and is outside this branch's files.
+  The host requires the round before its pass line, so nothing is weaker; folding it into `cases` is a follow-up.
+- No production source, workflow or label changed; both native build switches and `FLOOR` stay false.

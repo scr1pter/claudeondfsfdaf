@@ -204,6 +204,10 @@ Node cells can pass with the new round and spy; the four Bun cells stay red at s
 `/proc` blocker above is unresolved. Stop rule: record that, change nothing else, report; no test loosened, no
 deadline lengthened.
 
+Lane records written on this branch: `native-isolation-status.md` (section "23 November 2026: §6 Q2 ruled, the pins
+checked, the owned round and S10-1 added, `/proc` blocked (item 27)"), `native-qualify-notes.md` (NQ-27, D109 and
+D110), `v2-spawn-review.md` (addendum of 23 November 2026).
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/hands-current-state.md`, "Open for the spawn test lanes" (`:41`): S6-5's foreground-shell half
