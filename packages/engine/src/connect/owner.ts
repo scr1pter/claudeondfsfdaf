@@ -3,6 +3,7 @@ export * as ConnectOwner from "./owner"
 import { randomUUID } from "node:crypto"
 import os from "node:os"
 import { Cause, Clock, Context, Effect, Exit, Layer, Option, Schema } from "effect"
+import { BackgroundJobStore } from "@vectordevai/core/background-job-store"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { ReadOnlyGit } from "@vectordevai/core/read-only-git"
 import { Brain } from "@vectordevai/core/brain/brain"
@@ -71,6 +72,34 @@ export const Sweep = Context.Reference<typeof ReadOnlyGit.sweepStale>("@vector/C
   defaultValue: () => ReadOnlyGit.sweepStale,
 })
 
+/**
+ * Whether an open binding's directory job ended (C6), read from its durable rows only: a settled row, or a running row
+ * whose owner is gone, ended; a running row of a live owner is open. No row, more than one, a row that is not this
+ * binding's directory job, or an owner Vector cannot judge is unknown, which keeps the binding in the ledger.
+ */
+export function bindingRun(
+  rows: ReadonlyArray<BackgroundJobStore.Row>,
+  binding: ConnectDirectoryRequest.Bound,
+): ConnectDirectoryRequest.RunState {
+  const matching = rows.filter((row) => row.id === binding.runID)
+  const row = matching[0]
+  if (!row || matching.length !== 1) return "unknown"
+  const metadata = row.metadata ?? {}
+  if (
+    row.type !== ConnectHub.JOB_TYPE ||
+    row.parentSessionID !== binding.anchorID ||
+    metadata.directoryReview !== true ||
+    metadata.runID !== binding.runID ||
+    metadata.requestKey !== binding.key ||
+    metadata.inputDigest !== binding.inputDigest ||
+    metadata.scopeDigest !== binding.scopeDigest
+  )
+    return "unknown"
+  if (row.status !== "running") return "ended"
+  const liveness = BackgroundJobStore.liveness(row)
+  return liveness === "dead" ? "ended" : liveness === "alive" ? "open" : "unknown"
+}
+
 // The ledger answers a caller can act on keep their code; any other ledger refusal is an invalid start.
 const requestError = (error: ConnectDirectoryRequest.Error) =>
   new Error({
@@ -100,6 +129,7 @@ const layer = Layer.effect(
     const events = yield* EventV2Bridge.Service
     const hooks = yield* InstanceHooks.Service
     const notify = yield* TaskNotify.Service
+    const jobStore = yield* BackgroundJobStore.Service
     const sweep = yield* Sweep
     const promptOps = {
       cancel: prompts.cancel,
@@ -414,8 +444,12 @@ const layer = Layer.effect(
         } = { step: "agent", bind: "none" }
         return yield* Effect.acquireUseRelease(
           directoryRequests
-            .reserve({ projectID: current.project.id, directory: current.directory }, checked, (prepared) =>
-              hub.settleDirectory({ ...prepared.proof, anchorID: prepared.anchorID }),
+            .reserve(
+              { projectID: current.project.id, directory: current.directory },
+              checked,
+              (prepared) => hub.settleDirectory({ ...prepared.proof, anchorID: prepared.anchorID }),
+              // A binding a quit or restart left open goes only when its durable job row shows the run ended (C6).
+              (binding) => jobStore.forParent(binding.anchorID).pipe(Effect.map((rows) => bindingRun(rows, binding))),
             )
             .pipe(Effect.mapError(requestError)),
           (attempt) =>
@@ -819,5 +853,6 @@ export const node = LayerNode.make({
     EventV2Bridge.node,
     InstanceHooks.node,
     TaskNotify.node,
+    BackgroundJobStore.node,
   ],
 })

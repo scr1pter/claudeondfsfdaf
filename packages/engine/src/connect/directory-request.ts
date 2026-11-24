@@ -172,6 +172,12 @@ export type Evidence =
   | { readonly kind: "unreleased"; readonly stop?: Effect.Effect<void> }
   | { readonly kind: "unknown" }
 export type Inspect = (prepared: Prepared) => Effect.Effect<Evidence>
+/**
+ * What the owner knows about a binding whose receipt still shows its run open (C6): its durable job ended (`ended`),
+ * still runs under a live owner (`open`), or cannot be told (`unknown`). Only `ended` lets a prune take the binding.
+ */
+export type RunState = "ended" | "open" | "unknown"
+export type Ended = (binding: Bound) => Effect.Effect<RunState>
 
 export class Error extends Schema.TaggedErrorClass<Error>()("ConnectDirectoryRequest.Error", {
   code: Schema.Literals(["pending", "mismatch", "unavailable", "consumed"]),
@@ -179,11 +185,16 @@ export class Error extends Schema.TaggedErrorClass<Error>()("ConnectDirectoryReq
 }) {}
 
 export interface Interface {
-  /** With `inspect`, a stale key no live claim can hold reconciles to `bound` or `consumed` instead of `pending`. */
+  /**
+   * With `inspect`, a stale key no live claim can hold reconciles to `bound` or `consumed` instead of `pending`. With
+   * `ended`, an admission's prune may take a binding whose receipt still shows its run open once the owner says the
+   * run ended; without it such a binding is never pruned.
+   */
   readonly reserve: (
     scope: Scope,
     input: Connect.DirectoryReviewInput,
     inspect?: Inspect,
+    ended?: Ended,
   ) => Effect.Effect<Start, Error>
   /** Records the anchor right after it is created and before the hub runs. */
   readonly prepare: (token: Token, anchorID: SessionID) => Effect.Effect<void, Error>
@@ -597,12 +608,14 @@ const make = (input: Partial<Limits>) =>
     })
     // Settled keys a new admission may prune, under both locks. Each scan walks its entries oldest first from just
     // after its cursor and wraps, so keys that can never be pruned are passed over instead of starving the keys
-    // behind them. A candidate in doubt (unreadable, foreign, pending, prepared, live, or a run still open) is
-    // skipped, and nothing is written until the journal names what goes.
+    // behind them. A candidate in doubt (unreadable, foreign, claimable, prepared, live, or a run its owner cannot
+    // show ended) is skipped, and nothing is written until the journal names what goes.
     const prune = Effect.fn("ConnectDirectoryRequest.prune")(function* (
       ledger: GlobalValue,
       home: Place,
       current: IndexValue,
+      options: Settings,
+      ended: Ended | undefined,
     ) {
       const now = yield* Clock.currentTimeMillis
       const room = Math.min(limits.pruneLimit, PRUNE_LIMIT - (ledger.pruning?.length ?? 0))
@@ -613,6 +626,29 @@ const make = (input: Partial<Limits>) =>
       const seen = new Map<string, { readonly folder: Folder; readonly at: number } | undefined>()
       const folders = new Map<string, IndexValue | undefined>([[folderKey(home.folder), current]])
       const spent = { bytes: 0 }
+      // The owner's answers about open bindings (C6) run under the process-wide lock, so they are bounded: at most
+      // `pruneLimit` calls per admission, all inside one `inspectMs` budget that starts with the first call. A call
+      // that runs out the budget ends the asking: every later binding is unknown, so a stuck owner costs one budget
+      // per admission, never one per binding. They write nothing, so they may be cut short.
+      const asked = { calls: 0, until: undefined as number | undefined, out: false }
+      const ask = (bound: Bound) =>
+        Effect.gen(function* () {
+          if (!ended || asked.out || asked.calls >= limits.pruneLimit) return "unknown" as const
+          const at = yield* Clock.currentTimeMillis
+          const until = (asked.until ??= at + (options.inspectMs ?? INSPECT_MS))
+          if (at >= until) return "unknown" as const
+          asked.calls++
+          return yield* Effect.interruptible(ended(bound)).pipe(
+            Effect.timeoutOrElse({
+              duration: until - at,
+              orElse: () =>
+                Effect.sync(() => {
+                  asked.out = true
+                  return "unknown" as const
+                }),
+            }),
+          )
+        })
       const evaluate = (entry: Entry) =>
         Effect.gen(function* () {
           if (live.has(id(entry.key))) return undefined
@@ -639,12 +675,23 @@ const make = (input: Partial<Limits>) =>
           const found = yield* records(target, pointer.value)
           const createdAt = pointer.value.createdAt
           if (found.refused) return { folder, at: Math.max(createdAt, found.refused.refusedAt) }
-          if (!found.bound) return undefined
+          if (!found.bound) {
+            // Reserved and never prepared, and no live claim can hold it: no anchor exists and no review ran, so a
+            // retry would only tombstone it (`abandoned`). It ages from its reservation like a settled key (C6). A
+            // prepared key stays: only the owner's `inspect`, on a retry, can tell whether its anchor's job was
+            // released.
+            if (found.prepared || claimed(id(entry.key), pointer.value, undefined, now, options)) return undefined
+            return { folder, at: createdAt }
+          }
           const run = yield* ConnectDirectory.settled(folder, found.bound)
           spent.bytes += run.bytes
           if (run.kind === "done") return { folder, at: Math.max(createdAt, run.ended ?? createdAt) }
           if (run.kind === "gone") return { folder, at: createdAt }
-          return undefined
+          // A receipt still open is what a quit or restart leaves, since runs in progress do not persist. Only the
+          // owner's job row can show that run ended (C6), and then the binding ages from its reservation. An open or
+          // unknown answer, no owner, or a receipt the ledger cannot read keeps it.
+          if (run.kind !== "open") return undefined
+          return (yield* ask(found.bound)) === "ended" ? { folder, at: createdAt } : undefined
         }).pipe(Effect.orElseSucceed(() => undefined))
       const walk = Effect.fnUntraced(function* (
         items: ReadonlyArray<Entry>,
@@ -751,7 +798,7 @@ const make = (input: Partial<Limits>) =>
       yield* exclusive(leaf(target.refused, reservation.key), record, MAX_RECORD_BYTES)
       dropped.delete(id(reservation.key))
     })
-    const reserve: Interface["reserve"] = (scope, input, inspect) =>
+    const reserve: Interface["reserve"] = (scope, input, inspect, ended) =>
       Effect.gen(function* () {
         // Clone before any I/O. The executed input is this owned snapshot, never the caller's later-mutated object.
         const cloned = yield* Effect.try({
@@ -838,7 +885,7 @@ const make = (input: Partial<Limits>) =>
             }
             if (known || globalKnown || ledger.pruning?.some((mark) => mark.key === key)) return yield* unavailable()
             // Only an admission grows the ledger, so only an admission prunes it; replays never do.
-            const pruned = yield* prune(ledger, target, current)
+            const pruned = yield* prune(ledger, target, current, options, ended)
             if (
               pruned.ledger.entries.length >= limits.maxTotalKeys ||
               pruned.current.entries.length >= limits.maxKeys

@@ -37,6 +37,8 @@ const ledgerWith = (limits: Partial<ConnectDirectoryRequest.Limits>) =>
 // Small caps, so a full directory (3 keys) and a full ledger (4 keys) are cheap to reach.
 const small = testEffect(ledgerWith({ maxKeys: 3, maxTotalKeys: 4, pruneLimit: 2 }))
 const roomy = testEffect(ledgerWith({ maxKeys: 8, maxTotalKeys: 8, pruneLimit: 2 }))
+// No replay window or retention, so a live-clock case can reach the owner's answer about an open binding at once.
+const instant = testEffect(ledgerWith({ maxKeys: 2, maxTotalKeys: 8, pruneLimit: 2, retentionMs: 0, replayMs: 0 }))
 const PROJECT = "directory-request-fixture"
 // Directory receipts live under the process data root, apart from the ledger's own test root.
 const receipts = path.join(
@@ -708,7 +710,7 @@ const boundWith = (
       ConnectDirectory.retire(token)
     }
     yield* service.bind(start.token, { anchorID, runID })
-    return start
+    return { ...start, anchorID, runID }
   })
 
 it.effect("a settled key replays for its retention, then an admission prunes it and the key starts a new request", () =>
@@ -795,8 +797,10 @@ small.effect("a full directory prunes its oldest settled key past the replay win
   }),
 )
 
+// A never-prepared key nobody holds is prunable since C6 (its own case below), so the keys here are a live one, two
+// prepared ones and a young tombstone.
 small.effect(
-  "pending, prepared, live and young keys are never pruned, even when the directory and the ledger are full",
+  "prepared, live and young keys are never pruned, even when the directory and the ledger are full",
   () =>
     Effect.gen(function* () {
       const f = yield* fixture
@@ -806,8 +810,9 @@ small.effect(
       const anchorID = SessionID.create()
       yield* f.service.prepare(prepared.token, anchorID)
       yield* f.service.release(prepared.token)
-      const reservation = yield* reserved(f.service, f.scope)
-      yield* f.service.release(reservation.token)
+      const again = yield* reserved(f.service, f.scope)
+      yield* f.service.prepare(again.token, SessionID.create())
+      yield* f.service.release(again.token)
       yield* TestClock.adjust(31 * DAY)
       const young = yield* tombstoned(f.service, other.scope)
       yield* TestClock.adjust(HOUR)
@@ -855,8 +860,13 @@ small.effect(
 roomy.effect("keys that can never be pruned do not starve an older settled key behind them", () =>
   Effect.gen(function* () {
     const f = yield* fixture
-    // Four stale reservations, twice what one scan may inspect, sort ahead of the tombstone.
-    for (const _ of [1, 2, 3, 4]) yield* f.service.release((yield* reserved(f.service, f.scope)).token)
+    // Four stale prepared keys, twice what one scan may inspect, sort ahead of the tombstone. Only the owner's
+    // `inspect` on a retry settles a prepared key, so no prune takes one.
+    for (const _ of [1, 2, 3, 4]) {
+      const stale = yield* reserved(f.service, f.scope)
+      yield* f.service.prepare(stale.token, SessionID.create())
+      yield* f.service.release(stale.token)
+    }
     yield* TestClock.adjust(1)
     const settled = yield* tombstoned(f.service, f.scope)
     yield* TestClock.adjust(31 * DAY)
@@ -868,6 +878,126 @@ roomy.effect("keys that can never be pruned do not starve an older settled key b
     expect(yield* where(f.folder, settled.request.requestKey)).toEqual(pruned)
     expect(yield* keys(path.join(f.folder, "index.json"))).toHaveLength(7)
   }),
+)
+
+small.effect("a never-prepared key no live claim holds is pruned past the replay window, as a settled key is", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture
+    // Reserved and dropped before any anchor was prepared, as a quit between the two steps leaves it: no review ran.
+    const stale = yield* reserved(f.service, f.scope)
+    yield* f.service.release(stale.token)
+    yield* TestClock.adjust(HOUR)
+    const settled = yield* tombstoned(f.service, f.scope)
+    const live = yield* reserved(f.service, f.scope)
+    const next = input()
+    // Inside the replay window the full directory still refuses, and the stale key keeps every file.
+    expect((yield* refused(f.service.reserve(f.scope, next))).code).toBe("unavailable")
+    expect(yield* where(f.folder, stale.request.requestKey)).toEqual({
+      ...pruned,
+      pointer: true,
+      slot: true,
+      global: true,
+      scope: true,
+    })
+
+    yield* TestClock.adjust(23 * HOUR)
+    const admitted = yield* reserved(f.service, f.scope, next)
+    expect(yield* where(f.folder, stale.request.requestKey)).toEqual(pruned)
+    expect(yield* keys(path.join(f.folder, "index.json"))).toEqual(
+      [settled.request.requestKey, live.request.requestKey, next.requestKey].sort(),
+    )
+    yield* f.service.release(admitted.token)
+    yield* f.service.release(live.token)
+  }),
+)
+
+small.effect(
+  "a binding whose receipt still shows its run open is pruned past the replay window only when the owner says the run ended",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture
+      // Three bindings whose receipts still show their runs going, as a quit or restart leaves them: a full directory.
+      const bindings = [yield* boundWith(f.service, f.scope, "running")]
+      yield* TestClock.adjust(HOUR)
+      bindings.push(yield* boundWith(f.service, f.scope, "running"))
+      yield* TestClock.adjust(HOUR)
+      bindings.push(yield* boundWith(f.service, f.scope, "running"))
+      yield* TestClock.adjust(DAY)
+      const asked: ConnectDirectoryRequest.Bound[] = []
+      const owner =
+        (answer: ConnectDirectoryRequest.RunState): ConnectDirectoryRequest.Ended =>
+        (binding) =>
+          Effect.sync(() => {
+            asked.push(binding)
+            return answer
+          })
+      const ours = (binding: ConnectDirectoryRequest.Bound) =>
+        bindings.some(
+          (item) =>
+            item.request.requestKey === binding.key &&
+            item.anchorID === binding.anchorID &&
+            item.runID === binding.runID,
+        )
+      const kept = { pointer: true, binding: true, global: true, scope: true }
+      const next = input()
+
+      // No owner (the rule before C6), or an owner that says the run still goes or cannot tell: every binding stays.
+      for (const ended of [undefined, owner("open"), owner("unknown")])
+        expect((yield* refused(f.service.reserve(f.scope, next, undefined, ended))).code).toBe("unavailable")
+      expect(asked.length).toBeGreaterThan(0)
+      expect(asked.every(ours)).toBe(true)
+      for (const item of bindings) expect(yield* where(f.folder, item.request.requestKey)).toMatchObject(kept)
+
+      // The owner's job row shows the run ended: the binding it was asked about goes, and the new key is admitted.
+      const start = yield* f.service.reserve(f.scope, next, undefined, owner("ended"))
+      if (start.kind !== "reserved") throw new Error("The ledger did not admit the new key")
+      const gone = asked.at(-1)
+      if (!gone || !ours(gone)) throw new Error("The owner was not asked about one of the open bindings")
+      expect(yield* where(f.folder, gone.key)).toEqual(pruned)
+      for (const item of bindings.filter((item) => item.request.requestKey !== gone.key))
+        expect(yield* where(f.folder, item.request.requestKey)).toMatchObject(kept)
+      yield* f.service.release(start.token)
+    }),
+)
+
+instant.live(
+  "an owner that never answers keeps every open binding, and one budget bounds all its calls in an admission",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* fixture
+      const bindings = [
+        yield* boundWith(f.service, f.scope, "running"),
+        yield* boundWith(f.service, f.scope, "running"),
+      ]
+      const calls = { count: 0 }
+      const stuck: ConnectDirectoryRequest.Ended = () =>
+        Effect.suspend(() => {
+          calls.count++
+          return Effect.never
+        })
+      const answer = yield* refused(
+        f.service.reserve(f.scope, input(), undefined, stuck).pipe(
+          Effect.provideService(ConnectDirectoryRequest.Options, {
+            graceMs: ConnectDirectoryRequest.GRACE_MS,
+            writer,
+            inspectMs: 50,
+          }),
+        ),
+      )
+      expect(answer.code).toBe("unavailable")
+      // The first call ran the whole budget out, so the second binding was never asked about.
+      expect(calls.count).toBe(1)
+      for (const item of bindings)
+        expect(yield* where(f.folder, item.request.requestKey)).toMatchObject({
+          pointer: true,
+          binding: true,
+          global: true,
+          scope: true,
+        })
+      // The admission released its locks: the next one answers at once.
+      expect((yield* refused(f.service.reserve(f.scope, input()))).code).toBe("unavailable")
+    }),
+  30_000,
 )
 
 small.effect("the global index prunes settled keys of another directory, at most the prune limit per start", () =>

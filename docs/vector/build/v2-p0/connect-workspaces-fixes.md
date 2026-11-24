@@ -67,9 +67,50 @@ Codex's open PR #91 (gateway-test-types, split from #87) adds `packages/cloud-wo
 - Green: both files pass with the fix.
 - M1, drop the gate (`block(error instanceof ReadOnlyGit.Unavailable ? error.reason : undefined)`): the new case's second row should fail (it receives "This review's base could not be read: repository-relative path is unsupported."). M2, drop the reason (`block()`): every base row should fail. Restore and compare the sha256.
 
+## 2026-11-23, C6-orphan-keys: never-prepared keys and open bindings can be pruned
+
+**The gap.** In `packages/engine/src/connect/directory-request.ts`, `prune`'s `evaluate` answered "never prunable" for two kinds of key. (1) A key reserved and never prepared, then abandoned: only a retry of the same key tombstoned it. (2) A binding whose receipt never reached done, which every directory review running at a quit or restart leaves. Each counted against its directory's 4,096 keys (and the ledger's 65,536) for good. Connected-workspace-deviations' CN-09 entry records both under Known limits.
+
+**The fix.**
+
+- `evaluate` (:678-685). A key with no tombstone, binding or prepared record that no live claim can hold is prunable at its reservation's age, under the same floors as a settled key (the replay window under pressure, the retention otherwise). "No live claim" is the existing `claimed(...)` (:377): not this process's token, and dropped by this process or older than `graceMs`. No owner is needed: nobody holds the key and it never ran.
+- `Ended` (:179-180) is an optional fourth `reserve` argument (:197), threaded into `prune` (:888). When `ConnectDirectory.settled` reads the receipt as `open` (:693), the prune asks the owner. Only `ended` makes the binding prunable, at its reservation's age. `open`, `unknown`, no owner, or a receipt the ledger cannot read keeps it.
+- Bounds (`ask`, :633-651). The calls run under the global lock, inside the scans' existing bounds. There are at most `pruneLimit` calls per admission, all inside one `inspectMs` budget (default `INSPECT_MS`, 10 s) that starts with the first call. A call that runs the budget out ends the asking for that admission (`asked.out`), so a stuck owner costs one budget per admission. The calls are `Effect.interruptible` under `Effect.timeoutOrElse`, as `inspect` is.
+- `packages/engine/src/connect/owner.ts`. `bindingRun(rows, binding)` (:80, exported for its test) reads the binding's rows from `BackgroundJobStore.forParent(anchorID)`, passed as `reserve`'s fourth argument (:452). It needs exactly one row with the binding's run id, of type `connect`, whose parent is the anchor and whose metadata (`directoryReview`, `runID`, `requestKey`, `inputDigest`, `scopeDigest`) is the binding's. A settled row (`completed`, `error`, `cancelled`, `interrupted`) or a running row whose `BackgroundJobStore.liveness` is `dead` gives `ended`. `alive` gives `open`. Anything else gives `unknown`. The `BackgroundJobStore` import, service (:132) and node dependency (:856) are added in owner.ts only; `connect/hub.ts` is not touched (pinned). `BackgroundJobStore.node` was already in every owner graph through `ConnectHub.DEPS`, so no graph gains a service.
+- #66's consumed and refused answers are unchanged.
+
+**Lead rulings.**
+
+1. Never-prepared stale keys are prunable (the spec's ruling).
+2. An open binding goes only when the owner says its run ended, under one `INSPECT_MS` budget (the spec's ruling). A call that runs the budget out stops the asking for the rest of that admission, which is how "treat the rest as unknown" is built.
+3. The owner is asked only about a receipt the ledger reads as `open`. A receipt it reads as `unknown` (unreadable, foreign, or no receipt folder at all) keeps the binding without asking. The spec's "neither done nor gone" also covers `unknown`; the narrower rule is the safe side, because a job row never settles a receipt the ledger cannot trust.
+4. A running row whose owner liveness is `unknown` (another machine or boot) gives `unknown`, not `open`. Either keeps the binding.
+5. The spec's "no row gives ended only if the receipt is also absent": the owner is asked only when the receipt is present, so no row gives `unknown`.
+
+**Remaining known limit.** A prepared but unbound key is still never pruned. It reconciles only when the same key is retried, through `inspect` (CN-08).
+
+**Tests.**
+
+- `packages/engine/test/connect/directory-request.test.ts`, new: "a never-prepared key no live claim holds is pruned past the replay window, as a settled key is". A full directory (`small`: 3 keys) holds a released never-prepared key, a tombstone and a live key. One hour in, the admission is refused and the stale key keeps every file. At 24 hours the admission prunes the stale key and is admitted.
+- New: "a binding whose receipt still shows its run open is pruned past the replay window only when the owner says the run ended". Three bindings with running receipts fill the directory. With no owner, or an owner answering `open` or `unknown`, every admission is refused, every binding stays, and every binding the owner was asked about is one of the three. With `ended`, the binding asked about last is pruned, the other two stay, and the new key is admitted.
+- New: "an owner that never answers keeps every open binding, and one budget bounds all its calls in an admission". This is a live-clock case on a ledger with no replay window or retention (`instant`, `maxKeys: 2`), with `inspectMs: 50`. The admission is refused, the stuck owner is called once (the first call runs the budget out, so the second binding is never asked about), both bindings stay, and the next admission answers at once.
+- Fixture flips, required by ruling 1 (not loosenings):
+  - "pending, prepared, live and young keys are never pruned, even when the directory and the ledger are full" is now "prepared, live and young keys are never pruned, …". Its released never-prepared `reservation` row pinned the rule this item changes, so that row is now a second prepared key, which keeps the directory and the ledger full. The new case above pins the new rule.
+  - In "keys that can never be pruned do not starve an older settled key behind them", the four stale released reservations are now prepared keys. Those still can never be pruned, so the case still tests the scan cursor.
+  - `boundWith` also returns `anchorID` and `runID`.
+- `packages/engine/test/connect/owner.test.ts`, new: "an open binding's run is ended for a settled row or a gone owner, open for a live one, and unknown otherwise". It covers a live lease, a closed lease, the four settled statuses, an owner on another machine, no row, two rows, another run's row, and a row with the wrong type, parent or any metadata field.
+- The other ledger cases were traced by hand against the new rule. The `it.live` cases run at real time with the default 30-day retention and never age a key past 24 hours. The TestClock cases ("a settled key replays …", "a full directory prunes …", the journal cases, "one admission prunes at most the prune limit") hold no never-prepared key old enough to be chosen before their assertions. In "the global index prunes settled keys of another directory …", the last admission may now also prune the first admission's released key, which no assertion reads.
+
+**For the builder.** From `packages/engine`.
+
+- Red-before: put origin/main's `src/connect/directory-request.ts` and `src/connect/owner.ts` back (tests unchanged). In `test/connect/directory-request.test.ts`, the three new cases should fail: the first two because the ledger did not admit the new key, the third on `calls.count` (0). `test/connect/owner.test.ts`'s new case should fail because `ConnectOwner.bindingRun` is not a function.
+- Green: both files pass. Also run `test/connect/directory.test.ts` and `test/server/httpapi-connect.test.ts`, which build the owner and the ledger.
+- M1, drop the never-prepared branch (`if (!found.bound) return undefined`): the first new case should fail. M2, ignore the answer (`yield* ask(found.bound)` then `return undefined`): the second should fail at the `ended` admission. M3, a fresh budget per call (no `asked.out`, `until` per call): the third should fail with 2 calls. Restore and compare the sha256.
+
 ## Lane pointers to fold back
 
 For the fold-back after merge (item wave-b-lane-pointers). Each pointer goes into `docs/vector/build/connected-workspace-deviations.md`.
 
 - CN-05 entry, Known limit 6 ("Core refusal reasons still surface as ConnectGit's generic 'unavailable' message"): closed for base reads on 2026-11-23 by connect-workspaces-fixes (CN-05-generic-refusal); other reads keep the generic text by design.
+- CN-09 entry, Known limits: "Open bindings are never pruned" and its follow-up are closed on 2026-11-23 by connect-workspaces-fixes (C6-orphan-keys): the owner's `bindingRun` answers from the durable job row. "Pending and prepared keys are never pruned" is closed for pending (never-prepared) keys; prepared keys still reconcile only on a retry.
 - CN-06 entry, Observed (1) and (4): still open. Add that the reachable refusal comes from `TaskIsolation.review`'s `inspectReview`, not `connect/git.ts`, and that the fix waits for #73 (see "C2-task-linked: not built" above).

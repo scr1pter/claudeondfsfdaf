@@ -1,4 +1,4 @@
-import { afterEach, expect } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import os from "node:os"
 import { Cause, ConfigProvider, Deferred, Effect, Exit, Fiber, Layer } from "effect"
@@ -11,8 +11,10 @@ import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { Npm } from "@vectordevai/core/npm"
 import type { ReadOnlyGit } from "@vectordevai/core/read-only-git"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { Connect } from "@vectordevai/schema/connect"
 import { Auth } from "@/auth"
 import { ConnectDirectory } from "@/connect/directory"
+import type { ConnectDirectoryRequest } from "@/connect/directory-request"
 import { ConnectOwner } from "@/connect/owner"
 import { ConnectHub } from "@/connect/hub"
 import { AppNodeBuilderV1 } from "@/effect/app-node-builder-v1"
@@ -375,3 +377,77 @@ for (const mode of ["fail", "skip"] as const)
       }),
     30_000,
   )
+
+// C6: what the owner tells the directory-request ledger about a binding whose receipt still shows its run open. Only
+// `ended` lets the ledger prune the binding.
+test(
+  "an open binding's run is ended for a settled row or a gone owner, open for a live one, and unknown otherwise",
+  () => {
+    const binding: ConnectDirectoryRequest.Bound = {
+      version: 1,
+      key: randomUUID(),
+      scopeDigest: "a".repeat(64),
+      inputDigest: "b".repeat(64),
+      nonce: randomUUID(),
+      createdAt: 0,
+      anchorID: SessionID.create(),
+      runID: Connect.RunID.create(),
+    }
+    const live = BackgroundJobStore.open()
+    const gone = BackgroundJobStore.open()
+    BackgroundJobStore.close(gone)
+    // An engine on another machine: Vector cannot tell whether it still runs.
+    const elsewhere = { runtime: `${randomUUID()}:${randomUUID()}`, pid: 1, boot: 1, machine: randomUUID() }
+    const metadata = {
+      directoryReview: true,
+      runID: binding.runID,
+      member: "vectorscope",
+      action: "review",
+      requestKey: binding.key,
+      inputDigest: binding.inputDigest,
+      scopeDigest: binding.scopeDigest,
+    }
+    // The durable row the hub writes for a directory review (connect/hub.ts, jobStore.started).
+    const row = (
+      status: BackgroundJobStore.Row["status"],
+      owner: BackgroundJobStore.Owner,
+      patch: Partial<BackgroundJobStore.Row> = {},
+    ): BackgroundJobStore.Row => ({
+      id: binding.runID,
+      type: ConnectHub.JOB_TYPE,
+      parentSessionID: binding.anchorID,
+      directory: os.tmpdir(),
+      status,
+      background: true,
+      owner,
+      startedAt: 0,
+      heartbeatAt: Date.now(),
+      metadata,
+      ...patch,
+    })
+    try {
+      expect(ConnectOwner.bindingRun([row("running", live)], binding)).toBe("open")
+      expect(ConnectOwner.bindingRun([row("running", gone)], binding)).toBe("ended")
+      for (const status of ["completed", "error", "cancelled", "interrupted"] as const)
+        expect(ConnectOwner.bindingRun([row(status, live)], binding)).toBe("ended")
+      expect(ConnectOwner.bindingRun([row("running", elsewhere)], binding)).toBe("unknown")
+      // No row, two rows, or a row that is not this binding's directory job: the ledger keeps the binding.
+      expect(ConnectOwner.bindingRun([], binding)).toBe("unknown")
+      expect(ConnectOwner.bindingRun([row("completed", live), row("completed", live)], binding)).toBe("unknown")
+      expect(ConnectOwner.bindingRun([row("completed", live, { id: Connect.RunID.create() })], binding)).toBe("unknown")
+      for (const patch of [
+        { type: "task" },
+        { parentSessionID: SessionID.create() },
+        { metadata: { ...metadata, directoryReview: false } },
+        { metadata: { ...metadata, runID: Connect.RunID.create() } },
+        { metadata: { ...metadata, requestKey: randomUUID() } },
+        { metadata: { ...metadata, inputDigest: "c".repeat(64) } },
+        { metadata: { ...metadata, scopeDigest: "c".repeat(64) } },
+        { metadata: undefined },
+      ])
+        expect(ConnectOwner.bindingRun([row("completed", live, patch)], binding), JSON.stringify(patch)).toBe("unknown")
+    } finally {
+      BackgroundJobStore.close(live)
+    }
+  },
+)
