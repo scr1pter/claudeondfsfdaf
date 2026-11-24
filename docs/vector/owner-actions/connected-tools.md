@@ -16,6 +16,7 @@ This is a checklist, not authorization to turn Connect on, publish a page, add a
 - **Options.** (a) Keep connect's routes and ledger as they are. (b) Make connect's routes thin aliases of VectorScope's route and move the ledger onto `ReviewRequestTable`. (c) Delete connect's routes.
 - **What any change touches.** (b) and (c) change the public API: the SDK is regenerated (`bun run generate` in `packages/client`, and `./packages/sdk/js/script/build.ts`), and the desktop's Remote allowlist (CN-17, `packages/desktop/src/main/remote-routes.ts`), the workspace supervisor's allowlist (CN-19, `packages/cloud-workspaces/src/protocol.ts`), the app's and the phone's clients and the CLI move with them.
 - **On (a).** Nothing changes. **On (b) or (c).** A later package carries it out, after VectorScope's owner agrees on the route and ledger shape.
+- _23 Nov 2026 (branch `connect-permission-rulings`, lead ruling):_ option (a) for v2. Connect's routes and ledger stay as they are, behind the flag; (b) or (c) is revisited after the redesign, with VectorScope's owner.
 
 ## 3. CW-22 `task`: may the local agent hand a fix to @vector on GitHub?
 

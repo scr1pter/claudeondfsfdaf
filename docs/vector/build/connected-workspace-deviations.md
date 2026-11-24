@@ -2328,3 +2328,10 @@ Docs only. PR #38 merged as `7e440a27` on 16 Nov.
   `prompt_source` is held: its marker moves pins in `test/session/prompt-guard.test.ts` and
   `test/task/isolation-merge-ask.test.ts`, outside the branch's files, so it is a follow-up for the lead. Details:
   v2-p0/connect-permission-rulings.md.
+
+## 2026-11-23 — Q6: connect keeps its start routes and ledger for v2
+
+- Lead ruling, branch `connect-permission-rulings`: option (a) of owner actions §2. Connect's
+  `POST /experimental/session/:sessionID/connect`, `POST /experimental/connect/review` and
+  `connect/directory-request.ts` stay as they are for v2, behind `VECTOR_EXPERIMENTAL_CONNECT`; aliasing or deleting
+  them is revisited after the redesign with VectorScope's owner. No code changed. v2-p0/connect-permission-rulings.md.

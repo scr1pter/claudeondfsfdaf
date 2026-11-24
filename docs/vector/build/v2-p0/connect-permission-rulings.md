@@ -224,6 +224,31 @@ follow-up above.
 
 **Docs.** A dated pointer in `connected-workspace-deviations.md` beside the CW-07-oldclient one.
 
+## 2026-11-23: Q6-start-routes, option (a) for v2 (lead ruling)
+
+**Evidence (main `ab4b352d4`).** Connect has its two review start routes, `POST /experimental/session/:sessionID/connect`
+and `POST /experimental/connect/review` (engine `server/routes/instance/httpapi/groups/connect.ts`), and its own
+request-key file ledger (`packages/engine/src/connect/directory-request.ts`). VectorScope has its own owner-only
+`POST /experimental/session/:sessionID/review` (`groups/review.ts`) and `ReviewRequestTable` (core
+`review/request.sql.ts`, read by `review/request-store.ts`). Connect's reviews already run through VectorScope's review
+service (CW-20). `owner-actions/connected-tools.md` §2 lists (a) keep, (b) thin aliases over VectorScope's route with
+the ledger moved onto `ReviewRequestTable`, and (c) delete.
+
+**Ruling (lead, safest).** Option (a): connect's routes and ledger stay as they are for v2, behind
+`VECTOR_EXPERIMENTAL_CONNECT`. Options (b) and (c) change the public API and the regenerated SDK, move the desktop's
+Remote allowlist, the workspace supervisor's allowlist, the app's, the phone's and the CLI's clients with them, and
+need VectorScope files and its owner's agreement while scope-finish (#73) is open. Consolidation is revisited after the
+redesign, with VectorScope's owner. No code, route, generated file or VectorScope doc changes.
+
+**Docs.** `owner-actions/connected-tools.md` §2 (dated line) and a dated pointer in `connected-workspace-deviations.md`.
+`connected-workspace-spec.md`'s status paragraph ("consolidating the start routes and ledger waits on Q6") is outside
+this branch's files and is left for the fold-back.
+
+**Lane pointers to fold back.** `connected-workspace-spec.md` status paragraph and §13 Q6: a dated note that Q6 is
+answered (a) for v2.
+
+**Test.** None (docs only).
+
 ## Restore hashes
 
 After each mutation, restore the file and compare its sha256 with the one below (the file as of the newest commit that
