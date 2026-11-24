@@ -431,9 +431,97 @@ describe("computerSteps", () => {
     expect(computerLabel(metadata, t, input)).toBe("Clicked in Mail +4 more steps")
   })
 
+  // D8: the engine records how many steps ran on every exit, so a paused, stopped, refused or handed-off batch marks
+  // the steps that ran as done instead of none of them.
+  test("an executed count marks the steps that ran done and the rest as not run", () => {
+    const mail = { key: "app:macos:com.apple.mail", name: "Mail" }
+    const input = {
+      action: "click",
+      actions: [
+        { action: "click", x: 10, y: 10 },
+        { action: "type", text: SENTINEL },
+        { action: "key", text: SENTINEL },
+        { action: "scroll", direction: "down" },
+        { action: "wait", seconds: 2 },
+      ],
+    }
+    const entries = ["Clicked in Mail", "Typed text in Mail", "Pressed keys in Mail", "Scrolled down", "Waited 2 s"]
+    const marked = (ran: number, rest: ComputerStep["state"]) =>
+      entries.map((label, index) => ({ label, state: index < ran ? "done" : rest }))
+    const steps = (outcome: Record<string, unknown>) =>
+      computerSteps(completed({ action: "click", app: mail, ...outcome }, input), t)
+    expect(steps({ executed: 5 })).toEqual(marked(5, "done"))
+    expect(steps({ paused: { by: "input", ms: 2_000 }, executed: 2 })).toEqual([
+      ...marked(2, "unconfirmed"),
+      { label: "You took over (2s)", state: "done" },
+      { label: "Resumed", state: "done" },
+    ])
+    expect(steps({ code: "stopped", executed: 3 })).toEqual([
+      ...marked(3, "unconfirmed"),
+      { label: "Stopped", state: "stopped" },
+    ])
+    // Steps after a failure did not run, or may have run only partly, so they keep the Failed mark.
+    expect(steps({ code: "changed", executed: 1 })).toEqual(marked(1, "failed"))
+    expect(steps({ code: "denied", executed: 0 })).toEqual(marked(0, "failed"))
+    expect(steps({ handoff: { reason: "credential" }, executed: 2 })).toEqual([
+      ...marked(2, "unconfirmed"),
+      { label: `Your turn in Mail: ${dict["ui.tool.computer.handoff.credential"]}`, state: "done" },
+      { label: "Resumed", state: "done" },
+    ])
+    // A count that is not a whole number of this call's steps is ignored: the call is read as a part without one.
+    for (const executed of [6, -1, 1.5, "2", null])
+      expect(steps({ paused: { by: "input", ms: 2_000 }, executed }).slice(0, 5)).toEqual(marked(0, "unconfirmed"))
+    expect(steps({ executed: 6 })).toEqual(marked(5, "done"))
+    // A single call that ran before the user took over is done; one that never ran is not.
+    const send = { action: "click", app: mail, target: { name: "Send" }, paused: { by: "pointer", ms: 3_000 } }
+    expect(computerSteps(completed({ ...send, executed: 1 }), t)[0]).toEqual({
+      label: "Clicked “Send” in Mail",
+      state: "done",
+    })
+    expect(computerSteps(completed({ ...send, executed: 0 }), t)[0]).toEqual({
+      label: "Clicked “Send” in Mail",
+      state: "unconfirmed",
+    })
+    for (const outcome of [{ executed: 5 }, { code: "stopped", executed: 2 }])
+      for (const step of steps(outcome)) expect(step.label).not.toContain(SENTINEL)
+  })
+
+  test("a batch step names the app the engine recorded for it, falling back to the call's app", () => {
+    const mail = { key: "app:macos:com.apple.mail", name: "Mail" }
+    const input = { action: "click", actions: [{ action: "click" }, { action: "click" }, { action: "click" }] }
+    const metadata = {
+      action: "click",
+      app: NUMBERS,
+      executed: 3,
+      stepApps: [
+        { index: 0, app: mail },
+        { index: 1, app: NUMBERS },
+      ],
+    }
+    expect(labels(completed(metadata, input))).toEqual(["Clicked in Mail", "Clicked in Numbers", "Clicked in Numbers"])
+    // An unreadable recorded app is skipped, never shown.
+    expect(
+      labels(completed({ ...metadata, stepApps: [{ index: 0, app: { key: mail.key, name: "\u202e" } }] }, input)),
+    ).toEqual(["Clicked in Numbers", "Clicked in Numbers", "Clicked in Numbers"])
+    expect(labels(completed({ ...metadata, stepApps: "Mail" }, input))).toEqual([
+      "Clicked in Numbers",
+      "Clicked in Numbers",
+      "Clicked in Numbers",
+    ])
+  })
+
   test("the first step is done exactly when the header counts the call", () => {
     const variants = [
       {},
+      // D8: an executed count decides both, and one that does not fit the call is ignored by both.
+      { executed: 1 },
+      { executed: 0 },
+      { executed: 2 },
+      { paused: { by: "input", ms: 1 }, executed: 1 },
+      { paused: { by: "input", ms: 1 }, executed: 0 },
+      { code: "stopped", executed: 1 },
+      { code: "changed", executed: 1 },
+      { code: "changed", executed: 0 },
       { paused: { by: "input", ms: 1 } },
       { paused: { by: "nap", ms: 1 } },
       { handoff: { reason: "sign_in" } },
@@ -537,6 +625,58 @@ describe("computerRun", () => {
       computerRun([toolPart("c1", completed({ action: "click", paused: { by: "input", ms: 5 } }, batch))]).actions,
     ).toBe(0)
     expect(computerRun([toolPart("c1", completed({ action: "click" }, batch))]).actions).toBe(10)
+  })
+
+  // D8: a part that records how many steps ran counts exactly those; a part stored before that keeps the rule above.
+  test("a call counts the steps the engine recorded as run, whatever ended it", () => {
+    const batch = { action: "click", actions: Array.from({ length: 10 }, () => ({ action: "click" })) }
+    const count = (metadata: Record<string, unknown>, input: Record<string, unknown> = batch) =>
+      computerRun([toolPart("c1", completed({ action: "click", ...metadata }, input))]).actions
+    expect(count({ paused: { by: "input", ms: 5 }, executed: 4 })).toBe(4)
+    expect(count({ code: "stopped", executed: 3 })).toBe(3)
+    expect(count({ code: "changed", executed: 2 })).toBe(2)
+    expect(count({ handoff: { reason: "credential" }, executed: 6 })).toBe(6)
+    expect(count({ executed: 10 })).toBe(10)
+    expect(count({ executed: 0 })).toBe(0)
+    expect(count({ code: "failed", executed: 0 }, { action: "click" })).toBe(0)
+    expect(count({ paused: { by: "input", ms: 5 }, executed: 1 }, { action: "click" })).toBe(1)
+    // A count that does not fit the call is ignored.
+    expect(count({ paused: { by: "input", ms: 5 }, executed: 11 })).toBe(0)
+    expect(count({ executed: 11 })).toBe(10)
+    expect(count({ executed: 2 }, { action: "click" })).toBe(1)
+    // The user does a handoff action's step, so it never counts.
+    expect(count({ action: "handoff", handoff: { reason: "sign_in" }, executed: 1 }, {})).toBe(0)
+    const paused = { action: "click", app: NUMBERS, paused: { by: "input", ms: 5 }, executed: 2 }
+    expect(computerRunTitle([toolPart("c1", completed(paused, batch))], t)).toBe(
+      `${Hands.NAME} · Numbers · 2 actions · 1s`,
+    )
+  })
+
+  test("the header lists each executed step's recorded app in order before the call's own app", () => {
+    const mail = { key: "app:macos:com.apple.mail", name: "Mail" }
+    const batch = { action: "click", actions: [{ action: "click" }, { action: "click" }] }
+    const run = [
+      toolPart("c1", completed({ action: "screenshot", app: NOTEPAD })),
+      toolPart(
+        "c2",
+        completed(
+          {
+            action: "click",
+            app: NUMBERS,
+            executed: 2,
+            stepApps: [
+              { index: 0, app: mail },
+              { index: 1, app: NUMBERS },
+            ],
+          },
+          batch,
+        ),
+      ),
+    ]
+    expect(computerRun(run).apps).toEqual(["Notepad", "Mail", "Numbers"])
+    // A malformed list is ignored.
+    const malformed = toolPart("c1", completed({ action: "click", app: NUMBERS, stepApps: {} }, batch))
+    expect(computerRun([malformed]).apps).toEqual(["Numbers"])
   })
 
   test("singular, empty and unfinished runs", () => {

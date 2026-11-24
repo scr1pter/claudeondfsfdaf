@@ -741,6 +741,12 @@ export const PauseReason = Schema.Literals([
 ]).annotate({ identifier: "Computer.PauseReason" })
 export type PauseReason = typeof PauseReason.Type
 
+/** One executed step's app in `ComputerPartMetadata.stepApps`: its index in the call and the app's key and name. */
+const StepApp = Schema.Struct({
+  index: NonNegativeInt.check(Schema.isLessThanOrEqualTo(LIMITS.batchSteps - 1)),
+  app: Schema.Struct({ key: AppKey, name: Safe(256) }),
+})
+
 /** What the timeline renders for a computer tool part. `intent` is model text: timeline only, attributed. */
 export interface ComputerPartMetadata extends Schema.Schema.Type<typeof ComputerPartMetadata> {}
 export const ComputerPartMetadata = Schema.Struct({
@@ -759,6 +765,27 @@ export const ComputerPartMetadata = Schema.Struct({
   handoff: optional(Schema.Struct({ reason: HandoffReason })),
   setup: optional(Schema.Boolean),
   code: optional(ComputerErrorCode),
+  /**
+   * How many of this call's steps are known to have run: the desktop's confirmed `act` count for input steps, 1 for a
+   * single action that completed, 0 for a refusal, a handoff action or a suppressed call. Written by the engine on
+   * every exit, never from model text; absent on parts stored before it was recorded.
+   */
+  executed: optional(NonNegativeInt.check(Schema.isLessThanOrEqualTo(LIMITS.batchSteps))),
+  /**
+   * The app Vector checked for each executed step, in step order: the app it approved for that step, or the only app
+   * the desktop let the step act in. A step with neither (no app, a program launch, or a batch already allowed more
+   * than one app) has no entry. Built from desktop identities, never from model text.
+   */
+  stepApps: optional(
+    Schema.Array(StepApp).check(
+      Schema.isMaxLength(LIMITS.batchSteps),
+      Schema.makeFilter(
+        (entries: ReadonlyArray<typeof StepApp.Type>) =>
+          entries.every((entry, at) => at === 0 || entry.index > entries[at - 1]!.index),
+        { expected: "step apps in strictly ascending step order" },
+      ),
+    ),
+  ),
   intent: optional(Bounded(LIMITS.intentChars)),
 }).annotate({ identifier: "Computer.PartMetadata" })
 

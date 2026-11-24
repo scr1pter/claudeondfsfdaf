@@ -51,3 +51,89 @@ with the Hands release.
 
 **Owner item.** Approve and publish the guide at /docs/vector-hands with the Hands release, and set
 `Hands.DOCS_PUBLISHED = true` (and the docs-hands pin) in the same change.
+
+## 2026-11-23, D8-executed-count: the engine writes the executed-step count and each executed step's app
+
+**Problem.** A computer part's metadata did not say how many of its steps ran. The run card's header therefore
+counted a paused, handed-off, stopped or refused call as 0 (`computerRun` in
+`packages/session-ui/src/components/computer-labels.ts`, "its metadata does not say how many steps ran"), and every step
+of such a batch read "May not have run", even when the desktop had confirmed some of them. D12 point 6 in
+`hands-deviations.md` deferred the engine change to D19 and D22, which never took it.
+
+**Lead ruling (recorded).** Build both halves of the open item, "executed-step count and per-step app". The per-step app
+is a flat, closed `stepApps` list of `{ index, app: { key, name } }` (at most `LIMITS.batchSteps` entries, indices below
+`LIMITS.batchSteps`, strictly ascending, keys that `parseAppKey` accepts, names in the `Safe(256)` alphabet), not a
+field inside the audit log's per-step shape, because the part metadata is what the run card reads and the audit log is
+not. A step gets an entry only when Vector knows its app: the app it approved for that step (`approve` at that step
+index), or the only app in `allowedApps` while that list holds one app (the desktop pends any step that targets an app
+outside it). A step after a pending app widened `allowedApps`, a program launch and an action with no app (`list_apps`,
+`zoom`, `cursor_position` without `app`) get none. Never from model text.
+
+**Change.**
+
+- `packages/schema/src/computer.ts`: `ComputerPartMetadata` gains `executed` (a whole number from 0 to
+  `LIMITS.batchSteps`) and `stepApps` (above, through a private `StepApp` struct). Neither is in
+  `packages/sdk/openapi.json` or the generated SDK types (grep count 0), so no generator runs.
+- `packages/engine/src/tool/computer.ts`: `progress` moves from inside the serialized block to the tool call's scope.
+  `approve` records the app it checked for the current step index (`stepApps.approved`). Every place that raises
+  `progress.done` also records that step's app (`ran`): each completed index of an `act` (the approved app for that
+  index, else the single allowed app), `open_app`/`focus_window`, and the single-action path in `executeActions`. A
+  final `Effect.tap`, after both catches and the interrupt handler, writes `metadata.executed = progress.done` and
+  `metadata.stepApps` when it is not empty.
+  - Every exit that returns a part passes that tap: the success channel (a completed call, a resumed pause, a
+    resumed handoff, and the suppressed `BATCH_FAILURE` call, which returns through `result`), the first catch (every
+    `Refusal` and bridge error, so a declined pointer wait, a stop, a block, a refused step and a batch that failed
+    after some steps), and the second catch (a failed audit record). An interrupted call returns no part from the tool.
+    The handoff action never raises `progress.done`, so it records 0. The tests below cover paused, handoff, refused,
+    suppressed, failed and completed exits.
+- `computer-labels.ts`: `computerRun` counts `executed` when the part has a whole number from 0 to its step count,
+  whatever ended the call. Otherwise it keeps the old rule (a part stored before D8, or a malformed count). A handoff
+  action still counts nothing. `computerSteps` marks the first `executed` steps done and the rest as not run: Failed when
+  the call failed, else "May not have run" (the remaining steps may have run partly when an `act` failed, which the audit
+  log records as `unconfirmed`). Each batch step is labeled in its recorded app (`stepApps`), falling back to the
+  part's app, and the header lists recorded step apps in order before the part's own app. The comments that said the
+  engine records no executed count are updated. The typed-text preview and the screenshot ring still need a clean end
+  (no code, pause or handoff), unchanged.
+- Notification: unchanged. `computer-notify.ts:57` reports `holder.actions`, which only `didStep` raises, once per
+  desktop-confirmed step (`computer-executor.ts:914`, after `done++` in the `act` loop, and `:579`, `:1127`, `:1144` for
+  a program launch, `open_app` and `focus_window`), so it already counts executed steps.
+
+**Tests (fail without, pass with).**
+
+- `packages/engine/test/tool/computer.test.ts`:
+  - "a batch paused after two of its three steps records that two ran": `executed: 2`, `stepApps` for steps 0 and 1 in
+    Notes, the metadata decodes as `Computer.ComputerPartMetadata`.
+  - "a completed single action records one executed step and a failed one none": 1 with Notes, then 0 with no
+    `stepApps`.
+  - "a single observe or open action records one executed step and the app Vector checked for it": screenshot and
+    `open_app` 1 with Notes, `list_apps` 1 with no app.
+  - "a batch that crosses into a second app records each executed step's checked app": a pending app gate moves step 1
+    into Sheets; `executed: 3`, `stepApps` Notes for 0 and Sheets for 1, none for 2 (both apps allowed by then).
+  - Existing tests extended: "declining a pending batch action suppresses its suffix and later calls in the same turn"
+    (the refused first call records 1; the suppressed call's exact metadata now ends `executed: 0`) and "an explicit
+    handoff waits for Continue and captures the user's changes" (`executed: 0`).
+  - Red before: `executed` and `stepApps` are absent.
+- `packages/core/test/computer-schema.test.ts`, "part metadata bounds the executed count and the executed steps' apps":
+  accepts 0, 1 and 10 and a full 10-entry list; refuses -1, 1.5, 11, a string, an index of 10 or -1, out-of-order or
+  repeated indices, an unparsed or program key, a bidi name, an extra field and a missing app. Red before: the strict
+  decode refuses both fields.
+- `packages/session-ui/src/components/computer-labels.test.ts`:
+  - "an executed count marks the steps that ran done and the rest as not run" (paused, stopped, failed, denied,
+    handed-off and complete batches, malformed counts, a single paused click with 1 and 0).
+  - "a batch step names the app the engine recorded for it, falling back to the call's app".
+  - "a call counts the steps the engine recorded as run, whatever ended it".
+  - "the header lists each executed step's recorded app in order before the call's own app".
+  - New variants in "the first step is done exactly when the header counts the call".
+  - Red before: the renderer ignores both fields.
+- `packages/desktop/src/main/computer-session.test.ts`, "a batch paused after two of its three steps raises
+  holder.actions by two": a pin, green before and after, because the desktop needed no change. Its mutation: make
+  `didStep` add 0 (`computer-session.ts:972`), and the pin goes red.
+- Mutations: engine, write `metadata.executed = 0` in the final tap (the paused and single-action engine tests go red);
+  renderer, make `executed()` return `undefined` (the new labels tests go red).
+
+**Not changed.** `packages/app/e2e/regression/hands-journey.spec.ts`: its parts are seeded, not engine-produced, and
+carry no `executed`, so the renderer reads them by the old rule and its "4 actions" header holds (the spec's rule: change
+it only if its seeded parts gain `executed`). Aligning those seeded parts with the engine's new shape would change that
+header, needs a CI browser run, and is left as a follow-up. No i18n key is added.
+
+**Docs.** A dated note under D12 point 6 in `docs/vector/build/hands-deviations.md` closes its deferral.

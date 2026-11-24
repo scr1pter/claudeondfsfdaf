@@ -1051,6 +1051,59 @@ describe("asks, markers and tool input", () => {
     rejects(Computer.ComputerPartMetadata, { action: "type", text: { length: 12, preview: "x".repeat(61) } })
   })
 
+  // D8: the engine-written executed count and each executed step's app are closed and bounded by the batch limit.
+  test("part metadata bounds the executed count and the executed steps' apps", () => {
+    const numbers = { key: "app:macos:com.apple.iwork.numbers", name: "Numbers" }
+    const sheets = { key: "app:windows:aumid:example.sheets!app", name: "Sheets" }
+    accepts(Computer.ComputerPartMetadata, {
+      action: "click",
+      paused: { by: "input", ms: 5 },
+      executed: 2,
+      stepApps: [
+        { index: 0, app: numbers },
+        { index: 1, app: sheets },
+      ],
+    })
+    for (const executed of [0, 1, Computer.LIMITS.batchSteps])
+      accepts(Computer.ComputerPartMetadata, { action: "click", executed })
+    for (const executed of [-1, 1.5, Computer.LIMITS.batchSteps + 1, "2"])
+      rejects(Computer.ComputerPartMetadata, { action: "click", executed })
+    accepts(Computer.ComputerPartMetadata, {
+      action: "click",
+      executed: 3,
+      stepApps: [
+        { index: 0, app: numbers },
+        { index: 2, app: numbers },
+      ],
+    })
+    accepts(Computer.ComputerPartMetadata, {
+      action: "click",
+      executed: Computer.LIMITS.batchSteps,
+      stepApps: Array.from({ length: Computer.LIMITS.batchSteps }, (_, index) => ({ index, app: numbers })),
+    })
+    for (const stepApps of [
+      // Past the last step of the largest batch.
+      [{ index: Computer.LIMITS.batchSteps, app: numbers }],
+      [{ index: -1, app: numbers }],
+      // Out of order or repeated.
+      [
+        { index: 1, app: numbers },
+        { index: 0, app: numbers },
+      ],
+      [
+        { index: 0, app: numbers },
+        { index: 0, app: sheets },
+      ],
+      // Only a parsed app key and a person-readable name.
+      [{ index: 0, app: { key: "Numbers", name: "Numbers" } }],
+      [{ index: 0, app: { key: "program:macos:" + "a".repeat(64), name: "Run script" } }],
+      [{ index: 0, app: { ...numbers, name: "Num‮bers" } }],
+      [{ index: 0, app: numbers, label: "Save" }],
+      [{ index: 0 }],
+    ])
+      rejects(Computer.ComputerPartMetadata, { action: "click", executed: 2, stepApps })
+  })
+
   test("tool input follows section 2.7", () => {
     accepts(Computer.ToolInput, { action: "screenshot" })
     accepts(Computer.ToolInput, { action: "click", x: 10, y: 20, intent: "Open the File menu" })
