@@ -1708,20 +1708,23 @@ describe("workspace sync state", () => {
               yield* replayed(plain, "session.updated.1", { title: "plain from history" }),
             )
 
-            yield* workspace.startWorkspaceSyncing(instance.project.id)
+            // Removed however the case ends, so a failed expectation is reported as itself rather than as the
+            // still-open event stream holding the instance's teardown.
+            yield* Effect.gen(function* () {
+              yield* workspace.startWorkspaceSyncing(instance.project.id)
 
-            yield* eventuallyEffect(
-              Effect.gen(function* () {
-                expect((yield* sessionSvc.get(plain.id).pipe(Effect.orDie)).title).toBe("plain from history")
-              }),
-            )
-            const kept = yield* sessionSvc.get(updated.id).pipe(Effect.orDie)
-            expect(kept.title).toBe("marked")
-            expect(kept.metadata?.[UNATTENDED_KEY]).toEqual(MARKS[UNATTENDED_KEY])
-            expect(kept.metadata?.[UNATTENDED_SHELL_KEY]).toBe(UNATTENDED_SHELL_OFFLINE)
-            const still = yield* sessionSvc.get(deleted.id).pipe(Effect.orDie)
-            expect(still.metadata?.[UNATTENDED_KEY]).toEqual(MARKS[UNATTENDED_KEY])
-            yield* workspace.remove(info.id)
+              yield* eventuallyEffect(
+                Effect.gen(function* () {
+                  expect((yield* sessionSvc.get(plain.id).pipe(Effect.orDie)).title).toBe("plain from history")
+                }),
+              )
+              const kept = yield* sessionSvc.get(updated.id).pipe(Effect.orDie)
+              expect(kept.title).toBe("marked")
+              expect(kept.metadata?.[UNATTENDED_KEY]).toEqual(MARKS[UNATTENDED_KEY])
+              expect(kept.metadata?.[UNATTENDED_SHELL_KEY]).toBe(UNATTENDED_SHELL_OFFLINE)
+              const still = yield* sessionSvc.get(deleted.id).pipe(Effect.orDie)
+              expect(still.metadata?.[UNATTENDED_KEY]).toEqual(MARKS[UNATTENDED_KEY])
+            }).pipe(Effect.ensuring(workspace.remove(info.id).pipe(Effect.ignore)))
           }),
         { git: true },
       )
