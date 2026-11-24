@@ -189,6 +189,39 @@ terminated only after" case goes red.
 
 **Owner item.** The upstream Bun report stays OWNER #44 (upstream-bun-reports).
 
+## 2026-11-22: effect-sqlite-node-busy-order, a busy timeout before the WAL switch
+
+**Still open on `edbc4a8c3`.** `packages/effect-sqlite-node/src/index.ts` opened `new DatabaseSync(filename, { timeout:
+options.timeout, … })` and then ran `PRAGMA journal_mode = WAL`. No caller sets `timeout`, so the WAL switch failed at
+once on another process's WAL recovery, which is the gap #59 closed in core's `database/sqlite.node.ts`. Nothing
+imports the package: `git grep effect-sqlite-node` finds its own files, the core `package.json` dependency and two
+engine build fixtures that name it.
+
+**Lead ruling (recorded).** Default the timeout to 5000. Do not remove the package, because removal needs a `bun.lock`
+regeneration and touches `packages/core/package.json`.
+
+**Change.** `timeout: options.timeout ?? 5000`, with the same one-line reason as `sqlite.node.ts`. A caller's own
+timeout still wins. No wait gets longer for a caller that set one.
+
+**Test (fail without).** `packages/core/test/effect-sqlite-node.test.ts`, a source pin:
+
+- "opens with a 5 s busy timeout, before the WAL switch": the `DatabaseSync` options in `make` read
+  `timeout: options.timeout ?? 5000`, and the options come before `PRAGMA journal_mode = WAL`;
+- "defaults the timeout as core's own Node adapter does": the package and `core/src/database/sqlite.node.ts` both
+  fall back to 5000.
+
+Why a source pin and not the triage's behavioral case (open a temp file through `make`, read `PRAGMA busy_timeout`):
+core's tests run under Bun, #59 added no behavioral test of the Node adapter either, and the drafter could not check,
+without the Bun turn, whether `node:sqlite` loads under Bun 1.3.14. If the Bun-turn holder finds that it does, the
+behavioral case can be added beside the pin. It would read 0 on main and 5000 here.
+
+**Red-before.** Put back `packages/effect-sqlite-node/src/index.ts`: both cases go red.
+
+**Mutation.** Remove `?? 5000`: both cases go red.
+
+**Runs.** Pending the Bun turn: `bun test --timeout 30000 test/effect-sqlite-node.test.ts` from `packages/core`, and a
+typecheck of `packages/effect-sqlite-node`.
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/codium-deviations.md`, R45a "For the lead", item 2 (PR5): built on branch `core-cleanups` as

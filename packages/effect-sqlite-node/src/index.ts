@@ -56,9 +56,11 @@ export const make = (
       : undefined
 
     const makeConnection = Effect.gen(function* () {
+      // The busy timeout applies from the open, so the WAL switch below waits out another process's WAL recovery
+      // (SQLITE_BUSY_RECOVERY) for 5 s, as core's database/sqlite.node.ts does, instead of failing at once.
       const db = new DatabaseSync(options.filename, {
         readOnly: options.readonly,
-        timeout: options.timeout,
+        timeout: options.timeout ?? 5000,
         allowExtension: options.allowExtension,
         enableForeignKeyConstraints: true,
         open: true,
