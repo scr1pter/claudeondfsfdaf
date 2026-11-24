@@ -7,8 +7,8 @@ unlisted and every flag stays off, so no customer reaches any of it.
 
 The short dated lines are in the lane's own notes, which no open PR touches: `codium-a53-hosted-sessions-notes.md`
 (server), `codium-a54-hosted-image-notes.md` (hostd and daemon), `owner-actions/hosted-computer.md` and
-`MODEL-PLANS.md`. This file keeps the build record. `codium-deviations.md` is left alone: fold these entries into its
-"Codium finish: H1 computer (15 Nov 2026)" observations once that is wanted.
+`MODEL-PLANS.md`. This file keeps the build record. Folded on 2026-11-23, by branch `v2-docs-foldback`, into
+`codium-deviations.md`'s "Codium finish: H1 computer (15 Nov 2026)" observations, as one dated pointer line.
 
 Every test file was run alone, one at a time, with `bun test --timeout 30000`. Everything is a fake: the Codium store,
 Stripe, OpenRouter, the ledger, the provider and the media bucket.

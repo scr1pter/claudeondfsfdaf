@@ -5469,6 +5469,14 @@ Five non-blocking findings. Each was read against the code; "taken" names its re
   older than H1b, so the test fake only awaits a hook that returns a promise, and every older case keeps its timing.
 - O6, the charged download that cannot run (review round, F3): R4(d) above. It is now tracked as a defect in the lane
   status ("Lane status (8 Nov 2026)", the 15 Nov H1b row) and in `codium-a53-hosted-sessions-notes.md` ("Not done").
+- 23 Nov 2026 (v2-docs-foldback): O1, O2, O4, PR3 and O6 are fixed on main by #76 (`hosted-download-billing`, merge
+  `609763f7`). O1 in `8137e4032`: a job session's computer that dropped an unconfirmed copy is asked to pack again,
+  and a failed check keeps its copy with a fresh link. O4, PR3 and O6 in `ea20bb677`: a download's rejected upload is
+  asked for again, a failed check is only retried, and the kept disk's retention is charged only once an upload is
+  confirmed, so a disk from before signed heartbeats pays no retention. O2 in `f51d57538`: a work folder too large to
+  pack is reported once (`packFailed: "too-large"`), and the download ends and says why. `computer` stays unlisted;
+  O2's hostd and daemon half reaches a computer only after the owner's image rebuild and a disk made from it
+  (R4(d)). Record: `v2-p0/hosted-download-billing.md`.
 
 **Not built**
 
@@ -7415,6 +7423,12 @@ skipping the Worker silently).
   baselines. Such an account's deletion without the Worker's settings still finishes without the Worker's erase, as it
   did before this lane. The `eraseAccountOps` comment now says "an account on the ops account list". Left for the
   morning list: keep a separate record of accounts the Worker holds, or stop the cleanup dropping them.
+  23 Nov 2026 (v2-docs-foldback): closed by option 1 of the lead call, a separate record. #71 (`erase-gap-fixes`,
+  merge `3d3b508d`) adds `ops:worker`: `opsCall` records the account there before every `plan`, `config`, `release`
+  or `suspend` (a store failure refuses the call before the Worker hears it), the cleanup never touches it, and only
+  the account's erasure (`forgetOpsAccount`) removes it. Without the Worker's settings, `eraseAccountOps` now refuses
+  with 503 an account on `ops:accounts` or `ops:worker`, so its deletion stays pending until the Worker can erase.
+  Record: `v2-p0/erase-gap-fixes.md`; `codium-a46-ops-worker-notes.md` has the status line.
 - **Tests** (`test/account-delete.test.ts`, describe "ops after the tombstone (A46)"): a late signed report after a
   finished deletion answers 200 `{taken: 0, skipped: 1}` with no incident, no events set and no alert, while the same
   report for an open account writes its incident and alerts; with `VECTOR_OPS_WORKER_URL` unset an account with ops

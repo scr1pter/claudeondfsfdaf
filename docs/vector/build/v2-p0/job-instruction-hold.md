@@ -2,7 +2,7 @@
 
 Branch `job-instruction-hold`, cut from origin/main `b87cc462f`. It covers one Vector v2 leftover P0 item, EV-21-instruction-file-hold. The feature stays dormant: the everywhere tab, and with it Continue, is hidden for everyone, `OFFER_KEYS` is empty and `VECTOR_EVERYWHERE_ENABLED` stays off.
 
-The lane's deviations, handoff and spec files are in the open v2-closeout-ci PR, so the dated entry lives here. Fold it back into `vector-everywhere-deviations.md` (EV-21 (o), review round four) and the handoff's "Instruction files in a continued session" bullet once that PR merges.
+The lane's deviations, handoff and spec files were in the open v2-closeout-ci PR when this was built, so the dated entry lives here. Folded on 2026-11-23, by branch `v2-docs-foldback`, into `vector-everywhere-deviations.md` (EV-21 (o)), the handoff's "Instruction files in a continued session" bullet and the spec's §10 "Codium listing" precondition. This file stays the build record.
 
 Files: `packages/engine/src/session/instruction.ts`, the new `packages/engine/test/everywhere/instruction-hold.test.ts` and `packages/engine/test/session/instruction.test.ts`.
 

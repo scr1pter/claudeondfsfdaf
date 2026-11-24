@@ -2,7 +2,7 @@
 
 Branch `everywhere-push-guard`, cut from origin/main `b87cc462f`. It covers two Vector v2 leftover P0 items. They share one builder because both edit `packages/desktop/src/main/everywhere-runner.test.ts`. The feature stays dormant: `OFFER_KEYS` is empty and `VECTOR_EVERYWHERE_ENABLED` stays off.
 
-The lane's deviations, handoff and progress files are in the open v2-closeout-ci PR, so the dated entries live here. Fold them back into `vector-everywhere-deviations.md` (EV-16 "Left open" and EV-03 "The draft PR after a stop") once that PR merges.
+The lane's deviations, handoff and progress files were in the open v2-closeout-ci PR when this was built, so the dated entries live here. Folded on 2026-11-23, by branch `v2-docs-foldback`, into `vector-everywhere-deviations.md` (EV-16 "Left open", both bullets, and EV-03 "The draft PR after a stop") and the handoff's EV-03 row. This file stays the build record.
 
 Files: `packages/desktop/src/main/everywhere-scan.ts` and its test, `packages/desktop/src/main/everywhere-runner.ts` and its test, `packages/web/src/drafts/docs/everywhere.astro` (the unrouted docs draft, not consent text) and `packages/web/test/everywhere-docs.test.ts`.
 

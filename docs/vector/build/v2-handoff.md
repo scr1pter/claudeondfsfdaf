@@ -76,6 +76,11 @@ of those merge commits is on main's first-parent history. Per lane, now:
   finish: B10 acceptance" and the two "Codium finish: B09" entries). B08 and A59 moved to the brain-transport lane
   (codium-deviations.md "What stays open").
 
+**Status on 23 Nov 2026 (v2-docs-foldback).** The four v2 leftover P0 records that waited for a fold-back are folded
+into the lane docs (`v2-p0/v2-docs-foldback.md`): #69 `everywhere-push-guard` (`23d09a96`), #70 `job-instruction-hold`
+(`31dcb41b`), #71 `erase-gap-fixes` (`3d3b508d`) and #76 `hosted-download-billing` (`609763f7`) merged, and their
+records stay in `v2-p0/`. Every other merge since 21 Nov is in v2-integration.md "Merged pull requests".
+
 "Other branches still to resolve" below is superseded by v2-integration.md "Branches to delete".
 
 **In `v2` (and going to `main`):**
