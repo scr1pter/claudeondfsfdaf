@@ -124,6 +124,18 @@ Codex's open PR #91 (gateway-test-types, split from #87) adds `packages/cloud-wo
 
 **For the builder.** Red-before: put origin/main's `packages/engine/src/effect/runtime-flags.ts` back and run `test/effect/runtime-flags.test.ts` from `packages/engine`. The new case should fail: `TRUE` and `maybe` should fail to decode (a defect through `Layer.orDie`), and `yes`, `on` and `y` should read true. Green: that file passes, and `test/connect/flag.test.ts` passes from `packages/core`. M1, revert to `bool("VECTOR_EXPERIMENTAL_CONNECT")`, which is the red-before itself. M2, accept only lowercase (drop `.toLowerCase()`): the `TRUE` row should fail.
 
+## 2026-11-23, cw-doc-line33: the workspaces doc names the connected-tools routes
+
+**The gap.** `docs/vector/build/cloud-workspaces.md:33` said the engine routes the browser can reach are "a finite session, message, status, model and approval API". It left out the five connected-tools routes that `packages/cloud-workspaces/src/protocol.ts` `validateEngineCommand` allows since CW-24b (:218-266).
+
+**The fix.** Line 33 now names the five routes and their limits: `GET /experimental/connect?sessionID=` (one conversation's members), `GET /experimental/connect/runs?sessionID=` (its runs), `GET /experimental/connect/runs/:runID` (one run), `POST /experimental/connect/runs/:runID/cancel` (its cancel, with an empty body) and `POST /experimental/session/:sessionID/connect` (one VectorScope review of uncommitted, staged or branch changes, always in the background). It also says that fixes, findings, dismissals, the sessionless folder review and every other `/experimental` route stay refused. This is a build document, not website copy, so it makes no public claim.
+
+**Test.** New `packages/cloud-workspaces/test/docs-routes.test.ts`, "the workspaces doc names each connected-tools route the engine gateway allows (CW-24b)". For each route it checks that a sample command passes `validateEngineCommand` and that the doc contains the route's backticked name. So a route removed from the gateway, or a name dropped from the doc, fails it. It reads only repository files.
+
+**Known limit.** `.github/workflows/vector-workspaces.yml` runs `bun test test` in `packages/cloud-workspaces` on changes under `packages/cloud-workspaces/**`, but its `paths:` list does not include `docs/vector/build/cloud-workspaces.md`. A docs-only edit therefore does not start the job. Open PRs #87 and #91 touch that workflow, so this branch leaves it alone. Adding the doc to its triggers is a one-line follow-up for after they merge.
+
+**For the builder.** From `packages/cloud-workspaces`, run `test/docs-routes.test.ts`. Red-before: put origin/main's `docs/vector/build/cloud-workspaces.md` back; the case should fail on the first route's name. Green: it passes. M1, drop the `POST /experimental/connect/runs/:runID/cancel` name from line 33: the case should fail on that route.
+
 ## Lane pointers to fold back
 
 For the fold-back after merge (item wave-b-lane-pointers). Each pointer goes into `docs/vector/build/connected-workspace-deviations.md`.
