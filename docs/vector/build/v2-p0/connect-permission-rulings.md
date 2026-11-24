@@ -1,7 +1,7 @@
 # connect-permission-rulings: Connect permission rulings for v2
 
-Branch `connect-permission-rulings`, cut from origin/main `edbc4a8c3`, with origin/main `ab4b352d4` merged in on
-23 Nov 2026 (no merged commit touched this branch's files). It covers six Vector v2 leftover items:
+Branch `connect-permission-rulings`, cut from origin/main `edbc4a8c3`, with origin/main `f3db26e12` (#88) merged in
+on 23 Nov 2026 (no merged commit touched this branch's files). It covers six Vector v2 leftover items:
 CW-22-github-handoff, CW-07-oldclient, CW-07-oldclient-wider, Q6-start-routes, hosted-computer-handoff and
 registry-ops-rows. This note replaces the planned `connect-oldclient-marker.md`, `actions-withhold-connect.md` and the
 `owner-lane-rulings.md` entries for Q6, hosted-computer-handoff and registry-ops-rows.
