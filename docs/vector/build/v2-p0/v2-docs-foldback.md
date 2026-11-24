@@ -97,3 +97,13 @@ With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fol
 **Left alone, on purpose.** `api/_lib/everywhere/ports.ts:36` and `api/_lib/everywhere/runtime.ts:21` name "EV-30" for the live mode read. That read is still unbuilt (P1 EV-30-live-mode-visibility), so the comments are accurate, and this branch changes no code.
 
 **Tests.** None (docs only). `packages/web/test/everywhere-docs.test.ts` reads the owner guides and the docs draft, not the handoff or the spec.
+
+## 2026-11-23, EV-06-fair-use: no relay fair-use refusal in v2 (a recorded no)
+
+**State on main.** No `fair-use` reason exists in the relay or in `jobOffer` (packages/relay/src/account-relay.ts answers `killed`, `suspended`, no account, the hourly cap or delivery). EV-06 recorded it as an open option: an account over its awake-hours still gets an offer on a socket that is already open, and adding a `fair-use` reason was "EV-09's or Codium's choice" (deviations log, EV-06, "No fair-use check" and the optional request to Codium; EV-09 (g)).
+
+**Lead ruling (2026-11-23).** EV-06 fair-use: not built in v2. Awake-hours are a plan allowance, so enforcing them on job offers is a plan and limits decision for the plan owner, not for this lane. A refusal at the relay would also turn an owner pricing rule into a job that silently never reaches the computer. The question can come back after v2 as a plan decision; nothing here changes the relay's existing awake-hours handling of connections.
+
+**What changed.** A dated note under EV-06's "No fair-use check" bullet in `vector-everywhere-deviations.md`, and a pointer under EV-09 (g). No code changes.
+
+**Tests.** None (docs only).
