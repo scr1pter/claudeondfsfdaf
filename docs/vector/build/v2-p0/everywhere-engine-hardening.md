@@ -6,7 +6,7 @@ The lane deviations, handoff and spec files are not edited here. Their pointers 
 
 Files: `packages/engine/src/worktree/index.ts`, `packages/engine/test/everywhere/worktree.test.ts`, the new `packages/engine/test/everywhere/worktree-race-child.ts` (see EV-12-test-gaps), `packages/engine/src/control-plane/workspace.ts`, `packages/engine/test/control-plane/workspace.test.ts` and this file. Before cutting, no open PR touched any of them (`git diff --name-only origin/main...origin/<head>` for #68, #73, #75, #77 to #81 and install-ps1-cmdlets).
 
-The drafter did not hold the Bun turn, so nothing here was run when it was written. Each section names the runs the verifier owes (one file at a time, `bun test --timeout 30000 <file>` from packages/engine) and has a place for their results.
+The drafter did not hold the Bun turn, so nothing here was run when it was written. The verifier ran everything on 2026-11-23 (one file at a time, `bun test --timeout 30000 <file>` from packages/engine, macOS arm64, Bun 1.3.14); each section's "Evidence" holds its results, and "Verification 2026-11-23" below holds the merge, the shared runs and what only CI can show.
 
 ## 2026-11-21, P1-5 EV-12-worktree-hardening
 
@@ -44,7 +44,11 @@ The drafter did not hold the Bun turn, so nothing here was run when it was writt
 
 **Mutation** (verifier to run): in `remove`, `const hardened = expectedBranch !== undefined`. Expected: (a) red. Restore and record the file's sha256.
 
-**Evidence:** not run yet (no Bun turn). Results go here.
+**Evidence** (2026-11-23, after merging origin/main `f3db26e12`):
+
+- Green: `test/everywhere/worktree.test.ts` 27 pass, 1 skip (the Windows-only case (iv)), 0 fail, 555 expect() calls.
+- Red before (`git checkout origin/main -- packages/engine/src/worktree/index.ts`, then restored with `git checkout HEAD --`): 24 pass, 1 skip, 3 fail. (a) failed at its first hook check (`present(f.hook)` expected false, received true: plain `worktree remove` and `branch -D` fired the `.husky` hook). (b) failed with "reset <job checkout>": the reset answered true instead of being refused. (c) failed at `present(stale.directory)` (expected false, received true: nothing swept). (d) passed, as expected.
+- Mutation `const hardened = expectedBranch !== undefined`: (a) red at the same hook check (expected false, received true); (b), (c) and (d) green. Restored; `packages/engine/src/worktree/index.ts` sha256 `fa4be3eadc85b45be435c3874c640b8bce3aaf5a52501a50cd43dd3893b78f78` (the same as HEAD before the mutation).
 
 ## 2026-11-21, EV-12-test-gaps
 
@@ -62,9 +66,15 @@ The drafter did not hold the Bun turn, so nothing here was run when it was writt
 - M17: drop `timeout: UNATTENDED_TIMEOUT` from `unattendedGit`'s run options (`packages/engine/src/worktree/index.ts`): (i) red.
 - M18: drop `if (result.stdoutTruncated) return { code: -1, text: "", error }` from `unattendedGit`: (ii) red (the create succeeds).
 - Cwd-first lookup: make `UntrustedGit.program()` (`packages/core/src/untrusted-git.ts`) return the bare name `"git"` on win32: (iv) red on a Windows runner (the recorded command is not the absolute path, and the planted file is what Windows starts). Locally on macOS or Linux (iv) is skipped, so this one is recorded from the Windows CI shard.
-- (iii) has no single-line mutation in the module: replacing the exclusive `fs.makeDirectory(directory)` with `{ recursive: true }` makes the in-process race test's loser reach `worktree add` (its message becomes the FAILED one), and (iii) too when the timing overlaps; record what it shows.
+- (iii) has no single-line mutation in the module: replacing the exclusive `fs.makeDirectory(directory)` with `{ recursive: true }` was expected to make the in-process race test's loser reach `worktree add` (its message becomes the FAILED one), and (iii) too when the timing overlaps. The run showed the reverse (see Evidence): the in-process test stays green, because FileLock already orders two creates in one process, and only (iii) catches it.
 
-**Evidence:** not run yet (no Bun turn). Results go here.
+**Evidence** (2026-11-23; each mutation restored with `git checkout HEAD -- packages/engine/src/worktree/index.ts`, sha256 after each restore `fa4be3eadc85b45be435c3874c640b8bce3aaf5a52501a50cd43dd3893b78f78`):
+
+- Green: the four cases run in the full file above (three pass, (iv) skipped off Windows). (iii) also passed 5 times out of 5 alone (about 2.1 s each), so the race is not flaky here.
+- M17 (the `timeout: UNATTENDED_TIMEOUT,` line removed): (i) red, `toMatchObject` missing `"timeout": "60 seconds"`; (ii) and (iii) green.
+- M18 (the `if (result.stdoutTruncated) return { code: -1, text: "", error }` line removed): (ii) red with "created <job checkout>": the cut-off configuration listing passed and the create succeeded; (i) and (iii) green.
+- Non-exclusive reservation (`fs.makeDirectory(directory, { recursive: true })`): (iii) red 3 times out of 3, the loser's message "The unattended worktree could not be created. Its reservation is kept, so this job id is not reused." instead of "This job's branch or folder is already reserved." (both processes passed the folder check and reached `worktree add`). The existing in-process "two concurrent creates of one reservation give exactly one success" stayed green under it, so (iii) is the only case that pins the cross-process reservation.
+- Cwd-first lookup: not run. (iv) is skipped on macOS, and a mutated `UntrustedGit.program()` (`packages/core/src/untrusted-git.ts`, a file outside this branch) can only run on a Windows runner. Under the mutation `program()` answers the bare `"git"` on win32, and (iv)'s first assertion (`path.isAbsolute(program)`) fails before the create starts, so the case kills it by construction. Owed to CI: (iv)'s green run in `engine (windows, shard 16/18)` (by Bun's round-robin over the 677 sorted engine test files, `test/everywhere/worktree.test.ts` is sorted file 250).
 
 ## 2026-11-22, EV-16-workspace-replays
 
@@ -94,7 +104,23 @@ The drafter did not hold the Bun turn, so nothing here was run when it was writt
 - Remove the `replayable` call from the SSE loop: the SSE case red.
 - Remove `refused.add(event.aggregate_id)`: the history case red (the seq + 2 event fails on its sequence, the history stops, and the plain session's title never lands).
 
-**Evidence:** not run yet (no Bun turn). Results go here.
+**Evidence** (2026-11-23; each mutation restored with `git checkout HEAD -- packages/engine/src/control-plane/workspace.ts`, sha256 after each restore `dc0930c3424b248aa836d82f2a407eb678103095f461b7e240c2e24108b6bee7`):
+
+- Green: `test/control-plane/workspace.test.ts` 41 pass, 0 fail.
+- Red before (`git checkout origin/main -- packages/engine/src/control-plane/workspace.ts`, then restored): both cases red. History: `kept.title` expected "marked", received "renamed" (the update dropping the marks and the session's next event both replayed; the deletion replayed too). SSE: `kept.title` expected "marked", received "unmarked".
+- The first red run of the history case reported "All fibers interrupted without error" after about 20 s instead of its failed expectation: the case ended before `workspace.remove`, and the workspace's still-open event stream held the instance's teardown. A temporary probe (not committed) showed the replays had landed as above. The case now removes the workspace in an `Effect.ensuring` (commit "remove the EV-16 history case's workspace however it ends"; no expectation changed), and the red run then reports the expectation itself in about 0.3 s.
+- Mutation, the `replayable` call removed from `syncHistory` (`if (false) {`): the history case red (expected "marked", received "renamed"); the SSE case green.
+- Mutation, the `replayable` call removed from the SSE loop: the SSE case red (expected "marked", received "unmarked"); the history case green.
+- Mutation, `refused.add(event.aggregate_id)` removed: the history case red (the plain session's title expected "plain from history", received "plain": the seq + 2 event failed on its sequence and stopped the history); the SSE case green.
+
+## Verification 2026-11-23
+
+- Merge: origin/main `f3db26e12` (51 commits past the base, Codex's merged #85 and #88 among them) merged into the branch with `git merge`, no conflicts. Main changed none of the branch's files; the only engine source changes since the base are cli/cmd/ship.ts and task/{manager,signals}.ts, which touch neither Worktree, UnattendedShell nor the workspace replay paths. `bun install --ignore-scripts` left the tree clean.
+- Typecheck: `bun typecheck` in packages/engine passes (tsgo, test files included). Prettier `--check` passes on every branch file.
+- Existing files covering the changed modules, each run alone and green: project/worktree-remove (2 pass, 2 platform skips), project/worktree (14), worktree/create-for-task (5), server/worktree-endpoint-repro (6), server/httpapi-experimental (9), session/instruction (19), connect/worktree-target (13, 1 skip), task/isolation-recovery (3), tool/git-mutation (118), compliance/egress-inventory (5), server/httpapi-sync (2, 1 skip), server/httpapi-workspace (9), server/httpapi-workspace-routing (15), plugin/workspace-adapter (1). task/isolation.test.ts (the one heavy `removeForTask` suite) was not run locally; it runs in the engine CI shards.
+- Exact files: `packages/engine/test/everywhere/worktree-race-child.ts` joins the spec's "Exact files" (the spec's Refresh 2026-11-23 adds it); it is not a `*.test.ts` file, so Bun's shard round-robin is unchanged. No other file was added.
+- CI only: (iv) on Windows (`engine (windows, shard 16/18)`), and every new worktree case's first Windows run there (hooks through Git for Windows' sh, folder mtimes set with `utimes`, the second Bun process of (iii)). The workspace cases run in `engine (windows, shard 1/18)` and on Linux in `engine (linux, shard 3/8)`; the worktree cases on Linux in `engine (linux, shard 2/8)`.
+- Overlap before push: no open PR (#68, #73, #86, #87, #89 to #96) touches any branch file (`git diff --name-only origin/main...origin/<head>` for each open head).
 
 ## Lane pointers to fold back
 
