@@ -21,9 +21,10 @@ import { ApprovalError, type PasskeyApprovals } from "./remote-passkey"
 // - Connected tools (CW-23b) are offered only while the engine's `/experimental/capabilities` reports `connections`,
 //   read for each request. A phone may list the members, list and read a conversation's runs, cancel a run, and start
 //   one VectorScope review of uncommitted, staged or branch changes in a conversation, after a passkey check bound to
-//   that conversation, folder and target; its questions then wait for a person, as those of a phone's turn do.
-//   Fixes, budgets, security passes, foreground runs, dismissals, registered findings and the sessionless folder
-//   review are never reachable.
+//   that conversation, folder and target; its questions then wait for a person, as those of a phone's turn do, and a
+//   review the engine took keeps the conversation held until its run ends, however often the conversation is idle
+//   meanwhile (ruling R5). Fixes, budgets, security passes, foreground runs, dismissals, registered findings and the
+//   sessionless folder review are never reachable.
 
 export type EngineRequest = {
   method: "GET" | "POST"
@@ -82,6 +83,12 @@ const isText = (value: string) => value.length <= 200
 // letters and digits only, which is all RunID.create() emits. remote-routes.test.ts checks this one against the schema.
 const isSession = (value: string) => value.startsWith("ses") && isId(value)
 const isRun = (value: string) => /^cr_[A-Za-z0-9_-]{1,61}$/.test(value)
+// The Connect.RunStatus (schema connect.ts) that ends a run: `done`, whatever its result (completed, partial, refused,
+// failed or cancelled). `queued` and `running` are a run in flight. remote-routes.test.ts checks the schema's statuses,
+// so one it adds is sorted into one or the other before it ships.
+const RUN_ENDED: ReadonlySet<string> = new Set(["done"])
+/** How many ended runs `RemoteTurns` remembers, for a run whose end is seen before its start's answer comes back. */
+const ENDED_KEPT = 256
 
 /** The allowlist. `:name` segments are ids. Methods and paths not listed here never reach the engine. */
 export const REMOTE_ROUTES: readonly Route[] = [
@@ -152,6 +159,18 @@ export function createRemoteTurns() {
   // Each held session's hold: when it began, and whether it came from the session above it (then the helper's own
   // record ending releases it as well).
   const marked = new Map<string, { at: number; inherited: boolean }>()
+  // The connected runs a phone's review start began (CW-23b, ruling R5), by run id, with the conversation each holds. A
+  // background review keeps raising `connect` and `connect_model` questions after its conversation is idle again, so
+  // its run, not the conversation's idle, ends this hold.
+  const runs = new Map<string, string>()
+  // Runs seen ending, newest last, so a run whose end arrives before its start's answer holds nothing.
+  const ended = new Set<string>()
+  // Conversations with a phone's review start still waiting on the engine, and how many.
+  const starts = new Map<string, number>()
+  const holdsRun = (sessionID: string) => {
+    for (const held of runs.values()) if (held === sessionID) return true
+    return false
+  }
   return {
     /**
      * Holds a session for the phone's turn about to start. The returned function puts back the hold that stood before,
@@ -168,20 +187,68 @@ export function createRemoteTurns() {
         else marked.delete(sessionID)
       }
     },
-    /** Whether any of these sessions (a request's session and the sessions above it) runs a phone's turn. */
+    /**
+     * Holds a conversation until a connected run a phone's review start began there ends (its `connect.run.updated`
+     * reports it done) or the conversation is deleted, however often it is idle meanwhile. A run already seen ending
+     * holds nothing.
+     */
+    holdRun(sessionID: string, runID: string) {
+      if (!ended.has(runID)) runs.set(runID, sessionID)
+    },
+    /**
+     * Holds a conversation while a phone's review start waits on the engine, whatever its idle says meanwhile: the
+     * engine runs a start as the conversation's turn and sets it idle as the start returns (connect/owner.ts `own`),
+     * so that idle can arrive before this computer has the answer and the run it names. The returned function ends
+     * this hold, once the run is held.
+     */
+    starting(sessionID: string) {
+      starts.set(sessionID, (starts.get(sessionID) ?? 0) + 1)
+      let over = false
+      return () => {
+        if (over) return
+        over = true
+        const left = (starts.get(sessionID) ?? 1) - 1
+        if (left > 0) starts.set(sessionID, left)
+        else starts.delete(sessionID)
+      }
+    },
+    /** Whether this session carries a phone turn's own mark; a run it holds is not one. */
+    isMarked(sessionID: string) {
+      return marked.has(sessionID)
+    },
+    /**
+     * Whether any of these sessions (a request's session and the sessions above it) runs a phone's turn, waits on a
+     * phone's review start, or holds a connected run a phone started.
+     */
     has(sessionIDs: readonly string[]) {
-      return sessionIDs.some((id) => marked.has(id))
+      return sessionIDs.some((id) => marked.has(id) || starts.has(id) || holdsRun(id))
     },
     /**
      * Follows the engine's events: a session that is idle again ran its phone turn to the end; a helper session
      * created, or resumed (its record running again since the mark), under a marked session is the phone's too, until
-     * it is idle or its record has ended. A deleted session holds nothing.
+     * it is idle or its record has ended. A held run that is done releases its conversation. A deleted session holds
+     * nothing, its runs included.
      */
     observe(event: { type?: unknown; properties?: unknown }) {
       const properties = (event.properties ?? {}) as Record<string, unknown>
+      if (event.type === "connect.run.updated") {
+        // As remote-link.ts hands on the engine's Connect.Event.RunUpdated: `{sessionID?, run}`. Only the run's own end
+        // releases: its progress, or another run's end, changes nothing.
+        const run = recordOf(properties.run)
+        if (typeof run?.id !== "string" || typeof run.status !== "string" || !RUN_ENDED.has(run.status)) return
+        runs.delete(run.id)
+        ended.add(run.id)
+        for (const id of ended) {
+          if (ended.size <= ENDED_KEPT) break
+          ended.delete(id)
+        }
+        return
+      }
       if (event.type === "session.deleted") {
         const info = recordOf(properties.info)
-        if (typeof info?.id === "string") marked.delete(info.id)
+        if (typeof info?.id !== "string") return
+        marked.delete(info.id)
+        for (const [runID, held] of runs) if (held === info.id) runs.delete(runID)
         return
       }
       if (event.type === "session.created" || event.type === "session.updated") {
@@ -203,14 +270,16 @@ export function createRemoteTurns() {
       }
       const sessionID = typeof properties.sessionID === "string" ? properties.sessionID : undefined
       if (!sessionID) return
+      // Only the phone turn's mark: a run the conversation holds outlasts its idle.
       if (event.type === "session.idle") marked.delete(sessionID)
       if (event.type === "session.status") {
         const status = properties.status as Record<string, unknown> | undefined
         if (status?.type === "idle") marked.delete(sessionID)
       }
     },
+    /** The sessions held, by a mark, a start or a run. remote-link.ts reads the engine's events while it is above 0. */
     get size() {
-      return marked.size
+      return new Set([...marked.keys(), ...starts.keys(), ...runs.values()]).size
     },
   }
 }
@@ -372,26 +441,41 @@ export function createRemoteRoutes(deps: RouteDependencies) {
     // Held as a phone's turn is, before the engine starts the review, so no `connect` or `connect_model` question it
     // raises before the engine answers reaches the app's auto-accept. Only the conversation's next idle releases the
     // hold, even after a start the engine did not take: a phone turn begun while the start waited may hold it too, and
-    // `RemoteTurns` cannot tell the two apart here. A hold kept too long only leaves more questions to a person.
-    if (!deps.turns.has([sessionID])) deps.turns.mark(sessionID)
-    return send(
-      {
-        method: "POST",
-        path: `/experimental/session/${sessionID}/connect`,
-        query: { directory },
-        // Always the background run, so the engine answers once the review's questions are behind it.
-        body: { to: "vectorscope", target: input.target, background: true },
-        timeoutMs: REVIEW_START_MS,
-      },
-      // This computer's window normally ends before the phone's (PHONE_REVIEW_START_MS, app client.ts, says when it
-      // does not), so the phone normally hears of the timeout from here, in the words it uses for its own. Any other
-      // failure stays REMOTE_ENGINE_UNAVAILABLE.
-      refuse(
-        504,
-        "REMOTE_REVIEW_TIMEOUT",
-        "Your computer did not answer within 3 minutes. A review still waiting for an approval stops then; answer its approval right away.",
-      ),
-    )
+    // `RemoteTurns` cannot tell the two apart here. A hold kept too long only leaves more questions to a person. A run
+    // an earlier review holds is not a mark: it may end while this start waits.
+    if (!deps.turns.isMarked(sessionID)) deps.turns.mark(sessionID)
+    // Held until the answer is in as well, through the idle the engine sets as the start returns.
+    const waited = deps.turns.starting(sessionID)
+    try {
+      const answer = await send(
+        {
+          method: "POST",
+          path: `/experimental/session/${sessionID}/connect`,
+          query: { directory },
+          // Always the background run, so the engine answers once the review's questions are behind it.
+          body: { to: "vectorscope", target: input.target, background: true },
+          timeoutMs: REVIEW_START_MS,
+        },
+        // This computer's window normally ends before the phone's (PHONE_REVIEW_START_MS, app client.ts, says when it
+        // does not), so the phone normally hears of the timeout from here, in the words it uses for its own. Any other
+        // failure stays REMOTE_ENGINE_UNAVAILABLE.
+        refuse(
+          504,
+          "REMOTE_REVIEW_TIMEOUT",
+          "Your computer did not answer within 3 minutes. A review still waiting for an approval stops then; answer its approval right away.",
+        ),
+      )
+      // Ruling R5, the desktop half: a review the engine took (a 2xx answering its Connect.Run) runs on in the
+      // background and keeps raising questions after the conversation is idle again, so the conversation stays held
+      // until that run ends. An answer without a run still in flight (a refusal, a timeout, one that names no run this
+      // computer admits, or a run already done) keeps the release on the next idle above.
+      const run = answer.status >= 200 && answer.status < 300 ? recordOf(answer.body) : undefined
+      if (typeof run?.id === "string" && isRun(run.id) && typeof run.status === "string" && !RUN_ENDED.has(run.status))
+        deps.turns.holdRun(sessionID, run.id)
+      return answer
+    } finally {
+      waited()
+    }
   }
 
   return {

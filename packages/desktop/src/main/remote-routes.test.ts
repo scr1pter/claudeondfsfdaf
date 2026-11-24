@@ -31,9 +31,13 @@ async function setup() {
   const pending = [{ id: "per_1", sessionID: "ses_1", permission: "bash", patterns: ["rm -rf build"] }]
   const turns = createRemoteTurns()
   const marksAtCall: boolean[] = []
-  // The engine's capabilities answer (no answer: the read throws), and how it answers a review start.
+  // The engine's capabilities answer (no answer: the read throws), and how it answers a review start: after `gate`, a
+  // refusal, else `answer` when set (`answered` runs just before it goes back), else a plain 200 that names no run.
   const capabilities: { answer?: EngineAnswer } = { answer: { status: 200, body: { connections: true } } }
-  const starts = { gate: Promise.resolve(), refuse: false }
+  const starts: { gate: Promise<void>; refuse: boolean; answer?: EngineAnswer; answered?: () => void } = {
+    gate: Promise.resolve(),
+    refuse: false,
+  }
   const engine = async (request: EngineRequest) => {
     calls.push(request)
     marksAtCall.push(turns.has(["ses_1"]))
@@ -53,6 +57,8 @@ async function setup() {
     if (request.path.endsWith("/connect")) {
       await starts.gate
       if (starts.refuse) return { status: 400, body: { error: "busy" } }
+      starts.answered?.()
+      if (starts.answer) return starts.answer
     }
     return { status: 200, body: { ok: true, path: request.path } }
   }
@@ -1170,5 +1176,169 @@ describe("connected tools from a phone (CW-23b)", () => {
     expect(t.turns.size).toBe(0)
     // The passkey check ran first and used the challenge up.
     expect(t.credentials.get(PHONE)?.signCount).toBe(1)
+  })
+
+  // Ruling R5, the desktop half (remote-detached-asks): a background review the engine took keeps raising `connect`
+  // and `connect_model` questions after its conversation is idle, so its conversation stays held until its run ends.
+  describe("a review that runs on after its conversation is idle (ruling R5)", () => {
+    /** A Connect.Run (schema connect.ts) as the engine answers a start and streams it; done runs carry a result. */
+    const run = (id: string, status: string, sessionID = "ses_1") => ({
+      id,
+      request: { id, requester: { sessionID }, to: "vectorscope", action: "review", target: UNCOMMITTED },
+      status,
+      ...(status === "done" ? { result: { state: "completed", findings: [], summary: "No findings." } } : {}),
+      time: { created: 1 },
+    })
+    /** The engine's `connect.run.updated` as remote-link.ts hands it to `observe`: the event's payload. */
+    const updated = (id: string, status: string, sessionID = "ses_1") => ({
+      type: "connect.run.updated",
+      properties: { sessionID, run: run(id, status, sessionID) },
+    })
+    const idle = (sessionID = "ses_1") => ({ type: "session.idle", properties: { sessionID } })
+    /** A passkey-checked review start in a conversation. */
+    const startIn = async (t: Setup, session = "ses_1") =>
+      start(t, await t.passkey.get(await issue(t, { sessionID: session, target: UNCOMMITTED })), { session })
+
+    test("its conversation stays held after it is idle, until that run reports it is done", async () => {
+      const t = await setup()
+      t.starts.answer = { status: 200, body: run("cr_review", "running") }
+      expect((await startIn(t)).status).toBe(200)
+      expect(t.turns.has(["ses_1"])).toBe(true)
+      // Idle again, both ways the engine says so: the review still runs in the background, so a later `connect` or
+      // `connect_model` question there, or one a helper below it asks, still waits for a person.
+      t.turns.observe(idle())
+      t.turns.observe({ type: "session.status", properties: { sessionID: "ses_1", status: { type: "idle" } } })
+      expect(t.turns.has(["ses_1"])).toBe(true)
+      expect(t.turns.has(["ses_helper", "ses_1"])).toBe(true)
+      // remote-link.ts reads the engine's events while `size` is above 0, so it still hears how the run ends.
+      expect(t.turns.size).toBe(1)
+      // Another run's end, in this conversation or another, the run's own progress, and an update with no status
+      // release nothing.
+      t.turns.observe(updated("cr_other", "done"))
+      t.turns.observe(updated("cr_desk", "done", "ses_2"))
+      t.turns.observe(updated("cr_review", "queued"))
+      t.turns.observe(updated("cr_review", "running"))
+      t.turns.observe({ type: "connect.run.updated", properties: { sessionID: "ses_1", run: { id: "cr_review" } } })
+      expect(t.turns.has(["ses_1"])).toBe(true)
+      // Its own end does.
+      t.turns.observe(updated("cr_review", "done"))
+      expect(t.turns.has(["ses_1"])).toBe(false)
+      expect(t.turns.size).toBe(0)
+    })
+
+    test("the idle the engine sets as a start returns, seen before the answer, leaves no gap before the run is held", async () => {
+      const t = await setup()
+      // connect/owner.ts runs the start as the conversation's turn and sets it idle as the start returns, so this
+      // computer may see that idle before the answer naming the run.
+      const during: boolean[] = []
+      t.starts.answered = () => {
+        t.turns.observe(idle())
+        during.push(t.turns.has(["ses_1"]))
+      }
+      t.starts.answer = { status: 200, body: run("cr_review", "running") }
+      expect((await startIn(t)).status).toBe(200)
+      expect(during).toEqual([true])
+      expect(t.turns.has(["ses_1"])).toBe(true)
+      t.turns.observe(updated("cr_review", "done"))
+      expect(t.turns.size).toBe(0)
+      // A start whose answer names no run is released with its answer: its mark went with that idle.
+      t.starts.answer = { status: 200, body: { ok: true } }
+      expect((await startIn(t)).status).toBe(200)
+      expect(during).toEqual([true, true])
+      expect(t.turns.size).toBe(0)
+    })
+
+    test("a deleted conversation holds none of its runs; another conversation's run keeps its own hold", async () => {
+      const t = await setup()
+      for (const [session, id] of [
+        ["ses_1", "cr_one"],
+        ["ses_2", "cr_two"],
+      ] as const) {
+        t.starts.answer = { status: 200, body: run(id, "queued", session) }
+        expect((await startIn(t, session)).status).toBe(200)
+        t.turns.observe(idle(session))
+      }
+      expect(t.turns.size).toBe(2)
+      t.turns.observe({ type: "session.deleted", properties: { sessionID: "ses_1", info: { id: "ses_1" } } })
+      expect(t.turns.has(["ses_1"])).toBe(false)
+      expect(t.turns.has(["ses_2"])).toBe(true)
+      // The deleted conversation's run ending later changes nothing.
+      t.turns.observe(updated("cr_one", "done"))
+      expect(t.turns.has(["ses_2"])).toBe(true)
+      t.turns.observe(updated("cr_two", "done", "ses_2"))
+      expect(t.turns.size).toBe(0)
+    })
+
+    test("a start the engine did not take, or whose answer names no run in flight, keeps the release on idle", async () => {
+      const t = await setup()
+      const answers: EngineAnswer[] = [
+        // Refused, though the body reads as a run.
+        { status: 400, body: run("cr_refused", "running") },
+        { status: 503, body: run("cr_unavailable", "queued") },
+        // Taken, but naming no run, a run id this computer does not admit, no status, or a run already done (lead
+        // ruling: fail closed to the release on idle, logging nothing new).
+        { status: 200, body: { ok: true } },
+        { status: 200, body: null },
+        { status: 200, body: [run("cr_list", "running")] },
+        { status: 200, body: { ...run("cr_x", "running"), id: "run_1" } },
+        { status: 200, body: { ...run("cr_x", "running"), id: 7 } },
+        { status: 200, body: { ...run("cr_x", "running"), status: undefined } },
+        { status: 200, body: run("cr_done", "done") },
+      ]
+      for (const answer of answers) {
+        t.starts.answer = answer
+        expect({ answer, status: (await startIn(t)).status }).toEqual({ answer, status: answer.status })
+        expect(t.turns.has(["ses_1"])).toBe(true)
+        t.turns.observe(idle())
+        expect({ answer, held: t.turns.has(["ses_1"]) }).toEqual({ answer, held: false })
+      }
+      // A run whose end this computer saw before the start's answer came back holds nothing either.
+      t.starts.answer = { status: 200, body: run("cr_fast", "running") }
+      t.starts.answered = () => t.turns.observe(updated("cr_fast", "done"))
+      expect((await startIn(t)).status).toBe(200)
+      t.turns.observe(idle())
+      expect(t.turns.size).toBe(0)
+    })
+
+    test("a second review start keeps a mark of its own, though the first review's run ends while it waits", async () => {
+      const t = await setup()
+      t.starts.answer = { status: 200, body: run("cr_first", "running") }
+      expect((await startIn(t)).status).toBe(200)
+      t.turns.observe(idle())
+      expect(t.turns.has(["ses_1"])).toBe(true)
+      const release = Promise.withResolvers<void>()
+      t.starts.gate = release.promise
+      t.starts.refuse = true
+      const assertion = await t.passkey.get(await issue(t, { sessionID: "ses_1", target: UNCOMMITTED }))
+      const second = start(t, assertion)
+      const deadline = Date.now() + 3_000
+      while (t.connectCalls().length < 2 && Date.now() < deadline) await Bun.sleep(1)
+      expect(t.connectCalls().length).toBe(2)
+      // The first run ends while the engine has not answered the second start: questions that start raises still wait
+      // for a person.
+      t.turns.observe(updated("cr_first", "done"))
+      expect(t.turns.has(["ses_1"])).toBe(true)
+      release.resolve()
+      expect((await second).status).toBe(400)
+      // Refused, the second start keeps its mark until the next idle, as every refused start does: the first run's hold
+      // was no mark, so it did not stand in for one.
+      expect(t.turns.has(["ses_1"])).toBe(true)
+      t.turns.observe(idle())
+      expect(t.turns.size).toBe(0)
+    })
+
+    test("a run update releases its hold only once Connect.RunStatus says the run ended", async () => {
+      // RUN_ENDED in remote-routes.ts: `done` ends a run, `queued` and `running` are in flight. A status the schema
+      // adds fails here until it is sorted into one or the other.
+      expect([...Connect.RunStatus.literals].sort()).toEqual(["done", "queued", "running"])
+      for (const status of Connect.RunStatus.literals) {
+        const t = await setup()
+        t.starts.answer = { status: 200, body: run("cr_review", "running") }
+        expect((await startIn(t)).status).toBe(200)
+        t.turns.observe(idle())
+        t.turns.observe(updated("cr_review", status))
+        expect({ status, held: t.turns.has(["ses_1"]) }).toEqual({ status, held: status !== "done" })
+      }
+    })
   })
 })
