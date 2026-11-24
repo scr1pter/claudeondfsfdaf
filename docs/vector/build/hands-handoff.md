@@ -4,6 +4,8 @@
 
 > 21 November 2026 (`hands-records-metadata`): the Settings › Vector Hands docs link is hidden until the guide is published (`Hands.DOCS_PUBLISHED = false`, pinned by `packages/web/test/docs-hands.test.ts`); publishing it is the owner's, with the Hands release ([owner checklist](../owner-actions/hands-release.md)). Record: [v2-p0/hands-records-metadata.md](./v2-p0/hands-records-metadata.md).
 
+> 23 November 2026 (`hands-records-metadata`): the computer part records its executed steps and their apps (D8), the model's handoff carries a closed reason (D12.5), PR #62's HF-6 terms are recorded with a fixture-only topmost fix for the ARM64 affinity row (awaiting that branch's PR run) and the listener row ruled a hosted-runner fact, HF-7 (2) is credited at 70 clean Stops, and the lead ruled D19 item 8 (option B) and the HF-5 trigger (moot); the unpaused row stays blocked. See the [current state](./hands-current-state.md).
+
 ## Historical handoff
 
 You are taking over a build started in an earlier Claude session and continued by Codex. Read this whole briefing first. Continue the implementation, validation and review through completion of the remaining work packages for **Vector desktop 1.99.112**.

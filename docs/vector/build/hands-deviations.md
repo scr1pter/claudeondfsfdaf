@@ -1733,7 +1733,7 @@ Branch `hands-native-diag`, from `main` at `5a5b5619`. This builds the read-only
 
 6. **Limit.** The listener facts are taken once, after the failure, not when health was lost. A clean post-failure observation does not rule out a transient trigger, and `calibrating` is chosen before the foreground facts by design, so it does not show them. Row 16 always calls `setup_start()` before the wait, which sets `calibrating` (`user_input.cpp:406`), and setup reads `unavailable` only after a `fail_locked`, when the detector is closed, stopped or its listener unhealthy, or when a calibration that reached `ready` has a selected scope that failed, was revoked, pulsed or aged past 500 ms (`user_input.cpp:393-395`). So while row 16's setup scope is still calibrating, only `-observe-exception`, `-unavailable-listener`, `-unavailable-context` and `-calibrating` can print; `-no-foreground`, `-foreground-refused`, `-observe-slow` and the `input-health-ready` fallback appear only for an unavailable setup with no listener or context change. `-foreground-refused` also covers a foreground owner whose process could not be opened for the query-only token read, because the surface then keeps its `unavailable` default.
 7. **Evidence so far.** `scripts/computer-helper-selftest.test.ts` pins the term order, `current()`'s definition, the one plan read, the two display-read checks, row 4's placement, the read-only facts helper, the classifier's order and the catalog parity; reverting only `privileged_self_test.cpp` turns two of its tests red. The pure functions and the two new native groups in `privileged_self_test_tests.cpp` were also compiled locally with g++ against small stubs for the Windows types (both groups pass; removing the `calibrating` line or folding `hit_main` into `hit_foreign` turns them red). MSVC `/W4 /WX` for x64 and ARM64, the native units, the x64 isolated rows (expected unchanged at 37/0/11) and the ARM64 terms are CI-only and **not yet observed**: this branch has not been pushed. Done means the ARM64 terms are printed and recorded here. 22 November 2026: printed by PR #62's run; recorded, with the fixture fix and the listener ruling, in [HF-6 terms printed](#hf-6-terms-printed--fixture-topmost-fix-and-the-listener-ruling-22-november-2026).
-8. **HF-5 detection trigger.** No `user_input.cpp` change. The row 16 facts above are the trigger evidence this package collects; they describe row 16's own setup scope, not the first loss before row 1. **For the lead:** rule HF-5-detection-trigger moot. HF-5's settle forces the verdict through `setup_reset`, so the hosted-runner trigger no longer decides any row, and the product pauses until `inputAlive === true`.
+8. **HF-5 detection trigger.** No `user_input.cpp` change. The row 16 facts above are the trigger evidence this package collects; they describe row 16's own setup scope, not the first loss before row 1. **For the lead:** rule HF-5-detection-trigger moot. HF-5's settle forces the verdict through `setup_reset`, so the hosted-runner trigger no longer decides any row, and the product pauses until `inputAlive === true`. 22 November 2026: ruled moot ([lead rulings](#lead-rulings-22-november-2026)).
 9. **No credit.** No release, signing, device or qualification credit.
 
 ## HF-6 terms printed — fixture topmost fix and the listener ruling (22 November 2026)
@@ -1790,7 +1790,33 @@ No code. D19 item 8 (above, "Fresh detection precedes foreground admission") ask
 
 1. **Option B, proposed.** W9 meets item 8's intent through `beforeStep`. Every native begin resets `run.inputAlive = undefined` (`packages/desktop/src/main/computer-session.ts:674`) on a session that begins `paused: true` (`:663`). Before any foreground step, `beforeStep` pauses with `detection` and throws `paused` unless `userInput.detect` is advertised and `run.inputAlive === true` (`:749-755`). So a begin without a fresh alive witness can never admit foreground work, which is the property item 8 protects; only the event that reports the refusal is missing.
 2. **Option A, not built.** A begin-time `probe_missing` refusal from `UserInputService::session_changed` is a shipping W9 change to `user_input.cpp` and its tests, its own package.
-3. **For the lead:** choose B (this entry closes the item) or A (its own package).
+3. **For the lead:** choose B (this entry closes the item) or A (its own package). 22 November 2026: B ruled, and the item is closed ([lead rulings](#lead-rulings-22-november-2026)).
+
+## Lead rulings, 22 November 2026
+
+By the lead (v2 finish takeover). Recorded 23 November 2026 on branch `hands-records-metadata` (item
+hands-lead-rulings-D19-HF5). This is a docs-only record. No code changes, so no failing test applies.
+
+1. **D19 item 8 (begin barrier): option B, no witness.** [The proposal](#d19-item-8--begin-barrier-option-b-proposed-for-the-lead-21-november-2026)
+   holds on main `edbc4a8c3`, with the line numbers re-checked there.
+   - Every native begin sends `paused: true` (`packages/desktop/src/main/computer-session.ts:663`) and resets
+     `run.inputAlive = undefined` (`:674`).
+   - Before any foreground step, `beforeStep` pauses with `detection` and throws `paused` unless `userInput.detect` is
+     advertised and `run.inputAlive === true` (`:749-755`, condition at `:751`).
+   - So a begin without a fresh alive witness never admits foreground work, which is the property item 8 protects.
+   - Option A, a begin-time `probe_missing` refusal from `UserInputService::session_changed`, would be a shipping W9
+     change to `user_input.cpp`. It is not built. D19 item 8 is closed.
+2. **HF-5 detection trigger: moot.** HF-5's settle forces the verdict through `setup_reset`, so the hosted-runner trigger
+   of the detection loss decides no row, and the product pauses until `inputAlive === true` (ruling 1). There is no
+   `user_input.cpp` change. [HF-6 diagnostic point 8](#hf-6-diagnostic--closed-first-stale-affinity-terms-and-listener-health-classes-21-november-2026)
+   asked for this ruling.
+3. **HF-5 unpaused row: stays blocked.** The follow-up from the HF-5 sign-off is an isolated row that runs a
+   session-bound request unpaused. It needs a hosted runner that can confirm input detection. PR #62's ARM64 run printed
+   `input-health-unavailable-context` for row 16, which fits that runner limit, and nothing in main changes it. It
+   unblocks only on a runner, or the owner's device checklist, that reaches `inputAlive === true`.
+4. **Also ruled on 22 November**, each recorded in its own entry: HF-6's listener row and the isolated steps'
+   `continue-on-error` ([HF-6 terms printed](#hf-6-terms-printed--fixture-topmost-fix-and-the-listener-ruling-22-november-2026)),
+   and HF-7 (2)'s credit ([HF-7 (2) release-thread credit](#hf-7-2-release-thread-credit--credited-at-70-clean-stops-22-november-2026)).
 
 ## Pipe frame writer failure publication waits for the callback (21 November 2026)
 

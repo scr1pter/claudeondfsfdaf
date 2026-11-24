@@ -249,3 +249,58 @@ is now Codex PR #86 (`hands-stop-measure`), whose files this branch does not edi
 pointer on that entry's crediting bullet. In `hands-progress.md`: the same title, with the per-run tables, and the
 "Not done here: HF-7 (2) later samples" bullet closed. In `hands-current-state.md`: the HF-7 (2) bullet credited, and the
 HF-7 (1) bullet gets the rate.
+
+## 2026-11-23, hands-lead-rulings-D19-HF5: D19 item 8 and the HF-5 trigger ruled; the unpaused row stays blocked
+
+**Docs only.** No code changes, so no failing test or mutation applies.
+
+**Lead rulings (recorded, dated 22 November 2026, by the lead, v2 finish takeover).**
+
+- **D19 item 8: option B, no witness.** Re-checked on main `edbc4a8c3`: every native begin sends `paused: true`
+  (`packages/desktop/src/main/computer-session.ts:663`) and resets `run.inputAlive = undefined` (`:674`). `beforeStep`
+  pauses with `detection` and refuses foreground work unless `userInput.detect` is advertised and
+  `run.inputAlive === true` (`:749-755`, condition `:751`). A correction to the refresh note: the begin's `paused: true`
+  is at `:663`, not `:664`. Option A (`user_input.cpp`) is not built. The item is closed.
+- **HF-5 detection trigger: moot.** HF-5's settle forces the verdict through `setup_reset`, so the hosted-runner
+  trigger decides no row, and the product pauses until `inputAlive === true`.
+- **HF-5-unpaused-row stays blocked.** It needs a hosted runner that can confirm input detection; PR #62's ARM64
+  `input-health-unavailable-context` fits that limit. It is recorded under a new "Blocked" heading in
+  `hands-current-state.md`.
+
+**Docs.** `hands-deviations.md` ("Lead rulings, 22 November 2026", plus one line under the D19 item 8 proposal and
+under HF-6 diagnostic point 8). `hands-current-state.md` (both removed from "Not identified or not built"; the
+"Blocked" section; the header's update line). `hands-progress.md` ("Lead rulings (22 November 2026)" and a dated
+sentence in the post-merge state). A dated status line in `hands-handoff.md`'s header covers this branch's items.
+
+## Overlap and base
+
+- Open PRs re-read with `gh` on 23 November (#68, #73, #86 to #96): none touches a file this branch changes. That
+  includes #73's full list and #86, which edits `.github/workflows/computer-helper.yml`, `test.yml` and the overlay
+  smoke-repeat scripts; none is edited here. No VectorScope path is edited.
+- The branch was cut from `edbc4a8c3`. Main changed none of its files since, so `origin/main` is merged in (a merge, no
+  rebase) with no conflict.
+
+## Lane pointers to fold back
+
+None. Every pointer this branch needed went into the Hands lane docs it owns: `hands-deviations.md`,
+`hands-progress.md`, `hands-current-state.md`, `hands-handoff.md` and `docs/vector/owner-actions/hands-release.md`.
+
+## Owner items
+
+- Publish the Hands user guide at /docs/vector-hands with the Hands release, and set `Hands.DOCS_PUBLISHED = true`
+  together with the pin in `packages/web/test/docs-hands.test.ts` in the same change.
+- The Windows 11 ARM64 device checklist covers the ARM64 listener row on real hardware (HF-6 ruling).
+
+## Runs
+
+The drafter did not hold the Bun turn and ran nothing. The verifier records, one file at a time from each package
+folder:
+
+- the red run on the base and the green run on the branch for each named test;
+- the mutations named in each section, with the sha256 of each restored file;
+- the native and isolated rows from this branch's PR CI run (HF-6).
+
+Test files: `packages/app/src/components/settings-v2/computer-model.test.ts`, `packages/web/test/docs-hands.test.ts`,
+`packages/engine/test/tool/computer.test.ts`, `packages/core/test/computer-schema.test.ts`,
+`packages/session-ui/src/components/computer-labels.test.ts`, `packages/desktop/src/main/computer-session.test.ts` and
+`packages/desktop/scripts/computer-helper-selftest.test.ts`.
