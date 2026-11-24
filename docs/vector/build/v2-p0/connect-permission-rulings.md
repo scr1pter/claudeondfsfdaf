@@ -249,6 +249,24 @@ answered (a) for v2.
 
 **Test.** None (docs only).
 
+## 2026-11-23: hosted-computer-handoff, not in v2 (lead ruling)
+
+**Evidence (main `ab4b352d4`).** The `cloud` effect and the always-asked `connect_cloud` consent exist (CN-14); no
+member declares a `cloud` action, and the hosted-computer adapter (`connect/adapters/hosted-computer.ts`, Codium's per
+spec §6) is not on main (`connect/adapters/index.ts` lists VectorScope, Hands and the GitHub agent). So nothing can send
+code or a screen to the hosted computer today (`owner-actions/connected-tools.md` §5).
+
+**Ruling (lead, safest; spends nothing).** Not in v2: no member gets a `cloud` action, and `connect_cloud` stays
+unused. Whether any hand-off may ever send code to Codium's hosted computer, which spends money there, stays the
+owner's question for after v2. Of CN-14's four preconditions for the first member that declares `cloud`, (3), the
+old-client gap, is closed for 1.99.111 and 1.99.112 clients by CW-07-oldclient above; (1), (2) and (4) stay open.
+
+**Docs.** `owner-actions/connected-tools.md` §5 (dated line) and a dated pointer in `connected-workspace-deviations.md`.
+
+**Owner items.** Any later yes to sending code to the hosted computer (it spends money).
+
+**Test.** None (docs only).
+
 ## Restore hashes
 
 After each mutation, restore the file and compare its sha256 with the one below (the file as of the newest commit that

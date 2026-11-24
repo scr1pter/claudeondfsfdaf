@@ -2335,3 +2335,10 @@ Docs only. PR #38 merged as `7e440a27` on 16 Nov.
   `POST /experimental/session/:sessionID/connect`, `POST /experimental/connect/review` and
   `connect/directory-request.ts` stay as they are for v2, behind `VECTOR_EXPERIMENTAL_CONNECT`; aliasing or deleting
   them is revisited after the redesign with VectorScope's owner. No code changed. v2-p0/connect-permission-rulings.md.
+
+## 2026-11-23 — CW-23: no hand-off to the hosted computer in v2
+
+- Lead ruling, branch `connect-permission-rulings`: no member declares a `cloud` action in v2, so `connect_cloud`
+  stays unused and nothing sends code or a screen to Codium's hosted computer. Any later yes is the owner's, after v2,
+  since it spends money. CN-14's precondition (3) is closed for 1.99.111 and 1.99.112 clients by the CW-07 entry above;
+  (1), (2) and (4) stay open. No code changed. v2-p0/connect-permission-rulings.md.
