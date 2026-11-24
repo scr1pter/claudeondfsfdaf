@@ -31,7 +31,7 @@ import { Question } from "@/question"
 import { Instruction } from "@/session/instruction"
 import { MessageID, PartID } from "@/session/schema"
 import { Session } from "@/session/session"
-import { ComputerTool } from "@/tool/computer"
+import { ComputerTool, parameters } from "@/tool/computer"
 import { Tool } from "@/tool/tool"
 import { Truncate } from "@/tool/truncate"
 import { TestConfig } from "../fixture/config"
@@ -3153,6 +3153,40 @@ toolTests.instance("an explicit handoff waits for Continue and captures the user
       expect(bridge.commands()).not.toContain("act")
       // The user did the step, not Hands, so the part records no executed step (D8).
       expect(result.metadata.executed).toBe(0)
+    }),
+  ),
+)
+
+// D12.5: the model's handoff carries a closed reason that the part, the question and the desktop record. Its free-text
+// reason still goes only into the question (INV-T5).
+toolTests.instance("an explicit handoff records the model's closed reason, and other when it gives none", () =>
+  toolCase(({ desktop, execute, bridge }) =>
+    Effect.gen(function* () {
+      desktop.questionAnswers.push("Continue", "Continue")
+      const typed = yield* execute({
+        action: "handoff",
+        app: "Notes",
+        reason: "Finish signing in",
+        handoffReason: "sign_in",
+      })
+      expect(typed.metadata.code).toBeUndefined()
+      expect(typed.metadata.handoff).toEqual({ reason: "sign_in" })
+      expect(desktop.questions[0].metadata).toMatchObject({ computer: { kind: "handoff", reason: "sign_in" } })
+      expect(desktop.questions[0].questions[0]?.question).toContain("Finish signing in")
+      expect(JSON.stringify(typed.metadata)).not.toContain("Finish signing in")
+      expect(bridge.calls().flatMap((call) => (call.body.command === "handoff" ? [call.body.reason] : []))).toEqual([
+        "sign_in",
+        "sign_in",
+      ])
+      const plain = yield* execute({ action: "handoff", app: "Notes", reason: "Finish signing in" })
+      expect(plain.metadata.handoff).toEqual({ reason: "other" })
+      expect(desktop.questions[1].metadata).toMatchObject({ computer: { kind: "handoff", reason: "other" } })
+      // The tool's own input schema refuses a reason outside the closed list before anything runs.
+      const input = parameters(Computer.ToolAction.literals)
+      for (const reason of Computer.HandoffReason.literals)
+        expect(Schema.is(input)({ action: "handoff", handoffReason: reason }), reason).toBe(true)
+      expect(Schema.is(input)({ action: "handoff", handoffReason: "Finish signing in" })).toBe(false)
+      expect(Schema.is(input)({ action: "handoff", handoffReason: "password" })).toBe(false)
     }),
   ),
 )
