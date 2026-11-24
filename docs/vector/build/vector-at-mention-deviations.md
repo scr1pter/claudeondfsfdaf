@@ -1276,3 +1276,10 @@ Pointers only; each item's reasons, tests and red-before runs are in `docs/vecto
    `packages/app/src/features/github-agents/copy-guard.test.ts` reads every GitHub agent surface for the banned words.
    For the lead: the redesign's `docs/vector/design/signature/canvas/Connections.dc.html` and
    `docs/vector/design/signature/specs/3-screens.md` still say "Reviews every pull request" (not edited here).
+6. **BT05 item 12 (the FD3 probe assertion, for the lead): built for CI, without the PTY case.** The sandbox probe's
+   Codium cells now check, before the attestation, that neither a child of the actual ShellTool nor a plain
+   `node:child_process` spawn child holds the session proof file on any descriptor, with a positive control that is
+   handed fd 3 and must hold it (`probeProofDescriptor` in `packages/engine/test/fixture/sandbox-tool-probe.ts`;
+   `summary.json` carries `fd3`, and the assert step requires it in every Codium cell). The PTY case is not probed:
+   the probe bundle has no PTY library, and adding one is a `packages/engine/script/stage-sandbox-probe.ts` change,
+   left to the lead.

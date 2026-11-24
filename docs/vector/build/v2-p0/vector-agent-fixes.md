@@ -327,3 +327,64 @@ test.
 save even when it was over the share and not attached to the task, as built. Dropping it would also need a new check
 that a Brain-key restore requires `conversation.brain` (BT07b item 3), and with the drafts returning the artifact has a
 production reader either way. The inventory line names that case.
+
+## 2026-11-23: BT05-12, the sandbox probe asserts that no tool child holds the session proof descriptor (CI only)
+
+**The gap** (deviations BT05 item 12). The hosted launcher opens FD3 onto the runner's private proof file with a plain
+`exec 3>` (no close-on-exec), and `attestSessionArtifact` vouches for the session file only if no tool process could
+write FD3 first. Local probes found that Node 22 marks the inherited fd 3 close-on-exec at startup and that Bun closes
+it in its children, but the hosted path itself was never checked: the sandbox probe matrix did not assert it.
+
+**The fix** (test fixtures only; no product file changes, no spawn hot-spot file):
+
+- `packages/engine/test/fixture/sandbox-tool-probe.ts`: new exported `probeProofDescriptor`. It reads the parent's fd 3
+  with `fstatSync(3)` and requires the runner's private regular file (a regular file not owned by this agent UID, as
+  `attestSessionArtifact` checks it), then starts one reporter child, `node -e` with a fixed program and the proof's
+  `dev:ino` as its argument, three ways: (1) through the actual ShellTool, in a session of its own; (2) through
+  `node:child_process` `spawn` with stdio `["ignore", "pipe", "ignore"]`; (3) the positive control, the same spawn with
+  `stdio[3] = 3`, as the npm wrapper hands fd 3 to the native engine. Each reporter lists every descriptor it holds
+  whose file has the proof's device and inode (from `/proc/self/fd`, or the first 1,024 numbers where `/proc` is
+  hidden) and what its fd 3 is. The control must hold the proof at fd 3, or the probe throws "The session proof
+  descriptor's positive control did not hold it, so the check is broken". The ShellTool and spawn children must hold
+  it on no descriptor, or the probe throws "A tool process holds the session proof descriptor (<case>)" with the
+  child's report.
+- `probeToolProcesses` runs it as phase `session-proof-descriptor`, right after the shared Effect spawn case and inside
+  the same strict egress guard and ShellTool layer, only when `VECTOR_GITHUB_SESSION_PROOF` is `fd3` (the launcher sets
+  it in every Codium cell: hosted, Codium, no sudo). The pid case's ShellTool call is now the local `actualShellTool`
+  helper, which both cases use; its command, session title, ids, timeout and permission answer are unchanged.
+- `packages/engine/test/fixture/sandbox-probe.ts`: the probe lifts the result out of the tool report and writes it to
+  `summary.json` as `fd3: {shell, pty, spawn, control}`, before the Codium cell attests the proof (the probe also logs
+  it as "Session proof descriptor check: ..." in the step's log). The `--assert` step now requires `fd3` with `shell`
+  and `spawn` "clear" and `control` "held" in every Codium cell, and no `fd3` in an own-key cell, so the check cannot
+  be skipped silently (for example by a renamed variable).
+
+**The PTY case is not built (stopped by rule, for the lead).** The probe bundle carries no PTY library. Core's `Pty`
+loads `#pty` lazily: under Node it resolves `@lydell/node-pty` with `createRequire` at run time, beside
+`/opt/vector-sandbox-probe.mjs`, where nothing is installed (`build-node.ts` and the native-shell CI build both keep it
+external, and the native-shell build notes "Optional PTY is never used"); under Bun it bundles `bun-pty`, which needs
+its native library on disk. Shipping either is a change to `packages/engine/script/stage-sandbox-probe.ts` (an external
+plus an installed package, or a bundled native asset), which is outside this branch's files. `summary.json` says
+`pty: "not probed: the probe bundle has no PTY library"`. Lead item: add the PTY case with that staging change; the
+local probes in deviations BT05 item 12 found that no `bun-pty` 0.4.10 child holds fd 3.
+
+**Tests:** CI only, the `sandbox-probe` job of `.github/workflows/vector-at-mention.yml` (Linux, hosted; the
+`packages/engine/test/fixture/sandbox-*.ts` path filter starts the lane). Never run locally. The six Codium cells
+(success with Node and with Bun, bundle-refusal, cancelled, seal-refusal, session-replaced) run the check; the own-key
+cell does not. Expected in every Codium cell: "Run the unprivileged probe" passes, its log has the line "Session proof
+descriptor check: {"shell":"clear","pty":"not probed: ...","spawn":"clear","control":"held"}", and `summary.json`
+(the assert step's `observed.json`) carries the same object as `fd3`.
+
+- Red-before: there is no product fix to revert; the probe is the deliverable. Revert
+  `packages/engine/test/fixture/sandbox-tool-probe.ts` alone (keep `sandbox-probe.ts`): the tool report then carries
+  no `fd3`, so every Codium cell's assert step fails on "Missing session proof descriptor evidence" while the own-key
+  cell passes (the typecheck lane also fails, on the destructuring in `sandbox-probe.ts`). The probe's own red is the
+  mutation below.
+- Mutation (from the spec): in `probeProofDescriptor`, start the ShellTool case's reporter as the control is started
+  (`proofReport(await proofChild(input.node, target, ["ignore", "pipe", "ignore", 3]), "actual ShellTool child")` in
+  place of the `input.shell(...)` call). Every Codium cell must then fail at "Run the unprivileged probe" with "A tool
+  process holds the session proof descriptor (actual ShellTool)". Run it on a throwaway branch push, never locally;
+  record the run and the sha256 of `sandbox-tool-probe.ts` after the restore.
+- Risks for the run: if the ShellTool or spawn case reports the proof in CI, that is a real leak on the hosted path,
+  not a probe fault, and its fix is a product change (the launcher in `github.sandbox.ts`, which belongs to
+  native-isolation-qual, or the engine) for the lead; do not loosen the probe. If the control fails in the Bun cell
+  only, Bun's `node:child_process` did not pass `stdio[3] = 3` through, and the check needs another control there.

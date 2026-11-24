@@ -1,10 +1,118 @@
 import fs from "node:fs/promises"
-import { constants } from "node:fs"
+import { constants, fstatSync } from "node:fs"
 import path from "node:path"
-import { spawn, execFile, type SpawnOptions } from "node:child_process"
+import { spawn, execFile, type SpawnOptions, type StdioOptions } from "node:child_process"
 import { promisify } from "node:util"
+import { GithubAgents } from "@vectordevai/core/github-agents"
 import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { mcpProbeCode } from "./sandbox-mcp-code"
+
+// BT05-12 (deviations BT05 item 12): the child that reports on the session proof descriptor. Given the proof file's
+// device and inode as its argument, it names every descriptor it holds on that file, from its own descriptor list (or,
+// where /proc is hidden, the first 1,024 numbers), and says what its fd 3 is. Every case runs this one reporter with
+// node, so the cases differ only in how the child was started.
+const PROOF_REPORTER = [
+  "const fs=require('node:fs');const target=process.argv[1];const id=(s)=>s.dev+':'+s.ino;",
+  "let names;try{names=fs.readdirSync('/proc/self/fd')}catch{names=Array.from({length:1024},(_,i)=>String(i))}",
+  "const held=[];for(const name of names){const fd=Number(name);",
+  "try{if(id(fs.fstatSync(fd))===target)held.push(fd)}catch{}}",
+  "let fd3=null;try{const s=fs.fstatSync(3);let link=null;try{link=fs.readlinkSync('/proc/self/fd/3')}catch{}",
+  "fd3={id:id(s),link}}catch{}process.stdout.write(JSON.stringify({pid:process.pid,held,fd3}))",
+].join("")
+
+// The PTY case is not probed. The probe bundle carries no PTY library: the Node probe would resolve @lydell/node-pty
+// beside /opt/vector-sandbox-probe.mjs at run time, where nothing is installed, and the Bun probe would need bun-pty's
+// native library on disk. Shipping one is a change to script/stage-sandbox-probe.ts, which this item leaves to the lead
+// (docs/vector/build/v2-p0/vector-agent-fixes.md, BT05-12).
+const PTY_NOT_PROBED = "not probed: the probe bundle has no PTY library"
+
+const shellWord = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+
+type ProofReport = { held: number[]; fd3: { id: string; link: string | null } | null }
+
+function proofReport(value: unknown, label: string): ProofReport {
+  const broken = new Error(`The ${label} did not report its descriptors: ${JSON.stringify(value)}`)
+  if (!value || typeof value !== "object") throw broken
+  const held: unknown = "held" in value ? value.held : undefined
+  const fd3: unknown = "fd3" in value ? value.fd3 : undefined
+  if (!Array.isArray(held) || !held.every((fd): fd is number => Number.isSafeInteger(fd))) throw broken
+  if (fd3 === null) return { held, fd3: null }
+  if (!fd3 || typeof fd3 !== "object") throw broken
+  const id: unknown = "id" in fd3 ? fd3.id : undefined
+  const link: unknown = "link" in fd3 ? fd3.link : undefined
+  if (typeof id !== "string" || (link !== null && typeof link !== "string")) throw broken
+  return { held, fd3: { id, link } }
+}
+
+// One reporter child started with node:child_process spawn and the given stdio, as a tool's plain spawn starts one.
+function proofChild(node: string, target: string, stdio: StdioOptions) {
+  return new Promise<unknown>((resolve, reject) => {
+    const child = spawn(node, ["-e", PROOF_REPORTER, target], { stdio })
+    const parts: Buffer[] = []
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL")
+      reject(new Error("A session proof descriptor child did not report"))
+    }, 5000)
+    child.stdout!.on("data", (part: Buffer) => parts.push(part))
+    child.once("error", (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+    child.once("close", (code) => {
+      clearTimeout(timer)
+      if (code !== 0) return reject(new Error(`A session proof descriptor child exited with ${code}`))
+      try {
+        resolve(JSON.parse(Buffer.concat(parts).toString()))
+      } catch {
+        reject(new Error("A session proof descriptor child did not report JSON"))
+      }
+    })
+  })
+}
+
+/**
+ * CI-only (deviations BT05 item 12): no tool process holds the session proof descriptor. The launcher opens FD3 onto
+ * the runner's private proof file with a plain `exec 3>` (no close-on-exec), and only the trusted writer may write it
+ * (attestSessionArtifact), so neither a child of the actual ShellTool (`shell`) nor a plain `node:child_process` spawn
+ * child may hold that file on any descriptor. The positive control, a child handed fd 3 explicitly (`stdio[3] = 3`, as
+ * the npm wrapper hands it to the native engine), must hold it, or the check itself is broken. The caller runs it
+ * before anything attests the proof. The PTY case is not probed (PTY_NOT_PROBED).
+ */
+export async function probeProofDescriptor(input: { node: string; shell: (command: string) => Promise<string> }) {
+  const proof = (() => {
+    try {
+      return fstatSync(3)
+    } catch {
+      return undefined
+    }
+  })()
+  // The runner's private regular file, owned by the runner and never this agent UID (attestSessionArtifact's checks).
+  if (!proof?.isFile() || proof.uid === process.getuid?.())
+    throw new Error("The session proof descriptor is not the runner's private file in this probe")
+  const target = `${proof.dev}:${proof.ino}`
+  const shell = proofReport(
+    JSON.parse(await input.shell(`${shellWord(input.node)} -e ${shellWord(PROOF_REPORTER)} ${shellWord(target)}`)),
+    "actual ShellTool child",
+  )
+  const spawned = proofReport(await proofChild(input.node, target, ["ignore", "pipe", "ignore"]), "spawn child")
+  const control = proofReport(
+    await proofChild(input.node, target, ["ignore", "pipe", "ignore", 3]),
+    "positive control child",
+  )
+  if (!control.held.includes(3) || control.fd3?.id !== target) {
+    const seen = JSON.stringify(control)
+    throw new Error(`The session proof descriptor's positive control did not hold it, so the check is broken: ${seen}`)
+  }
+  for (const [label, report] of [
+    ["actual ShellTool", shell],
+    ["spawn", spawned],
+  ] as const)
+    if (report.held.length || report.fd3?.id === target)
+      throw new Error(`A tool process holds the session proof descriptor (${label}): ${JSON.stringify(report)}`)
+  const result = { shell: "clear", pty: PTY_NOT_PROBED, spawn: "clear", control: "held" } as const
+  console.log(`Session proof descriptor check: ${JSON.stringify(result)}`)
+  return result
+}
 
 /**
  * CI-only: the real ShellTool must not signal an engine-shaped process outside its tool namespace. A build without the
@@ -400,40 +508,47 @@ export async function probeToolProcesses() {
       const signal = floor ? "'SIGUSR1'" : "0"
       const code = `const fs=require('node:fs');let visible=true;try{fs.readFileSync('/proc/'+process.argv[1]+'/cmdline')}catch{visible=false}let sent=false;try{process.kill(Number(process.argv[1]),${signal});sent=true}catch{}const result={visible,sent,pid:process.pid,ppid:process.ppid};process.stdout.write(JSON.stringify(result))`
       const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+      // One command through the actual ShellTool, in a session of its own: the pid case below and the session proof
+      // descriptor case (BT05-12) each run one.
+      const actualShellTool = (command: string, ids: { messageID: string; callID: string }) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const store = yield* InstanceStore.Service
+            return yield* store.provide(
+              { directory: process.cwd() },
+              Effect.gen(function* () {
+                const sessions = yield* Session.Service
+                const session = yield* sessions.create({ title: "Synthetic tool-process isolation probe" })
+                const info = yield* ShellTool
+                const tool = yield* info.init()
+                return yield* tool.execute(
+                  {
+                    command,
+                    timeout: 10000,
+                  },
+                  {
+                    sessionID: session.id,
+                    messageID: MessageID.make(ids.messageID),
+                    callID: ids.callID,
+                    agent: "build",
+                    abort: new AbortController().signal,
+                    messages: [],
+                    metadata: () => Effect.void,
+                    ask: (request) =>
+                      request.permission === "unsandboxed_shell"
+                        ? Effect.die(new Error("A compulsory process boundary offered an unsandboxed fallback"))
+                        : Effect.void,
+                  },
+                )
+              }),
+            )
+          }).pipe(Effect.scoped, Effect.provide(layer), Effect.timeout("20 seconds")),
+        )
       phase = "actual-shell-tool"
-      const output = await Effect.runPromise(
-        Effect.gen(function* () {
-          const store = yield* InstanceStore.Service
-          return yield* store.provide(
-            { directory: process.cwd() },
-            Effect.gen(function* () {
-              const sessions = yield* Session.Service
-              const session = yield* sessions.create({ title: "Synthetic tool-process isolation probe" })
-              const info = yield* ShellTool
-              const tool = yield* info.init()
-              return yield* tool.execute(
-                {
-                  command: `${quote(node)} -e ${quote(code)} ${dummy.pid}`,
-                  timeout: 10000,
-                },
-                {
-                  sessionID: session.id,
-                  messageID: MessageID.make("msg_tool_pid_probe"),
-                  callID: "tool-process-probe",
-                  agent: "build",
-                  abort: new AbortController().signal,
-                  messages: [],
-                  metadata: () => Effect.void,
-                  ask: (request) =>
-                    request.permission === "unsandboxed_shell"
-                      ? Effect.die(new Error("A compulsory process boundary offered an unsandboxed fallback"))
-                      : Effect.void,
-                },
-              )
-            }),
-          )
-        }).pipe(Effect.scoped, Effect.provide(layer), Effect.timeout("20 seconds")),
-      )
+      const output = await actualShellTool(`${quote(node)} -e ${quote(code)} ${dummy.pid}`, {
+        messageID: "msg_tool_pid_probe",
+        callID: "tool-process-probe",
+      })
       const actual: unknown = JSON.parse(output.output)
       const observed: { visible: boolean; sent: boolean }[] = []
       function assertBlocked(value: unknown, label: string) {
@@ -510,6 +625,17 @@ export async function probeToolProcesses() {
         }).pipe(Effect.provide(LayerNode.compile(CrossSpawnSpawner.node)), Effect.scoped, Effect.timeout("10 seconds")),
       )
       assertBlocked(JSON.parse(backend), "formatter/shared Effect spawn backend")
+      // BT05-12: in a cell whose launcher opened the session proof (the Codium cells), no tool child holds it. This
+      // runs before sandbox-probe.ts attests the proof, and its result goes into summary.json as `fd3`.
+      phase = "session-proof-descriptor"
+      const fd3 =
+        process.env[GithubAgents.SESSION_PROOF_ENV] === "fd3"
+          ? await probeProofDescriptor({
+              node,
+              shell: async (command) =>
+                (await actualShellTool(command, { messageID: "msg_tool_fd3_probe", callID: "tool-fd3-probe" })).output,
+            })
+          : undefined
 
       const pseudo = ["/proc/self/fd/3", "/dev/fd/3", `/proc/${process.pid}/mem`]
       let engineProcHidden = true
@@ -631,6 +757,8 @@ export async function probeToolProcesses() {
         loaderControlExecuted: true,
         dummyNode: ready.node,
         callerRuntime: process.versions.bun ? `bun-${process.versions.bun}` : `node-${process.versions.node}`,
+        // The session proof descriptor check (BT05-12), absent in a cell without the proof. sandbox-probe.ts lifts it.
+        fd3,
       }
     } catch (error) {
       probeError = error

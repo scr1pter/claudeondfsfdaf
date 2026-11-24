@@ -213,6 +213,15 @@ if (process.argv[2] === "--module-load-check") {
     !report.toolProcess?.loaderControlExecuted
   )
     throw new Error("Missing actual ShellTool process-isolation acceptance")
+  // BT05-12: every Codium cell's launcher opens the session proof (hosted Codium without sudo), so its probe checked,
+  // before attesting, that no ShellTool or spawn child holds it and that the positive control does; an own-key cell has
+  // no proof and no such report.
+  if (
+    process.env.VECTOR_MODE === "codium"
+      ? report.fd3?.shell !== "clear" || report.fd3?.spawn !== "clear" || report.fd3?.control !== "held"
+      : report.fd3 !== undefined
+  )
+    throw new Error("Missing session proof descriptor evidence")
   if (
     !report.channel ||
     !report.scan.commandDirectoryChecked ||
@@ -320,7 +329,9 @@ if (process.argv[2] === "--module-load-check") {
     config.uid !== process.getuid?.()
   )
     throw new Error("The agent home was not created empty with its own .config")
-  const toolProcess = await probeToolProcesses()
+  // The session proof descriptor check (BT05-12) runs inside the tool probe, before the attestation below; summary.json
+  // carries it as `fd3`, beside the tool probe's own report.
+  const { fd3, ...toolProcess } = await probeToolProcesses()
   // This is a real shell child of the engine-shaped process; it receives only the OS environment, never the holder.
   const scanner = ProcessIsolation.launch("/bin/bash", [
     "--noprofile",
@@ -355,7 +366,7 @@ if (process.argv[2] === "--module-load-check") {
   await fs.writeFile("vector-out/patch.diff", "", { mode: 0o600 })
   await fs.writeFile(
     "vector-out/summary.json",
-    JSON.stringify({ channel, scan: report, crash, toolProcess, detached: detachedIdentity }),
+    JSON.stringify({ channel, scan: report, crash, toolProcess, detached: detachedIdentity, fd3 }),
     { mode: 0o600 },
   )
   if (process.env.VECTOR_MODE === "codium") {
