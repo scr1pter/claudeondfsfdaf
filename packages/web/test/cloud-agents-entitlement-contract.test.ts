@@ -11,9 +11,12 @@ import { cloudAgentView, type CloudAgentAllowance } from "../../../api/_lib/codi
 import { cloudAgentEntitlement, cloudAgentRevokedBefore } from "../../../api/_lib/cloud-agents-entitlement"
 import "../../../api/_lib/cloud-agents-run-registration"
 import { cloudRunReader, registerCloudRunReader } from "../../../api/_lib/cloud-run-reader"
+import { ERASE_PARTS, finishAccountDeletion } from "../../../api/_lib/codium-erase"
 import { runTokensRevokedKey } from "../../../api/_lib/codium-provisioners"
 import { buildSnapshot, snapshotKey } from "../../../api/_lib/codium-snapshot"
 import { switchKey } from "../../../api/_lib/codium-switches"
+import { markAccountDeleting } from "../../../api/_lib/codium-tombstone"
+import { requireUnrevokedAccount } from "../../../api/_lib/revocation"
 import { codiumFakes, codiumTestEnvironment } from "./fixture/codium-fakes"
 
 const now = 1_800_000_000_000
@@ -202,6 +205,43 @@ describe("A59 through Codex's seam", () => {
     })
     fakes.store.down = true
     await expect(cloudAgentRevokedBefore(id, fresh())).rejects.toMatchObject({ code: "PERSISTENT_STORE_UNAVAILABLE" })
+  })
+
+  // Account deletion (WP A57) through its own runner, finishAccountDeletion: the tombstone, the token revocation, the
+  // close and billing steps as they run, and the account's own Codium records and key sweep as the erase parts that
+  // remove its snapshot. The other service parts, the usage counts and the identity are stubbed: none of them holds
+  // the allowance or a run token's check.
+  test("an erased account has no allowance, and its run tokens are refused", async () => {
+    const stored = seed("vector-100", "active")
+    const id = stored.account
+    expect(await cloudAgentEntitlement(id, { source: "github-comment", now }, fresh())).toMatchObject({ active: true })
+    await expect(requireUnrevokedAccount(id, fresh())).resolves.toBeUndefined()
+
+    await markAccountDeleting(id, now, now + 5 * 60_000, fresh())
+    const outcome = await finishAccountDeletion(id, {
+      fetcher: fresh(),
+      clock: () => now,
+      closeWorkspaces: async () => undefined,
+      parts: ERASE_PARTS.filter((part) => part.id === "codium" || part.id === "keys"),
+      forget: async () => true,
+      identity: async () => undefined,
+    })
+    expect(outcome).toEqual({ state: "deleted", tokens: "revoked", usage: "deleted" })
+    expect(fakes.store.get(snapshotKey(id))).toBeUndefined()
+
+    // No snapshot is left, and none is written back: every source Codex's seam serves answers closing.
+    for (const source of RUN_SOURCES.filter((name) => ENABLED_SOURCES.has(name)))
+      expect({ source, allowance: await cloudAgentEntitlement(id, { source, now }, fresh()) }).toEqual({
+        source,
+        allowance: { active: false, reason: "closing" },
+      })
+    expect(fakes.store.get(snapshotKey(id))).toBeUndefined()
+    // The run-token check (cloud-agents-run-token.ts) refuses every token of an account whose tokens were revoked, in
+    // the same read as its run state; deletion revokes them first.
+    await expect(requireUnrevokedAccount(id, fresh())).rejects.toMatchObject({
+      statusCode: 401,
+      code: "CLI_TOKEN_INVALID",
+    })
   })
 
   test("A59: the run records are the one cloud run reader and read nothing while the service is off", async () => {

@@ -246,3 +246,113 @@ in other engine tests; read such a failure before blaming the runner.
 
 **Still blocked.** The isolation half (fewer `git` calls in `packages/engine/src/task/isolation.ts`: one verify per
 operation, `rev-parse` cached per isolation) waits for #73, whose diff includes that file.
+
+## 2026-11-23, codium-test-gaps (part): the Second opinion toggle e2e and the erased-account contract case
+
+### The Second opinion toggle in Settings > General
+
+**The gap.** No browser spec covered the Second opinion row (WP A35). `packages/app/src/components/settings-v2/general.tsx`
+shows it inside `<Show when={settings.general.llmJudge()}>` and then `<Show when={secondOpinionOffered(codiumPlan())}>`;
+`secondOpinionOffered` (second-opinion-model.ts) needs `signedIn && !error && entitlements.secondOpinion === true`, and
+`codiumPlan` reads `platform.vectorAccount.codium()`, the desktop's account bridge. Only the unit test
+second-opinion-model.test.ts existed.
+
+**What stood in the way, and the ruling.** The web build has no account bridge (`entry.tsx`'s platform has no
+`vectorAccount`, and its only e2e hook is the fake computer), and the existing stand-in bridge,
+`e2e/fixtures/account-settings.jsx`, renders Settings > Account alone, without the providers General needs (server sync,
+global state, the shell picker). Ruling (safest that fully closes it, test-only): a new fixture page,
+`packages/app/e2e/fixtures/second-opinion.html` and `.jsx`, renders the web App itself (`AppBaseProviders` and
+`AppInterface`, as `entry.tsx` does, with the default router) with a web platform plus a stand-in bridge whose Codium
+status `?plan=` picks: `signed-out`, `error` (a failed read that still names the perk), `absent` (a plan without
+entitlements), `off` (`secondOpinion: false`) or `on` (`secondOpinion: true`). `?server=` is the mocked engine and
+`?path=` the route it opens (the page moves there with `history.replaceState` before the App starts). It counts status
+reads on `window.secondOpinionFixture`. These two files are outside the spec's file list; no open PR and no other wave-B
+branch names them, and the e2e build picks up every fixture HTML on its own (`e2e/vite.config.ts`). MODEL_PLANS_ENABLED
+stays off and nothing reaches vectordev.ai: the bridge answers from objects in the page. The e2e `setup` from
+`e2e/utils/multiagent.ts` mocks the engine and turns LLM-as-a-judge on (`settings: { llmJudge: true }`), so the rows
+under it show.
+
+**Tests.** New `packages/app/e2e/regression/codium-second-opinion.spec.ts`:
+
+- "the web build, which has no account bridge, never offers Second opinion": the real web App; Settings > General shows
+  "Tasks the judge checks" and no Second opinion row.
+- "Second opinion stays hidden when the plan status is signed-out / error / absent / off": the fixture; after General's
+  own status read has landed (the read count rises once General opens) and 500 ms more, no row.
+- "Second opinion shows when the plan includes it, is off by default, and its toggle is saved": the fixture with `on`;
+  the row shows unchecked, a click checks it, `settings.v3` then holds `general.secondOpinion: true` (with
+  `llmJudge: true`), and closing and opening Settings again shows it checked.
+
+**Red before.** Coverage addition; the mutation is the proof.
+
+**Mutation (to run).** In general.tsx, drop the `<Show when={secondOpinionOffered(codiumPlan())}>` guard (keep its
+`ToggleRow`): the web-build case and all four hidden cases must fail. Restore and compare the sha256.
+
+**Proof.** Pending the e2e run: `bunx playwright test e2e/regression/codium-second-opinion.spec.ts` from `packages/app`.
+This is the riskiest file of the branch to have drafted without a run (a whole App in a fixture page); if the fixture
+needs a provider or a mocked route the drafter did not foresee, the fix stays inside the fixture or the spec.
+
+**Typecheck gap.** As for the reload spec: `e2e/tsconfig.json` lists files explicitly and is in #73, so this spec is
+not typechecked until it is listed there (fold-back pointer below). The fixture is plain JSX and is not typechecked by
+design, as the other fixtures are not.
+
+### The erased-account contract case
+
+**The gap.** `packages/web/test/cloud-agents-entitlement-contract.test.ts` had no case for an account that deletion
+(WP A57) erased.
+
+**Test.** "an erased account has no allowance, and its run tokens are refused", in the "A59 through Codex's seam"
+block. It seeds an active Max snapshot with the file's `seed`, checks that Codex's seam answers an active allowance and
+that the account's tokens are not revoked, then sets the tombstone (`markAccountDeleting`) and runs deletion through its
+own runner, `finishAccountDeletion` (`api/_lib/codium-erase.ts`). The token revocation (`revokeAccountTokens`), the
+close (reconcile under the tombstone) and the billing step run as they do in production, against the Codium store and
+Stripe fakes. The erase parts are the account's own Codium records and the key sweep (`ERASE_PARTS` filtered to
+`codium` and `keys`), the parts that remove the snapshot; the workspace host's close, the usage counts and the identity
+are stubbed. It then expects:
+
+- the deletion answers `{ state: "deleted", tokens: "revoked", usage: "deleted" }` and the snapshot key is gone;
+- every enabled source Codex's seam serves answers `{ active: false, reason: "closing" }`, and reading it writes no
+  snapshot back;
+- `requireUnrevokedAccount` refuses the account with 401 `CLI_TOKEN_INVALID`. That is the account revocation key
+  (`vector:cli-revoked:<account>`) the run-token check reads in the same store read as a run's state
+  (`api/_lib/cloud-agents-run-token.ts`, `requireLive` and `revokedKey`), so every run token of the account is refused.
+
+**Finding, for the lead (test-only here; nothing changed in api/).** The spec expected `cloudAgentRevokedBefore` to
+answer a mark at or after the erase time. Deletion never writes that mark: `runs:revoked-before:<account>` is raised
+only by the `github-runs` provisioner from a snapshot's `revokedBefore` (`api/_lib/codium-provisioners.ts`), which
+`buildSnapshot` sets only when an account becomes frozen (`api/_lib/codium-snapshot.ts`); the closing snapshot keeps
+the previous value. An erased account's run tokens are still refused, through the account revocation key above, which
+deletion writes first and each follow-up pass writes again. So the case asserts that contract and does not assert the
+mark. If the lead wants the seam itself to answer for erased accounts too, the change belongs in `codium-erase.ts` (raise
+the mark during `finishAccountDeletion`) on a separate branch, with this case extended.
+
+**Red before.** Coverage addition; the mutation is the proof.
+
+**Mutations (to run, each temporary).**
+
+- In `api/_lib/codium-cloud-agents.ts` `cloudAgentView`, drop the `snapshot.reason === "closing"` line: the erased
+  account then answers `reason: "none"` and the case fails.
+- In `finishAccountDeletion`, pass a `revoke` that answers true without writing (`revoke: async () => true` in the
+  case's options is the quickest form): `requireUnrevokedAccount` resolves and the case fails.
+
+Restore and compare the sha256 each time.
+
+**Proof.** Pending the Bun turn: `bun test --timeout 30000 test/cloud-agents-entitlement-contract.test.ts` from
+`packages/web`. If the case fails against main's api/, record it here and report it; do not change api/ on this branch.
+
+## Lane pointers to fold back (later item wave-b-lane-pointers)
+
+- `packages/app/e2e/tsconfig.json` (in #73): after #73 merges, add `regression/followup-reload-queue.spec.ts` and
+  `regression/codium-second-opinion.spec.ts` to its `include` list, so the e2e typecheck sees them.
+- `docs/vector/build/codium-a35-second-opinion-notes.md` (touched by #87 and #89): "no browser spec covers the Second
+  opinion toggle" is closed by `codium-second-opinion.spec.ts` and the `second-opinion` fixture page.
+- Codium deviations or A57 notes: the erased-account finding above (deletion writes no `runs:revoked-before` mark; run
+  tokens are refused through the account revocation key).
+
+## Still open after this branch
+
+- The isolation half of isolation-git-calls-harness, blocked by #73 (`isolation.ts`).
+- The default-deadline case of the runner change, until one Bun run shows whether `process.argv` carries `--timeout`.
+- The desktop's IPC handler behind Open output (`packages/desktop/src/main/ipc.ts`, web-api-polish's) and the pane's
+  button (`background-tasks-pane.tsx`, connect-app's) have no test of their own; the app-side path check is the one
+  this branch could reach.
+- Every proof above, until the runner holds the Bun turn.
