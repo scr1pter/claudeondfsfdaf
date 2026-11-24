@@ -1,6 +1,6 @@
 # connect-workspaces-fixes: Connect and Workspaces P2 leftovers
 
-Branch `connect-workspaces-fixes`, brought up to origin/main `ab4b352d4` (#85) by a fast-forward from `edbc4a8c3`. It covers the Vector v2 leftover P2 items for engine Connect and cloud workspaces. Every flag stays off: `VECTOR_EXPERIMENTAL_CONNECT` and `VECTOR_WORKSPACES_ENABLED` are unchanged, and nothing here turns either on. The website (`packages/web/src/components/workspaces/CloudWorkspaces.tsx`) is not changed.
+Branch `connect-workspaces-fixes`, brought up to origin/main `ab4b352d4` (#85) by a fast-forward from `edbc4a8c3`, then merged with origin/main `f3db26e12` (#88), which touches none of this branch's files. It covers the Vector v2 leftover P2 items for engine Connect and cloud workspaces. Every flag stays off: `VECTOR_EXPERIMENTAL_CONNECT` and `VECTOR_WORKSPACES_ENABLED` are unchanged, and nothing here turns either on. The website (`packages/web/src/components/workspaces/CloudWorkspaces.tsx`) is not changed.
 
 This entry replaces the four entries the triage named (connect-git-reasons, connect-ledger-orphans, connect-flag-reader and workspaces-closeout).
 
@@ -15,6 +15,8 @@ This entry replaces the four entries the triage named (connect-git-reasons, conn
 | cw-doc-line33 | Built |
 | cw-limit-wording | Built |
 | cw-test-typecheck | Dropped: covered by Codex's open PR #91 |
+
+**Overlap.** Re-checked on 2026-11-23 with `gh pr view --json files` for open PRs #68, #73 and #86 to #93 (#93, holder-cold-proof, is new since the refresh): none touches this branch's files. None of them is in `REVIEW_PIPELINE_FILES` (core `test/review/model-evidence.test.ts`), and `vector-workspaces.yml` is left to #87 and #91.
 
 ## 2026-11-23, C2-task-linked: not built, blocked by #73's file
 
