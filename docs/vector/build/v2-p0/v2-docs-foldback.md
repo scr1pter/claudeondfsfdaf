@@ -70,3 +70,13 @@ cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
 With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fold sentence (line 5) now says "Folded on 2026-11-23 … into …" and names each place.
 
 **Tests.** None (docs only).
+
+## 2026-11-23, deferred-by-choice: six Vector everywhere items outside v2
+
+**Why.** `vector-everywhere-handoff.md` (:96) listed six items as "Not built by choice" but did not say whether any is a v2 gate: VE-32 (the knowledge snapshot, waiting for V27's `manifest.files[]`, R-A7, Q6), VE-43 (the CLI, Q11: none), R-C10 (phone passkey approvals, Q7: later), R-M4 (optional: background mode counts "This computer takes jobs"), R-H1 (optional: the `unattended` label) and R-W1 (the connect lane's owner entry, with its SDK regeneration).
+
+**Lead ruling (2026-11-23).** All six are outside v2, by choice; none is a v2 gate. Each is optional, waits on another lane, or was answered no or later by the owner (Q6, Q7, Q11), and none is needed for any of the activation steps in "Current state".
+
+**What changed.** The handoff's "Not built by choice" line and the spec's status paragraph (`vector-everywhere-spec.md` :3) each carry the dated ruling.
+
+**Tests.** None (docs only).
