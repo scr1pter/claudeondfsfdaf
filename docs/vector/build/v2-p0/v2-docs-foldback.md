@@ -1,6 +1,6 @@
 # v2-docs-foldback: the v2 leftover fold-back and the docs rulings
 
-Branch `v2-docs-foldback`. Its worktree was cut at origin/main `edbc4a8c3` and fast-forwarded, with no commit of its own yet, to origin/main `f3db26e12` (#88) before the first commit. It covers nine Vector v2 follow-up items, all documentation: FU-v2p0-foldback, FU-spec-3.13-endedjobs, FU-hosted-ops-deletion, FU-MODEL-PLANS-141, deferred-by-choice, everywhere-doc-drift, EV-06-fair-use, Q13-R-A6-laptop-first and DOC-BRANCHES. One commit per item, plus one formatting commit for this file. No code, test, flag, generated file or website copy changes, and nothing here says a feature is available.
+Branch `v2-docs-foldback`. Its worktree was cut at origin/main `edbc4a8c3` and fast-forwarded, with no commit of its own yet, to origin/main `f3db26e12` (#88) before the first commit. It covers nine Vector v2 follow-up items, all documentation: FU-v2p0-foldback, FU-spec-3.13-endedjobs, FU-hosted-ops-deletion, FU-MODEL-PLANS-141, deferred-by-choice, everywhere-doc-drift, EV-06-fair-use, Q13-R-A6-laptop-first and DOC-BRANCHES. One commit per item; the commits after the nine touch only this file. No code, test, flag, generated file or website copy changes, and nothing here says a feature is available.
 
 This file is the docs entry for all nine. It replaces the three entries the triage named (`v2-p0-foldback.md`, `everywhere-guides-docs.md` and `owner-lane-rulings.md`), none of which was written.
 
