@@ -734,7 +734,8 @@ isolated.instance(
       const mergeAsks = yield* answering(send("Merge the fix."), "connect_write")
       expect(mergeAsks).toHaveLength(1)
       expect(mergeAsks[0]!.always).toEqual([])
-      expect(mergeAsks[0]!.patterns).toEqual([path.join("src", "list.ts")])
+      // Read from Permission.list(), so published with the old-client marker (CW-07).
+      expect(mergeAsks[0]!.patterns).toEqual([path.join("src", "list.ts"), "after-web connect_write"])
       expect(String(mergeAsks[0]!.metadata.diff)).toContain("items.at(-1)")
       expect(yield* Effect.promise(() => fs.readFile(path.join(directory, "src", "list.ts"), "utf8"))).toBe(LIST_FIXED)
       expect(yield* llm.pending).toBe(0)

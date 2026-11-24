@@ -1022,7 +1022,8 @@ describe("merging a fix worktree", () => {
         const declined = attempt()
         const first = yield* asked()
         expect(first.always).toEqual([])
-        expect(first.patterns).toEqual([path.join("src", "list.ts")])
+        // Published with the old-client marker, so a 1.99.111 or 1.99.112 client asks every time too (CW-07).
+        expect(first.patterns).toEqual([path.join("src", "list.ts"), "after-web connect_write"])
         expect(String(first.metadata.diff)).toContain("export const last = 2")
         expect(String(first.metadata.description)).toContain(`Merge the fix worktree "${title}" into your checkout.`)
         // It names the review it fixes, as the hub's own asks do, so the desktop shows the sentence.

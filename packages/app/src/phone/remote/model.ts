@@ -1,4 +1,5 @@
 import type { Connect } from "@vectordevai/schema/connect"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { destinationLabel, metadataRunID, verdictLabel } from "@/features/connect/connect-model"
 import { connectConsentDetails, connectConsentDiff } from "@/features/connect/consent"
 import { goingFirst, runState, type TaskRow } from "@/features/connect/task-rows"
@@ -361,9 +362,11 @@ export function permissionView(value: unknown, directory: string): PermissionVie
   if (typeof request.id !== "string" || typeof request.sessionID !== "string") return undefined
   const permission = typeof request.permission === "string" ? request.permission : "permission"
   const metadata = request.metadata && typeof request.metadata === "object" ? (request.metadata as Record<string, unknown>) : {}
-  const patterns = Array.isArray(request.patterns)
-    ? request.patterns.filter((item): item is string => typeof item === "string")
-    : []
+  // The request's own patterns, without the marker the engine adds for clients from before CW-07.
+  const patterns = PermissionPolicy.shownPatterns(
+    permission,
+    Array.isArray(request.patterns) ? request.patterns.filter((item): item is string => typeof item === "string") : [],
+  )
   const command = typeof metadata.command === "string" ? metadata.command : undefined
   const detail = consentDetail(permission, metadata) ?? (command ?? patterns.join("\n")).slice(0, 2_000)
   return {

@@ -44,6 +44,8 @@ function GenericPermissionDock(props: PermissionDockProps) {
   const cloudScope = () => cloudPermissionScope(props.request)
   const statements = () => permissionStatements(props.request)
   const terminalScope = () => terminalPermissionScope(props.request)
+  // The request's own patterns, without the marker the engine adds for clients from before CW-07.
+  const patterns = () => PermissionPolicy.shownPatterns(props.request.permission, props.request.patterns)
   // A workflow ask carries its plan. Always allow shows only for a plan within the configured defaults ("run"); any
   // other pattern asks every time, and the reason line says why (G.3, I15).
   const workflow = () => readWorkflowAsk(props.request)
@@ -242,11 +244,11 @@ function GenericPermissionDock(props: PermissionDockProps) {
         )}
       </For>
 
-      <Show when={!cloudScope() && !workflow() && props.request.patterns.length > 0}>
+      <Show when={!cloudScope() && !workflow() && patterns().length > 0}>
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">
-            <For each={props.request.patterns}>
+            <For each={patterns()}>
               {(pattern) => <code class="text-12-regular text-text-base break-all">{pattern}</code>}
             </For>
           </div>

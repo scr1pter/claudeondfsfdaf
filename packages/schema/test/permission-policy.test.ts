@@ -87,3 +87,41 @@ test("connect_cloud always asks and can never be approved for good", () => {
     expect(PermissionPolicy.canAlwaysApprove(permission, ["vectorscope.review"], ["vectorscope.review"])).toBe(true)
   }
 })
+
+// CW-07: a 1.99.111 or 1.99.112 client attached to a newer engine decides with its own copy of this policy, which knows
+// neither connect permission, so its auto-accept or "Always allow" would answer them. Both copies ask every time for
+// any `after-web ` pattern, so the engine publishes these asks with `after-web <permission>` as their last pattern, and
+// current clients show the request's own patterns.
+test("connect_write and connect_cloud ask every time in the 1.99.111 and 1.99.112 clients once published", async () => {
+  const legacy = [
+    await import("./fixtures/199111/permission-policy"),
+    await import("./fixtures/199112/permission-policy"),
+  ]
+  for (const permission of ["connect_write", "connect_cloud"]) {
+    for (const pattern of ["src/a.ts", "hosted.review"]) {
+      const published = PermissionPolicy.publishedPatterns(permission, [pattern])
+      expect(published).toEqual([pattern, `after-web ${permission}`])
+      expect(PermissionPolicy.oldClientMarker(permission)).toBe(`after-web ${permission}`)
+      for (const always of [[], ["*"], [pattern]]) {
+        for (const policy of legacy) {
+          // The gap: on the request's own patterns, the old client's auto-accept answers it.
+          expect(policy.canAutoApprove(permission, always, [pattern])).toBe(true)
+          expect(policy.canAutoApprove(permission, always, published)).toBe(false)
+          expect(policy.canAlwaysApprove(permission, always, published)).toBe(false)
+        }
+        expect(PermissionPolicy.canAutoApprove(permission, always, published)).toBe(false)
+        expect(PermissionPolicy.canAlwaysApprove(permission, always, published)).toBe(false)
+      }
+      expect(PermissionPolicy.shownPatterns(permission, published)).toEqual([pattern])
+    }
+  }
+  // Every other request is published and shown with its own patterns, a computer ask included.
+  for (const [permission, patterns] of [
+    ["edit", ["src/a.ts", "src/b.ts"]],
+    ["connect", ["vectorscope.review"]],
+    [PermissionPolicy.COMPUTER_APP, ["app:macos:com.apple.calculator"]],
+  ] as const) {
+    expect(PermissionPolicy.publishedPatterns(permission, patterns)).toEqual([...patterns])
+    expect(PermissionPolicy.shownPatterns(permission, patterns)).toEqual([...patterns])
+  }
+})

@@ -114,11 +114,13 @@ const layer = Layer.effect(
         if (!needsAsk) return undefined
 
         const id = request.id ?? PermissionV1.ID.ascending()
+        // What list() returns and Event.Asked carries: an ask a 1.99.111 or 1.99.112 client's own policy does not know
+        // ends with a marker that makes that client ask every time (CW-07). The rules above read the request's own.
         const info: PermissionV1.Request = {
           id,
           sessionID: request.sessionID,
           permission: request.permission,
-          patterns: request.patterns,
+          patterns: PermissionPolicy.publishedPatterns(request.permission, request.patterns),
           metadata: request.metadata,
           always: request.always,
           tool: request.tool,

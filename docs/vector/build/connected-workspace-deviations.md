@@ -2309,3 +2309,12 @@ Docs only. PR #38 merged as `7e440a27` on 16 Nov.
   core `github-agents.ts` `WITHHELD` now holds `connect`, so engine `tool/registry.ts` `actionsWithheld` (read per
   call, unchanged) never offers it on Actions, even with `VECTOR_EXPERIMENTAL_CONNECT` set there. CW-22's `task` action
   is not built in v2; the row stays list-only. Tests, mutation and evidence: v2-p0/connect-permission-rulings.md.
+
+## 2026-11-23 — CW-07: 1.99.111 and 1.99.112 clients ask every time for `connect_write` and `connect_cloud`
+
+- Branch `connect-permission-rulings`, lead ruling. Closes CW-07 "Left open" (1) for `connect_write` and CN-14's
+  precondition (3) for `connect_cloud`: engine `permission/index.ts` publishes both asks, in `list()` and
+  `Event.Asked`, with `after-web <permission>` as their last pattern (schema `permission-policy.ts`
+  `publishedPatterns`), which those clients' own `requiresApproval` asks every time, with no Always. The rules still read
+  the request's own patterns, and the desktop dock and the phone show them (`shownPatterns`). Such a client lists the
+  raw marker. Tests, mutations and the files not changed: v2-p0/connect-permission-rulings.md.

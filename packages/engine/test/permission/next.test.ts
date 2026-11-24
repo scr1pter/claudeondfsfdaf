@@ -784,6 +784,55 @@ it.instance(
   { git: true },
 )
 
+// CW-07: a 1.99.111 or 1.99.112 client decides with its own copy of the permission policy, which knows neither
+// connect_write nor connect_cloud. Published with the old-client marker, that client asks every time; an ordinary ask
+// keeps its own patterns.
+it.instance(
+  "ask - publishes an ask old clients do not know with the old-client marker in list() and the asked event",
+  () =>
+    Effect.gen(function* () {
+      const events = yield* EventV2Bridge.Service
+      const seen: PermissionV1.Request[] = []
+      const unsub = yield* events.listen((event) => {
+        if (event.type === Permission.Event.Asked.type) seen.push(event.data as PermissionV1.Request)
+        return Effect.void
+      })
+      yield* Effect.addFinalizer(() => unsub)
+      const asked = (count: number) =>
+        Effect.gen(function* () {
+          while (seen.length < count) yield* Effect.sleep("10 millis")
+          return seen[count - 1]
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: "1 second",
+            orElse: () => Effect.fail(new Error("timed out waiting for permission asked event")),
+          }),
+        )
+
+      const cases: [permission: string, patterns: string[], published: string[]][] = [
+        ["connect_write", ["src/a.ts"], ["src/a.ts", "after-web connect_write"]],
+        ["connect_cloud", ["hosted.review"], ["hosted.review", "after-web connect_cloud"]],
+        ["edit", ["src/a.ts"], ["src/a.ts"]],
+      ]
+      for (const [index, [permission, patterns, published]] of cases.entries()) {
+        const fiber = yield* ask({
+          sessionID: SessionID.make("session_test"),
+          permission,
+          patterns,
+          metadata: {},
+          always: [],
+          ruleset: [],
+        }).pipe(Effect.forkScoped)
+        const [pending] = yield* waitForPending(1)
+        expect(pending.patterns).toEqual(published)
+        expect((yield* asked(index + 1)).patterns).toEqual(published)
+        yield* rejectAll()
+        yield* Fiber.await(fiber)
+      }
+    }),
+  { git: true },
+)
+
 it.instance(
   "ask - a request whose asker stops waiting is withdrawn for clients",
   () =>

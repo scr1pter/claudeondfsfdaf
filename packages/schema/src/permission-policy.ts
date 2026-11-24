@@ -160,6 +160,41 @@ export function otherTerminal(permission?: string, patterns?: readonly string[])
 export const CLOUD_UNREAD = "vector_cloud_unread"
 
 /**
+ * Asks today's engine makes a person answer every time that the 1.99.111 and 1.99.112 clients' own copies of this
+ * policy do not know, so their auto-accept or "Always allow" could answer them (CW-07): connected tools' fix and cloud
+ * hand-off. Computer permissions and workflows are never marked: those clients already ask for them every time.
+ */
+const OLD_CLIENT_ASKS = new Set([...CONNECT_ALWAYS])
+
+function oldClientAsk(permission: string) {
+  if (permission.startsWith("computer_") || permission === WORKFLOW) return false
+  return OLD_CLIENT_ASKS.has(permission)
+}
+
+/** The pattern a published old-client ask ends with: `after-web <permission>`, as `after-web connect_write`. */
+export function oldClientMarker(permission: string) {
+  return AFTER_WEB + permission
+}
+
+/**
+ * The patterns the engine publishes for a request, in Permission.list() and Event.Asked. An old-client ask
+ * (OLD_CLIENT_ASKS) gets `oldClientMarker(permission)` as its last pattern: clients from before CW-07 ask every time,
+ * with no "Always allow", for any pattern starting with AFTER_WEB, so their auto-accept never answers it. Every other
+ * request keeps its own patterns. The marker is always added, so shownPatterns gives back exactly the request's own
+ * patterns. Rules are evaluated on the request's own patterns, never on these.
+ */
+export function publishedPatterns(permission: string, patterns: readonly string[]): string[] {
+  return oldClientAsk(permission) ? [...patterns, oldClientMarker(permission)] : [...patterns]
+}
+
+/** A request's own patterns from its published ones, without the old-client marker: what current clients show. */
+export function shownPatterns(permission: string, patterns: readonly string[]): string[] {
+  return oldClientAsk(permission) && patterns[patterns.length - 1] === oldClientMarker(permission)
+    ? patterns.slice(0, -1)
+    : [...patterns]
+}
+
+/**
  * Whether a request asks the user every time: account mutations, edits to memory or prompt sources, commands that
  * drop the agent marker, keeping research, elevated workflows, Vector Local network/address asks, and every
  * computer permission, including commands that follow a screen observation.

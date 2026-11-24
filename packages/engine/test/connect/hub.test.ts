@@ -1450,7 +1450,8 @@ describe("the cloud effect (CW-23)", () => {
       const first = yield* hub.run({ request: toHosted(requester.id, directory) }).pipe(Effect.forkChild)
       const asked = yield* pending()
       expect(asked.always).toEqual([])
-      expect(asked.patterns).toEqual(["hosted.review"])
+      // Published with the old-client marker, so a 1.99.111 or 1.99.112 client asks every time too (CW-07).
+      expect(asked.patterns).toEqual(["hosted.review", "after-web connect_cloud"])
       yield* permissions.reply({ requestID: asked.id, reply: "always" })
       expect((yield* Fiber.join(first)).result?.state).toBe("completed")
       expect((yield* permissions.approved()).some((rule) => rule.permission === "connect_cloud")).toBe(false)
