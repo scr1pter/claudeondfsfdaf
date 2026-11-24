@@ -4,6 +4,7 @@ import { Script } from "@vectordevai/script"
 import { $ } from "bun"
 import { rm } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
+import { assertCleanArtifacts } from "../../../script/artifact-audit"
 import { pack } from "./pack"
 
 process.chdir(fileURLToPath(new URL("..", import.meta.url)))
@@ -19,7 +20,10 @@ if ((await $`npm view ${pkg.name}@${pkg.version} version`.nothrow()).exitCode ==
 try {
   await $`bun run typecheck`
   await $`bun run test`
-  await pack()
+  const packed = await pack()
+  // The same byte audit as the CLI and plugin packages, on the tarball npm publishes: pack() resolves the same file
+  // name against the folder this script changed into.
+  await assertCleanArtifacts([packed])
   await $`npm publish ${tarball} --access public --tag ${Script.channel}`
 } finally {
   await rm(tarball, { force: true })
