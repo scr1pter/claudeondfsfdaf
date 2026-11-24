@@ -301,6 +301,34 @@ test("Windows privileged diagnostic enums match the native report allowlists exa
   }
 })
 
+// HF-6 (22 November 2026): PR #62's ARM64 run printed `affinity-plan-current-hit-foreign`, a foreign window over the
+// excluded patch at the sample point. The outcome table allows a fixture-only fix: the isolated target keeps its
+// excluded patch topmost. An owned window made topmost leaves its owner's z-order alone, so the plan's owner check holds.
+test("the isolated target keeps its excluded patch topmost", async () => {
+  const source = await readFile(
+    path.join(desktopDirectory, "native/computer-helper/windows/src/privileged_target.cpp"),
+    "utf8",
+  )
+  const show = source.match(/if \(action == WindowsTargetAction::show_excluded\) \{[^}]*\}/)?.[0]
+  expect(show).toBeDefined()
+  expect(show!.match(/SetWindowPos\(excluded, (\w+),/)?.[1]).toBe("HWND_TOPMOST")
+  expect(show).toContain("SWP_NOACTIVATE | SWP_SHOWWINDOW")
+  const create = source.match(/fixture\.excluded = CreateWindowExW\(([^;]*)\);/)?.[1]
+  expect(create).toBeDefined()
+  expect(
+    create!
+      .split(",")[0]!
+      .split("|")
+      .map((flag) => flag.trim())
+      .sort(),
+  ).toEqual(["WS_EX_NOACTIVATE", "WS_EX_TOOLWINDOW", "WS_EX_TOPMOST"])
+  // Still an owned popup of the main fixture window, and nothing else in the target is made topmost.
+  expect(create).toContain("WS_POPUP,")
+  expect(create).toContain("fixture.window, nullptr, main.hInstance, nullptr")
+  expect(source.split("HWND_TOPMOST").length - 1).toBe(1)
+  expect(source.split("WS_EX_TOPMOST").length - 1).toBe(1)
+})
+
 test("ARM diagnostics retain apps reply codes and the original affinity and listener checks in order", async () => {
   const source = await readFile(
     path.join(desktopDirectory, "native/computer-helper/windows/src/privileged_self_test.cpp"),

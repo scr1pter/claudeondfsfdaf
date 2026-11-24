@@ -1700,9 +1700,57 @@ Branch `hands-native-diag`, from `main` at `5a5b5619`. This builds the read-only
    | `input-health-ready` (fallback)                             | A clean observation after the failure                                                        | Transient; unidentified                                                                                            |
 
 6. **Limit.** The listener facts are taken once, after the failure, not when health was lost. A clean post-failure observation does not rule out a transient trigger, and `calibrating` is chosen before the foreground facts by design, so it does not show them. Row 16 always calls `setup_start()` before the wait, which sets `calibrating` (`user_input.cpp:406`), and setup reads `unavailable` only after a `fail_locked`, when the detector is closed, stopped or its listener unhealthy, or when a calibration that reached `ready` has a selected scope that failed, was revoked, pulsed or aged past 500 ms (`user_input.cpp:393-395`). So while row 16's setup scope is still calibrating, only `-observe-exception`, `-unavailable-listener`, `-unavailable-context` and `-calibrating` can print; `-no-foreground`, `-foreground-refused`, `-observe-slow` and the `input-health-ready` fallback appear only for an unavailable setup with no listener or context change. `-foreground-refused` also covers a foreground owner whose process could not be opened for the query-only token read, because the surface then keeps its `unavailable` default.
-7. **Evidence so far.** `scripts/computer-helper-selftest.test.ts` pins the term order, `current()`'s definition, the one plan read, the two display-read checks, row 4's placement, the read-only facts helper, the classifier's order and the catalog parity; reverting only `privileged_self_test.cpp` turns two of its tests red. The pure functions and the two new native groups in `privileged_self_test_tests.cpp` were also compiled locally with g++ against small stubs for the Windows types (both groups pass; removing the `calibrating` line or folding `hit_main` into `hit_foreign` turns them red). MSVC `/W4 /WX` for x64 and ARM64, the native units, the x64 isolated rows (expected unchanged at 37/0/11) and the ARM64 terms are CI-only and **not yet observed**: this branch has not been pushed. Done means the ARM64 terms are printed and recorded here.
+7. **Evidence so far.** `scripts/computer-helper-selftest.test.ts` pins the term order, `current()`'s definition, the one plan read, the two display-read checks, row 4's placement, the read-only facts helper, the classifier's order and the catalog parity; reverting only `privileged_self_test.cpp` turns two of its tests red. The pure functions and the two new native groups in `privileged_self_test_tests.cpp` were also compiled locally with g++ against small stubs for the Windows types (both groups pass; removing the `calibrating` line or folding `hit_main` into `hit_foreign` turns them red). MSVC `/W4 /WX` for x64 and ARM64, the native units, the x64 isolated rows (expected unchanged at 37/0/11) and the ARM64 terms are CI-only and **not yet observed**: this branch has not been pushed. Done means the ARM64 terms are printed and recorded here. 22 November 2026: printed by PR #62's run; recorded, with the fixture fix and the listener ruling, in [HF-6 terms printed](#hf-6-terms-printed--fixture-topmost-fix-and-the-listener-ruling-22-november-2026).
 8. **HF-5 detection trigger.** No `user_input.cpp` change. The row 16 facts above are the trigger evidence this package collects; they describe row 16's own setup scope, not the first loss before row 1. **For the lead:** rule HF-5-detection-trigger moot. HF-5's settle forces the verdict through `setup_reset`, so the hosted-runner trigger no longer decides any row, and the product pauses until `inputAlive === true`.
 9. **No credit.** No release, signing, device or qualification credit.
+
+## HF-6 terms printed — fixture topmost fix and the listener ruling (22 November 2026)
+
+Recorded 23 November 2026 on branch `hands-records-metadata` (item HF-6-arm64-rows), from main `edbc4a8c3`. #62
+(`hands-native-diag`) merged as `f92ad134c`. Its own `test.yml` run printed the closed terms that [the HF-6
+diagnostic](#hf-6-diagnostic--closed-first-stale-affinity-terms-and-listener-health-classes-21-november-2026) asked for,
+which no doc recorded until now.
+
+1. **Evidence.** PR #62 run [44968700872](https://github.com/scr1pter/claudeondfsfdaf/actions/runs/44968700872), head
+   `094952048`, checked out as the merge ref `8bfcaa6` (PR head into main `e0f5477ab`), 22 November 2026. Read with `gh` on
+   23 November.
+   - windows-arm64-test job `137072777397`: core 30/0/1; isolated "35 passed, 10 skipped, 3 failed":
+     `FAILED privileged.capture-affinity-exclusion: assertion_failed [stage=affinity-plan-current-hit-foreign, nativeCode=unknown]`,
+     `FAILED privileged.input-listener-health: assertion_failed [stage=input-health-unavailable-context, nativeCode=unknown]`
+     and the aggregate `FAILED privileged: native-check-failed`.
+   - windows-build job `137062668630` (x64): core 30/0/1, isolated 37/0/11, and the isolated overlay Stop passed
+     (`"stop":{"ok":true}`, exit 0).
+   - Identity: `vector-helper-identity platform=win32 arch=x64 version=1.0.15 sourceDigest=21bc7d1ace650f4243316e53290d1724c8d64d440972c31c7c344da8446629ca`
+     (02:51:44Z) and the same line with `arch=arm64` and the same digest (03:02:20Z). Both print the toolchain
+     `cmake version 4.5.0`, `msvc:19.52.37029`, `vc-tools:14.52.37025`, `windows-sdk:10.0.26100.0`. The digests match.
+2. **Affinity row: fixture-only fix (built).** Point 5's table reads `affinity-*-hit-foreign` as "a window that is neither
+   fixture window is the root at the sample point" and allows a fixture-only fix with a fixture regression.
+   `packages/desktop/native/computer-helper/windows/src/privileged_target.cpp` now shows the excluded patch with
+   `SetWindowPos(excluded, HWND_TOPMOST, …)` (was `HWND_TOP`; flags unchanged) and creates it with
+   `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`. Making an owned window topmost does not change its owner's
+   z-order, so the plan's owner check (`GetWindow(excluded, GW_OWNER) == main`) still holds. Only the
+   `computer-test-target` test executable (`tests/privileged_target.cpp`, which never ships) runs this fixture. No
+   budget, predicate, retry, exit code or `continue-on-error` changes.
+   - Regression: `scripts/computer-helper-selftest.test.ts`, "the isolated target keeps its excluded patch topmost",
+     requires `HWND_TOPMOST` in the `show_excluded` `SetWindowPos` and exactly `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
+     WS_EX_TOPMOST` on the excluded `CreateWindowExW`, still an owned `WS_POPUP` of the main window, with no other topmost
+     token in the target. It is red on main's text.
+   - CI proof, owed by this branch's PR run (MSVC, CI only): x64 isolated still 37/0/11, and ARM64
+     `capture-affinity-exclusion` passing or printing a new closed term. A new term is recorded here and work stops; its
+     row of the table decides.
+3. **Listener row: lead ruling.** `input-health-unavailable-context` is "a `fail_locked` ran after a native context
+   rotation (P1, P4 or P5)", which point 5 says stays unidentified without closed invalidation metadata from the
+   listener, a shipping W9 change to `user_input.cpp`. Ruling: not built. The ARM64 listener row is recorded as an
+   unidentified hosted-runner fact of the context-rotation class, not a release gate. The owner's Windows 11 ARM64 device
+   checklist covers real hardware.
+4. **`continue-on-error`: kept** on both isolated steps of `.github/workflows/computer-helper.yml` ("Run explicitly
+   isolated Windows scenarios" and "Run explicitly isolated ARM64 scenarios"), because the listener row still fails by
+   design of ruling 3. This branch does not edit that workflow; cite the steps by name, because open PR #86
+   (`hands-stop-measure`) edits the file and moves its lines.
+5. **Identity.** `helperVersion` stays `1.0.15`: Windows-only fixture source, the lane's policy (HF-1, HF-8). No
+   `macos/`, `identity.json` or `blocklist.json` change. `privileged_target.cpp` is part of `computer-core`, so the
+   Windows source digest moves from the one above.
+6. **No credit.** No release, signing, device or qualification credit.
 
 ## D19 item 8 — begin barrier: option B proposed for the lead (21 November 2026)
 

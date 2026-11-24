@@ -173,3 +173,48 @@ review.
 - Mutation: hard-code `"other"` again in `perform`. The engine test goes red on `sign_in`.
 
 **Docs.** A dated note under D12 point 5 in `docs/vector/build/hands-deviations.md` closes its carry.
+
+## 2026-11-23, HF-6-arm64-rows: record PR #62's printed terms; fixture-only topmost fix for the affinity row
+
+**Evidence (read with `gh` on 23 November).** PR #62 (`hands-native-diag`, merged as `f92ad134c`) `test.yml` run
+44968700872, head `094952048` at merge ref `8bfcaa6` (into main `e0f5477ab`):
+
+- windows-arm64-test job `137072777397`: core 30/0/1; isolated 35/3/10 with
+  `capture-affinity-exclusion` at `affinity-plan-current-hit-foreign` / `unknown`, `input-listener-health` at
+  `input-health-unavailable-context` / `unknown`, and the aggregate `privileged` row.
+- windows-build job `137062668630`: core 30/0/1, isolated 37/0/11, isolated overlay Stop passed.
+- Identity lines for x64 and ARM64 at `1.0.15` with the same `sourceDigest`
+  `21bc7d1ace650f4243316e53290d1724c8d64d440972c31c7c344da8446629ca`.
+
+**Lead rulings (recorded).**
+
+- Affinity: the HF-6 outcome table's fixture-only fix (excluded window topmost) with a fixture regression. Built.
+- Listener: `input-health-unavailable-context` needs closed invalidation metadata from the listener, a shipping W9 change
+  to `user_input.cpp`. Not built. The ARM64 listener row is an unidentified hosted-runner fact of the context-rotation
+  class, not a release gate; the owner's Windows 11 ARM64 device checklist covers real hardware.
+- `continue-on-error` stays on the isolated steps ("Run explicitly isolated Windows scenarios" and "Run explicitly
+  isolated ARM64 scenarios" in `computer-helper.yml`, cited by name because open PR #86 edits that file), because the
+  listener row still fails by design of the ruling above.
+
+**Change.** `packages/desktop/native/computer-helper/windows/src/privileged_target.cpp`: `show_excluded` uses
+`SetWindowPos(excluded, HWND_TOPMOST, …)` (was `HWND_TOP`, flags unchanged), and the excluded patch is created with
+`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`. An owned window made topmost leaves its owner's z-order alone, so
+`GetWindow(excluded, GW_OWNER) == main` in the plan still holds. Only the `computer-test-target` test executable
+(`tests/privileged_target.cpp`, never shipped) runs this fixture. `helperVersion` stays `1.0.15` (Windows-only fixture
+source, lane policy); the Windows source digest moves. No budget, predicate, retry, exit code, workflow, `macos/`,
+`identity.json` or `blocklist.json` change.
+
+**Test (fails without, passes with).** `packages/desktop/scripts/computer-helper-selftest.test.ts`, "the isolated target
+keeps its excluded patch topmost": the `show_excluded` `SetWindowPos` uses `HWND_TOPMOST`, the excluded
+`CreateWindowExW` has exactly `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST` and stays an owned `WS_POPUP` of the
+main window, and no other topmost token appears in the target. Red before: main has `HWND_TOP` and no `WS_EX_TOPMOST`.
+Mutation: drop either token (red).
+
+**CI proof (owed, CI only).** The branch's PR run must show x64 isolated still 37/0/11 and the ARM64
+`capture-affinity-exclusion` row passing, or printing a new closed term. A new term is recorded and work stops; that
+term's row of the table decides. The drafter cannot push, so the lead's PR opener owns this run.
+
+**Docs.** `hands-deviations.md` ("HF-6 terms printed", and a pointer under the HF-6 diagnostic's point 7),
+`hands-progress.md` ("HF-6 terms printed"; the "Observed digest: not yet" line and the HF-6 package's pending line
+closed), and `hands-current-state.md` (line 8's digest, "Changed, awaiting CI", the HF-6 bullets and the
+`continue-on-error` bullet cited by step name).
