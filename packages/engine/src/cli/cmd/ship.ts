@@ -29,6 +29,11 @@ import { UI } from "../ui"
 // capture makes a random proof, never written anywhere, and sends it with every request; the first request binds the
 // ticket to it, so a ticket copied from the log is of no use.
 //
+// `vector ship capture --local` tries `.vector/ship.json` on the person's own computer: the file in the working tree,
+// checked with the server's own parser (each problem named), then this checkout's "after" screenshots into `--keep` or
+// a new temporary folder it prints. There is no "before" (no base commit to compare with). It needs no ticket and
+// refuses one, never builds the capture API and uploads nothing: its only connection is the app on 127.0.0.1.
+//
 // It runs under Node; it never needs a Vector account.
 
 /** Ship Desk's requests (the capture API, its signed links, the app on 127.0.0.1), labelled ship-desk. */
@@ -465,6 +470,147 @@ export async function captureShots(input: {
   return { kind: "uploaded", images: finished.images, refused: finished.refused, shots: files }
 }
 
+// ── Trying .vector/ship.json on this computer ──────────────────────────────────────────────────────────────────────
+
+/** What `--local` says before it runs anything: the repository's own commands run here, and nothing leaves. */
+export const LOCAL_NOTICE =
+  "Ship Desk: trying .vector/ship.json on this computer. Its install, build and start commands run here, Chrome shoots each route, and nothing is uploaded."
+
+/**
+ * Why `vector ship capture --local` must not run here, or undefined when it may. The try-out takes no ticket and
+ * uploads nothing, so a capture ticket here means this is Ship Desk's capture job, whose capture is `--pr`. The
+ * repository's commands run either way, so the capture job's own refusals (captureEnvironmentProblem) hold too.
+ */
+export function localCaptureProblem(
+  env: Record<string, string | undefined>,
+  exists: (file: string) => boolean,
+): string | undefined {
+  if (env.VECTOR_CAPTURE_TICKET !== undefined)
+    return "--local takes no capture ticket and uploads nothing. Unset VECTOR_CAPTURE_TICKET, or capture the pull request with --pr <number>."
+  return captureEnvironmentProblem(env, exists)
+}
+
+/**
+ * Why `.vector/ship.json` is not valid, one plain line per problem, or none when it is. The verdict is the server's own
+ * parser (`ShipDesk.parseShipJson`). Each field is then checked alone with that same parser, beside fields known to be
+ * good, so the lines name what the capture would refuse and never drift from it.
+ */
+export function shipJsonProblems(text: string): string[] {
+  if (ShipDesk.parseShipJson(text)) return []
+  if (text.length > ShipDesk.LIMITS.shipJsonBytes)
+    return [`.vector/ship.json is over ${ShipDesk.LIMITS.shipJsonBytes / 1024} KB.`]
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return [".vector/ship.json is not valid JSON."]
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return [".vector/ship.json must be one JSON object."]
+  const file = value as Record<string, unknown>
+  const accepts = (fields: Record<string, unknown>) =>
+    ShipDesk.parseShipJson(JSON.stringify({ start: "npm start", port: 3000, ...fields })) !== undefined
+  const command = `one shell command on one line (not empty, at most ${ShipDesk.LIMITS.commandChars} characters)`
+  const problems: string[] = []
+  for (const name of ["install", "build"] as const)
+    if (file[name] !== undefined && !accepts({ [name]: file[name] }))
+      problems.push(`.vector/ship.json: "${name}" must be ${command}.`)
+  if (file.start === undefined)
+    problems.push(`.vector/ship.json: "start" is missing: the shell command that starts the app.`)
+  else if (!accepts({ start: file.start })) problems.push(`.vector/ship.json: "start" must be ${command}.`)
+  if (file.port === undefined)
+    problems.push(`.vector/ship.json: "port" is missing: the port the app answers on, from 1024 to 65535.`)
+  else if (!accepts({ port: file.port }))
+    problems.push(`.vector/ship.json: "port" must be a whole number from 1024 to 65535.`)
+  if (file.routes !== undefined && !accepts({ routes: file.routes }))
+    problems.push(
+      `.vector/ship.json: "routes" must list 1 to ${ShipDesk.LIMITS.routes} different paths on the app, each starting with "/" (no host, no spaces, at most ${ShipDesk.LIMITS.routeChars} characters).`,
+    )
+  return problems.length ? problems : [".vector/ship.json is not valid."]
+}
+
+export type LocalShipJson = { kind: "valid"; ship: ShipDesk.ShipJson } | { kind: "invalid"; problems: string[] }
+
+/** `.vector/ship.json` in the working tree `dir`, checked as the server checks it. Reads the file; runs nothing. */
+export async function localShipJson(dir: string): Promise<LocalShipJson> {
+  let text: string
+  try {
+    text = await fs.readFile(path.join(dir, ".vector", "ship.json"), "utf8")
+  } catch (error) {
+    return {
+      kind: "invalid",
+      problems: [
+        (error as NodeJS.ErrnoException).code === "ENOENT"
+          ? "There is no .vector/ship.json in this folder. Run this from the repository's root folder."
+          : ".vector/ship.json could not be read.",
+      ],
+    }
+  }
+  const ship = ShipDesk.parseShipJson(text)
+  return ship ? { kind: "valid", ship } : { kind: "invalid", problems: shipJsonProblems(text) }
+}
+
+/**
+ * The try-out's screenshots: this checkout (`dir`) installed, built and started as `ship` says, and every route it
+ * names shot into `out` as the "after" slot (`after-<n>.png`). It never builds a CaptureApi: no ticket, no card, no
+ * upload, and no request beyond what the runner sends the app on 127.0.0.1.
+ */
+export async function captureLocal(input: {
+  ship: ShipDesk.ShipJson
+  dir: string
+  out: string
+  runner: Runner
+  log?: (line: string) => void
+}): Promise<Shot[]> {
+  const log = input.log ?? (() => {})
+  log(LOCAL_NOTICE)
+  await fs.mkdir(input.out, { recursive: true })
+  return shootSlot({
+    slot: "after",
+    cwd: input.dir,
+    ship: input.ship,
+    routes: input.ship.routes,
+    out: input.out,
+    runner: input.runner,
+    log,
+  })
+}
+
+/** `vector ship capture --local`: the refusals, the file's check, then the screenshots into the folder it prints. */
+async function captureHere(input: { keep?: string; chrome?: string; sandbox: boolean }) {
+  const problem = localCaptureProblem(process.env, existsSync)
+  if (problem) throw new ShipError(problem)
+  const dir = process.cwd()
+  const checked = await localShipJson(dir)
+  if (checked.kind === "invalid") {
+    for (const line of checked.problems) UI.error(line)
+    process.exitCode = 1
+    return
+  }
+  if (process.platform === "win32")
+    throw new ShipError(".vector/ship.json is valid. Ship Desk's screenshots are taken on Linux or macOS.")
+  const chrome = await findChrome(input.chrome, process.env)
+  if (!chrome) throw new ShipError("No Chrome or Chromium was found. Set CHROME_PATH or pass --chrome.")
+  const keep = input.keep?.trim() ? input.keep : undefined
+  const out = keep ? path.resolve(keep) : await fs.mkdtemp(path.join(os.tmpdir(), "vector-ship-local-"))
+  const work = await fs.mkdtemp(path.join(os.tmpdir(), "vector-ship-"))
+  try {
+    const shots = await captureLocal({
+      ship: checked.ship,
+      dir,
+      out,
+      runner: nodeRunner({ chrome, sandbox: input.sandbox, profile: path.join(work, "profile") }),
+      log: (line) => UI.println(UI.Style.TEXT_DIM + line + UI.Style.TEXT_NORMAL),
+    })
+    if (!shots.length) throw new ShipError("No screenshot could be taken. Nothing was uploaded.")
+    UI.println(
+      `Ship Desk: ${shots.length} screenshot${shots.length === 1 ? "" : "s"} of this checkout in ${out}. Nothing was uploaded.`,
+    )
+    for (const shot of shots) UI.println(`  ${path.basename(shot.file)}  ${shot.route}`)
+  } finally {
+    await fs.rm(work, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 // ── The ticket ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Where Vector's GitHub agent keeps its run token in the job that minted it (directory 0700, file 0600). */
@@ -542,10 +688,15 @@ const ShipTicketCommand = cmd({
 
 const ShipCaptureCommand = cmd({
   command: "capture",
-  describe: "take Ship Desk's before and after screenshots of a pull request (a GitHub Actions job)",
+  describe:
+    "take Ship Desk's before and after screenshots of a pull request (a GitHub Actions job), or try .vector/ship.json here with --local",
   builder: (yargs: Argv) =>
     yargs
-      .option("pr", { type: "number", demandOption: true, describe: "the pull request's number" })
+      .option("pr", { type: "number", describe: "the pull request's number" })
+      .option("local", {
+        type: "boolean",
+        describe: "try this checkout's .vector/ship.json on this computer: after screenshots only, nothing uploaded",
+      })
       .option("ticket", { type: "string", describe: "the capture ticket (default: VECTOR_CAPTURE_TICKET)" })
       .option("chrome", {
         type: "string",
@@ -556,12 +707,29 @@ const ShipCaptureCommand = cmd({
         default: true,
         describe: "keep the browser's sandbox (--no-sandbox to turn it off)",
       })
-      .option("keep", { type: "string", describe: "also copy the screenshots into this folder" }),
+      .option("keep", {
+        type: "string",
+        describe: "also copy the screenshots into this folder (with --local: the folder they are taken into)",
+      })
+      // Exactly one of --pr and --local: the try-out takes no pull request and no ticket. With neither, the handler
+      // asks for --pr (a yargs check that throws would reach index.ts's fail handler as an unexpected error).
+      .conflicts("local", ["pr", "ticket"]),
   async handler(args) {
     const pr = Number(args.pr)
     try {
+      if (args.local === true) {
+        await captureHere({
+          keep: typeof args.keep === "string" ? args.keep : undefined,
+          chrome: typeof args.chrome === "string" ? args.chrome : undefined,
+          sandbox: args.sandbox !== false,
+        })
+        return
+      }
       if (process.platform === "win32") throw new ShipError("Ship Desk's capture runs on Linux or macOS.")
-      if (!Number.isSafeInteger(pr) || pr < 1) throw new ShipError("Name the pull request with --pr <number>.")
+      if (!Number.isSafeInteger(pr) || pr < 1)
+        throw new ShipError(
+          "Name the pull request with --pr <number>, or try .vector/ship.json on this computer with --local.",
+        )
       const problem = captureEnvironmentProblem(process.env, existsSync)
       if (problem) throw new ShipError(problem)
       const ticket = (typeof args.ticket === "string" ? args.ticket : process.env.VECTOR_CAPTURE_TICKET)?.trim() ?? ""

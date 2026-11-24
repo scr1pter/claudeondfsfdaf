@@ -148,6 +148,27 @@ function runner(
   return { fake, log, envs }
 }
 
+/** Runs `vector ship …` through yargs in this process; what it printed (UI prints to stderr), colours removed. */
+async function ship(args: string[]) {
+  const printed: string[] = []
+  const write = spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
+    printed.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write)
+  try {
+    await yargs(["ship", ...args])
+      .command(ShipCommand)
+      .exitProcess(false)
+      .fail((message, error) => {
+        throw error ?? new Error(message)
+      })
+      .parseAsync()
+  } finally {
+    write.mockRestore()
+  }
+  return printed.join("").replace(/\x1b\[[0-9;]*m/g, "")
+}
+
 describe("the capture job's environment", () => {
   test("refuses a job that can mint OIDC tokens or holds a run token or an account token", () => {
     const none = () => false
@@ -348,6 +369,187 @@ describe("the capture", () => {
   })
 })
 
+describe("trying .vector/ship.json on this computer (--local)", () => {
+  const NAMES = [
+    "GITHUB_ACTIONS",
+    "VECTOR_SITE_URL",
+    "VECTOR_CAPTURE_TICKET",
+    "VECTOR_CLI_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_URL",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "RUNNER_TEMP",
+    "CHROME_PATH",
+  ]
+
+  async function shipJson(text: string) {
+    await fs.mkdir(path.join(work, ".vector"), { recursive: true })
+    await fs.writeFile(path.join(work, ".vector", "ship.json"), text)
+  }
+
+  /**
+   * `vector ship capture …` run from `work`, with only the given variables of NAMES set and a browser that does not
+   * exist, so that whatever the command decides, no app starts and no browser opens. The working folder, the
+   * environment and the exit code are restored.
+   */
+  async function capture(args: string[], env: Record<string, string> = {}) {
+    const saved = Object.fromEntries(NAMES.map((name) => [name, process.env[name]]))
+    const exitCode = process.exitCode
+    const cwd = process.cwd()
+    try {
+      for (const name of NAMES) delete process.env[name]
+      Object.assign(process.env, env)
+      process.chdir(work)
+      const printed = await ship(["capture", ...args, "--chrome", path.join(work, "no-chrome")])
+      return { printed, lines: printed.trim().split(/\r?\n/), exitCode: process.exitCode }
+    } finally {
+      process.chdir(cwd)
+      // As in the INV-P1 tests: Bun ignores `process.exitCode = undefined`.
+      process.exitCode = exitCode ?? 0
+      for (const name of NAMES)
+        if (saved[name] === undefined) delete process.env[name]
+        else process.env[name] = saved[name]
+    }
+  }
+
+  test("shoots each route of the working tree's file into the folder, and makes no request", async () => {
+    const { captureLocal, LOCAL_NOTICE, localShipJson } = await import("../../src/cli/cmd/ship")
+    await shipJson(JSON.stringify(SHIP))
+    // Ship Desk's `send` goes through Egress.fetch, whose default sender is the global fetch: any request at all,
+    // to vectordev.ai, a storage link or anywhere else, lands here.
+    const original = globalThis.fetch
+    const requests: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requests.push(input instanceof Request ? input.url : String(input))
+      throw new Error("The local try-out made a request.")
+    }) as typeof globalThis.fetch
+    try {
+      const checked = await localShipJson(work)
+      expect(checked).toEqual({ kind: "valid", ship: SHIP })
+      if (checked.kind !== "valid") throw new Error("unreachable")
+      const run = runner()
+      const out = path.join(work, "shots")
+      const shots = await captureLocal({
+        ship: checked.ship,
+        dir: work,
+        out,
+        runner: run.fake,
+        log: (line) => run.log.push(`log ${line}`),
+      })
+      // It says what runs before anything runs; then the configured commands in this checkout, each route shot once
+      // as "after", and the app stopped. No git: no base commit, no worktree.
+      expect(run.log).toEqual([
+        `log ${LOCAL_NOTICE}`,
+        "log after: install",
+        "run after npm ci",
+        "log after: build",
+        "run after npm run build",
+        "log after: starting the app on port 4100",
+        "start after npm start PORT=4100",
+        "shoot http://127.0.0.1:4100/",
+        "shoot http://127.0.0.1:4100/pricing",
+        "stop after",
+      ])
+      expect(shots.map((shot) => [shot.slot, shot.route, shot.file])).toEqual([
+        ["after", "/", path.join(out, "after-1.png")],
+        ["after", "/pricing", path.join(out, "after-2.png")],
+      ])
+      expect((await fs.readdir(out)).toSorted()).toEqual(["after-1.png", "after-2.png"])
+      for (const name of ["after-1.png", "after-2.png"]) {
+        const bytes = new Uint8Array(await fs.readFile(path.join(out, name)))
+        expect(ShipDesk.sniffImage(bytes.subarray(0, 64))?.type).toBe("image/png")
+      }
+      expect(run.envs.every((env) => env.PORT === "4100" && env.VECTOR_CAPTURE_TICKET === undefined)).toBe(true)
+      expect(requests).toEqual([])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test("an invalid file names each problem, exits non-zero and runs nothing", async () => {
+    const { localShipJson } = await import("../../src/cli/cmd/ship")
+    const text = JSON.stringify({ install: "", start: "npm start", port: 80, routes: ["https://example.com/", "/a"] })
+    expect(ShipDesk.parseShipJson(text)).toBeUndefined()
+    await shipJson(text)
+    const problems = [
+      `.vector/ship.json: "install" must be one shell command on one line (not empty, at most 1000 characters).`,
+      `.vector/ship.json: "port" must be a whole number from 1024 to 65535.`,
+      `.vector/ship.json: "routes" must list 1 to 4 different paths on the app, each starting with "/" (no host, no spaces, at most 200 characters).`,
+    ]
+    expect(await localShipJson(work)).toEqual({ kind: "invalid", problems })
+    // The command prints the problems and nothing else: no notice, no browser lookup, no command run.
+    const out = await capture(["--local"])
+    expect(out.exitCode).toBe(1)
+    expect(out.lines).toEqual(problems.map((problem) => `Error: ${problem}`))
+    await fs.rm(path.join(work, ".vector"), { recursive: true })
+    expect(await localShipJson(work)).toEqual({
+      kind: "invalid",
+      problems: ["There is no .vector/ship.json in this folder. Run this from the repository's root folder."],
+    })
+  })
+
+  test("each problem is the server's own parser's verdict, field by field", async () => {
+    const { shipJsonProblems } = await import("../../src/cli/cmd/ship")
+    expect(shipJsonProblems(JSON.stringify(SHIP))).toEqual([])
+    expect(shipJsonProblems(JSON.stringify({ start: "npm start", port: 3000 }))).toEqual([])
+    const command = "must be one shell command on one line (not empty, at most 1000 characters)."
+    const port = `.vector/ship.json: "port" must be a whole number from 1024 to 65535.`
+    const routes = `.vector/ship.json: "routes" must list 1 to 4 different paths on the app, each starting with "/" (no host, no spaces, at most 200 characters).`
+    const cases: [string, string[]][] = [
+      ["{", [".vector/ship.json is not valid JSON."]],
+      ["[]", [".vector/ship.json must be one JSON object."]],
+      ["null", [".vector/ship.json must be one JSON object."]],
+      [" ".repeat(ShipDesk.LIMITS.shipJsonBytes + 1), [".vector/ship.json is over 16 KB."]],
+      [
+        "{}",
+        [
+          `.vector/ship.json: "start" is missing: the shell command that starts the app.`,
+          `.vector/ship.json: "port" is missing: the port the app answers on, from 1024 to 65535.`,
+        ],
+      ],
+      [
+        JSON.stringify({ build: "a\nb", start: " ", port: "3000" }),
+        [`.vector/ship.json: "build" ${command}`, `.vector/ship.json: "start" ${command}`, port],
+      ],
+      [JSON.stringify({ start: "npm start", port: 3000, routes: ["/", "/"] }), [routes]],
+      [JSON.stringify({ start: "npm start", port: 3000, routes: [] }), [routes]],
+      [JSON.stringify({ start: "npm start", port: 3000.5, routes: ["//example.com"] }), [port, routes]],
+    ]
+    for (const [text, problems] of cases) {
+      expect(ShipDesk.parseShipJson(text)).toBeUndefined()
+      expect(shipJsonProblems(text)).toEqual(problems)
+    }
+  })
+
+  test("a capture ticket, a pull request or the capture job's own refusals stop it before anything runs", async () => {
+    const { localCaptureProblem } = await import("../../src/cli/cmd/ship")
+    // A valid file: without the refusal the command would go on to look for the (missing) browser.
+    await shipJson(JSON.stringify(SHIP))
+    const ticket = await capture(["--local"], { VECTOR_CAPTURE_TICKET: TICKET })
+    expect(ticket.exitCode).toBe(1)
+    expect(ticket.lines).toEqual([
+      "Error: --local takes no capture ticket and uploads nothing. Unset VECTOR_CAPTURE_TICKET, or capture the pull request with --pr <number>.",
+    ])
+    await expect(capture(["--local", "--pr", "12"])).rejects.toThrow("mutually exclusive")
+    await expect(capture(["--local", "--ticket", TICKET])).rejects.toThrow("mutually exclusive")
+    const oidc = await capture(["--local"], { ACTIONS_ID_TOKEN_REQUEST_URL: "https://example.com/token" })
+    expect(oidc.exitCode).toBe(1)
+    expect(oidc.lines).toEqual([
+      "Error: This job can mint GitHub OIDC tokens. Run Ship Desk's capture in a job without id-token: write.",
+    ])
+    expect(localCaptureProblem({}, () => false)).toBeUndefined()
+    expect(localCaptureProblem({ VECTOR_CAPTURE_TICKET: "" }, () => false)).toContain("VECTOR_CAPTURE_TICKET")
+    expect(localCaptureProblem({ VECTOR_CLI_TOKEN: "vct_x" }, () => false)).toContain("VECTOR_CLI_TOKEN")
+    // With neither --pr nor --local, the capture still asks for its pull request (off Windows, which it refuses first).
+    if (process.platform !== "win32") {
+      const neither = await capture([])
+      expect(neither.exitCode).toBe(1)
+      expect(neither.lines).toEqual([
+        "Error: Name the pull request with --pr <number>, or try .vector/ship.json on this computer with --local.",
+      ])
+    }
+  })
+})
+
 describe("the ticket", () => {
   test("asks with the run's own token; a refusal or no token is simply no ticket", async () => {
     const { requestTicket, runTokenFile } = await import("../../src/cli/cmd/ship")
@@ -424,27 +626,6 @@ describe("INV-P1: refusals in GitHub Actions", () => {
       },
     })
     return { site, actions }
-  }
-
-  /** Runs `vector ship …` through yargs in this process; what it printed (UI prints to stderr), colours removed. */
-  async function ship(args: string[]) {
-    const printed: string[] = []
-    const write = spyOn(process.stderr, "write").mockImplementation(((chunk: unknown) => {
-      printed.push(String(chunk))
-      return true
-    }) as typeof process.stderr.write)
-    try {
-      await yargs(["ship", ...args])
-        .command(ShipCommand)
-        .exitProcess(false)
-        .fail((message, error) => {
-          throw error ?? new Error(message)
-        })
-        .parseAsync()
-    } finally {
-      write.mockRestore()
-    }
-    return printed.join("").replace(/\x1b\[[0-9;]*m/g, "")
   }
 
   /** Both commands against the refusing site, with GITHUB_ACTIONS as given; the environment and exit code restored. */
