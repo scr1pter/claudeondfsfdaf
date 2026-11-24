@@ -25,7 +25,12 @@ export const CASES = [
   "pipeline",
   "fd-source",
   "fd-dest",
+  "owned",
 ] as const
+// The `owned` round (spawn review §6 Q2, refuse): background starts ShellJobs.start makes under the native plan, one
+// more than ShellJobs.LIMIT, so a refused start that kept its slot would turn the last attempt into the limit refusal.
+// No payload process runs in this round.
+export const OWNED_ATTEMPTS = 9
 // Host witness refusal vocabulary. Each role reports only these fixed labels, closed case and operation names, an exit
 // code and the failureMetadata control projection; never a message, path, stderr, argv or secret.
 export const FAILURE_PREFIX = "VECTOR_NATIVE_SHELL_FAILURE "

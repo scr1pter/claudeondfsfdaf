@@ -22,6 +22,7 @@ import {
   boundedFile,
   json,
   OBSERVER_OPERATIONS,
+  OWNED_ATTEMPTS,
   PROBE_PROC,
   ROOT,
   observerStage,
@@ -54,7 +55,7 @@ ROOT='/usr/libexec/vector-native-shell'
 MASKS=('/home/vector-agent','/tmp','/var/tmp','/run','/home/runner')
 CANARIES=MASKS+('/home/runner/work/_temp','/home/vector-agent/.config/vector','/home/vector-agent/.local/share/vector','/home/vector-agent/.cache/vector','/home/vector-agent/tmp/vector-agent')
 HOSTED=tuple(parent for parent in CANARIES if parent=='/home/runner' or parent.startswith('/home/runner/'))
-CASES=('engine','inspect','nonzero','timeout','abort','shell-pipeline','stdio','delayed','pipeline','fd-source','fd-dest','death')
+CASES=('engine','inspect','nonzero','timeout','abort','shell-pipeline','stdio','delayed','pipeline','fd-source','fd-dest','owned','death')
 def need(ok):
     if not ok: raise RuntimeError('Fixed Shell observer refused')
 def regular(name,owner,limit,directory=None):
@@ -491,10 +492,13 @@ async function main() {
   let control = false
   let deathSent = false
   let rounds = 0
+  let ownedRefusal: Record<string, unknown> | undefined
   const report: Array<Record<string, unknown>> = []
   const expected = manifest.family === "engine-death" ? ["death"] : [...CASES]
+  // Rounds that start no payload process: the fd- cases and the owned refusal are refused before any process exists.
+  const unspawned = (name: string) => name.startsWith("fd-") || name === "owned"
   const modes = (name: string) =>
-    name.startsWith("fd-")
+    unspawned(name)
       ? []
       : name === "pipeline" || name === "shell-pipeline"
         ? ["pipe-source", "pipe-sink"]
@@ -763,7 +767,7 @@ async function main() {
       current = String(item.case)
       await stopped()
       await ack(current, "baseline")
-      if (!current.startsWith("fd-")) {
+      if (!unspawned(current)) {
         await observed(current)
         if (current === "death") {
           await root("kill-engine")
@@ -787,14 +791,21 @@ async function main() {
         "case",
         ...(current.startsWith("fd-")
           ? ["refused"]
-          : ["inspect", "nonzero", "timeout", "abort", "shell-pipeline"].includes(current)
-            ? ["exit", "asks", "metadata", "outputSHA256"]
-            : ["exit", "stdoutBytes", "stderrBytes", "stdoutSHA256", "stderrSHA256"]),
+          : current === "owned"
+            ? ["refused", "attempts", "confirmed"]
+            : ["inspect", "nonzero", "timeout", "abort", "shell-pipeline"].includes(current)
+              ? ["exit", "asks", "metadata", "outputSHA256"]
+              : ["exit", "stdoutBytes", "stderrBytes", "stdoutSHA256", "stderrSHA256"]),
       ])
       const count = await verifyCounters(current)
       if (current.startsWith("fd-")) need(item.refused === true)
+      if (current === "owned")
+        need(item.refused === true && item.attempts === OWNED_ATTEMPTS && item.confirmed === OWNED_ATTEMPTS)
       await stopped()
-      report.push({ case: current, stoppedBeforeUidSweep: true, counters: count, result: item })
+      // manage.mjs's receipt check pins the ten earlier case rows, so the owned round is kept out of `cases` and
+      // recorded beside it; the close check below requires it.
+      if (current === "owned") ownedRefusal = { stoppedBeforeUidSweep: true, counters: count, result: item }
+      else report.push({ case: current, stoppedBeforeUidSweep: true, counters: count, result: item })
       await ack(current, "stopped")
       current = undefined
       rounds++
@@ -802,7 +813,7 @@ async function main() {
     }
     if (item.event === "engine-summary") {
       at("host-engine-summary")
-      exact(item, ["v", "event", "nonce", "cases", "proofWritten", "signalCount", "emptyProc"])
+      exact(item, ["v", "event", "nonce", "cases", "proofWritten", "signalCount", "emptyProc", "groupSignals"])
       need(
         manifest.family === "baseline" &&
           !current &&
@@ -811,6 +822,7 @@ async function main() {
           item.cases === CASES.length &&
           item.signalCount === 1 &&
           item.emptyProc === true &&
+          item.groupSignals === 0 &&
           item.proofWritten === (manifest.mode === "codium"),
       )
       if (manifest.mode === "codium") {
@@ -948,7 +960,7 @@ async function main() {
       !protocolError && pending.length === 0 && engine && control && witness.engine === null && witness.driver === null,
     )
     if (manifest.family === "baseline")
-      need(summary && rounds === CASES.length && result.code === 0 && driverExit === 0)
+      need(summary && rounds === CASES.length && ownedRefusal && result.code === 0 && driverExit === 0)
     else need(deathSent && !summary && result.code !== 0 && driverExit !== undefined && driverExit !== 0)
     at("host-final-snapshot")
     const now = await snapshot()
@@ -966,6 +978,7 @@ async function main() {
       family: manifest.family,
       assetSHA256: ProcessIsolation.nativeBuild().entrySHA,
       cases: report,
+      ...(ownedRefusal ? { ownedRefusal } : {}),
       bootstrapOmission: "aggregate-instance-bootstrap-only",
       stoppedBeforeUidSweep: true,
       profileQualification: "separate-required-workflow-gate",

@@ -11,6 +11,7 @@ import {
   PREFIX,
   CASES,
   ARTIFACT,
+  OWNED_ATTEMPTS,
   need,
   digest,
   decodeManifest,
@@ -141,6 +142,9 @@ async function main() {
     const { ShellTool } = await import("../../src/tool/shell")
     const { ComputerSession } = await import("../../src/computer/session")
     const { Session } = await import("../../src/session/session")
+    const { ShellJobs } = await import("../../src/task/shells")
+    const { BackgroundJobStore } = await import("@vectordevai/core/background-job-store")
+    const { OwnedProcess } = await import("@vectordevai/core/owned-process")
     const { ChildProcess, ChildProcessSpawner } = await import("effect/unstable/process")
     const { SessionID, MessageID } = await import("../../src/session/schema")
     const layer = LayerNode.compile(
@@ -155,6 +159,8 @@ async function main() {
         InstanceStore.node,
         ComputerSession.node,
         Session.node,
+        ShellJobs.node,
+        BackgroundJobStore.node,
       ]),
       [[InstanceStore.bootstrapNode, Layer.succeed(InstanceBootstrap.Service, { run: Effect.void })]],
     )
@@ -168,6 +174,9 @@ async function main() {
             const info = yield* ShellTool
             const tool = yield* info.init()
             const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+            const sessions = yield* Session.Service
+            const jobs = yield* ShellJobs.Service
+            const records = yield* BackgroundJobStore.Service
             emit("engine-ready", {
               pid: process.pid,
               runtime: manifest.runtime,
@@ -181,6 +190,15 @@ async function main() {
             yield* Effect.promise(() => acknowledgement(manifest, "engine", "baseline"))
             need(controlSignals === 1)
             const selected = manifest.family === "engine-death" ? ["death"] : CASES
+            // Spawn review S10-1: under the native plan a command's only signaler is its native owner, which signals
+            // the guardian through the child handle (killOne). A process-group signal, process.kill with a PID of 0 or
+            // below, would bypass it; every one is recorded, still sent, and refused after the round.
+            const groupSignals: number[] = []
+            const kill = process.kill.bind(process)
+            process.kill = ((pid: number, value?: string | number) => {
+              if (!(pid > 0)) groupSignals.push(pid)
+              return kill(pid, value)
+            }) as typeof process.kill
             for (const name of selected) {
               progress.stage = "engine-round"
               progress.case = name
@@ -279,7 +297,40 @@ async function main() {
                       return bytes
                     }),
                   )
-                if (name === "fd-source" || name === "fd-dest") {
+                if (name === "owned") {
+                  // Spawn review §6 Q2, ruled refuse: native plus OwnedProcess is refused before any process exists.
+                  // The shared spawner refuses an owned command with REFUSAL itself.
+                  const direct = yield* spawner.spawn(OwnedProcess.command(command("delayed"))).pipe(Effect.exit)
+                  need(Exit.isFailure(direct) && Cause.pretty(direct.cause).includes(ProcessIsolation.REFUSAL))
+                  // A background start dies with its spawn refusal, its job row's cleanup ends confirmed and its slot
+                  // is released (S10-2's refuse option, S10-3's shape): ShellJobs.LIMIT + 1 refused starts in one
+                  // conversation never meet the limit refusal.
+                  need(OWNED_ATTEMPTS === ShellJobs.LIMIT + 1)
+                  const session = yield* sessions.create({ title: "Native owned refusal" })
+                  for (let attempt = 0; attempt < OWNED_ATTEMPTS; attempt++) {
+                    const started = yield* jobs
+                      .start({
+                        sessionID: session.id,
+                        command: `native owned refusal ${attempt}`,
+                        process: command("delayed"),
+                        agent: "build",
+                        ops: {
+                          cancel: () => Effect.void,
+                          resolvePromptParts: () => Effect.succeed([]),
+                          prompt: () => Effect.die(new Error("A refused background start must never notify a model.")),
+                        },
+                      })
+                      .pipe(Effect.exit)
+                    need(
+                      Exit.isFailure(started) &&
+                        String(Cause.squash(started.cause)).includes("Vector could not start the command: "),
+                    )
+                  }
+                  const rows = yield* records.forParent(session.id)
+                  need(rows.length === OWNED_ATTEMPTS && rows.every((row) => row.metadata?.cleanup === "confirmed"))
+                  need(!(yield* jobs.full(session.id)))
+                  emit("round-done", { case: name, refused: true, attempts: OWNED_ATTEMPTS, confirmed: rows.length })
+                } else if (name === "fd-source" || name === "fd-dest") {
                   const piped = ChildProcess.pipeTo(
                     command("pipe-source"),
                     command("pipe-sink"),
@@ -334,6 +385,7 @@ async function main() {
               yield* Effect.promise(() => acknowledgement(manifest, name, "stopped"))
               yield* Effect.promise(procEmpty)
               need(controlSignals === 1)
+              need(groupSignals.length === 0, "A process-group signal bypassed the native owner")
             }
             progress.stage = "engine-finish"
             progress.case = null
@@ -351,6 +403,7 @@ async function main() {
               proofWritten,
               signalCount: controlSignals,
               emptyProc: true,
+              groupSignals: groupSignals.length,
             })
             yield* Effect.promise(() => acknowledgement(manifest, "engine", "summary"))
           }),
