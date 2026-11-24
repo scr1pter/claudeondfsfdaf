@@ -1,8 +1,9 @@
 # core-cleanups: five P2 library cleanups
 
-Branch `core-cleanups`, cut from origin/main `edbc4a8c3`. Wave B, 16 of 19. It covers five Vector v2 leftover items,
-one commit each: pr5-vault-followups, playbooks-shared-constants, bun-worker-terminate-while-loading,
-effect-sqlite-node-busy-order and managed-policy-acl-followups. Each change reaches people only in a release. No
+Branch `core-cleanups`, cut from origin/main `edbc4a8c3` and merged with origin/main `ab4b352d4` on 2026-11-23.
+Wave B, 16 of 19. It covers five Vector v2 leftover items, one commit each: pr5-vault-followups,
+playbooks-shared-constants, bun-worker-terminate-while-loading, effect-sqlite-node-busy-order and
+managed-policy-acl-followups. Each change reaches people only in a release. No
 switch changes, and no deadline, timeout, skip or assertion is loosened.
 
 This one note replaces the per-item notes the triage named (vault-tally.md, playbooks-constants.md,
@@ -13,6 +14,12 @@ codium-run-headroom, #79 workspace-clone-depth, #75 vector-mention-fixes, #73 sc
 review-pipeline-live. None of them touches a file this branch edits, and none of this branch's files is in
 `REVIEW_PIPELINE_FILES` (core test/review/model-evidence.test.ts). #73 touches core `brain/brain.ts` and
 `brain/knowledge.ts`; this branch leaves both alone.
+
+**Overlap re-check (2026-11-23, before the merge of origin/main).** Open PRs: #93 holder-cold-proof, #92
+review-retry-warning, #91 gateway-test-types, #90 connect-review-settings, #89 codium-judge-tests, #88 support-receipt,
+#87 v2-followups, #86 hands-stop-measure, #73 scope-finish and #68 review-pipeline-live. None of them touches a file
+this branch edits, and none of this branch's files is in #73's file list or in `REVIEW_PIPELINE_FILES`. No file this
+branch edits changed on main between `edbc4a8c3` and `ab4b352d4`, and the merge was clean.
 
 **How it was built.** The drafter did not hold the Bun turn, so nothing was run while drafting: no typecheck, no test
 run. Each section names the proving test and the source files to put back for the red run, and the mutation to try.
