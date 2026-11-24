@@ -599,6 +599,54 @@ describe("task management", () => {
     expect(SubagentLifecycle.read(yield* sessions.get(done.id))?.stop).toBeUndefined()
   }))
 
+  // "Stop including helpers" is scoped to the conversation it was pressed in: a second conversation's helpers, their
+  // jobs and its background commands keep running.
+  it.instance("interrupt with helpers leaves another conversation's helpers, jobs and background commands running", () => Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const manager = yield* TaskManager.Service
+    const jobs = yield* BackgroundJob.Service
+    const shells = yield* ShellJobs.Service
+    // A root with a running helper, that helper's own running helper, a job for each, and one background command.
+    const conversation = () => Effect.gen(function* () {
+      const root = yield* sessions.create()
+      const helper = yield* child(root.id)
+      const grandchild = yield* child(helper.id)
+      const helpers = [helper.id, grandchild.id]
+      yield* Effect.forEach(helpers, (id) => jobs.start({ id, type: "task", run: Effect.never }))
+      const shell = yield* shells.start({ sessionID: root.id, command: "sleep", process: sleeper(), ops, agent: "build" })
+      return { root: root.id, helpers, shell: shell.id }
+    })
+    const a = yield* conversation()
+    const b = yield* conversation()
+    const cancelled: string[] = []
+    const result = yield* manager.interrupt(
+      { sessionID: a.root, helpers: true },
+      { ...ops, cancel: (id) => Effect.sync(() => void cancelled.push(id)) },
+    )
+    // A's helpers and its command stopped.
+    expect(result).toMatchObject({ aborted: false, shells: 1, excluded: 0, skipped: 0 })
+    expect(result.tasks.map((task) => task.id).sort()).toEqual([...a.helpers].sort())
+    expect(cancelled[0]).toBe(a.root)
+    expect(cancelled).toEqual(expect.arrayContaining(a.helpers))
+    for (const id of a.helpers) {
+      expect((yield* jobs.get(id))?.status).toBe("cancelled")
+      expect(SubagentLifecycle.read(yield* sessions.get(id))).toMatchObject({ status: "cancelled", stop: { by: "user" } })
+    }
+    expect((yield* shells.list(a.root))[0]).toMatchObject({ id: a.shell, status: "stopped" })
+    // B was never touched: no cancel reached it, its helpers and their jobs still run, and so does its command.
+    const spared: string[] = [b.root, ...b.helpers]
+    expect(cancelled.filter((id) => spared.includes(id))).toEqual([])
+    for (const id of b.helpers) {
+      expect((yield* jobs.get(id))?.status).toBe("running")
+      const record = SubagentLifecycle.read(yield* sessions.get(id))
+      expect(record).toMatchObject({ status: "running" })
+      expect(record?.stop).toBeUndefined()
+    }
+    expect((yield* shells.list(b.root))[0]).toMatchObject({ id: b.shell, status: "running" })
+    yield* Effect.forEach(b.helpers, (id) => jobs.cancel(id))
+    yield* shells.stop(b.shell)
+  }))
+
   // I5: a helper whose report is still in the note window when the user stops everything starts no new turn.
   it.instance("a child completing inside the note window after interrupt creates no new parent assistant message", () => Effect.gen(function* () {
     const sessions = yield* Session.Service
