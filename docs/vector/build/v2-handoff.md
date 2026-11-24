@@ -152,6 +152,9 @@ records stay in `v2-p0/`. Every other merge since 21 Nov is in v2-integration.md
 6. Regenerate the SDK, openapi and help snapshots once, and fix the fallout.
    _21 Nov 2026 (v2-closeout-ci):_ items 6 and 7 are being done on the `version-regen` branch (version 1.99.120 and the one-time
    regeneration), not yet merged.
+   _23 Nov 2026 (v2-docs-foldback):_ merged as #60 (`bcfdbf81`, 21 Nov). It set the desktop version to 1.99.120, a
+   placeholder, and regenerated `bun.lock` and the GitHub workflow snapshot; it changed no SDK, openapi or help snapshot
+   file. Item 7's 2.0.0 retarget waits for the owner's version decision.
 7. **Version 2.0.0 everywhere:**
    - desktop and CLI;
    - `MIN_AGENTS_CLI` and `MODEL_PLANS_MIN_CLIENT`;

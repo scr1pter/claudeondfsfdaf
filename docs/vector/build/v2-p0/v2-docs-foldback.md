@@ -122,6 +122,29 @@ With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fol
 
 **Tests.** None (docs only). Run `packages/web/test/everywhere-docs.test.ts` with the Bun turn to confirm no pin moved.
 
+## 2026-11-23, DOC-BRANCHES: the merged-PR table and the branch lists in v2-integration.md
+
+**Why.** `v2-integration.md`'s "Merged pull requests" table stopped at #59, and "Branches to delete" was checked on 21 November against `f3d7ac74`. `v2-handoff.md` (:148-149 on main) still said `version-regen` was not merged.
+
+**How it was checked (2026-11-23).** GitHub's branch list (`gh api repos/<owner>/<repo>/branches`, read-only) had 77 branches, and each tip equalled the local remote-tracking tip, which another agent had fetched that day; the drafter fetched nothing. `main` on GitHub was `f3db26e1` (#88), the same as `origin/main`. Every branch was then checked with `git merge-base --is-ancestor <tip> origin/main`, and the ones that are not ancestors with `git cherry origin/main <tip>`, in the full (not shallow) clone. The merged pull requests, head branches and merge times come from `gh pr list --state merged` and the merge commits from `git log --first-parent`. The open ones come from `gh pr list --state open`: #68, #73, #86, #87 and #89 to #96.
+
+**What it found.**
+
+- 63 branches are ancestors of `main`, 30 of them merged since 21 November, among them everywhere-push-guard, job-instruction-hold, erase-gap-fixes, hosted-download-billing, startup-acl-fixture (#74), and the later vector-mention-fixes, windows-shard-split, spend-cap-follow, workspace-clone-depth, phone-review-window, codium-run-headroom, install-ps1-cmdlets, review-followups, task-wait-listen and Codex's attention-fixture and support-receipt.
+- 33 branches of the 21 November lists are no longer on GitHub: 29 that were fully in `main` and the four patch-equivalent ones (`build-coordination`, `codium-track`, `finish-checks`, `owner-setup`). Their recorded tips still match and are still in `main`, so nothing was lost. When they went is not known here.
+- 13 branches are not ancestors: the twelve open pull requests' heads, and `uia-first-lookup` (2 commits not in `main`, `1e13790d` and `321a0298`).
+- `design-whole-app` merged as #72, so "keep it for the redesign" now means "merged; delete when the owner agrees".
+
+**What changed.**
+
+- `v2-integration.md`, "Merged pull requests (16 to 24 November 2026)": rows for #58, #60 to #67, #69 to #72, #74 to #85 and #88 in merge order, with a sentence on how they were checked, and the pull requests still open on 23 November. The table's padding was written to the column widths Prettier gives (no new cell is wider than the Branch column's `windows-engine-timeouts`), because this file has been Prettier-formatted since #67 (`64659f494`).
+- `v2-integration.md`, "Branches to delete": rewritten against `f3db26e1`. "Fully in main" lists the 62 branches still on GitHub that are in `main`, `benchmark-before` aside: it is in `main`, but benchmark branches belong to another agent and are deleted only on the owner's word, so it has its own "Kept" table. "Already gone from GitHub" keeps the 33 deleted branches' last commits for a restore. "Needs the owner's decision" is down to `uia-first-lookup`. Open pull requests' heads, Codex's among them, are named as not listed.
+- `v2-handoff.md`, item 6 of "After those merges": a dated line says `version-regen` merged as #60 (`bcfdbf81`): the 1.99.120 placeholder version, `bun.lock` and the GitHub workflow snapshot. Its diff touches no SDK, openapi or help snapshot file, so this line does not call item 6 done, and item 7's 2.0.0 retarget is still the owner's version decision.
+
+**Owner item.** Deleting branches stays the owner's: this session's GitHub access gets HTTP 403 on branch deletion.
+
+**Tests.** None (docs only).
+
 ## Lane pointers to fold back
 
 For the later item wave-b-lane-pointers, after the branches that hold these files merge:
