@@ -2,7 +2,7 @@
 
 Branch `erase-gap-fixes`, cut from origin/main `b87cc462f`. It covers two Vector v2 leftover P0 privacy items (P5, E13): data that outlived an erase. Both features stay dormant: `VECTOR_EVERYWHERE_ENABLED` stays off, and the ops Worker is not deployed.
 
-The lane deviations and spec files are in the open v2-closeout-ci PR, so the dated entries live here. Fold them back once that PR merges: the spec §3.13 row for `endedjobs`, the EV-23 pointer in `vector-everywhere-deviations.md`, the "Review note (21 Nov 2026)" in `codium-deviations.md` and the deletion paragraph in `owner-actions/hosted-ops.md`. The `MODEL-PLANS.md:141` list of ops records goes in after branch `hosted-download-billing` merges.
+The lane deviations and spec files were in the open v2-closeout-ci PR when this was built, so the dated entries live here. Folded on 2026-11-23, by branch `v2-docs-foldback`, into the spec §3.13 note for `endedjobs`, the EV-23 pointers in `vector-everywhere-deviations.md`, the "Review note (21 Nov 2026)" in `codium-deviations.md`, the deletion and cleanup paragraphs in `owner-actions/hosted-ops.md` and the list of ops records in `MODEL-PLANS.md` ("Ops screens and crons (A50)"). This file stays the build record.
 
 Files: `api/_lib/everywhere/{keys,jobs,erase}.ts`, `packages/web/test/lib/everywhere-store.ts`, `packages/web/test/everywhere-jobs.test.ts`, `api/_lib/ops-{accounts,worker,cleanup}.ts`, `test/account-delete.test.ts`, `test/on-call.test.ts`, `docs/vector/build/codium-a46-ops-worker-notes.md` and this file.
 

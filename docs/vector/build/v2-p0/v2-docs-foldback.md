@@ -60,3 +60,13 @@ cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
 - `codium-a46-ops-worker-notes.md` (:158-159): "wait for v2-closeout-ci" now says both follow-ups are done.
 
 **Tests.** None (docs only).
+
+## 2026-11-23, FU-MODEL-PLANS-141: the ops records in MODEL-PLANS.md
+
+**Why.** `docs/vector/MODEL-PLANS.md` (:141, the "Ops screens and crons (A50)" bullet) still described `ops:accounts` as "every account that had ops caps", which the daily cleanup's drop (`cleanAccount` in api/_lib/ops-cleanup.ts) and the header of api/_lib/ops-accounts.ts contradict, and it did not name `ops:worker`. The plan held this line until branch `hosted-download-billing`, which owned the file, merged; it merged as #76.
+
+**What changed.** `ops:accounts` is now the cleanup's work list (accounts with ops caps, dropped once nothing is left to expire and no plan gives the Worker work), and one sentence adds `ops:worker`: every account the ops Worker may hold data for, from its first `plan`, `config`, `release` or `suspend` call until its erasure, which account deletion waits on while the Worker's address or secret is unset. It names `opsCall`, not the provisioner, as its writer, because that is where the code writes it. MODEL-PLANS.md is a docs file: not a tokenomics, benchmark or budget file, and not website copy.
+
+With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fold sentence (line 5) now says "Folded on 2026-11-23 … into …" and names each place.
+
+**Tests.** None (docs only).
