@@ -107,10 +107,28 @@ Codex's open PR #91 (gateway-test-types, split from #87) adds `packages/cloud-wo
 - Green: both files pass. Also run `test/connect/directory.test.ts` and `test/server/httpapi-connect.test.ts`, which build the owner and the ledger.
 - M1, drop the never-prepared branch (`if (!found.bound) return undefined`): the first new case should fail. M2, ignore the answer (`yield* ask(found.bound)` then `return undefined`): the second should fail at the `ended` admission. M3, a fresh budget per call (no `asked.out`, `until` per call): the third should fail with 2 calls. Restore and compare the sha256.
 
+## 2026-11-23, B8c-flag-readers: the engine reads VECTOR_EXPERIMENTAL_CONNECT as core does
+
+**The gap.** Core's `Flag.VECTOR_EXPERIMENTAL_CONNECT` uses `truthy` (`packages/core/src/flag/flag.ts:6-9`, `:64-65`): lowercased, it is on only for `true` or `1`. The engine's `RuntimeFlags.experimentalConnect` used `Config.boolean` (`packages/engine/src/effect/runtime-flags.ts`, `bool(...)`). In effect 4.0.0-beta.83 that decodes exactly `true`, `yes`, `on`, `1` and `y` as true (`Config.ts:939`, `:966`, case-sensitive), and any other value is a decode error. So `yes`, `on` or `y` turned Connect on in the engine and off in core. `TRUE` turned it on in core, while the engine's layer failed to decode it (`RuntimeFlags.node` is `Layer.orDie`).
+
+**The fix.** `experimentalConnect` is now `Config.string("VECTOR_EXPERIMENTAL_CONNECT")`, mapped to `["true", "1"].includes(value.toLowerCase())`, with `Config.withDefault(false)`. That is the same pattern as `cloudWorkspace` in the same file, and exactly core's rule. The comment that the umbrella `VECTOR_EXPERIMENTAL` does not turn it on stays. Every other flag still uses `bool(...)`. `ConfigProvider.fromUnknown` hands a boolean leaf to `Config.string` as `"true"` (`ConfigProvider.ts:958-962`), so test providers that pass `VECTOR_EXPERIMENTAL_CONNECT: true` (for example `test/server/httpapi-connect.test.ts:41`) still turn it on.
+
+**Lead ruling.** The engine accepts exactly core's truthy values (`true` and `1`, in any case), as the spec rules. Narrower is the safe side.
+
+**Risk.** `yes`, `on` and `y` no longer turn Connect on in the engine. No workflow, script or test sets those values (repository grep); `packages/engine/script/smoke-node-bundle.ts:275` sets `"true"`. The default stays off and no flag is turned on.
+
+**Tests.** The same table is pinned in both files: unset, `""`, `true`, `TRUE`, `1`, `false`, `0`, `yes`, `on`, `y` and `maybe`, on only for `true`, `TRUE` and `1`.
+
+- `packages/engine/test/effect/runtime-flags.test.ts`, new: "experimentalConnect accepts exactly the values core's Flag.VECTOR_EXPERIMENTAL_CONNECT accepts". It reads through `ConfigProvider.fromEnv`, the provider the server uses, as the existing case at :131 does, and checks that the umbrella flag still does not turn it on.
+- `packages/core/test/connect/flag.test.ts`, new: "is on only for true or 1, in any case". It passes before and after, because core already behaves this way: it pins core's side of the table.
+
+**For the builder.** Red-before: put origin/main's `packages/engine/src/effect/runtime-flags.ts` back and run `test/effect/runtime-flags.test.ts` from `packages/engine`. The new case should fail: `TRUE` and `maybe` should fail to decode (a defect through `Layer.orDie`), and `yes`, `on` and `y` should read true. Green: that file passes, and `test/connect/flag.test.ts` passes from `packages/core`. M1, revert to `bool("VECTOR_EXPERIMENTAL_CONNECT")`, which is the red-before itself. M2, accept only lowercase (drop `.toLowerCase()`): the `TRUE` row should fail.
+
 ## Lane pointers to fold back
 
 For the fold-back after merge (item wave-b-lane-pointers). Each pointer goes into `docs/vector/build/connected-workspace-deviations.md`.
 
 - CN-05 entry, Known limit 6 ("Core refusal reasons still surface as ConnectGit's generic 'unavailable' message"): closed for base reads on 2026-11-23 by connect-workspaces-fixes (CN-05-generic-refusal); other reads keep the generic text by design.
 - CN-09 entry, Known limits: "Open bindings are never pruned" and its follow-up are closed on 2026-11-23 by connect-workspaces-fixes (C6-orphan-keys): the owner's `bindingRun` answers from the durable job row. "Pending and prepared keys are never pruned" is closed for pending (never-prepared) keys; prepared keys still reconcile only on a retry.
+- B8c (the engine and core reading `VECTOR_EXPERIMENTAL_CONNECT` differently): closed on 2026-11-23 by connect-workspaces-fixes (B8c-flag-readers), so Q1 (turning Connect on) no longer needs to carry it.
 - CN-06 entry, Observed (1) and (4): still open. Add that the reachable refusal comes from `TaskIsolation.review`'s `inspectReview`, not `connect/git.ts`, and that the fix waits for #73 (see "C2-task-linked: not built" above).

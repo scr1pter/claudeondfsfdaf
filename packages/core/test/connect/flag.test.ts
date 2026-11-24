@@ -30,6 +30,25 @@ describe("Flag.VECTOR_EXPERIMENTAL_CONNECT", () => {
     expect(read({ VECTOR_EXPERIMENTAL_CONNECT: "false" })).toBe(false)
   })
 
+  // The same table as packages/engine/test/effect/runtime-flags.test.ts, so core and the engine's RuntimeFlags agree.
+  test("is on only for true or 1, in any case", () => {
+    const table: [string | undefined, boolean][] = [
+      [undefined, false],
+      ["", false],
+      ["true", true],
+      ["TRUE", true],
+      ["1", true],
+      ["false", false],
+      ["0", false],
+      ["yes", false],
+      ["on", false],
+      ["y", false],
+      ["maybe", false],
+    ]
+    for (const [value, on] of table)
+      expect([value, read(value === undefined ? {} : { VECTOR_EXPERIMENTAL_CONNECT: value })]).toEqual([value, on])
+  })
+
   test("the umbrella VECTOR_EXPERIMENTAL does not turn it on", () => {
     expect(read({ VECTOR_EXPERIMENTAL: "true" })).toBe(false)
     expect(read({ VECTOR_EXPERIMENTAL: "1", VECTOR_EXPERIMENTAL_CONNECT: "0" })).toBe(false)
