@@ -267,6 +267,12 @@ In more detail:
   - a real Ctrl+C on `vector run`, which is tested only with a fake signal;
   - the desktop's "Open output" button;
   - a page reload while queued messages are being sent.
+  - (23 Nov 2026, branch `codium-multiagent-tests`, details in `v2-p0/codium-multiagent-tests.md`) All three now have a
+    test: `packages/engine/test/cli/run/run-sigint.test.ts` sends a real SIGINT to `vector run` under a
+    pseudo-terminal, in-process and with `--attach` (POSIX only); `open-output.test.ts` covers the new path check
+    behind Open output in the app (only `tool-output/shell-<id>.log`'s folder opens); and
+    `packages/app/e2e/regression/followup-reload-queue.spec.ts` reloads the page while the first of two queued
+    messages is on its way. Still untested: the desktop's IPC handler behind Open output and the pane's button itself.
 - **Known limits, listed in the release notes:**
   - the desktop queue sends only while a Vector window is open;
   - spotting files a shell command writes is best effort;

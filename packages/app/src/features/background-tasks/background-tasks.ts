@@ -201,6 +201,20 @@ export function outputFolder(path: string) {
   return cut > 0 ? path.slice(0, cut) : path
 }
 
+/**
+ * The folder Open output may show for a background command, or undefined. The engine writes each command's log to
+ * `<data>/tool-output/shell-<id>.log`, so only an absolute path (POSIX, a Windows drive or a share) whose file is this
+ * command's own log, in a folder named tool-output, with no `.` or `..` segment, is opened. Either separator is read.
+ */
+export function shellOutputFolder(shell: Pick<Task.Shell, "id" | "outputPath">) {
+  const path = shell.outputPath
+  if (!path || !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path)) return undefined
+  const segments = path.split(/[\\/]/)
+  if (segments.some((segment) => segment === "." || segment === "..")) return undefined
+  if (segments.at(-1) !== `shell-${shell.id}.log` || segments.at(-2) !== "tool-output") return undefined
+  return outputFolder(path)
+}
+
 export type BackgroundTasks = {
   /** The top of the open session's family: its own id, or its parent's when a subagent is open. */
   rootID: Accessor<string | undefined>
@@ -907,12 +921,15 @@ export function createBackgroundTasks(input: BackgroundTasksInput): BackgroundTa
       .catch((error: unknown) => failure(t("backgroundTasks.shells.stopFailed"), error))
     await refreshBoard()
   }
-  // The log is a file and the desktop opens only folders, so Open output shows the folder that holds it.
-  const canOpenOutput = (shell: Task.Shell) => !!shell.outputPath && !!input.openPath && input.local?.() === true
+  // The log is a file and the desktop opens only folders, so Open output shows the folder that holds it, and only when
+  // the path is where the engine writes this command's log (shellOutputFolder).
+  const canOpenOutput = (shell: Task.Shell) =>
+    shellOutputFolder(shell) !== undefined && !!input.openPath && input.local?.() === true
   const openOutput = (shell: Task.Shell) => {
-    if (!shell.outputPath || !canOpenOutput(shell)) return
+    const folder = shellOutputFolder(shell)
+    if (folder === undefined || !canOpenOutput(shell)) return
     void input
-      .openPath?.(outputFolder(shell.outputPath))
+      .openPath?.(folder)
       .catch((error: unknown) => failure(t("backgroundTasks.shells.openFailed"), error))
   }
 
