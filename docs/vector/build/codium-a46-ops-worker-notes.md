@@ -155,5 +155,5 @@ These are in `owner-actions/hosted-ops.md`:
   hears it. The daily cleanup never touches that set, and `forgetOpsAccount` removes it in both Stripe modes. Without
   the Worker's address, `eraseAccountOps` refuses with 503 an account on `ops:accounts` or `ops:worker` (`usedOps` is
   now `owesWorkerErase`), so a deletion stays pending until the Worker can erase. Tests, mutations and evidence are
-  in `v2-p0/erase-gap-fixes.md`. The `codium-deviations.md` and `owner-actions/hosted-ops.md` follow-ups wait for
-  v2-closeout-ci.
+  in `v2-p0/erase-gap-fixes.md`. The `codium-deviations.md` and `owner-actions/hosted-ops.md` follow-ups are done
+  (23 Nov 2026, branch `v2-docs-foldback`).

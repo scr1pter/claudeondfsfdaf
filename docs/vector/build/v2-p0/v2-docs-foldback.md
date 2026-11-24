@@ -47,3 +47,16 @@ cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
 **What changed.** `vector-everywhere-spec.md` §3.13 has a dated note after the EV-30 note, in the same style: the set's shape (jid to end time, jids only), its writer (the transition script, when a job ends), its retention (entries older than 30 days trimmed; the set kept `KEEP_MS.job` from the newest end), installation erase (clears each ended job's `summaryEnc` and keeps the record) and account deletion (removes its jids from the set of each job's installation). Each point was read against `TRANSITION_SCRIPT`, `eraseInstallationJobs` and `eraseAccountJobs` in api/_lib/everywhere/jobs.ts on main. A note was chosen over a table row, as for EV-27 and EV-30.
 
 **Tests.** None (docs only). The optional `everywhereKeys.installationEnded` line in `packages/web/test/everywhere-keys.test.ts` is not added: it would pass before and after, so it proves nothing about this change, and this branch touches no test.
+
+## 2026-11-23, FU-hosted-ops-deletion: the deletion paragraph in owner-actions/hosted-ops.md
+
+**Why.** Since #71, `owesWorkerErase` (api/_lib/ops-cleanup.ts) checks `ops:worker` as well as `ops:accounts`, in both Stripe modes, but the owner's guide still named only `ops:accounts`.
+
+**What changed** in `docs/vector/owner-actions/hosted-ops.md`:
+
+- The cleanup bullet (:139): `ops:accounts` is described as the cleanup's work list, and `ops:worker` is named beside the cleanup's and the guard's records, as the record the cleanup never touches. These hold account ids and times only.
+- The account deletion bullet (:141): a deletion stays pending, while the Worker's address or secret is missing, for an account on `ops:accounts` or `ops:worker` (either mode). One sentence says what `ops:worker` records (each account from its first `plan`, `config`, `release` or `suspend` call), that it outlives the cleanup's drop and goes only when the account's erasure finishes, and that a Worker call whose record the store cannot take is refused before it reaches the Worker. Each point was read against `opsCall` (api/_lib/ops-worker.ts), `forgetOpsAccount` (api/_lib/ops-accounts.ts) and `eraseAccountOps` on main.
+- Checked, unchanged: :18, "Account deletion calls `erase`", still holds (`eraseAccountOps` calls `opsCall("erase")` while the Worker is configured).
+- `codium-a46-ops-worker-notes.md` (:158-159): "wait for v2-closeout-ci" now says both follow-ups are done.
+
+**Tests.** None (docs only).
