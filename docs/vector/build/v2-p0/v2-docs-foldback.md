@@ -39,3 +39,11 @@ cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
 **Not called closed here.** Only what is on main is folded. Gates that open wave-B code branches close (the production repository port, EV-30's live mode read, EV-23's summaries, `CONTINUE_NOTE` and the rest) keep their open wording until those branches merge.
 
 **Tests.** None (docs only).
+
+## 2026-11-23, FU-spec-3.13-endedjobs: the `endedjobs` key in spec §3.13
+
+**Why.** #71 added `everywhereKeys.installationEnded(installation)`, `vector:everywhere:endedjobs:<installation>` (api/_lib/everywhere/keys.ts:201), and spec §3.13 had no word of it.
+
+**What changed.** `vector-everywhere-spec.md` §3.13 has a dated note after the EV-30 note, in the same style: the set's shape (jid to end time, jids only), its writer (the transition script, when a job ends), its retention (entries older than 30 days trimmed; the set kept `KEEP_MS.job` from the newest end), installation erase (clears each ended job's `summaryEnc` and keeps the record) and account deletion (removes its jids from the set of each job's installation). Each point was read against `TRANSITION_SCRIPT`, `eraseInstallationJobs` and `eraseAccountJobs` in api/_lib/everywhere/jobs.ts on main. A note was chosen over a table row, as for EV-27 and EV-30.
+
+**Tests.** None (docs only). The optional `everywhereKeys.installationEnded` line in `packages/web/test/everywhere-keys.test.ts` is not added: it would pass before and after, so it proves nothing about this change, and this branch touches no test.
