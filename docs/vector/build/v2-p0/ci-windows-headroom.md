@@ -74,3 +74,40 @@ push it past 30 s. The record there asks for "a further structural cut, never a 
   red (privacy undefined). Restore and compare sha256.
 - Windows: the PR run's `engine (windows, shard N/18)` job that holds `test/cli/import.test.ts` (find it by file name,
   not by number; #77 made 18 shards). Record the hook's and each test's time here.
+
+## 2026-11-23, windows-engine-test-headroom: the running subtask test in prompt.test.ts
+
+**The failure.** `packages/engine/test/session/prompt.test.ts` "running subtask preserves metadata after tool-call
+transition" (budget `5_000`, which stays) timed out on main `e2b72686` (#63): test.yml run 44923097614, `engine
+(windows, shard 7/12)` job 136910992282, `(fail) ... [5084.81ms]`.
+
+**Root cause, from that job's per-test times** (the log read with `gh run view --job`):
+
+- Not first use. The test is the 61st in the file and ran after 60 others in the same process; the file's first
+  test, which pays the cold cost, took 4548.82 ms. A file-level warm-up, as #53 did elsewhere, would not move it.
+- Polling. The same job ran "cancel propagates from slash command subtask to child session", the same flow (the
+  server config, a hanging model, a subtask part, the loop forked, a wait for the running child, then a cancel and a
+  wait for the fiber), in 3489.89 ms. That test waits with `llm.wait(1)`. The failing test instead read and decoded
+  the whole history (`MessageV2.filterCompactedEffect`, several synchronous SQLite reads) every 20 ms while the loop
+  was starting the child on the same thread. That polling is the only work it does that its 3.5 s sibling does not.
+- So the cause is in the test, not in `engine/src/session/prompt.ts` (held by #73); nothing there is touched.
+
+**The change.** One line before the poll: `yield* llm.wait(1)`, which waits on the test model server until the child's
+first request arrives. The task tool stores the running part's metadata before its child prompts
+(`packages/engine/src/tool/task.ts`, the `ctx.metadata` call after the child session is made), so the poll that follows
+finds it on its first read; the sibling test asserts the same state right after the same wait. The poll, its message and
+every assertion are unchanged, as is the `5_000` budget. If the first hit were ever something other than the child's
+request, the poll would still wait as before.
+
+**Proof still to run:**
+
+- Green: `bun test --timeout 30000 test/session/prompt.test.ts -t "running subtask preserves metadata"` from
+  `packages/engine`, then the whole file once.
+- Mutation P1 (local only, never committed: `packages/engine/src/tool/task.ts` is in #73's file list): drop
+  `sessionId: nextSession.id` from the task tool's `metadata`; the test must go red (no running part with a session
+  ID, so the 5 s budget runs out). Restore and compare sha256.
+- Windows: record this test's time from the PR run's shard that holds `test/session/prompt.test.ts`, against
+  5084.81 ms before.
+
+**Not changed.** The sibling "running task tool preserves metadata after tool-call transition" polls the same way. It
+took 5542.86 ms of its 10 s in job 136910992282 (55%), so it is left as it is and noted here only.
