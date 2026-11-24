@@ -588,8 +588,11 @@ local(
   60_000,
 )
 
+// A base read core refuses carries core's reason (CN-05); a shape connect itself refuses keeps the generic text.
+const baseRefused = (reason: string) => `This review's base could not be read: ${reason}.`
+
 local(
-  "branch review bases that core refuses poison connect's view",
+  "branch review bases that core refuses poison connect's view, with core's reason for the base",
   () =>
     Effect.gen(function* () {
       const f = yield* shapesFixture
@@ -600,26 +603,29 @@ local(
       const upper = f.head.slice(0, Math.max(7, f.head.search(/[a-f]/) + 1)).toUpperCase()
       yield* git(f.directory, ["branch", upper, root])
       expect(yield* git(f.directory, verify(upper))).toBe(root)
-      const shapes = [
-        verify("-main"),
-        verify(""),
-        verify("main~1"),
-        verify("HEAD~1"),
-        verify("@"),
-        verify("FETCH_HEAD"),
-        verify("refs/stash"),
+      const unsupported = baseRefused("the reference name is unsupported")
+      const objectID = baseRefused("the name may be an object id; fetch or pass a commit")
+      const shapes: [string[], string][] = [
+        // An option-shaped or empty base never reaches core.
+        [verify("-main"), REFUSED],
+        [verify(""), REFUSED],
+        [verify("main~1"), unsupported],
+        [verify("HEAD~1"), unsupported],
+        [verify("@"), unsupported],
+        [verify("FETCH_HEAD"), unsupported],
+        [verify("refs/stash"), unsupported],
         // A bare remote names origin/HEAD, which is outside branches and tags.
-        verify("origin"),
+        [verify("origin"), baseRefused("the reference name resolves outside branches and tags")],
         // Fewer than 7 hex digits, and `git describe` output: either may be an object id.
-        verify("abcd"),
-        verify("v1.0-1-gabcdef0"),
+        [verify("abcd"), objectID],
+        [verify("v1.0-1-gabcdef0"), objectID],
         // A short id that a ref also spells never answers through the ref, and the engine does not lowercase it.
-        verify(upper),
-        // VectorScope's collector verify, which is not quiet.
-        ["rev-parse", "--verify", "--end-of-options", "main^{commit}"],
+        [verify(upper), baseRefused("the short object id is also a reference name; pass the full commit")],
+        // VectorScope's collector verify, which is not quiet: connect has no such read.
+        [["rev-parse", "--verify", "--end-of-options", "main^{commit}"], REFUSED],
       ]
-      const seen = yield* Effect.forEach(shapes, (args) => refuses(f.directory, args))
-      expect(seen).toEqual(shapes.map(refusedRow))
+      const seen = yield* Effect.forEach(shapes, ([args]) => refuses(f.directory, args))
+      expect(seen).toEqual(shapes.map(([args, message]) => ({ ...refusedRow(args), message })))
       // The full name of that branch answers it.
       yield* ConnectGit.use(f.directory, (selected) =>
         Effect.gen(function* () {
@@ -651,10 +657,32 @@ local(
       expect(seenDefault).toEqual({ ran: "Failure", model: false })
       const error =
         malformed._tag === "Failure" ? Option.getOrUndefined(Cause.findErrorOption(malformed.cause)) : undefined
-      expect(error instanceof Error ? error.message : undefined).toBe(REFUSED)
+      expect(error instanceof Error ? error.message : undefined).toBe(
+        baseRefused("origin/HEAD does not name an origin branch"),
+      )
     }),
   { git: true },
   120_000,
+)
+
+local(
+  "a hex-shaped base with no ref is refused with core's reason, and a read that is not a base read keeps the generic refusal",
+  () =>
+    Effect.gen(function* () {
+      const f = yield* shapesFixture
+      // No ref has this name, and Git would read it as a short object id: core refuses and says what to pass instead.
+      expect(yield* refuses(f.directory, verify("abcd12"))).toEqual({
+        ...refusedRow(verify("abcd12")),
+        message: baseRefused("the name may be an object id; fetch or pass a commit"),
+      })
+      // plan()'s settings read of a path outside the repository reaches core and is refused there too, but it is not a
+      // base read: core's reason would describe connect's own read, so the generic refusal stays.
+      expect(yield* refuses(f.directory, ["cat-file", "blob", "HEAD:../outside.ts"])).toEqual(
+        refusedRow(["cat-file", "blob", "HEAD:../outside.ts"]),
+      )
+    }),
+  { git: true },
+  60_000,
 )
 
 local(

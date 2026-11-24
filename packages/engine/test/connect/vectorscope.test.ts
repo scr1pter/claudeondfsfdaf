@@ -1559,18 +1559,22 @@ describe("branch bases through connect's Git view", () => {
   )
 
   it.instance(
-    "a missing short id or revision syntax as the base is refused as unavailable before any review",
+    "a missing short id or revision syntax as the base is refused as unavailable before any review, with core's reason",
     () =>
       Effect.gen(function* () {
         if (process.platform !== "linux") return yield* unsupportedGit
         const f = yield* branched
         const objects = yield* git(f.directory, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
         expect(objects.split("\n").some((id) => id.startsWith("deadbee"))).toBe(false)
-        for (const base of ["deadbee", "HEAD~1"]) {
+        // Core's reason for the base read reaches the summary (CN-05), so the user learns what to pass instead.
+        for (const [base, reason] of [
+          ["deadbee", "no object in the private snapshot has that short id; fetch or pass a full commit"],
+          ["HEAD~1", "the reference name is unsupported"],
+        ] as const) {
           const run = yield* f.run({ kind: "branch", base })
           expect(run.result?.state).toBe("refused")
           expect(run.result?.refusal).toBe("unavailable")
-          expect(run.result?.summary).toContain("Git reads cannot be inspected safely")
+          expect(run.result?.summary).toContain(`This review's base could not be read: ${reason}.`)
         }
         expect(calls).toEqual([])
         expect(outcomes).toEqual([])

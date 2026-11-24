@@ -14,14 +14,29 @@ const same = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((part, index) => part === right[index])
 const prefix = (args: readonly string[], before: readonly string[]) =>
   before.every((part, index) => part === args[index]) ? args.slice(before.length) : undefined
-const refusal = () =>
+/** With core's reason for a base read it refuses (CN-05), the refusal says what was wrong with the base. */
+const refusal = (reason?: string) =>
   new Connect.Refusal({
     code: "unavailable",
-    message: "This review's Git reads cannot be inspected safely, so Vector stopped it.",
+    message:
+      reason === undefined
+        ? "This review's Git reads cannot be inspected safely, so Vector stopped it."
+        : `This review's base could not be read: ${reason}.`,
   })
 function requireRead(condition: unknown): asserts condition {
   if (!condition) throw refusal()
 }
+/**
+ * A read of a branch review's base: its name or commit (a `reference`, or a `resolve` of anything but the review's
+ * HEAD), the merge base and origin/HEAD. Core's reason for refusing one says what to pass instead (fetch, a full
+ * commit, a supported name), so the refusal carries it. Every other read keeps the generic refusal, since its reason
+ * would describe Vector's own read rather than anything the user passed. Either way the review stops.
+ */
+const baseRead = (operation: ReadOnlyGit.Read) =>
+  operation.kind === "reference" ||
+  operation.kind === "merge-base" ||
+  operation.kind === "default-branch" ||
+  (operation.kind === "resolve" && operation.revision !== "HEAD")
 
 type Field = "directory" | "gitDirectory" | "commonDirectory" | "branch" | "prefix"
 // Only the reads connect's own checks make, a branch review's base by name included. A collector read (status, a
@@ -157,8 +172,9 @@ export const withTask = <A, E, R>(
 
 function selected(repository: ReadOnlyGit.Repository, admitted: string, active: () => boolean) {
   let blocked: Connect.Refusal | undefined
-  const block = () => {
-    blocked ??= refusal()
+  // The first block decides the refusal, with or without core's reason; a later one never replaces it.
+  const block = (reason?: string) => {
+    blocked ??= refusal(reason)
     return blocked
   }
   const fail = () => Effect.die(block())
@@ -179,7 +195,11 @@ function selected(repository: ReadOnlyGit.Repository, admitted: string, active: 
       if (key !== undefined && kept === undefined && pinned.size >= 64) return yield* fail()
       const result =
         kept ??
-        (yield* Effect.tryPromise({ try: () => repository.read(operation), catch: () => block() }).pipe(Effect.orDie))
+        (yield* Effect.tryPromise({
+          try: () => repository.read(operation),
+          catch: (error) =>
+            block(baseRead(operation) && error instanceof ReadOnlyGit.Unavailable ? error.reason : undefined),
+        }).pipe(Effect.orDie))
       if (!active()) return yield* fail()
       if (key !== undefined) pinned.set(key, result)
       return result
