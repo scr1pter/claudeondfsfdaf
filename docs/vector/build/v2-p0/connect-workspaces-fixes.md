@@ -16,7 +16,7 @@ This entry replaces the four entries the triage named (connect-git-reasons, conn
 | cw-limit-wording | Built |
 | cw-test-typecheck | Dropped: covered by Codex's open PR #91 |
 
-**Overlap.** Re-checked on 2026-11-23 with `gh pr view --json files` for open PRs #68, #73 and #86 to #93 (#93, holder-cold-proof, is new since the refresh): none touches this branch's files. None of them is in `REVIEW_PIPELINE_FILES` (core `test/review/model-evidence.test.ts`), and `vector-workspaces.yml` is left to #87 and #91.
+**Overlap.** Re-checked on 2026-11-23 with `gh pr view --json files` for open PRs #68, #73 and #86 to #93 (#93, holder-cold-proof, is new since the refresh): none touches this branch's files. No file of this branch is in `REVIEW_PIPELINE_FILES` (core `test/review/model-evidence.test.ts`), and `vector-workspaces.yml` is left to #87 and #91.
 
 ## 2026-11-23, C2-task-linked: not built, blocked by #73's file
 
