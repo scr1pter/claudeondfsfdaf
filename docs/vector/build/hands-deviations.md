@@ -1656,7 +1656,7 @@ Branch `stop-release-thread`, from `main` at `7c7508d2`. This applies the releas
    - 9 `up-not-released`: the release thread did not start a release within the budget. It was not scheduled, or another drain (the control thread's `Op::drain` / `Op::close`) held the release lock. This needs its own review, as before.
    - 16 `up-callbacks-without-up` or 17 `up-no-callback`: a fast SendInput and a continuous pump, but no own UP callback. Windows skipped or removed the hook, or a foreign hook is involved (c). The release thread does not address these. Read them against the hook-removal point in item 2: after a stall in the same child they are consequences, not new samples.
    - 12 `up-release-refused` with `up: true` would still mean another sender, which the #39 entry rules out.
-   - Crediting. A passing run credits the fix only if no code 10, 11, 13 or 14 recurs. Clean runs bound the rate; they do not prove a mechanism. Using the #42 entry's arithmetic, fifteen clean Stop runs bound the new rate below about 0.18 at 95%, and about 30 clean runs reach 0.1.
+   - Crediting. A passing run credits the fix only if no code 10, 11, 13 or 14 recurs. Clean runs bound the rate; they do not prove a mechanism. Using the #42 entry's arithmetic, fifteen clean Stop runs bound the new rate below about 0.18 at 95%, and about 30 clean runs reach 0.1. 22 November 2026: credited at 70 clean Stops ([HF-7 (2) release-thread credit](#hf-7-2-release-thread-credit--credited-at-70-clean-stops-22-november-2026)).
 5. **Exposures carried with the change.**
    - Cross-thread delivery, unverified. It is not verified how Windows delivers a low-level hook call to the thread that called SendInput. Moving SendInput off the hook thread replaces any direct in-call invocation with a cross-thread send that the hook thread must pump within LowLevelHooksTimeout. The hook thread now does nothing else and its wait wakes on a sent message.
    - `notify` now takes the wake lock inside the hook callback. `std::mutex` on MSVC is an SRW lock, and no thread holds it across SendInput, so the callback waits at most for another thread's predicate check. This is a latency exposure only.
@@ -1671,6 +1671,38 @@ Branch `stop-release-thread`, from `main` at `7c7508d2`. This applies the releas
 ### Identity
 
 `helperVersion` stays **1.0.15**, for the reasons in the #42 entry's identity section. 1.0.15 is unreleased, and a bump would need a new measured macOS lock candidate for a Windows-only change. Windows identity is the embedded source digest, which changes with this source. No macOS source, `identity.json`, `macos/identity.lock.json` or `blocklist.json` changes.
+
+## HF-7 (2) release-thread credit — credited at 70 clean Stops (22 November 2026)
+
+Recorded 23 November 2026 on branch `hands-records-metadata` (item HF-7-2-release-thread-credit). This is a docs-only
+record. No code changes, so no failing test applies.
+
+1. **Rule.** Item 4 of the entry above ("Crediting"): a passing run credits the release thread only if no code 10, 11,
+   13 or 14 recurs. Clean runs bound the rate; they do not prove a mechanism.
+2. **Window.** Every `test.yml` run created at or after 2026-11-20T05:15Z (the #46 merge, `6a771354`) whose windows-build
+   job ran "Run actual isolated medium-token Windows overlay Stop", through run 44970414855 on 22 November. The logs were
+   read with `gh` on 22 and 23 November. That gives 77 Stops: 70 passed and 7 failed. 5 skipped and 2 cancelled Stop
+   steps are excluded. Runs after 22 November are not part of this tally. The per-run table is in
+   [hands-progress.md](./hands-progress.md#hf-7-2-release-thread-credit-22-november-2026).
+3. **Failures.** None of the 7 printed code 10, 11, 13 or 14: no `up-release-*`, `up-pump-stalled`, `up-not-released`,
+   callback or `observe-up` stage in any failed log.
+   - 6 are HF-7 (1)'s class: 3 `uia-runtime-id` and 3 `uia-root-element`, all `core_failure:no_ui_tree`.
+   - 1 is `post` / `core_failure:changed` (`review-pipeline-live`).
+   - The last one read was main `e0f5477ab` (#64 merge), run 44968517209, job `137077338784`, read on 23 November. It
+     printed `"stage":"uia-root-element","cause":"core_failure:no_ui_tree","uia":{"lookup":"first","call":"root","actor":"retired","expiry":"caller-wait","hresult":"unobserved"}`,
+     exit 1. That is the HF-7 (1) class and not a release-thread code, so it does not reopen the credit.
+4. **Split at #64.** The tally is split at the `hands-stop-guardian` guardian changes (#64, `e0f5477ab`). Those runs are
+   the PR heads `faa15a4d9`, `3aa529022` and `b3009398b`, main `e0f5477ab`, and two pull-request runs whose merge refs
+   were built on `e0f5477ab` (`8bfcaa6` for PR #62 and `75d8d96` for `hosted-download-billing`). Before the split there
+   are 71 Stops: 65 passed and 6 failed. With the guardian changes there are 6 Stops: 5 passed and 1 failed (the
+   `uia-root-element` above). Neither side printed a release-thread code.
+5. **Verdict (lead, 22 November 2026): credited.** HF-7 (2)'s `observe-up` is closed as addressed by the release thread,
+   on 70 clean Stops with no code 10, 11, 13 or 14. By the entry's arithmetic (1 − 0.05^(1/70)), 70 clean runs bound the
+   rate of those codes below about 0.042 at 95%. A recurrence of any of those codes reopens it.
+6. **HF-7 (1) rate, for R6.** In the same window, 6 of 77 Stops (about 7.8%) failed at a `uia-*` stage. R6
+   (`windows-stop-repeat`, the 12-job Stop-only fan-out) is open Codex PR #86 (`hands-stop-measure`); this rate is its
+   input, and this branch does not edit its files. HF-7 (1)'s cause stays unidentified.
+7. **No credit** beyond this row: no release, signing, device or qualification credit.
 
 ## HF-6 diagnostic — closed first-stale affinity terms and listener-health classes (21 November 2026)
 

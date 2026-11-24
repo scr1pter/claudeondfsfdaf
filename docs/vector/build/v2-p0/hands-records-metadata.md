@@ -218,3 +218,34 @@ term's row of the table decides. The drafter cannot push, so the lead's PR opene
 `hands-progress.md` ("HF-6 terms printed"; the "Observed digest: not yet" line and the HF-6 package's pending line
 closed), and `hands-current-state.md` (line 8's digest, "Changed, awaiting CI", the HF-6 bullets and the
 `continue-on-error` bullet cited by step name).
+
+## 2026-11-23, HF-7-2-release-thread-credit: HF-7 (2) credited at 70 clean isolated Stops
+
+**Docs only.** No code changes, so no failing test or mutation applies.
+
+**The wait is cleared.** The spec held the credit on main `e0f5477ab` (#64 merge), run 44968517209, job
+`137077338784`, still running on 22 November. Read with `gh` on 23 November, its isolated Windows overlay Stop printed
+`"stage":"uia-root-element","cause":"core_failure:no_ui_tree"` with `"actor":"retired"`, exit 1. That is the HF-7 (1)
+class, with no code 10, 11, 13 or 14 (no `up-release-*`, `up-pump-stalled`, `up-not-released`, callback or `observe-up`
+line).
+
+**Tally.** Every `test.yml` run from 2026-11-20T05:15Z (#46) to 22 November whose windows-build job ran the isolated
+Stop step: 77 Stops, 70 passed and 7 failed. 5 skipped and 2 cancelled steps are excluded, and runs after 22 November
+are not counted.
+
+- The 7 failures are 3 `uia-runtime-id`, 3 `uia-root-element` and 1 `post` / `core_failure:changed`.
+- Split at #64: 71 Stops before (65 passed, 6 failed) and 6 with the guardian changes (5 passed, 1 failed).
+- A correction to the spec's split: two pull-request runs created after #64 merged (PR #62's run 44968700872 and
+  `hosted-download-billing`'s run 44970414855) tested merge refs built on `e0f5477ab` (`8bfcaa6`, `75d8d96`, read from
+  their checkout logs). They count on the guardian side.
+
+**Lead ruling (recorded).** Credited: 70 clean Stops, no code 10, 11, 13 or 14. This bounds those codes below about 0.042
+at 95% (1 − 0.05^(1/70)). A recurrence reopens it.
+
+**Correction recorded.** The HF-7 (1) rate in this window is 6 of 77 (about 7.8%), not 5 of 77. It is R6's input, and R6
+is now Codex PR #86 (`hands-stop-measure`), whose files this branch does not edit.
+
+**Docs.** In `hands-deviations.md`: "HF-7 (2) release-thread credit", after the 20 November release-thread entry, and a
+pointer on that entry's crediting bullet. In `hands-progress.md`: the same title, with the per-run tables, and the
+"Not done here: HF-7 (2) later samples" bullet closed. In `hands-current-state.md`: the HF-7 (2) bullet credited, and the
+HF-7 (1) bullet gets the rate.

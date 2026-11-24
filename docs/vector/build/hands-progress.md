@@ -2509,7 +2509,7 @@ Re-read through the GitHub tools on 21 November. The newest completed `main` pus
 - **HF-2's Windows line.** Main run 44848275007, engine-shard job `136673698450`, printed `MCP_REQUIRED_ISOLATION_LAUNCH=refused childElapsedMs=2583`. The S6-2 and S6-5 tests and the spawn-review addendum belong to another lane.
 - **ARM64 `capture-color-patch`: not reproduced, closed.** It failed once at `capture-window-worker-read` / `capture_unavailable` (run 43809140577, job `133112685091`, `289af6bb`) and passed in HF-5 run 43867433237 (job `133344113676`), main `3670461a` run 44822880542 (job `136597387690`) and main `f3d7ac74` run 44848275007 (job `136678740437`). Its cause was never attributed; it reopens if it fails again and prints a stage. The ARM64 core `unit` row (`integration_tests.cpp:652`, job `133134684497`) stays open for `hands-stop-guardian`.
 - **x64 pre-diagnostic rows: closed, unattributed.** `apps-running-target` at `f830e3fd` and `0ee486e3` and the `cf2373c4` capture rows predate stage printing (`289af6bb`) and have not come back on x64 in the 3 HF-4 runs, the 2 HF-5 runs or main `f3d7ac74` (run 44848275007, job `136673869016`, isolated 37/0/11). A recurrence now prints a stage and is attributed from it. The HF-5 open-rows bullet and the HF-8 consistency table above stay as the 16 November record.
-- **Not done here: HF-7 (2) later samples.** Extending the 17-Stop tally needs the verdict's job table, which this lane did not receive, plus every windows-build Stop log since `f3d7ac74`; it is left for the morning list.
+- **Not done here: HF-7 (2) later samples.** Extending the 17-Stop tally needs the verdict's job table, which this lane did not receive, plus every windows-build Stop log since `f3d7ac74`; it is left for the morning list. 22 November 2026: done, see [HF-7 (2) release-thread credit](#hf-7-2-release-thread-credit-22-november-2026).
 
 ## desktop-e2e-linux made blocking (21 November 2026)
 
@@ -2527,3 +2527,100 @@ Recorded 23 November 2026 on branch `hands-records-metadata` (item HF-6-arm64-ro
 - **Identity lines.** `vector-helper-identity platform=win32 arch=x64 version=1.0.15 sourceDigest=21bc7d1ace650f4243316e53290d1724c8d64d440972c31c7c344da8446629ca` at 02:51:44Z, and `arch=arm64` with the same digest at 03:02:20Z; toolchain `cmake version 4.5.0`, `msvc:19.52.37029`, `vc-tools:14.52.37025`, `windows-sdk:10.0.26100.0`. The digest describes that merge ref's Windows source; this branch's fixture change moves it again.
 - **What followed.** Affinity: the table's fixture-only fix, the excluded patch kept topmost in `privileged_target.cpp`, with the source pin "the isolated target keeps its excluded patch topmost" in `scripts/computer-helper-selftest.test.ts`. Listener: ruled an unidentified hosted-runner fact (context-rotation class), not a release gate; the `user_input.cpp` metadata change is not built. `continue-on-error` stays on both isolated steps.
 - **Pending.** This branch's PR run: MSVC x64 and ARM64, the native units, x64 isolated expected at 37/0/11, and the ARM64 affinity row passing or printing a new closed term (record it and stop).
+
+## HF-7 (2) release-thread credit (22 November 2026)
+
+Recorded 23 November 2026 on branch `hands-records-metadata` (item HF-7-2-release-thread-credit). Docs only. The [deviation entry](./hands-deviations.md#hf-7-2-release-thread-credit--credited-at-70-clean-stops-22-november-2026) has the rule, the reading and the verdict.
+
+- **Window.** Every `test.yml` run created at or after 2026-11-20T05:15Z (#46, `6a771354`) whose windows-build job ran "Run actual isolated medium-token Windows overlay Stop", through run 44970414855 on 22 November; logs read with `gh` on 22 and 23 November. Runs after 22 November are not counted.
+- **Result.** 77 Stops: 70 passed, 7 failed, none with code 10, 11, 13 or 14. 6 failures are HF-7 (1) `uia-*` stages (about 7.8%, input for R6, Codex PR #86) and 1 is `post` / `core_failure:changed`.
+- **Verdict (lead, 22 November).** HF-7 (2) credited: 70 clean Stops, no code 10, 11, 13 or 14.
+
+**Before the guardian changes** (71 Stops: 65 passed, 6 failed)
+
+| Run | Head | Branch | windows-build job | Isolated overlay Stop |
+| --- | --- | --- | --- | --- |
+| 44679828969 | `6a771354a` | main | `136102419642` | passed |
+| 44686202843 | `4dc86825c` | windows-engine-timeouts | `136121546421` | passed |
+| 44692602405 | `506600e10` | windows-engine-timeouts | `136142089796` | passed |
+| 44692993604 | `93228e81f` | scrollback-bun-crash | `136148113006` | passed |
+| 44704085046 | `481973c9a` | main | `136223992010` | passed |
+| 44705365424 | `79912e491` | scrollback-bun-crash | `136227613397` | passed |
+| 44724293094 | `14cb9720c` | main | `136248399996` | passed |
+| 44736225208 | `6f3071505` | piped-output-drain | `136293396556` | passed |
+| 44746217530 | `8e34d05e5` | main | `136322885617` | passed |
+| 44778999824 | `8aa95269c` | native-build-parallel | `136437129162` | passed |
+| 44779330205 | `a3fe7af1e` | policy-acl-timeout | `136489545539` | passed |
+| 44806289578 | `5002a8ce4` | region-compile-budget | `136565585657` | passed |
+| 44822880542 | `3670461ae` | main | `136588816103` | passed |
+| 44829529636 | `2da94b5fb` | windows-test-budgets | `136611151009` | failed: `uia-runtime-id` / `core_failure:no_ui_tree` |
+| 44837525118 | `625153c74` | windows-test-budgets | `136658215090` | passed |
+| 44848275007 | `f3d7ac742` | main | `136673869016` | passed |
+| 44858425454 | `f3f426a91` | scope-finish | `136706454422` | passed |
+| 44860782743 | `741aa2afe` | everywhere-finish | `136714734266` | failed: `uia-root-element` / `core_failure:no_ui_tree` |
+| 44860834473 | `90bd60e1b` | v2-final-docs | `136714423405` | passed |
+| 44861303973 | `da0aee33f` | scope-finish | `136722067005` | passed |
+| 44863454630 | `b6d6b30c5` | everywhere-finish | `136729384867` | passed |
+| 44867903519 | `873995352` | scope-finish | `136736931620` | passed |
+| 44868816830 | `81bb9b873` | review-pipeline-site | `136742864165` | passed |
+| 44869120445 | `3e90df62c` | main | `136746539191` | passed |
+| 44871325403 | `bd726a6b2` | review-every-change | `136753547322` | passed |
+| 44871371081 | `8ee45e8f5` | scope-finish | `136753489762` | passed |
+| 44876250386 | `36a7d96de` | everywhere-finish | `136765758142` | passed |
+| 44877843970 | `5a5b5619e` | main | `136771829146` | passed |
+| 44880233810 | `bd3cf60be` | scope-finish | `136776720214` | passed |
+| 44881788339 | `6a375cf4b` | wal-busy-timeout | `136779507585` | passed |
+| 44881964773 | `760a852ea` | review-every-change | `136782610194` | passed |
+| 44885765033 | `153f9a22f` | main | `136795073569` | passed |
+| 44887207780 | `bac0115a2` | review-every-change | `136798238601` | passed |
+| 44888462865 | `4fbae189e` | scope-finish | `136805153732` | passed |
+| 44889174079 | `1ffa5dbd7` | version-regen | `136807743353` | failed: `uia-runtime-id` / `core_failure:no_ui_tree` |
+| 44889277281 | `4fc245b68` | main | `136812060939` | failed: `uia-root-element` / `core_failure:no_ui_tree` |
+| 44889738895 | `d418db269` | review-every-change | `136835743455` | passed |
+| 44894983455 | `d8a47835e` | helper-pgrep-warmup | `136853816468` | passed |
+| 44897145579 | `a61540903` | scope-finish | `136828352277` | passed |
+| 44897745105 | `bf3d87ba3` | hands-native-diag | `136853827862` | passed |
+| 44898267263 | `4d72d6a43` | worktree-test-cleanup | `136831084332` | passed |
+| 44898587311 | `be2309a33` | codium-api-fixes | `136849937924` | passed |
+| 44899129621 | `1698f31e6` | v2-closeout-ci | `136859759798` | failed: `uia-runtime-id` / `core_failure:no_ui_tree` |
+| 44903750375 | `a61826fa1` | version-regen | `136862980049` | passed |
+| 44908270479 | `687add3a9` | worktree-test-cleanup | `136873485533` | passed |
+| 44909911875 | `c661617c6` | main | `136873691231` | passed |
+| 44911298279 | `593688950` | review-pipeline-live | `136881701822` | failed: `post` / `core_failure:changed` |
+| 44913258841 | `687467eb7` | version-regen | `136925499719` | passed |
+| 44913269755 | `adfaa9fe8` | engine-core-fixes | `136897304537` | passed |
+| 44913896075 | `a5375ba07` | codium-api-fixes | `136904433791` | passed |
+| 44914500920 | `a16f0fbac` | hands-native-diag | `136948946047` | passed |
+| 44914947824 | `983c6ab68` | v2-closeout-ci | `136944018959` | passed |
+| 44923097614 | `e2b72686e` | main | `136914714317` | passed |
+| 44926240737 | `c5b0437e9` | helper-pgrep-warmup | `136948701191` | passed |
+| 44926425825 | `cb7b55133` | engine-core-fixes | `136923439445` | passed |
+| 44934032350 | `bcfdbf810` | main | `136989166757` | passed |
+| 44935086757 | `94823aee8` | main | `136944843479` | passed |
+| 44936504715 | `20d47c22b` | scope-finish | `136958362649` | passed |
+| 44937950225 | `b87cc462f` | main | `136997426674` | passed |
+| 44940278961 | `64fb2d76a` | everywhere-push-guard | `136969333188` | passed |
+| 44944158244 | `ed21447c3` | helper-pgrep-warmup | `137022561224` | passed |
+| 44944399877 | `eba1acd12` | v2-closeout-ci | `136978233428` | passed |
+| 44946662915 | `3350dce94` | job-instruction-hold | `136997491867` | passed |
+| 44949164008 | `bc043e361` | erase-gap-fixes | `137006526688` | passed |
+| 44957526120 | `23d09a96b` | main | `137025573780` | passed |
+| 44958247059 | `43f887004` | design-whole-app | `137025699034` | passed |
+| 44958858783 | `6601d963d` | main | `137035712416` | passed |
+| 44959530068 | `3c070d9fa` | startup-acl-fixture | `137089342890` | passed |
+| 44961436547 | `5ee5ed2e7` | scope-finish | `137038176563` | passed |
+| 44961820544 | `99cdf1144` | vector-mention-fixes | `137089362062` | passed |
+| 44965063926 | `3d3b508d7` | main | `137061926588` | passed |
+
+**With the guardian changes** (6 Stops: 5 passed, 1 failed)
+
+| Run | Head | Branch | windows-build job | Isolated overlay Stop |
+| --- | --- | --- | --- | --- |
+| 44898323571 | `faa15a4d9` (head) | hands-stop-guardian | `136843309233` | passed |
+| 44914494706 | `3aa529022` (head) | hands-stop-guardian | `136942213193` | passed |
+| 44947427818 | `b3009398b` (head) | hands-stop-guardian | `136996837711` | passed |
+| 44968517209 | `e0f5477ab` (#64 merge) | main | `137077338784` | failed: `uia-root-element` / `core_failure:no_ui_tree` (actor retired) |
+| 44968700872 | `094952048` (merge ref `8bfcaa6` into `e0f5477ab`) | hands-native-diag | `137062668630` | passed |
+| 44970414855 | `5a404d6b9` (merge ref `75d8d96` into `e0f5477ab`) | hosted-download-billing | `137065107803` | passed |
+
+Excluded: `136403306943` (policy-acl-timeout, skipped), `136479415862` (main, skipped), `136513665291` (main, skipped), `136704523936` (scope-finish, skipped), `136870268094` (engine-core-fixes, cancelled), `136903959255` (helper-pgrep-warmup, skipped), `137020891054` (scope-finish, cancelled).
