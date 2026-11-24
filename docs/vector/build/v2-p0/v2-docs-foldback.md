@@ -80,3 +80,20 @@ With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fol
 **What changed.** The handoff's "Not built by choice" line and the spec's status paragraph (`vector-everywhere-spec.md` :3) each carry the dated ruling.
 
 **Tests.** None (docs only).
+
+## 2026-11-23, everywhere-doc-drift: the lane docs said the lane was not on main
+
+**Why.** Vector everywhere merged into main as #56 (`153f9a22`, 21 Nov 2026), but its handoff and spec still said it had not.
+
+**What changed.** Dated annotations only; the stale sentences stay as written, and the owner's rules at the end of the handoff are byte-identical.
+
+- `vector-everywhere-handoff.md`:
+  - :7 ("Nothing from this branch is on main"): merged as #56; `everywhere-finish`'s last commit `36a7d96d` is an ancestor of main.
+  - :57 and activation step 4 (:70) ("not on main yet", "after this lane's PR merges"): the per-minute `/api/everywhere/sweep` entry is in main's vercel.json since #56, and with the flag off it answers before any switch or store read (api/_lib/everywhere/sweep.ts).
+  - "Current gates" (:137): the lane merged.
+  - Closed items marked with their commit: the body route's api-module-loading entry (on main through #65, `94823aee`), the two vector-at-mention.yml paths (in main's workflow since #56), and `9944b7b5`'s model-plan-admit fix (on main through #56), in both places the handoff names it.
+- `vector-everywhere-spec.md` :3 ("Nothing from this branch is on main yet."): merged as #56, dormant behind `VECTOR_EVERYWHERE_ENABLED`.
+
+**Left alone, on purpose.** `api/_lib/everywhere/ports.ts:36` and `api/_lib/everywhere/runtime.ts:21` name "EV-30" for the live mode read. That read is still unbuilt (P1 EV-30-live-mode-visibility), so the comments are accurate, and this branch changes no code.
+
+**Tests.** None (docs only). `packages/web/test/everywhere-docs.test.ts` reads the owner guides and the docs draft, not the handoff or the spec.
