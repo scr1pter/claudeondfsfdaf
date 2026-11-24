@@ -31,7 +31,7 @@ cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
   - EV-21 (o): review round four's hold is built in #70, by content against the job's base in `instruction.ts`, covering rules and memory files too, not as the session-based hold.
   - EV-23 (j) and Left open, "An ended job's sealed summary outlives its installation": closed by #71's `endedjobs:<installation>` set.
 - `vector-everywhere-handoff.md`: the EV-03 row of "Current state", the lane-work line naming the instruction-file hold, EV-03 in "Decisions waiting for the lead", and the "Instruction files in a continued session" bullet (now held while the folder is untrusted, unless the bytes equal the base's blob).
-- `vector-everywhere-spec.md` §10, "Codium listing": the instruction-file precondition is met in the engine by #70. The page's `CONTINUE_NOTE` still says a new session reads those files. Narrowing it is a separate code item (FU-CONTINUE_NOTE), so it is not called done here.
+- `vector-everywhere-spec.md` §10, "Codium listing": the instruction-file precondition is met in the engine by #70. The page's `CONTINUE_NOTE` still says a new session reads those files. Narrowing it is a separate code item (`FU-CONTINUE_NOTE`), so it is not called done here.
 - `codium-deviations.md`: the A46 "Review note (21 Nov 2026): the gap the list leaves" is closed by option 1, the `ops:worker` record (#71); and one dated pointer line closes the "Codium finish: H1 computer (15 Nov 2026)" observations O1, O2, O4, PR3 and O6 with `8137e4032`, `ea20bb677` and `f51d57538` (#76).
 - `v2-p0/everywhere-push-guard.md`, `v2-p0/job-instruction-hold.md` and `v2-p0/hosted-download-billing.md`: each fold sentence now reads "Folded on 2026-11-23 … into …". `v2-p0/erase-gap-fixes.md` lists five folds, so its sentence is rewritten with the last of them (FU-MODEL-PLANS-141 below).
 - `v2-handoff.md`: a "Status on 23 Nov 2026" paragraph in the lead's log says the four records are folded.
@@ -42,20 +42,20 @@ cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
 
 ## 2026-11-23, FU-spec-3.13-endedjobs: the `endedjobs` key in spec §3.13
 
-**Why.** #71 added `everywhereKeys.installationEnded(installation)`, `vector:everywhere:endedjobs:<installation>` (api/_lib/everywhere/keys.ts:201), and spec §3.13 had no word of it.
+**Why.** #71 added `everywhereKeys.installationEnded(installation)`, `vector:everywhere:endedjobs:<installation>` (`api/_lib/everywhere/keys.ts:201`), and spec §3.13 had no word of it.
 
-**What changed.** `vector-everywhere-spec.md` §3.13 has a dated note after the EV-30 note, in the same style: the set's shape (jid to end time, jids only), its writer (the transition script, when a job ends), its retention (entries older than 30 days trimmed; the set kept `KEEP_MS.job` from the newest end), installation erase (clears each ended job's `summaryEnc` and keeps the record) and account deletion (removes its jids from the set of each job's installation). Each point was read against `TRANSITION_SCRIPT`, `eraseInstallationJobs` and `eraseAccountJobs` in api/_lib/everywhere/jobs.ts on main. A note was chosen over a table row, as for EV-27 and EV-30.
+**What changed.** `vector-everywhere-spec.md` §3.13 has a dated note after the EV-30 note, in the same style: the set's shape (jid to end time, jids only), its writer (the transition script, when a job ends), its retention (entries older than 30 days trimmed; the set kept `KEEP_MS.job` from the newest end), installation erase (clears each ended job's `summaryEnc` and keeps the record) and account deletion (removes its jids from the set of each job's installation). Each point was read against `TRANSITION_SCRIPT`, `eraseInstallationJobs` and `eraseAccountJobs` in `api/_lib/everywhere/jobs.ts` on main. A note was chosen over a table row, as for EV-27 and EV-30.
 
 **Tests.** None (docs only). The optional `everywhereKeys.installationEnded` line in `packages/web/test/everywhere-keys.test.ts` is not added: it would pass before and after, so it proves nothing about this change, and this branch touches no test.
 
 ## 2026-11-23, FU-hosted-ops-deletion: the deletion paragraph in owner-actions/hosted-ops.md
 
-**Why.** Since #71, `owesWorkerErase` (api/_lib/ops-cleanup.ts) checks `ops:worker` as well as `ops:accounts`, in both Stripe modes, but the owner's guide still named only `ops:accounts`.
+**Why.** Since #71, `owesWorkerErase` (`api/_lib/ops-cleanup.ts`) checks `ops:worker` as well as `ops:accounts`, in both Stripe modes, but the owner's guide still named only `ops:accounts`.
 
 **What changed** in `docs/vector/owner-actions/hosted-ops.md`:
 
 - The cleanup bullet (:139): `ops:accounts` is described as the cleanup's work list, and `ops:worker` is named beside the cleanup's and the guard's records, as the record the cleanup never touches. These hold account ids and times only.
-- The account deletion bullet (:141): a deletion stays pending, while the Worker's address or secret is missing, for an account on `ops:accounts` or `ops:worker` (either mode). One sentence says what `ops:worker` records (each account from its first `plan`, `config`, `release` or `suspend` call), that it outlives the cleanup's drop and goes only when the account's erasure finishes, and that a Worker call whose record the store cannot take is refused before it reaches the Worker. Each point was read against `opsCall` (api/_lib/ops-worker.ts), `forgetOpsAccount` (api/_lib/ops-accounts.ts) and `eraseAccountOps` on main.
+- The account deletion bullet (:141): a deletion stays pending, while the Worker's address or secret is missing, for an account on `ops:accounts` or `ops:worker` (either mode). One sentence says what `ops:worker` records (each account from its first `plan`, `config`, `release` or `suspend` call), that it outlives the cleanup's drop and goes only when the account's erasure finishes, and that a Worker call whose record the store cannot take is refused before it reaches the Worker. Each point was read against `opsCall` (`api/_lib/ops-worker.ts`), `forgetOpsAccount` (`api/_lib/ops-accounts.ts`) and `eraseAccountOps` on main.
 - Checked, unchanged: :18, "Account deletion calls `erase`", still holds (`eraseAccountOps` calls `opsCall("erase")` while the Worker is configured).
 - `codium-a46-ops-worker-notes.md` (:158-159): "wait for v2-closeout-ci" now says both follow-ups are done.
 
@@ -63,7 +63,7 @@ cd packages/web && bun test --timeout 30000 test/everywhere-lane.test.ts
 
 ## 2026-11-23, FU-MODEL-PLANS-141: the ops records in MODEL-PLANS.md
 
-**Why.** `docs/vector/MODEL-PLANS.md` (:141, the "Ops screens and crons (A50)" bullet) still described `ops:accounts` as "every account that had ops caps", which the daily cleanup's drop (`cleanAccount` in api/_lib/ops-cleanup.ts) and the header of api/_lib/ops-accounts.ts contradict, and it did not name `ops:worker`. The plan held this line until branch `hosted-download-billing`, which owned the file, merged; it merged as #76.
+**Why.** `docs/vector/MODEL-PLANS.md` (:141, the "Ops screens and crons (A50)" bullet) still described `ops:accounts` as "every account that had ops caps", which the daily cleanup's drop (`cleanAccount` in `api/_lib/ops-cleanup.ts`) and the header of `api/_lib/ops-accounts.ts` contradict, and it did not name `ops:worker`. The plan held this line until branch `hosted-download-billing`, which owned the file, merged; it merged as #76.
 
 **What changed.** `ops:accounts` is now the cleanup's work list (accounts with ops caps, dropped once nothing is left to expire and no plan gives the Worker work), and one sentence adds `ops:worker`: every account the ops Worker may hold data for, from its first `plan`, `config`, `release` or `suspend` call until its erasure, which account deletion waits on while the Worker's address or secret is unset. It names `opsCall`, not the provisioner, as its writer, because that is where the code writes it. MODEL-PLANS.md is a docs file: not a tokenomics, benchmark or budget file, and not website copy.
 
@@ -89,7 +89,7 @@ With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fol
 
 - `vector-everywhere-handoff.md`:
   - :7 ("Nothing from this branch is on main"): merged as #56; `everywhere-finish`'s last commit `36a7d96d` is an ancestor of main.
-  - :57 and activation step 4 (:70) ("not on main yet", "after this lane's PR merges"): the per-minute `/api/everywhere/sweep` entry is in main's vercel.json since #56, and with the flag off it answers before any switch or store read (api/_lib/everywhere/sweep.ts).
+  - :57 and activation step 4 (:70) ("not on main yet", "after this lane's PR merges"): the per-minute `/api/everywhere/sweep` entry is in main's vercel.json since #56, and with the flag off it answers before any switch or store read (`api/_lib/everywhere/sweep.ts`).
   - "Current gates" (:137): the lane merged.
   - Closed items marked with their commit: the body route's api-module-loading entry (on main through #65, `94823aee`), the two vector-at-mention.yml paths (in main's workflow since #56), and `9944b7b5`'s model-plan-admit fix (on main through #56), in both places the handoff names it.
 - `vector-everywhere-spec.md` :3 ("Nothing from this branch is on main yet."): merged as #56, dormant behind `VECTOR_EVERYWHERE_ENABLED`.
@@ -100,7 +100,7 @@ With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fol
 
 ## 2026-11-23, EV-06-fair-use: no relay fair-use refusal in v2 (a recorded no)
 
-**State on main.** No `fair-use` reason exists in the relay or in `jobOffer` (packages/relay/src/account-relay.ts answers `killed`, `suspended`, no account, the hourly cap or delivery). EV-06 recorded it as an open option: an account over its awake-hours still gets an offer on a socket that is already open, and adding a `fair-use` reason was "EV-09's or Codium's choice" (deviations log, EV-06, "No fair-use check" and the optional request to Codium; EV-09 (g)).
+**State on main.** No `fair-use` reason exists in the relay or in `jobOffer` (`packages/relay/src/account-relay.ts` answers `killed`, `suspended`, no account, the hourly cap or delivery). EV-06 recorded it as an open option: an account over its awake-hours still gets an offer on a socket that is already open, and adding a `fair-use` reason was "EV-09's or Codium's choice" (deviations log, EV-06, "No fair-use check" and the optional request to Codium; EV-09 (g)).
 
 **Lead ruling (2026-11-23).** EV-06 fair-use: not built in v2. Awake-hours are a plan allowance, so enforcing them on job offers is a plan and limits decision for the plan owner, not for this lane. A refusal at the relay would also turn an owner pricing rule into a job that silently never reaches the computer. The question can come back after v2 as a plan decision; nothing here changes the relay's existing awake-hours handling of connections.
 
