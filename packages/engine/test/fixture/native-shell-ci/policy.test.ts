@@ -9,9 +9,11 @@ import { ConfigSchema } from "../../../src/config/schema"
 import { jsoncESM, relativeRequires } from "./bundle"
 import { CONTROL, ROOT, TEMP, WORKSPACE, assets, cell, controllerAction } from "./common"
 import {
+  CASES,
   FAILURE_PREFIX,
   OBSERVER_OPERATIONS,
   OBSERVER_PREFIX,
+  OWNED_ATTEMPTS,
   PROBE_EXITS,
   PROBE_PROC,
   RUN_ERRNOS,
@@ -437,6 +439,63 @@ test("every fixture stage assignment and observer label agrees with the closed v
       '    process.stderr.write("Native Shell host fixture refused\\n")\n',
   )
   expect(host).toEndWith("\n  .catch(() => {})\n")
+})
+test("the owned refusal round and the one-signaler spy are part of every baseline cell", async () => {
+  const read = async (name: string) =>
+    (await Bun.file(path.join(import.meta.dir, "..", name)).text()).replaceAll("\r\n", "\n")
+  const host = await read("native-shell-host.ts")
+  const engine = await read("native-shell-engine.ts")
+  // Token sequences, so only formatting is ignored.
+  const tokens = (text: string) => text.replace(/\s+/g, "").replace(/,(?=[)\]}])/g, "")
+  const slice = (text: string, from: string, to: string) => {
+    const start = text.indexOf(from)
+    const end = text.indexOf(to, start)
+    expect(start).toBeGreaterThan(0)
+    expect(end).toBeGreaterThan(start)
+    return text.slice(start, end)
+  }
+  // Spawn review §6 Q2 (refuse): the owned round is the last baseline case, and Root's observer admits the same list.
+  expect(CASES.at(-1)).toBe("owned")
+  expect(OWNED_ATTEMPTS).toBe(9)
+  const observer = /^CASES=\(([^)]*)\)$/m.exec(host)?.[1]
+  expect(observer?.split(",").map((item) => item.replaceAll("'", ""))).toEqual(["engine", ...CASES, "death"])
+  // It starts no payload, so the host waits for no payload hint and counts no payload mode for it.
+  expect(host).toContain('const unspawned = (name: string) => name.startsWith("fd-") || name === "owned"')
+  expect(host).toContain("    unspawned(name)\n      ? []\n")
+  expect(host).toContain("      if (!unspawned(current)) {\n        await observed(current)\n")
+  const owned = tokens(
+    slice(engine, 'if (name === "owned") {', '} else if (name === "fd-source" || name === "fd-dest") {'),
+  )
+  for (const part of [
+    'const direct = yield* spawner.spawn(OwnedProcess.command(command("delayed"))).pipe(Effect.exit)',
+    "need(Exit.isFailure(direct) && Cause.pretty(direct.cause).includes(ProcessIsolation.REFUSAL))",
+    "need(OWNED_ATTEMPTS === ShellJobs.LIMIT + 1)",
+    "for (let attempt = 0; attempt < OWNED_ATTEMPTS; attempt++) {",
+    'String(Cause.squash(started.cause)).includes("Vector could not start the command: ")',
+    'need(rows.length === OWNED_ATTEMPTS && rows.every((row) => row.metadata?.cleanup === "confirmed"))',
+    "need(!(yield* jobs.full(session.id)))",
+  ])
+    expect(owned).toContain(tokens(part))
+  expect(tokens(host)).toContain(
+    tokens("need(item.refused === true && item.attempts === OWNED_ATTEMPTS && item.confirmed === OWNED_ATTEMPTS)"),
+  )
+  expect(tokens(host)).toContain(
+    tokens("need(summary && rounds === CASES.length && ownedRefusal && result.code === 0 && driverExit === 0)"),
+  )
+  // Spawn review S10-1: the process.kill spy is installed before the first round, every round ends with the check, and
+  // the summary carries the count, which the host requires to be zero.
+  const rounds = engine.indexOf("            for (const name of selected) {\n")
+  const spy = engine.indexOf("            process.kill = ((pid: number, value?: string | number) => {\n")
+  expect(spy).toBeGreaterThan(0)
+  expect(rounds).toBeGreaterThan(spy)
+  expect(engine.slice(spy, rounds)).toContain("              if (!(pid > 0)) groupSignals.push(pid)\n")
+  expect(engine).toContain(
+    "              need(controlSignals === 1)\n" +
+      '              need(groupSignals.length === 0, "A process-group signal bypassed the native owner")\n' +
+      "            }\n",
+  )
+  expect(engine).toContain("              groupSignals: groupSignals.length,\n")
+  expect(host).toContain("          item.groupSignals === 0 &&\n")
 })
 test("the failure-only runtime probe varies only the engine sandbox's proc treatment", async () => {
   const contains = (list: readonly string[], part: readonly string[]) =>
