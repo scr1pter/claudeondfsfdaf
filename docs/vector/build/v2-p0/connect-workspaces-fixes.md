@@ -136,6 +136,18 @@ Codex's open PR #91 (gateway-test-types, split from #87) adds `packages/cloud-wo
 
 **For the builder.** From `packages/cloud-workspaces`, run `test/docs-routes.test.ts`. Red-before: put origin/main's `docs/vector/build/cloud-workspaces.md` back; the case should fail on the first route's name. Green: it passes. M1, drop the `POST /experimental/connect/runs/:runID/cancel` name from line 33: the case should fail on that route.
 
+## 2026-11-23, cw-limit-wording: one name for the pilot model limit
+
+**The gap.** When a workspace used up its model calls, the relay refused with `MODEL_LIMIT_REACHED` "This workspace reached its cloud preview model limit." (`packages/cloud-workspaces/src/service.ts`). The console names the same limit "This workspace has used 100% of its pilot model allowance, so it can’t start new model replies." (`packages/web/src/components/workspaces/CloudWorkspaces.tsx:614`). `docs/vector/build/cloud-workspaces.md:493` recorded the mismatch, which WS-04b could not fix because it was not allowed to change `service.ts`.
+
+**The fix.** The relay's message is now "This workspace has used 100% of its pilot model allowance." (`service.ts:567`): the console's name, percentages only, with no call count. The error code and the 422 status are unchanged. `CloudWorkspaces.tsx` is not changed, so the website is untouched. `cloud-workspaces.md:493` now records that the two match.
+
+**Lead ruling.** "pilot model allowance", percentages only, as the spec rules.
+
+**Test.** `packages/cloud-workspaces/test/service.test.ts`, new: "a workspace at its model limit is refused with the console's name for it, in percentages only". With a limit of one call, the second call gets exactly `{ error: { code: "MODEL_LIMIT_REACHED", message: "This workspace has used 100% of its pilot model allowance." } }`. The message has no "preview" and no digit besides "100%", and the upstream was called once. No other test, page or script reads the old text (repository grep).
+
+**For the builder.** From `packages/cloud-workspaces`, run `test/service.test.ts`. Red-before: put origin/main's `src/service.ts` back; the new case should fail on the message. Green: the file passes. M1, the old text restored: the new case should fail.
+
 ## Lane pointers to fold back
 
 For the fold-back after merge (item wave-b-lane-pointers). Each pointer goes into `docs/vector/build/connected-workspace-deviations.md`.

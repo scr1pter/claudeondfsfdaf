@@ -373,6 +373,22 @@ test("primary model keys stay server-side and durable limits do not reset on res
   expect(value.store.get(owner, id)!.modelCalls).toBe(1)
 })
 
+test("a workspace at its model limit is refused with the console's name for it, in percentages only", async () => {
+  const value = fixture({ modelLimit: 1 })
+  const id = await value.create()
+  expect((await value.model(id)).status).toBe(200)
+  const refused = await value.model(id)
+  expect(refused.status).toBe(422)
+  const body = (await refused.json()) as { error: { code: string; message: string } }
+  expect(body).toEqual({
+    error: { code: "MODEL_LIMIT_REACHED", message: "This workspace has used 100% of its pilot model allowance." },
+  })
+  // One name for the limit, the one CloudWorkspaces.tsx shows: no "preview", and no count of calls.
+  expect(body.error.message).not.toContain("preview")
+  expect(body.error.message.replace("100%", "")).not.toMatch(/\d/)
+  expect(value.state.calls).toBe(1)
+})
+
 test("unknown model outcomes block automatic paid retries until a new explicit user turn", async () => {
   const value = fixture()
   const id = await value.create()

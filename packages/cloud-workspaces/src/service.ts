@@ -562,8 +562,9 @@ export function createWorkspaceService(options: WorkspaceServiceOptions) {
       now() - current.runningSince >= maxRunMs
     )
       throw new WorkspaceError("WORKSPACE_EXPIRED", "Pause and restart this workspace before continuing.", 409)
+    // The console's name for the same limit (CloudWorkspaces.tsx), percentages only: never a count of calls.
     if (!options.store.reserveModel(workspace.ownerId, workspace.id, maxCalls))
-      throw new WorkspaceError("MODEL_LIMIT_REACHED", "This workspace reached its cloud preview model limit.", 422)
+      throw new WorkspaceError("MODEL_LIMIT_REACHED", "This workspace has used 100% of its pilot model allowance.", 422)
     modelRunning.add(workspace.id)
     try {
       const allowed = [
