@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
 import { eraseEverywhereAccount, eraseInstallation } from "../../../api/_lib/everywhere/erase"
 import { findLink, installationAuthority, issueLinkCode, readInstallSnapshot, readLinkSnapshot, recordInstall, redeemConnectCode, setMapping } from "../../../api/_lib/everywhere/identity"
-import { claimJob, createJob, queueJob, readJob, readJobBody, recordSeen } from "../../../api/_lib/everywhere/jobs"
+import { jobView } from "../../../api/_lib/everywhere/events"
+import { claimJob, createJob, queueJob, readJob, readJobBody, recordSeen, reportJob, settleJob } from "../../../api/_lib/everywhere/jobs"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { readCounts } from "../../../api/_lib/everywhere/limits"
 import { createJiraRoutes } from "../../../api/_lib/everywhere/jira/a2a"
@@ -251,6 +252,63 @@ test("one context has one active task; poll from a cold route works and unrelate
   harness.mount({ "/a2a": createJiraRoutes(f.deps).a2a })
   expect((await f.poll(task.id)).body.result.id).toBe(task.id)
   expect((await f.poll(task.id, { principal: randomUUID() })).body.error.code).toBe(-32001)
+})
+
+/** The task record a WRITE_JIRA_TASK_SCRIPT command writes: ARGV[3], after the keys, the expected and the installation records. */
+function writtenTask(command: Parameters<Store>[0]) {
+  return JSON.parse(String(command[3 + Number(command[2]) + 2])) as { readonly state?: string }
+}
+
+test("EV-20 (p): a lost task write in the laptop progress is read again and retried at most twice, and nativeWork never marks a live job's task FAILED", async () => {
+  for (const mode of ["once", "always"] as const) {
+    const f = await ready()
+    let armed = false
+    let lease = ""
+    let lost = 0
+    f.ports.offer = async () => {
+      const jid = f.fake.sorted(everywhereKeys.jobs(f.account))[0]!
+      const claimed = await claimJob(f.context(), { account: f.account, jid, device: f.computer })
+      if (!claimed.ok) throw new Error("The fixture claim failed")
+      lease = claimed.job.lease.id
+      armed = true
+      return "sent"
+    }
+    // The computer's "started" report and its progress, as the jobs API's report route hangs them.
+    const started = async () => {
+      const jid = f.fake.sorted(everywhereKeys.jobs(f.account))[0]!
+      await reportJob(f.context(), { account: f.account, device: f.computer, report: { jid, lease, seq: 0, milestone: "started" } })
+      await f.adapter.adapter.progress(jobView(f.context(), (await readJob(f.store, jid))!), "started")
+    }
+    // Every task write after the claim is the router's progress("laptop") until nativeWork's catch writes FAILED.
+    // "once": the computer's report wins between that progress's task read and its compare-and-set write.
+    // "always": every progress write loses its compare-and-set.
+    const store: Store = async (command) => {
+      if (armed && command[0] === "EVAL" && typeof command[1] === "string" && command[1].endsWith(WRITE_JIRA_TASK_SCRIPT) && writtenTask(command).state !== "FAILED") {
+        lost++
+        if (mode === "always") return -2
+        armed = false
+        await started()
+      }
+      return f.store(command)
+    }
+    harness.mount({ "/a2a": createJiraRoutes({ ...f.deps, context: () => ({ ...f.context(), store }), privateResult: async () => undefined }).a2a })
+    const answer = await f.send(native.message())
+    await drainAfter()
+    armed = false
+    const id = String(answer.body.result.task.id)
+    const jid = f.fake.sorted(everywhereKeys.jobs(f.account))[0]!
+    // "once": the lost write is read again with the job, now running. "always": the first write and two retries.
+    expect(lost).toBe(mode === "once" ? 1 : 3)
+    expect((await readJob(f.store, jid))?.state).toBe(mode === "once" ? "running" : "claimed")
+    expect((await readJiraTask(f.store, id))?.record).toMatchObject({ jid, state: mode === "once" ? "WORKING" : "SUBMITTED" })
+    if (mode === "always") await started()
+    expect((await readJiraTask(f.store, id))?.record).toMatchObject({ jid, state: "WORKING" })
+    expect((await f.poll(id)).body.result.status.state).toBe("TASK_STATE_WORKING")
+    expect((await settleJob(f.context(), { account: f.account, device: f.computer, settle: { jid, lease, outcome: "changes" } })).ok).toBe(true)
+    expect((await f.poll(id)).body.result.status.state).toBe("TASK_STATE_COMPLETED")
+    expect(await readJob(f.store, jid)).toMatchObject({ state: "settled", outcome: "changes" })
+    expect((await readJiraTask(f.store, id))?.record.state).toBe("COMPLETED")
+  }
 })
 
 test("a stalled store cannot exceed the native response budget or later schedule a paid job", async () => {

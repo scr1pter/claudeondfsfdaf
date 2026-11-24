@@ -1,6 +1,8 @@
 # everywhere-repository-port: EV-19, EV-30, EV-27, EV-23 and EV-20
 
-Branch `everywhere-repository-port`, cut from origin/main `edbc4a8c3`. It covers five Vector v2 leftover P1 items of
+Branch `everywhere-repository-port`, cut from origin/main `edbc4a8c3`; on 2026-11-23 origin/main `ab4b352d4` (#75,
+#77 to #85) was merged into it (a merge commit, no rebase; none of this branch's files changed on main, so it merged
+clean). It covers five Vector v2 leftover P1 items of
 the Vector everywhere lane: P1-11 (EV-19, the production repository port), P1-6 (EV-30, the live workflow mode and the
 body route's live visibility read), P1-17 (EV-27, a lost start event), P1-12 (EV-23 (c), the private result surface)
 and P1-19 (EV-20 (p), Jira's lost compare-and-set). One commit per item, in that order.
@@ -15,9 +17,12 @@ The lane deviations, handoff and spec files are owned by branch v2-docs-foldback
 item specs ask for there is listed under "Lane pointers to fold back" at the end of this file.
 
 **Evidence.** This branch was drafted without the Bun turn: no test, typecheck or Bun command ran while it was
-written. The red-before runs, the green runs, the mutation checks (with the sha256 of each restored file) and the
-typecheck are recorded by the runner that holds the Bun turn, under each item below. Each item names the source files
-to revert for its red-before run.
+written, for any of the five items (EV-20 included, drafted 2026-11-23). The red-before runs, the green runs, the
+mutation checks (with the sha256 of each restored file) and the typecheck are recorded by the runner that holds the
+Bun turn, under each item below. Each item names the source files to revert for its red-before run. After the
+2026-11-23 merge the runner also runs test/api-module-loading.test.ts (runtime.ts changed) and, as a guard, #75's
+packages/web/test/cloud-agents-thread.test.ts and cloud-agents-mint-api.test.ts, which share the cloud-agents ledger
+that EV-27's `liveRun` fallback reads.
 
 ## 2026-11-21, P1-11 EV-19 the production repository port
 
@@ -310,6 +315,63 @@ what holds: the summary stays off the shared place, sealed in the job record for
 account that asked, and the page's jobs list still shows a note instead. No availability wording; the draft page is
 unchanged.
 
+## 2026-11-23, P1-19 EV-20 (p) Jira's lost compare-and-set
+
+**The gap.** Jira's `progress` (api/_lib/everywhere/jira/adapter.ts) is `persist`, a compare-and-set write of the task
+through `writeJiraTask` with `expected`, and any answer but `written` threw `JiraFailure`, with no retry and no lock.
+After a claim, the router's `progress("laptop")` reads the task and writes it about ten store round trips later; the
+computer's `started` report (its progress writes WORKING) can land in between, and the router's write then loses. The
+error reached a2a.ts `nativeWork`, whose catch wrote FAILED ("The request could not be verified or completed") on any
+task that had not ended, while the job ran on the computer; `finish` then kept that terminal record (it has a job id),
+so the result was never shown in Jira. Deviations EV-20 (p) found it with a scratch probe; `LAPTOP_ROUTE_WIRED` is
+false, so it cannot happen in production now.
+
+**Lead ruling (recorded; the spec's, both halves built).** A bounded retry (2) on a lost compare-and-set in
+`progress`, and a task whose job is still live is never written FAILED by `nativeWork`'s catch. The native-resource
+lock (the third option in deviations (p)) is not used: the two halves close the finding without a new lock key.
+
+**The fix.**
+
+- `api/_lib/everywhere/jira/adapter.ts`: `persist` throws `JiraTaskChanged` (a module-private subclass of
+  `JiraFailure`, so every other caller sees the same 503 `JIRA_UNAVAILABLE` as before) only when `writeJiraTask`
+  answers `changed`; every other answer still throws `JiraFailure`. `progress` retries a `JiraTaskChanged` at most
+  `PROGRESS_RETRIES` (2) times, three writes in all, and reads the job again on every attempt. So a job that moved past
+  this milestone has its own current state written, the same record its own progress writes, never the older one; a job
+  that ended writes nothing (the existing terminal check, now per attempt); a task that ended is kept (the existing
+  `JIRA_TERMINAL` check in the update). Any other error (authority, link, task moved to another job) is not retried.
+- `api/_lib/everywhere/jira/a2a.ts`: `nativeWork`'s catch first reads the task again and its job through
+  `jiraTaskJob` (the task's `jid`, or the admission pointer, cross-checked against the task, installation and requester);
+  when that job is not terminal the catch writes nothing, since the job's progress and its result write the task. A
+  failed read leaves the catch as it was (its own write then meets the same store). A task with no job, or whose job
+  ended, is handled exactly as before (FAILED, REJECTED or INPUT_REQUIRED).
+
+**Tests.** `packages/web/test/everywhere-jira-a2a.test.ts`, "EV-20 (p): a lost task write in the laptop progress is
+read again and retried at most twice, and nativeWork never marks a live job's task FAILED", through the real A2A route
+(a SendMessage, the intake and router, the offer claimed by the fixture computer), with a store wrapper on the route's
+context that acts on every task write after the claim until nativeWork's catch writes FAILED:
+
+- `once`: the computer's `started` report and its progress (WORKING) land between the router's `laptop` read and its
+  write, the interleaving deviations (p) describes. One write is lost, the job is `running`, the task is WORKING with
+  the job id.
+- `always`: every progress write after the claim answers `changed`. Exactly three are lost (the first and two retries),
+  the job is still `claimed` and the task SUBMITTED with the job id, not FAILED.
+- Then, in both: the computer's `started` (for `always`), GetTask answers WORKING, the job settles with `changes`, and
+  GetTask answers COMPLETED (the job's result is shown) with the job `settled` and the stored task COMPLETED.
+- `packages/web/test/everywhere-jira-a2a.test.ts` imports `jobView` (events.ts) and `reportJob`, `settleJob`
+  (jobs.ts) for it; no fixture changed.
+
+**Red-before** (for the runner): revert `api/_lib/everywhere/jira/adapter.ts` and `api/_lib/everywhere/jira/a2a.ts`:
+the `once` case reads FAILED (the spec's case). Revert only `jira/a2a.ts`: the `always` case reads FAILED after its
+three losses. Revert only `jira/adapter.ts`: the `always` case loses one write, not three. **Mutation:** remove the
+retry (rethrow every error in `progress`'s catch) and the live-job check in `nativeWork`: the `once` case goes red
+(FAILED).
+
+**Note.** Deviations EV-20's mutation T20 ("the `laptop` progress throws") is expected to stop turning the tracker
+journey's A1 red at its "not terminal before `started`" check (not run here): a throwing `laptop` progress now leaves
+a live job's task alone, which is the fix. **For the lead (not changed here):** the catch still writes FAILED on a task
+whose job has already ended but whose result is not posted yet, and `finish` then keeps that FAILED record. The ruling
+covers a live job only, so this is left as found.
+
 ## Lane pointers to fold back
 
 For the fold-back after this branch merges (item wave-b-lane-pointers). v2-docs-foldback owns these files this wave
@@ -331,3 +393,10 @@ and cannot call these gates closed before this branch merges.
   key) and the `summaryOnPage` keep mark. Open follow-up: EverywhereView.tsx still draws only a private place's summary.
 - The tracker journey's header used to cite EV-20 deviation (c) ("`privateResult`, which production does not set"):
   production sets it since P1-12; L3 and A3 run it.
+- `vector-everywhere-deviations.md` EV-20 (p), the handoff's "A lost compare-and-set on Jira's `laptop` write fails the
+  task (EV-20, open ...)" and its list entry "the Jira compare-and-set" (EV-20), and the spec's 2026-11-20 EV-20 note
+  on the VE-22 row ("a lost compare-and-set on the router's Jira `laptop` write marks the task FAILED"): closed
+  2026-11-23 by P1-19, a bounded retry (2) of a lost compare-and-set in Jira's `progress`, with the job read again each
+  time, and `nativeWork`'s catch leaving a live job's task alone. Note on deviations EV-20's T20: it is expected to stop
+  turning A1 red (the fix). Open for the lead: a task whose job ended before its result posted can still be written FAILED by
+  that catch.

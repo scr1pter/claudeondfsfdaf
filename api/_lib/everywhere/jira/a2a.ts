@@ -98,8 +98,19 @@ export function createJiraRoutes(deps: JiraDeps) {
     return `${key.id}:${hmacSha256Hex(key.key, "jira-native-message\0", JSON.stringify(message))}`
   }
 
+  /**
+   * EV-20 (p): a task whose job is still live is that job's to set: its progress and its result write the task. The
+   * job is the task's own (its `jid`, or the admission pointer, cross-checked by jiraTaskJob).
+   */
+  const liveJobTask = async (id: string) => {
+    const task = await readJiraTask(ctx().store, id)
+    const job = task && await jiraTaskJob(ctx(), task)
+    return !!job && !TERMINAL_STATES.has(job.state)
+  }
   const nativeWork = (record: JiraTaskRecord, work: () => Promise<unknown>) => after("jira-task", async () => {
     try { await work() } catch (error) {
+      // A failure after the job was admitted (a lost progress write, say) never marks a live job's task FAILED.
+      if (await liveJobTask(record.id).catch(() => false)) return
       const selection = error instanceof ApiError && error.code === "JIRA_SELECTION_UNVERIFIED"
       await native.persist(view(record), (current) => JIRA_TERMINAL.has(current.state) ? current : ({ ...current,
         state: selection ? "INPUT_REQUIRED" : error instanceof ApiError && error.statusCode === 403 ? "REJECTED" : "FAILED",

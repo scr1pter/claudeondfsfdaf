@@ -18,6 +18,14 @@ import { JIRA_UUID } from "./fit.js"
 import { jiraJobState } from "./render.js"
 import { JIRA_TERMINAL, readJiraTask, writeJiraTask, type JiraTaskRecord, type JiraTaskSnapshot } from "./task-store.js"
 
+/**
+ * EV-20 (p): a task write that lost its compare-and-set (another writer moved the task between the read and the write).
+ * `progress` reads the task and the job again and retries it at most PROGRESS_RETRIES times; every other caller treats
+ * it as the JiraFailure it extends.
+ */
+class JiraTaskChanged extends JiraFailure {}
+const PROGRESS_RETRIES = 2
+
 export type JiraDeps = {
   readonly config: () => EverywhereConfig
   readonly context: () => JobsContext
@@ -59,7 +67,9 @@ export function createJiraAdapter(deps: JiraDeps) {
     const next = update({ ...checked.task.record, ...(checked.account ? { account: checked.account } : {}) })
     const linked = next.account ? await readLinkSnapshot(ctx().store, next.installation, next.userId) : undefined
     if (next.account && linked?.record.account !== next.account) throw new ApiError(409, "JIRA_LINK_CHANGED", "The Jira account link changed.")
-    if (await writeJiraTask(ctx(), next, { expected: checked.task, installationRaw: checked.snapshot.raw, linkRaw: linked?.raw, ...input }) !== "written") throw new JiraFailure()
+    const written = await writeJiraTask(ctx(), next, { expected: checked.task, installationRaw: checked.snapshot.raw, linkRaw: linked?.raw, ...input })
+    if (written === "changed") throw new JiraTaskChanged()
+    if (written !== "written") throw new JiraFailure()
   }
   const triggerView = async (trigger: InboundTrigger): Promise<JobView> => {
     const id = await getValue(ctx().store, everywhereKeys.jiraContext(trigger.installation, trigger.actor.userId, trigger.thread.ref))
@@ -92,9 +102,20 @@ export function createJiraAdapter(deps: JiraDeps) {
     },
     progress: async (view) => {
       if (!view.job) return
-      const current = await readJob(ctx().store, view.jid)
-      if (!current || TERMINAL_STATES.has(current.state)) return
-      await persist(view, (record) => JIRA_TERMINAL.has(record.state) ? record : ({ ...record, jid: view.jid, state: jiraJobState(current), code: undefined, resultEnc: undefined }), { clearDraft: true })
+      // EV-20 (p): the computer's own report (or any other writer) can move the task between persist's read and its
+      // write. A lost write is retried at most PROGRESS_RETRIES times, each time with the job read again, so the task
+      // gets the job's state as it is now and never an older one; a job that ended writes nothing, and a task that
+      // ended is kept as it is.
+      for (let attempt = 0; ; attempt++) {
+        const current = await readJob(ctx().store, view.jid)
+        if (!current || TERMINAL_STATES.has(current.state)) return
+        try {
+          await persist(view, (record) => JIRA_TERMINAL.has(record.state) ? record : ({ ...record, jid: view.jid, state: jiraJobState(current), code: undefined, resultEnc: undefined }), { clearDraft: true })
+          return
+        } catch (error) {
+          if (!(error instanceof JiraTaskChanged) || attempt >= PROGRESS_RETRIES) throw error
+        }
+      }
     },
     finish: async (view, result) => {
       if (!view.job) throw new JiraFailure()
