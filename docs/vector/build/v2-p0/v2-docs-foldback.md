@@ -107,3 +107,23 @@ With this, the last of `v2-p0/erase-gap-fixes.md`'s five folds is in, so its fol
 **What changed.** A dated note under EV-06's "No fair-use check" bullet in `vector-everywhere-deviations.md`, and a pointer under EV-09 (g). No code changes.
 
 **Tests.** None (docs only).
+
+## 2026-11-23, Q13-R-A6-laptop-first: no laptop-first in v2 (lead ruling)
+
+**State on main.** No laptop-first exists. The owner's Q13 answer of 2026-11-11 (`owner-actions/vector-everywhere-github.md` :18) is "GitHub laptop-first only if @vector agrees", so the remaining call is @vector's, which is the lead's now. Every binding says `laptopFirst: false` (`vector-everywhere-handoff.md` :62), and the handoff answers 501, 404 or `{handled: false}` (github.md :20). Before laptop-first could run, EV-31's Left open also needs the handoff's IP rate limit and switch order, and the desktop's GitHub calls (thread read, private check, draft PR), which are not wired.
+
+**Lead ruling (2026-11-23).** Q13/R-A6: no laptop-first in v2. @vector's route job gets no `id-token: write` and no `laptopFirst` option. Revisit after the EV-31 handoff hardening and the EV-31 desktop push path (P1 items 8 and 14 of the v2 open-work list) are built. The owner can overrule this.
+
+**What changed.**
+
+- `docs/vector/owner-actions/vector-everywhere-github.md`: one dated line under :20, in "Before you start": @vector's answer for v2 is no, and R-A6 is not built. It says nothing is available and moves no pinned text: `everywhere-docs.test.ts` reads this guide (`PLATFORMS`, the section headings, "Before you start" for `LAPTOP_ROUTE_WIRED`, `OFFER_KEYS` and "Ruling on (a)", "Turning it on" at :348, and `HANDOFF_UNAVAILABLE` and `Q13` anywhere), and each of those strings is unchanged and still present.
+- `vector-everywhere-deviations.md`: a dated pointer under EV-31, Left open, "R-A6 and Q13".
+- `vector-everywhere-handoff.md`: activation step 8 carries the dated ruling.
+
+**Tests.** None (docs only). Run `packages/web/test/everywhere-docs.test.ts` with the Bun turn to confirm no pin moved.
+
+## Lane pointers to fold back
+
+For the later item wave-b-lane-pointers, after the branches that hold these files merge:
+
+- `docs/vector/owner-actions/vector-everywhere-slack.md`, `vector-everywhere-linear.md` and `vector-everywhere-jira.md` (branch `everywhere-repository-port`): each "Before you start" repeats the Q13 line ("GitHub laptop-first only if @vector agrees", :18). Add the same dated line as github.md's under it: @vector's answer for v2 is no, and R-A6 is not built.
