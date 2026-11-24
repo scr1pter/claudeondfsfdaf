@@ -5,6 +5,7 @@ import { Portal, useRenderer, useTerminalDimensions, type JSX } from "@opentui/s
 import type { TextareaRenderable } from "@opentui/core"
 import { useTheme, selectedForeground } from "../../context/theme"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import {
   canAlwaysAllowPermission,
   cloudPermissionDetails,
@@ -213,10 +214,16 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
   })
   const pathFormatter = usePathFormatter()
   const computer = createMemo(() => computerPermissionDetails(props.request))
+  // Decided on the request's own patterns: the engine adds a marker for clients from before CW-07, which would take
+  // "Allow always" from a terminal the agent did not open.
   const canAlways = createMemo(
     () =>
       (computer()?.canAlways ??
-        canAlwaysAllowPermission(props.request.permission, props.request.always, props.request.patterns)) &&
+        canAlwaysAllowPermission(
+          props.request.permission,
+          props.request.always,
+          PermissionPolicy.shownPatterns(props.request.permission, props.request.patterns ?? []),
+        )) &&
       (workflowAsk(props.request)?.canAlways ?? true),
   )
 

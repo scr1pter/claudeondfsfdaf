@@ -15,6 +15,7 @@
 // the request, delegating to tool.ts for tool-specific formatting.
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { PermissionV2 } from "@vectordevai/core/permission"
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import type { PermissionReply } from "./types"
 import { toolPath, toolPermissionInfo } from "./tool"
 
@@ -65,8 +66,12 @@ function data(request: PermissionRequest): Dict {
   }
 }
 
+// The request's own patterns, without the marker the engine adds for clients from before CW-07.
 function patterns(request: PermissionRequest): string[] {
-  return request.patterns.filter((item): item is string => typeof item === "string")
+  return PermissionPolicy.shownPatterns(
+    request.permission,
+    request.patterns.filter((item): item is string => typeof item === "string"),
+  )
 }
 
 export function createPermissionBodyState(

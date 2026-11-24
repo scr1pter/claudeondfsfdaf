@@ -125,3 +125,71 @@ test("connect_write and connect_cloud ask every time in the 1.99.111 and 1.99.11
     expect(PermissionPolicy.shownPatterns(permission, patterns)).toEqual([...patterns])
   }
 })
+
+// CW-07-oldclient-wider: every other ask today's policy never lets auto-accept answer that a 1.99.111 or 1.99.112
+// client's own policy does not know is published with the marker too, so those clients ask for it every time. Today's
+// answers stay the request's own: current clients and the engine decide on the shown patterns.
+test("every forced ask old clients do not know asks every time in the 1.99.111 and 1.99.112 clients once published", async () => {
+  const legacy = [
+    await import("./fixtures/199111/permission-policy"),
+    await import("./fixtures/199112/permission-policy"),
+  ]
+  const other = `${PermissionPolicy.TERMINAL_OTHER}pty_1`
+  const marked: [permission: string, patterns: string[]][] = [
+    ["connect_write", ["src/a.ts"]],
+    ["connect_cloud", ["hosted.review"]],
+    [PermissionPolicy.AGENT_MARKER, ["env -i vector trust prompts approve"]],
+    [PermissionPolicy.RESEARCH_KEEP, ["run_1"]],
+    [PermissionPolicy.TERMINAL_UNSANDBOXED, ["darwin"]],
+    ["bash", ["git status", `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}git status`]],
+    [PermissionPolicy.TERMINAL, [other]],
+    [PermissionPolicy.TERMINAL_INPUT, [other]],
+  ]
+  for (const [permission, patterns] of marked) {
+    const published = PermissionPolicy.publishedPatterns(permission, patterns)
+    expect(published).toEqual([...patterns, `after-web ${permission}`])
+    expect(PermissionPolicy.shownPatterns(permission, published)).toEqual(patterns)
+    for (const always of [[], ["*"], patterns]) {
+      // The gap: an old client's auto-accept answers the request's own patterns.
+      expect(legacy.some((policy) => policy.canAutoApprove(permission, always, patterns))).toBe(true)
+      for (const policy of legacy) {
+        expect(policy.canAutoApprove(permission, always, published)).toBe(false)
+        expect(policy.canAlwaysApprove(permission, always, published)).toBe(false)
+      }
+      // Today's auto-accept never answered it, on its own patterns or on the published ones.
+      expect(PermissionPolicy.canAutoApprove(permission, always, patterns)).toBe(false)
+      expect(PermissionPolicy.canAutoApprove(permission, always, published)).toBe(false)
+    }
+  }
+  // A terminal the agent did not open may still be allowed always on its own patterns, which is why the engine and
+  // current clients decide on the shown patterns: on the published ones Always would be gone.
+  const terminal = PermissionPolicy.TERMINAL
+  const sent = PermissionPolicy.publishedPatterns(terminal, [other])
+  expect(PermissionPolicy.canAlwaysApprove(terminal, [other], [other])).toBe(true)
+  expect(PermissionPolicy.canAlwaysApprove(terminal, [other], sent)).toBe(false)
+  const shown = PermissionPolicy.shownPatterns(terminal, sent)
+  expect(shown).toEqual([other])
+  expect(PermissionPolicy.canAlwaysApprove(terminal, [other], shown)).toBe(true)
+
+  // Every other request keeps its own patterns, and a last pattern that only reads like the marker stays shown.
+  const unmarked: [permission: string, patterns: string[]][] = [
+    ["edit", ["src/a.ts"]],
+    ["bash", ["git status"]],
+    ["unsandboxed_shell", ["darwin"]],
+    [PermissionPolicy.TERMINAL, [`${PermissionPolicy.TERMINAL_OWN}pty_1`]],
+    [PermissionPolicy.TERMINAL_INPUT, [`${PermissionPolicy.TERMINAL_OWN}pty_1`]],
+    [PermissionPolicy.WORKFLOW, [PermissionPolicy.workflowPattern("web")]],
+    ["webfetch", [`${PermissionPolicy.AFTER_WEB}https://example.com`]],
+    [PermissionPolicy.COMPUTER_SENSITIVE, ["app:macos:com.apple.notes"]],
+  ]
+  for (const [permission, patterns] of unmarked) {
+    expect(PermissionPolicy.publishedPatterns(permission, patterns)).toEqual(patterns)
+    const lookalike = [...patterns, `after-web ${permission}`]
+    expect(PermissionPolicy.shownPatterns(permission, lookalike)).toEqual(lookalike)
+  }
+  // A marked request whose own last pattern is the marker gets a second one, so the round trip stays exact.
+  const own = ["src/a.ts", "after-web connect_write"]
+  const twice = PermissionPolicy.publishedPatterns("connect_write", own)
+  expect(twice).toEqual([...own, "after-web connect_write"])
+  expect(PermissionPolicy.shownPatterns("connect_write", twice)).toEqual(own)
+})

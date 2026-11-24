@@ -86,12 +86,13 @@ not taken: it needs proof that every client reads through that boundary.
   (`packages/app/src/phone/remote/model.ts` `permissionView`) read `shownPatterns`.
 - New fixture `packages/schema/test/fixtures/199112/permission-policy.ts`: the shipped 1.99.112 source with a
   provenance line, as the 199111 fixture is. The 199111 fixture is unchanged.
-- Not changed, by ruling: the TUI prompt (`packages/tui/src/routes/session/permission.tsx`) lists patterns only for
-  `external_directory` and workflow asks, which are never marked, and decides "Always" on `canAlwaysApprove`, which is
-  false for both connect permissions either way; the CLI run prompt shows neither connect ask's patterns (it falls back
-  to "Call tool"); the optional `task/attention.ts` summary (a quiet note to the agent, which may now end with the
-  marker) is left as is. The app dock has no new unit test: its fixture (`session-permission-dock.test.tsx`) is outside
-  this branch's files; the shared `shownPatterns` is tested in schema and through the phone.
+- Not changed for these two permissions, by ruling: the TUI prompt (`packages/tui/src/routes/session/permission.tsx`)
+  lists patterns only for `external_directory` and workflow asks, which are never marked, and decides "Always" on
+  `canAlwaysApprove`, which is false for both connect permissions either way; the CLI run prompt shows neither connect
+  ask's patterns (it falls back to "Call tool"). Both change with CW-07-oldclient-wider below, where they matter. The
+  optional `task/attention.ts` summary (a quiet note to the agent, which may now end with the marker) is left as is.
+  The app dock has no new unit test: its fixture (`session-permission-dock.test.tsx`) is outside this branch's files;
+  the shared `shownPatterns` is tested in schema and through the phone.
 
 **Known effect.** A 1.99.111 or 1.99.112 client lists the raw `after-web connect_write` or `after-web connect_cloud`
 as a pattern. It still asks every time, which is the point.
@@ -114,12 +115,13 @@ as a pattern. It still asks every time, which is the point.
 - Pins moved to the published shape, each still an exact array, each red with
   `packages/engine/src/permission/index.ts` reverted: `packages/engine/test/connect/hub.test.ts` › "no rule, saved
   approval or auto-accept answers connect_cloud" (`["hosted.review", "after-web connect_cloud"]`, read from
-  `permissions.list()`); `packages/engine/test/connect/fix.test.ts` › "an agent's merge asks connect_write with the diff
-  before its edit ask, every time, and a no merges nothing" (`[path.join("src", "list.ts"), "after-web connect_write"]`,
-  read from `permissions.list()`); `packages/engine/test/connect/loop.test.ts` › "fix in a worktree: the child writes
-  only its owned files, has no network, and merging asks again with the diff" (the same pair, read from
-  `Permission.list()` by `answering`). The case before it in `hub.test.ts` ("an action declared cloud when the hub was
-  built asks connect_cloud on every hand-off…") reads the hub's own `call.ask` input and stays `["hosted.review"]`.
+  `permissions.list()`); `packages/engine/test/connect/fix.test.ts` › "an agent's merge asks connect_write with the
+  diff before its edit ask, every time, and a no merges nothing" (`[path.join("src", "list.ts"),
+  "after-web connect_write"]`, read from `permissions.list()`); `packages/engine/test/connect/loop.test.ts` › "fix in
+  a worktree: the child writes only its owned files, has no network, and merging asks again with the diff" (the same
+  pair, read from `Permission.list()` by `answering`). The case before it in `hub.test.ts` ("an action declared cloud
+  when the hub was built asks connect_cloud on every hand-off…") reads the hub's own `call.ask` input and stays
+  `["hosted.review"]`.
 - Mutations: (a) `index.ts` back to `patterns: request.patterns`: next.test and the hub, fix and loop pins go red.
   (b) `oldClientMarker` without its trailing space (`"after-web" + permission`): the schema case goes red (the legacy
   policies auto-approve again). (c) `shownPatterns` returns its input: the schema case's round trip and the phone case
@@ -137,6 +139,91 @@ engine and app.
 **Owner items.** Once this lands, the owner may drop the draft connect page's review bracket about the old-client gap
 (release checklist §2; website copy is the owner's, so it is not edited here).
 
+## 2026-11-23: CW-07-oldclient-wider, the other forced asks old clients do not know (`prompt_source` held)
+
+**Evidence (main `ab4b352d4`).** CW-07 "Left open" (1) already named `agent_marker`, `prompt_source` and
+`research_keep`. Today's schema `permission-policy.ts` makes a person answer `prompt_source` (:29), `agent_marker`
+(:36), `research_keep` (:47) and any shell ask with an `#after-screen ` pattern (`AFTER_SCREEN_COMMAND_PREFIX`, :105,
+added by engine `tool/shell.ts` `afterScreenPatterns`) every time, and `canAutoApprove` never answers
+`unsandboxed_terminal` (:144) or a `terminal`/`terminal_input` ask about a terminal the agent did not open (`other:`,
+`otherTerminal`, :147). The 1.99.111 policy knows none of these; the 1.99.112 policy knows only `research_keep`. So an
+old client's auto-accept could answer each of them.
+
+**Rulings (lead).** (1) The marker covers `agent_marker`, `research_keep`, `unsandboxed_terminal`, a shell ask carrying
+an `#after-screen ` pattern and a terminal ask carrying an `other:` pattern; an old client then asks every time and
+offers no Always for them (for a terminal the agent did not open that is stricter than before on old clients only).
+`computer_*` and `workflow` are never marked. (2) `prompt_source` is held from this branch: its marker moves three
+exact pins in two test files outside this branch's file list, `packages/engine/test/session/prompt-guard.test.ts`
+(:416 and :422, `toMatchObject` with a one-element `patterns` array read from `permission.list()`) and
+`packages/engine/test/task/isolation-merge-ask.test.ts` (:208, `toEqual([config])` on `permissions.list()` patterns).
+No open PR and no wave-B branch names either file. The follow-up is small: add `PROMPT_SOURCE` to `OLD_CLIENT_ASKS`,
+a row to the schema and next.test tables, and move those three pins to `[..., "after-web prompt_source"]` (still
+exact). Reported to the lead; until then a 1.99.111 or 1.99.112 client's auto-accept can still answer `prompt_source`.
+
+**Change.**
+
+- `packages/schema/src/permission-policy.ts`: `OLD_CLIENT_ASKS` adds `AGENT_MARKER`, `RESEARCH_KEEP` and
+  `TERMINAL_UNSANDBOXED`; `oldClientAsk(permission, patterns)` also marks a shell permission with an `#after-screen `
+  pattern and an `otherTerminal` ask. `shownPatterns` drops a trailing marker only when the rest still qualifies. Every
+  pattern test is "some pattern starts with", which the marker never does, so the round trip stays exact and a last
+  pattern that only reads like the marker is kept. Today's policy functions are unchanged.
+- `packages/engine/src/permission/index.ts`: a pending entry keeps the request's own patterns, and the reply decides on
+  them: `canAlwaysApprove` for an "always" answer, and `requiresApproval` and the rule match when that answer resolves
+  the session's other pending asks. On the published patterns an "always" on a terminal the agent did not open would
+  become "once", save nothing and leave that terminal's other ask pending.
+- `packages/tui/src/routes/session/permission.tsx`: "Allow always" is decided on `shownPatterns`, so the TUI still
+  offers it for a terminal the agent did not open.
+- `packages/engine/src/cli/cmd/run/permission.shared.ts`: the run prompt's patterns are `shownPatterns` (a shell ask
+  with no command in its metadata lists its patterns).
+- The desktop dock and the phone already show `shownPatterns` (CW-07-oldclient above).
+
+**Known effects.** An old client lists the raw marker. An ACP client no longer offers "Always" for a terminal the agent
+did not open: `packages/engine/src/acp/permission.ts`:73 decides that option with `canAlwaysApprove` on the published
+patterns, and that file is outside this branch's list (stricter, so left; lane pointer below). The engine still saves
+an "always" given from any other client. The auto-reject line of `vector run` (`cli/cmd/run.ts`) and the GitHub run
+log (`cli/cmd/github.run-helpers.ts`) print the published patterns, marker included.
+
+**Tests (red before).** "At `fea749bc5`" means the file as of the CW-07-oldclient commit.
+
+- `packages/schema/test/permission-policy.test.ts` › "every forced ask old clients do not know asks every time in the
+  1.99.111 and 1.99.112 clients once published": for each marked case and `always` `[]`, `["*"]` and the own patterns,
+  an old policy auto-approves the own patterns (the gap), both refuse auto and Always on the published ones, and
+  today's auto-accept refuses both; a terminal the agent did not open keeps Always on its shown patterns and loses it
+  on the published ones; eight unmarked cases (an ordinary edit and shell command, `unsandboxed_shell`, the agent's own
+  terminal, an elevated workflow, an after-web address and a computer ask) keep their patterns, a look-alike last
+  pattern included; a marked request whose own last pattern is the marker round-trips. Red with
+  `packages/schema/src/permission-policy.ts` at `fea749bc5`.
+- `packages/engine/test/permission/next.test.ts` › "ask - publishes an ask old clients do not know with the old-client
+  marker in list() and the asked event" (new rows for the five kinds, and the agent's own terminal unmarked): red with
+  `packages/schema/src/permission-policy.ts` at `fea749bc5`.
+- `packages/engine/test/permission/next.test.ts` › "reply - always on a terminal the agent did not open saves its rule
+  and answers its other ask": red with `packages/engine/src/permission/index.ts` at `fea749bc5` (the reply answers
+  "once", saves no rule, and the second ask stays pending).
+- `packages/app/src/phone/remote/permission-view.test.ts` › "a terminal the agent did not open and a kept research run
+  list their own patterns": red with `packages/schema/src/permission-policy.ts` at `fea749bc5`.
+- `packages/engine/test/cli/run/permission-marker.test.ts` (new) › "a shell ask after the screen was read lists its
+  own patterns, never the marker": red with `packages/engine/src/cli/cmd/run/permission.shared.ts` at `fea749bc5` (an
+  extra `- after-web bash` line).
+- The TUI change has no unit test (a prompt test needs the opentui renderer, and the TUI test files are outside this
+  branch's list); the schema case pins the rule it relies on.
+- Mutations: (a) drop `AGENT_MARKER` from `OLD_CLIENT_ASKS` (the spec named `prompt_source`, which is held): the schema
+  table case and the next.test publishing case go red. (b) `shownPatterns` without the `oldClientAsk(permission, own)`
+  check: the schema case's look-alike rows and the phone and CLI look-alike cases go red. (c) the reply's
+  `existing.patterns` back to `existing.info.patterns`: the next.test reply case goes red.
+
+**Commands** (one file at a time, holding the Bun turn): `cd packages/schema && bun test --timeout 30000
+test/permission-policy.test.ts`; `cd packages/engine && bun test --timeout 30000 test/permission/next.test.ts`, then
+`test/cli/run/permission-marker.test.ts`, `test/computer/shell-after-screen.test.ts` and `test/tool/terminal.test.ts`
+(both read the real Permission service in places; neither asserts these published patterns, so neither is edited);
+`cd packages/app && bun test --timeout 30000 --preload ./happydom.ts src/phone/remote/permission-view.test.ts`; then
+typecheck schema, engine, app and tui.
+
+**Lane pointers to fold back.** ACP's "Always" option for a terminal the agent did not open
+(`packages/engine/src/acp/permission.ts`:73 could pass `PermissionPolicy.shownPatterns(...)`), and the `prompt_source`
+follow-up above.
+
+**Docs.** A dated pointer in `connected-workspace-deviations.md` beside the CW-07-oldclient one.
+
 ## Restore hashes
 
 After each mutation, restore the file and compare its sha256 with the one below (the file as of the newest commit that
@@ -145,6 +232,7 @@ changed it on this branch).
 | File | sha256 |
 |---|---|
 | `packages/core/src/github-agents.ts` | `7e6ce1497db20c58f48f8d198ee6ab6950b118738fe012fb145da5537425ad5b` |
-| `packages/engine/src/permission/index.ts` | `06e595b0c1a3ab9e9b985a5d0da6c722e6831295d6c76b459e4169de7577c778` |
-| `packages/schema/src/permission-policy.ts` | `7e97ed944dcdb945ba5a9b9babcd42f5a41365b583848ec92921d0c29c865f92` |
+| `packages/engine/src/permission/index.ts` | `301e6f9a5326b3ad59656db13dd61726893763f004910444a3fe263069c24a12` |
+| `packages/schema/src/permission-policy.ts` | `1685b4927527cdf3ecf22986903214dc3b73e8259503ae995a33c5d01cbdbd3c` |
 | `packages/app/src/phone/remote/model.ts` | `431bd1090b5189eeff807545ec6e7e54c6d385091fd3da1a81118560621cd4ef` |
+| `packages/engine/src/cli/cmd/run/permission.shared.ts` | `8a8c8c468140ae9d38e8661a45eb9ff51030d62df7aa840d730b10ab94494561` |

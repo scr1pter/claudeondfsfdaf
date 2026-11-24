@@ -785,8 +785,8 @@ it.instance(
 )
 
 // CW-07: a 1.99.111 or 1.99.112 client decides with its own copy of the permission policy, which knows neither
-// connect_write nor connect_cloud. Published with the old-client marker, that client asks every time; an ordinary ask
-// keeps its own patterns.
+// connect_write nor connect_cloud, nor the other asks below that today's policy never lets auto-accept answer.
+// Published with the old-client marker, that client asks every time; an ordinary ask keeps its own patterns.
 it.instance(
   "ask - publishes an ask old clients do not know with the old-client marker in list() and the asked event",
   () =>
@@ -809,9 +809,17 @@ it.instance(
           }),
         )
 
+      const screen = `${PermissionPolicy.AFTER_SCREEN_COMMAND_PREFIX}ls`
       const cases: [permission: string, patterns: string[], published: string[]][] = [
         ["connect_write", ["src/a.ts"], ["src/a.ts", "after-web connect_write"]],
         ["connect_cloud", ["hosted.review"], ["hosted.review", "after-web connect_cloud"]],
+        ["agent_marker", ["env -i ls"], ["env -i ls", "after-web agent_marker"]],
+        ["research_keep", ["run_1"], ["run_1", "after-web research_keep"]],
+        ["unsandboxed_terminal", ["darwin"], ["darwin", "after-web unsandboxed_terminal"]],
+        ["bash", ["ls", screen], ["ls", screen, "after-web bash"]],
+        ["terminal", ["other:pty_1"], ["other:pty_1", "after-web terminal"]],
+        ["terminal_input", ["other:pty_1"], ["other:pty_1", "after-web terminal_input"]],
+        ["terminal", ["own:pty_1"], ["own:pty_1"]],
         ["edit", ["src/a.ts"], ["src/a.ts"]],
       ]
       for (const [index, [permission, patterns, published]] of cases.entries()) {
@@ -829,6 +837,42 @@ it.instance(
         yield* rejectAll()
         yield* Fiber.await(fiber)
       }
+    }),
+  { git: true },
+)
+
+// CW-07: a terminal the agent did not open is published with the old-client marker, but the reply decides on the
+// request's own patterns: "always" still saves the terminal's rule and answers that terminal's other ask.
+it.instance(
+  "reply - always on a terminal the agent did not open saves its rule and answers its other ask",
+  () =>
+    Effect.gen(function* () {
+      const permission = yield* Permission.Service
+      const before = yield* permission.approved()
+      const pattern = `${PermissionPolicy.TERMINAL_OTHER}pty_1`
+      const request = (id: string) => ({
+        id: PermissionV1.ID.make(id),
+        sessionID: SessionID.make("session_terminal"),
+        permission: PermissionPolicy.TERMINAL,
+        patterns: [pattern],
+        metadata: {},
+        always: [pattern],
+        ruleset: [],
+      })
+      const a = yield* ask(request("per_terminal_a")).pipe(Effect.forkScoped)
+      const b = yield* ask(request("per_terminal_b")).pipe(Effect.forkScoped)
+      expect((yield* waitForPending(2)).map((item) => item.patterns)).toEqual([
+        [pattern, "after-web terminal"],
+        [pattern, "after-web terminal"],
+      ])
+      yield* reply({ requestID: PermissionV1.ID.make("per_terminal_a"), reply: "always" })
+      expect(yield* list()).toEqual([])
+      expect(yield* permission.approved()).toEqual([
+        ...before,
+        { permission: PermissionPolicy.TERMINAL, pattern, action: "allow" },
+      ])
+      expect(yield* Fiber.join(a)).toBe("always")
+      expect(yield* Fiber.join(b)).toBe("always")
     }),
   { git: true },
 )

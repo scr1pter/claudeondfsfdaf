@@ -160,15 +160,27 @@ export function otherTerminal(permission?: string, patterns?: readonly string[])
 export const CLOUD_UNREAD = "vector_cloud_unread"
 
 /**
- * Asks today's engine makes a person answer every time that the 1.99.111 and 1.99.112 clients' own copies of this
- * policy do not know, so their auto-accept or "Always allow" could answer them (CW-07): connected tools' fix and cloud
- * hand-off. Computer permissions and workflows are never marked: those clients already ask for them every time.
+ * Permissions today's policy never lets auto-accept answer that the 1.99.111 and 1.99.112 clients' own copies of it do
+ * not know, so their auto-accept or "Always allow" could answer them (CW-07): connected tools' fix and cloud hand-off,
+ * commands that drop the agent marker, keeping research (unknown to 1.99.111) and starting a terminal outside the shell
+ * sandbox. A shell command after the screen was read and a terminal ask about a terminal the agent did not open are
+ * marked by their patterns (oldClientAsk). Computer permissions and workflows are never marked: those clients already
+ * ask for every `computer_*` permission, the desktop requires a computer ask's single pattern, and an elevated workflow
+ * already carries an AFTER_WEB pattern.
  */
-const OLD_CLIENT_ASKS = new Set([...CONNECT_ALWAYS])
+const OLD_CLIENT_ASKS = new Set([...CONNECT_ALWAYS, AGENT_MARKER, RESEARCH_KEEP, TERMINAL_UNSANDBOXED])
 
-function oldClientAsk(permission: string) {
+// Whether a request with these own patterns is published with the old-client marker. Every pattern test here is "some
+// pattern starts with", which the marker itself never does, so shownPatterns can tell a marked request from one whose
+// own last pattern only reads like the marker.
+function oldClientAsk(permission: string, patterns: readonly string[]) {
   if (permission.startsWith("computer_") || permission === WORKFLOW) return false
-  return OLD_CLIENT_ASKS.has(permission)
+  return (
+    OLD_CLIENT_ASKS.has(permission) ||
+    (SHELL_PERMISSIONS.has(permission) &&
+      patterns.some((pattern) => pattern.startsWith(AFTER_SCREEN_COMMAND_PREFIX))) ||
+    otherTerminal(permission, patterns)
+  )
 }
 
 /** The pattern a published old-client ask ends with: `after-web <permission>`, as `after-web connect_write`. */
@@ -178,19 +190,21 @@ export function oldClientMarker(permission: string) {
 
 /**
  * The patterns the engine publishes for a request, in Permission.list() and Event.Asked. An old-client ask
- * (OLD_CLIENT_ASKS) gets `oldClientMarker(permission)` as its last pattern: clients from before CW-07 ask every time,
- * with no "Always allow", for any pattern starting with AFTER_WEB, so their auto-accept never answers it. Every other
+ * (oldClientAsk) gets `oldClientMarker(permission)` as its last pattern: clients from before CW-07 ask every time, with
+ * no "Always allow", for any pattern starting with AFTER_WEB, so their auto-accept never answers it. Every other
  * request keeps its own patterns. The marker is always added, so shownPatterns gives back exactly the request's own
- * patterns. Rules are evaluated on the request's own patterns, never on these.
+ * patterns. Rules and this policy's answers are taken on the request's own patterns, never on these: on the published
+ * ones, canAlwaysApprove is false for a terminal the agent did not open, which a current client may still allow always.
  */
 export function publishedPatterns(permission: string, patterns: readonly string[]): string[] {
-  return oldClientAsk(permission) ? [...patterns, oldClientMarker(permission)] : [...patterns]
+  return oldClientAsk(permission, patterns) ? [...patterns, oldClientMarker(permission)] : [...patterns]
 }
 
 /** A request's own patterns from its published ones, without the old-client marker: what current clients show. */
 export function shownPatterns(permission: string, patterns: readonly string[]): string[] {
-  return oldClientAsk(permission) && patterns[patterns.length - 1] === oldClientMarker(permission)
-    ? patterns.slice(0, -1)
+  const own = patterns.slice(0, -1)
+  return patterns[patterns.length - 1] === oldClientMarker(permission) && oldClientAsk(permission, own)
+    ? own
     : [...patterns]
 }
 

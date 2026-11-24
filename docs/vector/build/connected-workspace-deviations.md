@@ -2318,3 +2318,13 @@ Docs only. PR #38 merged as `7e440a27` on 16 Nov.
   `publishedPatterns`), which those clients' own `requiresApproval` asks every time, with no Always. The rules still read
   the request's own patterns, and the desktop dock and the phone show them (`shownPatterns`). Such a client lists the
   raw marker. Tests, mutations and the files not changed: v2-p0/connect-permission-rulings.md.
+
+## 2026-11-23 — CW-07: old clients also ask every time for the agent marker, kept research, unsandboxed terminals, commands after the screen and other terminals
+
+- Branch `connect-permission-rulings`, lead ruling. Extends the entry above to the rest of CW-07 "Left open" (1)'s
+  class: `agent_marker`, `research_keep`, `unsandboxed_terminal`, a shell ask with an `#after-screen ` pattern and a
+  terminal ask with an `other:` pattern are published with the marker too. The engine's reply and the TUI's "Allow
+  always" decide on the request's own patterns, so a terminal the agent did not open may still be allowed always.
+  `prompt_source` is held: its marker moves pins in `test/session/prompt-guard.test.ts` and
+  `test/task/isolation-merge-ask.test.ts`, outside the branch's files, so it is a follow-up for the lead. Details:
+  v2-p0/connect-permission-rulings.md.

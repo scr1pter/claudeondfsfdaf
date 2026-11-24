@@ -37,6 +37,8 @@ export interface Interface {
 
 interface PendingEntry {
   info: PermissionV1.Request
+  /** The request's own patterns, which the reply decides on. `info.patterns` may end with the old-client marker. */
+  patterns: readonly string[]
   deferred: Deferred.Deferred<Answer, PermissionV1.RejectedError | PermissionV1.CorrectedError>
 }
 
@@ -115,7 +117,8 @@ const layer = Layer.effect(
 
         const id = request.id ?? PermissionV1.ID.ascending()
         // What list() returns and Event.Asked carries: an ask a 1.99.111 or 1.99.112 client's own policy does not know
-        // ends with a marker that makes that client ask every time (CW-07). The rules above read the request's own.
+        // ends with a marker that makes that client ask every time (CW-07). The rules above, and the reply below, read
+        // the request's own patterns.
         const info: PermissionV1.Request = {
           id,
           sessionID: request.sessionID,
@@ -128,7 +131,7 @@ const layer = Layer.effect(
         yield* Effect.logInfo("asking", { id, permission: info.permission, patterns: info.patterns })
 
         const deferred = yield* Deferred.make<Answer, PermissionV1.RejectedError | PermissionV1.CorrectedError>()
-        pending.set(id, { info, deferred })
+        pending.set(id, { info, patterns: request.patterns, deferred })
         yield* events.publish(Event.Asked, info)
         return yield* Deferred.await(deferred).pipe(
           // A stopped asker withdraws its request so clients do not show a stale prompt.
@@ -153,7 +156,7 @@ const layer = Layer.effect(
       if (!existing) return yield* new PermissionV1.NotFoundError({ requestID: input.requestID })
       const reply =
         input.reply === "always" &&
-        !PermissionV2.canAlwaysApprove(existing.info.permission, existing.info.always, existing.info.patterns)
+        !PermissionV2.canAlwaysApprove(existing.info.permission, existing.info.always, existing.patterns)
           ? "once"
           : input.reply
 
@@ -201,8 +204,8 @@ const layer = Layer.effect(
 
       for (const [id, item] of pending.entries()) {
         if (item.info.sessionID !== existing.info.sessionID) continue
-        if (PermissionPolicy.requiresApproval(item.info.permission, item.info.always, item.info.patterns)) continue
-        const ok = item.info.patterns.every(
+        if (PermissionPolicy.requiresApproval(item.info.permission, item.info.always, item.patterns)) continue
+        const ok = item.patterns.every(
           (pattern) => evaluate(item.info.permission, pattern, approved).action === "allow",
         )
         if (!ok) continue

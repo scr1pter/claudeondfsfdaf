@@ -22,8 +22,21 @@ describe("an ask published with the old-client marker, on the phone", () => {
     expect(view("connect_write", write)).toMatchObject({ detail: "src/a.ts\nsrc/b.ts" })
   })
 
+  test("a terminal the agent did not open and a kept research run list their own patterns", () => {
+    const other = PermissionPolicy.publishedPatterns("terminal", ["other:pty_1"])
+    expect(other).toEqual(["other:pty_1", "after-web terminal"])
+    expect(view("terminal", other, { action: "read", id: "pty_1", title: "zsh" })).toMatchObject({
+      detail: "other:pty_1",
+    })
+    const kept = PermissionPolicy.publishedPatterns("research_keep", ["run_1"])
+    expect(view("research_keep", kept, { runID: "run_1", question: "Which cache?" })).toMatchObject({ detail: "run_1" })
+  })
+
   test("an ask the engine never marks keeps every pattern, one that reads like the marker included", () => {
     expect(view("edit", ["src/a.ts", "after-web edit"])).toMatchObject({ detail: "src/a.ts\nafter-web edit" })
+    expect(view("terminal", ["own:pty_1", "after-web terminal"])).toMatchObject({
+      detail: "own:pty_1\nafter-web terminal",
+    })
     expect(view("connect", ["vectorscope.review", "after-web connect"])).toMatchObject({
       detail: "vectorscope.review\nafter-web connect",
     })
