@@ -91,6 +91,46 @@ file stays on the branch, since the tests name `unreadableSwitches`.
 **Mutation (to run).** Revert the dashboard's inner `Promise.allSettled` to `Promise.all` (and the two lines after it to
 `values[2].value`): the new owner case goes red.
 
+## 2026-11-21, codium-doc-annotations: the guards table names `everywhere` (A39 part held, see below)
+
+**The gap.** `docs/vector/owner-actions/codium-owner-guards.md` had no `everywhere` row in its runtime switches table,
+although `SWITCH_NAMES` lists `everywhere` with `on`, `no-new` and `stop`. `codium-a39-remote-relay-notes.md` still
+says `job-offer` answers 501 (EV-06 built the forwarding) and describes `presence` without EV-05's `reason`. Both were
+requests to Codium in `vector-everywhere-deviations.md` (EV-05 and EV-06, "Request to Codium").
+
+**The change.**
+
+- Guards table: a new `everywhere` row ("`no-new` refuses new Vector everywhere jobs; `stop` also ends running and
+  waiting ones. Jobs run only while `VECTOR_EVERYWHERE_ENABLED` is set. Either value hides the `everywhere` perk.", use
+  it for "A Vector everywhere incident", pointing to the platform guides' "Turning it off"). The wording follows the
+  owner page's own detail line and `vector-everywhere-deviations.md` :69. The triage's draft said only `stop` hides the
+  perk; `listedPerks` lists a perk only while its switch reads `on`, so both `no-new` and `stop` hide it, and the row
+  says so.
+- The `perk-off:<id>` row notes that the `everywhere` perk also leaves under `no-new` or `stop`.
+- A short paragraph under the table describes P1-2's owner-visible behaviour: an unreadable switch shows as Unreadable
+  with its setter, setting a value rewrites it, the pages treat it as off for its own perks only, and an unreadable
+  `codium` switch or perk-off list still takes every perk off.
+- A39 notes: **held, 2026-11-25.** The draft added dated one-line annotations to
+  `docs/vector/build/codium-a39-remote-relay-notes.md` (the Internal API row: job-offer forwards since EV-06 and
+  presence's optional `reason` since EV-05; the `internal.test.ts` and `relay.test.ts` rows; the "CI only" smoke
+  paragraph). Codex's open draft PR #160 (estimate-cache-fence) touches that file, and the binding rules forbid
+  editing a file an open PR touches, so the annotations are left out of this branch and listed under "Lane pointers
+  to fold back". Re-read on origin/main `c89a69bd1`: #97's relay-body-limit section did not rewrite the stale lines,
+  which still say "`job-offer` answers 501" in the Internal API row, the `internal.test.ts` row ("job-offer 501") and
+  the "CI only" paragraph.
+
+**Test.** New `packages/web/test/codium-owner-guards-doc.test.ts` (no open PR and no other cl- branch names it):
+
+- "the guards table has a row naming every Codium runtime switch": every `SWITCH_NAMES` entry is a backticked name in
+  the first cell of a row of the "Runtime switches" table.
+- "a switch that takes no-new and stop says what each one does in its row": for each switch whose `SWITCH_VALUES`
+  include `no-new` (`hosted`, `everywhere`), its row's "Off means" cell names `no-new` and `stop`.
+
+**Red-before (to run).** Restore `docs/vector/owner-actions/codium-owner-guards.md` from origin/main: both cases fail
+(`everywhere` is missing; the second finds no row for it).
+
+**Mutation (to run).** Delete the `everywhere` row: the first case goes red with `["everywhere"]`.
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/vector-everywhere-deviations.md`, under the EV-08 "Request to Codium" bullet (about :702):
@@ -98,3 +138,13 @@ file stays on the branch, since the tests name `unreadableSwitches`.
   on its own, so a corrupt `everywhere` record hides only the everywhere perk; `perks-off` and `codium` still fail
   closed. The owner dashboard lists unreadable switches in `unreadableSwitches`. See
   `v2-p0/cl-codium-server-fixes.md`." (Not written here: branch `cl-v2-records` edits that file this wave.)
+- `docs/vector/build/codium-a39-remote-relay-notes.md` (held by Codex's open draft PR #160): the codium-doc-annotations
+  A39 annotations, to write once #160 merges or no longer touches the file. At the Internal API row: "2026-11-25:
+  `job-offer` forwards a signed offer to the laptop since EV-06, and `presence` reflects kills and suspensions with
+  an optional `reason` since EV-05 (see `vector-everywhere-deviations.md`, "2026-11-15, EV-06" and EV-05)."; at the `internal.test.ts` row: "job-offer forwarding (EV-06)" in
+  place of "job-offer 501"; at the `relay.test.ts` row: the reserved `job.offer` is a client's frame, the server's
+  signed `job-offer` forwards; at the "CI only" paragraph: the same dated note in place of "`job-offer` answers 501".
+- `docs/vector/build/vector-everywhere-deviations.md`, under the EV-05 and EV-06 "Request to Codium (or the lead)"
+  bullets: "The owner guards row for `everywhere` landed on 2026-11-25 in branch cl-codium-server-fixes; the A39 notes
+  annotations wait on open PR #160." The other anchors EV-06 lists (MODEL-PLANS.md :127, codium-deviations.md
+  :882-883, codium-build-spec.md :539 and :801) are outside this branch's files.
