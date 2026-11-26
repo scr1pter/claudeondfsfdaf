@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { ModelPlans, usageStrip, type ModelPlansPreview } from "../src/components/marketing/account/ModelPlans"
+// A namespace import (2026-11-25, cl-share-revalidate): on a page without the strip, the render cases fail because no
+// strip is drawn, not because a named export is missing at link time.
+import * as Account from "../src/components/marketing/account/ModelPlans"
+
+type ModelPlansPreview = Account.ModelPlansPreview
+const { ModelPlans } = Account
 
 // website-cli-codium-polish: the account page's usage history strip (A32), from status's `history`: each UTC date's
 // share of this month as a whole percent, as the desktop's Settings → Usage draws it. Percentages only, never tokens or
@@ -54,7 +59,7 @@ describe("account usage history strip", () => {
   })
 
   test("the strip ends on the newest date, marks dates before the period and scales bars to the busiest day", () => {
-    const days = usageStrip(history)!
+    const days = Account.usageStrip(history)!
     expect(days).toHaveLength(31)
     expect(days[days.length - 1]).toMatchObject({ day: "2026-11-04", period: true, height: 0 })
     expect(days.find((day) => day.day === "2026-11-03")).toMatchObject({ period: true, height: 100 })
@@ -62,13 +67,13 @@ describe("account usage history strip", () => {
     expect(days.find((day) => day.day === "2026-11-02")).toMatchObject({ height: 1 })
     expect(days[0]).toEqual({ day: "2026-10-05", label: "Oct 5: before this period", period: false, height: 0 })
     // A date inside the period without a share reads as not available, not as zero.
-    const gap = usageStrip([history[0], history[2]])!
+    const gap = Account.usageStrip([history[0], history[2]])!
     expect(gap.find((day) => day.day === "2026-11-02")).toMatchObject({
       label: "Nov 2: not available",
       period: true,
       height: 0,
     })
-    expect(usageStrip(undefined)).toBeUndefined()
-    expect(usageStrip("2026-11-01")).toBeUndefined()
+    expect(Account.usageStrip(undefined)).toBeUndefined()
+    expect(Account.usageStrip("2026-11-01")).toBeUndefined()
   })
 })

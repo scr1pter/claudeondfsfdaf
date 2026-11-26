@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { ModelPlans } from "@vectordevai/core/model-plans"
-import { codiumVoteLine } from "../../src/cli/cmd/codium"
+import * as Codium from "../../src/cli/cmd/codium"
 import { codiumLines, modelForOutput } from "../../src/cli/cmd/models"
 import { fromModelPlans } from "../../src/provider/provider"
 
@@ -87,7 +87,9 @@ test("vector codium names the roadmap vote only when the signed-in plan includes
   }
   const status = (body: Record<string, unknown>) => ModelPlanStatus.fromRemote(remote, { ...remote, ...body })
   const voting = status({ listed: ["vote"], entitlements: { vote: true, nominate: false } })
-  expect(codiumVoteLine(voting)).toBe("Your plan includes the roadmap vote: open Settings › Roadmap vote in Vector.")
+  expect(Codium.codiumVoteLine(voting)).toBe(
+    "Your plan includes the roadmap vote: open Settings › Roadmap vote in Vector.",
+  )
   // Not listed, not included, or listed without the plan's answer: no line.
   for (const body of [
     {},
@@ -95,7 +97,7 @@ test("vector codium names the roadmap vote only when the signed-in plan includes
     { listed: [], entitlements: { vote: true } },
     { listed: ["vote"] },
   ])
-    expect(codiumVoteLine(status(body))).toBeUndefined()
+    expect(Codium.codiumVoteLine(status(body))).toBeUndefined()
   // Signed out, a status that could not be read, or no plan: no line either.
   const signedOut = {
     signedIn: false,
@@ -105,8 +107,8 @@ test("vector codium names the roadmap vote only when the signed-in plan includes
     empty: false,
     low: false,
   }
-  expect(codiumVoteLine(signedOut)).toBeUndefined()
-  expect(codiumVoteLine({ ...voting, error: "Vector could not load your Codium usage." })).toBeUndefined()
-  expect(codiumVoteLine({ ...voting, plan: undefined })).toBeUndefined()
-  expect(codiumVoteLine(voting)).not.toMatch(/\d|credit|\$|token/i)
+  expect(Codium.codiumVoteLine(signedOut)).toBeUndefined()
+  expect(Codium.codiumVoteLine({ ...voting, error: "Vector could not load your Codium usage." })).toBeUndefined()
+  expect(Codium.codiumVoteLine({ ...voting, plan: undefined })).toBeUndefined()
+  expect(Codium.codiumVoteLine(voting)).not.toMatch(/\d|credit|\$|token/i)
 })
