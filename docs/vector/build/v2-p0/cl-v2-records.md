@@ -100,3 +100,20 @@ Reuses draft `654e521b3` (partial, `--no-commit`).
 **Not called closed here.** Only what is on main is folded. Gates that code branches still open will close (the production repository port, EV-30's live mode read, EV-23's summaries, `CONTINUE_NOTE`, the socket filter and the rest) keep their open wording.
 
 **Tests.** Docs only; no red-before test applies. `everywhere-lane.test.ts` names the deviations log as a lane path but does not read its text.
+
+## 2026-11-25, OWNER-6 Q13-R-A6-laptop-first (free part): no GitHub laptop-first in v2
+
+Reuses draft `84fa972ab` (partial).
+
+**State on main.** No laptop-first exists. The owner's Q13 answer of 2026-11-11 (`owner-actions/vector-everywhere-github.md`, "Before you start") is "GitHub laptop-first only if @vector agrees", so the remaining call is @vector's, which is the lead's now. Every binding says `laptopFirst: false`, and the handoff answers 501, 404 or `{handled: false}` (the same guide). Before laptop-first could run, EV-31's Left open also needs the handoff's IP rate limit and switch order, and the desktop's GitHub calls (thread read, private check, draft PR), which are not wired.
+
+**Lead ruling (2026-11-25; first drafted 2026-11-23).** Q13/R-A6: no laptop-first in v2. @vector's route job gets no `id-token: write` and no `laptopFirst` option. Revisit after the EV-31 handoff hardening (the IP rate limit and the switch order) and the EV-31 desktop push path (the GitHub thread, private check, draft PR, git auth and `github` egress labels) are built. The owner can overrule this. No availability wording anywhere.
+
+**What changed.**
+
+- `docs/vector/owner-actions/vector-everywhere-github.md`: one dated line under the "Laptop-first waits for @vector's R-A6" bullet in "Before you start": @vector's answer for v2 is no, R-A6 is not built in v2, the handoff keeps its answers, and the owner can overrule it. It says nothing is available and moves no pinned text: `packages/web/test/everywhere-docs.test.ts` reads this guide (the shared headings, "Before you start" for `` `LAPTOP_ROUTE_WIRED` `` and `` `OFFER_KEYS` `` and "Ruling on (a)", "Turning it on" for `` `HANDOFF_UNAVAILABLE` `` and "Do not add `github` to `VECTOR_EVERYWHERE_PLATFORMS`", and `HANDOFF_UNAVAILABLE` and `Q13` anywhere), and each of those strings is unchanged and still present. The line has no backticked repository path or relative link (the test resolves those), no email-like text and none of the test's denied words.
+- `vector-everywhere-deviations.md`: a dated pointer under EV-31, Left open, "R-A6 and Q13" (the draft's line), and, as the plan asks, dated pointers under the two "until Q13" lines it names (`:677` and `:3020` on `c89a69bd1`; `:679` and `:3028` before this commit): "GitHub alone does not count" (EV-15) and EV-21 (g), "The docs promise only the laptop route".
+
+**Dropped from the draft.** Its `vector-everywhere-handoff.md` hunk (activation step 8 carrying the ruling): open pull requests hold that file; listed under "Lane pointers to fold back". Its `v2-p0/v2-docs-foldback.md` hunk: this section replaces it.
+
+**Tests.** Docs only; no red-before test applies. `packages/web/test/everywhere-docs.test.ts` is owed with the Bun turn, to confirm no pin moved.
