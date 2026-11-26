@@ -9,6 +9,7 @@ This is a checklist, not authorization to turn Connect on, publish a page, add a
 - **Preconditions.** The release checklist's blockers B1 to B8 (§1.1), each cleared or explicitly accepted. B1 (reviews are Linux-only), B4 (repair held, and the app's repair option that only reports) and B8 (Hands and @vector rows, and the two flag readers' disagreement) need a decision of their own.
 - **On yes.** One owner commit changes the two lines in the release checklist §4, under its requirements (the same answer from both readers for every value in its matrix, and the default-off pins updated in the same commit). Then remove the PUB-2 version sentence and regenerate `config.json`, publish the page and nav (§4 below), write the release notes, and run the full CI.
 - **On no.** Nothing changes: Connect stays dormant, and the lane's tests keep it so.
+- _25 Nov 2026 (branch `cl-connect-rulings`, lead ruling of 21 Nov 2026):_ no status-only rows (Codium ops, Remote, cloud workspace) in the Connected tools list for v2; revisit in the redesign. The list keeps the members connect registers (VectorScope, Hands and @vector on GitHub) and the tool-reached ones. This does not answer Q1.
 
 ## 2. Q6: who owns the review start routes and the request ledger
 

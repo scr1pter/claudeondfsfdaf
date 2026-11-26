@@ -103,3 +103,22 @@ under "Lane pointers to fold back".
 
 **Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
 the repository root.
+
+## 2026-11-25: registry-ops-rows, no status-only rows in v2 (lead ruling of 2026-11-21)
+
+**Evidence (main `c89a69bd1`).** The Connected tools list is built from the members `connect/adapters/index.ts`
+registers (VectorScope, Hands and the GitHub agent) and the tool-reached members (`schema/src/connect.ts` `Reach`); it
+has no Codium ops (On Call, Release Guard, Ship Desk), Remote or cloud-workspace rows. `connected-workspace-spec.md` §5
+lists Codium ops as "status only" once a design for Vector everywhere exists.
+
+**Ruling (lead, safest; the redesign owns the surfaces).** No status-only rows in v2: the list shows only members
+connect can describe from this computer. Rows for Codium ops, Remote and cloud workspaces are revisited in the
+redesign, which owns the Connected tools surfaces. No code, adapter or UI changes. This closes OWNER-18 for v2.
+
+**Docs.** `owner-actions/connected-tools.md` §1, beside its description of the Connected tools card (dated line, as the
+branch spec words it). The draft (`338f6eedd`) wrote only a `connected-workspace-deviations.md` pointer, which open PRs
+hold, so it was not picked; this section and the dated line replace it, and the pointer is under "Lane pointers to fold
+back".
+
+**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
+the repository root.
