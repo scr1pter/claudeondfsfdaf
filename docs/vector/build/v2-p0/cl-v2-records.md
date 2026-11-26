@@ -133,3 +133,15 @@ Reuses draft `bf0e86400` (partial). Drafted 2026-11-21 on wave-B branch `codium-
 **What changed.** `codium-p2-repairs.md`: the review section, with its record pointer changed from `v2-p0/codium-server-review.md` to this entry, and the dated re-check. `codium-deviations.md`, which no open pull request holds now (the draft listed this as a lane pointer because `codium-run-headroom` held it; that merged as #81): one dated sub-bullet under "Phase reviews still to run" and one dated line after the 8 Nov "Deferred" sentence, each pointing to the review.
 
 **Tests.** Docs only; no red-before test applies. A finding would have been recorded and reported, never fixed here.
+
+## 2026-11-25, hosted-spend-route-drift: §4.19 lists a route that was never built
+
+Reuses draft `e116ea93a` (partial; drafted 2026-11-21 on `codium-server-review`). Its `v2-p0/codium-server-review.md` hunk is this section.
+
+**The drift.** `codium-build-spec.md` §4.19 ("Services") lists `/api/hosted/{..., spend, ...}`. The route was never built: A53 recorded the drop (`codium-a53-hosted-sessions-notes.md`, "Not done"; `codium-deviations.md`, "Not built"), and `api/hosted/` on main holds no `spend` route. The hosted Vercel team's spend webhook is A13's `POST /api/owner/spend-vercel`, whose `team.kind === "hosted"` branch escalates the hosted switch to `no-new` at 75% and `stop` at 100% (`api/owner/spend-vercel.ts`, read again on this branch's base).
+
+**The change.** One dated note under §4.19's "Services" line saying so. The list itself is left as written, so the note reads against it.
+
+**Lead ruling (2026-11-25; first drafted 2026-11-21).** No alias route: a new public route is more surface for no gain.
+
+**Tests.** Docs only; no red-before test applies. `codium-build-spec.md` is not a tokenomics, benchmark, dataset or budget file, and no open pull request touches it (checked 2026-11-25).
