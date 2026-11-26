@@ -183,6 +183,107 @@ gets `https://example.com./x`; the route case finds `https://shop.example.com./h
 **Mutation (to run).** Remove `url.hostname = host`: both R46-13 cases go red. `test/ops-screens.test.ts` stays green
 either way (to run, as a regression).
 
+## 2026-11-21, P1-10 hosted-14-day-email-notice: the kept disks' 14-day notice is emailed once
+
+Drafted on the unpushed branch `codium-server-review` (`f65a4206c`, entry `v2-p0/codium-server-review.md`); only its
+P1-10 section is kept here. Its other items wait elsewhere: hosted-r12 needs `api/_lib/hosted-sessions.ts`, which
+Codex's open draft PR #160 touches; the A15/A16 phase review and the hosted spend route records belong to branch
+`cl-v2-records`.
+
+**The gap.** §4.4 (`codium-build-spec.md:354`, `packages/schema/src/hosted.ts:54`) keeps an ended plan's disks "14
+days for download (with a notice)". `applyHostedTransition` set the deletion date (`hosted:disk-due`, `ZADD ... NX`)
+and nothing told the subscriber: the only hosted email went to the owner (`notifyOwner`). The desktop and phone offer
+("Your cloud computer's files", H1c R11) shows only to someone who opens the app.
+
+**The fix** (`api/_lib/hosted-crons.ts` only):
+
+- `sendHostedDiskNotice(account, until, options)`, modelled on `sendVaultNotice` (`api/_lib/vault-store.ts`): Resend
+  needs `RESEND_API_KEY` and `VECTOR_PURCHASE_EMAIL_FROM`; the address is the account's Supabase identity
+  (`/auth/v1/admin/users/<account>`, the service role, `redirect: "error"`, 10-second timeouts); the idempotency key is
+  `hosted-disk-notice-<account>-<until>`. It answers `sent`, `gone` (the identity is 404: no one to tell) or `unsent`
+  (not configured, or a call failed) and never throws. Supabase's settings are read by a private `noticeSupabase()`
+  with the same checks as vault-store.ts and hosted-ledger.ts, whose readers are private to their files.
+- The text: the date (formatted as the vault notice's `NOTICE_DATE`, en-GB, UTC), how to download with the app's own
+  labels ("Download your files" under "Your cloud computer's files", `hosted-model.ts` `DOWNLOAD_ACTION` and
+  `KEPT_TITLE`; "Vector starts the computer once to pack its files for download" is its `DOWNLOAD_CONFIRM`), and that
+  the disks are deleted after that date. No amount, no price, no plan detail.
+- Sent once: `applyHostedTransition` keeps the `ZADD NX` result and sends only when it is 1 (this call set the date)
+  and the plan offers a download. Success, or an identity that is gone, records
+  `SET hosted:disk-notice:<account> <until> PX <until - now + 1 day>` (`hostedDiskNoticeKey`). A failed send records
+  nothing and never fails the transition.
+- Retried by the nightly job (`runHostedNightly`, a new last pass after the budget figures, so it never takes time from
+  the deletions or charges): every `hosted:disk-due` entry dated after the run's start, up to 200 a night, whose
+  marker does not hold that date, while the snapshot offers a download. `NightlyResult` gains `noticed` (the cron
+  route answers it; the existing tests match the result with `toMatchObject`).
+- A returning plan: the `liveHosted(to)` branch, which already lifts the date (`ZREM`), now also `DEL`s the marker, so
+  a later end sends for the new date.
+- Closing: `eraseAccountHosted` returns before any of this (no send) and its P5 `DEL` list now names the marker.
+
+**Builder's check (from the spec).** The hosted `account` is the Supabase user id the vault notice uses: both the
+`vault` and `hosted` provisioners are handed the same `t.account` (`codium-provisioners.ts:280` and `:331`, re-read on
+origin/main `c89a69bd1`), and `sendVaultNotice` looks it up at `/auth/v1/admin/users/<user>` and requires
+`record.id === user`. No Codium mapping is needed; the notice makes the same check. Re-read on `c89a69bd1` before
+committing: `applyHostedTransition`, `eraseAccountHosted` and `runHostedNightly` have not changed since the draft's base
+`edbc4a8c3` (#76 merged before it), so the draft applied as written.
+
+**Lead rulings (recorded).**
+
+- Send once, on a fresh `ZADD NX`; retry from the nightly pass; no send on a return, on closing, or where the plan
+  offers no download (a lost dispute, a refund, a fraud warning, an end by Vector: `hostedDownloadAccess` is
+  `refused`); no amounts or prices in the text. A plan paused on a smaller plan waits for the nightly pass once it is
+  active again. A refund that arrives after the notice was sent cannot unsend it; the download start then answers with
+  the server's own refusal.
+- Key location (new, 2026-11-25): `hostedDiskNoticeKey` lives in `hosted-crons.ts`, beside the cron's own keys
+  (`hostedRosterKey`, `hostedBudgetKey`), because it is the key's only writer and `hosted-sessions.ts` (where the draft
+  put it, next to `hostedDiskDueKey`) is touched by Codex's open draft PR #160. This is the safest option: it closes
+  the item without touching a held file, and the key name (`hosted:disk-notice:<account>`) is unchanged.
+
+**Tests** (`test/hosted-lifecycle.test.ts`, describe "the kept disks' notice (P1-10)"; the helper `transition` gained
+an optional `options` argument, default `w.options`; `hostedDiskNoticeKey` is imported from
+`../api/_lib/hosted-crons`; Resend and Supabase's admin API are the fixture's fakes and every address is an example.com
+one):
+
+- "(a) an ended plan with a computer emails the date once; a replay of the transition sends none": one Resend POST,
+  from the sender to the identity's address, naming the date in the subject and text, the labels and the deletion; one
+  identity lookup; the idempotency key; the marker and its lifetime; a replay of the same change and the sweep's
+  catch-up send nothing; the nightly job sends nothing.
+- "(b) a plan that comes back sends nothing and forgets the notice; a later end emails the new date".
+- "(c) account deletion (closing) sends nothing and erases the notice's record (P5)".
+- "(d) a lost dispute and a refund offer no download, so neither the end nor the night sends one".
+- "(e) the notice names no amount, price or currency": no `$`, no digits before `USD`, no `cents`, no price words, in
+  the subject, text and raw body (a move to a plan without a cloud computer, the `current` case).
+- "(f) a send that fails at the transition records nothing; the next nightly job sends it once" (the fake Resend's
+  `fail`, a 503).
+- "(g) without Resend or its sender nothing is sent, and the transition still sets the date".
+
+**Red-before (to run).** The key now lives in the fixed file, so restoring `api/_lib/hosted-crons.ts` from origin/main
+alone makes the test file fail to load (`hostedDiskNoticeKey` is not exported). For a red run per case, restore
+`api/_lib/hosted-crons.ts` from origin/main and add back only the one export line
+`export const hostedDiskNoticeKey = (account: string) => codiumKey("hosted", "disk-notice", account)` (after
+`hostedBudgetKey`; `codiumKey` is already imported there): (a), (b), (e) and (f) see no email, (c) keeps no marker to
+erase and fails at its first marker check; (d) and (g) pass on main, as negatives do.
+
+**Mutations (to run).**
+
+- Drop `added === 1 &&` in `applyHostedTransition`: (a)'s replay and catch-up each send again (3 emails, expected 1).
+  The fake Resend does not dedupe by idempotency key, so nothing hides it.
+- Drop the `DEL hostedDiskNoticeKey` in the `liveHosted(to)` branch: (b) fails at the marker check after the return.
+- Drop `hostedDiskNoticeKey(account)` from the P5 `DEL` list: (c) fails at its last marker check.
+- Drop the marker comparison in the nightly pass: (a) fails at its nightly `noticed` (1, expected 0).
+
+**Not changed.** The existing lifecycle and H1a tests run with `RESEND_API_KEY` unset (`hostedSessionEnvironment`), so
+the notice makes no call there; the only new store calls in them are the return branch's `DEL` and the nightly pass's
+reads. No other root test sets both the hosted ledger's settings and Resend's around an ended transition with a
+computer (`account-delete.test.ts` ends by `closing`; `codium-outbox.test.ts` sets a Resend key but has no computer, so
+the transition returns before the date; `hosted-provider.test.ts` drives the reconciler only). Neighbours to run
+(owed): `test/hosted-copy.test.ts`, `test/account-delete.test.ts`, `test/hosted-provider.test.ts`,
+`test/hosted-ledger.test.ts`, `test/hosted-reaper.test.ts`, `test/hosted-sessions-api.test.ts`.
+
+**Owner item.** The notice reaches subscribers only once hosted plans are live: `MODEL_PLANS_ENABLED`, the hosted
+provider and its listing are the owner's. Resend and `VECTOR_PURCHASE_EMAIL_FROM` are already set for the vault notice
+and purchase confirmations. At that switch-on the nightly pass also emails any account whose disks were already dated
+with no notice recorded (none today, since no hosted plan is live).
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/vector-everywhere-deviations.md`, under the EV-08 "Request to Codium" bullet (about :702):
@@ -200,3 +301,7 @@ either way (to run, as a regression).
   bullets: "The owner guards row for `everywhere` landed on 2026-11-25 in branch cl-codium-server-fixes; the A39 notes
   annotations wait on open PR #160." The other anchors EV-06 lists (MODEL-PLANS.md :127, codium-deviations.md
   :882-883, codium-build-spec.md :539 and :801) are outside this branch's files.
+- `docs/vector/build/codium-deviations.md` (branch `cl-v2-records` edits it this wave), H1c's "**R11, the notice.**"
+  (about :5660; the triage named it as :5613-5614) and "The email notice of the 14 days (R11)" (about :5773; triage
+  :5716): add "Built 2026-11-25: `sendHostedDiskNotice` emails the date once, from the transition that set it or the
+  nightly job (v2-p0/cl-codium-server-fixes.md, P1-10)."
