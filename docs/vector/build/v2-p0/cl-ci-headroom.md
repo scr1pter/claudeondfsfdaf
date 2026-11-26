@@ -116,7 +116,8 @@ request, the poll would still wait as before.
   `packages/engine`, then the whole file once.
 - Mutation P1 (local only, never committed: `packages/engine/src/tool/task.ts` is in #73's file list): drop
   `sessionId: nextSession.id` from the task tool's `metadata`; the test must go red (no running part with a session
-  ID, so the 5 s budget runs out). Restore and compare sha256.
+  ID, so the 5 s budget runs out). Restore and compare sha256. *Corrected 2026-11-25:* #73 has merged, so task.ts is
+  an ordinary file now (the line is task.ts:1393 on `c89a69bd1`); P1 stays a local mutation that is never committed.
 - Windows: record this test's time from the PR run's shard that holds `test/session/prompt.test.ts`, against
   5084.81 ms before.
 
@@ -297,6 +298,73 @@ One test file at a time, from `packages/engine`, with `bun test --timeout 30000 
 4. `test/compliance/cli-packaging.test.ts` and `test/compliance/artifact-audit.test.ts` stay green.
 5. `bun typecheck` in packages/engine and packages/ui.
 6. Windows: the PR run's shards holding import.test.ts and prompt.test.ts; record the times in the sections above.
+
+Added 2026-11-25, from `packages/desktop`, one file at a time with
+`bun --no-env-file test --timeout 30000 --only-failures <file>`:
+
+7. `./scripts/computer-helper-build-window.test.ts`: red before on main's computer-helper.yml, green, mutations H1, H2
+   and H3.
+8. `./scripts/computer-workflow.test.ts` stays green (its build-window case reads the edited step).
+9. From the repository root: `bun test --timeout 30000 test/no-personal-paths.test.ts` (this entry).
+10. CI: the PR run's `computer-helper / windows-build` lines (the new fields, `valid` true), then two later runs for
+    the per-phase budget.
+
+## 2026-11-25: assembled on cl-ci-headroom
+
+Cut from origin/main `c89a69bd1` (#152). Main has since moved to `dbeb06661` (#169, #117) without touching any file
+this branch edits (`git diff c89a69bd1 origin/main` over them is empty), so a merge of main before the PR, if wanted,
+is clean; no rebase.
+
+Commits, in order:
+
+| Commit | Item | Source |
+|---|---|---|
+| `8ee3d8044` test(engine): split the owner-only import test into a hook and three one-process tests | windows-engine-test-headroom | draft `8c4eb7543`, whole |
+| `65c17b74c` test(engine): wait on the model server before reading a running subtask's metadata | windows-engine-test-headroom | draft `510eefa7f`, whole |
+| `78f63b56e` fix(release): run the artifact audit in the SDK and UI publishers before npm (AUDIT-SDK-UI) | AUDIT-SDK-UI | draft `5cfc0f499`, whole |
+| `5c35ba9f9` docs(v2-p0): rename the ci-windows-headroom entry to cl-ci-headroom | entry | new |
+| `efddfceb7` fix(ci): measure the Windows helper build window from the tree's creation and warn above 240 s | windows-helper-compile-headroom | new |
+| this commit | entry | new |
+
+- Dropped hunks: none. Each pick has the same patch ID as its draft. The drafts wrote `ci-windows-headroom.md`; it is
+  renamed to this entry. The first pick's message still says the helper item is held for #86; that hold is superseded
+  (see the helper sections).
+- New files: `packages/engine/test/compliance/sdk-ui-publish-audit.test.ts` and
+  `packages/desktop/scripts/computer-helper-build-window.test.ts`. No open PR and no other cl- branch names either.
+- Overlap, checked live before the first edit and again before this commit: none of the 42 open PRs (#68 and Codex's
+  drafts) touches a file this branch edits. Codex's #160 holds `packages/desktop/scripts/computer-workflow.test.ts`
+  and `.github/workflows/test.yml`, which this branch does not edit. No Codex PR, open or merged, does any of the
+  three items (#86, #164 and #173 edited the helper workflow and its test for the Stop repeat and the Windows holder,
+  not the build-window report).
+- No feature flag, deadline, timeout, test budget or helper build cap changes; nothing was published.
+
+Lead rulings (2026-11-25), each in its item's section:
+
+- Import test: the assertions are kept word for word; the hook and each test keep 30 s.
+- prompt.test.ts: the 5 s budget is never raised; the cause is in the test, not in `session/prompt.ts`.
+- AUDIT-SDK-UI: the UI publisher is pinned in source, not run from a copy.
+- Helper report: built now, with its assertions in a new test file because #160 holds computer-workflow.test.ts; the
+  configure start is the tree's own creation, not `CMakeCache.txt` (which CMake writes once configure has ended);
+  `valid` is also false for a missing phase; warn above 240 s; never raise the 300 s cap; a precompiled header stays
+  owner-gated.
+
+Owner items:
+
+- The arm64 helper build call used at least 286.6 s of its 300 s limit on main run 45732340721 (job 139618140618). The
+  remedies (a precompiled header or another measured helper build input change, each with a helperVersion bump and a
+  Mac re-measure) are the owner's; the cap is not raised.
+- No public claims, releases, registrations or production configuration changes.
+
+Owed:
+
+- Every run in "Verification still to run" (items 1-10), one file at a time, by the agent holding the Bun turn, with
+  the sha256 of each restored source after its mutation. Nothing on this branch has been run.
+- `bun typecheck` in packages/engine and packages/ui (the desktop typecheck does not include `scripts/*.test.ts`).
+- Push `cl-ci-headroom` and open a non-draft PR; then the Windows shard times for import.test.ts and prompt.test.ts,
+  and the first windows-build sample of the fixed report, from that PR's run.
+- Two more windows-build samples, then the per-phase budget in the helper section.
+- After #160 merges or closes: add `./scripts/computer-helper-build-window.test.ts` to test.yml's desktop
+  computer-use list, or fold its cases into computer-workflow.test.ts.
 
 ## Lane pointers to fold back
 
