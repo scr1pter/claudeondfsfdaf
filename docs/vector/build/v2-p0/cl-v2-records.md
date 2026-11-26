@@ -62,3 +62,15 @@ Reuses draft `9cf59674f` (partial).
 **Dropped from the draft.** Its `v2-p0/v2-docs-foldback.md` hunk (that entry is not on this branch; this section replaces it) and its `v2-p0/erase-gap-fixes.md` hunk: that record's fold sentence is rewritten with the other three records' in the FU-v2p0-foldback commit below, so all four say the same thing about the same date.
 
 **Tests.** Docs only; no red-before test applies.
+
+## 2026-11-25, EV-06-fair-use: no relay fair-use refusal in v2 (a recorded no)
+
+Reuses draft `8d6bae7fd` (its entry hunk is this section; its two deviations lines are re-dated and re-tagged for this branch).
+
+**State on main** (read again on `dbeb06661`, after #169 changed `packages/relay/src/account-relay.ts`). No `fair-use` reason exists in the relay or in `jobOffer`: it answers 400, `killed`, `suspended`, no account, the hourly cap (429) or delivery. `dropForFairUse` is still called only on a computer's message and the alarm, never for an offer. EV-06 recorded the refusal as an open option: an account over its awake-hours still gets an offer on a socket that is already open, and adding a `fair-use` reason was "EV-09's or Codium's choice" (deviations log, EV-06, "No fair-use check" and the optional request to Codium; EV-09 (g)).
+
+**Lead ruling (2026-11-25; first drafted 2026-11-23).** EV-06 fair-use: not built in v2. Awake-hours are a plan allowance, so enforcing them on job offers is a plan and limits decision for the plan owner, not for this lane. A refusal at the relay would also turn an owner pricing rule into a job that silently never reaches the computer. The question can come back after v2 as a plan decision; nothing here changes the relay's existing awake-hours handling of connections.
+
+**What changed.** A dated note under EV-06's "No fair-use check" bullet in `vector-everywhere-deviations.md`, and a pointer under EV-09 (g). No code changes.
+
+**Tests.** Docs only; no red-before test applies. `packages/web/test/everywhere-lane.test.ts` names the deviations log as a lane path but does not read its text.
