@@ -1,14 +1,18 @@
-# core-cleanups: five P2 library cleanups
+# cl-core-cleanups: three P2 library cleanups
 
-Branch `core-cleanups`, cut from origin/main `edbc4a8c3`. Wave B, 16 of 19. It covers five Vector v2 leftover items,
-one commit each: pr5-vault-followups, playbooks-shared-constants, bun-worker-terminate-while-loading,
-effect-sqlite-node-busy-order and managed-policy-acl-followups. Each change reaches people only in a release. No
-switch changes, and no deadline, timeout, skip or assertion is loosened.
+Branch `cl-core-cleanups`, cut from origin/main `c89a69bd1` on 2026-11-25 and assembled from the earlier draft branch
+`core-cleanups` (cut from `edbc4a8c3`, never pushed). It covers three Vector v2 leftover items, one commit each:
+pr5-vault-followups, bun-worker-terminate-while-loading and effect-sqlite-node-busy-order. The draft's other two items
+are not here: playbooks-shared-constants was dropped (Codex #100 works on those rules) and
+managed-policy-acl-followups was stopped (open #160 touches `packages/core/src/config/managed.ts`). See the
+2026-11-25 section at the end. Each change reaches people only in a release. No switch changes, and no deadline,
+timeout, skip or assertion is loosened.
 
 This one note replaces the per-item notes the triage named (vault-tally.md, playbooks-constants.md,
-worker-terminate-settled.md, sqlite-node-busy-default.md and policy-acl-stdin.md).
+worker-terminate-settled.md, sqlite-node-busy-default.md and policy-acl-stdin.md), and the draft branch's own
+`v2-p0/core-cleanups.md`, which was renamed to this file.
 
-**Overlap check (2026-11-22, before the first edit).** Open PRs: #83 review-followups, #82 install-ps1-cmdlets, #81
+**The draft's overlap check (2026-11-22, before its first edit).** Open PRs: #83 review-followups, #82 install-ps1-cmdlets, #81
 codium-run-headroom, #79 workspace-clone-depth, #75 vector-mention-fixes, #73 scope-finish and #68
 review-pipeline-live. None of them touches a file this branch edits, and none of this branch's files is in
 `REVIEW_PIPELINE_FILES` (core test/review/model-evidence.test.ts). #73 touches core `brain/brain.ts` and
@@ -81,6 +85,15 @@ leaves a section it does not know unread" goes red, because the fake restore is 
 `bun test --timeout 30000 test/cli/vault.test.ts` from `packages/engine`.
 
 **Owner part (not built).** The `vector vault` docs section waits on OWNER "vault-visibility" (open-items OWNER #28).
+
+## 2026-11-22: playbooks-shared-constants
+
+**Dropped 2026-11-25: Codex #100.** The draft built a database-free `brain/skill-commands.ts` and one `CODIUM_ROLE`
+constant (draft commit `40ef5db38`). This branch does not pick it. Codex's open #100 (playbook-allowlist) works on the
+same validation rules, and Codex's open #160 touches `packages/core/src/brain/skill.ts`,
+`packages/core/src/playbooks/check.ts`, `packages/core/src/playbooks/commands.ts`,
+`packages/core/test/playbooks/commands.test.ts` and `packages/engine/src/orchestration/runs.ts`. It is also not in
+this plan's item list.
 
 ## 2026-11-22: bun-worker-terminate-while-loading, terminate a worker only once it has settled
 
@@ -166,11 +179,126 @@ behavioral case can be added beside the pin. It would read 0 on main and 5000 he
 **Runs.** Pending the Bun turn: `bun test --timeout 30000 test/effect-sqlite-node.test.ts` from `packages/core`, and a
 typecheck of `packages/effect-sqlite-node`.
 
+## 2026-11-23: managed-policy-acl-followups
+
+**Stopped 2026-11-25: open PR #160 touches `packages/core/src/config/managed.ts`.** The live overlap check before the
+first edit (`gh pr diff 160 --name-only`) lists `packages/core/src/config/managed.ts`,
+`packages/core/test/config/managed.test.ts` and `packages/engine/test/config/managed-trust.test.ts` under Codex's
+draft #160 (estimate-cache-fence, "harden estimates and execution validation"). The overlap looks like an artifact:
+#160's recorded base is `0a81d682e` (#101), older than #152, and #160 took in #152's windows-acl-completion commits, so
+GitHub's PR diff lists #152's files. Against current main (`gh api .../compare/main...estimate-cache-fence`), #160
+changes 17 files and not `managed.ts`, and its `managed.ts` is the same blob as main's (`81d4a120a`). The binding rule
+names `gh pr diff <n> --name-only` as the check and says never to edit a file an open PR touches, so this branch still
+leaves the item out, with no code, no test and no docs pointer, and the lead decides.
+
+**Still open on `c89a69bd1`.** `powershellAcl` still starts `powershell.exe` with
+`["-NoProfile", "-NonInteractive", "-EncodedCommand", …]` and the default piped stdin. Main has no `-InputFormat None`
+and no `stdio`. #152 changed only how the output is read (`parseAcl`, the `C <index>` line).
+
+**Recipe for whoever builds it once `gh pr diff 160` no longer lists the file, or the lead rules the overlap an
+artifact.** Use draft commit `4c612a2e5` as the starting
+point. Expect a conflict in `managed.ts` against #152. Keep #152's incomplete-ACL handling exactly and re-apply only
+`"-InputFormat", "None"` before `-EncodedCommand` and `stdio: ["ignore", "pipe", "pipe"]`, through the drafted
+`aclCommand(paths)` helper. The program, the minimal environment, the 20 s timeout and the synchronous read stay as
+they are. The new test is `packages/core/test/config/managed-acl-args.test.ts` (args hold `-InputFormat None` before
+`-EncodedCommand`, and stdin is ignored). Mutation: drop `-InputFormat`. Check first that #152's
+`packages/core/test/config/managed.test.ts` pins nothing the change moves.
+
+**Lead ruling (2026-11-23, recorded for that build): keep the ACL read synchronous.** A complete ACL read is cached
+until a path's stat changes (`cachedAcl`). The desktop policy reader refreshes at most once per five minutes
+(`desktop/src/main/computer-policy.ts`). The likely stall cause, an inherited stdin pipe, is what the recipe removes.
+Every caller of `ConfigManaged.check` is synchronous, so an async reader would change all of them. Revisit only if a
+Windows run shows a stall with stdin ignored.
+
 ## Lane pointers to fold back
 
-- `docs/vector/build/codium-deviations.md`, R45a "For the lead", item 2 (PR5): built on branch `core-cleanups` as
-  `@vectordevai/schema/vault-restore`. See `v2-p0/core-cleanups.md`, 2026-11-22 pr5-vault-followups.
+These stay here for the fold-back after merge: `codium-deviations.md` is edited by the branch cl-v2-records, and the
+other two lane docs are outside this branch's file list.
+
+- `docs/vector/build/codium-deviations.md`, R45a "For the lead", item 2 (PR5): built on branch `cl-core-cleanups` as
+  `@vectordevai/schema/vault-restore`. See `v2-p0/cl-core-cleanups.md`, 2026-11-22 pr5-vault-followups.
 - `docs/vector/build/codium-a45-desktop-vault-notes.md`, the README note ("from the desktop that wording is slightly
-  off"): the README now names the desktop app and the CLI (`core-cleanups`).
+  off"): the README now names the desktop app and the CLI (`cl-core-cleanups`).
 - `docs/vector/build/ci-harness-repairs.md`, the Worker.terminate-while-loading note: host.ts's start timeout and
-  tui.ts's `stop()` now terminate through core `util/worker-settled.ts` (`core-cleanups`).
+  tui.ts's `stop()` now terminate through core `util/worker-settled.ts` (`cl-core-cleanups`).
+- Not yet: the `ci-harness-repairs.md` `-InputFormat None` follow-up stays open with managed-policy-acl-followups.
+
+## 2026-11-25: assembled on cl-core-cleanups
+
+**Base and overlap.** Cut from origin/main `c89a69bd1` (#152 the newest merge in the local refs). Main on GitHub has
+since gained #169 and #117 (`dbeb06661`); neither touches a file this branch edits. Live overlap check before the first
+edit (`gh pr list --state open`, then `gh pr diff <n> --name-only` for all 42 open PRs, #68 and Codex's #98-#171): no
+open PR touches a file this branch edits. Only `packages/core/src/config/managed.ts` (#160) hit, which stopped
+managed-policy-acl-followups (above). No file here is in `REVIEW_PIPELINE_FILES`, and no Codex PR, open or merged,
+covers the restore tally, the settled worker terminate or the effect-sqlite-node busy default. Each of the three is
+still open on `c89a69bd1`: no `packages/schema/src/vault-restore.ts`, host.ts's start timer still called
+`void worker.terminate()`, and `effect-sqlite-node/src/index.ts` still passed `timeout: options.timeout`. None of the
+files the draft edited for these three changed on main between the draft's base and `c89a69bd1`.
+
+**Commits (picked whole from the draft branch `core-cleanups`, in order).**
+
+| Item | Draft commit | Here | Notes |
+|---|---|---|---|
+| pr5-vault-followups | `70a758016` | `661a06f42` | clean pick |
+| bun-worker-terminate-while-loading | `19aa88ffc` | `0b2d125e4` | docs conflict only: the draft's entry held the playbooks section above this one; the worker section and its lane pointer were kept, the playbooks text was not carried |
+| effect-sqlite-node-busy-order | `220ad7a61` | `5dcc2ca57` | clean pick |
+| playbooks-shared-constants | `40ef5db38` | not picked | dropped: Codex #100 (and #160 touches those files) |
+| managed-policy-acl-followups | `4c612a2e5` | not picked | stopped: #160 lists `managed.ts` |
+| the draft's merge record | `33170395a` | not picked | its overlap re-check named PRs that are long merged or closed; this section replaces it |
+
+The entry was renamed from `v2-p0/core-cleanups.md` to `v2-p0/cl-core-cleanups.md` in this docs commit.
+
+**Lead rulings (2026-11-25, as the plan wrote them).**
+
+- One browser-safe restore tally module in schema (`@vectordevai/schema/vault-restore`), used by the CLI, the desktop
+  and the Backup tab.
+- Terminate a worker only once it has settled (online/open, error, or exit/close), with no timeout and no deadline
+  change.
+- effect-sqlite-node's busy timeout defaults to 5000 ms; the package stays (removing it needs a `bun.lock`
+  regeneration).
+- Keep the Windows ACL read synchronous (recorded for when managed-policy-acl-followups is built).
+
+**Checked by reading, without the Bun turn.** Every import and type the three picks use was read in its source on this
+base: `Vault.File` (`size` and `chunks` are plain number and string types), `VaultBackup.read` (files carry a `Buffer`),
+`VaultMemory.Restored` and `BrainExport.Restored` (the engine test's fake restore answers exactly those fields), the
+desktop's `RestoreCounts` and the app's `VaultRestoreResult` (both carry every field `restoredParts` reads), schema's
+`"./*"` export and core's `"./*"` export (for `@vectordevai/schema/vault-restore` and
+`@vectordevai/core/util/worker-settled`), and the source-pin markers (`const start = () =>`, `// The running worker`,
+`const stop = async () => {`, `const prompt = await input(`, `new DatabaseSync(options.filename, {`). No caller keeps
+its own `.active/.pinned/.waiting +=` counting. Two things only a run can show:
+
+- host.ts now terminates a worker that missed its `ready` deadline only after `online`, `error` or `exit`. Under Bun
+  this relies on Bun's `node:worker_threads` Worker emitting `online` once the worker runs. The existing
+  `packages/core/test/brain/worker.test.ts` case "a worker that never says it is ready counts as one that cannot start"
+  (a silent worker, `ready: 200`, expects `threads` back to 0) proves it; if it goes red, the item needs another look.
+- tui.ts now adds a once `error` listener to the TUI's web Worker, as the opentui patch does. Bun's web Worker emits
+  `open` and `close` (the same events the patch listens for).
+
+**Runs (owed to the Bun-turn holder).** One file at a time, `bun test --timeout 30000 <file>` from the package folder.
+
+- Vault, red-before: restore `packages/engine/src/cli/cmd/vault.ts`, `packages/desktop/src/main/vault-backup.ts`,
+  `packages/app/src/components/settings-v2/memory-backup-model.ts` and `packages/core/src/vault/github.ts` from
+  origin/main (keep the schema module); run `test/vault-restore.test.ts` from `packages/schema`, expect "the module is
+  browser-safe, and the CLI, the desktop and the Backup tab all count through it" red; run `test/cli/vault.test.ts`
+  from `packages/engine`, expect "restore leaves a section it does not know unread" and "the vault's README names the
+  desktop app and the CLI as what makes its backups (R45a)" red. Green: the same on the branch, plus desktop
+  `src/main/vault-backup.test.ts` and `src/main/vault-sections.test.ts`, and app
+  `src/components/settings-v2/memory-backup-model.test.ts`. Mutation: in `restoreFiles`, send every section to
+  `restore`; expect "restore leaves a section it does not know unread" red. sha256 of `vault.ts` after restore: owed.
+- Worker, red-before: restore `packages/core/src/brain/worker/host.ts` and `packages/engine/src/cli/cmd/tui.ts` from
+  origin/main (keep the helper); run `test/util/worker-settled.test.ts` from `packages/core`, expect "the brain
+  reader's start timeout and the TUI's stop terminate through it, never directly" red. Green: the same on the branch,
+  then `test/brain/worker.test.ts` from `packages/core` and `test/cli/tui/thread.test.ts` from `packages/engine`.
+  Mutation: in `terminateWhenSettled`, call `worker.terminate()` at once; expect every "is terminated only after" case
+  red. sha256 of `worker-settled.ts` after restore: owed.
+- sqlite, red-before: restore `packages/effect-sqlite-node/src/index.ts` from origin/main; run
+  `test/effect-sqlite-node.test.ts` from `packages/core`, expect both cases red. Green: the same on the branch.
+  Mutation: remove `?? 5000`; expect both cases red. sha256 of `index.ts` after restore: owed.
+- Typechecks of schema, core, engine, desktop, app and effect-sqlite-node, and `test/no-personal-paths.test.ts` from the
+  repository root.
+
+**Owner items.** The `vector vault` docs section (OWNER #28, vault-visibility). The upstream Bun report for the
+terminate-while-loading crash (OWNER #44, upstream-bun-reports).
+
+**Owed.** The runs above, CI (the Windows lane for the worker change too), push, and a non-draft PR. Nothing here is
+pushed.
