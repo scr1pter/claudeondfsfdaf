@@ -1177,6 +1177,23 @@ test("idle settings changes publish truthful Off and Ready without starting the 
   expect(fake.kinds()).not.toContain("hello")
 })
 
+// D8: the end notification counts `holder.actions` (computer-notify.ts), which only a desktop-confirmed step raises
+// (`didStep`, called once per completed step), so it already matches the engine's `metadata.executed`: a batch paused
+// after two of its three steps counts two.
+test("a batch paused after two of its three steps raises holder.actions by two", async () => {
+  const fake = fixture()
+  const scope = await fake.acquire()
+  expect(fake.session.state().holder?.actions).toBe(0)
+  for (let step = 0; step < 2; step++) {
+    await fake.session.beforeStep(scope, { action: "click" })
+    fake.session.didStep(scope)
+  }
+  await fake.session.pause("input")
+  const third = await fake.session.beforeStep(scope, { action: "click" }).catch((error) => error)
+  expect(third).toMatchObject({ code: "paused" })
+  expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "input", holder: { actions: 2 } })
+})
+
 test("turning Hands off revokes a physically paused holder without waiting for another step", async () => {
   const fake = fixture()
   const scope = await fake.acquire()

@@ -2500,8 +2500,11 @@ toolTests.instance("declining a pending batch action suppresses its suffix and l
       const before = bridge.commands().filter((command) => command !== "heartbeat")
       const second = yield* execute({ action: "click", ref: "ui_3" }, { messageID })
       expect(second.output).toBe(batchFailure)
-      // The suppressed call is marked failed, so the timeline never shows or counts it as done.
-      expect(second.metadata).toEqual({ truncated: false, action: "click", code: "failed" })
+      // The first click ran before the declined step, so the refused call still records it (D8).
+      expect(first.metadata.executed).toBe(1)
+      // The suppressed call is marked failed and records that none of it ran, so the timeline never shows or counts it
+      // as done.
+      expect(second.metadata).toEqual({ truncated: false, action: "click", code: "failed", executed: 0 })
       expect(bridge.commands().filter((command) => command !== "heartbeat")).toEqual(before)
       expect(desktop.requests.filter((request) => request.permission === "computer_sensitive")).toHaveLength(1)
     }),
@@ -2856,6 +2859,100 @@ for (const source of ["state", "error"] as const) {
   )
 }
 
+// D8: the part records how many of its steps the desktop confirmed, so the run card can count a paused or refused call
+// exactly instead of claiming none of it.
+toolTests.instance("a batch paused after two of its three steps records that two ran", () =>
+  toolCase(({ desktop, execute, bridge }) =>
+    Effect.gen(function* () {
+      desktop.handle = ({ body }) =>
+        body.command === "act" ? { done: 2, state: { ...desktop.state, phase: "paused", pause: "input" } } : undefined
+      const result = yield* execute({ action: "click", actions: threeClicks })
+      expect(result.metadata.code).toBeUndefined()
+      expect(result.metadata.paused).toMatchObject({ by: "input" })
+      expect(result.metadata.executed).toBe(2)
+      // Both executed steps ran in the one app the desktop allowed; the third never ran, so it has no app.
+      const notes = { key: appKey, name: "Notes" }
+      expect(result.metadata.stepApps).toEqual([
+        { index: 0, app: notes },
+        { index: 1, app: notes },
+      ])
+      expect(Schema.decodeUnknownOption(Computer.ComputerPartMetadata)(result.metadata)._tag).toBe("Some")
+      // The third step was never resent after the pause (E6b.6).
+      expect(result.output).toContain(batchFailure)
+      expect(bridge.commands().filter((command) => command === "act")).toHaveLength(1)
+    }),
+  ),
+)
+
+toolTests.instance("a completed single action records one executed step and a failed one none", () =>
+  toolCase(({ desktop, execute }) =>
+    Effect.gen(function* () {
+      const click = yield* execute({ action: "click", ref: "ui_1" })
+      expect(click.metadata.code).toBeUndefined()
+      expect(click.metadata.executed).toBe(1)
+      expect(click.metadata.stepApps).toEqual([{ index: 0, app: { key: appKey, name: "Notes" } }])
+      desktop.handle = ({ body }) =>
+        body.command === "act" ? { ok: false, code: "failed", error: "No confirmed progress." } : undefined
+      const failed = yield* execute({ action: "click", ref: "ui_1" })
+      expect(failed.metadata.code).toBe("failed")
+      expect(failed.metadata.executed).toBe(0)
+      expect(failed.metadata.stepApps).toBeUndefined()
+    }),
+  ),
+)
+
+toolTests.instance("a single observe or open action records one executed step and the app Vector checked for it", () =>
+  toolCase(({ execute }) =>
+    Effect.gen(function* () {
+      const notes = [{ index: 0, app: { key: appKey, name: "Notes" } }]
+      const screenshot = yield* execute({ action: "screenshot", app: "Notes" })
+      expect(screenshot.metadata.code).toBeUndefined()
+      expect(screenshot.metadata.executed).toBe(1)
+      expect(screenshot.metadata.stepApps).toEqual(notes)
+      // Listing apps checks no app, so the step ran without one.
+      const listed = yield* execute({ action: "list_apps" })
+      expect(listed.metadata.executed).toBe(1)
+      expect(listed.metadata.stepApps).toBeUndefined()
+      const opened = yield* execute({ action: "open_app", app: "Notes" })
+      expect(opened.metadata.code).toBeUndefined()
+      expect(opened.metadata.executed).toBe(1)
+      expect(opened.metadata.stepApps).toEqual(notes)
+    }),
+  ),
+)
+
+toolTests.instance("a batch that crosses into a second app records each executed step's checked app", () =>
+  toolCase(({ desktop, execute }) =>
+    Effect.gen(function* () {
+      const notes = { key: appKey, name: "Notes" }
+      const sheets: Computer.MacIdentity = { ...appIdentity, bundleId: "com.example.Sheets", name: "Sheets" }
+      const acts: Extract<Computer.BridgeRequest, { command: "act" }>[] = []
+      desktop.handle = ({ body }) => {
+        if (body.command !== "act") return
+        acts.push(body)
+        if (acts.length !== 1) return
+        desktop.identity = sheets
+        return {
+          done: 1,
+          state: desktop.state,
+          pending: { index: 1, kind: "app", inspect: { ...desktop.inspect, app: sheets } },
+        }
+      }
+      const result = yield* execute({ action: "click", actions: threeClicks })
+      expect(result.metadata.code).toBeUndefined()
+      expect(acts).toHaveLength(2)
+      expect(acts[1].allowedApps).toEqual([appKey, Computer.appKey(sheets)])
+      expect(result.metadata.executed).toBe(3)
+      // Step 0 ran while only Notes was allowed and step 1 was approved in Sheets on its own. Step 2 ran while both
+      // apps were allowed, so Vector cannot say which it acted in and records no app for it.
+      expect(result.metadata.stepApps).toEqual([
+        { index: 0, app: notes },
+        { index: 1, app: { key: Computer.appKey(sheets), name: "Sheets" } },
+      ])
+    }),
+  ),
+)
+
 toolTests.instance("declining a pointer wait returns the mouse message without replaying the step", () =>
   toolCase(({ desktop, execute, bridge }) =>
     Effect.gen(function* () {
@@ -3054,6 +3151,8 @@ toolTests.instance("an explicit handoff waits for Continue and captures the user
       expect(desktop.questions[0].metadata).toMatchObject({ computer: { kind: "handoff" } })
       expect(result.metadata.frame).toMatchObject({ id: "frame-after-user" })
       expect(bridge.commands()).not.toContain("act")
+      // The user did the step, not Hands, so the part records no executed step (D8).
+      expect(result.metadata.executed).toBe(0)
     }),
   ),
 )
