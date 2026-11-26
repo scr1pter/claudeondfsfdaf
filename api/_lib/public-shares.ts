@@ -52,6 +52,16 @@ export async function publicShares(request: ApiRequest, response: ApiResponse, i
     })
     const snapshot = Option.getOrUndefined(decodeSnapshot({ ...record(row.info), archive: row.archive }))
     if (!snapshot || snapshot.id !== id || snapshot.expiresAt <= Date.now()) throw notFound()
+    // D7: the viewer revalidates every 15 s. Only after every check above (the row, the owner not revoked, the decode
+    // and identity, expiry) is its ETag compared, so a removed, expired or revoked share answers 404 whatever it sends.
+    const etag = shareETag(snapshot)
+    response.setHeader("etag", etag)
+    if (etagMatches(request.headers["if-none-match"], etag)) {
+      response.statusCode = 304
+      response.setHeader("cache-control", "no-store")
+      response.end()
+      return
+    }
     json(response, 200, snapshot)
     return
   }
@@ -121,6 +131,23 @@ function limit(
     identifier,
     requirePersistent: true,
   })
+}
+
+/**
+ * The public copy's weak ETag: the first 32 hex of sha256 over `id:revision:updatedAt:expiresAt`. A new revision, a
+ * same-revision update or a changed expiry changes it; it says nothing the copy itself does not.
+ */
+function shareETag(snapshot: { id: string; revision: number; updatedAt: number; expiresAt: number }) {
+  const hash = createHash("sha256")
+    .update(`${snapshot.id}:${snapshot.revision}:${snapshot.updatedAt}:${snapshot.expiresAt}`)
+    .digest("hex")
+  return `W/"${hash.slice(0, 32)}"`
+}
+
+/** Whether `If-None-Match` names this ETag: one value or a comma list, compared weakly (RFC 9110), never `*`. */
+function etagMatches(header: string | string[] | undefined, etag: string) {
+  const values = (Array.isArray(header) ? header.join(",") : (header ?? "")).split(",")
+  return values.some((value) => value.trim().replace(/^W\//, "") === etag.slice(2))
 }
 
 function record(value: unknown): Record<string, unknown> {

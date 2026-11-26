@@ -58,18 +58,28 @@ begin
                    order by expires_at limit 100 for update skip locked);
     return jsonb_build_object('status', 'ok', 'owner', null, 'info', null, 'archive', null);
   end if;
-  if share_id is null or share_id !~ '^[a-f0-9]{32}$' or action not in ('read', 'create', 'update', 'delete') then
+  if share_id is null or share_id !~ '^[a-f0-9]{32}$'
+     or action not in ('read', 'meta', 'create', 'update', 'delete') then
     return jsonb_build_object('status', 'not_found', 'owner', null, 'info', null, 'archive', null);
   end if;
 
-  if action = 'read' then
-    select * into item from public.vector_public_shares where id = share_id;
+  -- `meta` (drafted 2026-11-21, not used by the API yet; see public-shares.md): the same checks, owner and public info
+  -- as `read`, without reading or returning the snapshot, so a viewer's revalidation can be answered from them.
+  if action in ('read', 'meta') then
+    if action = 'meta' then
+      select s.id, s.owner_id, s.expires_at, s.updated_at, s.revision, s.updates, s.deleted_at
+        into item.id, item.owner_id, item.expires_at, item.updated_at, item.revision, item.updates, item.deleted_at
+        from public.vector_public_shares s where s.id = share_id;
+    else
+      select * into item from public.vector_public_shares where id = share_id;
+    end if;
     if not found or item.deleted_at is not null or item.expires_at <= current_ms or item.owner_id is null then
       return jsonb_build_object('status', 'not_found', 'owner', null, 'info', null, 'archive', null);
     end if;
     public_info := jsonb_build_object('id', item.id, 'url', 'https://vectordev.ai/s/' || item.id,
       'expiresAt', item.expires_at, 'updatedAt', item.updated_at, 'revision', item.revision, 'updates', item.updates);
-    return jsonb_build_object('status', 'ok', 'owner', item.owner_id, 'info', public_info, 'archive', item.snapshot);
+    return jsonb_build_object('status', 'ok', 'owner', item.owner_id, 'info', public_info,
+      'archive', case when action = 'read' then item.snapshot else null end);
   end if;
 
   owner := (request->>'owner')::uuid;

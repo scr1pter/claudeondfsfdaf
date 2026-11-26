@@ -6,6 +6,9 @@ on:
       - api/**
       - packages/schema/**
       - packages/web/test/public-shares-api.test.ts
+      - packages/web/src/components/Share.tsx
+      - packages/web/src/components/share/**
+      - packages/web/test/public-share-viewer.test.ts
       - docs/vector/owner-actions/sql/public-shares.sql
       - bun.lock
       - .github/workflows/vector-sharing.yml
@@ -55,3 +58,7 @@ jobs:
           VECTOR_TEST_POSTGRES_URL: postgres://vector_fixture:fixture-only@127.0.0.1:5432/vector_shares_test
           VECTOR_TEST_REDIS_URL: redis://127.0.0.1:6379
         run: bun test test/public-shares-api.test.ts
+      # The viewer's side of the same contract (D7): it sends the copy's ETag back and reads no body on 304.
+      - name: Verify the public viewer's reads and revalidation
+        working-directory: packages/web
+        run: bun test test/public-share-viewer.test.ts

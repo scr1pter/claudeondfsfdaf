@@ -27,6 +27,8 @@ export default function Share() {
     let poll: ReturnType<typeof setTimeout> | undefined
     let expiry: ReturnType<typeof setTimeout> | undefined
     let busy = false
+    // The ETag of the copy shown, sent back on each check: an unchanged copy answers 304 with no body (D7).
+    let etag: string | undefined
     const unavailable = () => {
       lifetime.abort()
       clearTimeout(poll)
@@ -48,8 +50,8 @@ export default function Share() {
       if (state.snapshot && state.snapshot.expiresAt <= Date.now()) return unavailable()
       if (busy || lifetime.signal.aborted || state.unavailable) return
       busy = true
-      const result = await readSnapshot(id, lifetime.signal).then(
-        (snapshot) => ({ snapshot }),
+      const result = await readSnapshot(id, lifetime.signal, undefined, etag).then(
+        (read) => ({ read }),
         () => ({ error: true as const }),
       )
       busy = false
@@ -62,16 +64,23 @@ export default function Share() {
             : "The public copy could not be loaded. Retrying shortly…",
         )
       } else {
-        const latest = result.snapshot
-        if (!latest) return unavailable()
-        if (!state.snapshot || latest.revision > state.snapshot.revision) setState({ snapshot: latest })
-        if (latest.revision === state.snapshot?.revision) {
-          // The same revision carries the same transcript, so only its details are merged. Replacing the snapshot
-          // would rebuild every message and close any step a reader has opened, along with its screenshots.
-          setState("snapshot", { expiresAt: latest.expiresAt, updatedAt: latest.updatedAt, updates: latest.updates })
+        const read = result.read
+        if (!read) return unavailable()
+        if ("notModified" in read) {
+          // Nothing changed since the copy shown (304): it stays as it is, and only an earlier notice clears.
           setState("status", "")
-          clearTimeout(expiry)
-          checkExpiry()
+        } else {
+          const latest = read.snapshot
+          if (!state.snapshot || latest.revision > state.snapshot.revision) setState({ snapshot: latest })
+          if (latest.revision === state.snapshot?.revision) {
+            // The same revision carries the same transcript, so only its details are merged. Replacing the snapshot
+            // would rebuild every message and close any step a reader has opened, along with its screenshots.
+            setState("snapshot", { expiresAt: latest.expiresAt, updatedAt: latest.updatedAt, updates: latest.updates })
+            setState("status", "")
+            etag = read.etag
+            clearTimeout(expiry)
+            checkExpiry()
+          }
         }
       }
       clearTimeout(poll)
