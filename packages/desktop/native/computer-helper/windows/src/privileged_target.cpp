@@ -137,7 +137,7 @@ struct Fixture {
       SetFocus(child); require(GetFocus() == child); return;
     }
     if (action == WindowsTargetAction::show_excluded || action == WindowsTargetAction::hide_excluded) {
-      if (action == WindowsTargetAction::show_excluded) { const auto region = patch(); require(SetWindowPos(excluded, HWND_TOP, static_cast<int>(region.x + 20), static_cast<int>(region.y + 20), 60, 60, SWP_NOACTIVATE | SWP_SHOWWINDOW)); }
+      if (action == WindowsTargetAction::show_excluded) { const auto region = patch(); require(SetWindowPos(excluded, HWND_TOPMOST, static_cast<int>(region.x + 20), static_cast<int>(region.y + 20), 60, 60, SWP_NOACTIVATE | SWP_SHOWWINDOW)); }
       else ShowWindow(excluded, SW_HIDE);
       winrt::check_hresult(DwmFlush());
       return;
@@ -323,7 +323,7 @@ int run_windows_target(const WindowsTargetOptions& options, HANDLE input, HANDLE
     child(L"STATIC", L"Plain field", 0, 20, 140, 100, 20, 1102); fixture.plain = child(L"EDIT", L"", WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP, 20, 164, 560, 30, 1002);
     child(L"STATIC", L"Secure field", 0, 20, 220, 100, 20, 1103); fixture.secure = child(L"EDIT", L"fixture_secret_9", WS_BORDER | ES_PASSWORD | ES_AUTOHSCROLL | WS_TABSTOP, 20, 244, 560, 30, 1003);
     SendMessageW(fixture.plain, EM_LIMITTEXT, 4000, 0); SendMessageW(fixture.secure, EM_LIMITTEXT, 4000, 0);
-    const auto patch = fixture.patch(); fixture.excluded = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, excluded.lpszClassName, L"Vector isolated excluded patch", WS_POPUP, static_cast<int>(patch.x + 20), static_cast<int>(patch.y + 20), 60, 60, fixture.window, nullptr, main.hInstance, nullptr); require(fixture.excluded);
+    const auto patch = fixture.patch(); fixture.excluded = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, excluded.lpszClassName, L"Vector isolated excluded patch", WS_POPUP, static_cast<int>(patch.x + 20), static_cast<int>(patch.y + 20), 60, 60, fixture.window, nullptr, main.hInstance, nullptr); require(fixture.excluded);
     (void)SetWindowDisplayAffinity(fixture.excluded, WDA_EXCLUDEFROMCAPTURE);
     ShowWindow(fixture.window, SW_SHOW); UpdateWindow(fixture.window); winrt::check_hresult(DwmFlush());
     PipeFrameWriter writer(output, stop.get(), [&] { fixture.quit = true; }); TargetReader reader;
