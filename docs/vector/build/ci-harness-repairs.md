@@ -1247,6 +1247,15 @@ Validation, one file at a time through the Bun lock: `request-store.test.ts` 20 
 does not open SQLite; there is no `core/test/database/` folder). `packages/core` `bun typecheck` passes. The
 change has not run on Windows CI yet.
 
+Confirmed on Windows CI (25 Nov 2026). Five main test.yml runs from #59's merge on had every `unit (windows)` and
+`engine (windows, …)` job green (13 of 13): run 44889277281 at `4fc245b6` (#59's merge; the run failed only in
+`computer-helper / windows-build`), 44934032350 at `bcfdbf81` (attempt 2; attempt 1 failed only `e2e (windows)`),
+44935086757 at `94823aee`, 44958858783 at `6601d963` and 44965063926 at `3d3b508d` (attempt 2; attempt 1 failed only
+`engine (linux, shard 1/8)`). In each run's `unit (windows)` log (jobs 136805527756, 136989165423, 136941405425,
+137023589056 and 137099674771) `request-store.test.ts` passed 5 of 5, "two processes on the same SQLite file grant
+only one immutable pending reservation" in 575-893 ms. Read with `gh run view <id> --json jobs` and
+`gh run view <id> --log --job <job id>`.
+
 ## 2026-11-21: Mac helper channel-eof pgrep past its 500 ms budget on a cold Intel runner
 
 Branch `helper-pgrep-warmup` from `4fc245b6`. A harness change in the macOS selftest fixture setup only. The 500 ms
@@ -1434,3 +1443,12 @@ Validation, one file at a time through the Bun lock, on Linux: `worktree.test.ts
 `packages/engine` `bun typecheck` passes. Linux does not reproduce the EBUSY, so CI must show the `engine (windows)`
 shard that runs `worktree.test.ts` passing both the EV-13/EV-18 test and the createUnattended refusal case, across
 repeated runs.
+
+Confirmed on Windows CI (25 Nov 2026). Four main test.yml runs after #63 (`e2b72686`) had every `unit (windows)` and
+`engine (windows, …)` job green (13 of 13): run 44934032350 at `bcfdbf81` (shard 9/12, job 136989166054),
+44935086757 at `94823aee` (shard 9/12, job 136941405834), 44958858783 at `6601d963` (shard 9/12, job 137023589466) and
+44965063926 at `3d3b508d` (shard 10/12, job 137099674725). In each of those shards `test\everywhere\worktree.test.ts`
+passed 20 of 20, among them the EV-13 case "the job's checkout is never trusted, so its own config, or one written
+into it, loads no formatter or server" (1659-2655 ms) and the createUnattended case "refuses malformed ids, branches
+that are not the job's, and a directory other than the loaded checkout" (2287-3649 ms), and the shard's log has no
+EBUSY. Read with `gh run view <id> --json jobs` and `gh run view <id> --log --job <job id>`.

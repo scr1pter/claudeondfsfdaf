@@ -145,3 +145,17 @@ Reuses draft `e116ea93a` (partial; drafted 2026-11-21 on `codium-server-review`)
 **Lead ruling (2026-11-25; first drafted 2026-11-21).** No alias route: a new public route is more surface for no gain.
 
 **Tests.** Docs only; no red-before test applies. `codium-build-spec.md` is not a tokenomics, benchmark, dataset or budget file, and no open pull request touches it (checked 2026-11-25).
+
+## 2026-11-25, ci-fix-confirmations: wal-busy-timeout (#59) and worktree-test-cleanup (#63) on Windows CI
+
+A new commit; no draft existed.
+
+**Why.** Both entries in `docs/vector/build/ci-harness-repairs.md` ended by saying the change had not yet run on Windows CI (the WAL entry) or that CI must show the shard passing across repeated runs (the worktree entry). #82 changed the file since the plan's line numbers were read, so the entries were found by heading.
+
+**How it was checked** (read-only `gh`, 2026-11-25). For runs 44889277281 (`4fc245b6`, #59's merge), 44934032350 (`bcfdbf81`, #60), 44935086757 (`94823aee`, #65), 44958858783 (`6601d963`, #67) and 44965063926 (`3d3b508d`, #71), all `push` runs of test.yml on `main`: `gh run view <id> --json jobs` (all 13 `unit (windows)` and `engine (windows, shard n/12)` jobs `success` in every run; for the two attempt-2 runs, `--attempt 1` shows that attempt 1 failed only `e2e (windows)` and only `engine (linux, shard 1/8)`), then `gh run view <id> --log --job <job id>` for each run's `unit (windows)` job and for the engine shard that runs `test\everywhere\worktree.test.ts` (shard 9/12, and shard 10/12 in 44965063926). `git merge-base --is-ancestor` confirms #59 is in all five heads and #63 in the last four.
+
+**What it found.** `request-store.test.ts` passed 5 of 5 in all five `unit (windows)` jobs, its two-process case in 575-893 ms (it failed with `SQLITE_BUSY_RECOVERY` in #58's job before the fix). `worktree.test.ts` passed 20 of 20 in the four runs after #63, with the EV-13 "never trusted" case and the createUnattended refusal case green and no EBUSY anywhere in the shard's log.
+
+**What changed.** One dated "Confirmed on Windows CI (25 Nov 2026)" paragraph under each of the two entries, with the run, job and shard ids.
+
+**Tests.** Docs only; no red-before test applies.
