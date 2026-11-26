@@ -860,7 +860,9 @@ release.**
 - **R46-13. Trailing dot.** A URL host with a trailing dot is verified without the dot but probed as entered, and the
   API's `monitorUrl` (`api/_lib/ops-settings.ts:244-258`) keeps it too; a server that answers 301 to the dotless host
   reads as a cross-origin redirect. SSRF-safe (the DoH lookup and the fetch use names that resolve alike); a
-  correctness reading only.
+  correctness reading only. **Fixed on the API side 25 Nov 2026 (`cl-codium-server-fixes`, lead ruling):**
+  `monitorUrl` now returns the URL with the dotless host it checked, so new monitors and production URLs are stored
+  and sent without the dot. URLs saved before keep theirs until changed. See `v2-p0/cl-codium-server-fixes.md`.
 - **R46-14. NAT64 and 6to4** are refused even when the embedded IPv4 is public. Conservative.
 - **R46-15. DoH privacy.** Monitored host names go to `cloudflare-dns.com`, the platform the Worker already runs on.
 
@@ -1212,7 +1214,10 @@ API". `protocol.ts` (still importing nothing) names the case-folded release dedu
   baseline and a failure per path, stores a run row above 80 % and below the bound, and a 32nd release answers 200
   unwatched (dropping the cap fails it). `test/ops-worker-contract.test.ts` pins `OPS_SETTINGS_LIMITS.repos` (20) at
   or below the cap. The trim in `save()` is a backstop: at these limits the API cannot reach it. Needs the owner's
-  Worker deploy to take effect; no API change.
+  Worker deploy to take effect; no API change. **Lead ruling 25 Nov 2026 (`cl-codium-server-fixes`):** keep
+  reusing `daily-limit` for a release past the concurrent-watch cap. `api/_lib/release-guard.ts` records a Worker
+  refusal as skipped with its reason, and `daily-limit` is a reason it already writes itself (`:368`, `:386`); no new
+  protocol reason, no code change.
 - A `release` to a fresh object that is accepted or refused with 200 stores `meta.account` and nothing else (`:231`);
   an erasure in between now refuses it (R46-20).
 - Running watches continue after `releaseGuard` becomes null (paused) until they end, matching "no new watches".
@@ -1232,6 +1237,8 @@ API". `protocol.ts` (still importing nothing) names the case-folded release dedu
 - Lane follow-ups outside R46b's scope (Codium lane files; file:line and why), not fixed here:
   - R46-2's product reading, carried forward from R46a: a monitor that stays inconclusive with `resolver` is never
     probed or reported, and no screen says so. Proposed: an ops-screen line, or a counter in the Worker's `state`.
+    25 Nov 2026: R46-2's visibility landed in #103 (resolverFailedAt in the monitor list and the desktop and phone
+    screens); R46-13 is fixed in cl-codium-server-fixes.
   - Relay (A39), the same three patterns: `packages/relay/src/index.ts:81-84` reads the whole body before its check
     (R46-16); `packages/relay/src/account-relay.ts:810-815` applies flags in arrival order (R46-22);
     `packages/relay/wrangler.jsonc` has no observability setting (R46-19). Its index also exports the functions
@@ -1242,7 +1249,8 @@ API". `protocol.ts` (still importing nothing) names the case-folded release dedu
     account on `ops:accounts` in either mode now throws 503 `OPS_UNAVAILABLE` before any erase step, so the ops part
     fails and the deletion is retried; codium-deviations "A46 tombstone".
   - `github-webhook-handlers/ops.ts:276` could forward `repo.environment`; after R46-23 that only changes display, and
-    the incident record stores the lower-case environment either way.
+    the incident record stores the lower-case environment either way. **Lead ruling 25 Nov 2026
+    (`cl-codium-server-fixes`):** keep GitHub's spelling on the wire; display only after R46-23, no code change.
   - P5 on the API side of R46-20: `api/_lib/ops-incidents.ts:328-357`. A report already in flight in the Worker's
     `sendReport` when `eraseAccountOps` calls the Worker's erase (`api/_lib/ops-cleanup.ts:94`) can reach
     `POST /api/ops/worker` after `eraseAccountOpsRecords` has run. `handleOpsReport` does not check the deletion

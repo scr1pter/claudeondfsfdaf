@@ -131,6 +131,58 @@ requests to Codium in `vector-everywhere-deviations.md` (EV-05 and EV-06, "Reque
 
 **Mutation (to run).** Delete the `everywhere` row: the first case goes red with `["everywhere"]`.
 
+## 2026-11-21, r46-2-resolver-visibility (remainder): R46-13 trailing dot, and the casing and R46-17 rulings
+
+**Scope on this branch (2026-11-25).** The draft (unpushed `418ec6d9b`) also built R46-2's visibility: a Worker
+`resolverStreak` per monitor, `OPS_RESOLVER_STUCK_CHECKS` and `stuck: "resolver"` in `GET /api/ops/monitors`.
+**Dropped 2026-11-25: covered by #103** (Codex's merged ops-resolver-status: `resolverFailedAt` in the monitor list and
+the desktop and phone screens). Left out with it: `api/_lib/ops-worker.ts`, `api/ops/monitors.ts`,
+`packages/ops-worker/src/ops-account.ts`, `packages/ops-worker/test/on-call.test.ts`, the R46-2 streak case and the
+`OPS_RESOLVER_STUCK_CHECKS` import in `test/on-call.test.ts`, and the R46-2 "Fixed ... resolverStreak" paragraph in
+`codium-p7-repairs.md`. What stays is R46-13 and the two rulings the item names.
+
+**The gap.** R46-13: `monitorUrl` (`api/_lib/ops-settings.ts`) checked the host without a trailing dot but returned
+`url.href` with it, so the API stored and sent a dotted URL that the Worker verifies dotless and probes dotted; a
+server that answers 301 to the dotless host reads as a cross-origin redirect.
+
+**Lead rulings (recorded 2026-11-25; they close the item's open decisions).**
+
+- R46-13: fixed. `monitorUrl` sets `url.hostname` to the dotless host it checked before returning, so verify and probe
+  use the same name. Monitor URLs saved before keep their dot until the account removes and re-adds them
+  (`decodeMonitor` and `decodeRepo` only test that `monitorUrl` accepts them, so they still read). Release Guard URLs
+  are derived per release from the production URL through `monitorUrl` (`releaseUrls`), so they go out dotless from
+  now on, which is the verified name.
+- Environment casing (`api/_lib/github-webhook-handlers/ops.ts`, the release environment it forwards): keep GitHub's
+  spelling on the wire. After R46-23 the Worker folds it, so it is display only. No code change.
+- R46-17: a release past the Worker's concurrent-watch cap keeps answering `daily-limit` (`release-guard.ts` records a
+  Worker refusal as skipped with its reason, and writes `daily-limit` itself at `:368` and `:386`; the contract test
+  guards the cap). No new protocol reason, no code change.
+- No On-call screen line: the redesign's On-call screen owns it. Nothing in `packages/app` changed.
+
+**The fix.** `api/_lib/ops-settings.ts` `monitorUrl`: `url.hostname = host` before `url.hash = ""` and the length check.
+`codium-p7-repairs.md`: the R46-13 reading is marked fixed on the API side (dated 25 Nov 2026), the R46-2 follow-up
+gains the dated line "R46-2's visibility landed in #103 ...; R46-13 is fixed in cl-codium-server-fixes", and the two
+rulings are dated beside the casing follow-up and the R46-17 bound.
+
+**Tests.** `test/on-call.test.ts`, in `describe("monitors")`:
+
+- "R46-13: a monitor URL keeps the host it checked, without a trailing dot": `monitorUrl("https://example.com./x")` is
+  `https://example.com/x`, a mixed-case dotted URL with port 443 and a fragment normalises to
+  `https://shop.example.com/health`, and the host matches the Worker's `probeTarget` host. `monitorUrl` and
+  `probeTarget` were already imported there.
+- "R46-13: a monitor added with a trailing dot is saved and sent to the Worker without it" (new on this branch): a Max
+  account with `shop.example.com` verified adds `https://shop.example.com./health` through the route; the answer's
+  monitor and the Worker's last config carry `https://shop.example.com/health`, and adding the dotless spelling again
+  leaves one monitor.
+- The existing parity case ("host names and URLs the API accepts are exactly the ones the Worker probes") lists no
+  dotted URL, so it is unchanged.
+
+**Red-before (to run).** Restore `api/_lib/ops-settings.ts` from origin/main: both R46-13 cases go red (the unit case
+gets `https://example.com./x`; the route case finds `https://shop.example.com./health` in the answer and the config).
+
+**Mutation (to run).** Remove `url.hostname = host`: both R46-13 cases go red. `test/ops-screens.test.ts` stays green
+either way (to run, as a regression).
+
 ## Lane pointers to fold back
 
 - `docs/vector/build/vector-everywhere-deviations.md`, under the EV-08 "Request to Codium" bullet (about :702):

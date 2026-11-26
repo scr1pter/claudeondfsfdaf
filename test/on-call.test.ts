@@ -483,6 +483,30 @@ describe("monitors", () => {
     expect((await monitors(world.token(MAX), "GET")).body.synced).toBe(true)
     expect(lastConfig(MAX)?.monitors.map((monitor) => monitor.url)).toEqual(["https://shop.example.com/health"])
   })
+
+  test("R46-13: a monitor URL keeps the host it checked, without a trailing dot", () => {
+    expect(monitorUrl("https://example.com./x")).toBe("https://example.com/x")
+    expect(monitorUrl("https://Shop.Example.COM.:443/health#top")).toBe("https://shop.example.com/health")
+    // The Worker verifies the dotless host, so it is the name the API now stores and sends.
+    const target = probeTarget("https://example.com./x")
+    expect(target.ok && target.host).toBe("example.com")
+    expect(new URL(monitorUrl("https://example.com./x")!).hostname).toBe("example.com")
+  })
+
+  test("R46-13: a monitor added with a trailing dot is saved and sent to the Worker without it", async () => {
+    world.seed(MAX, "vector-100")
+    await world.worker.plan(MAX, "vector-100")
+    await verified(MAX, "shop.example.com")
+    const added = await monitors(world.token(MAX), "POST", { url: "https://shop.example.com./health" })
+    expect(added).toMatchObject({
+      status: 200,
+      body: { synced: true, monitor: { url: "https://shop.example.com/health", domainVerified: true } },
+    })
+    expect(lastConfig(MAX)?.monitors.map((monitor) => monitor.url)).toEqual(["https://shop.example.com/health"])
+    // The same address typed without the dot is now the same monitor, not a second one.
+    await monitors(world.token(MAX), "POST", { url: "https://shop.example.com/health" })
+    expect(((await monitors(world.token(MAX), "GET")).body.monitors as unknown[]).length).toBe(1)
+  })
 })
 
 describe("removing a domain", () => {
