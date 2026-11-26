@@ -50,3 +50,15 @@ A new commit; no draft existed.
 **Not changed.** The workflow, its goldens and `GITHUB_WORKFLOW_VERSION`. `VECTOR_SHIP_DESK` stays unset on every repository (`owner-actions/vector-mention.md` names that gate).
 
 **Tests.** Docs only; no red-before test applies. No test reads `hosted-ops.md`; `test/no-personal-paths.test.ts` is owed.
+
+## 2026-11-25, FU-MODEL-PLANS-141: the ops records in MODEL-PLANS.md
+
+Reuses draft `9cf59674f` (partial).
+
+**Why.** `docs/vector/MODEL-PLANS.md` (:141, the "Ops screens and crons (A50)" bullet) still described `ops:accounts` as "every account that had ops caps", which the daily cleanup's drop (`cleanAccount` in `api/_lib/ops-cleanup.ts`) and the header of `api/_lib/ops-accounts.ts` contradict, and it did not name `ops:worker`. The plan held this line until branch `hosted-download-billing`, which owned the file, merged; it merged as #76.
+
+**What changed.** `ops:accounts` is now the cleanup's work list (accounts with ops caps, dropped once nothing is left to expire and no plan gives the Worker work), and one sentence adds `ops:worker`: every account the ops Worker may hold data for, from its first `plan`, `config`, `release` or `suspend` call until its erasure, which account deletion waits on while the Worker's address or secret is unset. It names `opsCall`, not the provisioner, as its writer, because that is where the code writes it (`api/_lib/ops-worker.ts`; read again on this branch's base). MODEL-PLANS.md is a docs file: not a tokenomics, benchmark or budget file, and not website copy.
+
+**Dropped from the draft.** Its `v2-p0/v2-docs-foldback.md` hunk (that entry is not on this branch; this section replaces it) and its `v2-p0/erase-gap-fixes.md` hunk: that record's fold sentence is rewritten with the other three records' in the FU-v2p0-foldback commit below, so all four say the same thing about the same date.
+
+**Tests.** Docs only; no red-before test applies.
