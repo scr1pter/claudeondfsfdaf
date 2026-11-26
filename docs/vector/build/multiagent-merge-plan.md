@@ -267,6 +267,12 @@ In more detail:
   - a real Ctrl+C on `vector run`, which is tested only with a fake signal;
   - the desktop's "Open output" button;
   - a page reload while queued messages are being sent.
+  - (25 Nov 2026, branch `cl-multiagent-tests`, details in `v2-p0/cl-multiagent-tests.md`) The real Ctrl+C and the
+    reload mid-queue now have tests: `packages/engine/test/cli/run/run-sigint.test.ts` sends a real SIGINT to
+    `vector run` under a pseudo-terminal, in-process and with `--attach` (POSIX only), and
+    `packages/app/e2e/regression/followup-reload-queue.spec.ts` reloads the page while the first of two queued
+    messages is on its way. Open output's test is Codex's #146 (`packages/app/test-browser/background-tasks.test.ts`,
+    open when this was written). Still untested: the desktop's IPC handler behind Open output.
 - **Known limits, listed in the release notes:**
   - the desktop queue sends only while a Vector window is open;
   - spotting files a shell command writes is best effort;

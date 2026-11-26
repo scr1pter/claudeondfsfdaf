@@ -58,3 +58,106 @@ The new case must fail on B's jobs (`cancelled`, expected `running`), and the ex
 Restore and compare the sha256.
 
 **Proof.** Pending the Bun turn: `bun test --timeout 30000 test/tool/task-manage.test.ts` from `packages/engine`.
+
+## 2026-11-23, multiagent-test-gaps: a real Ctrl+C and a reload mid-queue
+
+The merge plan's "Not covered by automated tests" bullets (`multiagent-merge-plan.md`) named three gaps. The real Ctrl+C
+and the reload mid-queue now have tests; Open output's test is Codex's #146 (dropped here on 2026-11-25, see its
+section). The merge plan has a dated pointer under those bullets.
+
+### A real Ctrl+C on `vector run`
+
+**The gap.** Main's one real-signal case, run-process.test.ts "SIGINT interrupts an active non-interactive run without
+leaking the process", runs with piped output. `handlesInterrupt` (`src/cli/cmd/run/interrupt.ts`) needs a terminal, so
+there the CLI never handles the press; the case only checks a non-zero exit within 30 s. The interrupt rules
+(interrupt.ts): without `--attach` the engine runs in the CLI's process and every press stops everything and exits 130;
+with `--attach` the first press stops the main turn and says which helpers keep running (`helpersLeftMessage`), and a
+second press within 5 s (`INTERRUPT_WINDOW_MS`) stops them too and exits 130 (`INTERRUPT_EXIT_CODE`).
+
+**Lead ruling (from the spec, built as written).** A new `packages/engine/test/cli/run/run-sigint.test.ts` runs the CLI
+under Bun 1.3.14's pseudo-terminal (`Bun.spawn({ terminal })`) and sends a real `SIGINT` with `proc.kill("SIGINT")`.
+`packages/engine/test/lib/cli-process.ts` is not edited: the test takes `withCliFixture` and `testModelID` from it,
+repeats its 13-line isolated environment (HOME, XDG folders, the inline provider config, VECTOR_PURE and the rest) and
+spawns `bun run --conditions=browser src/index.ts` itself, as `startRun` does. The pseudo-terminal exists only on POSIX,
+so both cases are skipped on Windows with `process.platform === "win32" ? it.live.skip : it.live`, the form
+snapshot.test.ts uses for its POSIX-only cases (`nonWindowsIt`). This is a new test, so it loosens nothing. (2026-11-25:
+the test's `lastUserText` and `hasTool` helpers now read the model request exactly as run-process.test.ts's do, through
+an `isRecord` guard, so the file follows a form that already typechecks.)
+
+**Tests.**
+
+- (a) "one real Ctrl+C on an in-process run at a terminal stops everything, exits 130 and leaves no child running". The
+  fake model first asks for a background `bash` command, `sleep 300`, then never answers again. Once the command's
+  result reaches the model, the test lists the CLI's process tree with `ps -A -o pid= -o ppid= -o command=` and checks
+  that `sleep 300` is in it. One SIGINT must end the CLI by its own handler within 15 s: exit code 130 and no signal.
+  Every process that was in the tree must be gone within 5 s of that exit. A process left over is killed by the test
+  before it fails, so a failing run leaves nothing behind.
+- (b) "with --attach, a first real Ctrl+C stops the main turn and names the running helper, and a second exits 130". A
+  real `vector serve` on 127.0.0.1 (the fixture's `vector.serve`) talks to the same fake model. The main agent starts one
+  background helper (`task` with `background: true`, `--size thorough` as run-process.test.ts's helper cases use), and
+  both the helper's request and the main turn after it hang. The first SIGINT must print `helpersLeftMessage(1)` within
+  4 s while the CLI keeps running; a second, inside the 5 s window, must end it with exit code 130 and no signal.
+
+Both cases have a 60 s deadline, as run-process.test.ts's attach cases do, and bound each wait inside it. Case (b) was
+reachable with fakes only, so the item is not partial on that account; if the runner finds otherwise, case (b) goes back
+to the merge plan as open and the item is reported partial.
+
+**Red before.** Coverage addition; the mutation is the proof.
+
+**Mutation (to run).** In interrupt.ts `watchInterrupts`, make `handler` return at once (`const handler = () => {}`).
+Both cases must fail: (a) with "the run kept running after one Ctrl+C", (b) with "the first Ctrl+C never said the helper
+keeps running". Restore and compare the sha256.
+
+**Proof.** Pending the Bun turn: `bun test --timeout 30000 test/cli/run/run-sigint.test.ts` from `packages/engine`, then
+the same once more for flakiness.
+
+### Open output opens only the engine's own log folder
+
+**Dropped 2026-11-25: Open output's test is Codex's open #146, and the path guard goes beyond the item.** The draft
+added a pure `shellOutputFolder(shell)` helper to `packages/app/src/features/background-tasks/background-tasks.ts`
+(open only `tool-output/shell-<id>.log`'s folder, either separator, no `.` or `..` segment) and a new
+`open-output.test.ts` beside it. Codex's #146 (`test-task-output`, `packages/app/test-browser/background-tasks.test.ts`)
+covers the item, opening a completed command's log folder through the real board and a fake desktop bridge, so both
+files are left out of this branch (`background-tasks.ts` is unchanged from main and `open-output.test.ts` is not added);
+the follow-up draft commit `ba4725c10`, which only edited `open-output.test.ts`, is not picked.
+
+**Lead ruling (2026-11-25).** The path guard is dropped: it is a behaviour change beyond a test-gap item, and #146 owns
+Open output's test. It can be revisited separately if wanted; the draft's design is kept in the local commit
+`2986aeb30` on the never-pushed `codium-multiagent-tests` branch.
+
+### A reload while a queued message is being sent
+
+**The gap.** No spec reloaded during a queued send; followup-steer-queue.spec.ts only checks that the send carries the
+claimed message ID. The drainer (`packages/app/src/features/followup/followup-queue.tsx`, `deliver`) claims an ID before
+it sends and, for an item that still holds a claim (a reload, a crash, a failure), first asks the engine whether it has
+that message (`GET /session/:id/message/:messageID`) and drops the item if so. The send carries the claimed ID
+(`prompt-input/submit.ts`, the `messageID` passed to `promptAsync`).
+
+**Test.** New `packages/app/e2e/regression/followup-reload-queue.spec.ts`, "a reload while a queued message is being
+sent sends each queued message once, and the queue drains". With Follow-ups set to Queue and the root mid-turn, it queues
+two messages. The spec answers `prompt_async` itself and records each body: the first send reaches the "engine" (its
+message ID is recorded as taken) but gets no answer before the page reloads; later sends are answered at once. It also
+answers `GET /session/:id/message/:messageID`: found for a taken ID, 404 otherwise. The turn ends, the first message
+goes out and is held, the page reloads, and then:
+
+- the reloaded page asked for the first message's claimed ID;
+- exactly two sends went out in all, each queued text exactly once, the second with a new ID;
+- the dock is empty.
+
+The spec reuses `setup` and the event stream from `e2e/utils/multiagent.ts` and changes no shared fixture.
+
+**Red before.** Coverage addition; the mutations are the proof.
+
+**Mutations (to run, each temporary).**
+
+- In followup-queue.tsx `deliver`, skip the delivered check for a claimed item (resend it under its claim): the first
+  text goes out twice and the spec fails.
+- In submit.ts, ignore the claimed ID (`const messageID = Identifier.ascending("message")`): the engine never took the
+  claimed ID, the reloaded page sends the first text again, and the spec fails. submit.ts is not in #73, but
+  submit.test.ts is: it is not touched.
+
+**Proof.** Pending the e2e run: `bunx playwright test e2e/regression/followup-reload-queue.spec.ts` from `packages/app`.
+
+**Typecheck gap.** `packages/app/e2e/tsconfig.json` lists its files one by one (no glob) and is in #73's diff, so the new
+specs are not typechecked until it lists them; Playwright still runs them (`testDir: "./e2e"`). This goes under "Lane
+pointers to fold back" below.
