@@ -19,6 +19,11 @@ Not on this branch. Waits: `api/_lib/model-plan-estimate.ts` and its test
 `packages/desktop/src/preload/index.ts` by #119, #144 and #156 (live check 2026-11-25; #110, named at planning, is no
 longer open). The draft (local commit `45985544b` on `web-api-polish`) stays unpicked until those PRs land.
 
+Update 2026-11-25 (verifier's live check): #160 has merged (`b57b8d53a`) and rewrote `api/_lib/model-plan-estimate.ts`
+and its test, so the draft no longer applies as drafted there. The desktop files are still held by open PRs: #110 is
+open again, with #119, #144 and #156, and each touches `packages/desktop/src/main/ipc.ts` and
+`packages/desktop/src/preload/index.ts`. Item 24 still waits; when those land it needs a fresh draft on top of #160.
+
 ## 2026-11-21: 25, D7 share revocation poll: ETag and 304
 
 **Before.** The public share viewer (`packages/web/src/components/Share.tsx`) checked the copy every 15 s while visible,
@@ -72,7 +77,7 @@ entry, about line 317) and `docs/vector/build/hands-handoff.md` (about line 254)
 so the pointer is left here for it to fold in: "D7 share revocation poll: done on branch cl-share-revalidate (ETag and
 304 after every check; drafted SQL `meta` action for the owner)."
 
-Runs: (to record by the Bun-turn holder)
+Runs: recorded 2026-11-25 in "2026-11-25: verified on cl-share-revalidate" below.
 
 ## 2026-11-21: website-cli-codium-polish, the account usage strip and the `vector codium` vote line
 
@@ -114,7 +119,7 @@ desktop's math is reused so both strips show the same dates). The tab is named b
   (`status.entitlements?.vote !== true`): the "not included" case goes red. Restore and record the sha256 of
   `ModelPlans.tsx` and `codium.ts`.
 
-Runs: (to record by the Bun-turn holder)
+Runs: recorded 2026-11-25 in "2026-11-25: verified on cl-share-revalidate" below.
 
 ## 2026-11-25: assembled on cl-share-revalidate
 
@@ -196,3 +201,66 @@ web account-page step in `.github/workflows/test.yml` could also run `model-plan
 
 **Owed (not done here).** The runs above, CI on the PR, a push with an explicit branch name
 (`cl-share-revalidate:cl-share-revalidate`) and a non-draft PR. Nothing was pushed from this worktree.
+
+## 2026-11-25: verified on cl-share-revalidate
+
+Verifier's pass in the branch's worktree, with the Bun lane, one Bun process at a time.
+
+**Merges and coverage.** `3aa7cdb64` merged origin/main `dbeb06661` and `7a2f487f2` merged origin/main `c2396f1c0`
+(#118); neither touches this branch's files, and neither conflicted. Live check after the merge: 38 open PRs (#68 and
+Codex's), none touches a file of this branch; no open or merged PR covers item 25 (no ETag, `If-None-Match` or 304 on
+main in the share API, reader or viewer) or website-cli-codium-polish (no strip in `ModelPlans.tsx`, no vote line in
+`codium.ts`). `bun install --ignore-scripts` changed nothing.
+
+**Test fix.** `d7929c2e8` imports `ModelPlans.tsx` and `codium.ts` by namespace in the two new tests, so on main the
+red is behavioural: a named import of a missing export failed the whole file at link time, which hid the existing
+cases. With it, on main only the new cases fail and the existing ones stay green (recorded below).
+
+**Runs (2026-11-25), each restored with `git checkout HEAD -- <file>` and `git status` clean after:**
+
+- `packages/web/test/public-share-viewer.test.ts` (from `packages/web`): green 6/6. The pre-existing prune-script case
+  spawns `node`, which this Mac lacks, so it was run with `bun` standing in for `node` on `PATH`; without that shim it
+  fails with `Executable not found in $PATH: "node"` on main and on the branch alike. CI's `vector-sharing.yml` runner
+  has Node. Red-before (`snapshot.ts` and `Share.tsx` from origin/main): 3 fail, namely "the reader sends back the copy's
+  ETag and reads no 304 body; removed copies still expose nothing" and the two adapted `{snapshot}` assertions, because
+  main returns the bare snapshot without an ETag. Mutation (always send `headers: { Accept: "application/json" }`): the
+  new case fails at the `If-None-Match` assertion, 5 pass. sha256 of `snapshot.ts` after restore:
+  `d78e5bf829ec4d7af9e8713feabda67135081c2a9ba6a67eeef4682529e8f8b2`.
+- `packages/web/test/public-shares-api.test.ts`: needs real Postgres and Valkey, which this Mac does not run, so its red
+  and green are CI's: the `integration` job of `vector-sharing.yml` (triggered by `api/**` on the PR). Local stand-in, not
+  committed: a scratch harness drove the real `api/shares/[id]` handler through `node:http` against loopback fakes of the
+  RPC and the KV store (fixture values only). Green 2/2 (current ETag, its strong form: 304 with no body and
+  `no-store`; `*`: 200; a new revision: a new ETag; revoked and deleted with the last ETag: 404 with no ETag).
+  Red-before (`api/_lib/public-shares.ts` from origin/main): 2/2 fail, no `etag` header. Mutation (the ETag compare moved
+  before the owner-revocation check): the revoked share answers 304 instead of 404, 2/2 fail. sha256 of
+  `public-shares.ts` after restore: `c8d7b11404c159fa27cca27acddb84d504f670a3e2b55d973568113644c0cd9b`. The SQL `meta`
+  case runs only in CI (it needs Postgres).
+- `packages/web/test/model-plans-history.test.ts` (from `packages/web`): green 3/3. Red-before (`ModelPlans.tsx` from
+  origin/main): "a status with history draws a bar per day ..." and "the strip ends on the newest date ..." fail (no
+  strip; `usageStrip` missing); "no history, an empty or malformed one, or no plan: no strip" passes on main, as a guard
+  should. Mutation (drop `if (!days) return undefined` in `usageStrip`): the guard case fails with
+  `undefined is not an object (evaluating 'days.map')`, and so does the newest-date case. sha256 of `ModelPlans.tsx`
+  after restore: `229411e545dcd99763977cf0607272d0291fa4cacbac286315c43f45f7d8bda4`.
+- `packages/engine/test/cli/models-codium.test.ts` (from `packages/engine`): green 3/3. Red-before (`codium.ts` from
+  origin/main): only "vector codium names the roadmap vote only when the signed-in plan includes the listed vote" fails
+  (`codiumVoteLine` missing); the two existing cases pass. Mutation (drop `|| status.entitlements?.vote !== true`): the
+  same case fails, receiving the vote line for a status that does not include the vote. sha256 of `codium.ts` after
+  restore: `c7fc11e333a5a492897968ea770ee9d9b9f4d5060b124c923efd719979ae3364`.
+- Existing files, still green: `packages/cloud/src/workflow-compliance.test.ts` 61/61,
+  `packages/web/test/everywhere-lane.test.ts` 14/14 (both read `vector-sharing.yml`),
+  `packages/web/src/components/marketing/account/ModelPlans.test.ts` 19/19, `packages/web/test/account-page.test.ts`
+  3/3, `packages/engine/test/cli/github.codium-status.test.ts` 1/1,
+  `packages/app/src/features/economics/codium-no-figures.test.ts` 2/2 (with `--isolate --preload ./happydom.ts`, as
+  `packages/app` runs it), and `test/no-personal-paths.test.ts` 1/1 after this entry (run as
+  `bun test ./test/no-personal-paths.test.ts` from the repository root, whose bunfig refuses a bare root path).
+- Typecheck: `packages/web` (`astro check`) 0 errors; `packages/engine` (`tsgo --noEmit`) exit 0; the hosted API
+  (`bun typecheck --project ../../tsconfig.json` from `packages/engine`, as `vector-sharing.yml` runs it) exit 0.
+
+**Review notes.** The 304 is answered only after the row, revocation, decode, identity and expiry checks, and it keeps
+`no-store`. `Share.tsx` takes a new ETag only with a copy it shows (first read, a newer revision, or the same revision's
+details) and keeps the copy on not-modified; a 304 to a check that sent no ETag is an error. The strip and the vote line
+show percentages and a fixed sentence only.
+
+**Still owed.** CI on the PR (`vector-sharing.yml` for the integration test; the Codium lane runs the two Codium tests on
+the push to main), a push with an explicit branch name (`cl-share-revalidate:cl-share-revalidate`) and a non-draft PR.
+Nothing was pushed from this worktree.
