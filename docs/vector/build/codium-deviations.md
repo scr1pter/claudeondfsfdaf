@@ -2262,6 +2262,9 @@ unchanged.
   - Status on 15 Nov 2026 (Codium finish R46b): A36 is covered by "P6 review addendum (15 Nov 2026)" (R36), and A45
     and A46 by "P7 review addendum (15 Nov 2026)" (R45a, R45b, R46a and R46b; `codium-p7-repairs.md`). P7 now covers
     A44–A50.
+  - 25 Nov 2026 (cl-v2-records): A15 and A16 now have a recorded phase review, "A15/A16 phase review (2026-11-21)"
+    in `codium-p2-repairs.md`, with no confirmed finding; its files were re-checked against main on 25 Nov 2026
+    (`v2-p0/cl-v2-records.md`).
 - **Records refreshed on 8 Nov 2026.** Eight records got one dated status line each: `codium-a17-admission-notes.md`,
   `codium-a17-context-decision.md`, `codium-a18-models-status-notes.md`, `codium-a36-playbooks-server-notes.md`,
   `codium-a40-remote-api-notes.md`, `codium-a44-vault-api-notes.md`, `codium-a45-desktop-vault-notes.md` and
@@ -2276,6 +2279,8 @@ unchanged.
   when `VECTOR_TEST_POSTGRES_URL` is set), since the job log names no Postgres marker for that file, and the line says
   so. Deferred: the other stale lines of earlier records, review coverage for A15 and A16, `MODEL-PLANS.md`, and A51
   onward. This record's own push and its Vector Codium run are recorded by the next package.
+  25 Nov 2026 (cl-v2-records): the A15 and A16 review coverage is closed by "A15/A16 phase review (2026-11-21)" in
+  `codium-p2-repairs.md` (no confirmed finding).
 - **8 Nov 2026 (P4a).** Run 42439456526 (push, head `dc64a6a5`, D1's commit of this record) completed with success,
   all 14 jobs green. Its Codium tests job 128605353887 shows 248 of 248 picker files passing, the HttpApi exerciser at
   `pass=309 fail=0` and `check:generated` passing; the job ids are in `codium-p4-repairs.md` ("CI before this review").

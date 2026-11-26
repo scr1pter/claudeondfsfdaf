@@ -117,3 +117,19 @@ Reuses draft `84fa972ab` (partial).
 **Dropped from the draft.** Its `vector-everywhere-handoff.md` hunk (activation step 8 carrying the ruling): open pull requests hold that file; listed under "Lane pointers to fold back". Its `v2-p0/v2-docs-foldback.md` hunk: this section replaces it.
 
 **Tests.** Docs only; no red-before test applies. `packages/web/test/everywhere-docs.test.ts` is owed with the Bun turn, to confirm no pin moved.
+
+## 2026-11-25, a15-a16-phase-review: the review A15 and A16 never had (zero confirmed findings)
+
+Reuses draft `bf0e86400` (partial). Drafted 2026-11-21 on wave-B branch `codium-server-review`, whose entry `v2-p0/codium-server-review.md` never reached main; its section is this one.
+
+**The gap.** `codium-deviations.md` ("Phase reviews still to run" and the 8 Nov "Deferred: ... review coverage for A15 and A16"): no recorded phase-review range includes A15 (`73cd78a4`, the staged catalog) or A16 (`071dfe37`, marked callers and token revocation).
+
+**The review.** Written as "A15/A16 phase review (2026-11-21)" in `docs/vector/build/codium-p2-repairs.md`: what was read, the checklist (marked and unmarked callers, revocation on sign-out, deletion and plan end, `expect` on every consumer, one-time codes, rate limits, catalog staging), and the result. It is a static review by a reviewer who wrote neither package.
+
+**Result: no confirmed finding** in the four files (`api/_lib/model-plan-caller.ts`, `api/_lib/desktop-account.ts`, `api/account/cli-exchange.ts`, `api/_lib/model-plan-models.ts`). Nothing is fixed, so no test or mutation applies; a zero-finding close is valid when what was read is recorded. Three observations go to the lead, none a defect against the contract: sign-out does not revoke a `cli` grant at the server (A16's deliberate choice), `/models` and status have no per-account rate limit (the contract asks for none), and S3's list of run-token routes omits estimate, which accepts run tokens by design.
+
+**Re-check before committing (2026-11-25).** `git log edbc4a8c3..origin/main` over every file the review read: only `api/_lib/cloud-agents-api.ts` changed, by #75 (`e3b601aae`, B08's thread binding at mint and artifact-key's refusal of review tokens). That part was re-read and recorded in `codium-p2-repairs.md` ("Re-checked on 25 Nov 2026"): refusals only, revocation unchanged, no marked caller involved. No finding. The draft's "`model-plan-estimate.ts` is in another wave-B branch" is gone (no open pull request holds it now; the observation stays the spec owner's).
+
+**What changed.** `codium-p2-repairs.md`: the review section, with its record pointer changed from `v2-p0/codium-server-review.md` to this entry, and the dated re-check. `codium-deviations.md`, which no open pull request holds now (the draft listed this as a lane pointer because `codium-run-headroom` held it; that merged as #81): one dated sub-bullet under "Phase reviews still to run" and one dated line after the 8 Nov "Deferred" sentence, each pointing to the review.
+
+**Tests.** Docs only; no red-before test applies. A finding would have been recorded and reported, never fixed here.
