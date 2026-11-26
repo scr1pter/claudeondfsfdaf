@@ -2,7 +2,7 @@
 
 Branch `replay-held-settlements` (PR #140), opened by Codex on 2026-11-24 and taken over by this v2 run on 2026-11-26 after it sat idle for more than a day. This run's work branch is `cx-replay-held-settlements`. It closes the EV-03 follow-up recorded in `vector-everywhere-deviations.md` under "Same class, left open" and "Not changed, follow-up", and in `vector-everywhere-handoff.md` under "Single settles outside the push boundary (EV-03, open)". The feature stays dormant: `OFFER_KEYS` is empty and `VECTOR_EVERYWHERE_ENABLED` stays off.
 
-The branch is stacked on PR #118 (`everywhere-publication-ack`), which adds the `SettlementEnded` handling in `deliver`. #118 must merge first; after that this PR's own diff is only the runner change and its test. Both log files above are touched by other open PRs, so this entry lives here. Fold it back into those two places once they are free.
+The branch was stacked on PR #118 (`everywhere-publication-ack`), which adds the `SettlementEnded` handling in `deliver`. #118 merged on 2026-11-26, so this PR's own diff is now only the runner change, its test and these notes. The deviations log was free on 2026-11-26, so its two EV-03 notes now point here. The handoff note (line "Single settles outside the push boundary (EV-03, open)") is still touched by other open PRs (#116, #121, #123, #138, #157), so it is left as is; mark it closed once those land.
 
 Files: `packages/desktop/src/main/everywhere-runner.ts` and `everywhere-runner.test.ts`.
 
@@ -21,3 +21,7 @@ Files: `packages/desktop/src/main/everywhere-runner.ts` and `everywhere-runner.t
 **Checks run (one file at a time).** Desktop `everywhere-runner.test.ts` (70 pass), `everywhere-ledger.test.ts` (9 pass) and `everywhere-wiring.test.ts` (31 pass); schema `test/everywhere.test.ts` (59 pass). Desktop, schema and API (`packages/engine`, `bun typecheck --project ../../tsconfig.json`) typechecks pass. The PR's earlier CI run was cancelled by the runner queue, not by a failure, so the whole "Vector everywhere tests" job and the hosted CI shards run again on the next push.
 
 **Not changed.** The three `decline` calls before a job starts (two for a repository that is not mapped, one for a changed GitHub trigger) are still single calls. If one throws, the catch block sends a `failed` result with the fixed summary instead of the decline. That uses a different endpoint and was not part of this follow-up, so it is left as is.
+
+## 2026-11-26, re-checked after #118 merged
+
+origin/main (with #118) merged again, with no conflicts. Desktop `everywhere-runner.test.ts` 70 pass, `everywhere-ledger.test.ts` 9 pass, `everywhere-wiring.test.ts` 31 pass, desktop typecheck passes. Red before: with `everywhere-runner.ts` restored to origin/main, only the two new cases fail (68 pass). Mutation check on the other path: with only the `held` path sent through a single `deps.jobs.settle` again, its case fails (69 pass, 1 fail); restored, 70 pass. The failed checks on the 2026-11-26 CI run were all cancelled runs (no step ran), not test failures; the "Vector everywhere tests" job and the engine shards run again on the next push.
