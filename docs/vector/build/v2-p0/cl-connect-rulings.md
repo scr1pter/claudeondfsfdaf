@@ -6,8 +6,9 @@ CW-22-github-handoff (OWNER-14), Q6-start-routes (OWNER-11, the `connected-tools
 cw-limit-wording. It folds in the drafted entries `connect-permission-rulings.md` and `connect-workspaces-fixes.md`
 (never on main), keeping only these seven items' sections.
 
-The lead rulings below were made on 21 Nov 2026 (CW-22) and 23 Nov 2026 (the others) by the session that holds the
-lead role for v2, and recorded on this branch on 25 Nov 2026. None is money, public copy or production configuration.
+The lead rulings below were made on 21 Nov 2026 (CW-22, registry-ops-rows) and 23 Nov 2026 (the others) by the
+session that holds the lead role for v2, and recorded on this branch on 25 Nov 2026. None is money, public copy or
+production configuration.
 
 **Runs.** The drafter of this branch did not hold the Bun turn, so no test, typecheck or mutation was run while
 drafting. Each section names its proving test, the source file to restore for the red run, and the mutation. The
@@ -78,8 +79,8 @@ This closes the `connected-tools.md` part of OWNER-11; the owner's Q1 (turning C
 **Docs.** `owner-actions/connected-tools.md` §2 (dated line). The pointers for `connected-workspace-deviations.md` and
 `connected-workspace-spec.md` are under "Lane pointers to fold back".
 
-**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
-the repository root.
+**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 no-personal-paths.test.ts` from
+the `test/` folder (the root bunfig refuses tests run from the root).
 
 ## 2026-11-25: hosted-computer-handoff, not in v2 (lead ruling of 2026-11-23)
 
@@ -101,8 +102,8 @@ under "Lane pointers to fold back".
 
 **Owner items.** Any later yes to sending code or a screen to the hosted computer (it spends money).
 
-**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
-the repository root.
+**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 no-personal-paths.test.ts` from
+the `test/` folder (the root bunfig refuses tests run from the root).
 
 ## 2026-11-25: registry-ops-rows, no status-only rows in v2 (lead ruling of 2026-11-21)
 
@@ -120,8 +121,8 @@ branch spec words it). The draft (`338f6eedd`) wrote only a `connected-workspace
 hold, so it was not picked; this section and the dated line replace it, and the pointer is under "Lane pointers to fold
 back".
 
-**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
-the repository root.
+**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 no-personal-paths.test.ts` from
+the `test/` folder (the root bunfig refuses tests run from the root).
 
 ## 2026-11-25: B8c-flag-readers, the engine reads VECTOR_EXPERIMENTAL_CONNECT as core does
 
@@ -158,8 +159,8 @@ and `maybe`, on only for `true`, `TRUE` and `1`.
 
 **Runs (owed to the Bun-turn holder).** Red-before: restore `packages/engine/src/effect/runtime-flags.ts` from
 origin/main, run `bun test --timeout 30000 test/effect/runtime-flags.test.ts` from `packages/engine`, expect
-"experimentalConnect accepts exactly the values core's Flag.VECTOR_EXPERIMENTAL_CONNECT accepts" red (`TRUE`, `""` or
-`maybe` die decoding through `Layer.orDie`; `yes`, `on` and `y` read true). Green: that file passes on the branch, and
+"experimentalConnect accepts exactly the values core's Flag.VECTOR_EXPERIMENTAL_CONNECT accepts" red (`TRUE` and
+`maybe` die decoding through `Layer.orDie`, and `""` may too; `yes`, `on` and `y` read true). Green: that file passes on the branch, and
 `bun test --timeout 30000 test/connect/flag.test.ts` passes from `packages/core`. Mutation M1: revert the line to
 `bool("VECTOR_EXPERIMENTAL_CONNECT")`, expect the new engine case red (the `yes` row). Mutation M2: drop
 `.toLowerCase()`, expect the `TRUE` row red. sha256 of `packages/engine/src/effect/runtime-flags.ts` after restore:
@@ -195,7 +196,7 @@ doc to its triggers is a one-line follow-up after #133 merges.
 run `bun test --timeout 30000 test/docs-routes.test.ts` from `packages/cloud-workspaces`, expect the case red on the
 first route's name. Green: the same on the branch. Mutation: drop the `POST /experimental/connect/runs/:runID/cancel`
 name from line 33, expect the case red on that route. sha256 of `docs/vector/build/cloud-workspaces.md` after restore:
-owed. Also owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from the repository root, and the
+owed. Also owed: `bun test --timeout 30000 no-personal-paths.test.ts` from the `test/` folder (the root bunfig refuses tests run from the root), and the
 cloud-workspaces typecheck (`bun run typecheck` in `packages/cloud-workspaces`), which includes `test/**/*.ts`.
 
 ## 2026-11-25: cw-limit-wording, one name for the pilot model limit
@@ -225,3 +226,89 @@ origin/main, run `bun test --timeout 30000 test/service.test.ts` from `packages/
 at its model limit is refused with the console's name for it, in percentages only" red on the message. Green: the
 whole file passes on the branch. Mutation: put the old text back in the throw, expect the same case red. sha256 of
 `packages/cloud-workspaces/src/service.ts` after restore: owed. Also owed: the cloud-workspaces typecheck.
+
+## 2026-11-25: assembled on cl-connect-rulings
+
+**Commits** (on origin/main `c89a69bd1`, one item each, then this assembly commit):
+
+| Item | Commit | From draft |
+| --- | --- | --- |
+| CW-22-github-handoff (OWNER-14) | `9c719513e` | `66fc11c10`, partial |
+| Q6-start-routes (OWNER-11, `connected-tools.md` part) | `c761bf54b` | `9ffa05053`, partial |
+| hosted-computer-handoff (OWNER-15, `connected-tools.md` part) | `c527f0e1e` | `bfe60bbe7`, partial and reworded |
+| registry-ops-rows (OWNER-18) | `fa0e29d93` | `338f6eedd`, rewritten (its only kept content was the ruling) |
+| B8c-flag-readers | `d522cdfc7` | `d8d9d9120`, whole |
+| cw-doc-line33 | `d96363a3a` | `f833bae36`, whole |
+| cw-limit-wording | `7f11de1f8` | `f9f7901a8`, whole |
+
+The assembly commit adds a dated B8c line to `connected-tools.md` §1 (the two flag readers now agree), notes in that
+file's header that dated lines record v2 lead rulings, and adds this section.
+
+**Dropped hunks and why.**
+
+- Every `docs/vector/build/connected-workspace-deviations.md` and `docs/vector/build/connected-workspace-release.md`
+  hunk of `66fc11c10`, `9ffa05053`, `bfe60bbe7` and `338f6eedd`: Codex's open #162, #163, #167 and #170 hold both
+  files. Their pointers are below.
+- `bfe60bbe7`'s claim that CW-07 closed CN-14's old-client precondition (3): CW-07 is not on this branch (below).
+- The drafts' entry names `v2-p0/connect-permission-rulings.md` and `v2-p0/connect-workspaces-fixes.md`: folded into
+  this entry, keeping only these seven items' sections; the drafts' "Restore hashes" table is replaced by the owed
+  sha256 in each section, since every file was re-committed on a newer main.
+
+**Dropped items of the drafted entries** (Dropped 2026-11-25, not in this branch):
+
+- CW-07-oldclient (`fea749bc5`): covered by Codex's open #128 (confirm design for Connect write and cloud replies).
+- CW-07-oldclient-wider (`58edd87b4`): its permission files are held by the #128 stack, and it must be redesigned on
+  #128's confirm field.
+- CN-05-generic-refusal (`d2cd05b0c`): `connect/git.ts` is held by an open PR.
+- C6-orphan-keys (`59e2039a3`): `connect/directory-request.ts` and `connect/owner.ts` are held by open PRs.
+- C2-task-linked: never built (its fix belongs in `task/isolation.ts` `review()`); not an item of this branch.
+- cw-test-typecheck: covered by Codex's #91 (merged).
+- The drafts' bookkeeping commits `a01c4374a`, `2a225d629`, `da10feec6` and `c92a1c703`: old entry bookkeeping.
+
+**Lead rulings recorded.**
+
+- CW-22 (2026-11-21): `connect` is withheld on GitHub Actions; CW-22's `task` action is not built in v2.
+- Q6 (2026-11-23): option (a) for v2, consolidation after the redesign.
+- hosted-computer-handoff (2026-11-23): not in v2; no member gets a `cloud` action; `connect_cloud` stays unused.
+- registry-ops-rows (2026-11-21): no status-only rows in v2; revisit in the redesign.
+- B8c (2026-11-23): the engine reads exactly core's rule.
+- cw-limit-wording (2026-11-23): percentages only, one name ("pilot model allowance"), the console untouched.
+
+**Lane pointers to fold back** (for whoever next holds these files, after the open PRs that hold them merge):
+
+- `connected-workspace-deviations.md`: a dated CW-22 entry superseding the CN-13 entry's "Held, owner-gated" bullet
+  on the Actions withholding (about :1491) and the CN-01 hold list's "`GithubAgents.withheldOnActions` is @vector's
+  decision" (about :274); the `task` action is not built in v2.
+- `connected-workspace-deviations.md`: "Q6 is open" (about :358, and the "Held" lines that repeat it) becomes "Q6
+  answered (a) for v2 by lead ruling of 23 Nov 2026 (cl-connect-rulings)".
+- `connected-workspace-deviations.md`: a dated hosted-computer-handoff line (not in v2; `connect_cloud` stays unused;
+  CN-14's four preconditions stay open) beside the "CW-23a" entry.
+- `connected-workspace-deviations.md`: a dated registry-ops-rows line (no status-only rows in v2; the spec §5 Codium
+  ops row stays a later design).
+- `connected-workspace-deviations.md`: the Q1 hold line (about :272) and any B8 mention: B8c is closed (the engine
+  and core read `VECTOR_EXPERIMENTAL_CONNECT` the same way), so Q1 no longer needs to carry it.
+- `connected-workspace-release.md` §1.4 (about :84): the Actions withholding is done (`connect` is in core
+  `github-agents.ts` `WITHHELD`); the `task` action stays held and is not built in v2. Its §1.1 B8: the two flag
+  readers' disagreement is closed.
+- `connected-workspace-spec.md` status line (line 3, not held, but outside this branch's files): CW-22's "Actions
+  withholding for @vector" is done, and "Q6 is open again" is answered (a) for v2.
+- `.github/workflows/vector-workspaces.yml` (held by Codex's open #133): add `docs/vector/build/cloud-workspaces.md`
+  to both `paths:` lists, so a docs-only edit runs `test/docs-routes.test.ts`.
+
+**Overlap.** Checked live before the first edit and again before this commit: `gh pr list --state open` (42 PRs, #68
+and Codex's #98 to #171) and `gh pr diff --name-only` for each. None touches a file of this branch. No other cl- branch
+names one. No file here is in `REVIEW_PIPELINE_FILES`. origin/main moved to `dbeb06661` (#169, #117) while this branch
+was drafted; neither merge touches a file of this branch, so it stays on `c89a69bd1`.
+
+**Owner items.** None new. A later yes to CW-22's `task` action, to a hand-off to the hosted computer (it spends
+money), and Q1 itself stay the owner's, after v2.
+
+**Owed.**
+
+- Runs, one file at a time, as each section's "Runs" says: core `test/github-agents.test.ts`, engine
+  `test/tool/registry-actions.test.ts`, core `test/connect/flag.test.ts`, engine `test/effect/runtime-flags.test.ts`,
+  cloud-workspaces `test/docs-routes.test.ts` and `test/service.test.ts`, each red-before, green and its mutation, with
+  the sha256 after each restore.
+- Typechecks: core, engine and cloud-workspaces (`bun run typecheck` in each package).
+- `bun test --timeout 30000 no-personal-paths.test.ts` from the `test/` folder (the root bunfig refuses tests run from the root).
+- CI, push and a non-draft PR (nothing user-visible turns on: Connect and workspaces stay behind their switches).
