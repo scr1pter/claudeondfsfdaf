@@ -721,6 +721,11 @@ export const ToolInput = Schema.Struct({
   action: ToolAction,
   ...toolStepFields,
   reason: optional(Bounded(LIMITS.handoffReasonChars)),
+  /**
+   * The closed reason for a `handoff`, which the part records and the timeline and banner show only as Vector's fixed
+   * copy. The free-text `reason` still goes only into the user's question. Absent reads as `other`.
+   */
+  handoffReason: optional(HandoffReason),
   actions: optional(Schema.Array(ToolStep).check(Schema.isMaxLength(LIMITS.batchSteps))),
 })
   .check(holdLimit)

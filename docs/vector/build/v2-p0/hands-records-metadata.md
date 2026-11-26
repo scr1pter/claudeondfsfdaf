@@ -137,3 +137,39 @@ it only if its seeded parts gain `executed`). Aligning those seeded parts with t
 header, needs a CI browser run, and is left as a follow-up. No i18n key is added.
 
 **Docs.** A dated note under D12 point 6 in `docs/vector/build/hands-deviations.md` closes its deferral.
+
+## 2026-11-23, D12.5-typed-handoff-reasons: the model's handoff records a closed reason
+
+**Problem.** The model's `handoff` action always recorded `other` (`packages/engine/src/tool/computer.ts`, `perform`:
+`handoff("other", input.reason, input.app)`), because `Computer.ToolInput` had only the free-text `reason`. The closed
+`Computer.HandoffReason` list and its renderer and banner copy existed, but no model path could produce `sign_in`,
+`captcha`, `payment_details` or the other reasons. D12 point 5 in `hands-deviations.md` carried this to the App UI phase
+review.
+
+**Change.**
+
+- `packages/schema/src/computer.ts`: `ToolInput` gains `handoffReason: optional(HandoffReason)`, a flat optional
+  literal like the input's other optionals, so OpenAI strict mode is unaffected. `ToolStep` does not get it (a batch
+  cannot hold a handoff). `ToolInput` is not in `packages/sdk/openapi.json` (grep count 0), and `HandoffReason` reaches
+  openapi only through the question metadata, which is unchanged, so no generator runs.
+- `packages/engine/src/tool/computer.ts`: the model's handoff calls `handoff(input.handoffReason ?? "other", …)`.
+  `parameters()` spreads `ToolInput.fields`, so the field reaches the model and the tool's own decode. The free-text
+  `reason` still goes only into the question (INV-T5); the part, the question metadata and the desktop's `handoff`
+  command carry only the closed literal.
+- `packages/engine/src/tool/computer.txt`: one sentence asks for `handoffReason` and names its values.
+- No renderer, banner or i18n change: every reason already has copy (`ui.tool.computer.handoff.*` and the desktop's
+  `ComputerMainCopy.handoff`).
+
+**Tests (fail without, pass with).**
+
+- `packages/engine/test/tool/computer.test.ts`, "an explicit handoff records the model's closed reason, and other when it
+  gives none": `handoffReason: "sign_in"` is stored as `metadata.handoff.reason`, is the question metadata's reason and is
+  sent on both desktop `handoff` commands, and the free text stays out of the part. An omitted reason records `other`.
+  `parameters(...)` accepts every listed reason and refuses free text and an unknown word. Red before: the decode drops the
+  unknown field, so the part records `other`, and `Schema.is` ignores the excess field and accepts the unknown word.
+- `packages/core/test/computer-schema.test.ts`, "tool input carries a closed handoff reason": `ToolInput` accepts every
+  reason and refuses free text, an unknown word, an empty string, upper case and a number. A batch step and `ToolStep`
+  refuse the field. Red before: the strict decode refuses the field.
+- Mutation: hard-code `"other"` again in `perform`. The engine test goes red on `sign_in`.
+
+**Docs.** A dated note under D12 point 5 in `docs/vector/build/hands-deviations.md` closes its carry.

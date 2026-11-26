@@ -1132,6 +1132,18 @@ describe("asks, markers and tool input", () => {
     expect(Computer.BATCH_FAILURE).toBe("Not executed: an earlier computer action in this turn failed.")
   })
 
+  // D12.5: the model's handoff can name a closed reason; the free-text reason stays separate.
+  test("tool input carries a closed handoff reason", () => {
+    for (const handoffReason of Computer.HandoffReason.literals)
+      accepts(Computer.ToolInput, { action: "handoff", reason: "Sign in to continue", handoffReason })
+    accepts(Computer.ToolInput, { action: "handoff", reason: "Sign in to continue" })
+    for (const handoffReason of ["Sign in to continue", "password", "", "SIGN_IN", 1])
+      rejects(Computer.ToolInput, { action: "handoff", handoffReason })
+    // A batch step never carries it: a batch cannot hold a handoff.
+    rejects(Computer.ToolInput, { action: "click", actions: [{ action: "click", handoffReason: "sign_in" }] })
+    rejects(Computer.ToolStep, { action: "click", handoffReason: "sign_in" })
+  })
+
   test("state decodes and holds only Vector-built text", () => {
     accepts(Computer.ComputerState, state)
     accepts(Computer.ComputerState, {
