@@ -703,7 +703,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "The Windows native build failed." }
       - name: Report the per-architecture native build window
         # Measurement only (#52 phase 1): file times under each per-architecture CMake tree. It reads,
-        # writes nothing and cannot fail the job; build-computer-helper.ts caps each cmake call at 300 s.
+        # writes nothing and cannot fail the job; build-computer-helper.ts caps each cmake call (the configure,
+        # then the build) at 300 s. A phase over 80% of that cap (240 s) prints a warning; the cap is never raised.
         if: always()
         continue-on-error: true
         timeout-minutes: 1
@@ -712,16 +713,29 @@ jobs:
           VECTOR_HELPER_RESTORED: ${{ steps.restore.outputs.restored == 'true' }}
         run: |
           $seconds = { param($from, $to) if ($from -and $to) { [math]::Round(($to - $from).TotalSeconds, 1) } else { $null } }
+          $cap = 300
+          $warnAt = 240
           foreach ($arch in "x64", "arm64") {
             $tree = "native/build/win32-$arch"
-            $files = @(if (Test-Path -LiteralPath $tree -PathType Container) { Get-ChildItem -LiteralPath $tree -Recurse -File -ErrorAction SilentlyContinue })
+            $present = Test-Path -LiteralPath $tree -PathType Container
+            $files = @(if ($present) { Get-ChildItem -LiteralPath $tree -Recurse -File -ErrorAction SilentlyContinue })
             $release = [IO.Path]::GetFullPath((Join-Path $tree "Release")) + [IO.Path]::DirectorySeparatorChar
-            $start = ($files | Sort-Object CreationTimeUtc | Select-Object -First 1).CreationTimeUtc
-            $generated = ($files | Where-Object { $_.Extension -in ".sln", ".vcxproj" } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1).LastWriteTimeUtc
+            # The checkout has no native/build, so the tree's own creation is the start of its configure call. A file's
+            # creation is not: CMakeCache.txt is first written once configure has ended, and one file reads 2001-01-01.
+            $start = if ($present) { (Get-Item -LiteralPath $tree).CreationTimeUtc } else { $null }
             $firstObject = ($files | Where-Object { $_.Extension -eq ".obj" } | Sort-Object LastWriteTimeUtc | Select-Object -First 1).LastWriteTimeUtc
+            # The last project write no later than the first object (one lands about 2 s after it), else the .sln write.
+            $projects = @($files | Where-Object { $_.Extension -in ".sln", ".vcxproj" })
+            $generated = ($projects | Where-Object { -not $firstObject -or $_.LastWriteTimeUtc -le $firstObject } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1).LastWriteTimeUtc
+            if (-not $generated) { $generated = ($projects | Where-Object { $_.Extension -eq ".sln" } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1).LastWriteTimeUtc }
             $lastOutput = ($files | Where-Object { $_.FullName.StartsWith($release) -and $_.Extension -in ".exe", ".lib", ".pdb" } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1).LastWriteTimeUtc
+            $buildStart = if ($firstObject -and (-not $generated -or $firstObject -lt $generated)) { $firstObject } else { $generated }
             $configure = & $seconds $start $generated
-            $build = & $seconds $generated $lastOutput
+            $build = & $seconds $buildStart $lastOutput
+            $firstObjectSeconds = & $seconds $generated $firstObject
+            # A window counts toward the per-phase budget only when every phase was measured and lies within 0-3600 s.
+            $valid = $true
+            foreach ($value in $configure, $build, $firstObjectSeconds) { if ($null -eq $value -or $value -lt 0 -or $value -gt 3600) { $valid = $false } }
             $window = [ordered]@{
               arch = $arch
               restored = $env:VECTOR_HELPER_RESTORED -eq "true"
@@ -732,10 +746,15 @@ jobs:
               lastOutput = if ($lastOutput) { $lastOutput.ToString("o") } else { $null }
               configureSeconds = $configure
               buildSeconds = $build
-              firstObjectSeconds = & $seconds $generated $firstObject
-              buildHeadroomSeconds = if ($null -ne $build) { [math]::Round(300 - $build, 1) } else { $null }
+              firstObjectSeconds = $firstObjectSeconds
+              buildHeadroomSeconds = if ($null -ne $build) { [math]::Round($cap - $build, 1) } else { $null }
+              capSeconds = $cap
+              warnSeconds = $warnAt
+              valid = $valid
             }
             Write-Output ("computer-helper-build-window " + ($window | ConvertTo-Json -Compress))
+            if ($valid -and $configure -gt $warnAt) { Write-Output "::warning title=Windows helper build window::$arch configure took $configure s of the $cap s CMake limit (over 80%)." }
+            if ($valid -and $build -gt $warnAt) { Write-Output "::warning title=Windows helper build window::$arch build took $build s of the $cap s CMake limit (over 80%)." }
           }
       - name: Run Windows unit and fresh version/probe checks
         timeout-minutes: 5

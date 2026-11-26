@@ -12,6 +12,10 @@ import-owner-only-split.md and publish-artifact-audit.md).
 
 ## 2026-11-23, windows-helper-compile-headroom: held for #86
 
+**Superseded 2026-11-25:** built on this branch; see "2026-11-25, windows-helper-compile-headroom: the build-window
+report" below, which also says where it departs from this recipe (the configure start, and a new test file). The text
+below is the 2026-11-23 draft, kept for its reasoning.
+
 **Not built on that draft branch.** Codex's PR #86 (hands-stop-measure, an open draft) edits both
 `.github/workflows/computer-helper.yml` and `packages/desktop/scripts/computer-workflow.test.ts`: it adds a Stop
 repeat diagnostic, a new input and new tests, and leaves the build-window report step alone.
@@ -178,6 +182,111 @@ sha256.
   run's Windows shard times.
 - No publishing was run, and `VECTOR_SDK_PUBLISH_APPROVED` is set only inside the fixture's child process.
 
+## 2026-11-25, windows-helper-compile-headroom: the build-window report
+
+**The problem, on today's main.** `.github/workflows/computer-helper.yml`, job `windows-build`, step "Report the
+per-architecture native build window" (#62) still takes the earliest `CreationTimeUtc` of any file in each
+per-architecture tree as the configure start, and one file there carries 2001-01-01, so every `configureSeconds` reads
+about 817 million. Its `generated` (the newest `.sln`/`.vcxproj` write) lands 1.7 to 4.5 s after the first `.obj`, so
+`firstObjectSeconds` is negative and `buildSeconds` starts a few seconds late. Five windows-build jobs of main's
+test.yml read with `gh run view --job <id> --log` (main's report; the true build phase is at least the printed
+`buildSeconds` plus the first-object gap):
+
+| Run (main commit) | Job | x64 build, s | arm64 build, s | arm64 share of the 300 s cap |
+|---|---|---|---|---|
+| 45732340721 (`dbeb06661`, #117) | 139618140618 | 224.1 (+2.3) | 284.8 (+1.8) | at least 95% |
+| 45721545926 (`8bc9a0b7b`, #169) | 139600888180 | 136.1 (+2.4) | 170.4 (+1.7) | at least 57% |
+| 45710854654 (`c89a69bd1`, #152) | 139545964825 | 133.6 (+2.7) | 168.4 (+2.4) | at least 57% |
+| 45694883678 (`eaab918e1`, #174) | 139517583566 | 163.8 (+2.2) | 206.4 (+1.7) | at least 69% |
+| 45662746160 (`327fbc11f`) | 139406693749 | 189.6 (+3.0) | 225.3 (+4.5) | at least 77% |
+
+So the arm64 build call, capped at 300 s by `build-computer-helper.ts` (`timeoutMs: 300_000`, a measured helper build
+input that is never edited), came within about 13 s of its limit on the newest run. That is an owner item (below); the
+cap is not raised here.
+
+**The change** (the report step only; it stays `if: always()`, `continue-on-error: true`, `timeout-minutes: 1`,
+`shell: pwsh`, with the same environment, and it still only reads):
+
+- Configure start: the per-architecture tree's own `CreationTimeUtc` (`Get-Item` on `native/build/win32-<arch>`), not
+  any file's. See the lead ruling below for why this is not `CMakeCache.txt`.
+- `generated`: the newest `.sln`/`.vcxproj` write not later than `firstObject`, falling back to the newest `.sln`
+  write; `firstObject` is now read first, since `generated` depends on it.
+- `buildSeconds = lastOutput - min(generated, firstObject)`; `configureSeconds` runs from the start to `generated`;
+  `firstObjectSeconds` from `generated` to `firstObject`.
+- `"valid": false` when any of the three seconds values is missing, negative or above 3600, so such a window never
+  counts toward the per-phase budget; the line also prints `capSeconds: 300` and `warnSeconds: 240`, and
+  `buildHeadroomSeconds` reads the same `$cap`.
+- A valid window whose configure or build phase is over 240 s (80% of the 300 s cap; each phase is one CMake call
+  under that cap) prints a `::warning` annotation to the job log. It writes no file, output or environment value.
+
+**Tests.** New file `packages/desktop/scripts/computer-helper-build-window.test.ts`, beside computer-workflow.test.ts
+(no open PR and no other cl- branch names it):
+
+- "the build window starts when CMake makes the tree, not at the earliest file time in it": no
+  `Sort-Object CreationTimeUtc` in the step, the `$present`/`$start` lines, and `configureSeconds` from `$start`.
+- "the configure and build boundary is the last project write no later than the first object": the `$firstObject`,
+  `$projects`, bounded `$generated` and `.sln` fallback lines in that order, then `$buildStart` (the minimum) and
+  `$build` from it.
+- "a window counts only when every phase lies within 0-3600 s, and a phase over 80% of the 300 s cap warns": the
+  `$cap = 300` and `$warnAt = 240` lines, the validity loop after `$valid = $true`, the `capSeconds`, `warnSeconds`,
+  `valid` and `buildHeadroomSeconds` fields, both warning lines after the printed window, and that
+  `build-computer-helper.ts` still sets `timeoutMs: 300_000`, so the report's cap is the helper build's own.
+- The existing case "the per-architecture native build window report runs after the build, reads only and cannot fail
+  the job" in computer-workflow.test.ts is unchanged and still holds on the new step: the same name, position, `if`,
+  `continue-on-error`, timeout, shell and environment, its three pinned lines, and none of its forbidden words (that
+  pattern is case-sensitive, so "CMake" in a comment and in the warning text does not match its `cmake`).
+
+**Runs (owed to the Bun-turn holder).** From `packages/desktop`, one file at a time, as test.yml runs desktop files:
+`bun --no-env-file test --timeout 30000 --only-failures ./scripts/computer-helper-build-window.test.ts`.
+
+- Red-before: restore `.github/workflows/computer-helper.yml` from origin/main; expect all three cases red (the first
+  on `Sort-Object CreationTimeUtc`, the second on the `$projects` line, the third on `$cap = 300`).
+- Green: the same on the branch, then `./scripts/computer-workflow.test.ts` once (its build-window case stays green).
+- Mutation H1: in place of the new `$start` line, put back main's
+  `$start = ($files | Sort-Object CreationTimeUtc | Select-Object -First 1).CreationTimeUtc`; the first case must go
+  red. H2: replace
+  `-not $firstObject -or $_.LastWriteTimeUtc -le $firstObject` with `$true`; the second must go red. H3: drop
+  `-or $value -gt 3600`; the third must go red. Restore each and compare the sha256 of computer-helper.yml (owed).
+- CI: the PR run's `computer-helper / windows-build` job prints the two `computer-helper-build-window` lines with the
+  new fields; check `valid` is true and the phases look sane (configure a few seconds to tens of seconds per
+  architecture, build as in the table above).
+
+**Lead rulings (2026-11-25).**
+
+- Build it now. The earlier "wait for #86" ruling is void (#86 merged; #164 and #173 since touched the same files).
+  `computer-helper.yml` is in no open PR. Codex's open draft #160 (`estimate-cache-fence`) edits
+  `computer-workflow.test.ts`, so the spec's "extend the existing case" would edit a held file: the new assertions go
+  in a new test file beside it instead, which the branch's file rule allows, and the existing case is not touched.
+- Configure start, a departure from the spec. The spec named the `CreationTimeUtc` of `<tree>/CMakeCache.txt`. CMake
+  writes that file only once the project's configure has run (`cmake::ActualConfigure` saves the cache after
+  `GlobalGenerator->Configure()`, and `cmake::Generate` saves it again to keep the Visual Studio target GUIDs), so it
+  marks configure's end, and `configureSeconds` would have measured generation only. The tree's own creation is the
+  start instead: the job's checkout has no `native/build` (`packages/desktop/.gitignore`; no cache or restore step
+  writes it), and CMake creates the tree when that configure call starts (it makes `<tree>/CMakeFiles/pkgRedirects`,
+  and with it the tree, early in `ActualConfigure`, before compiler identification). This is the safest option that
+  closes the item: a start no copied file time can move. A tree older than its run would show as a long configure,
+  and `valid` turns false once that passes 3600 s; a CI tree is never older than its run.
+- `valid` is also false when a phase was not measured, not only when it is negative or above 3600 s: stricter than the
+  spec, never looser.
+- Warn when a phase uses over 80% of the 300 s cap (240 s); never raise the cap; a precompiled header stays
+  owner-gated (a helperVersion bump and a Mac re-measure). `build-computer-helper.ts` and the build step's
+  `CMAKE_BUILD_PARALLEL_LEVEL` are unchanged.
+
+**Per-phase budget: owed.** It needs at least three windows-build samples from the fixed report (this branch's PR run
+plus two later main or PR runs): record each architecture's `configureSeconds` and `buildSeconds` here, with `valid`
+true, and the budget they support under the 240 s warning line. The five rows above are build-phase context only: main's
+report could not measure configure.
+
+**Owner item.** On main run 45732340721 (job 139618140618) the arm64 helper build call used at least 286.6 s of its
+300 s limit; a slightly slower runner would time it out and fail the Windows helper build. The remedies are owner-gated
+(a precompiled header or another measured helper build input change, each a helperVersion bump and a Mac re-measure);
+raising the cap is ruled out. This branch only makes the report correct and warns above 240 s.
+
+**Follow-up after #160 merges or closes:** add `./scripts/computer-helper-build-window.test.ts` to test.yml's "Run
+desktop computer-use tests" file list (or fold its three cases into the existing computer-workflow.test.ts case), so
+ordinary CI runs it on both systems. Until then it runs in the desktop package's own suite (`bun run test`, which
+`scripts/test.ts` builds from every test file) and in the desktop release workflow's test job.
+
 ## Verification still to run (the agent holding the Bun turn)
 
 One test file at a time, from `packages/engine`, with `bun test --timeout 30000 <file>`:
@@ -197,5 +306,7 @@ For the later wave-b-lane-pointers pass (no lane doc is in this branch's file li
   the structural cut it asks for is this entry's owner-only split.
 - `docs/vector/build/ci-harness-repairs.md`, the intermittent `prompt.test.ts` note: the running subtask test's
   recurrence on #63 (job 136910992282) and its fix are in this entry.
-- `docs/vector/build/ci-harness-repairs.md`, the #52 helper build entry: the build-window report fix and the
-  per-phase budget, once windows-helper-compile-headroom lands after #86.
+- `docs/vector/build/ci-harness-repairs.md`, the #52 helper build entry: this entry's build-window report fix (the
+  tree's creation as the configure start, the first-object bound, `valid` and the 240 s warning), the arm64 build at
+  about 95% of its 300 s cap on job 139618140618, and the per-phase budget once three fixed-report samples exist.
+  The cl-v2-records branch edits that file, so the pointer waits for the fold-back.
