@@ -8,7 +8,8 @@ VECTOR_WORKSPACES_ENABLED, VECTOR_SHIP_DESK, native isolation and Hands stay off
 engine's fake model server, the app's mocked engine, the Codium store and Stripe fakes); nothing reaches an external
 host.
 
-Four items, all P2, one commit each:
+Four items, all P2, one commit each, plus one commit that adds the two new e2e specs to the e2e typecheck and one that
+assembles this entry:
 
 1. interrupt-other-conversation-test
 2. multiagent-test-gaps (real SIGINT and reload mid-queue; Open output was dropped on 2026-11-25, see its section)
@@ -16,9 +17,10 @@ Four items, all P2, one commit each:
 4. codium-test-gaps, the part still open (the Second opinion toggle e2e and the erased-account contract case)
 
 Dropped before the build (refresh of 2026-11-23): the session-to-judge engine test and the A35 notes pointer. Codex's
-PR #89 (`codium-judge-tests`) covers both: its two `codium-auto.test.ts` cases drive `SessionPrompt.prompt` through the
-judge gate with Second opinion on and off, and it adds "Completion judge integration (22 Nov 2026)" to
-`codium-a35-second-opinion-notes.md`, which #87 also touches. This branch does not edit that file.
+PR #89 (`codium-judge-tests`, merged) covers both: its two `codium-auto.test.ts` cases drive `SessionPrompt.prompt`
+through the judge gate with Second opinion on and off, and it adds "Completion judge integration (22 Nov 2026)" to
+`codium-a35-second-opinion-notes.md`. This branch does not edit that file; the Second opinion spec's pointer for it is
+under "Lane pointers to fold back".
 
 **How this was built.** The drafter did not hold the Bun turn, so no test, typecheck or mutation has run yet. Every
 import, type and signature was checked against its source. Each section below says which test proves the change, which
@@ -153,8 +155,8 @@ The spec reuses `setup` and the event stream from `e2e/utils/multiagent.ts` and 
 - In followup-queue.tsx `deliver`, skip the delivered check for a claimed item (resend it under its claim): the first
   text goes out twice and the spec fails.
 - In submit.ts, ignore the claimed ID (`const messageID = Identifier.ascending("message")`): the engine never took the
-  claimed ID, the reloaded page sends the first text again, and the spec fails. submit.ts is not in #73, but
-  submit.test.ts is: it is not touched.
+  claimed ID, the reloaded page sends the first text again, and the spec fails. The edit is temporary and never
+  committed, and submit.test.ts is not touched.
 
 **Proof.** Pending the e2e run: `bunx playwright test e2e/regression/followup-reload-queue.spec.ts` from `packages/app`.
 
@@ -338,18 +340,102 @@ Restore and compare the sha256 each time.
 
 ## Lane pointers to fold back (later item wave-b-lane-pointers)
 
-- `packages/app/e2e/tsconfig.json` (in #73): after #73 merges, add `regression/followup-reload-queue.spec.ts` and
-  `regression/codium-second-opinion.spec.ts` to its `include` list, so the e2e typecheck sees them.
-- `docs/vector/build/codium-a35-second-opinion-notes.md` (touched by #87 and #89): "no browser spec covers the Second
-  opinion toggle" is closed by `codium-second-opinion.spec.ts` and the `second-opinion` fixture page.
-- Codium deviations or A57 notes: the erased-account finding above (deletion writes no `runs:revoked-before` mark; run
-  tokens are refused through the account revocation key).
+- `docs/vector/build/codium-a35-second-opinion-notes.md`: "no browser spec covers the Second opinion toggle" is closed by
+  `packages/app/e2e/regression/codium-second-opinion.spec.ts` and the `second-opinion` fixture page (branch
+  `cl-multiagent-tests`).
+- `docs/vector/build/codium-multiagent-integration.md` (branch `cl-v2-records` edits it): the multi-agent and Codium test
+  gaps closed here: Stop including helpers spares another conversation (task-manage.test.ts), a real Ctrl+C on
+  `vector run` (run-sigint.test.ts, POSIX), a reload mid-queue (followup-reload-queue.spec.ts), the Second opinion
+  toggle (codium-second-opinion.spec.ts), the erased-account contract case, and the engine's and core's test runners
+  interrupting a timed-out body (effect-timeout.test.ts).
+- Codium deviations or the A57 notes (`codium-a57-account-deletion-notes.md`): the erased-account finding above
+  (deletion writes no `runs:revoked-before` mark; run tokens are refused through the account revocation key).
+- Done on this branch, no longer a pointer: the e2e `include` list (`packages/app/e2e/tsconfig.json`) now names both new
+  specs.
 
 ## Still open after this branch
 
-- The isolation half of isolation-git-calls-harness, blocked by #73 (`isolation.ts`).
+- The isolation half of isolation-git-calls-harness: Codex's open #139 (`packages/engine/src/task/isolation.ts`).
 - The default-deadline case of the runner change, until one Bun run shows whether `process.argv` carries `--timeout`.
-- The desktop's IPC handler behind Open output (`packages/desktop/src/main/ipc.ts`, web-api-polish's) and the pane's
-  button (`background-tasks-pane.tsx`, connect-app's) have no test of their own; the app-side path check is the one
-  this branch could reach.
+- Open output: the board-level test is Codex's open #146. The desktop's IPC handler behind it
+  (`packages/desktop/src/main/ipc.ts`) and the app-side path guard (dropped here, see its section) have no test of
+  their own.
+- The erased-account finding (no `runs:revoked-before` mark at deletion), if the lead wants the seam itself to answer
+  for erased accounts: a separate branch in `api/_lib/codium-erase.ts`.
 - Every proof above, until the runner holds the Bun turn.
+
+## 2026-11-25: assembled on cl-multiagent-tests
+
+**Base and picks.** Cut from origin/main `c89a69bd1` (#152). Main moved on to `dbeb06661` (#169, #117) while this was
+assembled; neither touches a file of this branch or a source file its tests cover, so the branch was not brought up to
+it. The draft commits of the never-pushed local branch `codium-multiagent-tests`, in order:
+
+| Draft | Here | What |
+| --- | --- | --- |
+| `e8ca0ee8e` | `ecbef6d4d` | interrupt-other-conversation-test, whole |
+| `2986aeb30` | `6d2671145` | multiagent-test-gaps, partial (below) |
+| `57ae486bf` | `71da50a08` | isolation-git-calls-harness (harness half), whole; docs now name this branch and #139 |
+| `6788e06a0` | `05edbfcf7` | codium-test-gaps (remainder), whole; only the entry was merged into this one |
+| (new) | `ecbcd962b` | the two new specs join `packages/app/e2e/tsconfig.json`'s `include` list |
+| `ba4725c10` | not picked | it only edited `open-output.test.ts`, which is not on this branch |
+
+Commit `05edbfcf7`'s message names the draft as "7788e06a0" by a typing slip; the draft is `6788e06a0`. History is not
+rewritten on these branches, so the correction is recorded here.
+
+**Dropped hunks, and why.**
+
+- From `2986aeb30`: the `shellOutputFolder` path guard in `packages/app/src/features/background-tasks/background-tasks.ts`
+  and the new `open-output.test.ts` beside it. The guard is a behaviour change beyond a test-gap item, and Codex's open
+  #146 (`test-task-output`) owns Open output's test.
+- From `57ae486bf`: the "Still blocked ... waits for #73" paragraph and the deviations pointer's "#73" wording: #73 has
+  merged and the isolation half is Codex's open #139.
+- From the drafts' entry: its "Typecheck gap" paragraphs and the tsconfig fold-back pointer, which this branch now does
+  itself.
+
+**Lead rulings (2026-11-25).**
+
+- Open output's path guard is dropped (beyond the item; #146 owns Open output's test); revisit separately if wanted.
+- Harness: abort only at a deadline the runner really applies (the test's own timeout, or the run's `--timeout` when the
+  process arguments carry it); never earlier, and Bun's 5000 ms default is never assumed.
+- e2e tsconfig: the two new specs join the explicit include list.
+- The erased-account case asserts the contract deletion keeps (closing allowance on every enabled source, tokens refused
+  through the account revocation key) and does not assert a `runs:revoked-before` mark; the finding goes to the lead.
+
+**Files.** Only the spec's list: `task-manage.test.ts`, the new `run-sigint.test.ts`, the new
+`followup-reload-queue.spec.ts`, engine and core `test/lib/effect.ts` with their new `effect-timeout.test.ts`, the new
+`codium-second-opinion.spec.ts` with its new `fixtures/second-opinion.html` and `.jsx`,
+`cloud-agents-entitlement-contract.test.ts`, `packages/app/e2e/tsconfig.json`, `multiagent-merge-plan.md`,
+`multiagent-parity-deviations.md` and this entry. No product source changes. Open-PR overlap was checked live on
+2026-11-25 (`gh pr list --state open`, then `gh pr diff --name-only` for each of the 42 open PRs, #68 included): none of
+these files is in any of them.
+
+**Owner items.** None: no public claim, release, registration, purchase or production configuration change.
+
+**Owed (to the Bun-turn holder), one file at a time:**
+
+- interrupt-other-conversation-test: green: `bun test --timeout 30000 test/tool/task-manage.test.ts` from
+  `packages/engine`; red-before: coverage addition, so the proof is the mutation in its section (the extra running-job
+  sweep in `src/task/manager.ts` `interrupt`), expect the new case red on B's jobs; sha256 of `src/task/manager.ts`
+  after restore: owed.
+- run-sigint (POSIX): green: `bun test --timeout 30000 test/cli/run/run-sigint.test.ts` from `packages/engine`, twice;
+  mutation: `watchInterrupts`' handler a no-op in `src/cli/cmd/run/interrupt.ts`, expect both cases red; sha256 of
+  `src/cli/cmd/run/interrupt.ts` after restore: owed.
+- reload mid-queue: `bunx playwright test e2e/regression/followup-reload-queue.spec.ts` from `packages/app` (or the e2e
+  job in CI); mutations in its section (`followup-queue.tsx` `deliver`, `prompt-input/submit.ts`), expect red; sha256
+  after restore: owed.
+- harness: red-before: restore `test/lib/effect.ts` from origin/main, run `bun test --timeout 30000
+  test/lib/effect-timeout.test.ts` from `packages/engine`, expect it red (the exports do not exist); green: the same on
+  the branch; mutation: `runTest` calls `run(value, layer)` without the signal, expect the three interruption cases red;
+  sha256 of `test/lib/effect.ts` after restore: owed. The same from `packages/core` for core's pair. Then the one-off
+  `process.argv` check for the default-deadline case, and the full engine (Linux 8 and Windows 18 shards) and core runs
+  in CI.
+- Second opinion: `bunx playwright test e2e/regression/codium-second-opinion.spec.ts` from `packages/app`; mutation:
+  drop the `<Show when={secondOpinionOffered(codiumPlan())}>` guard in `src/components/settings-v2/general.tsx`, expect
+  the web-build case and the four hidden cases red; sha256 after restore: owed.
+- erased account: `bun test --timeout 30000 test/cloud-agents-entitlement-contract.test.ts` from `packages/web`;
+  mutations in its section (`cloudAgentView`'s closing line in `api/_lib/codium-cloud-agents.ts`; a `revoke` that
+  writes nothing), expect the new case red; sha256 of `api/_lib/codium-cloud-agents.ts` after restore: owed. If the case
+  fails on main's api/, record and report it; no api/ change on this branch.
+- Typechecks: `bun run typecheck:e2e` from `packages/app`, and the engine, core and web typechecks.
+- `bun test --timeout 30000 test/no-personal-paths.test.ts` from the repository root.
+- Push, a non-draft PR, and its CI (test.yml's e2e job runs both new specs).
