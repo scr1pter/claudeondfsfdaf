@@ -20,6 +20,7 @@ import { isFreeModelRef } from "@vectordevai/schema/free-model"
 import { NotFoundError } from "@/storage/storage"
 import { NativePatch } from "./llm/native-patch"
 import type { LLM } from "./llm"
+import { SessionMemory } from "./memory"
 import { MessageV2 } from "./message-v2"
 import type { MessageID, SessionID } from "./schema"
 
@@ -299,8 +300,12 @@ const layer = Layer.effect(
         !i.guest
       // A fresh copy every call: reminders are pushed into the messages a step sends, never into the kept history.
       // Hands frames belong to the attended model, including copies in native/provider result envelopes, never a fork.
+      const messages = ComputerScreenshots.stripHistory(structuredClone(window))
+      // EV-14: the window is the parent's conversation whatever this fork's audience, and the memory recalled into its
+      // requests was chosen for the owner. An outward fork, or one a guest has acted in, inherits none of it; an owner
+      // fork with no guest keeps it. The warm rule above is unchanged.
       return {
-        messages: ComputerScreenshots.stripHistory(structuredClone(window)),
+        messages: i.audience === "owner" && !i.guest ? messages : withoutRecall(messages),
         ...(warm ? { prefix: { ...entry, request: inheritedRequest(entry.request) } } : {}),
       }
     })
@@ -396,6 +401,18 @@ export function virtualize(message: SessionV1.WithParts): SessionV1.WithParts {
           },
     ),
   }
+}
+
+/**
+ * A history without the parts that carry memory recalled into a request (EV-14), for a fork that is outward or that a
+ * guest has acted in. Any text part with the recall key goes, a malformed one too (SessionMemory.recall would not
+ * read it, so a request would send its saved text as it is); only the engine writes that key (SessionMemory.admitted).
+ */
+export function withoutRecall(messages: SessionV1.WithParts[]): SessionV1.WithParts[] {
+  return messages.map((message) => ({
+    ...message,
+    parts: message.parts.filter((part) => part.type !== "text" || part.metadata?.[SessionMemory.RECALL] === undefined),
+  }))
 }
 
 type ForkConfig = { readonly experimental?: { readonly primary_tools?: readonly string[] } }

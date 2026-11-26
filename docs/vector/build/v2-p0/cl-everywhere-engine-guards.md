@@ -116,3 +116,55 @@ another 503 code, busy at 429 and a 503 that is not the route's still end after 
 goes red.
 
 **Evidence:** not run yet (no Bun turn). Results go here.
+
+## 2026-11-25, EV-14-fork-hardening
+
+**The gap** (verified on `c89a69bd1`). `packages/engine/src/session/fork.ts` `inherited` reuses the parent's warm prefix
+only when `entry.audience === i.audience` and no guest acted, but the `messages` it returns are the parent's window (its
+history before the fork point and the launching message) whatever the fork's audience. Recall is saved on the parent's
+request messages as a synthetic text part carrying `SessionMemory.RECALL` (prompt.ts `recallFor`; read back by
+`SessionMemory.recall(part)` in `withheldRecall`), and a part with no personal entries and no cards is sent with its
+saved text as it is. So an outward fork of an owner session, or a fork in a tree a guest has acted in, inherited the
+repository memory recalled for the owner.
+
+**The fix** (`fork.ts` only; the warm-prefix rule is unchanged):
+
+- A new pure `withoutRecall(messages)` drops every text part whose metadata carries `SessionMemory.RECALL`.
+- `inherited` applies it to the fresh copy (after `ComputerScreenshots.stripHistory(structuredClone(window))`) when
+  `i.audience !== "owner"` or `i.guest`. An owner fork with no guest keeps the recall parts, so its requests (and the
+  parent's prompt cache) are unchanged. The kept window and the parent's stored history are never touched.
+- fork.ts imports `SessionMemory` from `./memory`. Neither file is a pinned review-pipeline file
+  (`REVIEW_PIPELINE_FILES` in packages/core/test/review/model-evidence.test.ts names neither), and memory.ts's runtime
+  imports never reach fork.ts, so the import adds no cycle.
+
+**Lead rulings (2026-11-25).**
+
+- Build the fork hardening (optional per triage, wave-b triage section 7; the safest reading). Screened recall for
+  outward roles stays outside v2: v2 ships with no recall for outward roles, and the owner's EV-14 feature question
+  (screened recall in unattended runs) stays open.
+- The filter takes any text part with the recall key, wider than "parts `SessionMemory.recall(part)` answers for": a
+  malformed recall part (no `ids`) is one `SessionMemory.recall` cannot read, so `withheldRecall` would send its saved
+  text as it is. Only the engine writes that key (`SessionMemory.admitted` drops it from client metadata), so nothing
+  else is dropped.
+- A guest fork drops recall although a guest-marked owner session keeps its own recall (deviations EV-14, T4): a fork's
+  prompt and output sit in a tree a guest has acted in, and the warm rule already treats a guest fork apart. Forks run
+  no recall of their own (recall runs for root sessions only), so such a fork simply starts without the owner's recall.
+
+**Interaction with the warm path.** A warm fork needs the same audience and no guest, so the only warm fork that is
+filtered is an outward fork of an outward parent, and an outward root never runs recall (the Tier 1 gate needs
+`audience === "owner"`), so there is nothing to strip there and its cache prefix is unchanged.
+
+**Test** (`packages/engine/test/session/fork.test.ts`, describe "SessionFork.inherited"): "an outward or guest fork
+inherits no recalled memory; an owner fork with no guest keeps it". The parent's request message carries a recall part,
+its first message a recall part with no `ids`, and the request a command text part. The owner fork (warm) keeps both
+recall parts; the outward fork, the guest fork and the outward guest fork keep none, and otherwise equal the owner
+fork's history (same message ids, the user's words and the command's text, exactly `withoutRecall` of it). The parent's
+stored history still has both, and an owner fork asked again still inherits them. The existing "warm only ..." case's
+comment notes its history holds no recall part, so its "a cold fork still inherits the same history" check is
+unchanged.
+
+**Red before** (verifier to run): restore `packages/engine/src/session/fork.ts` from origin/main; the new case is red
+on the outward row's `recalled: []` (both recall texts are inherited). **Mutation:** return `messages` for every fork
+(drop the `withoutRecall` branch); the same assertion goes red.
+
+**Evidence:** not run yet (no Bun turn). Results go here.

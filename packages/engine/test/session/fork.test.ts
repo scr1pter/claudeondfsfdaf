@@ -20,6 +20,7 @@ import { EventV2Bridge } from "@/event-v2-bridge"
 import { Provider } from "@/provider/provider"
 import { SessionFork } from "@/session/fork"
 import { LLM } from "@/session/llm"
+import { SessionMemory } from "@/session/memory"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionProcessor } from "@/session/processor"
 import { MessageID, PartID, SessionID } from "@/session/schema"
@@ -624,7 +625,8 @@ describe("SessionFork.inherited", () => {
         for (const input of cold) {
           const got = yield* forks.inherited(input)
           expect(got?.prefix).toBeUndefined()
-          // A cold fork still inherits the same history.
+          // A cold fork still inherits the same history (this one holds no recalled memory, which an outward or guest
+          // fork leaves out: the EV-14 case below).
           expect(got?.messages).toEqual(warm!.messages)
         }
         Egress.configure(LocalPolicy.resolve({ global: { enabled: true, endpoints: [] } }))
@@ -632,6 +634,81 @@ describe("SessionFork.inherited", () => {
         Egress.configure(LocalPolicy.OFF)
         expect((yield* forks.inherited(base))?.prefix).toBeDefined()
       }),
+  )
+
+  // EV-14: the parent's window is the owner's conversation whatever the fork's audience, and the memory recalled into
+  // its requests was chosen for the owner.
+  it.instance("an outward or guest fork inherits no recalled memory; an owner fork with no guest keeps it", () =>
+    Effect.gen(function* () {
+      const forks = yield* SessionFork.Service
+      const session = yield* Session.Service
+      const { root, first, request, launching } = yield* conversation()
+      const text = (messageID: MessageID, words: string, metadata: Record<string, unknown>): SessionV1.TextPart => ({
+        id: PartID.ascending(),
+        messageID,
+        sessionID: root.id,
+        type: "text",
+        text: words,
+        synthetic: true,
+        metadata,
+      })
+      // As SessionPrompt's recall saves it with the request message, and a recall part SessionMemory.recall cannot
+      // read (no ids), whose saved text a request would send as it is.
+      yield* session.updatePart(
+        text(request.id, "Recalled: the parser caches tokens in .vector/parse.", {
+          [SessionMemory.RECALL]: { ids: ["mem_parser"], tokens: 12, personal: ["mem_owner"] },
+        }),
+      )
+      yield* session.updatePart(
+        text(first.id, "Recalled: the owner's deploy steps.", { [SessionMemory.RECALL]: { tokens: 8 } }),
+      )
+      // A command's text is not recall, so every fork keeps it.
+      yield* session.updatePart(
+        text(request.id, "Command: fix both.", { [SessionMemory.COMMAND]: { source: "command", arguments: "" } }),
+      )
+      const fork = yield* forkChild(root.id, launching.id, "Fix the parser.")
+      yield* forks.remember(prefixOf(root.id, launching.id))
+      const base = {
+        session: fork.child,
+        record: fork.record,
+        messages: yield* own(fork.child.id),
+        model: ref,
+        agent: "build",
+        personal: true,
+        audience: "owner" as const,
+        guest: false,
+      }
+      const recalled = (messages: SessionV1.WithParts[]) =>
+        messages.flatMap((msg) =>
+          msg.parts.flatMap((part) =>
+            part.type === "text" && part.metadata?.[SessionMemory.RECALL] !== undefined ? [part.text] : [],
+          ),
+        )
+      const owner = (yield* forks.inherited(base))!
+      expect(owner.prefix?.messageID).toBe(launching.id)
+      expect(recalled(owner.messages).sort()).toEqual([
+        "Recalled: the owner's deploy steps.",
+        "Recalled: the parser caches tokens in .vector/parse.",
+      ])
+      for (const input of [
+        { ...base, audience: "outward" as const },
+        { ...base, guest: true },
+        { ...base, audience: "outward" as const, guest: true },
+      ]) {
+        const got = (yield* forks.inherited(input))!
+        const name = `${input.audience}${input.guest ? " with a guest" : ""}`
+        expect({ name, recalled: recalled(got.messages) }).toEqual({ name, recalled: [] })
+        expect({ name, json: JSON.stringify(got.messages).includes("Recalled:") }).toEqual({ name, json: false })
+        // Everything else is the owner fork's history: the same messages, the user's words and the command's text.
+        expect(got.messages.map((msg) => msg.info.id)).toEqual(owner.messages.map((msg) => msg.info.id))
+        expect(got.messages).toEqual(SessionFork.withoutRecall(owner.messages))
+        expect(JSON.stringify(got.messages)).toContain("Fix the parser and the printer.")
+        expect(JSON.stringify(got.messages)).toContain("Command: fix both.")
+      }
+      // The parent keeps its recall, and an owner fork asked again still inherits it.
+      expect(recalled(yield* session.messages({ sessionID: root.id })).length).toBe(2)
+      expect(recalled((yield* forks.inherited(base))!.messages).length).toBe(2)
+    }),
   )
 })
 
