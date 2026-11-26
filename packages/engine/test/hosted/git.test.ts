@@ -62,6 +62,10 @@ describe("git through hostd on a cloud computer", () => {
   })
 
   test("a push hostd refuses surfaces as one fixed line; a clone or fetch keeps hostd's reason", async () => {
+    // The fixed line itself, word for word (lead ruling for item 23): a push refusal never varies with hostd's answer.
+    expect(HostedGit.PUSH_REFUSED).toBe(
+      "The cloud computer did not push this branch: pushing from a cloud computer is not set up yet.",
+    )
     await using dir = await tmpdir()
     const socket = path.join(dir.path, "hostd.sock")
     const answers: { status: number; body: unknown }[] = [
