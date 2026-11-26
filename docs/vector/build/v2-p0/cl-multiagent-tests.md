@@ -158,9 +158,12 @@ The spec reuses `setup` and the event stream from `e2e/utils/multiagent.ts` and 
 
 **Proof.** Pending the e2e run: `bunx playwright test e2e/regression/followup-reload-queue.spec.ts` from `packages/app`.
 
-**Typecheck gap.** `packages/app/e2e/tsconfig.json` lists its files one by one (no glob) and is in #73's diff, so the new
-specs are not typechecked until it lists them; Playwright still runs them (`testDir: "./e2e"`). This goes under "Lane
-pointers to fold back" below.
+**Typecheck (2026-11-25).** `packages/app/e2e/tsconfig.json` lists its files one by one (no glob), so a spec it does not
+name is not typechecked, although Playwright still runs it (`testDir: "./e2e"`). The draft could not list the new specs
+because the file was in #73's diff; #73 has merged, so this branch adds `regression/followup-reload-queue.spec.ts` (after
+`followup-steer-queue.spec.ts`) and `regression/codium-second-opinion.spec.ts` (after `codium-vault-sections.spec.ts`)
+to its `include` list in a commit of their own. Lead ruling (2026-11-25): the two new specs join the explicit include
+list. Owed: `bun run typecheck:e2e` from `packages/app` (it runs `tsgo -p e2e/tsconfig.json`).
 
 ## 2026-11-23, isolation-git-calls-harness (harness half): the test runner stops a body Bun has timed out
 
@@ -285,9 +288,9 @@ under it show.
 This is the riskiest file of the branch to have drafted without a run (a whole App in a fixture page); if the fixture
 needs a provider or a mocked route the drafter did not foresee, the fix stays inside the fixture or the spec.
 
-**Typecheck gap.** As for the reload spec: `e2e/tsconfig.json` lists files explicitly and is in #73, so this spec is
-not typechecked until it is listed there (fold-back pointer below). The fixture is plain JSX and is not typechecked by
-design, as the other fixtures are not.
+**Typecheck (2026-11-25).** As for the reload spec: this branch adds the spec to `e2e/tsconfig.json`'s `include` list
+(see the reload spec's section). The fixture is plain JSX and is not typechecked by design, as the other fixtures are
+not.
 
 ### The erased-account contract case
 
