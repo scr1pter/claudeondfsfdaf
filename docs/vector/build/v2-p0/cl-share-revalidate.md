@@ -115,3 +115,84 @@ desktop's math is reused so both strips show the same dates). The tab is named b
   `ModelPlans.tsx` and `codium.ts`.
 
 Runs: (to record by the Bun-turn holder)
+
+## 2026-11-25: assembled on cl-share-revalidate
+
+Cut from origin/main `c89a69bd1` with `--no-track`. Commits:
+
+- `4af90a408` fix(share): item 25, picked whole from local draft `47fb19613`. Main had not changed its files since the
+  draft's base `edbc4a8c3`, so every source and test hunk applied as drafted. Only the entry moved: the draft's
+  `web-api-polish.md` section is the item 25 section above (modify/delete conflict resolved into this entry), and the
+  two test comments name this branch instead of `web-api-polish`.
+- `cf46a7fd0` feat(codium): website-cli-codium-polish, picked whole from local draft `796a741a2`, with the same entry
+  move. No hunk dropped.
+- Not picked: `45985544b` (item 24); see "24" above for the PRs that hold its files.
+
+Checked before the first edit and again before the last commit: no open PR (30 open on 2026-11-25, Codex's drafts and
+the held #68 among them) touches any file of this branch, and no Codex PR, open or merged, covers item 25 or
+website-cli-codium-polish (no ETag, If-None-Match or 304 in the share API, reader or viewer on main; no usage strip in
+`ModelPlans.tsx`; no vote line in `codium.ts`).
+
+**Lead rulings (2026-11-25).**
+
+- 25: a weak ETag over `id:revision:updatedAt:expiresAt`, compared only after every existing check (the row, the owner
+  not revoked, decode and identity, expiry), so a removed, expired or revoked share answers 404 whatever it sends. The
+  API keeps the SQL `read` action until the owner applies the drafted `meta` action. Responses stay `no-store` (the
+  2026-11-21 ruling above stands).
+- website-cli-codium-polish: percentages only, never tokens or prices (the owner's Codium direction). The vote line is
+  in the CLI only; the `/docs/codium` vote line is public copy and stays the owner's. The strip shows 31 days, not the
+  planning text's "30-day": it reuses the desktop's `HISTORY_STRIP_DAYS` so both strips show the same dates. The line
+  names the desktop tab by its real label, "Settings › Roadmap vote" (the planning text said "Settings › Roadmap").
+
+**CI that covers these files.** `vector-sharing.yml` runs `public-shares-api.test.ts` against real Postgres and Valkey
+and, from this branch, `public-share-viewer.test.ts` on a pull request that touches the viewer. `models-codium.test.ts`
+and the new `model-plans-history.test.ts` match the Codium lane's picker (`CODIUM_PATH` in
+`packages/cloud/src/codium-ci-tests.ts`), which runs on every push to main. Follow-up, not in this branch's files: the
+web account-page step in `.github/workflows/test.yml` could also run `model-plans-history.test.ts` on pull requests.
+
+**Runs (owed to the Bun-turn holder), one file at a time:**
+
+- red-before: restore `packages/web/src/components/share/snapshot.ts` from origin/main, run
+  `bun test --timeout 30000 test/public-share-viewer.test.ts` from `packages/web`, expect "the reader sends back the
+  copy's ETag and reads no 304 body; removed copies still expose nothing" red (and the two adapted `{snapshot}`
+  assertions); green: the same on the branch; mutation: in `readSnapshot` always send
+  `headers: { Accept: "application/json" }`, expect the same case red; sha256 of `snapshot.ts` after restore: owed.
+- red-before: restore `api/_lib/public-shares.ts` from origin/main, run
+  `bun test --timeout 30000 test/public-shares-api.test.ts` from `packages/web` with the disposable loopback
+  `VECTOR_TEST_POSTGRES_URL` (database `vector_shares_test`) and `VECTOR_TEST_REDIS_URL`, expect "a GET with the
+  current ETag answers 304 with no body, and a new revision changes the ETag" and "a deleted, expired or revoked share
+  answers 404 even with its last ETag" red; then restore `docs/vector/owner-actions/sql/public-shares.sql` from
+  origin/main, expect "the drafted meta action applies read's checks and returns its public info without the snapshot"
+  red; green: the same on the branch (or the `vector-sharing.yml` run on the PR); mutation: move the ETag compare before
+  the owner-revocation check (compute it from `record(row.info)` right after `store({action: "read"})`), expect "a
+  deleted, expired or revoked share answers 404 even with its last ETag" red (the revoked share answers 304); sha256 of
+  `public-shares.ts` after restore: owed.
+- red-before: restore `packages/web/src/components/marketing/account/ModelPlans.tsx` from origin/main, run
+  `bun test --timeout 30000 test/model-plans-history.test.ts` from `packages/web`, expect all three cases red
+  (`usageStrip` is not exported; no strip); green: the same on the branch; mutation: drop `if (!days) return undefined`
+  in `usageStrip`, expect "no history, an empty or malformed one, or no plan: no strip" red; sha256 of `ModelPlans.tsx`
+  after restore: owed.
+- red-before: restore `packages/engine/src/cli/cmd/codium.ts` from origin/main, run
+  `bun test --timeout 30000 test/cli/models-codium.test.ts` from `packages/engine`, expect "vector codium names the
+  roadmap vote only when the signed-in plan includes the listed vote" red (`codiumVoteLine` is not exported); green: the
+  same on the branch; mutation: drop `|| status.entitlements?.vote !== true` in `codiumVoteLine`, expect the same case
+  red; sha256 of `codium.ts` after restore: owed.
+- Still green, owed: `packages/app/src/features/economics/codium-no-figures.test.ts` (as `packages/app`'s test script
+  runs it), `packages/engine/test/cli/github.codium-status.test.ts`, `packages/cloud/src/workflow-compliance.test.ts`
+  (the sharing workflow changed), `packages/web/test/account-page.test.ts`, and `test/no-personal-paths.test.ts` from
+  the repository root.
+- Typecheck, owed: web, the hosted API (`bun typecheck --project ../../tsconfig.json` from `packages/engine`, as
+  `vector-sharing.yml` runs it) and engine.
+
+**Owner items.**
+
+- Apply the drafted `meta` action: re-run `docs/vector/owner-actions/sql/public-shares.sql` in Supabase. Only then may a
+  later change switch the share GET to `meta` plus the ETag compare and read the snapshot only when the ETag differs.
+- The `/docs/codium` vote line: public copy saying a perk exists. Recommendation: add it only once `vote` is publicly
+  listed.
+- 24-playbook: a usage figure per playbook (stage count and task size in the playbook record), or drop the playbook
+  band from v2. Until then `kind: "playbook"` answers 400 `CODIUM_ESTIMATE_KIND`. Recommendation: drop it from v2 and
+  record the descope in codium-deviations.
+
+**Owed (not done here).** The runs above, CI on the PR, a push with an explicit branch name
+(`cl-share-revalidate:cl-share-revalidate`) and a non-draft PR. Nothing was pushed from this worktree.
