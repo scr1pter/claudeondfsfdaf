@@ -625,6 +625,15 @@ export function OwnerDashboard(props: {
                 change={props.onMutation}
               />
             ))}
+            {(summary.unreadableSwitches ?? []).map((name) => (
+              <SwitchRow
+                key={`${name}:unreadable`}
+                entry={{ name, value: "on", changedAt: 0 }}
+                unreadable
+                disabled={Boolean(props.pending)}
+                change={props.onMutation}
+              />
+            ))}
           </div>
           <DisabledResources
             kind="model"
@@ -870,6 +879,8 @@ function Badge(props: { tone: string; children: ReactNode }) {
 
 function SwitchRow(props: {
   entry: CodiumOwner.RuntimeSwitch
+  /** EV-07/EV-08: the stored record could not be read. Any value can be applied, and applying one rewrites it. */
+  unreadable?: boolean
   disabled: boolean
   change: (operation: OwnerMutation, input: OwnerInput) => Promise<void>
 }) {
@@ -901,11 +912,20 @@ function SwitchRow(props: {
           </option>
         ))}
       </select>
-      <button className="owner-button" type="submit" disabled={props.disabled || value === props.entry.value}>
+      <button
+        className="owner-button"
+        type="submit"
+        disabled={props.disabled || (!props.unreadable && value === props.entry.value)}
+      >
         Apply
       </button>
       <small>
-        {detail} {props.entry.changedAt ? `Changed ${time(props.entry.changedAt)}.` : "Default setting."}
+        {detail}{" "}
+        {props.unreadable
+          ? "Unreadable: the stored record could not be read. Setting a value rewrites it."
+          : props.entry.changedAt
+            ? `Changed ${time(props.entry.changedAt)}.`
+            : "Default setting."}
       </small>
     </form>
   )

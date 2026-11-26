@@ -42,7 +42,9 @@ export async function readOwnerCodiumDashboard(
     Promise.allSettled([
       readCodiumFunding(bounded),
       readCodiumFundingHistory(bounded, now),
-      Promise.all(
+      // EV-07/EV-08: each switch settles on its own, so one record that cannot be read leaves the other controls
+      // (the kill switches included) on the page and is named in `unreadableSwitches` instead of emptying the list.
+      Promise.allSettled(
         SWITCH_NAMES.map(async (name) => ({ name, ...(await readSwitchState(name, bounded, { fresh: true, now })) })),
       ),
       readDisabledSet("models-off", bounded, { fresh: true, now }),
@@ -51,7 +53,9 @@ export async function readOwnerCodiumDashboard(
   ])
   const funding = values[0].status === "fulfilled" ? values[0].value : undefined
   const history = values[1].status === "fulfilled" ? values[1].value : []
-  const switches = values[2].status === "fulfilled" ? values[2].value : []
+  const switchReads = values[2].status === "fulfilled" ? values[2].value : []
+  const switches = switchReads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : []))
+  const unreadableSwitches = SWITCH_NAMES.filter((_, index) => switchReads[index]?.status === "rejected")
   const modelsOff = values[3].status === "fulfilled" ? [...values[3].value] : []
   const perksOff = values[4].status === "fulfilled" ? [...values[4].value] : []
   const store = await storeSummary(fetcher, stripe?.complete ? stripe.subscriptions : undefined, now).catch(
@@ -182,6 +186,7 @@ export async function readOwnerCodiumDashboard(
       changedAt: value.changedAt,
       ...(value.offSince === undefined ? {} : { offSince: value.offSince }),
     })),
+    unreadableSwitches,
     modelsOff,
     perksOff,
     accounts: store?.accounts ?? [],

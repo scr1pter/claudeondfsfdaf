@@ -37,8 +37,19 @@ export const HistoryPoint = Schema.Struct({
   required: Schema.Finite,
 }).annotate({ identifier: "CodiumOwner.HistoryPoint" })
 export interface HistoryPoint extends Schema.Schema.Type<typeof HistoryPoint> {}
+const SwitchName = Schema.Literals([
+  "sales",
+  "codium",
+  "cloudAgents",
+  "hosted",
+  "ops",
+  "remote",
+  "vault",
+  "push",
+  "everywhere",
+])
 export const RuntimeSwitch = Schema.Struct({
-  name: Schema.Literals(["sales", "codium", "cloudAgents", "hosted", "ops", "remote", "vault", "push", "everywhere"]),
+  name: SwitchName,
   value: Schema.Literals(["on", "off", "no-new", "stop"]),
   changedAt: Time,
   offSince: optional(Time),
@@ -94,6 +105,8 @@ export const Dashboard = Schema.Struct({
     }),
   ),
   switches: Schema.Array(RuntimeSwitch),
+  // EV-07/EV-08: switches whose stored record could not be read. Optional, so an older answer still decodes.
+  unreadableSwitches: optional(Schema.Array(SwitchName)),
   modelsOff: Schema.Array(Schema.String),
   perksOff: Schema.Array(Schema.String),
   accounts: Schema.Array(Account),

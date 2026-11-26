@@ -261,6 +261,29 @@ describe("A12 private dashboard", () => {
       changedAt: now,
     })
   })
+  test("EV-07/EV-08: one unreadable switch record leaves every other control listed and names itself", async () => {
+    const fakes = seed()
+    funded(fakes)
+    fakes.store.set(switchKey("everywhere"), "garbage{")
+    const answer = await call(fakes, "dashboard")
+    expect(answer.status).toBe(200)
+    const dashboard = Schema.decodeUnknownSync(CodiumOwner.Dashboard)(answer.body)
+    expect(dashboard.switches.map((entry) => entry.name)).toEqual(SWITCH_NAMES.filter((name) => name !== "everywhere"))
+    expect(dashboard.unreadableSwitches).toEqual(["everywhere"])
+    // The sales switch itself was read, so sales readiness is unaffected.
+    expect(dashboard.sales).toEqual({
+      enabled: true,
+      reason: "Funding and the runtime sales switch permit new purchases.",
+    })
+    // An unreadable `sales` record leaves sales closed with the existing reason, and every other control listed.
+    const salesFakes = seed()
+    funded(salesFakes)
+    salesFakes.store.set(switchKey("sales"), "garbage{")
+    const closed = Schema.decodeUnknownSync(CodiumOwner.Dashboard)((await call(salesFakes, "dashboard")).body)
+    expect(closed.unreadableSwitches).toEqual(["sales"])
+    expect(closed.switches.map((entry) => entry.name)).toEqual(SWITCH_NAMES.filter((name) => name !== "sales"))
+    expect(closed.sales).toEqual({ enabled: false, reason: "The runtime sales switch is off or unavailable." })
+  })
   test("sales readiness uses the canonical configuration guard when provider management is missing", async () => {
     const fakes = seed()
     funded(fakes)
