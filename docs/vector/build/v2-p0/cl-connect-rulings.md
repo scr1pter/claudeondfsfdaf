@@ -197,3 +197,31 @@ first route's name. Green: the same on the branch. Mutation: drop the `POST /exp
 name from line 33, expect the case red on that route. sha256 of `docs/vector/build/cloud-workspaces.md` after restore:
 owed. Also owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from the repository root, and the
 cloud-workspaces typecheck (`bun run typecheck` in `packages/cloud-workspaces`), which includes `test/**/*.ts`.
+
+## 2026-11-25: cw-limit-wording, one name for the pilot model limit
+
+**The gap (main `c89a69bd1`).** When a workspace used up its model calls, the relay refused with `MODEL_LIMIT_REACHED`
+"This workspace reached its cloud preview model limit." (`packages/cloud-workspaces/src/service.ts:566`). The console
+names the same limit "This workspace has used 100% of its pilot model allowance, so it can’t start new model replies."
+(`packages/web/src/components/workspaces/CloudWorkspaces.tsx:614`). `docs/vector/build/cloud-workspaces.md:493`
+recorded the mismatch, which WS-04b could not fix because it was not allowed to change `service.ts`.
+
+**The fix.** The relay's message is now "This workspace has used 100% of its pilot model allowance."
+(`service.ts:567`): the console's name, percentages only, with no call count. The error code and the 422 status are
+unchanged. `CloudWorkspaces.tsx` is not changed, so the website is untouched. `cloud-workspaces.md:493` now records
+that the two match. The pilot stays off (`VECTOR_WORKSPACES_ENABLED` is not touched).
+
+**Lead ruling (2026-11-23).** "pilot model allowance", percentages only, one name across the relay and the console, the
+console untouched.
+
+**Test.** `packages/cloud-workspaces/test/service.test.ts` › "a workspace at its model limit is refused with the
+console's name for it, in percentages only" (new). With a limit of one call, the second call gets exactly
+`{ error: { code: "MODEL_LIMIT_REACHED", message: "This workspace has used 100% of its pilot model allowance." } }`.
+The message has no "preview" and no digit besides "100%", and the upstream was called once. No other test, page or
+script reads the old text (repository grep on `c89a69bd1`; only `cloud-workspaces.md` quotes it, as history).
+
+**Runs (owed to the Bun-turn holder).** Red-before: restore `packages/cloud-workspaces/src/service.ts` from
+origin/main, run `bun test --timeout 30000 test/service.test.ts` from `packages/cloud-workspaces`, expect "a workspace
+at its model limit is refused with the console's name for it, in percentages only" red on the message. Green: the
+whole file passes on the branch. Mutation: put the old text back in the throw, expect the same case red. sha256 of
+`packages/cloud-workspaces/src/service.ts` after restore: owed. Also owed: the cloud-workspaces typecheck.
