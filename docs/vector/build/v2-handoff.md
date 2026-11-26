@@ -76,11 +76,11 @@ of those merge commits is on main's first-parent history. Per lane, now:
   (codium-deviations.md "What stays open").
 
 **Status on 25 Nov 2026 (cl-v2-records).** The four v2 leftover P0 records that waited for a fold-back are folded
-into vector-everywhere-deviations.md and codium-deviations.md (`v2-p0/cl-v2-records.md`): #69 `everywhere-push-guard`
-(`23d09a96`), #70 `job-instruction-hold` (`31dcb41b`), #71 `erase-gap-fixes` (`3d3b508d`) and #76
-`hosted-download-billing` (`609763f7`) merged, and their records stay in `v2-p0/`. Their pointers for
-vector-everywhere-handoff.md and vector-everywhere-spec.md wait until no open pull request holds those files. Every
-other merge since 21 Nov is in v2-integration.md "Merged pull requests".
+where their files are free (`v2-p0/cl-v2-records.md`): #69 `everywhere-push-guard` (`23d09a96`), #70
+`job-instruction-hold` (`31dcb41b`), #71 `erase-gap-fixes` (`3d3b508d`) and #76 `hosted-download-billing`
+(`609763f7`) merged, #71's and #76's decisions are in codium-deviations.md, and the records stay in `v2-p0/`. Their
+pointers for vector-everywhere-deviations.md, vector-everywhere-handoff.md and vector-everywhere-spec.md wait until no
+open pull request holds those files. Every other merge since 21 Nov is in v2-integration.md "Merged pull requests".
 
 "Other branches still to resolve" below is superseded by v2-integration.md "Branches to delete".
 

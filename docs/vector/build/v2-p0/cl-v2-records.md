@@ -4,9 +4,9 @@ Branch `cl-v2-records`, cut from origin/main `c89a69bd1` (#152, the newest first
 
 This file is the docs entry for all twelve. It replaces two drafted entries that never reached main: `v2-p0/v2-docs-foldback.md` (items 2 to 6 and 12) and the a15-a16 and hosted-spend sections of `v2-p0/codium-server-review.md` (items 7 and 8). Their reasoning is kept below; each section names the draft commit it reuses.
 
-Files: `docs/vector/owner-actions/hosted-ops.md`, `docs/vector/owner-actions/vector-everywhere-github.md`, `docs/vector/MODEL-PLANS.md`, and under `docs/vector/build/`: `codium-a46-ops-worker-notes.md`, `vector-everywhere-deviations.md`, `codium-deviations.md`, `v2-handoff.md`, `v2-p0/erase-gap-fixes.md`, `v2-p0/everywhere-push-guard.md`, `v2-p0/job-instruction-hold.md`, `v2-p0/hosted-download-billing.md`, `codium-p2-repairs.md`, `codium-build-spec.md`, `ci-harness-repairs.md`, `v2-master-prompt.md`, `connected-workspace-handoff.md`, `codium-track-b-checkpoint.md`, `codium-multiagent-integration.md`, `v2-integration.md` and this file.
+Files: `docs/vector/owner-actions/hosted-ops.md`, `docs/vector/owner-actions/vector-everywhere-github.md`, `docs/vector/MODEL-PLANS.md`, and under `docs/vector/build/`: `codium-a46-ops-worker-notes.md`, `codium-deviations.md`, `v2-handoff.md`, `v2-p0/erase-gap-fixes.md`, `v2-p0/everywhere-push-guard.md`, `v2-p0/job-instruction-hold.md`, `v2-p0/hosted-download-billing.md`, `codium-p2-repairs.md`, `codium-build-spec.md`, `ci-harness-repairs.md`, `v2-master-prompt.md`, `connected-workspace-handoff.md`, `codium-track-b-checkpoint.md`, `v2-integration.md` and this file. `codium-multiagent-integration.md` was checked and left unchanged (item 11). `vector-everywhere-deviations.md` was edited by items 4 to 6 and then put back to main's text (see "2026-11-25: the deviations log left out" below).
 
-**Open pull requests.** Checked on 2026-11-25 before the first edit (`gh pr list --state open`, then `gh pr diff <n> --name-only` for each): 42 open, #68 (the owner's held draft) and Codex's drafts #98 to #171. None touches a file this branch edits. These lane docs are held, so this branch leaves them alone and lists their pointers under "Lane pointers to fold back": `vector-everywhere-handoff.md` (#116, #121, #123, #138, #150, #157, #160), `vector-everywhere-spec.md` (#123, #150, #157, #160), `vector-at-mention-deviations.md` (#106, #160), `connected-workspace-deviations.md` and `connected-workspace-release.md` (#162, #163, #167, #170), and `codium-a49-ship-desk-notes.md` (#147).
+**Open pull requests.** Checked on 2026-11-25 before the first edit (`gh pr list --state open`, then `gh pr diff <n> --name-only` for each): 42 open, #68 (the owner's held draft) and Codex's drafts #98 to #171. None touched a file this branch edits then; at the re-check before the last commit #118 had added `vector-everywhere-deviations.md` (below). These lane docs are held, so this branch leaves them alone and lists their pointers under "Lane pointers to fold back": `vector-everywhere-handoff.md` (#116, #121, #123, #138, #150, #157, #160), `vector-everywhere-spec.md` (#123, #150, #157, #160), `vector-at-mention-deviations.md` (#106, #160), `connected-workspace-deviations.md` and `connected-workspace-release.md` (#162, #163, #167, #170), and `codium-a49-ship-desk-notes.md` (#147).
 
 **Tests.** Docs only: no red-before test applies to any item, because no test reads the changed sentences, so none can fail before them and pass after them, and no mutation applies. The drafter did not hold the Bun turn and ran nothing. Runs owed to the Bun-turn holder, one file at a time:
 
@@ -71,7 +71,7 @@ Reuses draft `8d6bae7fd` (its entry hunk is this section; its two deviations lin
 
 **Lead ruling (2026-11-25; first drafted 2026-11-23).** EV-06 fair-use: not built in v2. Awake-hours are a plan allowance, so enforcing them on job offers is a plan and limits decision for the plan owner, not for this lane. A refusal at the relay would also turn an owner pricing rule into a job that silently never reaches the computer. The question can come back after v2 as a plan decision; nothing here changes the relay's existing awake-hours handling of connections.
 
-**What changed.** A dated note under EV-06's "No fair-use check" bullet in `vector-everywhere-deviations.md`, and a pointer under EV-09 (g). No code changes.
+**What changed.** A dated note under EV-06's "No fair-use check" bullet in `vector-everywhere-deviations.md`, and a pointer under EV-09 (g). No code changes. _Withdrawn 2026-11-25:_ #118 now holds the deviations log, so both lines were taken out again and wait under "Lane pointers to fold back"; this section is the ruling's record until they land.
 
 **Tests.** Docs only; no red-before test applies. `packages/web/test/everywhere-lane.test.ts` names the deviations log as a lane path but does not read its text.
 
@@ -85,15 +85,15 @@ Reuses draft `654e521b3` (partial, `--no-commit`).
 
 **What changed.**
 
-- `vector-everywhere-deviations.md`, each line dated 2026-11-25 and tagged `cl-v2-records`:
+- `vector-everywhere-deviations.md`, each line dated 2026-11-25 and tagged `cl-v2-records` (_withdrawn 2026-11-25:_ #118 now holds the file, so these lines wait under "Lane pointers to fold back" with their exact text):
   - EV-03, "The draft PR after a stop heard during the push": decided and built in #69, no draft PR after `cancelled`; `over-budget` and `interrupted` still open one (main's `everywhere-runner.ts` skips `openPr` once `stopHeard()`).
   - EV-16, Left open, "Unix sockets elsewhere on disk": still open. R3's seccomp filter is planned as branch `everywhere-socket-filter` and not built. The draft said it waits for scope-finish (#73, open); #73 has merged since, so the line now says that the filter's file, `packages/engine/src/tool/shell/sandbox.ts`, is held by open pull requests on 25 Nov 2026 (#128, #161, #162, #163, #167 and #170 at this check).
   - EV-16, Left open, "Plaintext stores and other projects' files in the home folder": closed for pushes by #69's staged-diff scan, which fails closed to `held`; reads stay open, and the tmpfs home folder stays deferred (sandbox.ts held, and R3).
   - EV-21 (o): review round four's hold is built in #70, by content against the job's base in `instruction.ts`, covering rules and memory files too, not as the session-based hold (prompt.ts and read.ts were scope-finish's when #70 was built). `CONTINUE_NOTE` still says a new session reads those files (checked in `packages/app/src/components/settings-v2/everywhere-model.ts` on main), so FU-CONTINUE_NOTE is named as not done.
   - EV-23 (j) and Left open, "An ended job's sealed summary outlives its installation": closed by #71's `endedjobs:<installation>` set.
 - `codium-deviations.md`: the A46 "Review note (21 Nov 2026): the gap the list leaves" is closed by option 1, the `ops:worker` record (#71); and one dated pointer line closes the "Codium finish: H1 computer (15 Nov 2026)" observations O1, O2, O4, PR3 and O6 with `8137e4032`, `ea20bb677` and `f51d57538` (#76). Each cited commit was checked as an ancestor of origin/main.
-- `v2-handoff.md`: a "Status on 25 Nov 2026 (cl-v2-records)" paragraph in "Where things stand" says the four records are folded and that their handoff and spec pointers wait.
-- `v2-p0/everywhere-push-guard.md`, `v2-p0/job-instruction-hold.md`, `v2-p0/erase-gap-fixes.md` and `v2-p0/hosted-download-billing.md`: each fold sentence now says "Folded on 2026-11-25 into …", names each lane doc it went into and names the handoff or spec pointer that still waits (none for `hosted-download-billing.md`). The plan's one-line wording ("Folded on 2026-11-25 into vector-everywhere-deviations.md, codium-deviations.md and v2-handoff.md; the handoff and spec pointers wait for those files' open PRs") was written per record, because the four records fold into different places.
+- `v2-handoff.md`: a "Status on 25 Nov 2026 (cl-v2-records)" paragraph in "Where things stand" says the four records are folded where their files are free and that their deviations, handoff and spec pointers wait.
+- `v2-p0/everywhere-push-guard.md`, `v2-p0/job-instruction-hold.md`, `v2-p0/erase-gap-fixes.md` and `v2-p0/hosted-download-billing.md`: each fold sentence now says "Folded on 2026-11-25 into …", names each lane doc it went into and names the deviations, handoff or spec pointer that still waits (none for `hosted-download-billing.md`). The plan's one-line wording ("Folded on 2026-11-25 into vector-everywhere-deviations.md, codium-deviations.md and v2-handoff.md; the handoff and spec pointers wait for those files' open PRs") was written per record, because the four records fold into different places.
 
 **Dropped from the draft.** Its `vector-everywhere-handoff.md` hunks (the EV-03 row, the lane-work line naming the instruction-file hold, EV-03 in "Decisions waiting for the lead", and the "Instruction files in a continued session" bullet) and its `vector-everywhere-spec.md` §10 "Codium listing" note: open pull requests hold both files (handoff: #116, #121, #123, #138, #150, #157, #160; spec: #123, #150, #157, #160). They are listed under "Lane pointers to fold back" below. Its `v2-p0/v2-docs-foldback.md` (created by that commit): not on this branch; this section replaces it.
 
@@ -112,7 +112,7 @@ Reuses draft `84fa972ab` (partial).
 **What changed.**
 
 - `docs/vector/owner-actions/vector-everywhere-github.md`: one dated line under the "Laptop-first waits for @vector's R-A6" bullet in "Before you start": @vector's answer for v2 is no, R-A6 is not built in v2, the handoff keeps its answers, and the owner can overrule it. It says nothing is available and moves no pinned text: `packages/web/test/everywhere-docs.test.ts` reads this guide (the shared headings, "Before you start" for `` `LAPTOP_ROUTE_WIRED` `` and `` `OFFER_KEYS` `` and "Ruling on (a)", "Turning it on" for `` `HANDOFF_UNAVAILABLE` `` and "Do not add `github` to `VECTOR_EVERYWHERE_PLATFORMS`", and `HANDOFF_UNAVAILABLE` and `Q13` anywhere), and each of those strings is unchanged and still present. The line has no backticked repository path or relative link (the test resolves those), no email-like text and none of the test's denied words.
-- `vector-everywhere-deviations.md`: a dated pointer under EV-31, Left open, "R-A6 and Q13" (the draft's line), and, as the plan asks, dated pointers under the two "until Q13" lines it names (`:677` and `:3020` on `c89a69bd1`; `:679` and `:3028` before this commit): "GitHub alone does not count" (EV-08) and EV-24 (g), "The docs promise only the laptop route".
+- `vector-everywhere-deviations.md` (_withdrawn 2026-11-25:_ #118 now holds the file; the three lines wait under "Lane pointers to fold back"): a dated pointer under EV-31, Left open, "R-A6 and Q13" (the draft's line), and, as the plan asks, dated pointers under the two "until Q13" lines it names (`:677` and `:3020` on `c89a69bd1`; `:679` and `:3028` before this commit): "GitHub alone does not count" (EV-08) and EV-24 (g), "The docs promise only the laptop route".
 
 **Dropped from the draft.** Its `vector-everywhere-handoff.md` hunk (activation step 8 carrying the ruling): open pull requests hold that file; listed under "Lane pointers to fold back". Its `v2-p0/v2-docs-foldback.md` hunk: this section replaces it.
 
@@ -223,3 +223,171 @@ Built last, against the newest local origin/main (`dbeb06661`, #117), with draft
 **Owner item.** Deleting branches stays the owner's (OWNER #38); this session's GitHub access gets HTTP 403 on branch deletion. A branch Codex may still use (its merged or closed pull requests' heads) is deleted only after asking.
 
 **Tests.** Docs only; no red-before test applies.
+
+## Lane pointers to fold back
+
+Each pointer below is a dated line this branch would add to a lane doc that an open pull request holds now. Fold each one, unchanged except for its date if it lands later, only once no open pull request touches that file (re-run the overlap check per file). Folds never change a ruling or an owner's text.
+
+**`docs/vector/build/vector-everywhere-deviations.md`** (held by #118 since its update at 02:10 UTC on 26 Nov; items 4, 5 and 6). Each line goes as an indented continuation line right under the bullet named, exactly as written here:
+
+- EV-03, under "The draft PR after a stop heard during the push: pinned current behaviour, an open question.":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* decided and built. The lead's section 3 call suppresses the PR on `cancelled` only, and #69 (`everywhere-push-guard`, merge `23d09a96`; `25af5fa52`, with the review fix `b21197910`) builds it: `abort("cancelled")` (a stop, a `lost`, 404 or 409 heartbeat, or a switch turned off during the admitted push) latches a stop, and the runner then skips `openPr`. The push still finishes (C3), and the delivered `changes` result names the branch with no `prUrl`. A later deadline or lease abort cannot clear the latch. `over-budget` (the deadline) and `interrupted` (the lease) with no stop before them still open the PR. The confirmed variants of the stop loops now expect no `open-pr`. Record: v2-p0/everywhere-push-guard.md; fold: v2-p0/cl-v2-records.md.
+  ```
+
+- EV-06, under "No fair-use check.":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* EV-06 fair-use: not built in v2, by lead ruling. The relay gets no `fair-use` refusal for job offers and `jobOffer` keeps its answers. Awake-hours are a plan allowance: enforcing them on offers is a plan and limits decision for the plan owner, not this lane, and a refusal at the relay would turn a pricing rule into a job that silently never reaches the computer. The optional request to Codium below is closed with this no; it can be reopened as a plan decision after v2. Record: v2-p0/cl-v2-records.md.
+  ```
+
+- EV-08, under "GitHub alone does not count":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* Q13/R-A6 is not in v2 (lead ruling; EV-31, Left open, "R-A6 and Q13"), so through v2 GitHub alone stays not ready.
+  ```
+
+- EV-09, under "(g) No `fair-use` reason.":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* not in v2, by lead ruling (EV-06, "No fair-use check").
+  ```
+
+- EV-16, Left open, under "Unix sockets elsewhere on disk":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* still open. The lead's ruling R3 picks a seccomp filter that refuses `socket(AF_UNIX)` and allows `socketpair`, for unattended sessions only. It is planned as branch `everywhere-socket-filter` and not built: scope-finish (#73) has merged since, but the filter edits packages/engine/src/tool/shell/sandbox.ts, which open pull requests hold on 25 Nov 2026.
+  ```
+
+- EV-16, Left open, under "Plaintext stores and other projects' files in the home folder":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* closed for pushes by the second option. #69 (`everywhere-push-guard`, merge `23d09a96`; `ef2f03a78`, `4d0cf9a97`) scans the staged diff before the push: `mayPushDiff` refuses a diff whose paths it cannot read, a credential file name (`.env` and `.env.*` other than templates, `.netrc`, `.pgpass`, `id_rsa` and the other key names, `*.pem`, `*.key`, `*.tfvars` and the rest) or an env-style secret line (`NAME=value` with PASSWORD, SECRET, TOKEN, API_KEY and the like in an upper-case name, npm's `_authToken`). The job then settles `held` with its branch kept on the computer and nothing pushed, so a false positive fails closed, and a summary that names such a line is withheld. Reads stay open: `$HOME` is still readable inside the sandbox, and the scan is heuristic (JSON keys, lower-case YAML keys and `.envrc` pass). The tmpfs home folder stays deferred: it also needs sandbox.ts (held by open pull requests on 25 Nov 2026) and R3 above. Record: v2-p0/everywhere-push-guard.md; fold: v2-p0/cl-v2-records.md.
+  ```
+
+- EV-21, under "(o) Continue in a new session on this branch is kept":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* the hold is built, by content rather than by session. #70 (`job-instruction-hold`, merge `31dcb41b`) changes packages/engine/src/session/instruction.ts only. While the job's checkout (`<data>/everywhere-worktree/<project id>/<jid>`) is untrusted, an instruction file inside it reaches a prompt only when its bytes equal the job's base blob at the same path (`refs/vector-everywhere/<jid>`): `system()`, `contents()` and the read tool's `resolve` leave the others out, and so does `place()` for the repository rules and memory files the brain digests (`.vector/RULES.md`, `.vector/BRAIN.md`, `BRAIN.md`). A missing ref, a folder that is not exactly the job's checkout, a `.git` the job overwrote or a git directory inside the folder holds every such file (fails closed). Trusting the folder lifts the hold. Review round four's session-based hold was not taken, because it needs prompt.ts and read.ts, which scope-finish (#73, merged since) held when #70 was built; the lead accepted this reading (section 3 calls). `CONTINUE_NOTE` still says the new session reads those files from its first message; narrowing it is a separate item (FU-CONTINUE_NOTE), not done on main on 25 Nov 2026. Record: v2-p0/job-instruction-hold.md; fold: v2-p0/cl-v2-records.md.
+  ```
+
+- EV-23, under "(j) A disconnected installation's jobs stay listed, ids only, and their summary stays hidden after any later install.":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* the sealed summaries no longer stay: the Left open item below is closed by #71.
+  ```
+
+- EV-23, Left open, under "An ended job's sealed summary outlives its installation":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* closed by #71 (`erase-gap-fixes`, merge `3d3b508d`). The transition script records every job that ends in a new sorted set, `endedjobs:<installation>`, kept 30 days from the newest end, and `eraseInstallationJobs` clears each ended job's `summaryEnc` through it. The record stays, ids only, for the sponsor's job list. Account deletion also removes its jobs from another installation's ended set. Record: v2-p0/erase-gap-fixes.md; fold: v2-p0/cl-v2-records.md.
+  ```
+
+- EV-24, under "(g) The docs promise only the laptop route.":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* no GitHub laptop-first in v2 (lead ruling; EV-31, Left open, "R-A6 and Q13"), so the docs' "no GitHub laptop-first (Q13)" holds through v2.
+  ```
+
+- EV-31, Left open, under "R-A6 and Q13 (@vector, the owner):":
+
+  ```md
+  *2026-11-25 (cl-v2-records):* Q13/R-A6: no laptop-first in v2 (lead ruling; the owner's 2026-11-11 answer left it to @vector, whose call is the lead's now). The route job gets no `id-token: write` and no `laptopFirst` option, and every binding keeps `laptopFirst: false`. Revisit after two items below are built: the handoff's hardening (the rate limit and the switch order) and the desktop's GitHub calls (thread, private check, draft PR). The owner can overrule it. Record: v2-p0/cl-v2-records.md; owner-actions/vector-everywhere-github.md has the dated line.
+  ```
+
+**`docs/vector/build/vector-everywhere-handoff.md`** (held by #116, #121, #123, #138, #150, #157 and #160; items 5 and 6, from drafts `654e521b3` and `84fa972ab`). Append each text to the line named:
+
+- The EV-03 row of "Current state", at the end of its last cell:
+
+  ```md
+  *2026-11-25:* no draft PR after a stop heard during the push, decided and built in #69 (`23d09a96`; deviations log, EV-03)
+  ```
+
+- The lane-work line "hardening `Worktree.remove` and `Worktree.reset`, the 7-day sweep and the instruction-file hold" (first check whether #137, `protect-job-worktrees`, merged, or the open #153 changed what the other two mean):
+
+  ```md
+  *2026-11-25:* the instruction-file hold is built (#70, `31dcb41b`); the other two stay open;
+  ```
+
+- "Decisions waiting for the lead", after "EV-03's two push-boundary points":
+
+  ```md
+  (*2026-11-25:* the draft PR after a stop is decided and built in #69; "no settle after 404/409" stays open)
+  ```
+
+- "Instruction files in a continued session", as an indented line under the bullet:
+
+  ```md
+  *2026-11-25 (cl-v2-records):* built in #70 (`job-instruction-hold`, `31dcb41b`). While the folder is untrusted, an instruction file inside it is held unless its bytes equal the job's base blob at that path, and the repository rules and memory files the brain reads are held the same way; trusting the folder lifts the hold. `CONTINUE_NOTE` still says the session reads those files from its first message; narrowing it is a separate item. Deviations log, EV-21 (o).
+  ```
+
+- Activation step 8 (Q13/R-A6), at the end of the line:
+
+  ```md
+  *2026-11-25 (lead ruling):* not in v2; revisit after EV-31's handoff hardening and the desktop's GitHub push path (deviations log, EV-31, Left open).
+  ```
+
+**`docs/vector/build/vector-everywhere-spec.md`** (held by #123, #150, #157 and #160):
+
+- §10 "Codium listing", as an indented line under the instruction-file precondition (item 5, draft `654e521b3`):
+
+  ```md
+  *2026-11-25 note (cl-v2-records):* met in the engine by #70 (`job-instruction-hold`, `31dcb41b`). The hold is by content against the job's base, not by the session's root, and it also covers the repository rules and memory files the brain reads (deviations log, EV-21 (o)). The page's `CONTINUE_NOTE` still says a new session reads those files; it is narrowed separately. The other three preconditions stand.
+  ```
+
+- §3.13, a note for `endedjobs:<installation>` (FU-spec-3.13-endedjobs, not one of this branch's items; its draft is `9a8e37e72`, not picked here). `v2-p0/erase-gap-fixes.md` names it as waiting.
+
+**`docs/vector/owner-actions/vector-everywhere-slack.md`, `vector-everywhere-linear.md` and `vector-everywhere-jira.md`** (held by #123 and #157; item 6): each "Before you start" repeats the Q13 line ("GitHub laptop-first only if @vector agrees"). Add under it, as an indented line, the same dated line as the GitHub guide's (its full text is in that guide). Re-run `packages/web/test/everywhere-docs.test.ts` after: "Before you start" is not one of the byte-identical shared sections, but the guides' pinned strings must stay.
+
+**`docs/vector/build/vector-at-mention-spec.md`** (not held, but not one of this branch's files; item 1): the "Residual risk (V31, BT12)" paragraph (:266) still says a re-run's publish job downloads the bundle by name. Since #96 publish downloads it only by the agent job's artifact id. Suggested dated line after the paragraph:
+
+```md
+*2026-11-25:* since #96 (`b60d766c9`) publish downloads the bundle only by the agent job's own artifact id, so a same-named artifact the capture job uploads is never read (owner-actions/hosted-ops.md, Ship Desk).
+```
+
+## 2026-11-25: the deviations log left out (held by #118)
+
+**What happened.** At the first overlap check (before the first edit) no open pull request touched `docs/vector/build/vector-everywhere-deviations.md`, so items 4, 5 and 6 added eleven dated lines to it (commits `6b2d8e798`, `fd87b40a6` and `ae94e91d5`). At the re-check before the last commit, Codex's #118 (`everywhere-publication-ack`, updated at 02:10 UTC on 26 Nov) had added one line to the same file (under EV-03's "Follow-up"). The binding rule is not to edit a file an open pull request touches, so the last commit puts the file back to main's text (`git checkout origin/main -- <file>`; no history was rewritten), and the eleven lines wait, word for word, under "Lane pointers to fold back". The branch's diff against main no longer touches the file.
+
+**What it changes for each item.**
+
+- Item 4 (EV-06-fair-use): nothing of it lands in a lane doc now. The ruling is recorded in its section above; its two deviations lines wait.
+- Item 5 (FU-v2p0-foldback): the codium-deviations, `v2-handoff.md` and four-record parts stay. The four records' fold sentences and the `v2-handoff.md` status paragraph now name the deviations pointers as waiting with the handoff and spec pointers.
+- Item 6 (Q13-R-A6): the GitHub guide's dated line stays (no open pull request holds the guide). Its three deviations lines wait.
+
+## 2026-11-25: assembled on cl-v2-records
+
+**Commits** (oldest first), on `dbeb06661`:
+
+| Commit      | Item                                                                                       | Source                              |
+| ----------- | ------------------------------------------------------------------------------------------ | ----------------------------------- |
+| `5a5f3fe87` | 2, FU-hosted-ops-deletion                                                                  | draft `b194ea7d1`, entry hunk moved |
+| `fb02e6f31` | 1, P1-4 V31-SHIPDESK docs remainder                                                        | new                                 |
+| `ee3605fac` | 1, entry: source names of the capture's first request and the ticket limits                | new                                 |
+| `a3bf27683` | 3, FU-MODEL-PLANS-141                                                                      | draft `9cf59674f`, partial          |
+| `6b2d8e798` | 4, EV-06-fair-use (deviations lines withdrawn in the last commit)                          | draft `8d6bae7fd`, re-dated         |
+| `fd87b40a6` | 5, FU-v2p0-foldback, free part                                                             | draft `654e521b3`, partial          |
+| `ae94e91d5` | 6, OWNER-6 Q13-R-A6, free part                                                             | draft `84fa972ab`, partial          |
+| `4c1e42536` | 6, entry: EV-08 and EV-24 (g)                                                              | new                                 |
+| `a0b7a7c20` | 7, a15-a16-phase-review                                                                    | draft `bf0e86400`, partial          |
+| `d128823c1` | 8, hosted-spend-route-drift                                                                | draft `e116ea93a`, partial          |
+| `429c7c714` | 9, ci-fix-confirmations                                                                    | new                                 |
+| `79f63c880` | 10, ci-flake-docs                                                                          | new                                 |
+| `e8944889c` | 11, track-b-records-closure                                                                | new                                 |
+| `d585e83f7` | 12, DOC-BRANCHES                                                                           | template `88409a100`, not picked    |
+| this commit | the deviations log put back (held by #118), the fold sentences corrected, this bookkeeping | new                                 |
+
+**Dropped hunks, and why.** Every draft's hunk in a `v2-p0/` entry not on main (`v2-docs-foldback.md`, `codium-server-review.md`): its reasoning is in this entry. `9cf59674f`'s `erase-gap-fixes.md` hunk: rewritten with the other records in item 5. `654e521b3`'s `vector-everywhere-handoff.md` and `vector-everywhere-spec.md` hunks and `84fa972ab`'s handoff hunk: those files are held; their text is under "Lane pointers to fold back". Not picked, as planned: `9a8e37e72` (spec.md), `8ea45c7cf` and `8ceb0b48c` (handoff.md and spec.md), `88409a100` (stale; used as item 12's template) and the entry bookkeeping `9eaa39fda`, `aa72d5b6f` and `db10d1970`.
+
+**Lead rulings (2026-11-25 unless dated).** P1-4: the code half is #96's; this records the residual, the log note and the three capture-job decisions. EV-06: no relay fair-use refusal in v2. Q13/R-A6: no GitHub laptop-first in v2. hosted-spend: no alias route. ci-flake classes (b) and (c) as written in `ci-harness-repairs.md`. FU 8.1 (2026-11-23): the four `v2-p0/` records stay as build records. H1c's D1 and D2 and H2a's two hosted API fields accepted (2026-11-21). Folds never change a ruling or an owner's text; they only add dated pointers.
+
+**Owner items.**
+
+- RULES-v2, the owner's copy outside the repository, should get the same re-run classes (b), (c) and (d) and drop "Chocolatey or ripgrep 504".
+- Branch deletion (OWNER #38): the lists in `v2-integration.md` ("Branches to delete"). This session's GitHub access gets HTTP 403 on deletion, and a Codex branch is deleted only after asking.
+- `VECTOR_SHIP_DESK` stays unset on every repository (unchanged; `owner-actions/vector-mention.md`).
+
+**Stopped or partial, and why.** Item 4 is recorded here only (its lines wait for #118). The deviations, handoff and spec parts of items 5 and 6, the Slack, Linear and Jira guide lines, and the `vector-at-mention-spec.md` residual line wait under "Lane pointers to fold back". B10 stays open until b09a-1 merges (it waits on #110).
+
+**Owed (Bun turn, one file at a time).** `bun test --timeout 30000 test/no-personal-paths.test.ts` from the repository root; `bun test --timeout 30000 test/everywhere-docs.test.ts` and `bun test --timeout 30000 test/everywhere-lane.test.ts` from `packages/web`; then the pinned Prettier (3.6.2, root config) in check mode on each changed file. No red-before run or mutation applies: every item is documentation. Then: CI on the branch, push, and a non-draft pull request (not done here: this drafter does not push).
