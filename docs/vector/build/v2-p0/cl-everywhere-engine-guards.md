@@ -74,3 +74,45 @@ dropped and the `sync` event is forwarded).
   stops, and the plain session's title never lands).
 
 **Evidence:** not run yet (no Bun turn). Results go here.
+
+## 2026-11-21, EV-28 (c): the engine reads a busy job body again
+
+Drafted on 2026-11-21 under the entry name `everywhere-guards` (not on main) together with EV-28 (a) and (b), the
+server half in `api/_lib/cloud-agents-start.ts`. Only (c), the engine half, is on this branch; (a) and (b) are dropped
+here (see the assembly section).
+
+**The gap** (verified on `c89a69bd1`). `packages/engine/src/cli/cmd/github.cloud.ts` `everywhereJobBody` read again
+only after the body route's own 404 NOT_FOUND, so the route's 503 `EVERYWHERE_BUSY` (`api/everywhere/jobs/[jid]/body.ts`,
+the `isBusy` branch) ended the run with a failed outcome, although that answer leaves the once-only read unspent.
+
+**Checked before committing (2026-11-25).** Since #112 merged, `readRunBody` (`api/_lib/everywhere/jobs.ts`) also asks
+`isPrivate` before each read. `Busy` is still thrown there only after `ATTEMPTS` passes that each got `-1` from
+`READ_BODY_ONCE_SCRIPT`, which answers `-1` (version or state changed) before its `SET NX` of the run's body-read
+marker, so no read was spent. A visibility miss answers 404 at once, never `Busy`. `Busy` is a module-private class with
+two throw sites, `change()` and `readRunBody`; `readRunBody` never calls `change()`, and the body route maps only
+`isBusy` to 503 `EVERYWHERE_BUSY`. So a Busy never follows a spent read, and the item goes ahead.
+
+**The fix** (`github.cloud.ts` only). `everywhereJobBody` reads a 503 whose body is the route's error shape with code
+`EVERYWHERE_BUSY` again, in the same `EVERYWHERE_BODY_ATTEMPTS` (7) budget and at the same `EVERYWHERE_BODY_RETRY_MS`
+(1 s) pause as the 404 NOT_FOUND. Any other 503, the busy code at another status, or a 503 that is not the route's
+still ends the read at once. No deadline, timeout or budget changes: seven reads at most, as before.
+
+**Lead ruling (2026-11-25).** A 503 EVERYWHERE_BUSY is read again inside the same seven-read budget (readRunBody throws
+Busy only when no read was spent). EV-28 (a) and (b) are the server half and are not built here.
+
+**Test changes that the ruling requires (not loosenings).** In
+`packages/engine/test/everywhere/github-agent-body.test.ts` the "503 EVERYWHERE_BUSY" row leaves the two "any other
+answer ends at once" lists (the client case, now titled "reads again only after the route's own 404 or busy answer, a
+second apart and at most seven times", and the agent phase's "any other answer ends the run after its one read ..."),
+each with a dated comment, because (c) reads that answer again; the new case pins the new behaviour.
+
+**Test.** `packages/engine/test/everywhere/github-agent-body.test.ts`, "reads again after the route's own 503
+EVERYWHERE_BUSY within the same seven reads, and after no other 503 (EV-28 (c))": busy then 200 gives the body after one
+pause; seven busy answers, or busy and not-linked answers mixed, give `unavailable` after seven reads a second apart;
+another 503 code, busy at 429 and a 503 that is not the route's still end after one read.
+
+**Red before** (verifier to run): put back main's `packages/engine/src/cli/cmd/github.cloud.ts`; busy then 200 is
+`unavailable` after one read, so the new case is red. **Mutation:** restrict `unspent` to the 404 again; the new case
+goes red.
+
+**Evidence:** not run yet (no Bun turn). Results go here.

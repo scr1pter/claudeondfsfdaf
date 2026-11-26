@@ -557,9 +557,11 @@ type EverywhereBody =
  * well-formed job id; own key holds no run token (INV-K1). Only a 200 that is exactly the body is "ok"
  * (decodeActionsJobBody). The route's own 404 NOT_FOUND, its answer to a run it has not linked, is read again
  * EVERYWHERE_BODY_RETRY_MS later, up to EVERYWHERE_BODY_ATTEMPTS reads in all: that read is unspent, and the start
- * listener that links the run runs after the mint's answer. Any other answer, an outage, a redirect, an answer over
- * the cap or the signal is "unavailable" at once, with no second read of a body that may already be spent. It never
- * throws, prints, masks or logs the answer.
+ * listener that links the run runs after the mint's answer. So is its 503 EVERYWHERE_BUSY (EV-28 (c)), within the same
+ * budget: the route answers it only when every read met a changing job record (jobs.ts readRunBody), so the once-only
+ * read was not spent either. Any other answer, an outage, a redirect, an answer over the cap or the signal is
+ * "unavailable" at once, with no second read of a body that may already be spent. It never throws, prints, masks or
+ * logs the answer.
  */
 export async function everywhereJobBody(input: {
   jid: string
@@ -581,13 +583,11 @@ export async function everywhereJobBody(input: {
       return body.ok ? { status: "ok", body: body.value } : { status: "unavailable" }
     }
     const error = ErrorBody.safeParse(answer.body)
-    if (
-      attempt >= EVERYWHERE_BODY_ATTEMPTS ||
-      answer.response.status !== 404 ||
-      !error.success ||
-      error.data.error.code !== "NOT_FOUND"
-    )
-      return { status: "unavailable" }
+    const unspent =
+      error.success &&
+      ((answer.response.status === 404 && error.data.error.code === "NOT_FOUND") ||
+        (answer.response.status === 503 && error.data.error.code === "EVERYWHERE_BUSY"))
+    if (attempt >= EVERYWHERE_BODY_ATTEMPTS || !unspent) return { status: "unavailable" }
     const pause = AbortSignal.timeout(EVERYWHERE_BODY_RETRY_MS + 1000)
     const waited = await bounded(
       () => client.wait(EVERYWHERE_BODY_RETRY_MS),
