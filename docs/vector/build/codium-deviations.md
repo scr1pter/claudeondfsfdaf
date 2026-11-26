@@ -6500,6 +6500,9 @@ These are pointers only; nothing is fixed here.
 - B09a and B09b (For the lead): Hands' second, helper-titled phone alert for a helper's ask
   (`packages/app/src/pages/layout/ask-notifications.ts:59-64`), and the `session-stop.test.ts` excess-field status.
 - H1c's D1 and D2 and H2a's two hosted API fields: accept them, or move them to H1a.
+  25 Nov 2026 (cl-v2-records): accepted (lead ruling 2026-11-21). D1's listing-only client gating and D2's `kept` on
+  `GET /api/hosted/status` stay as H1c built them, and H2a's `rebuild` on `GET /api/hosted/computers` and
+  `error.computers` on `HOSTED_REBUILD_REQUIRED` stay as H2a built them; nothing moves to H1a.
 - New from DZ:
   - the B11 shift recorded in the checkpoint, which is a decision on whether to re-measure both sources on one day;
   - this lane's PR description should cite this section, not the earlier "Lane status (8 Nov 2026)".
@@ -6537,9 +6540,14 @@ These are pointers only; nothing is fixed here.
       `channel-eof: supervisor-pgrep-timeout` (30 passed, 1 skipped, 1 failed). That signature is not on the
       known-flake list, so it needs a root cause before B01 can close; the next push run, 44889277281 at `4fc245b6`, was
       still queued when this was written. Read through GitHub MCP.
+    - 25 Nov 2026 (cl-v2-records): closed on main by test.yml run 45732340721 (`dbeb06661`); mac-test
+      (macos-15-intel) job 139623890394 passed "31 passed, 1 skipped, 0 failed" after #61's pgrep warm-up. Jobs in
+      `codium-track-b-checkpoint.md`, "Status, 25 Nov 2026 (cl-v2-records)".
   - B02 to B03 and B05, open on the PR #33 CI lanes;
+    - 25 Nov 2026 (cl-v2-records): both closed on main by the same run (the checkpoint names the jobs and files).
   - B10-3, as recorded;
   - "validate all lanes together", with the lead's end-of-lane test.yml run.
+    - 25 Nov 2026 (cl-v2-records): still open until b09a-1 merges (it waits on #110); see the checkpoint.
 - B11: the measurement and comparison are recorded, with no regression claim either way. Whether that meets B11's
   acceptance, or needs the same-day re-measurement, is the lead's call. Using the numbers anywhere else is the owner's.
 

@@ -177,3 +177,24 @@ A new commit; no draft existed.
 **Owner item.** RULES-v2 is outside the repository; the owner's copy should get the same classes and drop the Chocolatey line.
 
 **Tests.** Docs only; no red-before test applies. `.github/workflows/test.yml` is not edited.
+
+## 2026-11-25, track-b-records-closure: B01, B02–B03 and B05 closed on main; B10 still open
+
+A new commit; no draft existed.
+
+**How it was checked** (read-only `gh`, 2026-11-25). `gh run list --branch main --workflow test.yml` gives test.yml 45732340721 (push, attempt 1, head `dbeb06661`, #117's merge) as the newest green main run: 41 jobs passed and 10 dispatch-only lanes were skipped. `gh run view 45732340721 --json jobs` gives the job ids, and `gh run view 45732340721 --log --job <id>` was read for `unit (linux)`, the eight `engine (linux)` shards, both `e2e` jobs and `computer-helper / mac-test (macos-15-intel)`. Each item was closed only where its named failing test is green in that run:
+
+- B01 (the combined source's final checks; TB named four VectorScope e2e cases on each OS, the HttpApi exerciser's four review-memory MISS lines in `unit (linux)` and three Linux engine shards, and v2-closeout-ci added the macos-15-intel `channel-eof` pgrep failure): both e2e jobs 495 passed, 1 skipped, no retries; the exerciser's three modes each `pass=373 fail=0 skip=0 missing=0 extra=0`; all eight Linux shards green; mac-test (macos-15-intel) "31 passed, 1 skipped, 0 failed". Closed.
+- B02–B03 (`session/prompt.test.ts` on Linux, "running task tool preserves metadata after tool-call transition", and the app memory models TB could not show): `prompt.test.ts` 157/0/1 skip with that case passing (shard 3/8); `memory-brain-model.test.ts` 12/0 and `memory-workflow-model.test.ts` 8/0 (`unit (linux)`). Closed.
+- B05 (`tool/task.test.ts` never reached on Linux, and the same `prompt.test.ts` case): `task.test.ts` 161/0 on shard 3/8; `provider.test.ts` 121/0 and `second-opinion.test.ts` 9/0 too. Closed.
+- B10 ("validate all lanes together"): still open. The plan's rule closes it only on a green full main run after every Track B lane merged, and b09a-1 (the helper waiting alert's 3 s settle) waits on Codex's open #110, which holds `packages/app/src/context/permission.tsx`.
+
+**Lead ruling (2026-11-21, recorded here).** H1c's D1 and D2 and H2a's two hosted API fields are accepted as built; nothing moves to H1a.
+
+**What changed.**
+
+- `codium-track-b-checkpoint.md`: a dated status line under the top paragraph, and a "Status, 25 Nov 2026 (cl-v2-records)" block before "Executed receipts" with one dated line per item (closed with run, job ids and files, or still open with the reason). The 12 Nov table stays as written.
+- `codium-deviations.md`, which repeats the Track B status under "What stays open": a dated line under B01's 21 Nov "still open" note, under "B02 to B03 and B05" and under "validate all lanes together"; and the D1/D2/H2a acceptance under the lead's decision list.
+- `codium-multiagent-integration.md`: checked, unchanged. It does not repeat the Track B status (its only Track B line says helper behaviour is not proof of acceptance and the perks stay unlisted, which still holds).
+
+**Tests.** Docs only; no red-before test applies.
