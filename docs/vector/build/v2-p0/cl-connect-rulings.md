@@ -164,3 +164,36 @@ origin/main, run `bun test --timeout 30000 test/effect/runtime-flags.test.ts` fr
 `bool("VECTOR_EXPERIMENTAL_CONNECT")`, expect the new engine case red (the `yes` row). Mutation M2: drop
 `.toLowerCase()`, expect the `TRUE` row red. sha256 of `packages/engine/src/effect/runtime-flags.ts` after restore:
 owed.
+
+## 2026-11-25: cw-doc-line33, the workspaces doc names the connected-tools routes
+
+**The gap (main `c89a69bd1`).** `docs/vector/build/cloud-workspaces.md:33` said the engine routes the browser can reach
+are "a finite session, message, status, model and approval API". It left out the five connected-tools routes that
+`packages/cloud-workspaces/src/protocol.ts` `validateEngineCommand` allows since CW-24b (:218-266).
+
+**The fix.** Line 33 now names the five routes and their limits: `GET /experimental/connect?sessionID=` (one
+conversation's members), `GET /experimental/connect/runs?sessionID=` (its runs), `GET /experimental/connect/runs/:runID`
+(one run), `POST /experimental/connect/runs/:runID/cancel` (its cancel, with an empty body) and
+`POST /experimental/session/:sessionID/connect` (one VectorScope review of uncommitted, staged or branch changes,
+always in the background). It also says that fixes, findings, dismissals, the sessionless folder review and every other
+`/experimental` route stay refused. This is a build document, not website copy, so it makes no public claim.
+`protocol.ts` itself is held by open PRs (#128 and its stack) and is not edited; their change there is to the
+permission-reply route, not these five.
+
+**Test.** New `packages/cloud-workspaces/test/docs-routes.test.ts` › "the workspaces doc names each connected-tools
+route the engine gateway allows (CW-24b)". For each route it checks that a sample command passes
+`validateEngineCommand` and that the doc contains the route's backticked name, so a route removed from the gateway, or
+a name dropped from the doc, fails it. It reads only repository files. No open PR and no other cl- branch names this
+file.
+
+**Known limit.** `.github/workflows/vector-workspaces.yml` runs the package's tests on changes under
+`packages/cloud-workspaces/**`, but its `paths:` list does not include `docs/vector/build/cloud-workspaces.md`, so a
+docs-only edit does not start the job. Codex's open #133 holds that workflow, so this branch leaves it alone; adding the
+doc to its triggers is a one-line follow-up after #133 merges.
+
+**Runs (owed to the Bun-turn holder).** Red-before: restore `docs/vector/build/cloud-workspaces.md` from origin/main,
+run `bun test --timeout 30000 test/docs-routes.test.ts` from `packages/cloud-workspaces`, expect the case red on the
+first route's name. Green: the same on the branch. Mutation: drop the `POST /experimental/connect/runs/:runID/cancel`
+name from line 33, expect the case red on that route. sha256 of `docs/vector/build/cloud-workspaces.md` after restore:
+owed. Also owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from the repository root, and the
+cloud-workspaces typecheck (`bun run typecheck` in `packages/cloud-workspaces`), which includes `test/**/*.ts`.
