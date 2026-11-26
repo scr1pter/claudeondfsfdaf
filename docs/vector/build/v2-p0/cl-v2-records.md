@@ -74,3 +74,29 @@ Reuses draft `8d6bae7fd` (its entry hunk is this section; its two deviations lin
 **What changed.** A dated note under EV-06's "No fair-use check" bullet in `vector-everywhere-deviations.md`, and a pointer under EV-09 (g). No code changes.
 
 **Tests.** Docs only; no red-before test applies. `packages/web/test/everywhere-lane.test.ts` names the deviations log as a lane path but does not read its text.
+
+## 2026-11-25, FU-v2p0-foldback (free part): the four v2-p0 records folded into the lane docs
+
+Reuses draft `654e521b3` (partial, `--no-commit`).
+
+**Why.** #69, #70, #71 and #76 merged while the lane docs were held by other branches, so each kept its dated record in `v2-p0/` and asked for a fold-back "once that PR merges" or "once that is wanted". Those branches have merged (v2-closeout-ci as #67, codium-run-headroom as #81), and no open pull request names the deviations logs, `v2-handoff.md` or the four records now.
+
+**Lead ruling (FU 8.1, 2026-11-23; kept).** The four `v2-p0/` files stay as the build records: they hold the red and green runs and the mutations, and the codium-a46, a53 and a54 notes cite them. The lane docs get dated pointers and the decisions, and each record's fold sentence now says where it was folded. Folds never change a ruling or an owner's text; they only add dated pointers.
+
+**What changed.**
+
+- `vector-everywhere-deviations.md`, each line dated 2026-11-25 and tagged `cl-v2-records`:
+  - EV-03, "The draft PR after a stop heard during the push": decided and built in #69, no draft PR after `cancelled`; `over-budget` and `interrupted` still open one (main's `everywhere-runner.ts` skips `openPr` once `stopHeard()`).
+  - EV-16, Left open, "Unix sockets elsewhere on disk": still open. R3's seccomp filter is planned as branch `everywhere-socket-filter` and not built. The draft said it waits for scope-finish (#73, open); #73 has merged since, so the line now says that the filter's file, `packages/engine/src/tool/shell/sandbox.ts`, is held by open pull requests on 25 Nov 2026 (#128, #161, #162, #163, #167 and #170 at this check).
+  - EV-16, Left open, "Plaintext stores and other projects' files in the home folder": closed for pushes by #69's staged-diff scan, which fails closed to `held`; reads stay open, and the tmpfs home folder stays deferred (sandbox.ts held, and R3).
+  - EV-21 (o): review round four's hold is built in #70, by content against the job's base in `instruction.ts`, covering rules and memory files too, not as the session-based hold (prompt.ts and read.ts were scope-finish's when #70 was built). `CONTINUE_NOTE` still says a new session reads those files (checked in `packages/app/src/components/settings-v2/everywhere-model.ts` on main), so FU-CONTINUE_NOTE is named as not done.
+  - EV-23 (j) and Left open, "An ended job's sealed summary outlives its installation": closed by #71's `endedjobs:<installation>` set.
+- `codium-deviations.md`: the A46 "Review note (21 Nov 2026): the gap the list leaves" is closed by option 1, the `ops:worker` record (#71); and one dated pointer line closes the "Codium finish: H1 computer (15 Nov 2026)" observations O1, O2, O4, PR3 and O6 with `8137e4032`, `ea20bb677` and `f51d57538` (#76). Each cited commit was checked as an ancestor of origin/main.
+- `v2-handoff.md`: a "Status on 25 Nov 2026 (cl-v2-records)" paragraph in "Where things stand" says the four records are folded and that their handoff and spec pointers wait.
+- `v2-p0/everywhere-push-guard.md`, `v2-p0/job-instruction-hold.md`, `v2-p0/erase-gap-fixes.md` and `v2-p0/hosted-download-billing.md`: each fold sentence now says "Folded on 2026-11-25 into …", names each lane doc it went into and names the handoff or spec pointer that still waits (none for `hosted-download-billing.md`). The plan's one-line wording ("Folded on 2026-11-25 into vector-everywhere-deviations.md, codium-deviations.md and v2-handoff.md; the handoff and spec pointers wait for those files' open PRs") was written per record, because the four records fold into different places.
+
+**Dropped from the draft.** Its `vector-everywhere-handoff.md` hunks (the EV-03 row, the lane-work line naming the instruction-file hold, EV-03 in "Decisions waiting for the lead", and the "Instruction files in a continued session" bullet) and its `vector-everywhere-spec.md` §10 "Codium listing" note: open pull requests hold both files (handoff: #116, #121, #123, #138, #150, #157, #160; spec: #123, #150, #157, #160). They are listed under "Lane pointers to fold back" below. Its `v2-p0/v2-docs-foldback.md` (created by that commit): not on this branch; this section replaces it.
+
+**Not called closed here.** Only what is on main is folded. Gates that code branches still open will close (the production repository port, EV-30's live mode read, EV-23's summaries, `CONTINUE_NOTE`, the socket filter and the rest) keep their open wording.
+
+**Tests.** Docs only; no red-before test applies. `everywhere-lane.test.ts` names the deviations log as a lane path but does not read its text.
