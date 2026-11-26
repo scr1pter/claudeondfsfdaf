@@ -730,7 +730,8 @@ The HF-8 note above is left as written; this closes what it left open.
 
 ## Addendum, 22 November 2026: S6-5's foreground-shell half
 
-Branch `native-isolation-qual`; the dated entry with the red/green plan is `docs/vector/build/v2-p0/native-isolation-qual.md`.
+Branch `cl-native-isolation-qual`; the dated entry with the red/green plan is
+`docs/vector/build/v2-p0/cl-native-isolation-qual.md`.
 
 - **S6-5, foreground-shell half: added.** `packages/engine/test/computer/shell-required-isolation-foreground.test.ts`
   has two parent tests, "S6-5: a foreground shell's after-screen recheck refuses before the isolation plan and starts
@@ -751,8 +752,8 @@ Both native build switches and FLOOR stay false; no production activation is aut
 
 ## Addendum, 23 November 2026: §6 Q2 ruled refuse; S10-1 and S10-2's refuse option in the native lane
 
-Branch `native-isolation-qual`; the dated entry is `docs/vector/build/v2-p0/native-isolation-qual.md`. This adds to
-the sections above without rewriting them.
+Branch `cl-native-isolation-qual`; the dated entry is `docs/vector/build/v2-p0/cl-native-isolation-qual.md`. This
+adds to the sections above without rewriting them.
 
 - **§6 Q2: refuse (lead ruling, wave B).** This closes "§6 Q2: delegate versus refuse is still the native lane's or
   the owner's call" in the 15 November addendum. Native plus `OwnedProcess` stays refused before any process exists

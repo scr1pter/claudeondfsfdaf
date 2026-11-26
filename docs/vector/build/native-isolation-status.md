@@ -597,8 +597,9 @@ that cell at that head.
 
 ### 23 November 2026: §6 Q2 ruled, the pins checked, the owned round and S10-1 added, `/proc` blocked (item 27)
 
-Branch `native-isolation-qual`, cut from `main` `ab4b352d4`; the dated entry is
-`docs/vector/build/v2-p0/native-isolation-qual.md`. This adds to the sections above without rewriting them.
+Drafted on `main` `ab4b352d4` and assembled on branch `cl-native-isolation-qual` from `main` `c89a69bd1`, where none
+of the files cited here had changed; the dated entry is `docs/vector/build/v2-p0/cl-native-isolation-qual.md`. This
+adds to the sections above without rewriting them.
 
 - **Spawn review §6 Q2: refuse (lead ruling, wave B).** Native plus `OwnedProcess` stays refused before any process
   exists (`packages/core/src/cross-spawn-spawner.ts:409-412` on `ab4b352d4`, the throw at `:412`). The delegate is not
@@ -631,5 +632,21 @@ Branch `native-isolation-qual`, cut from `main` `ab4b352d4`; the dated entry is
   `ownedRefusal` into the receipt's `cases` with `native-shell-ci/manage.ts`. No native dispatch was made on
   23 November 2026.
 - Invariants unchanged: `FLOOR` false, both native build switches false, `native-shell.yml` dispatch-only.
+
+### 25 November 2026: lead ruling, native isolation is not a v2 gate (item 27)
+
+Branch `cl-native-isolation-qual`; the dated entry is `docs/vector/build/v2-p0/cl-native-isolation-qual.md`.
+
+- **Native isolation is not a v2 gate and ships off.** `FLOOR` stays false and both native build switches stay false.
+  The qualification code that can be built without the `/proc` design (the `owned` round, the S10-1 spy, the §6 Q2
+  record and the pin check above) lands with this branch; `packages/core/src/process-isolation.ts` and `entry.py` are
+  not edited.
+- **The engine sandbox `/proc` design is an owner decision for after v2.** The three ways forward in the section above
+  stay open; none is built. No INV-S5 bubblewrap floor claim is made for v2, here or anywhere else.
+- **The eight-cell `native-shell.yml` dispatch is owed to whoever pushes** the branch: one dispatch on its head merged
+  with current `main`, each job recorded with its run and job ids. Expected from code reading: the four Node cells can
+  pass with the new round and spy; the four Bun cells stay red at step 16 until the `/proc` design exists. Stop rule:
+  record the result, change nothing else, report; no test is loosened and no deadline lengthened. S10-4 runs after
+  merge.
 
 No production activation is authorized by this document.

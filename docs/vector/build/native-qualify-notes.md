@@ -3078,8 +3078,9 @@ main; not a qualification; both native build switches and `FLOOR` false.
 
 ## 23 November 2026: §6 Q2 refuse, the owned round, S10-1, and the `/proc` candidate (NQ-27)
 
-Branch `native-isolation-qual` at `ab4b352d4`; the dated entry, with red/green plans and line references, is
-`docs/vector/build/v2-p0/native-isolation-qual.md`.
+Drafted at `ab4b352d4` and assembled on branch `cl-native-isolation-qual` from `c89a69bd1` (the cited files unchanged
+between the two); the dated entry, with red/green plans and line references, is
+`docs/vector/build/v2-p0/cl-native-isolation-qual.md`.
 
 - §6 Q2 is ruled refuse (lead, wave B). `CASES` gains `owned`, and the S10-1 `process.kill` recorder joins the engine
   fixture; `policy.test.ts` gains a source tie for both (11 to 12 tests). Neither is dispatched yet.

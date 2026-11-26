@@ -1,6 +1,11 @@
-# native-isolation-qual: 27 NATIVE-QUAL and S6-5-foreground-shell
+# cl-native-isolation-qual: 27 NATIVE-QUAL and S6-5-foreground-shell
 
-Branch `native-isolation-qual`, cut from origin/main `ab4b352d4` (#85) on 2026-11-23. The S6-5 commit was first
+Branch `cl-native-isolation-qual`, assembled on 2026-11-25 from origin/main `c89a69bd1` (#152) out of the local draft
+branch `native-isolation-qual` (never pushed); this file was that branch's `native-isolation-qual.md`, renamed. The
+assembly, the 25 November lead ruling and what is owed are in the last dated section. The draft history follows as
+written.
+
+The draft branch was cut from origin/main `ab4b352d4` (#85) on 2026-11-23. The S6-5 commit was first
 drafted on 22 November on `edbc4a8c3` under a mistyped bot address; it was re-created on the new base with
 `git cherry-pick --no-commit` and committed with the required identity (no amend, no rebase; the first draft was
 never pushed). `packages/engine/src/tool/shell.ts` and every other file cited below are byte-identical between the two
@@ -208,14 +213,111 @@ Lane records written on this branch: `native-isolation-status.md` (section "23 N
 checked, the owned round and S10-1 added, `/proc` blocked (item 27)"), `native-qualify-notes.md` (NQ-27, D109 and
 D110), `v2-spawn-review.md` (addendum of 23 November 2026).
 
+## 2026-11-25: assembled on cl-native-isolation-qual
+
+**Base and what moved.** The branch was cut from origin/main `c89a69bd1` (#152) with `git worktree add --no-track`.
+Main moved 179 commits after the drafts' base `ab4b352d4`, and none of them touches a file this branch edits or one
+its tests depend on in a way that matters: `packages/engine/src/tool/shell.ts` (sha256 still
+`22fe6de29549f91440ce223b3ab359125816b648dcd002f09a82b57a0ae4663e`), `packages/core/src/cross-spawn-spawner.ts`,
+`process-isolation.ts` and `process-isolation/**`, `owned-process.ts`, `background-job.ts`,
+`background-job-store.ts`, `packages/engine/src/task/shells.ts`, the four native Shell fixtures, `policy.test.ts`,
+`test/computer/shell-after-screen.test.ts`, `test/task/shell-required-isolation.test.ts` and the three lane docs are
+all unchanged. Two modules the S6-5 test imports did change: `plugin/index.ts` adds an optional
+`reviewRequestHooks` to `Plugin.Interface`, and `session/session.ts` adds `isOwnerOnly` to `Session.Interface`. The
+test provides both services with `Layer.mock`, which takes a partial service, and calls neither member, so it needs no
+change. Main moved again during the assembly (#117, #169: everywhere and relay files only); none of this branch's
+files is among them.
+
+**Commits.** The three local drafts were cherry-picked whole, in order, with the required committer identity (their
+author was already `Vector <bot@vectordev.ai>`; the first S6-5 draft `f8e511d2a`, with the mistyped address, was not
+used):
+
+1. `08920b5ec` test(engine): prove the foreground shell's pre-spawn recheck runs before the isolation plan (S6-5),
+   from `b759675c4`;
+2. `ddeace195` test(isolation): add the native owned refusal round and the one-signaler spy (27 NATIVE-QUAL), from
+   `cf22ad1f8`;
+3. `e36fea762` docs(isolation): record the §6 Q2 refuse ruling, the pin check and the blocked /proc candidate
+   (27 NATIVE-QUAL), from `3184395a8`;
+4. the assembly commit: this file renamed from `native-isolation-qual.md`, this section, the branch and entry names in
+   the three lane records, and the 25 November ruling in `native-isolation-status.md`.
+
+**Dropped: nothing.** No draft hunk is covered by main or by a Codex pull request. No pull request since #76 names
+S6-5, item 27, the native Shell fixtures or these lane records. Of the 42 open pull requests on 2026-11-25, none touches
+a file this branch edits. `packages/engine/src/tool/shell.ts` is held by #128, #161, #162, #163, #167 and #170, and
+`packages/core/src/cross-spawn-spawner.ts` by #128. This branch only reads both. None of those diffs touches the
+foreground order in `run` (`cmd()`, then `yield* beforeSpawn`, then `spawner.spawn(command)`) or the native owned
+refusal at `cross-spawn-spawner.ts:409-412`. No new file beyond the two the spec lists.
+
+**Pin check at the branch head (2026-11-25, `shasum -a 256`).** `packages/core/src/directory-identity.ts` is
+`33c834a9f7b10dfb0962c510db14a53ca92c5645f19d57c64ab5aac9fbc9a762`, equal to `READER_SHA`
+(`native-shell-ci/common.ts:11`; the reader last changed in `b0752dda5`). `packages/web/public/models/api.json` is
+`784309673addec6790370607fa73cdeb6d7cede19a2406b7c39d20de2183aaf3`, equal to `CATALOG_SHA` (`:12`; last changed in
+`255cfd838`). `native-shell-ci/common.ts` is therefore not edited. Recompute both just before the dispatch.
+
+**Lead ruling (2026-11-25): native isolation is not a v2 gate and ships off.** The engine sandbox `/proc` candidate
+cannot work as designed (D109 above): from a private engine PID namespace the holder's `SO_PEERCRED` broker check
+and its PID `setns` into the keeper's namespace both fail. The safest option that closes item 27 for v2:
+
+- `FLOOR` stays false and both native build switches stay false, as the binding rules already require;
+- the qualification code that can be built lands here: the `owned` refusal round, the S10-1 spy, the §6 Q2 refuse
+  record and the pin check;
+- the `/proc` design choice (the three options above) is an owner decision for after v2; none is built;
+- no INV-S5 floor claim is made anywhere;
+- `packages/core/src/process-isolation.ts` and `entry.py` are not edited.
+
+The eight-cell `native-shell.yml` dispatch is owed to whoever pushes: `gh workflow run native-shell.yml` with
+`diagnostic_cell: false` on the pushed head merged with current main, every job's run and job ids recorded in
+`native-qualify-notes.md`. Expected: the four Node cells can pass with the new round and spy; the four Bun cells stay
+red at step 16 until the `/proc` design exists. Stop rule: record that, change nothing else, report; no test loosened,
+no deadline lengthened. S10-4 runs after merge. The ruling is also recorded in `native-isolation-status.md` ("25
+November 2026: lead ruling, native isolation is not a v2 gate (item 27)").
+
+**Corrections to the draft text above.** The refresh ruling "build the `/proc` candidate in code" is superseded, first
+by D109 and now by the lead ruling. The S6-5 merge-order note named wave-B `hosted-engine-agent`; its successor
+`cl-hosted-engine-agent` no longer edits `tool/shell.ts` or `computer/session.ts`. The live dependency is the open
+pull requests that hold `tool/shell.ts`: if one merges before this branch, this branch's CI run on the merged head
+covers the S6-5 test. The new engine test file reshuffles both engine shard sets (Linux 8, Windows 18). Read the pull
+request run shard by shard and never raise a limit.
+
+**Owner item.** The native-isolation `/proc` design (a private engine PID namespace against the holder's
+peer-credential broker), after v2. Until then native isolation stays off.
+
+**Runs (owed to the Bun-turn holder; the assembler had no Bun turn, so nothing here was run or typechecked).** One
+file at a time, from `packages/engine`:
+
+- S6-5, `test/computer/shell-required-isolation-foreground.test.ts`, cases "S6-5: a foreground shell's after-screen
+  recheck refuses before the isolation plan and starts nothing" and "S6-5: a foreground shell's lease recheck refuses
+  before the isolation plan and starts nothing". Red-before: no source file to restore, because the test proves
+  behaviour main already has and `tool/shell.ts` is byte-identical to origin/main; the mutation is its red. Green:
+  `bun test --timeout 30000 test/computer/shell-required-isolation-foreground.test.ts`, expect 2 pass. Mutation: in
+  `packages/engine/src/tool/shell.ts` move `yield* beforeSpawn` below `const handle = yield* spawner.spawn(command)`
+  in `run`, expect both cases red. sha256 of `tool/shell.ts` after restore: owed (expected `22fe6de2…663e`, above).
+- 27, `test/fixture/native-shell-ci/policy.test.ts`, case "the owned refusal round and the one-signaler spy are part
+  of every baseline cell". Red-before: restore `test/fixture/native-shell-engine.ts` and
+  `test/fixture/native-shell-host.ts` from origin/main (keep the payload), run
+  `bun test --timeout 30000 test/fixture/native-shell-ci/policy.test.ts`, expect that case red at the observer case
+  list. Green: the same on the branch, 12 pass (the 11 existing cases unchanged). Mutation: in
+  `native-shell-engine.ts` change `if (!(pid > 0)) groupSignals.push(pid)` to `if (pid < -1) groupSignals.push(pid)`,
+  expect the case red. sha256 of `native-shell-engine.ts` after restore: owed (branch value
+  `4d82620290d71910b9bb0c917ee739f432882acb2915f7cb6b580ded5aef24b6`).
+- `test/no-personal-paths.test.ts` from the repository root (this file and the three lane docs changed).
+- After the push: the CI shards, the eight-cell dispatch above and its records, a non-draft pull request, S10-4 after
+  merge.
+
 ## Lane pointers to fold back
 
+Updated 2026-11-25 for the cl- branches: `hands-current-state.md` is edited by `cl-hands-records`, and
+`v2-handoff.md` and `v2-integration.md` by `cl-v2-records`, so the pointers below wait for those branches to merge.
+
 - `docs/vector/build/hands-current-state.md`, "Open for the spawn test lanes" (`:41`): S6-5's foreground-shell half
-  is added (this branch); the POSIX background half stays open. That file belongs to `hands-ci-records`.
-- `docs/vector/build/v2-handoff.md` and `v2-integration.md` (`v2-docs-foldback`): S6-5's foreground-shell half is
+  is now proved (this branch); the POSIX background half stays open. That file belongs to `cl-hands-records`.
+- `docs/vector/build/v2-handoff.md` and `v2-integration.md` (`cl-v2-records`): S6-5's foreground-shell half is
   added.
 - `hosted-engine-agent`'s §6 Q3 addendum is folded back after both branches merge (branch correction); not written
   here.
-- `v2-handoff.md` and `v2-integration.md` (`v2-docs-foldback`): item 27 now has the §6 Q2 ruling, the native `owned`
-  round and the S10-1 spy; the engine sandbox `/proc` design is an owner/lead decision (three options above); the
-  eight-cell dispatch and the run on main are owed.
+- `v2-handoff.md` and `v2-integration.md` (`cl-v2-records`): item 27 now has the §6 Q2 ruling, the native `owned`
+  round and the S10-1 spy; the engine sandbox `/proc` design is an owner decision for after v2 (three options above);
+  the eight-cell dispatch and the run on main are owed.
+- `v2-handoff.md` (about :111, "Its real-machine qualification is a shipping gate") and `v2-integration.md` step 10
+  ("Needs its qualification matrix"), for `cl-v2-records`: by the 25 November lead ruling native isolation is not a v2
+  gate and ships off; its qualification is not a v2 shipping gate.
