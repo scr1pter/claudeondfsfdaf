@@ -82,8 +82,9 @@ server half in `api/_lib/cloud-agents-start.ts`. Only (c), the engine half, is o
 here (see the assembly section).
 
 **The gap** (verified on `c89a69bd1`). `packages/engine/src/cli/cmd/github.cloud.ts` `everywhereJobBody` read again
-only after the body route's own 404 NOT_FOUND, so the route's 503 `EVERYWHERE_BUSY` (`api/everywhere/jobs/[jid]/body.ts`,
-the `isBusy` branch) ended the run with a failed outcome, although that answer leaves the once-only read unspent.
+only after the body route's own 404 NOT_FOUND, so the route's 503 `EVERYWHERE_BUSY`
+(`api/everywhere/jobs/[jid]/body.ts`, the `isBusy` branch) ended the run with a failed outcome, although that answer
+leaves the once-only read unspent.
 
 **Checked before committing (2026-11-25).** Since #112 merged, `readRunBody` (`api/_lib/everywhere/jobs.ts`) also asks
 `isPrivate` before each read. `Busy` is still thrown there only after `ATTEMPTS` passes that each got `-1` from
@@ -168,3 +169,80 @@ on the outward row's `recalled: []` (both recall texts are inherited). **Mutatio
 (drop the `withoutRecall` branch); the same assertion goes red.
 
 **Evidence:** not run yet (no Bun turn). Results go here.
+
+## 2026-11-25: assembled on cl-everywhere-engine-guards
+
+Cut from origin/main `c89a69bd1` (#152 the newest merge). Before the first edit and again before this commit, the 42
+open PRs' file lists were read (`gh pr diff --name-only`): none touches a file of this branch. No Codex PR, open or
+merged, covers these three items.
+
+**Commits.**
+
+- `28aca58a4` fix(engine): keep unattended marks through workspace sync replays (EV-16). Draft `a47685460`, whole for
+  workspace.ts and workspace.test.ts. Its hunk in `docs/vector/build/v2-p0/everywhere-engine-hardening.md` was a
+  modify on an entry not on main: its EV-16 section is the "EV-16-workspace-replays" section above. The rest of that
+  hunk (its lane pointers for EV-12 and EV-21) is not taken: those items (P1-5, EV-12 test gaps) are not on this branch,
+  because `packages/engine/src/worktree/index.ts` and `worktree.test.ts` are held by open PRs #144, #153 and #156.
+- `13264157f` test(engine): remove the EV-16 history case's workspace however it ends. Draft `b058f5207`, whole: the
+  workspace is removed in an `Effect.ensuring`, so a red run names its real reason instead of the still-open event
+  stream holding the instance's teardown. No expectation changes.
+- `2f3a9e662` fix(engine): read a busy job body again within the same budget (EV-28 (c)). Draft `1e87cf3b7`, partial:
+  `github.cloud.ts` and `github-agent-body.test.ts` kept (the two test comments on the moved row now carry the ruling's
+  date); `api/_lib/cloud-agents-start.ts` dropped (EV-28 (a) and (b), the server half); its `everywhere-guards.md` hunk
+  folded into the EV-28 (c) section above, without (a) and (b).
+- `1fa16be2b` fix(engine): keep recalled memory out of outward and guest forks (EV-14). New.
+
+**Not picked** (per the branch spec): `08e2b7b82`, `f9a4c1532`, `375af6b44` (P1-5 and the EV-12 test gaps; worktree
+files held by #144, #153, #156), `9a6a3cb85` and `b32ce1429` (cloud-agents-start files).
+
+**For the lead: EV-28 (a) and (b) are open again.** The branch spec left the server half to Codex's #134, which tied the
+job id to the prompt marker at ticket admission. #134 was closed without merging (2026-11-26, UTC). At this commit
+origin/main's `prepareCloudRun` still checks only the `jobId` pattern, and no open PR touches
+`api/_lib/cloud-agents-start.ts`. Whether Codex carries it in a new PR, or a later cl- branch takes draft `1e87cf3b7`'s
+cloud-agents-start hunk with draft `9a6a3cb85`'s tests, is a lead call. The engine half here does not depend on it.
+
+**Lead rulings recorded** (dated in each section): EV-16 runs the replay refusal with `owner = true`; EV-28 (c) reads a
+503 EVERYWHERE_BUSY again inside the same seven-read budget; EV-14 builds the fork hardening, filters any text part
+with the recall key, and drops recall for guest forks; v2 ships with no recall for outward roles.
+
+**Owner items.** None new. The owner's EV-14 feature question (screened recall for unattended runs in v2) stays open;
+this branch does not answer it.
+
+**Flags.** Nothing switches on: workspaces stay behind `VECTOR_WORKSPACES_ENABLED`, Vector everywhere behind
+`VECTOR_EVERYWHERE_ENABLED`, and the outward roles (unattended sessions) behind both. No generated file changes.
+
+**Runs (owed to the Bun-turn holder).** One file at a time, from `packages/engine`, each source restored afterwards and
+its sha256 compared with the branch's:
+
+- workspace.test.ts. red-before: restore `src/control-plane/workspace.ts` from origin/main, run
+  `bun test --timeout 30000 test/control-plane/workspace.test.ts`, expect "sync history skips an update dropping
+  unattended marks, the session's later events and a deletion" and "SSE skips a sync event that drops an unattended
+  session's marks, and forwards nothing of it" red; green: the same on the branch; mutations: remove the `replayable`
+  call from `syncHistory` (history case red), from the SSE loop (SSE case red), and `refused.add(event.aggregate_id)`
+  (history case red); sha256 of `src/control-plane/workspace.ts` after restore: owed.
+- github-agent-body.test.ts. red-before: restore `src/cli/cmd/github.cloud.ts` from origin/main, run
+  `bun test --timeout 30000 test/everywhere/github-agent-body.test.ts`, expect "reads again after the route's own 503
+  EVERYWHERE_BUSY within the same seven reads, and after no other 503 (EV-28 (c))" red; green: the same on the branch;
+  mutation: restrict `unspent` to the 404 again, expect the same case red; sha256 of `src/cli/cmd/github.cloud.ts`
+  after restore: owed.
+- fork.test.ts. red-before: restore `src/session/fork.ts` from origin/main, run
+  `bun test --timeout 30000 test/session/fork.test.ts`, expect "an outward or guest fork inherits no recalled memory;
+  an owner fork with no guest keeps it" red; green: the same on the branch; mutation: return `messages` for every fork
+  (drop the `withoutRecall` branch), expect the same case red; sha256 of `src/session/fork.ts` after restore: owed.
+- The engine typecheck, and `test/no-personal-paths.test.ts` from the repository root (this entry).
+
+Also owed: CI, the push and a non-draft PR (engine changes reach users only in a release).
+
+## Lane pointers to fold back
+
+`docs/vector/build/vector-everywhere-deviations.md` is not edited here (cl-v2-records edits it). After merge:
+
+- "2026-11-16, EV-16", (d) (:1535 at `c89a69bd1`): a dated pointer that workspace sync replays (control-plane
+  workspace.ts, the history and SSE paths) now run `replayRefusal` with `owner = true` and skip a refused event with a
+  fixed warning, per this entry's EV-16 section. The same for (g) (:1538), whose aside "the workspace sync replays it
+  leaves unchecked" no longer holds.
+- "2026-11-20, EV-28", (d) (:3778) and its open question (:3834, "whether 503 `EVERYWHERE_BUSY` should be read
+  again"): answered by EV-28 (c) here; the A3 and B3 rows (:3814, :3820) no longer list "503 busy", and mutation M4
+  (:3858, "503 `EVERYWHERE_BUSY` retried") is now the built behaviour.
+- "2026-11-16, EV-14" (:1262), Left open: a dated pointer that a fork that is outward or that a guest acted in no longer
+  inherits the parent's recall parts, per this entry's EV-14 section; screened recall stays the owner's question.
