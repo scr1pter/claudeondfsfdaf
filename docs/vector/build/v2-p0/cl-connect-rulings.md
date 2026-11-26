@@ -122,3 +122,45 @@ back".
 
 **Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
 the repository root.
+
+## 2026-11-25: B8c-flag-readers, the engine reads VECTOR_EXPERIMENTAL_CONNECT as core does
+
+**The gap (main `c89a69bd1`).** Core's `Flag.VECTOR_EXPERIMENTAL_CONNECT` uses `truthy`
+(`packages/core/src/flag/flag.ts:6-9`, `:64-65`): lowercased, it is on only for `true` or `1`. The engine's
+`RuntimeFlags.experimentalConnect` used `Config.boolean` (`packages/engine/src/effect/runtime-flags.ts:47`,
+`bool(...)`). In effect 4.0.0-beta.83 that decodes exactly `true`, `yes`, `on`, `1` and `y` as true (`Config.ts:939`,
+`:966`, case-sensitive), and any other value is a decode error. So `yes`, `on` or `y` turned Connect on in the engine
+and off in core, and `TRUE` turned it on in core while the engine's layer failed to decode it (`RuntimeFlags.node` is
+`Layer.orDie`).
+
+**The fix.** `experimentalConnect` is now `Config.string("VECTOR_EXPERIMENTAL_CONNECT")`, mapped to
+`["true", "1"].includes(value.toLowerCase())`, with `Config.withDefault(false)`: the same pattern as `cloudWorkspace`
+in the same file, and exactly core's rule. The comment that the umbrella `VECTOR_EXPERIMENTAL` does not turn it on
+stays. Every other flag still uses `bool(...)`. `ConfigProvider.fromUnknown` hands a boolean leaf to `Config.string` as
+`"true"` (`ConfigProvider.ts` `describeUnknown`), so test providers that pass `VECTOR_EXPERIMENTAL_CONNECT: true`
+(`test/server/httpapi-connect.test.ts:41`) still turn it on.
+
+**Lead ruling (2026-11-23).** The engine accepts exactly core's truthy values (`true` and `1`, in any case). Narrower
+is the safe side. The default stays off; no flag is turned on.
+
+**Risk.** `yes`, `on` and `y` no longer turn Connect on in the engine. No workflow, script or test sets those values
+(repository grep on `c89a69bd1`; the CLI help snapshot uses `"0"` and `"1"`).
+
+**Tests.** The same table is pinned in both files: unset, `""`, `true`, `TRUE`, `1`, `false`, `0`, `yes`, `on`, `y`
+and `maybe`, on only for `true`, `TRUE` and `1`.
+
+- `packages/engine/test/effect/runtime-flags.test.ts` › "experimentalConnect accepts exactly the values core's
+  Flag.VECTOR_EXPERIMENTAL_CONNECT accepts" (new). It reads through `ConfigProvider.fromEnv`, the provider the server
+  uses (`server/server.ts:87`), as the existing Connect case does, and checks that the umbrella flag still does not turn
+  it on.
+- `packages/core/test/connect/flag.test.ts` › "is on only for true or 1, in any case" (new). It passes before and after,
+  because core already behaves this way: it pins core's side of the table.
+
+**Runs (owed to the Bun-turn holder).** Red-before: restore `packages/engine/src/effect/runtime-flags.ts` from
+origin/main, run `bun test --timeout 30000 test/effect/runtime-flags.test.ts` from `packages/engine`, expect
+"experimentalConnect accepts exactly the values core's Flag.VECTOR_EXPERIMENTAL_CONNECT accepts" red (`TRUE`, `""` or
+`maybe` die decoding through `Layer.orDie`; `yes`, `on` and `y` read true). Green: that file passes on the branch, and
+`bun test --timeout 30000 test/connect/flag.test.ts` passes from `packages/core`. Mutation M1: revert the line to
+`bool("VECTOR_EXPERIMENTAL_CONNECT")`, expect the new engine case red (the `yes` row). Mutation M2: drop
+`.toLowerCase()`, expect the `TRUE` row red. sha256 of `packages/engine/src/effect/runtime-flags.ts` after restore:
+owed.

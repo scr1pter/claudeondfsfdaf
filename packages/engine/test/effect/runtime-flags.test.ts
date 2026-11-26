@@ -148,6 +148,41 @@ describe("RuntimeFlags", () => {
     }),
   )
 
+  it.effect("experimentalConnect accepts exactly the values core's Flag.VECTOR_EXPERIMENTAL_CONNECT accepts", () =>
+    Effect.gen(function* () {
+      const read = (env: Record<string, string>) =>
+        readFlags.pipe(
+          Effect.provide(
+            RuntimeFlags.Service.layer.pipe(
+              Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+              Layer.orDie,
+            ),
+          ),
+          Effect.map((flags) => flags.experimentalConnect),
+        )
+      // The same table as packages/core/test/connect/flag.test.ts: on only for "true" or "1", in any case.
+      const table: [string | undefined, boolean][] = [
+        [undefined, false],
+        ["", false],
+        ["true", true],
+        ["TRUE", true],
+        ["1", true],
+        ["false", false],
+        ["0", false],
+        ["yes", false],
+        ["on", false],
+        ["y", false],
+        ["maybe", false],
+      ]
+      for (const [value, on] of table) {
+        const got = yield* read(value === undefined ? {} : { VECTOR_EXPERIMENTAL_CONNECT: value })
+        expect([value, got]).toEqual([value, on])
+      }
+      // The umbrella flag still does not turn it on.
+      expect(yield* read({ VECTOR_EXPERIMENTAL: "true" })).toBe(false)
+    }),
+  )
+
   it.effect("layer accepts partial test overrides and fills defaults from Config definitions", () =>
     Effect.gen(function* () {
       const flags = yield* readFlags.pipe(
