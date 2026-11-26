@@ -32,3 +32,21 @@ Reuses draft `b194ea7d1` (its `v2-docs-foldback.md` hunk is this section).
 - `codium-a46-ops-worker-notes.md` (:158-159): "wait for v2-closeout-ci" now says both follow-ups are done (the `codium-deviations.md` one is item 5 below, on this branch).
 
 **Tests.** Docs only; no red-before test applies.
+
+## 2026-11-25, P1-4 V31-SHIPDESK docs remainder (V31-hosted-ops-note): the capture job's residual in hosted-ops.md
+
+A new commit; no draft existed.
+
+**State on main.** The code half is on main through Codex's merged #96 (`b60d766c9`, 24 Nov 2026): the agent job's bundle upload step has `id: bundle`, the agent job hands its `artifact-id` on as the `bundle` output, publish downloads with `artifact-ids` from that output, and the workflow goldens were regenerated there. `owner-actions/hosted-ops.md`'s "Ship Desk (A49)" section did not record the residual risk or the three capture-job decisions.
+
+**Lead ruling (2026-11-25).** P1-4's code half is #96's. This item records, in the owner's guide, (a) the artifact-poisoning residual, (b) what the log note lacked and (c) the three capture-job decisions as decided. The workflow and its goldens are not changed here.
+
+**What changed** in `docs/vector/owner-actions/hosted-ops.md`, one new bullet after "Screenshots.":
+
+- (a) The capture job runs the pull request's own code with the runner's `sudo`, so it can write into the run's cache and upload an artifact under any name. Nothing may read a run's artifacts by name. Since #96 publish reads the bundle only by the agent job's own artifact id, and any later reader must do the same.
+- (b) The log note is the existing "Screenshots." paragraph ("GitHub prints a job's environment in its log ... a copy taken from the log cannot start or finish a capture"); it stays as written. The new bullet adds only what it lacked, each point read in `api/_lib/ship-desk.ts` on main (`mintCaptureTicket`, `readTicket`, `ticketCard` and the `start` action): the ticket reaches only its own run's card (`ticketCard` refuses another run's card), it is worth nothing once its 15-minute window from the first `start` is over (`ShipDesk.LIMITS.windowMs`) or after `finished`, and an unused ticket ends at the run's deadline plus an hour, at most 4 hours after minting (`ticketGraceMs`, `ticketMaxMs`). It also states the one race the paragraph leaves out: GitHub prints the step's environment (`VECTOR_CAPTURE_TICKET`) a moment before `vector ship capture` sends its first request (`waitForCard`, before any install or build), so a log reader who binds the ticket first makes the real capture fail as `SHIP_DESK_TICKET_BOUND`, and still reaches only that card (at most 8 checked images). This is the same residual `vector-at-mention-spec.md` (:266) records for the lead.
+- (c) Decided, read from the `capture` job in `packages/core/src/review/workflow.ts` at origin/main and cited by name: its `if:` starts with `!cancelled()` (publish runs `always()`; capture follows it whatever the agent job's result, only with publish's `pr` output, the ticket and `VECTOR_SHIP_DESK == '1'`, and never on a cancelled run); no cache (the capture job restores and saves none, and Codium's minting agent job restores no npm cache); and `GithubAgents.TIMEOUT_MIN.capture`, 15 minutes (`packages/core/src/github-agents.ts`), the length of the ticket's upload window.
+
+**Not changed.** The workflow, its goldens and `GITHUB_WORKFLOW_VERSION`. `VECTOR_SHIP_DESK` stays unset on every repository (`owner-actions/vector-mention.md` names that gate).
+
+**Tests.** Docs only; no red-before test applies. No test reads `hosted-ops.md`; `test/no-personal-paths.test.ts` is owed.
