@@ -37,6 +37,7 @@ This is a checklist, not authorization to turn Connect on, publish a page, add a
 - **The question.** Whether any connected hand-off may send code or a screen to a Vector cloud service and spend money there.
 - **Before a yes takes effect.** CN-14's four hard preconditions for the first member that declares `cloud` (deviations "CW-23a: the cloud effect and connect_cloud always-ask (CN-14)"): an app and terminal presentation of `connect_cloud`; a `Connect.SendsTo` form for that service; the old-client approval gap closed or the client floor raised; and a decision on whether Vector Local gates the cloud action.
 - **On no.** `connect_cloud` stays unused.
+- _25 Nov 2026 (branch `cl-connect-rulings`, lead ruling of 23 Nov 2026):_ not in v2. No member gets a `cloud` action and `connect_cloud` stays unused, so nothing sends code or a screen to the hosted computer; any later yes, which spends money there, is yours, after v2. The four preconditions above all stay open on main.
 
 ## 6. Vector Remote's outside security review
 

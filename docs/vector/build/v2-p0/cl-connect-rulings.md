@@ -80,3 +80,26 @@ This closes the `connected-tools.md` part of OWNER-11; the owner's Q1 (turning C
 
 **Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
 the repository root.
+
+## 2026-11-25: hosted-computer-handoff, not in v2 (lead ruling of 2026-11-23)
+
+**Evidence (main `c89a69bd1`).** The `cloud` effect (`schema/src/connect.ts` `Connect.Effect`) and the always-asked
+`connect_cloud` consent exist (CN-14, core `connect/policy.ts`); no member declares a `cloud` action, and the
+hosted-computer adapter (`connect/adapters/hosted-computer.ts`, spec §6) is not on main: `connect/adapters/index.ts`
+lists VectorScope, Hands and the GitHub agent. So nothing can send code or a screen to the hosted computer today
+(`owner-actions/connected-tools.md` §5).
+
+**Ruling (lead, safest; spends nothing).** Not in v2: no member gets a `cloud` action, and `connect_cloud` stays
+unused. Whether any hand-off may ever send code to the hosted computer, which spends money there, stays the owner's
+question for after v2. CN-14's four preconditions for the first member that declares `cloud` all stay open on main.
+The drafted line said precondition (3), the old-client gap, was closed by CW-07-oldclient; that draft was not picked
+(Codex's open #128 carries the confirm design for Connect write and cloud replies), so the line no longer claims it.
+This closes the `connected-tools.md` part of OWNER-15.
+
+**Docs.** `owner-actions/connected-tools.md` §5 (dated line). The pointer for `connected-workspace-deviations.md` is
+under "Lane pointers to fold back".
+
+**Owner items.** Any later yes to sending code or a screen to the hosted computer (it spends money).
+
+**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
+the repository root.
