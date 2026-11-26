@@ -36,11 +36,10 @@ You are taking over a large, half-finished engineering effort from another agent
   - On branches without a PR, dispatch a workflow with `gh workflow run <file> -R scr1pter/claudeondfsfdaf --ref <branch>`.
   - Watch a run with `gh run watch <id> --exit-status`. Read failures with `gh run view <id> --log-failed`.
 - **Known CI flakes.** Re-run once with `gh run rerun <id> --failed`, and only when the failed job matches one of these exactly and nothing else failed:
-  - a Bun segfault ("panic: Segmentation fault") on a Linux engine shard;
+  - class (d): a job whose log shows 'oh no: Bun has crashed' and no failing test (any OS); a panic in scrollback.surface or runtime.test.ts needs a root cause (ci-harness-repairs.md, re-run classes; 25 Nov 2026);
   - Windows: `local-fit.test.ts`, `prompt.test.ts` (3 s timeout), `task-size.test.ts` (30 s), effect-flock contention, `task-manage-abort.test.ts` (2 s) (`local.test.ts` probe 400 was dropped on 21 Nov 2026: `e817fe51`, merged with PR #40, gives one-address identity reads the full identify budget, and later Windows shards holding `local.test.ts` are green);
   - packet capture seeing UDP DNS packets to 198.18.0.53:53, or its 55-minute setup timeout;
   - GitHub "Failed to CreateArtifact";
-  - Chocolatey or ripgrep download 504s;
   - Vite "Outdated Optimize Dep" 504 at browser test startup;
   - `packages/engine/test/cli/review.test.ts:1050`, which fails whenever a randomly generated commit SHA contains "987". This is a known test bug in a file owned by the tokenomics work: never edit it, just re-run.
 - **GitHub limits.** Free runners queue when many jobs run at once, so a full test round can take 60–90 minutes. The API rate limit is shared, so poll gently and cancel your own superseded runs.

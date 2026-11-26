@@ -159,3 +159,21 @@ A new commit; no draft existed.
 **What changed.** One dated "Confirmed on Windows CI (25 Nov 2026)" paragraph under each of the two entries, with the run, job and shard ids.
 
 **Tests.** Docs only; no red-before test applies.
+
+## 2026-11-25, ci-flake-docs: re-run classes (b) and (c), Chocolatey, the "Bun segfault" wording, ARM64 ripgrep
+
+A new commit; no draft existed.
+
+**State on main.** `ci-harness-repairs.md` ("2026-11-21: re-run classes, Windows runner facts and open items") described classes (a) and (d) and said "This file does not describe classes (b) and (c)." No workflow uses Chocolatey (`.github/actions/install-ripgrep-windows/action.yml`), yet "Chocolatey or ripgrep 504" was still a known flake in `v2-handoff.md` and `v2-master-prompt.md`. Those two files and `connected-workspace-handoff.md` still listed "a Bun segfault on a Linux shard" (master prompt: "on a Linux engine shard"), while class (d) is any OS and the scrollback.surface / `runtime.test.ts` panic needs a root cause (the #49 entry).
+
+**Lead ruling (2026-11-25).** (b) is a GitHub-infrastructure failure with no test result ("Failed to CreateArtifact" or another artifact upload error, packet-capture UDP DNS to 198.18.0.53:53 or its 55-minute setup timeout, Vite "Outdated Optimize Dep" 504). (c) is a listed Windows timing test (`local-fit`, `prompt` 3 s, `task-size` 30 s, effect-flock contention, `task-manage-abort` 2 s) failing on a slow VM (setup-node "Environment details" at 17 s or more). Anything else needs triage.
+
+**What changed.**
+
+- `ci-harness-repairs.md`: the "does not describe" line is replaced by (b) and (c) as ruled, "anything else needs triage", and one line that a ripgrep install failure is no longer a class while the action's ARM64 branch is still unexercised. A dated line under the 2026-11-16 ripgrep entry's Chocolatey proposal says the lead dropped it. A dated line under the warm-up evidence's "Still open" records the staged overlay lane as verified: main's test.yml (unchanged here) runs "Warm the protected PowerShell 7 compiler" right before "Run the actual medium-token staged overlay diagnostic" in `computer-helper-windows-units` and before the Electron overlay step in `computer-helper-windows-overlay`, since #64 (`5e1ccae79`).
+- `v2-handoff.md` and `v2-master-prompt.md` ("Known CI flakes"): "Chocolatey or ripgrep 504" (master prompt: "download 504s") removed; the Bun line replaced with "class (d): a job whose log shows 'oh no: Bun has crashed' and no failing test (any OS); a panic in scrollback.surface or runtime.test.ts needs a root cause", with a pointer to the re-run classes.
+- `connected-workspace-handoff.md` (its known-flake list): the same Bun line replaced. No open pull request holds this file (checked 2026-11-25).
+
+**Owner item.** RULES-v2 is outside the repository; the owner's copy should get the same classes and drop the Chocolatey line.
+
+**Tests.** Docs only; no red-before test applies. `.github/workflows/test.yml` is not edited.

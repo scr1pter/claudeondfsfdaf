@@ -218,6 +218,8 @@ windows-arm64-test run and pass on that PR.
   on Windows ARM64 with it.
 - Dropping "Chocolatey or ripgrep 504" from the known-flake list (no workflow uses Chocolatey any more) is proposed to
   the lead in the PR body; v2-handoff.md and RULES-v2 are left unchanged until the lead decides.
+  25 Nov 2026 (cl-v2-records): dropped by the lead, from v2-handoff.md and v2-master-prompt.md; RULES-v2 is the
+  owner's copy outside the repository. The ARM64 branch above is still unexercised.
 
 ## 2026-11-17: Windows review parse child bound and phase marks
 
@@ -1058,6 +1060,11 @@ that failure is not this one.
   paragraph above get the same warm-up step on branch `hands-stop-guardian` (`hands-progress.md`, 2026-11-21); their
   dispatch runs (`computer_helper_target=windows-overlay` and `windows-units`) need that branch pushed and are not
   recorded yet.
+  25 Nov 2026 (cl-v2-records): verified in main's test.yml, unchanged by this note. The warm-up reached main with #64
+  (`5e1ccae79`): `computer-helper-windows-units` runs "Warm the protected PowerShell 7 compiler" (2 minutes) right
+  before "Run the actual medium-token staged overlay diagnostic", and `computer-helper-windows-overlay` runs it right
+  before "Run real Electron overlay properties and controller lifecycle". No dispatch run of either lane is recorded
+  here yet.
 
 ## 2026-11-20: Windows engine tests running close to their 30 s budget
 
@@ -1170,7 +1177,17 @@ Re-run classes. The lead re-runs a failed job once, and only when nothing else i
   upstream Bun report was not filed: filing one is a public action left to the owner. The exception is the
   scrollback.surface / `runtime.test.ts` panic covered by the #49 entry above, which needs a root cause, not a re-run.
 
-This file does not describe classes (b) and (c).
+Classes (b) and (c), described on 25 Nov 2026 (lead ruling; until then this file did not describe them):
+
+- (b) A GitHub-infrastructure failure with no test result: "Failed to CreateArtifact" or another artifact upload
+  error, packet capture seeing UDP DNS to 198.18.0.53:53 or its 55-minute setup timeout, or Vite's "Outdated Optimize
+  Dep" 504.
+- (c) A listed Windows timing test failing on a slow VM: `local-fit`, `prompt` (3 s), `task-size` (30 s), effect-flock
+  contention or `task-manage-abort` (2 s), in a job whose setup-node "Environment details" took 17 s or more (the
+  slow-first-touch triage below).
+
+Anything else needs triage, not a re-run. A ripgrep install failure is no longer a class: no workflow uses Chocolatey,
+and the ripgrep action's ARM64 branch is still unexercised (the 2026-11-16 entry), so its first failure needs triage.
 
 Hosted Windows runner size, now measured. The processor-count line from #52 prints "logical processors: 4" (PR #52
 test.yml run 44778999824, windows-build job 136437129162). The 4-vCPU count in the #52 entry above is no longer only
