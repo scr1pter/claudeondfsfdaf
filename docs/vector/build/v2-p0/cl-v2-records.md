@@ -198,3 +198,28 @@ A new commit; no draft existed.
 - `codium-multiagent-integration.md`: checked, unchanged. It does not repeat the Track B status (its only Track B line says helper behaviour is not proof of acceptance and the perks stay unlisted, which still holds).
 
 **Tests.** Docs only; no red-before test applies.
+
+## 2026-11-25, DOC-BRANCHES: the merged-PR table and the branch lists in v2-integration.md
+
+Built last, against the newest local origin/main (`dbeb06661`, #117), with draft `88409a100` as the template (not picked: it reached only #88).
+
+**Why.** `v2-integration.md`'s "Merged pull requests" table stopped at #59, and "Branches to delete" was checked on 21 November against `f3d7ac74`. `v2-handoff.md` (item 6 of "After those merges") still said `version-regen` was not merged.
+
+**How it was checked (2026-11-25, nothing fetched).** GitHub's branch list (`gh api repos/<owner>/<repo>/branches`, read-only) had 113 branches, and each tip equalled the local remote-tracking tip. Every branch was checked with `git merge-base --is-ancestor <tip> origin/main`, and the ones that are not ancestors with `git cherry origin/main <tip>`. The merged pull requests come from `git log --first-parent 4fc245b68..origin/main` (54 merge commits, each subject ending in its PR number) matched against `gh pr list --state merged` (head branch, merge commit and UTC merge time, all 54 equal). The open ones come from `gh pr list --state open` (42), each head checked as not an ancestor.
+
+**What it found.**
+
+- 48 branches on GitHub are in `main` besides `benchmark-before`: the 10 of the 21 November list still there, and 38 more. 30 of the 48 are Codex's (29 merged pull requests, and `shell-fd-evidence`, whose #151 closed after #155 carried its commit).
+- 55 branches of the 21 November lists are gone from GitHub. Their recorded tips are all still in `main` (51 ancestors, 4 patch-equivalent), so nothing was lost.
+- 21 branches are neither in `main` nor an open pull request's head: `uia-first-lookup` (2 commits), `holder-direct-probe` (no pull request, 14 commits) and 19 heads of Codex's closed pull requests.
+- `design-whole-app` merged as #72 (`0daede23`).
+
+**What changed.**
+
+- `v2-integration.md`, "Merged pull requests (16 to 26 November 2026)": rows for #58 to #117 in first-parent order (#117 merged at 00:56 UTC on 26 Nov), with a sentence on how they were checked and a "Still open on 25 November 2026" line. The table is re-padded to Prettier's column widths, because `#101` and `everywhere-repository-port` widen two columns (the file is Prettier-formatted since #67, `64659f494`).
+- `v2-integration.md`, "Branches to delete": rewritten against `dbeb0666`: "Fully in main (48)" with each branch's pull request and Codex's marked, "Kept (1)" for `benchmark-before`, "Already gone from GitHub (55)" keeping the recorded tips for a restore, and "Needs the owner's decision (21)" with each branch's commits not in main. Not listed: `main` and the 42 open pull requests' heads (Codex's, and the owner's #68). No `cl-` branch is on GitHub. The tables were generated from the checks above with Prettier's padding.
+- `v2-handoff.md`: dated lines that `version-regen` merged as #60 (`bcfdbf81`; the 1.99.120 placeholder, `MIN_AGENTS_CLI` 1.99.121, `bun.lock` and the workflow snapshot; no SDK, openapi or help snapshot, so item 6 is not called done), that `scope-finish` merged as #73, and that main's test.yml run 45732340721 passed (item 8; the other workflows and the production-site check are not recorded).
+
+**Owner item.** Deleting branches stays the owner's (OWNER #38); this session's GitHub access gets HTTP 403 on branch deletion. A branch Codex may still use (its merged or closed pull requests' heads) is deleted only after asking.
+
+**Tests.** Docs only; no red-before test applies.

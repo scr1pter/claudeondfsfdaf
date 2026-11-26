@@ -144,6 +144,8 @@ other merge since 21 Nov is in v2-integration.md "Merged pull requests".
    - Wiring of VS-23/24/25/27/28/34/42/43/44, with defaults unchanged.
    - VS-05 and VS-13, plus the GitHub and Codium halves.
    - _21 Nov 2026 (v2-closeout-ci):_ owned by the VectorScope lane (`scope-finish`), which has not merged.
+   - _25 Nov 2026 (cl-v2-records):_ `scope-finish` merged as #73 (`f8451dc0`, 24 Nov); v2-integration.md "Merged pull
+     requests".
 4. **Connected workspace:** CW-20 to CW-25. Turning it on by default is the owner's Q1.
    _21 Nov 2026 (v2-closeout-ci):_ CN-01 to CN-20 merged in #38 (`7e440a27`), with Connect off. Open: the lead's PR items in
    connected-workspace-handoff.md ("For the lead at PR review"), and the owner's Q1 and Q6.
@@ -153,6 +155,10 @@ other merge since 21 Nov is in v2-integration.md "Merged pull requests".
 6. Regenerate the SDK, openapi and help snapshots once, and fix the fallout.
    _21 Nov 2026 (v2-closeout-ci):_ items 6 and 7 are being done on the `version-regen` branch (version 1.99.120 and the one-time
    regeneration), not yet merged.
+   _25 Nov 2026 (cl-v2-records):_ `version-regen` merged as #60 (`bcfdbf81`, 21 Nov). It set the desktop version to the
+   1.99.120 placeholder, moved `MIN_AGENTS_CLI` to 1.99.121 above it, and updated `bun.lock` and the GitHub workflow
+   snapshot; it changed no SDK, openapi or help snapshot file, so this line does not call item 6 done. Item 7's 2.0.0
+   retarget waits for the owner's version decision.
 7. **Version 2.0.0 everywhere:**
    - desktop and CLI;
    - `MIN_AGENTS_CLI` and `MODEL_PLANS_MIN_CLIENT`;
@@ -162,6 +168,9 @@ other merge since 21 Nov is in v2-integration.md "Merged pull requests".
 8. Full CI green on `main`, plus a check of the production site.
    _21 Nov 2026 (v2-closeout-ci):_ not yet: main's post-#56 test.yml run 44885765033 failed in computer-helper mac-test (macos-15-intel);
    see codium-deviations.md, B01 under the open items.
+   _25 Nov 2026 (cl-v2-records):_ main's test.yml push run 45732340721 at `dbeb0666` passed (41 jobs; the 10 skipped are
+   dispatch-only lanes), and B01 is closed by it (codium-track-b-checkpoint.md). The other workflows and the
+   production-site check are not recorded here.
 9. **Delete every remaining branch except `main`.** Verify each first with `git rev-list --count main..<b>` or `git cherry`, and record its last commit in `v2-integration.md`. Close leftover PRs.
 
 ## Owner-only items
