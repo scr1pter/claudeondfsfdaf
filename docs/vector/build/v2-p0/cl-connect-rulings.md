@@ -57,3 +57,26 @@ two runs on the branch. Mutation: remove `"connect"` from `WITHHELD`, expect bot
 **Docs.** `owner-actions/connected-tools.md` §3 (a dated line replaces the "@vector's owner's decision" bullet) and
 `vector-at-mention-spec.md` INV-S13 (dated note). The pointers for `connected-workspace-deviations.md` and
 `connected-workspace-release.md` §1.4 are under "Lane pointers to fold back".
+
+## 2026-11-25: Q6-start-routes, option (a) for v2 (lead ruling of 2026-11-23)
+
+**Evidence (main `c89a69bd1`).** Connect has its two review start routes, `POST /experimental/session/:sessionID/connect`
+and `POST /experimental/connect/review` (engine `server/routes/instance/httpapi/groups/connect.ts`), and its own
+request-key file ledger (`packages/engine/src/connect/directory-request.ts`). VectorScope has its own owner-only
+`POST /experimental/session/:sessionID/review` (`groups/review.ts`) and `ReviewRequestTable` (core
+`review/request.sql.ts`, read by `review/request-store.ts`). Connect's reviews already run through VectorScope's review
+service (CW-20). `owner-actions/connected-tools.md` §2 lists (a) keep, (b) thin aliases over VectorScope's route with
+the ledger moved onto `ReviewRequestTable`, and (c) delete.
+
+**Ruling (lead, safest).** Option (a): connect's routes and ledger stay as they are for v2, behind
+`VECTOR_EXPERIMENTAL_CONNECT`. Options (b) and (c) change the public API and the regenerated SDK (a Bun generator), and
+move the desktop's Remote allowlist, the workspace supervisor's allowlist (`cloud-workspaces/src/protocol.ts`, which
+open PRs hold), and the app's, the phone's and the CLI's clients with them. Consolidation is revisited after the
+redesign, together with VectorScope's own route and ledger. No code, route, generated file or VectorScope doc changes.
+This closes the `connected-tools.md` part of OWNER-11; the owner's Q1 (turning Connect on) is untouched.
+
+**Docs.** `owner-actions/connected-tools.md` §2 (dated line). The pointers for `connected-workspace-deviations.md` and
+`connected-workspace-spec.md` are under "Lane pointers to fold back".
+
+**Runs.** Docs only; no red-before test applies. Owed: `bun test --timeout 30000 test/no-personal-paths.test.ts` from
+the repository root.
