@@ -89,15 +89,17 @@ describe("the Actions guard", () => {
     expect(others.map((env) => GithubAgents.onActionsRunner(env))).toEqual(others.map(() => false))
   })
 
-  // The ids are the ones the engine's tools are defined with (tool/browser.ts, vector-cloud.ts, research-browser.ts),
-  // which the registry filters on, and the registry's keys, which the contract names.
-  test("bridged and computer tools are withheld, close names are not", () => {
+  // The ids are the ones the engine's tools are defined with (tool/browser.ts, vector-cloud.ts, research-browser.ts,
+  // connect.ts), which the registry filters on, and the registry's keys, which the contract names. `connect` is an exact
+  // id (CW-22): `connect_fix` is an agent's name, not a tool id, and stays offered with the other look-alikes.
+  test("bridged, computer and Connect tools are withheld, close names are not", () => {
     const withheld = [
       "browser",
       "vector_cloud",
       "research_browser",
       "vectorcloud",
       "researchbrowser",
+      "connect",
       "computer",
       "computer-x",
       "Computer_use",
@@ -114,6 +116,9 @@ describe("the Actions guard", () => {
       "research",
       "browser_x",
       "shell",
+      "connected",
+      "reconnect",
+      "connect_fix",
     ]
     expect(withheld.filter((id) => !GithubAgents.withheldOnActions(id))).toEqual([])
     expect(offered.filter((id) => GithubAgents.withheldOnActions(id))).toEqual([])

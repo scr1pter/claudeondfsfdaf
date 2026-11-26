@@ -14,8 +14,8 @@ import type { ConnectAdapter } from "../adapter"
 // @vector on GitHub as a member of connected tools, listed only (CW-22). It has no `handle`, so the hub refuses every
 // hand-off to it as unknown before anything is read or asked, whoever asks (I8, I10). Its state comes from one bounded
 // read of this repository's workflow file as a regular file: no link followed, no network, no Git process, no model.
-// The `task` action (asking to post a /vector request) waits for the owner's yes, and whether `connect` is withheld on
-// GitHub Actions (`GithubAgents.withheldOnActions`) is @vector's decision.
+// The `task` action (asking to post a /vector request) is not built in v2, and `connect` itself is withheld on GitHub
+// Actions (`GithubAgents.withheldOnActions`), both by lead ruling 2026-11-21 (CW-22).
 
 export const ID = "github-agent"
 
