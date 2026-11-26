@@ -1,15 +1,18 @@
-# ci-windows-headroom: Windows CI headroom and the SDK and UI publish audit
+# cl-ci-headroom: Windows CI headroom and the SDK and UI publish audit
 
-Branch `ci-windows-headroom`, cut from origin/main `f3db26e1` (#88): the worktree, made earlier at `edbc4a8c` (#74), was
-fast-forwarded to main with `git merge --ff-only` (no rebase, no reset). No feature flag changes. Nothing is
-published, and no CI deadline, test budget or helper build cap is raised.
+Branch `cl-ci-headroom`, cut from origin/main `c89a69bd1` (#152) on 2026-11-25. This entry was drafted as
+`ci-windows-headroom.md` on an earlier local branch, `ci-windows-headroom` (cut from `f3db26e1`, #88, and never
+pushed), and renamed here; the dated sections below keep that draft's reasoning, and the section "2026-11-25:
+assembled on cl-ci-headroom" at the end says what this branch carries. No feature flag changes. Nothing is published,
+and no CI deadline, test budget or helper build cap is raised.
 
-Items (all P2): windows-helper-compile-headroom, windows-engine-test-headroom and AUDIT-SDK-UI. This entry replaces
-the spec's three separate notes (helper-build-window.md, import-owner-only-split.md and publish-artifact-audit.md).
+Items (all P2): windows-engine-test-headroom, AUDIT-SDK-UI and windows-helper-compile-headroom; each item's sections
+say what this branch carries. This entry replaces the spec's three separate notes (helper-build-window.md,
+import-owner-only-split.md and publish-artifact-audit.md).
 
 ## 2026-11-23, windows-helper-compile-headroom: held for #86
 
-**Not built on this branch.** Codex's PR #86 (hands-stop-measure, an open draft) edits both
+**Not built on that draft branch.** Codex's PR #86 (hands-stop-measure, an open draft) edits both
 `.github/workflows/computer-helper.yml` and `packages/desktop/scripts/computer-workflow.test.ts`: it adds a Stop
 repeat diagnostic, a new input and new tests, and leaves the build-window report step alone.
 
@@ -68,10 +71,13 @@ push it past 30 s. The record there asks for "a further structural cut, never a 
 - Green: `bun test --timeout 30000 test/cli/import.test.ts` from `packages/engine`, all tests passing.
 - Mutation I1 (local only): disable the `--public` refusal in `packages/engine/src/cli/cmd/export.ts` (the
   `if (portable && local.privacy === "owner-only")` branch); "the portable format refuses an owner-only session" must go
-  red (exit code 0). Restore and compare sha256.
-- Mutation I2 (local only, never committed: `core/src/share/archive.ts` is in #73's file list): disable the owner-only
-  `audience.fenceIsolation` call in the import (archive.ts:671); "a local export keeps the owner-only marker" must go
-  red (privacy undefined). Restore and compare sha256.
+  red (exit code 0). Restore and compare sha256. *Corrected 2026-11-25:* since #73, `publicArchive` in
+  `core/src/share/archive.ts` also refuses an owner-only archive ("Private conversations cannot be published or
+  publicly exported."), so under I1 the exit code stays non-zero and the test goes red on its message assertion
+  (`toContain("cannot be exported in the portable format")`) instead.
+- Mutation I2 (local only, never committed: `core/src/share/archive.ts` is a pinned review-pipeline file): disable the
+  owner-only `audience.fenceIsolation` call in the import (archive.ts:671; :676 on `c89a69bd1`); "a local export keeps
+  the owner-only marker" must go red (privacy undefined). Restore and compare sha256.
 - Windows: the PR run's `engine (windows, shard N/18)` job that holds `test/cli/import.test.ts` (find it by file name,
   not by number; #77 made 18 shards). Record the hook's and each test's time here.
 
@@ -90,7 +96,8 @@ transition" (budget `5_000`, which stays) timed out on main `e2b72686` (#63): te
   wait for the fiber), in 3489.89 ms. That test waits with `llm.wait(1)`. The failing test instead read and decoded
   the whole history (`MessageV2.filterCompactedEffect`, several synchronous SQLite reads) every 20 ms while the loop
   was starting the child on the same thread. That polling is the only work it does that its 3.5 s sibling does not.
-- So the cause is in the test, not in `engine/src/session/prompt.ts` (held by #73); nothing there is touched.
+- So the cause is in the test, not in `engine/src/session/prompt.ts` (held by #73 then; a pinned review-pipeline file
+  since #73 merged); nothing there is touched.
 
 **The change.** One line before the poll: `yield* llm.wait(1)`, which waits on the test model server until the child's
 first request arrives. The task tool stores the running part's metadata before its child prompts
