@@ -55,3 +55,25 @@ Branch `cx-verify-github-thread`, from Codex's draft PR #150 (`verify-github-thr
 - Restored, the file has 26 pass (23 before, plus 3 new cases).
 
 **Red before.** Not applicable: this entry adds only tests for code that was already correct. The three mutation checks above are the evidence that each case can fail.
+
+## 2026-11-26, review: merge with main again, restack on the current #140 and #142, and a test for the wiring
+
+**Merge.** After this branch's first merge of `origin/main`, #118 (`everywhere-publication-ack`) was squash-merged to main as `c2396f1c0`. The branch still carried #118's original commits, so GitHub reported the PR as conflicting. `origin/main` was merged in again (a plain merge, no rebase), then the current heads of #140 (`4dd46107a`) and #142 (`45417761d`), then `origin/main` once more (`6cb6020a5`). Every merge was clean. Afterwards #118's files (`everywhere-ledger.ts`, `everywhere-ledger.test.ts`, `api/_lib/everywhere/keys.ts`) no longer differ from main.
+
+**Stacking, corrected.** The stacking section above is out of date:
+- #118 is merged. It is not an open draft.
+- #140 and #142 are open and no longer drafts. Their heads had moved past what this branch contained: #140's `ea7015914` changes the two early `await deliver(...)` lines in `everywhere-runner.ts` to `settled = await deliver(...)`. This branch now contains both current heads, and still edits none of their changes.
+
+**Lead ruling (replaces the one above).** #150 merges only after #140 and #142 have landed on main, followed by another merge of `origin/main` into this branch. It must not merge first. Merging it first would land #140's and #142's code on main ahead of those PRs and their own reviews. If either head moves again, the merge of main after they land picks up their final versions.
+
+**Gap.** The production wiring is part of the fix, but no test failed without it. `githubThread` in `packages/desktop/src/main/everywhere-wiring.ts` calls `readAuthorizedGithubThread` with the wired jobs client's `authorizeGithubThread`, the runner's abort signal, `now` and `githubAccess`. On main, `githubThread` is unset, and the existing `everywhere-wiring.test.ts` never reaches it.
+
+**Lead ruling on the test's location.** The review asked for the cases in `everywhere-wiring.test.ts`. Open PRs #144 and #156 both edit that file, and this run never edits a file an open PR touches. So the cases are in a new file, `packages/desktop/src/main/everywhere-wiring-github.test.ts`. It builds `createEverywhereJobs` the way `remote-runtime.ts` does. It injects `githubAccess`, uses a Remote link that is on and online, and runs one loopback server for both the jobs service and the GitHub API. The first report answers `stop`, so no git, worktree or session is reached.
+
+**Tests.**
+- "a claimed GitHub job's thread read goes through the wired proof, with the claim's jid and lease, before any body". After the claim, the requests are `/user`, `/repositories/101`, `/graphql`, then `POST /api/everywhere/jobs/github-thread`, then the issue, the trigger comment and the comment list. The proof is sent once, with this device, the desktop sign-in and the claim's own `{jid, lease}`. Every GitHub read uses the injected Vector sign-in, and nothing is declined.
+- "with no GitHub sign-in", "with the GitHub CLI's login" and "with a refused hosted proof": each declines `trigger-changed` with the claim's lease, and no thread body is read. The two sign-in cases reach neither GitHub nor the proof. The refused proof stops right after it.
+
+**Red before.** With `githubThread` unwired, as on main, the file fails (2 pass, 2 fail): the success case and the refused-proof case. The two sign-in cases also pass without the wiring, because an unwired port declines the same way. They pin that the wired path keeps declining for those sign-ins.
+
+**Mutation check.** With `authorize` replaced by a local expiry (`async () => now() + 10_000`, so no hosted proof is asked), the same two cases fail (2 pass, 2 fail). Restored, the file has 4 pass.
