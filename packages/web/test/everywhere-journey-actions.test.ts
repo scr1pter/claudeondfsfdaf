@@ -67,11 +67,12 @@ import { realRedis, testAccountAuthority, testEverywhereStore, type RealRedis } 
  * FakeCloudAgents (lib/everywhere-cloud-agents.ts: @vector's binding decoder behind a stub store, the App's live read
  * as a stand-in, a recording prepareCloudRun that returns a ticket hash, the live mode reader), @vector's real
  * notifyRunStart and notifyRunSettle over EV-30's real listeners, the run reading its request once through the real
- * body route with a real `vrt_` token, and the result posted through the platform's own adapter. Jira never takes the
- * Actions route (EV-30 (j)), so its journey shows the queue and Jira's own end. The sources are enabled only through
- * `createCloudPorts({sources})`; ENABLED_SOURCES is never edited, and D1 shows it still reserves all three. The result
- * carries no pull request link and so no checks line (EV-30 (f)); a public repository is refused `no-place`, not
- * `public-repository` (EV-29 (e)). Every key and credential is generated here, and nothing leaves loopback (G1).
+ * body route with a real `vrt_` token, and the result posted through the platform's own adapter. Jira's journey takes
+ * the Actions route with a run limit and ends at 50 minutes with the Actions text (EV-30 (j)). The sources are enabled
+ * only through `createCloudPorts({sources})`; ENABLED_SOURCES is never edited, and D1 shows it still reserves all
+ * three. The result carries no pull request link and so no checks line (EV-30 (f)); a public repository is refused
+ * `no-place`, not `public-repository` (EV-29 (e)). Every key and credential is generated here, and nothing leaves
+ * loopback (G1).
  */
 
 const slack = new FakeSlack()
@@ -135,6 +136,7 @@ function cloudAgents(input: {
     app,
     prepare: prep.prepare,
     liveMode: mode.liveMode,
+    now: () => input.context().now,
     ...(input.enabled === false ? {} : { sources: sources("slack", "linear", "jira") }),
   })
   const rid = runId()
@@ -760,47 +762,58 @@ test(
 )
 
 test(
-  "J1: a Jira assignment never takes the Actions route, even with Jira in the injected sources: it waits 10 minutes, then ends with Jira's own text (EV-30 (j))",
+  "J1: a Jira assignment runs in GitHub Actions with a run limit that ends it before 50 minutes, and at 50 minutes the task completes with the Actions text (EV-30 (j))",
   async () => {
     const w = await jiraWorld({ seen: true })
-    expect(w.cloud.ports.prepareCloud).toBeDefined()
-    expect(w.cloud.ports.cloudSource!("jira")).toBe(false)
+    expect(w.cloud.ports.cloudSource!("jira")).toBe(true)
     const sent = await w.call(jira.message())
     expect(sent.status).toBe(200)
-    expect(taskOf(sent)).toEqual({
-      state: "TASK_STATE_SUBMITTED",
-      text: "Received your request. Waiting for your computer.",
-    })
     const task = String(sent.body.result.task.id)
     await drainAfter()
 
-    const waiting = await onlyJob(w.f.store, w.f.account)
-    expect(waiting).toMatchObject({ state: "waiting", route: "queue", kind: "assign" })
-    expect(waiting.queueUntil).toBe(waiting.receivedAt + TIMING.jiraQueueMs)
-    // No binding, visibility, mode or prepare read, and no ticket: routing never looked at Actions for Jira.
-    expect({
-      binding: w.cloud.binding.commands,
-      app: w.cloud.app.calls,
-      mode: w.cloud.mode.calls,
-      triggers: w.cloud.prep.state.triggers,
-      tickets: ticketKeys(w.f),
-    }).toEqual({ binding: [], app: [], mode: [], triggers: [], tickets: [] })
+    // Presence offline, then the Actions route: the ticket carries the Jira run limit and the job's id.
     expect(journey.actions).toEqual(["presence"])
-    expect(await readJobBody(w.f.context(), waiting.jid)).toBeDefined()
+    const dispatched = await onlyJob(w.f.store, w.f.account)
+    const jid = dispatched.jid
+    expect(dispatched).toMatchObject({
+      state: "dispatched",
+      route: "actions",
+      kind: "assign",
+      ticketHash: w.cloud.prep.state.ticketHash,
+    })
+    expect(w.cloud.prep.state.triggers).toEqual([
+      expect.objectContaining({ source: "jira", jobId: jid, prompt: `${ACTIONS_JOB_PROMPT}${jid}` }),
+    ])
+    const limit = w.cloud.prep.state.triggers[0]!.maxRunSeconds! * 1000
+    // The run mints within the ticket's 900 s, runs at most its limit and publishes within 15 minutes: all inside 50.
+    expect(limit).toBeGreaterThanOrEqual(TIMING.jiraActionsMinRunMs)
+    expect(dispatched.dispatchedAt! + TIMING.dispatchStartMs + limit + TIMING.actionsPublishMs).toBeLessThanOrEqual(
+      dispatched.receivedAt + TIMING.jiraEndMs,
+    )
+    expect(JSON.stringify(w.cloud.prep.state.triggers)).not.toContain(TASK)
 
-    w.f.fake.clock.now = waiting.queueUntil! - 1
+    // The start hook links the run; the job is due at the Jira end, not at the longest run's.
+    await w.cloud.start(jid)
+    expect(await readJob(w.f.store, jid)).toMatchObject({ state: "running", route: "actions", rid: w.cloud.rid })
+    await expectNoReclaim(journey, w.desktop, { jid, device: w.device })
+    w.f.fake.clock.now = dispatched.receivedAt + TIMING.jiraEndMs - 1
     expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 0, posted: 0 } })
-    expect(taskOf(await w.poll(task)).state).toBe("TASK_STATE_SUBMITTED")
-    w.f.fake.clock.now = waiting.queueUntil!
+    expect(taskOf(await w.poll(task)).state).toBe("TASK_STATE_WORKING")
+    w.f.fake.clock.now = dispatched.receivedAt + TIMING.jiraEndMs
     expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 1, posted: 1 } })
     await drainAfter()
-    expect(await readJob(w.f.store, waiting.jid)).toMatchObject({ state: "expired", ending: "jira-waiting" })
-    // E4: the expiry ended the job, so its sealed body is gone.
-    expect(await getValue(w.f.store, everywhereKeys.jobBody(waiting.jid))).toBeUndefined()
-    expect(taskOf(await w.poll(task))).toEqual({ state: "TASK_STATE_FAILED", text: renderEnd("jira-waiting", "jira") })
+    expect(await readJob(w.f.store, jid)).toMatchObject({ state: "expired", ending: "jira-actions-running" })
+    expect(await getValue(w.f.store, everywhereKeys.jobBody(jid))).toBeUndefined()
+    const ended = { state: "TASK_STATE_COMPLETED", text: renderEnd("jira-actions-running", "jira") }
+    expect(taskOf(await w.poll(task))).toEqual(ended)
+
+    // A settle after the Jira end moves nothing and posts nothing more.
+    await w.cloud.settle({ outcome: "changes" })
+    expect(await readJob(w.f.store, jid)).toMatchObject({ state: "expired", ending: "jira-actions-running" })
+    expect(taskOf(await w.poll(task))).toEqual(ended)
     expect(w.privates).toEqual([])
-    await expectNoReclaim(journey, w.desktop, { jid: waiting.jid, device: w.device })
-    expect(w.cloud.prep.state.triggers).toEqual([])
+    await expectNoReclaim(journey, w.desktop, { jid, device: w.device })
+    expect(journey.guard.violations).toEqual([])
   },
   CASE_MS,
 )

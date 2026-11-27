@@ -400,6 +400,10 @@ export const TIMING = {
   jiraEndMs: 50 * MINUTE,
   /** A dispatch whose start hook has not come by then fails (the ticket TTL). */
   dispatchStartMs: 900_000,
+  /** How long an Actions run's publish job may take after its run limit (the workflow's publish timeout). */
+  actionsPublishMs: 15 * MINUTE,
+  /** A Jira job with less run time than this left before its end takes no Actions route (EV-30). */
+  jiraActionsMinRunMs: 5 * MINUTE,
   /** How often a computer that wants jobs asks for waiting ones. */
   pendingEveryMs: 5 * MINUTE,
 } as const

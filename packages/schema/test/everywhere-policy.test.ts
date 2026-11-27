@@ -1196,6 +1196,12 @@ describe("renderHelp and renderEnd", () => {
     for (const ending of ENDINGS) expect(renderEnd(ending, "jira").length).toBeGreaterThan(0)
     expect(renderEnd("jira-running", "jira")).not.toBe(renderEnd("jira-waiting", "jira"))
     expect(renderEnd("not-started", "slack")).toBe("GitHub Actions did not start; check the workflow uses Codium.")
+    // EV-30: a Jira job still running in GitHub Actions at 50 minutes says so, not that it runs on the computer.
+    expect(renderEnd("jira-actions-running", "jira")).toBe(
+      "Still running in GitHub Actions; the draft pull request will appear on GitHub.",
+    )
+    for (const laptop of ["jira-running", "jira-waiting", "lost", "expired"] as const)
+      expect(renderEnd("jira-actions-running", "jira")).not.toBe(renderEnd(laptop, "jira"))
     expect(() => renderEnd("other" as never, "slack")).toThrow()
   })
 })

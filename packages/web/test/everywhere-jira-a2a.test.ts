@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
 import { eraseEverywhereAccount, eraseInstallation } from "../../../api/_lib/everywhere/erase"
 import { findLink, installationAuthority, issueLinkCode, readInstallSnapshot, readLinkSnapshot, recordInstall, redeemConnectCode, setMapping } from "../../../api/_lib/everywhere/identity"
-import { claimJob, createJob, queueJob, readJob, readJobBody, recordSeen } from "../../../api/_lib/everywhere/jobs"
+import { claimJob, createJob, dispatchJob, queueJob, readJob, readJobBody, recordSeen, startDispatched, sweepDue } from "../../../api/_lib/everywhere/jobs"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { readCounts } from "../../../api/_lib/everywhere/limits"
 import { createJiraRoutes } from "../../../api/_lib/everywhere/jira/a2a"
@@ -306,6 +306,37 @@ test("the fifty-minute fallback distinguishes persisted running work from waitin
     expect(task.status.state).toBe("TASK_STATE_COMPLETED")
     expect(task.status.message.parts[0].text).toBe(running ? "Still running on your computer; the draft pull request will appear on GitHub." : "Your computer did not pick this up in time; assign it again when it is on.")
     expect((await f.poll(record.id)).body.result.status.message.parts[0].text).toBe(task.status.message.parts[0].text)
+  }
+})
+
+test("EV-30: a Jira job still running in GitHub Actions at fifty minutes completes with the Actions text, also when the cron ended the job before its post", async () => {
+  const text = "Still running in GitHub Actions; the draft pull request will appear on GitHub."
+  for (const cronFirst of [false, true]) {
+    const f = await ready()
+    const record = await f.task()
+    const linked = (await readLinkSnapshot(f.store, f.installation, native.user))!
+    const reply = { linkRevision: linked.record.revision!, task: record.id, ref: record.contextId, context: record.contextId, user: native.user,
+      installRevision: record.authority, place: "PROJ" }
+    const created = await createJob(f.context(), { platform: "jira", installation: f.installation, kind: "assign", sponsor: f.account,
+      requester: { account: f.account, userId: native.user }, repository: { id: 101, fullName: "acme/app", shared: false }, issue: { key: "PROJ-123" },
+      shared: true, task: "Work on this work item.", context: [], reply })
+    if (!created.ok) throw new Error("Fixture admission failed")
+    await f.store(["SET", everywhereKeys.nativeResource("jira", f.installation, record.contextId), created.job.jid, "PX", 7_500_000])
+    const ticket = "a".repeat(64)
+    expect((await dispatchJob(f.context(), created.job.jid, { ticketHash: ticket })).ok).toBe(true)
+    expect((await startDispatched(f.context(), ticket, `run-${cronFirst}`, created.job.jid)).ok).toBe(true)
+    expect(await readJob(f.store, created.job.jid)).toMatchObject({ state: "running", route: "actions" })
+    f.fake.clock.advance(50 * 60_000)
+    if (cronFirst)
+      expect((await sweepDue(f.context())).map((entry) => entry.ending)).toEqual(["jira-actions-running"])
+    const task = (await f.poll(record.id)).body.result
+    expect({ cronFirst, state: task.status.state, text: task.status.message.parts[0].text }).toEqual({
+      cronFirst,
+      state: "TASK_STATE_COMPLETED",
+      text,
+    })
+    expect(await readJob(f.store, created.job.jid)).toMatchObject({ state: "expired", ending: "jira-actions-running" })
+    expect((await f.poll(record.id)).body.result.status.message.parts[0].text).toBe(text)
   }
 })
 

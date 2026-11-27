@@ -1261,7 +1261,14 @@ export function renderResult(input: ResultInput): RenderedResult {
 }
 
 /** How a job ended without a result from its computer or run (3.4, 4.4). */
-export const ENDINGS = ["lost", "expired", "not-started", "jira-running", "jira-waiting"] as const
+export const ENDINGS = [
+  "lost",
+  "expired",
+  "not-started",
+  "jira-running",
+  "jira-waiting",
+  "jira-actions-running",
+] as const
 export type Ending = (typeof ENDINGS)[number]
 
 const ENDING_TEXT: Readonly<Record<Ending, string>> = {
@@ -1270,6 +1277,7 @@ const ENDING_TEXT: Readonly<Record<Ending, string>> = {
   "not-started": "GitHub Actions did not start; check the workflow uses Codium.",
   "jira-running": "Still running on your computer; the draft pull request will appear on GitHub.",
   "jira-waiting": "Your computer did not pick this up in time; assign it again when it is on.",
+  "jira-actions-running": "Still running in GitHub Actions; the draft pull request will appear on GitHub.",
 }
 
 /** The fixed reply for a job that ended without a result. */

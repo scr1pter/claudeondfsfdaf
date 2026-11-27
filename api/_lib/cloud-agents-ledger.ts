@@ -168,6 +168,11 @@ export type ReserveInput = {
   trigger?: { source: RunSource; purpose: Exclude<RunTrigger["purpose"], "scheduled"> }
   /** An exact, previously observed ticket-authorized live run; never grants a fresh reservation. */
   renewalJti?: string
+  /**
+   * The ticket's run limit in seconds (EV-30): a fresh reservation is no longer than this or the plan's longest run,
+   * whichever is shorter. A renewal keeps its deadline.
+   */
+  maxRunSeconds?: number
   now: number
 }
 /** What the token must sign: the live record's values, which a renewal keeps whatever the new mint asked for. */
@@ -243,7 +248,7 @@ async function reserve(input: ReserveInput, store: typeof persistentStore, bound
     String(input.generation),
     input.jti,
     String(allowance.limits.atOnce),
-    String(allowance.limits.longestRunMin * 60),
+    String(Math.min(allowance.limits.longestRunMin * 60, input.maxRunSeconds ?? Infinity)),
     String(allowance.limits.scheduledPerDay),
     String(allowance.allowanceSeconds),
     String(Math.max(allowance.periodEnd - input.now, 0) + USED_KEPT_MS),
@@ -526,6 +531,7 @@ function validReserve(input: ReserveInput) {
         input.purpose === (input.trigger.purpose === "review" ? "review" : "task"))) &&
     (input.renewalJti === undefined ||
       (Schema.is(Jti)(input.renewalJti) && input.trigger !== undefined && input.consumeKey === undefined)) &&
+    (input.maxRunSeconds === undefined || whole(input.maxRunSeconds, 1)) &&
     Schema.is(Time)(input.now)
   )
 }
@@ -677,10 +683,12 @@ if ticket and ARGV[16] == '1' then
       or type(proof.account) ~= 'string' or type(proof.repositoryId) ~= 'string'
       or not triggerSources[proof.source] or not triggerPurposes[proof.purpose] then return 'corrupt' end
     local fields = 0; for _ in pairs(proof) do fields = fields + 1 end
-    -- Vector everywhere's job id (R-A1) is the only optional field; any other extra field, or a null, is corrupt.
+    -- Vector everywhere's job id (R-A1) and run limit (EV-30) are the only optional fields; any other extra field, or a
+    -- null, is corrupt.
     if proof.jobId ~= nil and (type(proof.jobId) ~= 'string' or #proof.jobId ~= 26
       or not string.match(proof.jobId, '^vej_[0-9a-hjkmnp-tv-z]+$')) then return 'corrupt' end
-    if fields ~= (proof.jobId == nil and 6 or 7) then return 'corrupt' end
+    if proof.maxRunSeconds ~= nil and not whole(proof.maxRunSeconds, 1) then return 'corrupt' end
+    if fields ~= 6 + (proof.jobId == nil and 0 or 1) + (proof.maxRunSeconds == nil and 0 or 1) then return 'corrupt' end
     validTicket = proof.account == ARGV[15] and proof.repositoryId == ARGV[4] and proof.generation == generation
       and proof.source == ARGV[17] and proof.purpose == ARGV[18] and now < proof.exp
   end
