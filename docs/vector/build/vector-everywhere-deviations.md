@@ -4813,3 +4813,51 @@ body's `prUrl`, SETTLE_RECORDED's committed reply, the listeners and the release
 entries above, and no existing spec text changed meaning. vector-everywhere-spec.md §11 has a dated status line. Not
 forwarded here: `ChatContext.outside`, `taskPart`'s new parameter and the two import paths named in EV-28's list for
 vector-at-mention.yml, which are code facts the @vector lane can read from source.
+
+## 2026-11-27, EV-12: the 7-day sweep
+
+- **What was missing.** A job's checkout under `<data>/everywhere-worktree/<project id>/` was never removed. A failed
+  reservation left an empty folder, a failed reset or HEAD check left git's registration and the job's branch with no
+  sandbox, and a checkout the adapter's trust check refused, or a finished one, stayed with its branch and sandbox.
+  `Worktree.remove` refuses all of them since #137, so nothing could clear them.
+- **Change.** `Worktree.sweepUnattended(now)` in packages/engine/src/worktree/index.ts. Under the same `FileLock.forTree`
+  lock `createUnattended` takes, it lists the project's job folders and checks each against `git worktree list
+  --porcelain` and `git for-each-ref refs/heads/vector/ve-*`. A folder is kept while its own mtime, or any session in it,
+  changed in the last 7 days, or while it has a session other than the job's root session (no parent, a
+  `vector.unattended` mark naming this jid) and the sessions below that one. A fork copies the mark, so a copy of the
+  job's session is another session and keeps the folder. The rest goes: `worktree remove --force`, then, only if git
+  refused, the folder by hand and `worktree prune`; then `branch -D` for the job's branch in either `branchFor` form, and
+  `project.removeSandbox`. Every git call is `unattendedGit` (hooks, fsmonitor and transport off, no inherited
+  environment), run in the project's own checkout, never in the job's. A folder name that is not a jid is left alone. A
+  link, or a folder whose real path is not directly under the project's real folder for jobs, is refused, and so is a
+  project folder (or the folder for jobs) that is a link or lands outside the data folder. An instance of a job's own
+  checkout sweeps nothing.
+- **Trigger: an engine instance hook, not a desktop call.** The plan left this open. `SWEEP_HOOK`
+  (`everywhere-worktree-sweep`) is registered by the Worktree layer, as task recovery registers its own: at every
+  instance boot, with a 10-second boot wait (so a sandbox it removes is gone before the app lists them; the pass carries
+  on past it), then every 6 hours. It runs only while the user's own config has an `everywhere` block, on or off, so a
+  computer that never set up Vector everywhere does nothing. The lead may move it to the desktop wiring instead.
+- **No runner ledger check.** The plan keeps a checkout while the runner ledger lists its job as running. The ledger is
+  the desktop's private file (userData/everywhere/runner.json, outside the engine's reach), so the engine does not read
+  it. A job runs at most `COMPUTER_CAPS.minutes.max` (120 minutes), and its session changes as it runs, so a job still
+  running is always inside the 7-day window. The residual: a ledger entry a crash left behind could outlive its folder.
+  The runner's `recover()` settles such an entry as interrupted and releases it on its next start.
+- **Residuals.** Prune drops every registration whose folder is gone, not only the job's, so it runs only on the
+  by-hand path. A kept folder stopped its jid from being reserved again; once it is swept, the same jid could be. That
+  needs the service to hand this computer a job it already claimed, at least 7 days later, which nothing here checks;
+  for the lead to confirm. A checkout whose branch was switched by hand keeps that branch; only the job's own branch is
+  deleted.
+- **Tests.** packages/engine/test/worktree/unattended-sweep.test.ts (10 cases, real git, a fresh repository and data
+  folder per case): the empty reserved folder; registration plus branch with no sandbox; a trust-refused registered
+  checkout; an 8-day-old finished checkout with a child and a grandchild session (removed); folders and sessions changed
+  2 days ago and a folder reserved just now (kept); an owner session continued in the folder, and a fork of the job's
+  session (kept); a job folder and a project folder that are links out of the data folder (refused, nothing outside
+  touched); hooks the repository and the job planted in `.husky` (no marker, after a positive control shows plain git
+  fires them); and the boot hook with and without an `everywhere` block. Against main's worktree/index.ts 9 of 10 fail
+  (`sweepUnattended` is not a function); the case without a block passes trivially there. Mutations, each failing one
+  case: dropping the folder mtime check, the session time check, the other-session check, the walk below the root
+  session, or the config gate; running `branch -D` through plain git; and dropping the job folder's containment (lstat
+  and real path) or the project folder's (link, name and data folder). Each containment layer alone is covered by the
+  others, so those two were mutated as a whole.
+- **Not run here.** The Windows and macOS engine shards (canonical path case, the remove lock) and the
+  vector-everywhere lane run in CI only.
