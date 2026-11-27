@@ -11,6 +11,7 @@ import {
   CREATE_JOB_SCRIPT,
   RECEIVED_STALE_MS,
   TRANSITION_SCRIPT,
+  attachPullRequest,
   cancelJob,
   claimJob,
   clearSummary,
@@ -38,6 +39,7 @@ import {
   startDispatched,
   sweepAccount,
   sweepDue,
+  sweepPullRequests,
   type ActionsOutcome,
   type ActionsRunEnd,
   type JobRecord,
@@ -1147,6 +1149,143 @@ describe("the Actions settle (EV-30)", () => {
   })
 })
 
+describe("the pull request link (EV-25)", () => {
+  const BRANCH = "vector/dispatch-4242-1"
+  const PR = "https://github.com/acme/app/pull/7"
+
+  /** A Slack job dispatched, started as run `rid` and settled with `branch` (null: none), as the listener settles it. */
+  async function settledRun(rid: string, branch: string | null = BRANCH) {
+    const job = await created()
+    const ticket = `ticket-hash-${randomBytes(8).toString("hex")}`
+    expect((await dispatchJob(ctx(), job.jid, { ticketHash: ticket })).ok).toBe(true)
+    expect((await startDispatched(ctx(), ticket, rid, job.jid)).ok).toBe(true)
+    const settled = await settleDispatched(ctx(), job.jid, { rid, outcome: "changes", branch: branch ?? undefined })
+    if (!settled.ok) throw new Error("settle refused")
+    return settled.job
+  }
+
+  test("P1: a settle with a branch keeps the run's window past the job's end; one without, or with another branch, has none", async () => {
+    const job = await settledRun("run-p1")
+    expect(fake.read(everywhereKeys.runPr("run-p1"))?.value).toBe(BRANCH)
+    expect(fake.pttl(everywhereKeys.runPr("run-p1"))).toBe(KEEP_MS.runPr)
+    expect(Number(await store(["ZSCORE", everywhereKeys.jobsPrs(), job.jid]))).toBe(fake.clock.now + KEEP_MS.runPr)
+    // The settle's own result is unchanged: no link, no branch, one queued reply.
+    expect(job.result).toBeUndefined()
+    expect(members(everywhereKeys.jobsPosts())).toEqual([job.jid])
+    expect(fake.read(everywhereKeys.runSettle("run-p1"))).toBeUndefined()
+    const plain = await settledRun("run-p1b", null)
+    const odd = await settledRun("run-p1c", "vector/ve-0123456789ab")
+    for (const rid of ["run-p1b", "run-p1c"]) expect(fake.read(everywhereKeys.runPr(rid))).toBeUndefined()
+    expect(members(everywhereKeys.jobsPrs())).toEqual([job.jid])
+    expect([plain.result, odd.result]).toEqual([undefined, undefined])
+  })
+
+  test("P2: attachPullRequest links only that run's settled Actions job of its repository, once, and queues one post", async () => {
+    const job = await settledRun("run-p2")
+    await clearPosts(job.jid)
+    const laptop = await claimed()
+    const running = await created()
+    const mark = fake.commands.length
+    expect(await attachPullRequest(ctx(), "vej_bad", { rid: "run-p2", prUrl: PR })).toEqual({ ok: false, code: "not-found" })
+    expect(await attachPullRequest(ctx(), job.jid, { rid: "run-p2", prUrl: "https://example.com/pull/7" })).toEqual({
+      ok: false,
+      code: "not-found",
+    })
+    expect(fake.commands.length).toBe(mark)
+    for (const [jid, input] of [
+      [job.jid, { rid: "run-other", prUrl: PR }],
+      [job.jid, { rid: "run-p2", prUrl: "https://github.com/acme/other/pull/7" }],
+      [laptop.jid, { rid: "run-p2", prUrl: PR }],
+      [running.jid, { rid: "run-p2", prUrl: PR }],
+    ] as const)
+      expect(await attachPullRequest(ctx(), jid, input)).toMatchObject({ ok: false, code: "wrong-state" })
+    expect(members(everywhereKeys.jobsPosts())).toEqual([])
+
+    fake.clock.advance(60_000)
+    const first = await attachPullRequest(ctx(), job.jid, { rid: "run-p2", prUrl: PR })
+    expect(first).toMatchObject({ ok: true, fresh: true, job: { state: "settled", result: { prUrl: PR } } })
+    expect((await readJob(store, job.jid))?.result).toEqual({ prUrl: PR })
+    expect(Number(await store(["ZSCORE", everywhereKeys.jobsPosts(), job.jid]))).toBe(fake.clock.now)
+    expect(fake.read(everywhereKeys.runPr("run-p2"))).toBeUndefined()
+    expect(members(everywhereKeys.jobsPrs())).toEqual([])
+
+    // A second link, another one included, answers as the first did and writes nothing.
+    await clearPosts(job.jid)
+    const writes = fake.commands.length
+    expect(
+      await attachPullRequest(ctx(), job.jid, { rid: "run-p2", prUrl: "https://github.com/acme/app/pull/8" }),
+    ).toMatchObject({ ok: true, fresh: false, job: { result: { prUrl: PR } } })
+    expect(fake.commands.slice(writes).filter((command) => command[0] !== "GET")).toEqual([])
+    expect(members(everywhereKeys.jobsPosts())).toEqual([])
+    expect((await readJob(store, laptop.jid))?.result).toBeUndefined()
+  })
+
+  test("P3: no link once the window ended, and none while a post of the job holds its lock", async () => {
+    const late = await settledRun("run-p3")
+    fake.clock.advance(KEEP_MS.runPr)
+    expect(await attachPullRequest(ctx(), late.jid, { rid: "run-p3", prUrl: PR })).toMatchObject({
+      ok: false,
+      code: "wrong-state",
+    })
+    expect((await readJob(store, late.jid))?.result).toBeUndefined()
+
+    const posting = await settledRun("run-p3b")
+    await store(["SET", everywhereKeys.jobPostLock(posting.jid), "1", "PX", 60_000])
+    expect(await attachPullRequest(ctx(), posting.jid, { rid: "run-p3b", prUrl: PR })).toMatchObject({
+      ok: false,
+      code: "posting",
+    })
+    expect((await readJob(store, posting.jid))?.result).toBeUndefined()
+    fake.clock.advance(60_000)
+    expect(await attachPullRequest(ctx(), posting.jid, { rid: "run-p3b", prUrl: PR })).toMatchObject({ ok: true, fresh: true })
+  })
+
+  test("P4: the sweep asks about live windows only, attaches what it finds, and keeps a job whose read failed", async () => {
+    const found = await settledRun("run-p4")
+    const failed = await settledRun("run-p4b")
+    const none = await settledRun("run-p4c")
+    const asked: string[] = []
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const find = async (job: JobRecord, branch: string) => {
+        asked.push(`${job.jid} ${branch}`)
+        if (job.jid === failed.jid) throw new Error("GitHub down")
+        return job.jid === found.jid ? PR : undefined
+      }
+      expect(await sweepPullRequests(ctx(), find)).toBe(1)
+      expect(asked.sort()).toEqual([found.jid, failed.jid, none.jid].map((jid) => `${jid} ${BRANCH}`).sort())
+      expect((await readJob(store, found.jid))?.result).toEqual({ prUrl: PR })
+      expect(members(everywhereKeys.jobsPrs()).sort()).toEqual([failed.jid, none.jid].sort())
+
+      // A job erased or linked meanwhile leaves the index without a read; past the window nothing is asked.
+      await store(["DEL", everywhereKeys.runPr("run-p4c")])
+      asked.length = 0
+      expect(await sweepPullRequests(ctx(), find)).toBe(0)
+      expect(asked).toEqual([`${failed.jid} ${BRANCH}`])
+      expect(members(everywhereKeys.jobsPrs())).toEqual([failed.jid])
+      fake.clock.advance(KEEP_MS.runPr)
+      asked.length = 0
+      expect(await sweepPullRequests(ctx(), find)).toBe(0)
+      expect(asked).toEqual([])
+      expect(members(everywhereKeys.jobsPrs())).toEqual([])
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  test("P5 (E13): erasing the account removes the window and the index entry", async () => {
+    const job = await settledRun("run-p5")
+    await eraseAccountJobs(ctx(), ALICE)
+    expect(fake.read(everywhereKeys.runPr("run-p5"))).toBeUndefined()
+    expect(members(everywhereKeys.jobsPrs())).not.toContain(job.jid)
+  })
+
+  /** Marks the job's reply as posted, as the outbox does after a post. */
+  async function clearPosts(jid: string) {
+    await store(["ZREM", everywhereKeys.jobsPosts(), jid])
+  }
+})
+
 describe("one bad record or one failed step", () => {
   const auditAppend = (command: StoreCommand) => command[0] === "EVAL" && typeof command[1] === "string" && command[1].endsWith(AUDIT_APPEND_SCRIPT)
 
@@ -1696,6 +1835,46 @@ describe.skipIf(!process.env.VECTOR_TEST_REDIS_URL)("against a real Redis", () =
     expect(await real(["ZSCORE", everywhereKeys.jobsPosts(), jid])).not.toBeNull()
     expect(Number(await real(["EXISTS", everywhereKeys.runSettle(rid)]))).toBe(0)
     await real(["ZREM", everywhereKeys.jobsPosts(), jid])
+  })
+
+  test("EV-25: a pull request link is fenced, attached once and queued once on Redis, and waits for a post's lock", async () => {
+    const sponsor = randomUUID()
+    const context = realCtx()
+    const input = isolatedSlackJob(sponsor)
+    await seedJobAuthority(context, input)
+    const verdict = await createJob(context, input)
+    if (!verdict.ok) throw new Error("not created")
+    const jid = verdict.job.jid
+    const ticket = `ticket-hash-real-${randomUUID()}`
+    const rid = `run-real-${randomBytes(6).toString("hex")}`
+    const real = testEverywhereStore(redis.fetch)
+    const prUrl = "https://github.com/acme/app/pull/7"
+    expect((await dispatchJob(realCtx(), jid, { ticketHash: ticket })).ok).toBe(true)
+    expect((await startDispatched(realCtx(), ticket, rid, jid)).ok).toBe(true)
+    const branch = "vector/dispatch-4242-1"
+    expect((await settleDispatched(realCtx(), jid, { rid, outcome: "changes", branch })).ok).toBe(true)
+    try {
+      expect(await real(["GET", everywhereKeys.runPr(rid)])).toBe(branch)
+      const ttl = Number(await real(["PTTL", everywhereKeys.runPr(rid)]))
+      expect(ttl).toBeGreaterThan(KEEP_MS.runPr - 60_000)
+      expect(ttl).toBeLessThanOrEqual(KEEP_MS.runPr)
+      await real(["ZREM", everywhereKeys.jobsPosts(), jid])
+      await real(["SET", everywhereKeys.jobPostLock(jid), "1", "PX", 60_000])
+      expect(await attachPullRequest(realCtx(), jid, { rid, prUrl })).toMatchObject({ ok: false, code: "posting" })
+      expect(await real(["ZSCORE", everywhereKeys.jobsPosts(), jid])).toBeNull()
+      await real(["DEL", everywhereKeys.jobPostLock(jid)])
+      const attached = await Promise.all(Array.from({ length: 6 }, () => attachPullRequest(realCtx(), jid, { rid, prUrl })))
+      expect(attached.filter((each) => each.ok && each.fresh)).toHaveLength(1)
+      expect(attached.every((each) => each.ok)).toBe(true)
+      expect((await readJob(real, jid))?.result).toEqual({ prUrl })
+      expect(await real(["ZSCORE", everywhereKeys.jobsPosts(), jid])).not.toBeNull()
+      expect(Number(await real(["EXISTS", everywhereKeys.runPr(rid)]))).toBe(0)
+      expect(await real(["ZSCORE", everywhereKeys.jobsPrs(), jid])).toBeNull()
+    } finally {
+      await real(["ZREM", everywhereKeys.jobsPosts(), jid])
+      await real(["ZREM", everywhereKeys.jobsPrs(), jid])
+      await real(["DEL", everywhereKeys.runPr(rid), everywhereKeys.jobPostLock(jid)])
+    }
   })
 
   test("the lease timeout and the body erase hold on Redis", async () => {

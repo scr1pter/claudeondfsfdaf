@@ -53,6 +53,11 @@ export const KEEP_MS = {
    * plus the cron's grace (10 minutes), and it is deleted with the job's other links when the job ends.
    */
   runSettle: 3 * HOUR,
+  /**
+   * EV-25: how long after an Actions job settles the sweep looks for the pull request its run opened. It holds only the
+   * branch name, and the settle does not erase it.
+   */
+  runPr: 30 * MINUTE,
   jiraTask: 2 * DAY,
   audit: 90 * DAY,
 } as const
@@ -227,6 +232,13 @@ export const everywhereKeys = {
    * outlives the body (KEEP_MS.runSettle), so `run:<rid>` stays the body route's own key.
    */
   runSettle: (rid: string) => key("run", matching(rid, RUN_ID), "settle"),
+  /**
+   * EV-25: the branch a settled run's publish job pushes to, written by the settle and kept KEEP_MS.runPr, while the
+   * sweep looks for that run's pull request.
+   */
+  runPr: (rid: string) => key("run", matching(rid, RUN_ID), "pr"),
+  /** EV-25: the settled Actions jobs whose pull request the sweep still looks for (jid → when it stops looking). */
+  jobsPrs: () => key("jobs", "prs"),
   jiraTask: (taskId: string) => key("jira", "task", freePart(taskId)),
   jiraTaskDraft: (taskId: string) => key("jira", "draft", matching(taskId, UUID)),
   jiraTasks: (installationKey: string) => key("jira", "tasks", installation(installationKey)),

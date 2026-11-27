@@ -1,8 +1,8 @@
 import { ApiError, json, requireMethod, type ApiRequest, type ApiResponse } from "../http.js"
-import { createActionsRunEnd } from "./adapters/cloud-agents.js"
+import { createActionsPullRequest, createActionsRunEnd } from "./adapters/cloud-agents.js"
 import { readConfig, type EverywhereConfig } from "./config.js"
 import { postPending } from "./events.js"
-import { sweepDue, type ActionsRunEnd, type JobsContext } from "./jobs.js"
+import { sweepDue, sweepPullRequests, type ActionsRunEnd, type JobsContext, type RunPullRequest } from "./jobs.js"
 import type { Platforms } from "./platform.js"
 import { productionContext, productionPlatforms } from "./runtime.js"
 import { bearerMatches } from "./signature.js"
@@ -10,8 +10,11 @@ import { readEverywhereSwitch } from "./switch.js"
 
 /**
  * The per-minute sweep cron (vercel.json, R-C11). Order: the method, then the exact CRON_SECRET bearer, then the off
- * answer, then the `everywhere` switch, the due jobs and the reply outbox. An overdue Actions run is settled from
- * @vector's run record when it ended (`runEnd`, default createActionsRunEnd, EV-30), and otherwise fails.
+ * answer, then the `everywhere` switch, the due jobs, the pull requests of recently settled Actions runs and the reply
+ * outbox. An overdue Actions run is settled from @vector's run record when it ended (`runEnd`, default
+ * createActionsRunEnd, EV-30), and otherwise fails. A settled Actions run's pull request is looked for on its own
+ * branch (`pullRequest`, default createActionsPullRequest, EV-25) and posted, through the outbox, in this same run;
+ * under the `stop` switch nothing is looked for.
  */
 export function createSweep(deps: {
   readonly config?: () => EverywhereConfig
@@ -19,6 +22,7 @@ export function createSweep(deps: {
   readonly platforms?: () => Platforms
   readonly stopped?: () => Promise<boolean>
   readonly runEnd?: ActionsRunEnd
+  readonly pullRequest?: RunPullRequest
 } = {}) {
   return async (request: ApiRequest, response: ApiResponse) => {
     try {
@@ -33,6 +37,7 @@ export function createSweep(deps: {
       const context = deps.context ?? productionContext
       const stop = deps.stopped ? await deps.stopped() : await readEverywhereSwitch(config) === "stop"
       const ended = await sweepDue(context(), { stop, runEnd: deps.runEnd ?? createActionsRunEnd() })
+      if (!stop) await sweepPullRequests(context(), deps.pullRequest ?? createActionsPullRequest())
       const posted = await postPending(context, deps.platforms ?? productionPlatforms)
       return json(response, 200, { ended: ended.length, posted })
     } catch (error) {

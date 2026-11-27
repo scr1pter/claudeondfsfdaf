@@ -223,9 +223,11 @@ export async function recordRunEnd(
 
 /**
  * A settled run as its listener hears it. `prUrl` is set only when the engine reported a pull request of this run's own
- * repository, and `runUrl` only when the run record could be read.
+ * repository, and `runUrl` only when the run record could be read. `branch` (EV-25) is the branch a dispatch run's
+ * publish job pushes a new result to, from the record's run id and attempt by GithubAgents.resultBranch; only a
+ * workflow_dispatch record has one.
  */
-export type RunEnd = { outcome: GithubAgents.Outcome; prUrl?: string; runUrl?: string }
+export type RunEnd = { outcome: GithubAgents.Outcome; prUrl?: string; runUrl?: string; branch?: string }
 /** `signal` aborts when the notify's LISTENER_MS budget is spent; a listener written for `(ticketHash, rid, jobId?)` fits. */
 export type RunStartListener = (
   ticketHash: string,
@@ -289,9 +291,10 @@ export function notifyRunSettle(
 }
 
 /**
- * The run's page, and the reported pull request rebuilt from the record's repository. The check is the schema's
- * PR_URL_PATTERN, the one Vector everywhere's job settle validates a pull request with: its group is the repository,
- * which GitHub compares case-insensitively, and it ends in `/pull/<number>`, so the number follows the last slash.
+ * The run's page, a dispatch run's result branch, and the reported pull request rebuilt from the record's repository.
+ * The check is the schema's PR_URL_PATTERN, the one Vector everywhere's job settle validates a pull request with: its
+ * group is the repository, which GitHub compares case-insensitively, and it ends in `/pull/<number>`, so the number
+ * follows the last slash.
  */
 async function runPages(rid: string, prUrl: string | undefined, store: typeof persistentStore) {
   const record = await command(["EVAL", RECORD, "1", runRecordKey(rid)], store)
@@ -301,9 +304,14 @@ async function runPages(rid: string, prUrl: string | undefined, store: typeof pe
   const repository = prUrl === undefined ? undefined : PR_URL_PATTERN.exec(prUrl)?.[1]
   const number =
     repository?.toLowerCase() === record.repository.toLowerCase() ? prUrl?.slice(prUrl.lastIndexOf("/") + 1) : undefined
+  // The decoder ties the rid to the record, so its groups are the run id and the attempt.
+  const parts = RID.exec(record.rid)!
   return {
     runUrl: record.runUrl,
     ...(number === undefined ? {} : { prUrl: `https://github.com/${record.repository}/pull/${number}` }),
+    ...(record.event === "workflow_dispatch"
+      ? { branch: GithubAgents.resultBranch({ kind: "dispatch", runId: parts[2]!, attempt: parts[3]! }) }
+      : {}),
   }
 }
 

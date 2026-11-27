@@ -256,6 +256,8 @@ const RECORD_FIELDS = new Set([
 ])
 
 const RID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/
+/** EV-25: a dispatch run's result branch (GithubAgents.resultBranch): `vector/dispatch-<run id>-<attempt>`. */
+const DISPATCH_BRANCH = /^vector\/dispatch-[1-9]\d{0,19}-[1-9]\d{0,19}$/
 const TICKET_HASH_PATTERN = /^[A-Za-z0-9_-]{16,128}$/
 const SEALED_PATTERN = /^ves1\.[A-Za-z0-9_.-]{1,200000}$/
 
@@ -1129,8 +1131,11 @@ export async function startDispatched(
   )
 }
 
-/** What @vector's settle hook says about a run (EV-30): its id and its outcome, mapped to this module's words. */
-export type RunSettle = { readonly rid: string; readonly outcome: ActionsOutcome }
+/**
+ * What @vector's settle hook says about a run (EV-30): its id and its outcome, mapped to this module's words. `branch`
+ * (EV-25) is the branch the run's publish job pushes to, given only when that job may have opened a pull request.
+ */
+export type RunSettle = { readonly rid: string; readonly outcome: ActionsOutcome; readonly branch?: string }
 export type RunSettled =
   | { readonly ok: true; readonly job: JobRecord; readonly fresh: boolean }
   | (Moved & { readonly ok: false })
@@ -1140,7 +1145,9 @@ export type RunSettled =
  * Fenced like a laptop settle: only that run's own running Actions job moves (a laptop job, another run's job or a job
  * that has not started answers wrong-state), and a job this already settled answers `fresh: false`, so a repeated
  * settle never posts twice. The result holds no pull request link (EV-30 (f)). Ending the job queues it on the reply
- * outbox in the same script, as every end does, and erases its body and links.
+ * outbox in the same script, as every end does, and erases its body and links. With a `branch`, the settle also writes
+ * `run:<rid>:pr` and the job's place in `jobs:prs` for KEEP_MS.runPr (EV-25), which the job's end does not erase, so
+ * the sweep can look for the pull request that branch gets (`sweepPullRequests`).
  */
 export async function settleDispatched(ctx: JobsContext, jid: string, input: RunSettle): Promise<RunSettled> {
   const missing = { ok: false, code: "not-found" } as const
@@ -1154,8 +1161,17 @@ export async function settleDispatched(ctx: JobsContext, jid: string, input: Run
       if (job.rid !== input.rid || (job.state !== "running" && job.state !== "settled"))
         return { answer: { ok: false, state: job.state, code: "wrong-state" } }
       if (job.state === "settled") return { answer: { ok: true, job, fresh: false } }
+      const branch = input.branch !== undefined && DISPATCH_BRANCH.test(input.branch) ? input.branch : undefined
       return {
         next: ended(job, "settled", ctx.now, { outcome: input.outcome }),
+        ...(branch === undefined
+          ? {}
+          : {
+              before: [
+                ["SET", everywhereKeys.runPr(input.rid), branch, "PX", KEEP_MS.runPr],
+                ["ZADD", everywhereKeys.jobsPrs(), ctx.now + KEEP_MS.runPr, jid],
+              ],
+            }),
         done: (written) => ({ ok: true, job: written, fresh: true }),
       }
     },
@@ -1163,6 +1179,125 @@ export async function settleDispatched(ctx: JobsContext, jid: string, input: Run
   )
   if (settled.ok && settled.fresh) await audit(ctx, settled.job, { event: "settle", code: input.outcome })
   return settled
+}
+
+/**
+ * EV-25: puts a link to the run's own head-branch-checked pull request on that run's settled Actions job, once, and
+ * queues the job on the reply outbox so each adapter posts its result again with the link (`renderResult`). Only while
+ * the run's `run:<rid>:pr` window lasts, only on that run's settled Actions job of this repository (a laptop job,
+ * another run's job or one that ended any other way answers wrong-state), and a job that has a link answers `fresh:
+ * false` and writes nothing. ATTACH_PR_SCRIPT is fenced like a transition and also waits (`posting`) while a post of the
+ * job holds its post lock, since that post renders the record it read under the lock (events.ts). A later sweep tries
+ * again. The link itself comes only from runPullRequest's check (github-app.ts), never from the engine's report.
+ */
+export async function attachPullRequest(
+  ctx: JobsContext,
+  jid: string,
+  input: { readonly rid: string; readonly prUrl: string },
+): Promise<Attached> {
+  const missing = { ok: false, code: "not-found" } as const
+  if (!JOB_ID_PATTERN.test(jid) || !RID_PATTERN.test(input.rid) || !PR_URL_PATTERN.test(input.prUrl)) return missing
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const job = await readJob(ctx.store, jid)
+    if (!job) return missing
+    const repository = PR_URL_PATTERN.exec(input.prUrl)?.[1] ?? ""
+    if (
+      job.route !== "actions" ||
+      job.rid !== input.rid ||
+      job.state !== "settled" ||
+      repository.toLowerCase() !== job.repository.fullName.toLowerCase()
+    )
+      return { ok: false, state: job.state, code: "wrong-state" }
+    if (job.result?.prUrl !== undefined) return { ok: true, job, fresh: false }
+    if ((await getValue(ctx.store, everywhereKeys.runPr(input.rid))) === undefined)
+      return { ok: false, state: job.state, code: "wrong-state" }
+    const written: JobRecord = { ...job, version: job.version + 1, result: { ...job.result, prUrl: input.prUrl } }
+    const guards = await jobGuards(ctx, job)
+    const keys = [everywhereKeys.job(jid), everywhereKeys.jobsPosts(), everywhereKeys.jobPostLock(jid)]
+    const argv = [job.version, job.state, encodeJobRecord(written), recordTtl(job, ctx.now), jid, ctx.now]
+    const result = storeInteger(
+      await (guards.length
+        ? authorizedScript(ctx.store, guards, ATTACH_PR_SCRIPT, keys, argv)
+        : runScript(ctx.store, ATTACH_PR_SCRIPT, keys, argv)),
+    )
+    if (result === 1) {
+      // Best effort, as the end-of-job unlink is: the record holds the link now, so a later sweep stops at it anyway.
+      await Promise.resolve()
+        .then(async () => {
+          await deleteKeys(ctx.store, everywhereKeys.runPr(input.rid))
+          await ctx.store(["ZREM", everywhereKeys.jobsPrs(), jid])
+        })
+        .catch((error) => report("unlink-pr", error, jid))
+      return { ok: true, job: written, fresh: true }
+    }
+    if (result === 0) return missing
+    if (result === -3) return { ok: false, state: job.state, code: "posting" }
+    if (result !== -1) throw storeUnavailable()
+  }
+  throw new Busy()
+}
+
+export type Attached =
+  | { readonly ok: true; readonly job: JobRecord; readonly fresh: boolean }
+  | { readonly ok: false; readonly state?: JobState; readonly code: "not-found" | "wrong-state" | "posting" }
+
+/**
+ * EV-25: the fenced write attachPullRequest makes. KEYS: job, `jobs:posts`, the job's post lock. ARGV: expected
+ * version, expected state, the next record, its TTL, jid, the outbox score. Answers 1, 0 (no record), -1 (someone
+ * changed it first) or -3 (a post of the job holds its lock).
+ */
+export const ATTACH_PR_SCRIPT = luaKeyTypes(["string", "zset", "string"]) + [
+  "local raw = redis.call('GET', KEYS[1])",
+  "if not raw then return 0 end",
+  'local version, state = string.match(raw, \'^{"version":(%d+),"state":"([a-z]+)"\')',
+  "if version ~= ARGV[1] or state ~= ARGV[2] then return -1 end",
+  "if redis.call('EXISTS', KEYS[3]) == 1 then return -3 end",
+  "redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])",
+  "redis.call('ZADD', KEYS[2], ARGV[6], ARGV[5])",
+  "return 1",
+].join(" ")
+
+/** How many watched jobs one sweep asks GitHub about (EV-25): each ask mints, reads and revokes a token. */
+export const PR_SWEEP_LIMIT = 20
+
+/** EV-25: the pull request a settled Actions job's run opened on `branch`, checked (github-app.ts runPullRequest). */
+export type RunPullRequest = (job: JobRecord, branch: string) => Promise<string | undefined>
+
+/**
+ * EV-25: the cron's look for the pull requests of recently settled Actions runs. It drops the jobs whose window ended,
+ * then asks about at most `limit` of the rest, the oldest settle first. A job that ended any other way, has a link
+ * already, or whose `run:<rid>:pr` is gone leaves the index. A failed read or a lost race keeps the job for the next
+ * minute; one job's failure is logged with its id and never stops the rest. Answers how many links it attached.
+ */
+export async function sweepPullRequests(ctx: JobsContext, find: RunPullRequest, limit = PR_SWEEP_LIMIT) {
+  const index = everywhereKeys.jobsPrs()
+  await ctx.store(["ZREMRANGEBYSCORE", index, "-inf", ctx.now])
+  const jids = members(await ctx.store(["ZRANGEBYSCORE", index, `(${ctx.now}`, "+inf", "LIMIT", 0, limit]))
+  let attached = 0
+  for (const jid of jids) {
+    try {
+      const job = await readJob(ctx.store, jid)
+      const branch = job?.rid === undefined ? undefined : await getValue(ctx.store, everywhereKeys.runPr(job.rid))
+      if (
+        !job?.rid ||
+        job.state !== "settled" ||
+        job.route !== "actions" ||
+        job.result?.prUrl !== undefined ||
+        branch === undefined ||
+        !DISPATCH_BRANCH.test(branch)
+      ) {
+        await ctx.store(["ZREM", index, jid])
+        continue
+      }
+      const prUrl = await find(job, branch)
+      if (prUrl === undefined) continue
+      const moved = await attachPullRequest(ctx, jid, { rid: job.rid, prUrl })
+      if (moved.ok && moved.fresh) attached++
+    } catch (error) {
+      report("pull-request", error, jid)
+    }
+  }
+  return attached
 }
 
 /** Refuses a job that was received, offered or claimed (lasting declines, a refusal found after intake). */
@@ -1980,9 +2115,16 @@ export async function eraseAccountJobs(ctx: JobsContext, account: string): Promi
     // EV-23: the job's entry in its installation's ended set (the cancel above adds a live job's), which may be another
     // connector's installation. Removed before the record, which is the only place that names the installation.
     if (job) await ctx.store(["ZREM", everywhereKeys.installationEnded(job.installation), jid])
-    await deleteKeys(ctx.store, everywhereKeys.job(jid), everywhereKeys.jobBody(jid), ...(job ? runLinks(job) : []))
+    await deleteKeys(
+      ctx.store,
+      everywhereKeys.job(jid),
+      everywhereKeys.jobBody(jid),
+      ...(job ? runLinks(job) : []),
+      ...(job?.rid ? [everywhereKeys.runPr(job.rid)] : []),
+    )
     await ctx.store(["ZREM", everywhereKeys.jobsDue(), jid])
     await ctx.store(["ZREM", everywhereKeys.jobsPosts(), jid])
+    await ctx.store(["ZREM", everywhereKeys.jobsPrs(), jid])
   }
   const devices = membersOfDevices(await ctx.store(["ZRANGE", everywhereKeys.readyDevices(owner), 0, 63]))
   for (const device of devices) await deleteKeys(ctx.store, everywhereKeys.ready(owner, device))

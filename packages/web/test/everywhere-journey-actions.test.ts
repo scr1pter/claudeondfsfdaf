@@ -7,7 +7,12 @@ import {
   registerRunSettleListener,
   type RunEnd,
 } from "../../../api/_lib/cloud-agents-runs"
-import { createCloudPorts, createRunBodyVisibility } from "../../../api/_lib/everywhere/adapters/cloud-agents"
+import { runPullRequestOf } from "../../../api/_lib/github-app"
+import {
+  createActionsPullRequest,
+  createCloudPorts,
+  createRunBodyVisibility,
+} from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
 import type { EverywhereConfig } from "../../../api/_lib/everywhere/config"
 import { createJobEvents } from "../../../api/_lib/everywhere/events"
@@ -30,6 +35,7 @@ import { codiumSwitches, readEverywhereSwitch } from "../../../api/_lib/everywhe
 import { createJobBodyRoute } from "../../../api/everywhere/jobs/[jid]/body"
 import { ENABLED_SOURCES, type RunSource } from "../../../packages/schema/src/codium-run-trigger"
 import { ACTIONS_JOB_PROMPT, TIMING, jobOfActionsPrompt } from "../../../packages/schema/src/everywhere"
+import { GithubAgents } from "../../../packages/core/src/github-agents"
 import { renderEnd, renderRefusal, renderResult } from "../../../packages/schema/src/everywhere-policy"
 import { RouteHarness, type RouteAnswer } from "./lib/everywhere-account"
 import {
@@ -70,8 +76,10 @@ import { realRedis, testAccountAuthority, testEverywhereStore, type RealRedis } 
  * body route with a real `vrt_` token, and the result posted through the platform's own adapter. Jira never takes the
  * Actions route (EV-30 (j)), so its journey shows the queue and Jira's own end. The sources are enabled only through
  * `createCloudPorts({sources})`; ENABLED_SOURCES is never edited, and D1 shows it still reserves all three. The result
- * carries no pull request link and so no checks line (EV-30 (f)); a public repository is refused `no-place`, not
- * `public-repository` (EV-29 (e)). Every key and credential is generated here, and nothing leaves loopback (G1).
+ * carries no pull request link and so no checks line (EV-30 (f)); the cron then finds the run's pull request on its own
+ * branch through the App's check (EV-25) and posts the result once more with the link, never one on another branch. A
+ * public repository is refused `no-place`, not `public-repository` (EV-29 (e)). Every key and credential is generated
+ * here, and nothing leaves loopback (G1).
  */
 
 const slack = new FakeSlack()
@@ -139,6 +147,21 @@ function cloudAgents(input: {
   })
   const rid = runId()
   const vector = vectorStore(() => [vectorRun({ account: input.account, rid })])
+  // EV-25: GitHub's pulls listing as the App's check reads it; the publish fake below opens the run's pull request.
+  const branch = GithubAgents.resultBranch({ kind: "dispatch", runId: rid.split("-")[2]!, attempt: "1" })
+  const github = { pulls: [] as unknown[] }
+  const pullRequest = createActionsPullRequest({
+    store: binding.store,
+    app: {
+      runPullRequest: async (_binding, read) =>
+        runPullRequestOf(github.pulls, {
+          ...read,
+          repository: "acme/app",
+          defaultBranch: "main",
+          bots: ["vector-fixture[bot]", "github-actions[bot]"],
+        }),
+    },
+  })
   const events = createJobEvents(input.context, input.platforms)
   const remove = registerEverywhereRunHooks({
     config: input.config,
@@ -171,6 +194,19 @@ function cloudAgents(input: {
     rid,
     vector,
     heard,
+    branch,
+    pullRequest,
+    /** The publish job's fake: GitHub now lists its pull request on `head`, by default the run's own branch. */
+    publish: (head = branch) => {
+      github.pulls = [
+        {
+          number: 7,
+          user: { login: "github-actions[bot]", type: "Bot" },
+          head: { ref: head, repo: { id: 101 } },
+          base: { ref: "main", repo: { id: 101 } },
+        },
+      ]
+    },
     /** @vector's start hook for this ticket and run, as its mint route calls it. */
     start: (jid: string) => notifyRunStart(prep.state.ticketHash, rid, jid),
     /** @vector's settle hook for this run, with its record read from the stub of @vector's store. */
@@ -238,6 +274,7 @@ async function slackWorld(options: {
     now: () => f.fake.clock.now,
     platforms: { slack: adapter },
     routes: { "/api/slack/events": createSlackRoutes(deps).events },
+    pullRequest: cloud.pullRequest,
   })
   const signing = f.context().offer
   if (!signing) throw new Error("The router fixture signs offers.")
@@ -320,6 +357,7 @@ async function linearWorld(options: { readonly seen: boolean; readonly store?: S
     now: () => f.fake.clock.now,
     platforms: { linear: adapter },
     routes: { "/api/linear/webhook": createLinearWebhook(deps) },
+    pullRequest: cloud.pullRequest,
   })
   const signing = f.context().offer
   if (!signing) throw new Error("The router fixture signs offers.")
@@ -397,6 +435,7 @@ async function jiraWorld(options: { readonly seen: boolean }) {
     now: () => f.fake.clock.now,
     platforms: { jira: adapter },
     routes: { "/api/jira/a2a": createJiraRoutes(deps).a2a },
+    pullRequest: cloud.pullRequest,
   })
   const signing = f.context().offer
   if (!signing) throw new Error("The router fixture signs offers.")
@@ -440,6 +479,15 @@ function taskOf(answer: RouteAnswer) {
 
 function sweep(w: { readonly cronSecret: string }) {
   return journey.harness.call("GET", "/api/everywhere/sweep", { token: w.cronSecret })
+}
+
+/**
+ * A minute passes, so the result post's 60 s lock has ended and a link may land (EV-25). Valkey's TTLs run on the real
+ * clock, not the fake one, so there the lock's end is its delete; on the FakeStore it has already expired.
+ */
+async function postLockEnds(w: ActionsWorld, jid: string) {
+  w.f.fake.clock.advance(60_000)
+  await w.f.store(["DEL", everywhereKeys.jobPostLock(jid)])
 }
 
 /** The ticket links the FakeStore holds: a dispatch writes one, and it goes when the job ends. */
@@ -575,7 +623,12 @@ async function throughActions(w: ActionsWorld) {
   const resultMark = w.natives()
   await w.cloud.settle({ outcome: "changes", prUrl: PR_URL })
   expect(w.cloud.heard).toEqual([
-    { outcome: "changes", runUrl: vectorRun({ account: w.f.account, rid: w.cloud.rid }).runUrl, prUrl: PR_URL },
+    {
+      outcome: "changes",
+      runUrl: vectorRun({ account: w.f.account, rid: w.cloud.rid }).runUrl,
+      prUrl: PR_URL,
+      branch: w.cloud.branch,
+    },
   ])
   const settled = await readJob(w.f.store, jid)
   expect(settled).toMatchObject({ state: "settled", route: "actions", outcome: "changes", rid: w.cloud.rid })
@@ -611,7 +664,7 @@ async function slackActions(
     shared: true,
     repository: "acme/app",
   })
-  // Neither a pull request link nor the checks line until the head-branch check exists (EV-30 (f), Left open).
+  // Neither a pull request link nor the checks line at the settle (EV-30 (f)); the link follows from the cron (EV-25).
   expect(rendered.text).toBe("Done in GitHub Actions.")
 
   const admitted = slack.calls.slice(0, run.dispatchMark)
@@ -664,6 +717,43 @@ async function slackActions(
   // E4 on the store's command log: the task never reached the store in plaintext.
   expect(commands.length).toBeGreaterThan(0)
   expect(JSON.stringify(commands)).not.toContain(TASK)
+
+  // 7. EV-25: GitHub lists a pull request on another branch, so the cron posts nothing.
+  const mark = slack.calls.length
+  w.cloud.publish("vector/dispatch-1-1")
+  expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 0, posted: 0 } })
+  expect(slack.calls.length).toBe(mark)
+  // 8. The publish fake opens the run's pull request: the next cron edits the thread's result to add the link, once.
+  await postLockEnds(w, run.jid)
+  w.cloud.publish()
+  expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 0, posted: 1 } })
+  const linked = renderResult({
+    platform: "slack",
+    route: "actions",
+    outcome: "changes",
+    shared: true,
+    repository: "acme/app",
+    prUrl: PR_URL,
+  })
+  // The shared thread may carry the link, and only it, beside the outcome (E17, renderResult); the private copy is not
+  // sent again.
+  expect(linked.text).toBe(`Done in GitHub Actions.\n<${PR_URL}|Draft pull request>`)
+  const followUp = slack.calls.slice(mark)
+  expect(followUp.map((call) => [call.method, call.body.status])).toEqual([
+    ["chat.update", undefined],
+    ["agents.sessions.setStatus", "active"],
+  ])
+  expect(followUp[0]!.body).toMatchObject({
+    channel: "C123",
+    text: linked.text,
+    blocks: [slackPlan("pushing", true), ...slackResult(linked.text)],
+    parse: "none",
+  })
+  expect(JSON.stringify(followUp)).not.toContain(w.device)
+  expect(JSON.stringify(followUp)).not.toContain(CHECKS)
+  w.f.fake.clock.advance(60_000)
+  expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 0, posted: 0 } })
+  expect(slack.calls.length).toBe(mark + followUp.length)
   return run
 }
 
@@ -736,6 +826,50 @@ async function linearActions(
   for (const kept of [TASK, linear.token, linear.refresh]) expect(sent).not.toContain(kept)
   for (const secret of [linear.token, linear.refresh])
     expect(JSON.stringify(w.cloud.prep.state.triggers)).not.toContain(secret)
+
+  // 7. EV-25: GitHub lists a pull request on another branch, so the cron posts nothing.
+  const mark = linear.calls.length
+  w.cloud.publish("vector/dispatch-1-1")
+  expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 0, posted: 0 } })
+  expect(linear.calls.length).toBe(mark)
+  // 8. The publish fake opens the run's pull request: the next cron adds it to the session and posts the result with
+  // its link, once.
+  await postLockEnds(w, run.jid)
+  w.cloud.publish()
+  expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 0, posted: 1 } })
+  const followUp = linear.calls.slice(mark)
+  expect(followUp.map((call) => call.operation)).toEqual(["session", "create"])
+  expect(followUp[0]!.variables).toEqual({
+    id: linear.session,
+    input: {
+      plan: linearPlan("pushing", "completed"),
+      addedExternalUrls: [
+        { label: "Vector job", url: `https://vectordev.ai/everywhere?job=${run.jid}` },
+        { label: "Draft pull request", url: PR_URL },
+      ],
+    },
+  })
+  const linked = renderResult({
+    platform: "linear",
+    route: "actions",
+    outcome: "changes",
+    shared: true,
+    repository: "acme/app",
+    prUrl: PR_URL,
+  })
+  expect(linked.text).toBe(`Done in GitHub Actions.\n[Draft pull request](${PR_URL})`)
+  // Its own activity: the first result's id is never posted twice, and the private copy is not sent again.
+  expect(activityInput(followUp[1])).toMatchObject({
+    agentSessionId: linear.session,
+    content: { type: "response", body: linked.text },
+  })
+  expect(activityInput(followUp[1])?.id).not.toBe(activityInput(result[1])?.id)
+  expect(w.privates).toHaveLength(1)
+  expect(JSON.stringify(followUp)).not.toContain(w.device)
+  expect(JSON.stringify(followUp)).not.toContain(CHECKS)
+  w.f.fake.clock.advance(60_000)
+  expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 0, posted: 0 } })
+  expect(linear.calls.length).toBe(mark + followUp.length)
   return run
 }
 

@@ -83,6 +83,7 @@ Start with "Current state" below, the lane's summary at its close-out (EV-33). T
 - the private result surface, `privateResult` (EV-20, EV-23);
 - the live mode reader, attachmentRepository's `visibility` field and the body route's live visibility read (E11: a repository made public between the dispatch and the read still gets the body; EV-27, EV-29, EV-30);
 - the head-branch check that lets a PR link be posted (EV-30, in @vector's file);
+  *2026-11-27 annotation (EV-25):* built. The cron finds a settled Actions run's pull request on its own result branch through `runPullRequest` in github-app.ts and posts the result again with the link; see the deviations log, "2026-11-27, EV-25".
 - the desktop's GitHub calls, a production GitHub platform adapter and R-C5's status port (EV-31);
 - the desktop write path for the settings page (EV-21);
 - hardening `Worktree.remove` and `Worktree.reset`, the 7-day sweep and the instruction-file hold (EV-12, EV-21; listing preconditions);
@@ -332,6 +333,7 @@ Each item below is also in the deviations log.
 - **The @vector run hooks' loose ends (EV-25, open).**
   - **No pull request reaches the settle listener in production:** the agent phase settles before the publish job opens the PR, and the publish job holds no run token. @vector's publish phase must report it, or EV-30 finds the PR itself.
     *2026-11-20 annotation (EV-30):* still none, and the settle listener drops any it hears until a head-branch check exists. See the EV-30 block below.
+    *2026-11-27 annotation (EV-25):* closed the second way: "EV-30 finds the PR itself". The settle of a `changes` or `draft` dispatch run keeps its result branch (`GithubAgents.resultBranch`, the publish job's own rule) for 30 minutes, the per-minute sweep reads that branch's pull request with a read-only App token, and a match is attached once and posted through the reply outbox. The publish job still holds no run token, and the reported `prUrl` is still dropped. Deviations log, "2026-11-27, EV-25".
   - **R-A4 needs a further ledger change:** RESERVE keeps only the ticket's hash on the live run, not its job id.
     *2026-11-20 annotation (EV-27):* for the server half, the link replaces it: `run:<rid> → jid`, written from the start event's ticket hash, and only a 200 from the body route proves that a run belongs to an everywhere job. EV-28 must never decide from the prompt line alone. A lost start event is still open (the EV-27 block below).
   - **EV-30 must reconcile before its 900 s rule fails a job:** both events are at most once. One case loses the start event of a run that does start: two concurrent mints of one check run both peek the ticket; the second (renewed) rotates the jti; the first (fresh) then fails in recordRunStart, and its releaseRun leaves the run alone because the jti no longer matches. The run goes on with the second mint's token, and nobody is told. The ticketHash lookup covers this case too. It needs an exported reader of an account's live runs with their ticket hashes; none exists.
@@ -341,6 +343,7 @@ Each item below is also in the deviations log.
     *2026-11-20 annotation (EV-30):* met: signal checks at each gate, fenced idempotent transitions, and the outbox posts a settle whose budget ran out. See the EV-30 block below.
   - **EV-30 checks a reported pull request before posting it:** `prUrl` comes from the run token's holder, the model-driven agent phase, and is checked only to name a pull request of the run's own repository. Before posting it to a shared place (E6, E17), EV-30 confirms with the installation token it already holds that the pull request's head branch belongs to this run, or drops the link.
     *2026-11-20 annotation (EV-30):* taken strictly: no PR link is posted anywhere until the head-branch check exists (a lead decision in @vector's github-app.ts). See the EV-30 block below.
+    *2026-11-27 annotation (EV-25):* the check exists, and it does not use the reported link at all: `runPullRequestOf` accepts only one pull request whose head is the run's branch in the repository itself, whose base is the default branch, and whose author is the publish job's bot (`github-actions[bot]` for a dispatch, or the App's bot); a fork, another branch, another base or a person is refused, and so is a failed read. Deviations log, "2026-11-27, EV-25".
   - **Restrict `jobId`** to slack, linear and jira when R-C8/R-A8 lands.
   - **Release order:** an engine that sends `prUrl` must not ship before this server is deployed, because the old route answers 400. The lead accepted this as safe (ruling 5): the hosted API deploys on merge, and the engine ships only with 2.0.0.
   - **For the lead to forward to @vector:** vector-at-mention-spec.md's ticket fields, its run record and settle text (SETTLE_RECORDED's committed reply, the optional `prUrl`), and the release order. Also: scope-finish must re-pin model-evidence.ts after this branch's merge of main.
@@ -410,6 +413,7 @@ Each item below is also in the deviations log.
 - **The Actions listeners' loose ends (EV-30, open).**
   - **For the lead:**
     - the head-branch check that would let a reported PR link (and the "checks did not run" line) be posted, with the installation token in @vector's github-app.ts;
+      *2026-11-27 annotation (EV-25):* built as the server's own find, not a check of the reported link: the link and the checks line now post once from the cron. Left for the lead: the optional `pull_request.opened` webhook path, a window for runs the cron settles from @vector's record, and the author rule (deviations log, "2026-11-27, EV-25").
     - EV-27's body-route fallback for a lost start event, which today ends the job `not-started` with misleading help;
     - a single-rid reader over @vector's run record (`runRecordKey`), to replace the cron's newest-200 `listCloudRuns` read: one damaged record among the 200 fails every overdue read of that account, which then waits 10 minutes and fails, re-read each minute at the head of `jobs:due` (with over 200 such jobs at once, other due jobs wait for the cron up to 10 minutes);
     - the two additive import lines in @vector's mint.ts and settle.ts (flagged, not a blocker);
