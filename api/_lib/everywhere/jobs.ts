@@ -1146,8 +1146,8 @@ export type RunSettled =
  * that has not started answers wrong-state), and a job this already settled answers `fresh: false`, so a repeated
  * settle never posts twice. The result holds no pull request link (EV-30 (f)). Ending the job queues it on the reply
  * outbox in the same script, as every end does, and erases its body and links. With a `branch`, the settle also writes
- * `run:<rid>:pr` and the job's place in `jobs:prs` for KEEP_MS.runPr (EV-25), which the job's end does not erase, so
- * the sweep can look for the pull request that branch gets (`sweepPullRequests`).
+ * `run:<rid>:pr` for KEEP_MS.runPr and the job's place in `jobs:prs` (EV-25), which the job's end does not erase, so
+ * the sweep can look for the pull request that branch gets (`sweepPullRequests`), from its next run.
  */
 export async function settleDispatched(ctx: JobsContext, jid: string, input: RunSettle): Promise<RunSettled> {
   const missing = { ok: false, code: "not-found" } as const
@@ -1169,7 +1169,7 @@ export async function settleDispatched(ctx: JobsContext, jid: string, input: Run
           : {
               before: [
                 ["SET", everywhereKeys.runPr(input.rid), branch, "PX", KEEP_MS.runPr],
-                ["ZADD", everywhereKeys.jobsPrs(), ctx.now + KEEP_MS.runPr, jid],
+                ["ZADD", everywhereKeys.jobsPrs(), ctx.now, jid],
               ],
             }),
         done: (written) => ({ ok: true, job: written, fresh: true }),
@@ -1259,22 +1259,39 @@ export const ATTACH_PR_SCRIPT = luaKeyTypes(["string", "zset", "string"]) + [
 
 /** How many watched jobs one sweep asks GitHub about (EV-25): each ask mints, reads and revokes a token. */
 export const PR_SWEEP_LIMIT = 20
+/**
+ * How long after the sweep starts it may still start an ask (EV-25), within the cron's 60 s, so a slow GitHub makes the
+ * sweep ask about fewer jobs. An ask already started is bounded only by its GitHub calls (10 s each); the outbox runs
+ * before the asks, so a sweep the function limit cuts short loses at most that ask, which the next minute repeats.
+ */
+export const PR_SWEEP_MS = 20_000
 
 /** EV-25: the pull request a settled Actions job's run opened on `branch`, checked (github-app.ts runPullRequest). */
 export type RunPullRequest = (job: JobRecord, branch: string) => Promise<string | undefined>
 
 /**
- * EV-25: the cron's look for the pull requests of recently settled Actions runs. It drops the jobs whose window ended,
- * then asks about at most `limit` of the rest, the oldest settle first. A job that ended any other way, has a link
- * already, or whose `run:<rid>:pr` is gone leaves the index. A failed read or a lost race keeps the job for the next
- * minute; one job's failure is logged with its id and never stops the rest. Answers how many links it attached.
+ * EV-25: the cron's look for the pull requests of recently settled Actions runs. `jobs:prs` scores each job by when it
+ * was settled or last asked about, so a sweep asks about at most `limit` jobs, the longest waiting first, and each one
+ * it asks about moves behind every job not yet asked: twenty windows that keep answering none never starve a newer
+ * one. No ask starts once `now()` reaches `until`; the jobs left keep their place for the next minute. A job that ended
+ * any other way, has a link already, or whose `run:<rid>:pr` window is gone leaves the index, and so does any job not
+ * asked about for a whole window. A failed read or a lost race keeps the job; one job's failure is logged with its id
+ * and never stops the rest. Answers how many links it attached.
  */
-export async function sweepPullRequests(ctx: JobsContext, find: RunPullRequest, limit = PR_SWEEP_LIMIT) {
+export async function sweepPullRequests(
+  ctx: JobsContext,
+  find: RunPullRequest,
+  bound: { readonly limit?: number; readonly until?: number; readonly now?: () => number } = {},
+) {
   const index = everywhereKeys.jobsPrs()
-  await ctx.store(["ZREMRANGEBYSCORE", index, "-inf", ctx.now])
-  const jids = members(await ctx.store(["ZRANGEBYSCORE", index, `(${ctx.now}`, "+inf", "LIMIT", 0, limit]))
+  // Settled or last asked a whole window ago, so the window has ended too.
+  await ctx.store(["ZREMRANGEBYSCORE", index, "-inf", ctx.now - KEEP_MS.runPr])
+  const jids = members(
+    await ctx.store(["ZRANGEBYSCORE", index, "-inf", ctx.now, "LIMIT", 0, bound.limit ?? PR_SWEEP_LIMIT]),
+  )
   let attached = 0
   for (const jid of jids) {
+    if (bound.until !== undefined && (bound.now ?? Date.now)() >= bound.until) break
     try {
       const job = await readJob(ctx.store, jid)
       const branch = job?.rid === undefined ? undefined : await getValue(ctx.store, everywhereKeys.runPr(job.rid))
@@ -1289,6 +1306,8 @@ export async function sweepPullRequests(ctx: JobsContext, find: RunPullRequest, 
         await ctx.store(["ZREM", index, jid])
         continue
       }
+      // XX: a job an attach or an erase took out meanwhile stays out.
+      await ctx.store(["ZADD", index, "XX", ctx.now, jid])
       const prUrl = await find(job, branch)
       if (prUrl === undefined) continue
       const moved = await attachPullRequest(ctx, jid, { rid: job.rid, prUrl })

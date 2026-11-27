@@ -1,9 +1,20 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { randomUUID } from "node:crypto"
+import { randomBytes, randomInt, randomUUID } from "node:crypto"
 import { SWITCH_NAMES } from "../../../api/_lib/codium-switches"
 import { ENV_NAMES, readConfig, type EverywhereConfig } from "../../../api/_lib/everywhere/config"
 import { createJobEvents, postPending } from "../../../api/_lib/everywhere/events"
-import { claimJob, encodeJobRecord, offerJob, readJob, refuseJob, sweepDue } from "../../../api/_lib/everywhere/jobs"
+import {
+  claimJob,
+  dispatchJob,
+  encodeJobRecord,
+  offerJob,
+  readJob,
+  refuseJob,
+  settleDispatched,
+  startDispatched,
+  sweepDue,
+  type JobRecord,
+} from "../../../api/_lib/everywhere/jobs"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { createSweep } from "../../../api/_lib/everywhere/sweep"
 import { createJobId, TIMING } from "../../../packages/schema/src/everywhere"
@@ -272,4 +283,74 @@ test("vercel.json runs the sweep every minute, exactly once", async () => {
     (cron) => new URL(cron.path, "https://fixture.example.test").pathname === "/api/everywhere/sweep",
   )
   expect(sweeps).toEqual([{ path: "/api/everywhere/sweep", schedule: "* * * * *" }])
+})
+
+/** EV-25: a job of `f` dispatched as an Actions run that settled with its result branch, so the sweep watches it. */
+async function watchedRun(f: ReturnType<typeof routerFixture>) {
+  const job = await f.create()
+  const ticket = randomBytes(32).toString("hex")
+  const rid = `gh-101-${randomInt(1, 2 ** 40)}-1-${randomInt(1, 2 ** 40)}`
+  expect((await dispatchJob(f.context(), job.jid, { ticketHash: ticket })).ok).toBe(true)
+  expect((await startDispatched(f.context(), ticket, rid, job.jid)).ok).toBe(true)
+  const settled = await settleDispatched(f.context(), job.jid, { rid, outcome: "changes", branch: "vector/dispatch-1-1" })
+  if (!settled.ok) throw new Error("settle refused")
+  return settled.job
+}
+
+test("EV-25: under the stop switch the sweep asks GitHub about no pull request", async () => {
+  const f = routerFixture()
+  const job = await watchedRun(f)
+  const asked: string[] = []
+  const cronSecret = secret()
+  for (const stop of [true, false]) {
+    harness.mount({
+      "/sweep": createSweep({
+        config: () => ({ ...f.config, cronSecret }),
+        context: f.context,
+        platforms: () => ({ slack: f.adapter }),
+        stopped: async () => stop,
+        pullRequest: async (watched) => {
+          asked.push(watched.jid)
+          return undefined
+        },
+      }),
+    })
+    expect((await harness.call("GET", "/sweep", { token: cronSecret })).status).toBe(200)
+    // Off the stop switch, the same job is asked about, so the first sweep had something to ask.
+    expect(asked).toEqual(stop ? [] : [job.jid])
+  }
+})
+
+test("EV-25: a slow GitHub never holds back the reply outbox, and the sweep stops asking once its time is spent", async () => {
+  const f = routerFixture()
+  const watched: JobRecord[] = []
+  for (let index = 0; index < 3; index++) {
+    watched.push(await watchedRun(f))
+    f.fake.clock.advance(1)
+  }
+  const refused = await f.create()
+  await refuseJob(f.context(), refused.jid, "not-mapped")
+  const finishes = () => f.calls.filter((call) => call.kind === "finish").length
+  const seen: { jid: string; finishes: number }[] = []
+  const cronSecret = secret()
+  harness.mount({
+    "/sweep": createSweep({
+      config: () => ({ ...f.config, cronSecret }),
+      context: f.context,
+      platforms: () => ({ slack: f.adapter }),
+      stopped: async () => false,
+      now: () => f.fake.clock.now,
+      // Each ask takes 15 s and finds nothing.
+      pullRequest: async (job) => {
+        seen.push({ jid: job.jid, finishes: finishes() })
+        f.fake.clock.advance(15_000)
+        return undefined
+      },
+    }),
+  })
+  const answer = await harness.call("GET", "/sweep", { token: cronSecret })
+  expect([answer.status, answer.body]).toEqual([200, { ended: 0, posted: 4 }])
+  // Every queued reply, a refusal included, posted before GitHub was first asked; the third ask never started.
+  expect(seen).toEqual(watched.slice(0, 2).map((job) => ({ jid: job.jid, finishes: 4 })))
+  expect(f.fake.sorted(everywhereKeys.jobsPosts())).toHaveLength(0)
 })

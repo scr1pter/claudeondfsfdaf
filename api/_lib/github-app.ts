@@ -12,6 +12,7 @@ import {
 } from "./github-http.js"
 import { githubOidcAudiences, type GithubIdentity } from "./github-oidc.js"
 import { GithubAgents } from "../../packages/core/src/github-agents.js"
+import { ShipDesk } from "../../packages/schema/src/ship-desk.js"
 import { parseReviewCommand } from "../../packages/core/src/review/command.js"
 import { persistentStore } from "./persistent-store.js"
 import type { RepoBinding, WorkflowMode } from "./cloud-agents-binding.js"
@@ -618,13 +619,13 @@ export function createGithubApp(
     }
   }
   /**
-   * EV-25: the pull request a dispatch run's publish job opened on `branch`, read with a pull-requests-read token that
-   * is revoked before this answers. Only runPullRequestOf's match counts; anything else, or any failed read, answers
-   * undefined, so a caller never posts an unchecked link.
+   * EV-25: the pull request dispatch run `rid`'s publish job opened on `branch`, read with a pull-requests-read token
+   * that is revoked before this answers. Only runPullRequestOf's match counts; anything else, or any failed read,
+   * answers undefined, so a caller never posts an unchecked link.
    */
   async function runPullRequest(
     binding: RepoBinding,
-    input: { readonly repositoryId: string; readonly branch: string },
+    input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
   ) {
     try {
       const config = configuration()
@@ -664,6 +665,7 @@ export function createGithubApp(
         return runPullRequestOf(pulls?.items, {
           repositoryId: binding.repositoryId,
           repository: credential.repository,
+          rid: input.rid,
           branch: input.branch,
           defaultBranch: repository.default_branch,
           bots: [`${config.slug}[bot]`, GITHUB_ACTIONS_BOT],
@@ -908,16 +910,19 @@ function workflowModeOf(file: Record<string, unknown> | undefined, slug: string)
 const GITHUB_ACTIONS_BOT = "github-actions[bot]"
 
 /**
- * EV-25: the one pull request of a GitHub pulls listing that a dispatch run's publish job opened: its head is `branch`
- * in the repository itself (no fork), its base is the default branch in the same repository, and its author is one of
- * `bots`, the logins the publish job writes as. GitHub keeps `[bot]` logins for its apps, so no person can hold one.
- * None, two, or a listing that is not one, answer undefined. The link is rebuilt from the repository's current name.
+ * EV-25: the one pull request of a GitHub pulls listing that dispatch run `rid`'s publish job opened: its head is
+ * `branch` in the repository itself (no fork), its base is the default branch in the same repository, its author is
+ * one of `bots`, the logins the publish job writes as, and its body carries that run's own marker (`<!-- vector:rid
+ * <rid> -->`, which github.publish.ts writes), as Ship Desk requires of a `github-actions[bot]` pull request. GitHub
+ * keeps `[bot]` logins for its apps, so no person can hold one. None, two, or a listing that is not one, answer
+ * undefined. The link is rebuilt from the repository's current name.
  */
 export function runPullRequestOf(
   pulls: unknown,
   expected: {
     readonly repositoryId: string
     readonly repository: string
+    readonly rid: string
     readonly branch: string
     readonly defaultBranch: string
     readonly bots: readonly string[]
@@ -936,6 +941,7 @@ export function runPullRequestOf(
       field(user, "type") === "Bot" &&
       typeof login === "string" &&
       expected.bots.includes(login) &&
+      ShipDesk.runMarker(field(pull, "body")) === expected.rid &&
       typeof number === "number" &&
       Number.isSafeInteger(number) &&
       number > 0

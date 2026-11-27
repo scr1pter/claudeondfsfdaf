@@ -237,7 +237,10 @@ export const everywhereKeys = {
    * sweep looks for that run's pull request.
    */
   runPr: (rid: string) => key("run", matching(rid, RUN_ID), "pr"),
-  /** EV-25: the settled Actions jobs whose pull request the sweep still looks for (jid → when it stops looking). */
+  /**
+   * EV-25: the settled Actions jobs whose pull request the sweep still looks for (jid → when it was settled or last
+   * asked about; its window is `run:<rid>:pr`'s TTL).
+   */
   jobsPrs: () => key("jobs", "prs"),
   jiraTask: (taskId: string) => key("jira", "task", freePart(taskId)),
   jiraTaskDraft: (taskId: string) => key("jira", "draft", matching(taskId, UUID)),

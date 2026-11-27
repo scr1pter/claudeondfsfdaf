@@ -353,8 +353,8 @@ export function createActionsRunEnd(
 /**
  * EV-25: the cron's reader of the pull request a settled Actions job's run opened on its result branch: through the
  * repository's active binding, with the App's check (github-app.ts runPullRequest), which refuses a fork, another
- * branch, another base and any author but the publish job's. A binding that is missing, suspended, or now another
- * account's or repository's answers none, with no GitHub read.
+ * branch, another base, any author but the publish job's and a body without the run's marker. A job with no run, or a
+ * binding that is missing, suspended, or now another account's or repository's, answers none, with no GitHub read.
  */
 export function createActionsPullRequest(
   deps: {
@@ -362,15 +362,20 @@ export function createActionsPullRequest(
     readonly app?: {
       readonly runPullRequest: (
         binding: RepoBinding,
-        input: { readonly repositoryId: string; readonly branch: string },
+        input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
       ) => Promise<string | undefined>
     }
   } = {},
 ): RunPullRequest {
   return async (job, branch) => {
+    if (!job.rid) return undefined
     const binding = await currentBinding(job.repository.id, deps.store)
     if (!binding?.installationId || binding.account !== job.sponsor.toLowerCase()) return undefined
-    return (deps.app ?? defaultPullRequests).runPullRequest(binding, { repositoryId: binding.repositoryId, branch })
+    return (deps.app ?? defaultPullRequests).runPullRequest(binding, {
+      repositoryId: binding.repositoryId,
+      rid: job.rid,
+      branch,
+    })
   }
 }
 
@@ -418,7 +423,10 @@ const defaultApp: NonNullable<CloudPortsDeps["app"]> = {
 }
 
 const defaultPullRequests = {
-  runPullRequest: async (binding: RepoBinding, input: { readonly repositoryId: string; readonly branch: string }) => {
+  runPullRequest: async (
+    binding: RepoBinding,
+    input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
+  ) => {
     const { githubApp } = await import("../../github-app.js")
     return githubApp.runPullRequest(binding, input)
   },

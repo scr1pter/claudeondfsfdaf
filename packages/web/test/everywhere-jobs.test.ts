@@ -1168,7 +1168,8 @@ describe("the pull request link (EV-25)", () => {
     const job = await settledRun("run-p1")
     expect(fake.read(everywhereKeys.runPr("run-p1"))?.value).toBe(BRANCH)
     expect(fake.pttl(everywhereKeys.runPr("run-p1"))).toBe(KEEP_MS.runPr)
-    expect(Number(await store(["ZSCORE", everywhereKeys.jobsPrs(), job.jid]))).toBe(fake.clock.now + KEEP_MS.runPr)
+    // Scored by when the sweep may next ask about it: the next sweep. The window itself is `run:<rid>:pr`'s TTL.
+    expect(Number(await store(["ZSCORE", everywhereKeys.jobsPrs(), job.jid]))).toBe(fake.clock.now)
     // The settle's own result is unchanged: no link, no branch, one queued reply.
     expect(job.result).toBeUndefined()
     expect(members(everywhereKeys.jobsPosts())).toEqual([job.jid])
@@ -1218,6 +1219,17 @@ describe("the pull request link (EV-25)", () => {
     expect(fake.commands.slice(writes).filter((command) => command[0] !== "GET")).toEqual([])
     expect(members(everywhereKeys.jobsPosts())).toEqual([])
     expect((await readJob(store, laptop.jid))?.result).toBeUndefined()
+
+    // A laptop record that carries the run's rid and window is still not an Actions job, so it gets no link.
+    const twin = await settledRun("run-p2l")
+    await clearPosts(twin.jid)
+    await store(["SET", everywhereKeys.job(twin.jid), encodeJobRecord({ ...twin, route: "laptop" })])
+    expect(await attachPullRequest(ctx(), twin.jid, { rid: "run-p2l", prUrl: PR })).toMatchObject({
+      ok: false,
+      code: "wrong-state",
+    })
+    expect((await readJob(store, twin.jid))?.result).toBeUndefined()
+    expect(members(everywhereKeys.jobsPosts())).toEqual([])
   })
 
   test("P3: no link once the window ended, and none while a post of the job holds its lock", async () => {
@@ -1265,12 +1277,58 @@ describe("the pull request link (EV-25)", () => {
       expect(members(everywhereKeys.jobsPrs())).toEqual([failed.jid])
       fake.clock.advance(KEEP_MS.runPr)
       asked.length = 0
+      const reads = fake.commands.length
       expect(await sweepPullRequests(ctx(), find)).toBe(0)
       expect(asked).toEqual([])
       expect(members(everywhereKeys.jobsPrs())).toEqual([])
+      // Not asked about for a whole window, so it left the index unread: an index GitHub cannot keep up with stays bounded.
+      expect(fake.commands.slice(reads).filter((command) => command.includes(everywhereKeys.job(failed.jid)))).toEqual([])
     } finally {
       errors.mockRestore()
     }
+  })
+
+  test("P6: watched jobs that keep answering none move behind the others, so a newer settle is still asked about", async () => {
+    const watched: JobRecord[] = []
+    for (let index = 0; index < 21; index++) {
+      watched.push(await settledRun(`run-p6-${index}`))
+      fake.clock.advance(1)
+    }
+    const asked: string[] = []
+    const find = async (job: JobRecord) => {
+      asked.push(job.jid)
+      return undefined
+    }
+    expect(await sweepPullRequests(ctx(), find)).toBe(0)
+    expect(asked).toEqual(watched.slice(0, 20).map((job) => job.jid))
+    fake.clock.advance(60_000)
+    asked.length = 0
+    expect(await sweepPullRequests(ctx(), find)).toBe(0)
+    // The one left over is asked first, then the rest in the order they were last asked.
+    expect(asked).toEqual([watched[20]!.jid, ...watched.slice(0, 19).map((job) => job.jid)])
+    expect(members(everywhereKeys.jobsPrs())).toHaveLength(21)
+  })
+
+  test("P7: the sweep starts no ask once its time is spent, and the jobs it left are asked first next minute", async () => {
+    const watched: JobRecord[] = []
+    for (const rid of ["run-p7a", "run-p7b", "run-p7c"]) {
+      watched.push(await settledRun(rid))
+      fake.clock.advance(1)
+    }
+    const asked: string[] = []
+    // A slow GitHub: each ask takes 15 s.
+    const find = async (job: JobRecord) => {
+      asked.push(job.jid)
+      fake.clock.advance(15_000)
+      return undefined
+    }
+    const until = fake.clock.now + 20_000
+    expect(await sweepPullRequests(ctx(), find, { until, now: () => fake.clock.now })).toBe(0)
+    expect(asked).toEqual(watched.slice(0, 2).map((job) => job.jid))
+    fake.clock.advance(60_000)
+    asked.length = 0
+    expect(await sweepPullRequests(ctx(), find, { until: fake.clock.now + 20_000, now: () => fake.clock.now })).toBe(0)
+    expect(asked).toEqual([watched[2]!.jid, watched[0]!.jid])
   })
 
   test("P5 (E13): erasing the account removes the window and the index entry", async () => {

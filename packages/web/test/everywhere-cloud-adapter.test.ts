@@ -1261,7 +1261,7 @@ describe("the run's pull request (EV-25)", () => {
     await notifyRunStart(h.ticket, h.rid, h.job.jid)
     await notifyRunSettle(h.rid, { outcome }, h.vector.store)
     const branch = GithubAgents.resultBranch({ kind: "dispatch", runId: h.rid.split("-")[2]!, attempt: "1" })
-    const github = { pulls: [] as unknown[], asked: [] as { repositoryId: string; branch: string }[] }
+    const github = { pulls: [] as unknown[], asked: [] as { repositoryId: string; rid: string; branch: string }[] }
     const binding = bindingStore(() => bindingFields({ repositoryId: "101", account: h.f.account }))
     const pullRequest = createActionsPullRequest({
       store: binding.store,
@@ -1293,6 +1293,7 @@ describe("the run's pull request (EV-25)", () => {
       user: { login: "github-actions[bot]", type: "Bot" },
       head: { ref: branch, repo: { id: 101 } },
       base: { ref: "main", repo: { id: 101 } },
+      body: `<!-- vector:rid ${h.rid} -->`,
       ...change,
     })
     return { branch, github, sweep, pull }
@@ -1327,7 +1328,7 @@ describe("the run's pull request (EV-25)", () => {
       expect(h.finishes()).toEqual([{ kind: "finish", value: { text: "Done in GitHub Actions." } }])
       // Not opened yet: GitHub is asked, nothing is posted, and the cron asks again a minute later.
       expect(await l.sweep()).toEqual({ ended: 0, posted: 0 })
-      expect(l.github.asked).toEqual([{ repositoryId: "101", branch: l.branch }])
+      expect(l.github.asked).toEqual([{ repositoryId: "101", rid: h.rid, branch: l.branch }])
       h.f.fake.clock.advance(60_000)
       l.github.pulls = [l.pull()]
       expect(await l.sweep()).toEqual({ ended: 0, posted: 1 })
@@ -1415,9 +1416,11 @@ describe("the run's pull request (EV-25)", () => {
         return PR
       },
     }
-    const job = { repository: { id: 101, fullName: "acme/app", shared: false }, sponsor: ACCOUNT } as Parameters<
-      ReturnType<typeof createActionsPullRequest>
-    >[0]
+    const job = {
+      repository: { id: 101, fullName: "acme/app", shared: false },
+      sponsor: ACCOUNT,
+      rid: runId(),
+    } as Parameters<ReturnType<typeof createActionsPullRequest>>[0]
     for (const fields of [
       undefined,
       bindingFields({ repositoryId: "101", account: randomUUID() }),
@@ -1432,6 +1435,9 @@ describe("the run's pull request (EV-25)", () => {
       store: bindingStore(() => bindingFields({ repositoryId: "101", account: ACCOUNT })).store,
       app,
     })
+    // A job with no run has no marker to check.
+    expect(await read({ ...job, rid: undefined }, "vector/dispatch-1-1")).toBeUndefined()
+    expect(asked).toEqual([])
     expect(await read(job, "vector/dispatch-1-1")).toBe(PR)
     expect(asked).toEqual(["vector/dispatch-1-1"])
   })

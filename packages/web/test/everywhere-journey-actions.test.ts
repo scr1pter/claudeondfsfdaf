@@ -204,6 +204,7 @@ function cloudAgents(input: {
           user: { login: "github-actions[bot]", type: "Bot" },
           head: { ref: head, repo: { id: 101 } },
           base: { ref: "main", repo: { id: 101 } },
+          body: `<!-- vector:rid ${rid} -->`,
         },
       ]
     },

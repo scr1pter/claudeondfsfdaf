@@ -87,7 +87,19 @@ function pullBinding(fixture: Awaited<ReturnType<typeof githubAppFixture>>): Rep
   }
 }
 
-/** A pull request as GitHub's listing answers it: the publish job's, on `branch`, in the repository itself. */
+/** EV-25: what the cron asks about the fixture repository's dispatch run 1000, attempt 1. */
+function pullInput(fixture: Awaited<ReturnType<typeof githubAppFixture>>) {
+  return {
+    repositoryId: fixture.repositoryId,
+    rid: `gh-${fixture.repositoryId}-1000-1-77`,
+    branch: "vector/dispatch-1000-1",
+  }
+}
+
+/**
+ * A pull request as GitHub's listing answers it: the publish job's, on `branch`, in the repository itself, with the
+ * run marker the publish job writes in its body.
+ */
 function publishedPull(fixture: Awaited<ReturnType<typeof githubAppFixture>>, change: Record<string, unknown> = {}) {
   const id = Number(fixture.repositoryId)
   return {
@@ -95,13 +107,14 @@ function publishedPull(fixture: Awaited<ReturnType<typeof githubAppFixture>>, ch
     user: { login: "github-actions[bot]", type: "Bot" },
     head: { ref: "vector/dispatch-1000-1", repo: { id } },
     base: { ref: "main", repo: { id } },
+    body: `Fixes the login.\n\n<!-- vector:rid ${pullInput(fixture).rid} -->`,
     ...change,
   }
 }
 
 test("EV-25: runPullRequest finds the publish job's pull request on the run's branch with a revoked read token", async () => {
   await using fixture = await githubAppFixture()
-  const input = { repositoryId: fixture.repositoryId, branch: "vector/dispatch-1000-1" }
+  const input = pullInput(fixture)
   fixture.state.pulls = [publishedPull(fixture)]
   expect(await fixture.app.runPullRequest(pullBinding(fixture), input)).toBe(
     "https://github.com/fixture-owner/project/pull/7",
@@ -138,24 +151,59 @@ test.each([
   ["another base", { base: { ref: "release", repo: { id: 0 } } }],
   ["a base in another repository", { base: { ref: "main", repo: { id: 999 } } }],
   ["no number", { number: "7" }],
+  ["a body without the run marker", { body: "Fixes the login." }],
+  ["no body", { body: null }],
+  ["another run's marker", { body: "<!-- vector:rid gh-1-1000-1-77 -->" }],
 ] as const)("EV-25: runPullRequest refuses %s", async (_name, change) => {
   await using fixture = await githubAppFixture()
   const id = Number(fixture.repositoryId)
   // `id: 0` stands for the fixture's own repository id, which is random.
   const own = JSON.parse(JSON.stringify(change).replaceAll('"id":0', `"id":${id}`))
   fixture.state.pulls = [publishedPull(fixture, own)]
+  expect(await fixture.app.runPullRequest(pullBinding(fixture), pullInput(fixture))).toBeUndefined()
+  expect(fixture.tokens.size).toBe(0)
+})
+
+test("EV-25: runPullRequest refuses a marker that names two runs", async () => {
+  await using fixture = await githubAppFixture()
+  const own = publishedPull(fixture).body
+  fixture.state.pulls = [publishedPull(fixture, { body: `${own}\n<!-- vector:rid gh-1-1000-1-77 -->` })]
+  expect(await fixture.app.runPullRequest(pullBinding(fixture), pullInput(fixture))).toBeUndefined()
+})
+
+test.each(["another App's installation", "a suspended installation"] as const)(
+  "EV-25: runPullRequest mints nothing for %s",
+  async (name) => {
+    await using fixture = await githubAppFixture()
+    fixture.state.pulls = [publishedPull(fixture)]
+    if (name === "another App's installation") fixture.state.appId = 43
+    if (name === "a suspended installation") fixture.state.suspended = true
+    expect(await fixture.app.runPullRequest(pullBinding(fixture), pullInput(fixture))).toBeUndefined()
+    expect(fixture.state.minted).toEqual([])
+  },
+)
+
+test("EV-25: runPullRequest mints nothing when the installation is now another account's", async () => {
+  await using fixture = await githubAppFixture()
+  fixture.state.pulls = [publishedPull(fixture)]
   expect(
-    await fixture.app.runPullRequest(pullBinding(fixture), {
-      repositoryId: fixture.repositoryId,
-      branch: "vector/dispatch-1000-1",
-    }),
+    await fixture.app.runPullRequest({ ...pullBinding(fixture), ownerId: "999" }, pullInput(fixture)),
   ).toBeUndefined()
+  expect(fixture.state.minted).toEqual([])
+})
+
+test("EV-25: runPullRequest answers none once the default branch moved, even for a pull request into the new one", async () => {
+  await using fixture = await githubAppFixture()
+  const id = Number(fixture.repositoryId)
+  fixture.state.repository.default_branch = "release"
+  fixture.state.pulls = [publishedPull(fixture, { base: { ref: "release", repo: { id } } })]
+  expect(await fixture.app.runPullRequest(pullBinding(fixture), pullInput(fixture))).toBeUndefined()
   expect(fixture.tokens.size).toBe(0)
 })
 
 test("EV-25: runPullRequest answers none for two matches, a failed read, a moved default branch or another repository", async () => {
   await using fixture = await githubAppFixture()
-  const input = { repositoryId: fixture.repositoryId, branch: "vector/dispatch-1000-1" }
+  const input = pullInput(fixture)
   fixture.state.pulls = [publishedPull(fixture), publishedPull(fixture, { number: 8 })]
   expect(await fixture.app.runPullRequest(pullBinding(fixture), input)).toBeUndefined()
   fixture.state.pulls = [publishedPull(fixture)]
