@@ -1178,20 +1178,20 @@ describe("the cron's run read (VE-30b)", () => {
   test("C3: past its longest run the cron settles a run @vector recorded as ended, and posts it once", async () => {
     const o = await overdue("changes")
     o.f.fake.clock.advance(ACTIONS_OVERDUE_MS - 1)
-    expect(await o.sweep()).toEqual({ ended: 0, posted: 0 })
+    expect(await o.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
     expect(o.vector.commands).toEqual([])
     o.f.fake.clock.advance(1)
-    expect(await o.sweep()).toEqual({ ended: 1, posted: 1 })
+    expect(await o.sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
     expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "settled", outcome: "changes" })
     expect(o.finishes()).toEqual([{ kind: "finish", value: { text: "Done in GitHub Actions." } }])
-    expect(await o.sweep()).toEqual({ ended: 0, posted: 0 })
+    expect(await o.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
     expect(o.vector.commands.map((command) => command[0])).toEqual(["ZREVRANGE", "EVAL"])
   })
 
   test("C4: an open run is failed, and its post says it failed, not that it was cancelled", async () => {
     const o = await overdue(undefined)
     o.f.fake.clock.advance(ACTIONS_OVERDUE_MS)
-    expect(await o.sweep()).toEqual({ ended: 1, posted: 1 })
+    expect(await o.sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
     expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "failed", outcome: "failed" })
     expect(o.finishes()).toEqual([{ kind: "finish", value: { text: "The run in GitHub Actions failed." } }])
   })
@@ -1200,7 +1200,7 @@ describe("the cron's run read (VE-30b)", () => {
     expect(cloudAgentsEnabled()).toBe(false)
     const o = await overdue("changes", "default")
     o.f.fake.clock.advance(ACTIONS_OVERDUE_MS)
-    expect(await o.sweep()).toEqual({ ended: 1, posted: 1 })
+    expect(await o.sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
     expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "failed", outcome: "failed" })
     expect(guard.violations).toEqual([])
   })
@@ -1225,11 +1225,11 @@ describe("the cron's run read (VE-30b)", () => {
         }),
       })
       const sweep = async () => (await harness.call("GET", "/sweep", { token: cronSecret })).body
-      expect(await sweep()).toEqual({ ended: 0, posted: 0 })
+      expect(await sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
       o.f.fake.clock.advance(ACTIONS_CRON_GRACE_MS - 1)
-      expect(await sweep()).toEqual({ ended: 0, posted: 0 })
+      expect(await sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
       o.f.fake.clock.advance(1)
-      expect(await sweep()).toEqual({ ended: 1, posted: 1 })
+      expect(await sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
       expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "failed", outcome: "failed" })
       expect(
         errors.mock.calls.filter((call) => (call[1] as { step?: string } | undefined)?.step === "run-end"),
