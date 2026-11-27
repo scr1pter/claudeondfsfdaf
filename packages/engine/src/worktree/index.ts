@@ -829,17 +829,14 @@ const layer: Layer.Layer<
       return yield* remove({ directory: info.directory }, info.branch)
     })
 
-    // A branch the job's checkout was made on: one of core everywhere/publish.ts branchFor's two forms for this jid.
-    const jobBranch = (jid: string, branch: string) =>
-      BRANCH_PATTERN.test(branch) && (branch === `vector/ve-${jid.slice(-12)}` || branch.endsWith(`-${jid.slice(-8)}`))
     const folder = (target: string) =>
       Effect.try({ try: () => lstatSync(target, { throwIfNoEntry: false }), catch: (error) => error }).pipe(
         Effect.map((info) => (info?.isDirectory() ? info : undefined)),
         Effect.orElseSucceed(() => undefined),
       )
 
-    // Whether a job's folder is still in use: a session in it changed within the window, or it has a session other
-    // than the job's own root session and the sessions below that one.
+    // Whether a job's folder is still in use: a session in it, or in a folder below it, changed within the window, or
+    // it has a session other than the job's own root session and the sessions below that one.
     const jobInUse = Effect.fnUntraced(function* (jid: string, key: string, now: number) {
       const rows = yield* db
         .select({
@@ -855,11 +852,24 @@ const layer: Layer.Layer<
         .all()
         .pipe(Effect.orDie)
       const keys = yield* Effect.forEach(rows, (row) => canonical(row.directory))
-      const here = rows.filter((_, index) => keys[index] === key)
+      // An instance opened in a folder of the checkout keeps its sessions there, so those count as the checkout's.
+      const here = rows.flatMap((row, index) =>
+        FSUtil.contains(key, keys[index]) ? [{ ...row, key: keys[index] }] : [],
+      )
       if (here.some((row) => now - row.updated < UNATTENDED_KEEP)) return true
-      // The job's root session has no parent and carries this job's mark. A fork copies the mark, and the copy is then
-      // a session of its own.
-      const root = here.find((row) => !row.parent && marks(row.metadata, jid))?.id
+      // The job's root session is in the checkout itself, has no parent and carries this job's `vector.unattended`
+      // mark. A fork copies the mark, and the copy is then a session of its own.
+      const root = here.find((row) => {
+        const mark = row.metadata?.[UNATTENDED_KEY]
+        return (
+          row.key === key &&
+          !row.parent &&
+          typeof mark === "object" &&
+          mark !== null &&
+          "jid" in mark &&
+          mark.jid === jid
+        )
+      })?.id
       const parents = new Map<string, string | null>(here.map((row) => [row.id, row.parent]))
       const below = (id: string | null | undefined, depth: number): boolean => {
         if (!id || depth > 64) return false
@@ -923,16 +933,20 @@ const layer: Layer.Layer<
               if (now - info.mtimeMs < UNATTENDED_KEEP || (yield* jobInUse(name, key, now))) return undefined
               const entry = yield* locateWorktree(registered, key)
               yield* store.disposeDirectory(directory)
-              const removed = entry?.path
+              const unregistered = entry?.path
                 ? (yield* unattendedGit(["worktree", "remove", "--force", entry.path], ctx.worktree)).code === 0
                 : true
               // git refuses some removals (a locked or damaged checkout): then the folder goes by hand, and prune drops
               // its registration. Prune drops every registration whose folder is gone, so it runs only then.
               if (!(yield* absent(directory))) yield* cleanDirectory(directory)
-              if (!removed) yield* unattendedGit(["worktree", "prune"], ctx.worktree)
+              if (!unregistered) yield* unattendedGit(["worktree", "prune"], ctx.worktree)
+              // The job's branch in either of core everywhere/publish.ts branchFor's two forms for this jid.
               const own = new Set(
                 [entry?.branch?.replace(/^refs\/heads\//, ""), ...branches].filter(
-                  (branch): branch is string => branch !== undefined && jobBranch(name, branch),
+                  (branch): branch is string =>
+                    branch !== undefined &&
+                    BRANCH_PATTERN.test(branch) &&
+                    (branch === `vector/ve-${name.slice(-12)}` || branch.endsWith(`-${name.slice(-8)}`)),
                 ),
               )
               yield* Effect.forEach(own, (branch) => unattendedGit(["branch", "-D", branch], ctx.worktree), {
@@ -1182,12 +1196,6 @@ export function canonicalPath(input: string) {
 function folded(input: string) {
   const normalized = normalize(input)
   return process.platform === "win32" ? normalized.toLowerCase() : normalized
-}
-
-// Whether a session's `vector.unattended` mark names this job.
-function marks(metadata: Record<string, unknown> | null, jid: string) {
-  const mark = metadata?.[UNATTENDED_KEY]
-  return typeof mark === "object" && mark !== null && "jid" in mark && mark.jid === jid
 }
 
 export const node = LayerNode.make({

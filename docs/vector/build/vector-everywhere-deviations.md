@@ -4822,8 +4822,8 @@ vector-at-mention.yml, which are code facts the @vector lane can read from sourc
   `Worktree.remove` refuses all of them since #137, so nothing could clear them.
 - **Change.** `Worktree.sweepUnattended(now)` in packages/engine/src/worktree/index.ts. Under the same `FileLock.forTree`
   lock `createUnattended` takes, it lists the project's job folders and checks each against `git worktree list
-  --porcelain` and `git for-each-ref refs/heads/vector/ve-*`. A folder is kept while its own mtime, or any session in it,
-  changed in the last 7 days, or while it has a session other than the job's root session (no parent, a
+  --porcelain` and `git for-each-ref refs/heads/vector/ve-*`. A folder is kept while its own mtime, or any session in it
+  or in a folder below it (an instance opened in `<checkout>/sub`), changed in the last 7 days, or while it has a session other than the job's root session (no parent, a
   `vector.unattended` mark naming this jid) and the sessions below that one. A fork copies the mark, so a copy of the
   job's session is another session and keeps the folder. The rest goes: `worktree remove --force`, then, only if git
   refused, the folder by hand and `worktree prune`; then `branch -D` for the job's branch in either `branchFor` form, and
@@ -4846,12 +4846,18 @@ vector-at-mention.yml, which are code facts the @vector lane can read from sourc
   by-hand path. A kept folder stopped its jid from being reserved again; once it is swept, the same jid could be. That
   needs the service to hand this computer a job it already claimed, at least 7 days later, which nothing here checks;
   for the lead to confirm. A checkout whose branch was switched by hand keeps that branch; only the job's own branch is
-  deleted.
-- **Tests.** packages/engine/test/worktree/unattended-sweep.test.ts (10 cases, real git, a fresh repository and data
-  folder per case): the empty reserved folder; registration plus branch with no sandbox; a trust-refused registered
-  checkout; an 8-day-old finished checkout with a child and a grandchild session (removed); folders and sessions changed
+  deleted. `branch -D` also deletes a job's branch whose commits were never pushed (the push path is still stand-ins),
+  so after 7 idle days that work has no named ref left; its objects stay until git's gc. The lead may want the sweep to
+  check the push first. `FileLock.forTree` is process-local, so two engines (the desktop's and a CLI's) sweeping at the
+  same moment can both pick the same folder: the second `worktree remove` then fails because the first already removed
+  the registration, and the second runs the repository-wide prune anyway. Prune drops only registrations whose folder
+  is gone and that are not locked, as `git gc` does later; a deterministic test needs a second process, so it is left.
+- **Tests.** packages/engine/test/worktree/unattended-sweep.test.ts (11 cases, real git, a fresh repository and data
+  folder per case): the empty reserved folder; registration plus branch with no sandbox; a made checkout no session was
+  ever opened in (as a refused trust check leaves it); an 8-day-old finished checkout with a child and a grandchild session (removed); folders and sessions changed
   2 days ago and a folder reserved just now (kept); an owner session continued in the folder, and a fork of the job's
-  session (kept); a job folder and a project folder that are links out of the data folder (refused, nothing outside
+  session (kept); an owner session in a subfolder of an 8-day-old checkout, fresh or old and below no job session
+  (kept; the review found these were swept, red before the fix); a job folder and a project folder that are links out of the data folder (refused, nothing outside
   touched); hooks the repository and the job planted in `.husky` (no marker, after a positive control shows plain git
   fires them); and the boot hook with and without an `everywhere` block. Against main's worktree/index.ts 9 of 10 fail
   (`sweepUnattended` is not a function); the case without a block passes trivially there. Mutations, each failing one

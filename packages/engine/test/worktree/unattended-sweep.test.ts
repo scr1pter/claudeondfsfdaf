@@ -203,7 +203,7 @@ describe("Worktree.sweepUnattended", () => {
   )
 
   it.instance(
-    "removes a registered checkout the trust check refused, which has no session",
+    "removes a made checkout no session was ever opened in, as a refused trust check leaves it",
     () =>
       Effect.gen(function* () {
         const f = yield* fixture()
@@ -282,6 +282,34 @@ describe("Worktree.sweepUnattended", () => {
         expect(yield* sweep()).toEqual([])
         yield* kept(continued)
         yield* kept(forked)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "keeps a checkout the owner opened a session in below its folder",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const mark = (jid: string) => ({ metadata: { [UNATTENDED_KEY]: { by: "everywhere", jid } } })
+        // A fresh owner session in a subfolder: the checkout changed within the window.
+        const fresh = yield* made(f.base)
+        const freshRoot = yield* session(fresh.directory, mark(fresh.jid))
+        yield* Effect.promise(() => mkdir(path.join(fresh.directory, "sub")))
+        yield* session(path.join(fresh.directory, "sub"), {})
+        // An old owner session in a subfolder, below no job session: another session.
+        const other = yield* made(f.base)
+        const otherRoot = yield* session(other.directory, mark(other.jid))
+        yield* Effect.promise(() => mkdir(path.join(other.directory, "sub")))
+        const owner = yield* session(path.join(other.directory, "sub"), {})
+        yield* age(
+          { folders: [fresh.directory, other.directory], sessions: [freshRoot.id, otherRoot.id, owner.id] },
+          8 * DAY,
+        )
+
+        expect(yield* sweep()).toEqual([])
+        yield* kept(fresh)
+        yield* kept(other)
       }),
     { git: true },
   )
