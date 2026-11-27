@@ -4843,18 +4843,18 @@ vector-at-mention.yml, which are code facts the @vector lane can read from sourc
   running is always inside the 7-day window. The residual: a ledger entry a crash left behind could outlive its folder.
   The runner's `recover()` settles such an entry as interrupted and releases it on its next start.
 - **Residuals.** Prune drops every registration whose folder is gone, not only the job's, so it runs only on the
-  by-hand path. A kept folder stopped its jid from being reserved again; once it is swept, the same jid could be. That
-  needs the service to hand this computer a job it already claimed, at least 7 days later, which nothing here checks;
-  for the lead to confirm. A checkout whose branch was switched by hand keeps that branch; only the job's own branch is
+  by-hand path. The sweep never touches the job's reservation receipt (#153, `everywhere-worktree-reservations/<jid>.json`
+  in the state folder), so a swept jid stays refused as reserved. A checkout whose branch was switched by hand keeps that branch; only the job's own branch is
   deleted. `branch -D` also deletes a job's branch whose commits were never pushed (the push path is still stand-ins),
   so after 7 idle days that work has no named ref left; its objects stay until git's gc. The lead may want the sweep to
   check the push first. `FileLock.forTree` is process-local, so two engines (the desktop's and a CLI's) sweeping at the
   same moment can both pick the same folder: the second `worktree remove` then fails because the first already removed
   the registration, and the second runs the repository-wide prune anyway. Prune drops only registrations whose folder
   is gone and that are not locked, as `git gc` does later; a deterministic test needs a second process, so it is left.
-- **Tests.** packages/engine/test/worktree/unattended-sweep.test.ts (11 cases, real git, a fresh repository and data
+- **Tests.** packages/engine/test/worktree/unattended-sweep.test.ts (12 cases, real git, a fresh repository and data
   folder per case): the empty reserved folder; registration plus branch with no sandbox; a made checkout no session was
-  ever opened in (as a refused trust check leaves it); an 8-day-old finished checkout with a child and a grandchild session (removed); folders and sessions changed
+  ever opened in (as a refused trust check leaves it); the same checkout's receipt, kept, so `createUnattended` refuses
+  the swept jid (added after merging #153); an 8-day-old finished checkout with a child and a grandchild session (removed); folders and sessions changed
   2 days ago and a folder reserved just now (kept); an owner session continued in the folder, and a fork of the job's
   session (kept); an owner session in a subfolder of an 8-day-old checkout, fresh or old and below no job session
   (kept; the review found these were swept, red before the fix); a job folder and a project folder that are links out of the data folder (refused, nothing outside

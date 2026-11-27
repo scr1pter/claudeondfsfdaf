@@ -1,5 +1,5 @@
 import { afterEach, describe, expect } from "bun:test"
-import { lstat, mkdir, rm, symlink, utimes, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
@@ -212,6 +212,29 @@ describe("Worktree.sweepUnattended", () => {
         yield* age({ folders: [job.directory] }, 8 * DAY)
 
         expect((yield* sweep()).map((item) => FileLock.key(item))).toEqual([FileLock.key(job.directory)])
+        yield* gone(job)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "keeps the job's reservation receipt, so a swept job id is refused again",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* fixture()
+        const job = yield* made(f.base)
+        const receipt = path.join(Global.Path.state, "everywhere-worktree-reservations", `${job.jid}.json`)
+        const before = yield* Effect.promise(() => readFile(receipt, "utf8"))
+        yield* age({ folders: [job.directory] }, 8 * DAY)
+
+        expect((yield* sweep()).map((item) => FileLock.key(item))).toEqual([FileLock.key(job.directory)])
+        yield* gone(job)
+        expect(yield* Effect.promise(() => readFile(receipt, "utf8"))).toBe(before)
+        const worktree = yield* Worktree.Service
+        const error = yield* Effect.flip(
+          worktree.createUnattended({ directory: f.ctx.directory, jid: job.jid, branch: job.branch, base: f.base }),
+        )
+        expect(error.message).toBe("This job's branch or folder is already reserved.")
         yield* gone(job)
       }),
     { git: true },
