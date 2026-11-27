@@ -12,12 +12,15 @@ import { persistentStore } from "./persistent-store.js"
  * the server, used for one task, revoked as soon as it ends and written to the account's audit log. Nothing else on the
  * server holds an App credential, and the server never merges (S9): the only writes a token here can make are a revert
  * pull request, or a branch with one restore commit and its pull request (release-guard.ts decides which, and re-reads
- * the repository's .vector/ops.json before writing).
+ * the repository's .vector/ops.json before writing), and Vector everywhere's status comment on an issue or pull request
+ * (R-C5: creating it and editing it, nothing else).
  *
- * Three kinds of token:
+ * Four kinds of token:
  * - `check`: Contents and Metadata read. Release Guard's intake reads .vector/ops.json with it before watching a release.
  * - `revert`: Contents and Pull requests write, Metadata read. Only the revert path mints it.
  * - `ship`: Checks, Contents and Metadata read. Ship Desk (WP A49) reads the opt-in and a pull request's check runs.
+ * - `status`: Issues write, Metadata read. Vector everywhere's status port (everywhere/github/app-status.ts) reads an
+ *   issue's comments and may write only the paths in STATUS_WRITES; it sends no GraphQL.
  *
  * Each token is minted for exactly one repository id, its permissions are compared with what was asked, and the
  * repository it can see is checked to be that one before it is used (the same checks api/_lib/github-app.ts makes for
@@ -31,8 +34,16 @@ export const GITHUB_SERVER_PERMISSIONS = {
   revert: { contents: "write", metadata: "read", pull_requests: "write" },
   // WP A49, Ship Desk: reads .vector/ops.json on the pull request's base branch and the head commit's check runs.
   ship: { checks: "read", contents: "read", metadata: "read" },
+  // R-C5, Vector everywhere: one status comment per job on its issue or pull request, created and then edited in place.
+  status: { issues: "write", metadata: "read" },
 } as const
 export type GithubServerPurpose = keyof typeof GITHUB_SERVER_PERMISSIONS
+
+/** The only writes a `status` token may make: a new comment on an issue or pull request, and an edit of one comment. */
+const STATUS_WRITES = [
+  { method: "POST", path: /^\/issues\/[1-9]\d{0,9}\/comments$/ },
+  { method: "PATCH", path: /^\/issues\/comments\/[1-9]\d{0,19}$/ },
+] as const
 
 export const GITHUB_SERVER_LIMITS = {
   /** Each request to GitHub. */
@@ -335,13 +346,19 @@ export async function withRepositoryToken<T>(
         }
       },
       async write(method, path, payload, audit) {
-        if (input.purpose !== "revert") throw new GithubServerError("refused")
+        // A revert token writes where release-guard.ts decides (S9), a status token only STATUS_WRITES, others nothing.
+        const allowed =
+          input.purpose === "revert" ||
+          (input.purpose === "status" &&
+            STATUS_WRITES.some((entry) => entry.method === method && entry.path.test(path)))
+        if (!allowed) throw new GithubServerError("refused")
         const answer = await send(fetcher, { method, url: checkPath(path), token, body: payload })
         writes.push(audit)
         return answer.body
       },
       async graphql(query, variables, audit) {
-        if (audit && input.purpose !== "revert") throw new GithubServerError("refused")
+        // A status token's issues write would let a GraphQL mutation bypass STATUS_WRITES, so it sends no GraphQL.
+        if (input.purpose === "status" || (audit && input.purpose !== "revert")) throw new GithubServerError("refused")
         const answer = record(
           (await send(fetcher, { method: "POST", url: `${API}/graphql`, token, body: { query, variables } })).body,
         )

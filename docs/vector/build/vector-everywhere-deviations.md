@@ -4435,7 +4435,9 @@ Not changed, with reasons:
 - **The review comment's App check** ((d)): equal to verifyRun's review branch (open, same-repository head and base, merge SHA, unchanged workflow blob), with the PR-number check. A lead and @vector decision.
 - **The desktop's GitHub calls are not wired** (critique): everywhere-wiring.ts passes no `githubThread` and sets `privateRepository: async () => false` and `openPr: async () => undefined`. So every production GitHub job declines `trigger-changed` after its claim, and none could push or open a PR. readEverywhereGithubThread and openEverywherePr exist and are tested (VE-10, D1), but nothing calls them. **This blocks live laptop-first.** The VE-31 acceptance rows are therefore met module by module (S1, R1, J1, D1, D2), with production wiring pending. "With no GitHub login" also cannot hold end to end: the laptop needs the login to read the thread, so with no login it declines.
 - **No GitHub platform adapter in production:** productionPlatforms (runtime.ts configuredPlatforms) has no `github` entry, so a GitHub job's settled result has no adapter and its outbox entry is re-queued each minute until the record expires. This is needed before laptop-first.
+  *2026-11-27 annotation (EV-31-RC5-status-port):* closed. configuredPlatforms has a `github` entry when the flag is on and GitHub is listed. See "2026-11-27, EV-31-RC5-status-port".
 - **The R-C5 status port:** without it github/status.ts posts nothing, so the branch-naming text in J1 reaches no GitHub thread.
+  *2026-11-27 annotation (EV-31-RC5-status-port):* closed for status comments (github/app-status.ts over A48's `status` token); server-opened draft PRs are still not built. See "2026-11-27, EV-31-RC5-status-port".
 - **The rate limit** ((h)): before R-A6 makes the route live, add githubProof's `ipLimit` and `enforceRateLimit` (cloud-agents-api.ts) after the 404 check and before `deps.verify`. Today nothing is unbounded (failed tokens never reach the store, and the per-run SET NX lasts a day, KEEP_MS.handoff), but once the route job calls it, every unauthenticated POST costs a header parse and an RS256 verify with nothing in front.
 - **App-live parity** ((d)): for the lead before R-A6.
 - **The Codium switch comes too late** (review round one): the route reads @vector's binding (a persistentStore EVAL) and writes the `handoff:<repository>:<run>` dedupe key before routeFacts reads the `everywhere` switch. Spec §3.2 step 3 puts the switches first; the flag and the platform list do answer 404 before any read, but Codium's `everywhere` switch, on this branch since EV-07 (R-C6), is read only in routeFacts. The order is VE-10's; this package makes it reachable with the flag on and `github` listed. It does not fail open (no job is created on `stop` or `no-new`), but such a handoff costs one binding read and uses up the run's dedupe key. To tighten, in a later lane package: read `ports.switch("everywhere")` before `deps.binding` and `useOnce`, and hand back on `stop` or `no-new`.
@@ -4813,3 +4815,42 @@ body's `prUrl`, SETTLE_RECORDED's committed reply, the listeners and the release
 entries above, and no existing spec text changed meaning. vector-everywhere-spec.md §11 has a dated status line. Not
 forwarded here: `ChatContext.outside`, `taskPart`'s new parameter and the two import paths named in EV-28's list for
 vector-at-mention.yml, which are code facts the @vector lane can read from source.
+
+## 2026-11-27, EV-31-RC5-status-port: the App's GitHub status comments (R-C5, status half)
+
+### What changed
+
+- **api/_lib/github-app-server.ts (Codium-owned, A48).** A fourth token kind, `status`: `issues: write` and `metadata: read`. Its client's `write` takes only `POST /issues/{n}/comments` and `PATCH /issues/comments/{id}` (STATUS_WRITES, anchored, with the method checked), and it sends no GraphQL, because an `issues: write` token could otherwise mutate through GraphQL past the path list. `revert` writes exactly as before; `check` and `ship` still cannot write. The header comment lists four kinds.
+- **api/_lib/everywhere/github/app-status.ts (new).** `createAppStatusPort({ fetcher?, configuration?, now? })` returns a `GithubStatusPort`. Each call runs `withRepositoryToken` with purpose `status` and reason `everywhere-status`, so the token is minted for the one repository, revoked when the call ends and recorded in the sponsor's App audit log. `comment` and `editComment` write with the audit `{ kind: "status-comment", number }`. `findOwnComment` pages `GET /issues/{n}/comments?per_page=100` for at most 10 pages and returns the first comment whose `performed_via_github_app.id` is this App's id, whose `user.type` is `Bot` and whose body ends with the exact marker. A person's comment quoting the marker, through the App or not, another App's bot, or the App's comment for another job never matches.
+- **api/_lib/everywhere/github/status.ts.** The port's calls take a target, `{ account, repositoryId, repository, installationId?, issue }`, built from the job: the sponsor (the audit's account), the repository's id and full name, the installation from `github:<id>`, and the issue or pull request number. A `not-installed` or `refused` failure skips a progress post quietly (the lock is released, no throttle is set); a terminal post still throws, so the outbox retries it.
+- **api/_lib/everywhere/runtime.ts.** `productionHandoffDeps` adds `status` only when the App is set up on this server (`githubServerConfigured`), inside the existing flag-off early return, and is typed as the handoff's deps. `configuredPlatforms` gains `github: createGithubAdapter({ context, status })` when the flag is on and GitHub is listed; `productionPlatforms` passes the same App port. The port is built only inside that branch, so with the flag off the App settings are not read.
+- **.github/workflows/vector-everywhere.yml.** github-app-server.ts joins the lane's paths, as everywhere-lane.test.ts requires for every file the everywhere code imports.
+- **Tests.** test/github-app-status.test.ts (4 cases; test/ops-fixture.ts's fake GitHub gained issue comments and an `issues` permission check): the token asks for exactly the status permissions, creates and edits one comment and is revoked and audited; 16 other writes and both GraphQL forms are refused before they are sent; it reads its issue's comments; `revert` still writes elsewhere and `check` and `ship` cannot write a comment. packages/web/test/everywhere-github-app-status.test.ts (11 cases, a fake fetch for GitHub and the audit store): only the App's own marker comment is found, across pages and within the page bound; a progress post creates the App's comment beside a person's copy of the marker, then edits it in place no more than every 30 s through githubStatus; a lost id is found again by the App's marker; a terminal post throws while GitHub is unavailable and on a missing or refusing App, while a progress post is quiet for those two; the runtime cases (flag off: `{}`, no App read, no platforms; flag on: `status` only with the App; GitHub listed: a `github` adapter built with the port). The two older fakes in everywhere-github.test.ts and everywhere-github-live.test.ts take the target argument.
+
+### Decisions
+
+- **No draft-PR half.** The plan keeps `pull_requests` only if server-opened draft PRs are built. They are not (the desktop opens them with the user's login, and nothing calls a server-side open yet), so the token has Issues and Metadata only and STATUS_WRITES has no `POST /pulls`.
+- **The job's account and installation are passed, not looked up.** The plan preferred passing the job's account and full name; the installation id from the job's `github:<id>` is passed too, which saves the lookup by name. A malformed installation falls back to the lookup by full name.
+- **The quiet progress skip is in status.ts, not the port.** A port that skipped quietly would still have to return a comment id; status.ts can return before it records any id or throttle. Only GithubServerError's `not-installed` and `refused` are quiet, and only for progress.
+- **The edit is not preceded by an ownership read.** The edited id is the one status.ts stored after its own post, or the one findOwnComment matched by App id, bot and marker.
+- **Beyond the brief:** STATUS_WRITES' GraphQL refusal and the lane path, both needed to keep the allowlist strict and the lane test green.
+
+### Mutations
+
+19, all red: dropping the App-id, bot or marker check (or `endsWith` to `includes`); one page past the bound; dropping the quiet skip, making it terminal too, or not quiet for `refused`; unwiring the `github` adapter or the handoff's `status`; reading the App settings before the flag check; dropping the method check, either path's start anchor or the POST path's end anchor; allowing status GraphQL; letting `status` write anywhere; adding `pull_requests`; taking `revert`'s writes away; and not passing the installation id.
+
+### Safe by default
+
+- Flag off: productionHandoffDeps is `{}` and configuredPlatforms builds no `github` adapter, so nothing reads the App settings and nothing is posted, as before.
+- Flag on without the App on this server: no port; the `github` adapter's terminal post fails with GITHUB_STATUS_UNAVAILABLE and the outbox retries it, as a GitHub job's result did with no adapter.
+- Production laptop-first is still off: every @vector binding says `laptopFirst: false` until R-A6 and Q13, so no production job reaches these posts.
+
+### Left open
+
+- Server-opened draft PRs (R-C5's other half), with `pull_requests: write` and a `POST /pulls` with `draft: true` in STATUS_WRITES, if a desktop with no GitHub login should still get a PR.
+- The desktop's GitHub calls (EV-31-desktop-github-calls).
+- Codium's owners should be told that github-app-server.ts has a fourth token kind.
+
+### Deferred verification
+
+vector-everywhere.yml, typecheck.yml, test.yml (root test/, including release-guard and ship-desk) and vector-codium.yml (github-app-server.ts is Codium-owned) on the pull request branch. Locally each touched test file passed on its own, and the API (`bun typecheck --project ../../tsconfig.json` from packages/engine) and packages/web typechecks passed.

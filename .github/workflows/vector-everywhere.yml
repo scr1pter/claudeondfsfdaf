@@ -79,6 +79,8 @@ on:
       - api/_lib/model-plan-config.ts
       - api/cloud-agents/mint.ts
       - api/cloud-agents/settle.ts
+      # A48's one-repository App tokens, whose `status` purpose R-C5's status port (github/app-status.ts) writes with.
+      - api/_lib/github-app-server.ts
       # The OIDC verifier the GitHub handoff uses (VE-31, R-A5), with its GitHub helpers and @vector's workflow constants.
       - api/_lib/github-oidc.ts
       - api/_lib/github-http.ts
