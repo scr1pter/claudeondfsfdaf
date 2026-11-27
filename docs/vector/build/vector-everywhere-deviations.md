@@ -4876,3 +4876,23 @@ unchanged: `RESERVED` still keeps Jira out of ENABLED_SOURCES (R-C8/R-A8 is the 
 - **The wording** "Still running in GitHub Actions; the draft pull request will appear on GitHub." should get a lead
   glance.
 - **R-C8/R-A8** for Jira stays the owner's.
+
+### Review round one (2026-11-27)
+
+- **The Jira task's text before and during the run (wrong, taken).** A dispatched Jira Actions job maps to SUBMITTED,
+  so `jiraTask` said "Received your request. Waiting for your computer." until the start hook, up to 900 s, and
+  "Reading the code" once it ran, since an Actions run reports no milestone. `jiraTask` now answers an Actions job
+  with no milestone, SUBMITTED or WORKING, with the existing step text `renderMilestone("actions")`, "Running in
+  GitHub Actions", as Slack and Linear post. J1 checks the polled text after the dispatch, after the start and just
+  before 50 minutes; it was red without the fix.
+- **Jira's help (minor, taken).** `renderHelp("jira")` now says "It runs on your computer (or in GitHub Actions) and
+  opens a draft pull request.", as Slack's and Linear's do (everywhere-policy.test.ts pins all three). That wording
+  promises a route that is still off, so the Jira guide gains the same go-live gate as Slack's and Linear's, the docs
+  tripwire covers Jira too, and the handoff's wording item names Jira. Part of the lead's wording glance.
+- **RESERVE caps by the ticket itself (minor, taken as hardening).** RESERVE took the limit only from the mint's
+  peek. It now also caps a fresh reservation at the stored ticket's `maxRunSeconds`. Only the server writes a ticket
+  and SET NX keeps it, so this changes nothing today. A cloud-agents-start case rewrites the ticket to a shorter limit
+  after the peek and sees the shorter deadline; it was red without the cap.
+- **Publish queue time (recorded).** The 15-minute publish margin is the publish job's `timeout-minutes`, which does
+  not count the runner's queue time, so a result can arrive after 50 minutes. The Jira job still ends at 50 minutes,
+  because the sweep ends it then whatever the run does.

@@ -674,6 +674,8 @@ local runs = read(KEYS[1])
 if not (used and scheduled and runs) then return 'corrupt' end
 local now, rid, epoch, generation = tonumber(ARGV[1]), ARGV[2], ARGV[3], tonumber(ARGV[8])
 local validTicket = ticket and redis.call('EXISTS', ticket) == 1
+-- The ticket's own run limit caps a fresh reservation here too, not only the one the mint peeked (EV-30).
+local longest = tonumber(ARGV[11])
 if ticket and ARGV[16] == '1' then
   if not kind(ticket, 'string') then return 'corrupt' end
   local raw = redis.call('GET', ticket)
@@ -691,6 +693,7 @@ if ticket and ARGV[16] == '1' then
     if fields ~= 6 + (proof.jobId == nil and 0 or 1) + (proof.maxRunSeconds == nil and 0 or 1) then return 'corrupt' end
     validTicket = proof.account == ARGV[15] and proof.repositoryId == ARGV[4] and proof.generation == generation
       and proof.source == ARGV[17] and proof.purpose == ARGV[18] and now < proof.exp
+    if proof.maxRunSeconds ~= nil then longest = math.min(longest, proof.maxRunSeconds) end
   end
 end
 local previous = runs[rid]
@@ -738,7 +741,7 @@ else
   elseif live >= tonumber(ARGV[10]) then answer = 'at-once'
   elseif counts and scheduled >= tonumber(ARGV[12]) then answer = 'scheduled'
   elseif left < ${GithubAgents.MIN_LEFT_SECONDS} then answer = 'hours'
-  else answer = math.min(tonumber(ARGV[11]), left) end
+  else answer = math.min(longest, left) end
 end
 if returned > used then return 'corrupt' end
 if #removed > 0 then redis.call('HDEL', KEYS[1], unpack(removed)) end

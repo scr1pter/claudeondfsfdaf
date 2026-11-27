@@ -30,7 +30,7 @@ import { codiumSwitches, readEverywhereSwitch } from "../../../api/_lib/everywhe
 import { createJobBodyRoute } from "../../../api/everywhere/jobs/[jid]/body"
 import { ENABLED_SOURCES, type RunSource } from "../../../packages/schema/src/codium-run-trigger"
 import { ACTIONS_JOB_PROMPT, TIMING, jobOfActionsPrompt } from "../../../packages/schema/src/everywhere"
-import { renderEnd, renderRefusal, renderResult } from "../../../packages/schema/src/everywhere-policy"
+import { renderEnd, renderMilestone, renderRefusal, renderResult } from "../../../packages/schema/src/everywhere-policy"
 import { RouteHarness, type RouteAnswer } from "./lib/everywhere-account"
 import {
   bindingFields,
@@ -791,14 +791,19 @@ test(
       dispatched.receivedAt + TIMING.jiraEndMs,
     )
     expect(JSON.stringify(w.cloud.prep.state.triggers)).not.toContain(TASK)
+    // An Actions run reports no milestone, so the task names GitHub Actions while it waits and while it runs.
+    const inActions = renderMilestone("actions", { platform: "jira" })
+    expect(inActions).toBe("Running in GitHub Actions")
+    expect(taskOf(await w.poll(task))).toEqual({ state: "TASK_STATE_SUBMITTED", text: inActions })
 
     // The start hook links the run; the job is due at the Jira end, not at the longest run's.
     await w.cloud.start(jid)
     expect(await readJob(w.f.store, jid)).toMatchObject({ state: "running", route: "actions", rid: w.cloud.rid })
+    expect(taskOf(await w.poll(task))).toEqual({ state: "TASK_STATE_WORKING", text: inActions })
     await expectNoReclaim(journey, w.desktop, { jid, device: w.device })
     w.f.fake.clock.now = dispatched.receivedAt + TIMING.jiraEndMs - 1
     expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 0, posted: 0 } })
-    expect(taskOf(await w.poll(task)).state).toBe("TASK_STATE_WORKING")
+    expect(taskOf(await w.poll(task))).toEqual({ state: "TASK_STATE_WORKING", text: inActions })
     w.f.fake.clock.now = dispatched.receivedAt + TIMING.jiraEndMs
     expect(await sweep(w)).toMatchObject({ status: 200, body: { ended: 1, posted: 1 } })
     await drainAfter()

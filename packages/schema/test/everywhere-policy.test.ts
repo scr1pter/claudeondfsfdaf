@@ -1188,6 +1188,9 @@ describe("renderHelp and renderEnd", () => {
     expect(renderHelp("slack")).not.toMatch(/[<>]/)
     expect(renderHelp("linear")).toContain("`status`")
     expect(renderHelp("jira")).toContain("Rovo chat")
+    // EV-30 (j): Jira can take the Actions route too, so its help names it as Slack's and Linear's do.
+    const route = "It runs on your computer (or in GitHub Actions) and opens a draft pull request."
+    for (const platform of ["slack", "linear", "jira"] as const) expect(renderHelp(platform)).toContain(route)
     for (const platform of ["github", "slack", "linear", "jira"] as const)
       expect(renderHelp(platform)).toContain("vectordev.ai/everywhere")
   })

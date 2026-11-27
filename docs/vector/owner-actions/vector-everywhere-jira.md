@@ -20,6 +20,7 @@ These gates are in the code or with the lead, not yours. Check that each one is 
 - There is no production repository port: no production lookup turns a mapped repository into a job (vector-everywhere-handoff.md, "No production `repository` port", EV-19). Every job asks for the repository instead.
 - /everywhere is still a draft (PUB-8): installs, links, connect codes and mapping all happen on that page, so go-live waits for the 2.0.0 move (At 2.0.0).
 - Listing Codium's `everywhere` perk needs EV-21's four preconditions first (spec §10, "Codium listing", note of 2026-11-20).
+- The `help` text promises a route that is not built: `renderHelp` in `packages/schema/src/everywhere-policy.ts` says "(or in GitHub Actions)" for Slack, Linear and Jira. That wording changes before go-live (R-A4, R-C8).
 - Linear teams and Jira keys cannot be mapped yet: no account route turns owner/name into a verified repository id (vector-everywhere-handoff.md, "Linear teams and Jira keys cannot be mapped", EV-22).
 - Summaries are held: Linear and Jira post only the outcome and the pull request link, and the private result surface (`privateResult`) is not built, so a summary reaches no one. The lead rules on EV-23 (c) before Linear or Jira goes live.
 - A lost compare-and-set on Jira's `laptop` write fails the task (vector-everywhere-handoff.md, "Left open by the repairs", EV-20): fixed before Jira's laptop route goes live.

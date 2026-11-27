@@ -1414,6 +1414,31 @@ function integrationTests() {
     }
   })
 
+  test("EV-30: RESERVE holds no longer than the ticket's own run limit, even when the peek read a longer one", async () => {
+    const f = await fixture()
+    try {
+      const prepared = await prepareCloudRun({ ...f.trigger, maxRunSeconds: 1200 }, f.deps)
+      if (!prepared.ok) throw new Error("Fixture could not prepare")
+      expect(await prepared.dispatch()).toEqual({ ok: true, dispatchedAt: f.policy.now })
+      const key = `vector:cloud-agents:ticket:${prepared.ticketHash}`
+      const stored = JSON.parse(String(await persistentStore(["GET", key])))
+      f.policy.onStore = async (command) => {
+        if (!reserveCommand(command)) return
+        f.policy.onStore = undefined
+        expect(await persistentStore(["SET", key, JSON.stringify({ ...stored, maxRunSeconds: 600 }), "KEEPTTL"])).toBe(
+          "OK",
+        )
+      }
+      const minted = await f.mint({ ticket: f.ticket() })
+      expect(minted.status).toBe(200)
+      expect(minted.body.deadline).toBe(f.policy.now + 600 * 1000)
+      expect((await liveRun(f.account, minted.body.runId))?.deadline).toBe(f.policy.now + 600 * 1000)
+      expect((await f.send("settle", minted.body.token, { outcome: "changes" })).status).toBe(200)
+    } finally {
+      await f.close()
+    }
+  })
+
   test("R-A2: the mint that consumes a ticket tells the start listener once; renewals, later mints and a removed listener tell nobody", async () => {
     const f = await fixture()
     const heard = hear()

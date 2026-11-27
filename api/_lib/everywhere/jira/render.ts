@@ -23,6 +23,8 @@ export function jiraTask(ctx: JiraTaskContext, record: JiraTaskRecord, job?: Job
     record.code === "link" ? "Link your own Vector account at https://vectordev.ai/everywhere, then send your task again." :
     record.code === "origin" ? "Send your own coding task in this conversation before Vector starts." :
     record.code === "repository" ? "Choose an exact mapped repository option." : record.code === "unsupported" ? "This invocation is not supported. Assign Vector a work item or mention it in your own comment." :
+    // An Actions run reports no milestone: name GitHub Actions while it waits to start and while it runs (EV-30 (j)).
+    job?.route === "actions" && !job.milestone && ["SUBMITTED", "WORKING"].includes(state) ? renderMilestone("actions", { platform: "jira" }) :
     job && state === "WORKING" ? renderMilestone(job.milestone === "heartbeat" ? "reading" : job.milestone ?? "reading", { platform: "jira" }) :
     state === "SUBMITTED" ? "Received your request. Waiting for your computer." : state === "CANCELED" ? "Cancelled at your request." :
     state === "REJECTED" ? "This task could not be accepted." : "The result is being prepared.")

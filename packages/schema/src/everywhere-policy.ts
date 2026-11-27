@@ -1126,7 +1126,7 @@ const HELP: Readonly<Record<PlatformId, readonly string[]>> = {
     "Repositories for each team are set on vectordev.ai/everywhere.",
   ],
   jira: [
-    "Assign a work item to Vector, or mention it in a comment, to have it work on the item. It runs on your computer and opens a draft pull request.",
+    "Assign a work item to Vector, or mention it in a comment, to have it work on the item. It runs on your computer (or in GitHub Actions) and opens a draft pull request.",
     "Words after the mention:",
     "- `help`: this text",
     "- `link <code>`: link your Vector account (only in Rovo chat with Vector)",
