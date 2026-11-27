@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { renderMilestone } from "../../../../packages/schema/src/everywhere-policy.js"
 import { TERMINAL_STATES, type Milestone } from "../../../../packages/schema/src/everywhere.js"
-import { githubServerError } from "../../github-app-server.js"
+import type { GithubFailureKind } from "../../github-app-server.js"
 import { ApiError } from "../../http.js"
 import { openReply, readJob, updateJobReply, type JobsContext } from "../jobs.js"
 import { everywhereKeys } from "../keys.js"
@@ -61,8 +61,12 @@ export function githubStatus(input: { readonly context: () => JobsContext; reado
       const existing = typeof reply?.statusCommentId === "number" && Number.isSafeInteger(reply.statusCommentId) && reply.statusCommentId > 0
         ? { id: reply.statusCommentId } : await port.findOwnComment(target, marker)
       if (existing && (!Number.isSafeInteger(existing.id) || existing.id < 1)) throw new Error("Invalid Github status reference")
-      if (existing) await port.editComment(target, existing.id, body)
-      const comment = existing ?? await port.comment(target, body)
+      // A comment someone deleted is posted again; editing it would fail on every outbox retry.
+      const kept = existing && await port.editComment(target, existing.id, body).then(() => existing, async (error: unknown) => {
+        if (await failed(error, ["missing"])) return undefined
+        throw error
+      })
+      const comment = kept ?? await port.comment(target, body)
       const retained = () => new Error("Github status reference was not retained")
       if (!Number.isSafeInteger(comment.id) || comment.id < 1) throw retained()
       // Set once Github holds the post and before the reference write, so a lost reference write cannot buy a
@@ -72,7 +76,7 @@ export function githubStatus(input: { readonly context: () => JobsContext; reado
     } catch (error) {
       // R-C5: the App missing from the repository, or GitHub refusing it, skips a progress post. A terminal post throws,
       // so the outbox retries it.
-      if (!terminal && githubServerError(error) && (error.kind === "not-installed" || error.kind === "refused")) return
+      if (!terminal && await failed(error, ["not-installed", "refused"])) return
       throw error
     } finally {
       await swapValue(ctx.store, lock, token, undefined)
@@ -82,4 +86,10 @@ export function githubStatus(input: { readonly context: () => JobsContext; reado
     progress: (view: JobView, step: Milestone | "laptop") => post(view, step === "laptop" ? "Working on your computer" : `Working on your computer: ${renderMilestone(step, { platform: "github", files: view.job?.files })}`, false),
     finish: (view: JobView, text: string) => post(view, text, true),
   }
+}
+
+/** A GitHub App failure of one of these kinds. github-app-server.js is loaded only once a post has failed. */
+async function failed(error: unknown, kinds: readonly GithubFailureKind[]) {
+  const { githubServerError } = await import("../../github-app-server.js")
+  return githubServerError(error) && kinds.includes(error.kind)
 }

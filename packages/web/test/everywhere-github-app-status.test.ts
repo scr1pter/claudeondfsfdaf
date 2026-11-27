@@ -53,6 +53,7 @@ function fakeGithub() {
     failIssues: undefined as number | undefined,
   }
   let serial = 0
+  let posted = 0
   const own = (body: string): Comment => ({ id: 0, body, user: { type: "Bot" }, performed_via_github_app: { id: Number(APP.id) } })
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -84,7 +85,7 @@ function fakeGithub() {
       return Response.json(state.comments.slice((page - 1) * 100, page * 100))
     }
     if (url.pathname === `${root}/issues/${ISSUE}/comments` && method === "POST") {
-      const created = { ...own(body.body), id: 9000 + state.comments.length }
+      const created = { ...own(body.body), id: 9000 + ++posted }
       state.comments.push(created)
       return Response.json(created, { status: 201 })
     }
@@ -198,6 +199,22 @@ describe("status posts through the App", () => {
     expect(openReply(s.f.context(), (await readJob(s.f.store, s.jid))!)?.statusCommentId).toBe(60)
   })
 
+  test("a status comment deleted after its post is posted again, so the result still reaches the thread", async () => {
+    const s = await running()
+    await s.adapter.progress(s.view, "laptop")
+    const first = s.github.state.comments[0]!
+    // Someone deletes the App's comment; the job still holds its id.
+    s.github.state.comments.splice(0, 1)
+    await s.settle()
+    await s.adapter.finish(s.view, { text: "Done." })
+    expect(s.github.state.requests.filter((request) => request.startsWith("PATCH "))).toEqual([`PATCH /repos/acme/app/issues/comments/${first.id}`])
+    expect(s.github.state.comments.map((comment) => comment.body)).toEqual([`Done.\n\n${s.marker}`])
+    const reposted = s.github.state.comments[0]!
+    expect(reposted.id).not.toBe(first.id)
+    expect(openReply(s.f.context(), (await readJob(s.f.store, s.jid))!)?.statusCommentId).toBe(reposted.id)
+    expect(s.github.state.live.size).toBe(0)
+  })
+
   test("a terminal post throws while GitHub is unavailable, so the outbox retries it", async () => {
     const s = await running()
     await s.settle()
@@ -242,8 +259,8 @@ describe("status posts through the App", () => {
 describe("production wiring (runtime.ts)", () => {
   test("with the flag off there is no status port and the App settings are never read", () => {
     let reads = 0
-    const configuration = () => { reads++; return APP }
-    expect(productionHandoffDeps(readConfig({}), configuration)).toEqual({})
+    const env = new Proxy({}, { get: () => { reads++; return "true" } })
+    expect(productionHandoffDeps(readConfig({}), env)).toEqual({})
     const f = routerFixture()
     let built = 0
     const platforms = configuredPlatforms({ config: () => ({ ...f.config, enabled: false }), context: f.context, ports: f.ports,
@@ -252,10 +269,12 @@ describe("production wiring (runtime.ts)", () => {
     expect([reads, built]).toEqual([0, 0])
   })
 
-  test("with the flag on the handoff has the status port only where the App is set up", () => {
+  test("with the flag on the handoff has the status port only where the App is switched on for production", () => {
     const config = readConfig(everywhereEnv())
-    expect(Object.keys(productionHandoffDeps(config, () => APP)).sort()).toEqual(["binding", "ports", "status", "verify"])
-    expect(Object.keys(productionHandoffDeps(config, () => undefined)).sort()).toEqual(["binding", "ports", "verify"])
+    expect(Object.keys(productionHandoffDeps(config, { VECTOR_GITHUB_APP_ENABLED: "true" })).sort()).toEqual(["binding", "ports", "status", "verify"])
+    expect(Object.keys(productionHandoffDeps(config, { VECTOR_GITHUB_APP_ENABLED: "true", VERCEL_ENV: "production" })).sort()).toEqual(["binding", "ports", "status", "verify"])
+    for (const env of [{}, { VECTOR_GITHUB_APP_ENABLED: "1" }, { VECTOR_GITHUB_APP_ENABLED: "true", VERCEL_ENV: "preview" }])
+      expect(Object.keys(productionHandoffDeps(config, env)).sort()).toEqual(["binding", "ports", "verify"])
   })
 
   test("with GitHub listed the platforms carry a github adapter built with the status port", async () => {

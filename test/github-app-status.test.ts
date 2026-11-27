@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import {
   GITHUB_SERVER_PERMISSIONS,
+  githubStatusAuditKey,
   readGithubAudit,
   withRepositoryToken,
   type GithubRepoClient,
   type GithubServerPurpose,
 } from "../api/_lib/github-app-server"
+import { eraseAccountOpsRecords } from "../api/_lib/ops-incidents"
 import { MAX, OpsWorld } from "./ops-fixture"
 
 // R-C5: a `status` token, Vector everywhere's status comment on an issue or pull request. It asks for exactly Issues
@@ -23,11 +25,11 @@ afterEach(() => world.close())
 const REPO = 42
 const FULL = `octo-fixture/repo-${REPO}`
 
-function token<T>(purpose: GithubServerPurpose, use: (client: GithubRepoClient) => Promise<T>) {
+function token<T>(purpose: GithubServerPurpose, use: (client: GithubRepoClient) => Promise<T>, now = world.now) {
   return withRepositoryToken(
     { account: MAX, repositoryId: REPO, installationId: 77, purpose, reason: "everywhere-status" },
     use,
-    { fetcher: world.fetcher(), now: world.now },
+    { fetcher: world.fetcher(), now },
   )
 }
 
@@ -58,7 +60,7 @@ describe("the status token (R-C5)", () => {
     ])
     expect(world.github.comments.get(`${REPO}#7`)).toEqual([expect.objectContaining({ id, body: "Done" })])
     expect(world.github.live()).toEqual([])
-    expect(await readGithubAudit(MAX, world.fetcher())).toEqual([
+    expect(await readGithubAudit(MAX, world.fetcher(), 50, githubStatusAuditKey(MAX))).toEqual([
       expect.objectContaining({
         state: "done",
         purpose: "status",
@@ -117,6 +119,20 @@ describe("the status token (R-C5)", () => {
     expect(await token("status", (client) => client.get("/issues/7/comments?per_page=100&page=1"))).toEqual([
       { id: 1, body: "Hello" },
     ])
+  })
+})
+
+describe("the status audit log", () => {
+  test("status tokens are audited apart, so a busy job never pushes Release Guard's entries out, and erasure removes them", async () => {
+    await token("check", async () => undefined)
+    // 100 status tokens are 200 entries, as many as one log keeps.
+    for (let index = 1; index <= 100; index++) await token("status", async () => undefined, world.now + index * 10)
+    expect((await readGithubAudit(MAX, world.fetcher(), 200)).map((entry) => entry.purpose)).toEqual(["check"])
+    const status = await readGithubAudit(MAX, world.fetcher(), 200, githubStatusAuditKey(MAX))
+    expect(status).toHaveLength(100)
+    expect(new Set(status.map((entry) => entry.purpose))).toEqual(new Set(["status"]))
+    await eraseAccountOpsRecords(MAX, world.fetcher(), world.now)
+    expect(await readGithubAudit(MAX, world.fetcher(), 50, githubStatusAuditKey(MAX))).toEqual([])
   })
 })
 

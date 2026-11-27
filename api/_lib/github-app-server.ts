@@ -13,7 +13,7 @@ import { persistentStore } from "./persistent-store.js"
  * server holds an App credential, and the server never merges (S9): the only writes a token here can make are a revert
  * pull request, or a branch with one restore commit and its pull request (release-guard.ts decides which, and re-reads
  * the repository's .vector/ops.json before writing), and Vector everywhere's status comment on an issue or pull request
- * (R-C5: creating it and editing it, nothing else).
+ * (R-C5: creating it and editing it, nothing else; audited in its own log, githubStatusAuditKey).
  *
  * Four kinds of token:
  * - `check`: Contents and Metadata read. Release Guard's intake reads .vector/ops.json with it before watching a release.
@@ -124,6 +124,11 @@ export function githubServerConfigured(configuration = githubAppConfiguration) {
 }
 
 export const githubAuditKey = (account: string) => codiumKey("ops", "audit", account)
+/**
+ * R-C5's `status` tokens have their own log with the same limits. A job mints one for each status comment post, so in
+ * githubAuditKey they would push Release Guard's and Ship Desk's entries out within a day for a busy account.
+ */
+export const githubStatusAuditKey = (account: string) => codiumKey("ops", "status-audit", account)
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
@@ -283,8 +288,9 @@ export async function withRepositoryToken<T>(
     repositoryId: input.repositoryId,
     installationId,
   }
+  const auditKey = input.purpose === "status" ? githubStatusAuditKey(input.account) : githubAuditKey(input.account)
   const auditInput = { at: now, max: GITHUB_SERVER_LIMITS.auditEntries, keepMs: GITHUB_SERVER_LIMITS.auditMs }
-  await appendAudit(githubAuditKey(input.account), { ...audit, state: "minting" }, auditInput, fetcher)
+  await appendAudit(auditKey, { ...audit, state: "minting" }, auditInput, fetcher)
 
   const minted = await send(fetcher, {
     method: "POST",
@@ -380,7 +386,7 @@ export async function withRepositoryToken<T>(
       .then(() => true)
       .catch(() => false)
     await appendAudit(
-      githubAuditKey(input.account),
+      auditKey,
       {
         ...audit,
         state: "done",
@@ -396,9 +402,17 @@ export async function withRepositoryToken<T>(
   }
 }
 
-/** The account's App audit log, newest first (the owner's incident response and the account's own screens). */
-export async function readGithubAudit(account: string, fetcher: typeof fetch = fetch, limit = 50) {
-  const result = await persistentStore(["ZREVRANGE", githubAuditKey(account), "0", String(limit * 2 - 1)], fetcher)
+/**
+ * The account's App audit log, newest first (the owner's incident response and the account's own screens). `key` is
+ * githubStatusAuditKey(account) for its status tokens.
+ */
+export async function readGithubAudit(
+  account: string,
+  fetcher: typeof fetch = fetch,
+  limit = 50,
+  key = githubAuditKey(account),
+) {
+  const result = await persistentStore(["ZREVRANGE", key, "0", String(limit * 2 - 1)], fetcher)
   if (!Array.isArray(result)) throw new ApiError(503, "OPS_RECORDS_UNAVAILABLE", "The audit log could not be read.")
   const seen = new Set<string>()
   return result.flatMap((entry) => {
