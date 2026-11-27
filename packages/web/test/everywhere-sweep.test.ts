@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { SWITCH_NAMES } from "../../../api/_lib/codium-switches"
+import { TOMBSTONE_KEEP_MS } from "../../../api/_lib/codium-tombstone"
 import { readAudit } from "../../../api/_lib/everywhere/audit"
 import { ENV_NAMES, readConfig, type EverywhereConfig } from "../../../api/_lib/everywhere/config"
-import { CLOSING_STALE_MS, eraseInstallation, sweepClosing } from "../../../api/_lib/everywhere/erase"
+import { CLOSING_STALE_MS, eraseEverywhereAccount, eraseInstallation, sweepClosing } from "../../../api/_lib/everywhere/erase"
 import { createJobEvents, postPending } from "../../../api/_lib/everywhere/events"
 import { readInstallState, recordInstall, setMapping } from "../../../api/_lib/everywhere/identity"
 import { claimJob, encodeJobRecord, offerJob, readJob, refuseJob, sweepDue } from "../../../api/_lib/everywhere/jobs"
@@ -13,6 +14,7 @@ import { createSweep } from "../../../api/_lib/everywhere/sweep"
 import { createJobId, TIMING } from "../../../packages/schema/src/everywhere"
 import { everywhereEnv, RouteHarness, secret } from "./lib/everywhere-account"
 import { installFetchGuard } from "./lib/everywhere-fetch-guard"
+import { seedJobAuthority } from "./lib/everywhere-job-authority"
 import { routerFixture } from "./lib/everywhere-router"
 import { slackFixture } from "./lib/everywhere-slack"
 import { realRedis, testEverywhereStore, useKv, type RealRedis } from "./lib/everywhere-store"
@@ -282,23 +284,26 @@ test("vercel.json runs the sweep every minute, exactly once", async () => {
 })
 
 /**
- * A Slack installation that holds a token, a link, a mapping and a live job body, whose closer stopped part way:
- * `revoking` ends the closer's process while its native revoke is in flight, and `confirmed` ends it after a confirmed
- * revoke, before any cleanup.
+ * A Slack installation that holds a token, a link, another account's link, a mapping and a live job body, whose closer
+ * stopped part way: `revoking` ends the closer's process while its native revoke is in flight, and `confirmed` ends it
+ * after a confirmed revoke, before any cleanup. `deleting` makes the confirmed closer the connector's account deletion.
  */
-async function interrupted(step: "revoking" | "confirmed", options: { readonly store?: Store } = {}) {
+async function interrupted(step: "revoking" | "confirmed", options: { readonly store?: Store; readonly deleting?: boolean } = {}) {
   const f = await slackFixture(options)
   const job = await f.create()
+  const other = randomUUID()
+  await seedJobAuthority(f.context(), { platform: "slack", installation: f.installation, sponsor: other, requester: { userId: "U0BOB0001", account: other } })
   await setMapping(f.context(), { account: f.account, installation: f.installation, place: "C123", repositories: [{ id: 101, fullName: "acme/app" }] })
   let dead = false
   const dying = async (command: StoreCommand) => {
     if (dead) throw storeUnavailable()
     return f.store(command)
   }
+  const confirmed = { ...f.context(), revoke: async () => "confirmed" as const,
+    jobs: { installation: async () => { throw storeUnavailable() }, account: async () => undefined } }
   const closer = step === "revoking"
     ? eraseInstallation({ ...f.context(), store: dying, revoke: async () => { dead = true; throw new Error("The closer's process ended.") } }, f.installation, "disconnected")
-    : eraseInstallation({ ...f.context(), revoke: async () => "confirmed",
-        jobs: { installation: async () => { throw storeUnavailable() }, account: async () => undefined } }, f.installation, "disconnected")
+    : options.deleting ? eraseEverywhereAccount(confirmed, f.account) : eraseInstallation(confirmed, f.installation, "disconnected")
   await expect(closer).rejects.toMatchObject({ code: "PERSISTENT_STORE_UNAVAILABLE" })
   const closed = (await readInstallState(f.store, f.installation))!
   expect(closed.record.closing?.revocation).toBe(step === "revoking" ? "pending" : "confirmed")
@@ -310,7 +315,7 @@ async function interrupted(step: "revoking" | "confirmed", options: { readonly s
       platforms: () => ({ slack: f.adapter }), stopped: async () => stop }) })
     return harness.call("GET", "/sweep", { token: cronSecret })
   }
-  return { ...f, job, closed, sweep }
+  return { ...f, job, other, closed, sweep }
 }
 
 /** Which of the installation's contents are still stored. */
@@ -382,21 +387,33 @@ test("an interrupted confirmed closing finishes its delete, index removal and au
     token: `${f.token}-replacement`, scopes: f.record.scopes, botUserId: f.record.botUserId, installer: { admin: true } } })
 })
 
+test("an interrupted account deletion's closing never logs to the deleted account, even once its closed marker expires", async () => {
+  const f = await interrupted("confirmed", { deleting: true })
+  expect(f.closed.record.closing?.reason).toBe("account-deleted")
+  const erasures = async (account: string) => (await readAudit(f.store, account)).filter((entry) => entry.event === "erase" || entry.event === "unlink")
+  // The closed marker lasts only as long as the tombstone; after that the sweep's own skip is what keeps the log away.
+  f.fake.clock.advance(TOMBSTONE_KEEP_MS)
+  expect(await f.store(["GET", everywhereKeys.accountClosed(f.account)])).toBeNull()
+  const answer = await f.sweep()
+  expect([answer.status, answer.body]).toMatchObject([200, { closing: { finished: 1, scrubbed: 0, uncertain: 0 } }])
+  expect(await readInstallState(f.store, f.installation)).toBeUndefined()
+  expect(await erasures(f.account)).toEqual([])
+  expect(await erasures(f.other)).toEqual([expect.objectContaining({ event: "unlink", installation: f.installation, userId: "U0BOB0001", code: "account-deleted" })])
+})
+
 test("an uncertain marker stays put, is counted, and moves to the back of the index", async () => {
   const f = await interrupted("revoking")
   f.fake.clock.advance(CLOSING_STALE_MS)
   expect((await f.sweep()).body).toMatchObject({ closing: { finished: 0, scrubbed: 1, uncertain: 0 } })
   const marker = (await readInstallState(f.store, f.installation))!
-  const errors: unknown[][] = []
-  const log = console.error
-  console.error = (...args: unknown[]) => { errors.push(args) }
+  const errors = spyOn(console, "error").mockImplementation(() => {})
   try {
     expect((await f.sweep()).body).toMatchObject({ closing: { finished: 0, scrubbed: 0, uncertain: 1 } })
+    expect(errors.mock.calls.filter((args) => String(args[0]).includes("closing") || String(args[0]).includes("native")))
+      .toEqual([["Vector everywhere: a native revocation is unresolved", { platform: "slack", code: "native-pending" }]])
   } finally {
-    console.error = log
+    errors.mockRestore()
   }
-  expect(errors.filter((args) => String(args[0]).includes("closing") || String(args[0]).includes("native")))
-    .toEqual([["Vector everywhere: a native revocation is unresolved", { platform: "slack", code: "native-pending" }]])
   expect((await readInstallState(f.store, f.installation))?.raw).toBe(marker.raw)
   expect(await f.store(["ZSCORE", everywhereKeys.closingInstalls(), f.installation])).toBe(String(f.fake.clock.now))
   // Moved aside, it is not read again until it is stale once more, so it cannot starve later closings.
@@ -432,14 +449,15 @@ test("a stale index entry without a closing record is removed, and an unreadable
   await f.store(["SET", everywhereKeys.install(unreadable), '{"version":999}'])
   for (const installation of [orphan, active, unreadable]) await f.store(["ZADD", everywhereKeys.closingInstalls(), f.fake.clock.now, installation])
   f.fake.clock.advance(CLOSING_STALE_MS)
-  const errors: unknown[][] = []
-  const log = console.error
-  console.error = (...args: unknown[]) => { errors.push(args) }
-  const swept = await sweepClosing(f.context()).finally(() => { console.error = log })
-  expect(swept).toEqual(NONE)
+  const errors = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    expect(await sweepClosing(f.context())).toEqual(NONE)
+    expect(errors.mock.calls).toEqual([["Vector everywhere: a closing could not be reconciled", { code: "EVERYWHERE_AUTHORITY_CHANGED" }]])
+  } finally {
+    errors.mockRestore()
+  }
   expect(f.fake.sorted(everywhereKeys.closingInstalls())).toEqual([unreadable])
   expect(await f.store(["ZSCORE", everywhereKeys.closingInstalls(), unreadable])).toBe(String(f.fake.clock.now))
-  expect(errors).toEqual([["Vector everywhere: a closing could not be reconciled", { code: "EVERYWHERE_AUTHORITY_CHANGED" }]])
   expect((await readInstallState(f.store, active))?.raw).toBe(live.raw)
   expect(await f.store(["GET", everywhereKeys.install(unreadable)])).toBe('{"version":999}')
 })

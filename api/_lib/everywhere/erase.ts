@@ -155,27 +155,23 @@ export type ClosingSwept = { readonly finished: number; readonly scrubbed: numbe
 
 /**
  * Process-death reconciliation (EV-native-reconciliation): the sweep's pass over the oldest stale closings, at most
- * `limit`. A closing whose revoke is still pending is scrubbed to its token-free uncertain marker; a confirmed one, or
+ * 25. A closing whose revoke is still pending is scrubbed to its token-free uncertain marker; a confirmed one, or
  * one with no revoke, finishes its delete, index entry and audit; an index entry with no closing record is removed.
  * It never sends a native revoke, and never finalizes an uncertain marker: that needs a qualified native signal (a
  * lead and owner gate). Markers, and entries it cannot settle, move to the back of the index, so they cannot fill
  * every page and starve later closings.
  */
-export async function sweepClosing(ctx: EraseContext, options: { readonly staleMs?: number; readonly limit?: number } = {}): Promise<ClosingSwept> {
-  const staleMs = options.staleMs ?? CLOSING_STALE_MS
-  const limit = options.limit ?? CLOSING_SWEEP_LIMIT
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1_000) throw new RangeError("Pick 1 to 1,000.")
-  if (!Number.isSafeInteger(staleMs) || staleMs < 0) throw new RangeError("A stale age is whole ms.")
+export async function sweepClosing(ctx: EraseContext): Promise<ClosingSwept> {
   const index = everywhereKeys.closingInstalls()
   // A wrong-typed index fails this read, so a corrupt index stops the pass before any cleanup.
-  const found = await ctx.store(["ZRANGEBYSCORE", index, "-inf", ctx.now - staleMs, "LIMIT", 0, limit])
+  const found = await ctx.store(["ZRANGEBYSCORE", index, "-inf", ctx.now - CLOSING_STALE_MS, "LIMIT", 0, CLOSING_SWEEP_LIMIT])
   if (found !== null && found !== undefined && !Array.isArray(found)) throw storeUnavailable()
   // eraseInstallation already never revokes a record that is closing; dropping the revoker keeps that true here even
   // if the record changes between this read and its own.
   const local = { ...ctx, revoke: undefined }
   const swept = { finished: 0, scrubbed: 0, uncertain: 0 }
   for (const installation of (Array.isArray(found) ? found : []).filter((member): member is string => typeof member === "string")) {
-    const outcome = await reconcileClosing(local, installation, staleMs).catch((error: unknown) => {
+    const outcome = await reconcileClosing(local, installation).catch((error: unknown) => {
       if (!(error instanceof ApiError)) throw error
       console.error("Vector everywhere: a closing could not be reconciled", { code: error.code })
       return "kept" as const
@@ -186,7 +182,7 @@ export async function sweepClosing(ctx: EraseContext, options: { readonly staleM
   return swept
 }
 
-async function reconcileClosing(ctx: EraseContext, installation: string, staleMs: number) {
+async function reconcileClosing(ctx: EraseContext, installation: string) {
   const platform = installationPlatform(installation)
   // A member this deployment cannot read may belong to a newer one; it stays for that deployment.
   if (!platform) return "kept"
@@ -202,8 +198,6 @@ async function reconcileClosing(ctx: EraseContext, installation: string, staleMs
     console.error("Vector everywhere: a native revocation is unresolved", { platform, code: "native-pending" })
     return "uncertain"
   }
-  // The index score is when the closing began; the record's own time is what proves its closer had its chance.
-  if (closing.revocation === "pending" && ctx.now - closing.at < staleMs) return "kept"
   // The decoder admits only erase reasons, so the record's reason is one.
   const reason = closing.reason as EraseReason
   const erased = await eraseInstallation(ctx, installation, reason,
