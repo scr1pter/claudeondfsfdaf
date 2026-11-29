@@ -1374,8 +1374,15 @@ describe("Sandbox.unattended", () => {
           return checkout
         }
         const crafted = [
-          // The gitdir is not <common>/worktrees/<name>.
-          { name: "shape", checkout: craft(path.join(git.home, "shape"), path.join(git.home, "loose"), git.common) },
+          // The gitdir is not <common>/worktrees/<name>, though its commondir names the folder two levels above it.
+          {
+            name: "shape",
+            checkout: craft(
+              path.join(git.home, "shape"),
+              path.join(git.home, "shaped", "elsewhere", "n"),
+              path.join(git.home, "shaped"),
+            ),
+          },
           // <common> has no object store.
           {
             name: "store",
@@ -1426,6 +1433,20 @@ describe("Sandbox.unattended", () => {
             name: item.name,
             restored: marker.startsWith(`${git.home}/`) ? [marker] : [],
           })
+        }
+        // Host-side pointer reads refuse aliases and stop at a finite size, even if Git would accept the path.
+        for (const name of ["gitdir", "commondir"]) {
+          const pointer = path.join(git.gitdir, name)
+          const saved = pointer + "-real"
+          const original = readFileSync(pointer)
+          renameSync(pointer, saved)
+          symlinkSync(saved, pointer)
+          expect(restored(decide(git.checkout))).toEqual([path.join(git.checkout, ".git")])
+          rmSync(pointer)
+          renameSync(saved, pointer)
+          writeFileSync(pointer, Buffer.concat([original, Buffer.alloc(16 * 1024, 32)]))
+          expect(restored(decide(git.checkout))).toEqual([path.join(git.checkout, ".git")])
+          writeFileSync(pointer, original)
         }
         // A shared entry that is a link could name any folder of the home, so a link restores nothing either.
         renameSync(path.join(git.common, "objects"), path.join(git.common, "objects-real"))

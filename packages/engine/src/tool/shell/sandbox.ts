@@ -389,6 +389,7 @@ export function unattended(
   )
     return { type: "refused", message: UNATTENDED_REFUSAL }
   const metadata = gitMetadata(home.workspace, home.host, canonical(input.data ?? Global.Path.data))
+  if (metadata === undefined) return { type: "refused", message: UNATTENDED_REFUSAL }
   const decided = offlineCommand(
     {
       ...input,
@@ -402,7 +403,6 @@ export function unattended(
     home.host,
   )
   if (
-    metadata === undefined ||
     decided.type !== "sandboxed" ||
     decided.wrapped.mechanism !== "bubblewrap" ||
     rootOnly(decided.wrapped.command) !== binary
@@ -436,13 +436,13 @@ export function unattended(
 // The checkout's own `.git` sits inside the one folder a command may write, where a command could plant a hook, a
 // config (core.fsmonitor, a filter driver) or another gitdir that the next git outside the sandbox would run. It is
 // bound read-only, a mount point no command can replace (a linked worktree's marker already is, and its gitdir is not
-// writable in workspace mode). A `.git` that is a link cannot be pinned that way, so it is refused (undefined). A linked
-// checkout's own gitdir and shared metadata come back read-only as well (linkedGit).
+// writable in workspace mode). A link or special file cannot be pinned that way, so it is refused (undefined). A
+// linked checkout's own gitdir and shared metadata come back read-only as well (linkedGit).
 function gitMetadata(workspaceRoot: string, home: string, data: string) {
   const marker = path.join(canonical(workspaceRoot), ".git")
   const info = fs.lstatSync(marker, { throwIfNoEntry: false })
   if (info === undefined) return []
-  if (info.isSymbolicLink()) return undefined
+  if (!info.isDirectory() && !info.isFile()) return undefined
   return ["--ro-bind", marker, marker, ...(info.isFile() ? readOnly(linkedGit(marker, home, data)) : [])]
 }
 
@@ -453,11 +453,12 @@ const SHARED_GIT = ["objects", "refs", "packed-refs", "reftable", "logs/refs", "
 /**
  * A job's linked checkout (Worktree.createUnattended) keeps its gitdir at <common>/worktrees/<name> and shares <common>
  * with the owner's repository, usually inside the home folder the mask hides, so git there would find no repository.
- * Read from the files git writes (no git runs on the host): the marker names the gitdir, the gitdir's `commondir` names
- * <common> and its `gitdir` names this marker back. That gitdir and the existing SHARED_GIT entries are bound back.
- * Anything unexpected binds nothing (git then fails inside): a gitdir that is not <common>/worktrees/<name>, a
- * back-reference to another checkout, an entry that is a link (it could name any folder of the home), a <common> that
- * holds the home folder or overlaps the checkout or Vector's data folder, or an entry that holds or sits in a secret.
+ * Read from the files git writes (no git runs on the host, and each pointer through readGitPointer): the marker names
+ * the gitdir, <common> is the folder above its `worktrees`, the gitdir's `commondir` must name that <common>, and its
+ * `gitdir` must name this marker back. That gitdir and the existing SHARED_GIT entries are bound back. Anything
+ * unexpected binds nothing (git then fails inside): a gitdir that is not <common>/worktrees/<name>, a pointer that
+ * names anything else, an entry that is a link (it could name any folder of the home), or a <common> that holds the
+ * home folder or overlaps the checkout, Vector's data folder or a secret.
  *
  * What comes back is the repository's whole store, not this job's history alone: the owner's other branches, other
  * jobs' branches and the stash (which holds any ignored file `git stash --all` saved) are readable inside, as the whole
@@ -465,35 +466,69 @@ const SHARED_GIT = ["objects", "refs", "packed-refs", "reftable", "logs/refs", "
  */
 function linkedGit(marker: string, home: string, data: string) {
   try {
-    const named = fs.readFileSync(marker, "utf8").match(/^gitdir: ([^\n]+)\n?$/)
+    const named = readGitPointer(marker)?.match(/^gitdir: ([^\n]+)\n?$/)
     if (!named) return []
     const gitdir = fs.realpathSync(path.resolve(path.dirname(marker), named[1]))
-    const common = fs.realpathSync(path.resolve(gitdir, fs.readFileSync(path.join(gitdir, "commondir"), "utf8").trim()))
-    const back = fs.readFileSync(path.join(gitdir, "gitdir"), "utf8").trim()
+    const worktrees = path.dirname(gitdir)
+    const common = path.dirname(worktrees)
+    const secrets = [
+      ...[...SECRETS, ...UNATTENDED_SECRETS].map((entry) => canonical(path.join(home, entry))),
+      ...credentialStorePaths(home, data),
+    ]
+    if (
+      path.basename(worktrees) !== "worktrees" ||
+      !fs.statSync(gitdir).isDirectory() ||
+      containsOrSame(home, common) ||
+      overlaps(common, path.dirname(marker)) ||
+      overlaps(common, data) ||
+      secrets.some((secret) => overlaps(common, secret))
+    )
+      return []
+
+    const back = readGitPointer(path.join(gitdir, "gitdir"))?.trim()
+    if (!back || fs.realpathSync(path.resolve(gitdir, back)) !== marker) return []
+    const parent = readGitPointer(path.join(gitdir, "commondir"))?.trim()
+    if (!parent || fs.realpathSync(path.resolve(gitdir, parent)) !== common) return []
+
     const entries = [
       gitdir,
       ...SHARED_GIT.map((entry) => path.join(common, entry)).filter(
         (file) => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined,
       ),
     ]
-    const secrets = [
-      ...[...SECRETS, ...UNATTENDED_SECRETS].map((entry) => canonical(path.join(home, entry))),
-      ...credentialStorePaths(home, data),
-    ]
     if (
-      gitdir !== path.join(common, "worktrees", path.basename(gitdir)) ||
-      !fs.statSync(gitdir).isDirectory() ||
-      fs.realpathSync(path.resolve(gitdir, back)) !== marker ||
       !["objects", "refs"].every((entry) => entries.includes(path.join(common, entry))) ||
-      containsOrSame(home, common) ||
-      overlaps(common, path.dirname(marker)) ||
-      overlaps(common, data) ||
-      entries.some((file) => fs.realpathSync(file) !== file || secrets.some((secret) => overlaps(file, secret)))
+      entries.some((file) => fs.realpathSync(file) !== file)
     )
       return []
     return entries
   } catch {
     return []
+  }
+}
+
+// Git's pointers contain only a path. Refuse special files and keep host-side reads bounded even if one is replaced.
+const GIT_POINTER_BYTES = 16 * 1024
+
+function readGitPointer(file: string) {
+  const entry = fs.lstatSync(file)
+  if (!entry.isFile() || entry.nlink !== 1 || entry.size > GIT_POINTER_BYTES) return undefined
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+  try {
+    const actual = fs.fstatSync(fd)
+    if (
+      !actual.isFile() ||
+      actual.nlink !== 1 ||
+      actual.dev !== entry.dev ||
+      actual.ino !== entry.ino ||
+      actual.size !== entry.size
+    )
+      return undefined
+    const buffer = Buffer.alloc(actual.size + 1)
+    const count = fs.readSync(fd, buffer, 0, buffer.length, 0)
+    return count === actual.size ? buffer.toString("utf8", 0, count) : undefined
+  } finally {
+    fs.closeSync(fd)
   }
 }
 
@@ -642,7 +677,8 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
   try {
     const allowNetwork = input.allowNetwork ?? true
     const home = canonical(input.home ?? os.homedir())
-    const git = linkedWorktreeMetadata(input.workspaceRoot)
+    // The unattended caller has already collected its read-only mounts through the bounded Git pointer reader.
+    const git = hostHome === undefined ? linkedWorktreeMetadata(input.workspaceRoot) : { writable: [], readonly: [] }
     const workspace = input.writes === "workspace"
     if (workspace && !containsOrSame(canonical(input.cwd), canonical(input.workspaceRoot)))
       return unwrapped("the working folder is outside the folder the command may write")
