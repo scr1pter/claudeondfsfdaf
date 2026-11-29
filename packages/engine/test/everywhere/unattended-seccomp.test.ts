@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import * as UnattendedSeccomp from "../../src/tool/shell/unattended-seccomp"
+import { UnattendedSeccomp } from "../../src/tool/shell/unattended-seccomp"
 
 // Evaluate the compiled policy over synthetic seccomp_data. This test makes no network or socket calls.
 function decision(bytes: Uint8Array, arch: number, nr: number, family = 0, socketType = 0) {
