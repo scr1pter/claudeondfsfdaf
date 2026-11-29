@@ -23,8 +23,13 @@ struct OverlayStopRequest {
   HWND banner = nullptr;
   WindowsRect banner_bounds, stop_bounds;
 };
+struct OverlayDriverRefreshFailure {
+  std::wstring_view check;
+  // Present only at an elapsed-time guard. 255 also represents any larger value.
+  std::optional<uint64_t> elapsed_ms{};
+};
 // Thrown only inside the never-shipped finite driver. Exported solely so pure tests can classify them.
-struct DriverFailure { std::wstring reason; };
+struct DriverFailure { std::wstring reason; std::optional<OverlayDriverRefreshFailure> refresh{}; };
 struct DriverSkip { std::wstring reason; };
 // Closed failure-only locations of the finite Stop path. Tracking is a plain byte store, never a call.
 // dpi also covers the mode and nonce check before the DPI call. dpi and parent precede the stop-mode
@@ -128,6 +133,7 @@ struct OverlayDriverResult {
   std::wstring stage, cause;
   // Emitted only beside stage and cause, and only when every fact is in range and coherent.
   std::optional<OverlayDriverUiaFailure> uia;
+  std::optional<OverlayDriverRefreshFailure> refresh{};
   int exit_code() const noexcept;
   JsonObject wire() const;
 };

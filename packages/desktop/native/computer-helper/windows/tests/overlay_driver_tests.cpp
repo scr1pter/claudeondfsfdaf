@@ -373,6 +373,30 @@ size_t run_overlay_driver_tests() {
     require(skipped.skipped && !skipped.uia && !skipped.wire().HasKey(L"uia"), "overlay-driver.skip-never-carries-uia-detail");
   });
   test([] {
+    const auto legacy = overlay_driver_caught(OverlayDriverMode::stop, OverlayDriverStage::refresh, std::make_exception_ptr(DriverFailure{L"proof_changed"}));
+    require(legacy.exit_code() == 1 && legacy.wire().Size() == 7 && !legacy.wire().HasKey(L"refresh"), "overlay-driver.refresh-legacy-keys");
+    for (const auto& refresh : {OverlayDriverRefreshFailure{L"root-equality"}, OverlayDriverRefreshFailure{L"window-current-foreground"},
+           OverlayDriverRefreshFailure{L"observation-expired", 50}, OverlayDriverRefreshFailure{L"pre-post-expired", 255}}) {
+      const auto error = std::make_exception_ptr(DriverFailure{L"proof_changed", refresh});
+      const auto value = overlay_driver_caught(OverlayDriverMode::stop, OverlayDriverStage::refresh, error);
+      const auto wire = value.wire();
+      const auto detail = wire.GetNamedObject(L"refresh");
+      require(value.exit_code() == 1 && wire.Size() == 8 && named(wire, L"stage") == L"refresh" &&
+        named(wire, L"cause") == L"driver_failure" && named(wire, L"reason") == L"proof_changed", "overlay-driver.refresh-preserves-failure");
+      require(named(detail, L"check") == refresh.check &&
+        (refresh.elapsed_ms ? detail.Size() == 2 && detail.GetNamedNumber(L"elapsedMs") == static_cast<double>(*refresh.elapsed_ms)
+                            : detail.Size() == 1 && !detail.HasKey(L"elapsedMs")), "overlay-driver.refresh-detail-is-closed");
+      require(!overlay_driver_caught(OverlayDriverMode::stop, OverlayDriverStage::post, error).wire().HasKey(L"refresh") &&
+        !overlay_driver_caught(OverlayDriverMode::launch_electron, OverlayDriverStage::refresh, error).wire().HasKey(L"refresh"), "overlay-driver.refresh-scope");
+    }
+    for (const auto& invalid : {OverlayDriverRefreshFailure{L"private"}, OverlayDriverRefreshFailure{L"window-current-request"},
+           OverlayDriverRefreshFailure{L"observation-expired"}, OverlayDriverRefreshFailure{L"observation-expired", 49},
+           OverlayDriverRefreshFailure{L"pre-post-expired", 256}, OverlayDriverRefreshFailure{L"quiet", 50}}) {
+      const auto value = overlay_driver_caught(OverlayDriverMode::stop, OverlayDriverStage::refresh, std::make_exception_ptr(DriverFailure{L"proof_changed", invalid}));
+      require(value.exit_code() == 1 && !value.wire().HasKey(L"refresh"), "overlay-driver.refresh-drops-incoherent-detail");
+    }
+  });
+  test([] {
     require(!overlay_driver_uia_stage(WindowsUiaPhase::none) && !overlay_driver_uia_stage(static_cast<WindowsUiaPhase>(windows_uia_phases.size())), "overlay-driver.uia-unknown-phases-have-no-stage");
     for (size_t index = 1; index < windows_uia_phases.size(); ++index) {
       const auto stage = overlay_driver_uia_stage(static_cast<WindowsUiaPhase>(index));

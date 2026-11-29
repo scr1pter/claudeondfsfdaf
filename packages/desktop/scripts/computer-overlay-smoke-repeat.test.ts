@@ -6,6 +6,7 @@ import {
   COMPUTER_SMOKE_FAILURE_MARK,
   COMPUTER_SMOKE_MARK,
   COMPUTER_SMOKE_NATIVE_MARK,
+  parseComputerSmokeDriverResultFrame,
   type ComputerSmokeCheck,
 } from "./computer-overlay-smoke-report"
 
@@ -59,6 +60,52 @@ test("counts only the closed, observed first-root signature and validated native
     cause: "core_failure:changed",
     uia: null,
   })
+})
+
+test("preserves closed Windows refresh checks without changing legacy failure classification", () => {
+  const stop = { ok: false, reason: "proof_changed", stage: "refresh", cause: "driver_failure" }
+  const frame = { id: 1, protocol: 1, check: "native-os-stop", ...stop }
+  const observation = (result: Record<string, unknown>) =>
+    observeComputerStop({ ...failed("refresh"), stdout: `${driver(result, 1)}\n${failedReport}\n` })
+  expect(parseComputerSmokeDriverResultFrame(frame, "win32")).toEqual({ stage: "refresh", cause: "driver_failure" })
+  expect(observation(stop)).toEqual({
+    status: "failed",
+    stage: "refresh",
+    cause: "driver_failure",
+    uia: null,
+    reason: "native_proof_invalid",
+  })
+  for (const refresh of [
+    { check: "root-equality" },
+    { check: "window-current-foreground" },
+    { check: "observation-expired", elapsedMs: 50 },
+    { check: "pre-post-expired", elapsedMs: 255 },
+  ]) {
+    expect(parseComputerSmokeDriverResultFrame({ ...frame, refresh }, "win32")).toEqual({
+      stage: "refresh",
+      cause: "driver_failure",
+      refresh,
+    })
+    expect(observation({ ...stop, refresh })).toEqual({ ...observation(stop), refresh })
+    expect(() => parseComputerSmokeDriverResultFrame({ ...frame, refresh }, "darwin")).toThrow()
+  }
+  for (const invalid of [
+    { refresh: { check: "observation-expired" } },
+    { refresh: { check: "pre-post-expired", elapsedMs: 49 } },
+    { refresh: { check: "pre-post-expired", elapsedMs: 256 } },
+    { refresh: { check: "pre-post-expired", elapsedMs: 50.1 } },
+    { refresh: { check: "quiet", elapsedMs: 50 } },
+    { refresh: { check: "window-current-request" } },
+    { refresh: { check: "unknown", raw: "private" } },
+    { refresh: { check: "files", raw: "private" } },
+    { refresh: { check: "files" }, stage: "post" },
+    { refresh: { check: "files" }, reason: "native_failure" },
+    { refresh: { check: "files" }, cause: "std_exception" },
+    { refresh: { check: "files" }, uia },
+  ]) {
+    expect(() => parseComputerSmokeDriverResultFrame({ ...frame, ...invalid }, "win32")).toThrow()
+    expect(observation({ ...stop, ...invalid }).status).toBe("invalid")
+  }
 })
 
 test("reports which first root attempt failed without changing its classification", () => {

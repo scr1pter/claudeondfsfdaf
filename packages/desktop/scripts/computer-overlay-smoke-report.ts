@@ -644,20 +644,41 @@ export type ComputerSmokeDriverUiaFailure = {
   hresult: (typeof COMPUTER_SMOKE_DRIVER_UIA_HRESULTS)[number]
   rootAttempt?: "initial" | "replacement"
 }
+const COMPUTER_SMOKE_REFRESH_CHECKS = [
+  "root-equality",
+  "element-equality",
+  "bounds-equality",
+  "name-equality",
+  "observation-expired",
+  "files",
+  "bootstrap-owner",
+  "quiet",
+  "guardian-alive",
+  "pre-post-expired",
+  ...COMPUTER_SMOKE_DRIVER_STAGES.filter(
+    (stage) =>
+      (stage === "window-current" || stage.startsWith("window-current-")) && stage !== "window-current-request",
+  ),
+] as const
+export type ComputerSmokeDriverRefreshFailure = {
+  check: (typeof COMPUTER_SMOKE_REFRESH_CHECKS)[number]
+  elapsedMs?: number
+}
 export type ComputerSmokeDriverFailure = {
   stage: ComputerSmokeDriverStage
   cause: ComputerSmokeDriverCause
   uia?: ComputerSmokeDriverUiaFailure
+  refresh?: ComputerSmokeDriverRefreshFailure
 }
 
 /**
  * Reads the optional closed location of a coherent, unskipped Windows Stop driver failure. It is a
  * location only: it grants no pass, skip, retry or authority and never changes a reason or an exit.
- * stage and cause together or neither, and uia only beside them; anything else throws, which the caller treats as
- * invalid native evidence.
+ * Stage and cause travel together. Optional detail is valid only beside them.
  */
 export function computerSmokeDriverFailure(value: Record<string, unknown>): ComputerSmokeDriverFailure | undefined {
-  if (value.stage === undefined && value.cause === undefined && value.uia === undefined) return undefined
+  if (value.stage === undefined && value.cause === undefined && value.uia === undefined && value.refresh === undefined)
+    return undefined
   if (
     value.ok !== false ||
     value.skipped !== undefined ||
@@ -668,14 +689,43 @@ export function computerSmokeDriverFailure(value: Record<string, unknown>): Comp
     typeof value.cause !== "string" ||
     !(COMPUTER_SMOKE_DRIVER_CAUSES as readonly string[]).includes(value.cause) ||
     // Every cause other than a driver failure is a caught native exception, which reports native_failure.
-    (value.cause !== "driver_failure" && value.reason !== "native_failure")
+    (value.cause !== "driver_failure" && value.reason !== "native_failure") ||
+    (value.refresh !== undefined &&
+      (value.stage !== "refresh" ||
+        value.cause !== "driver_failure" ||
+        value.reason !== "proof_changed" ||
+        value.uia !== undefined))
   )
     throw new Error("The native driver failure location is invalid.")
   return {
     stage: value.stage as ComputerSmokeDriverStage,
     cause: value.cause as ComputerSmokeDriverCause,
     ...(value.uia === undefined ? {} : { uia: computerSmokeDriverUiaFailure(value.uia) }),
+    ...(value.refresh === undefined ? {} : { refresh: computerSmokeDriverRefreshFailure(value.refresh) }),
   }
+}
+
+function computerSmokeDriverRefreshFailure(value: unknown): ComputerSmokeDriverRefreshFailure {
+  if (
+    !record(value) ||
+    !exact(value, ["check", "elapsedMs"]) ||
+    typeof value.check !== "string" ||
+    !(COMPUTER_SMOKE_REFRESH_CHECKS as readonly string[]).includes(value.check)
+  )
+    throw new Error("The native Stop refresh check is invalid.")
+  const check = value.check as ComputerSmokeDriverRefreshFailure["check"]
+  if (check === "observation-expired" || check === "pre-post-expired") {
+    if (
+      typeof value.elapsedMs !== "number" ||
+      !Number.isInteger(value.elapsedMs) ||
+      value.elapsedMs < 50 ||
+      value.elapsedMs > 255
+    )
+      throw new Error("The native Stop refresh elapsed time is invalid.")
+    return { check, elapsedMs: value.elapsedMs }
+  }
+  if (value.elapsedMs !== undefined) throw new Error("The native Stop refresh check cannot include elapsed time.")
+  return { check }
 }
 
 // An attempt label is optional on the first root only. A healthy actor cannot name an expiry side.
@@ -717,7 +767,7 @@ export function parseComputerSmokeDriverResultFrame(value: Record<string, unknow
     !exact(
       value,
       platform === "win32"
-        ? ["id", "ok", "protocol", "check", "skipped", "reason", "capture", "stage", "cause", "uia"]
+        ? ["id", "ok", "protocol", "check", "skipped", "reason", "capture", "stage", "cause", "uia", "refresh"]
         : ["id", "ok", "protocol", "check", "skipped", "reason", "capture"],
     )
   )
@@ -832,7 +882,7 @@ export function parseComputerSmokeNativeDiagnostic(line: string, platform?: stri
       !exact(
         value,
         stop && platform === "win32"
-          ? ["ok", "skipped", "reason", "stage", "cause", "uia"]
+          ? ["ok", "skipped", "reason", "stage", "cause", "uia", "refresh"]
           : ["ok", "skipped", "reason"],
       ) ||
       typeof value.ok !== "boolean" ||

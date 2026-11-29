@@ -12,6 +12,7 @@ import {
   parseComputerSmokeNativeDiagnostic,
   parseComputerSmokeReport,
   type ComputerSmokeDriverCause,
+  type ComputerSmokeDriverRefreshFailure,
   type ComputerSmokeDriverStage,
   type ComputerSmokeDriverUiaFailure,
 } from "./computer-overlay-smoke-report"
@@ -37,6 +38,7 @@ type Observation = {
   stage: ComputerSmokeDriverStage | null
   uia: ComputerSmokeDriverUiaFailure | null
   cause?: ComputerSmokeDriverCause
+  refresh?: ComputerSmokeDriverRefreshFailure
   reason?: string
 }
 
@@ -118,6 +120,7 @@ export function observeComputerStop(result: SmokeProcess): Observation {
       stage: stop.stage ?? null,
       uia: stop.uia ?? null,
       ...(stop.cause ? { cause: stop.cause } : {}),
+      ...(stop.refresh ? { refresh: stop.refresh } : {}),
       reason: check.reason,
     }
   } catch {

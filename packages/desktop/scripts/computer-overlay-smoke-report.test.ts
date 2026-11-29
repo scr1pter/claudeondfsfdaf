@@ -704,7 +704,7 @@ test("Windows driver diagnostic enums match the native allowlists exactly", asyn
   expect(COMPUTER_SMOKE_DRIVER_CAUSES).not.toContain("driver_skip")
 })
 
-test("initial Windows window diagnostics preserve predicate order and leave final posting guards uninstrumented", async () => {
+test("Windows window diagnostics preserve predicate order and leave the posting callback uninstrumented", async () => {
   const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
   const driver = await readFile(path.join(native, "overlay_driver.cpp"), "utf8")
   const current = driver.slice(driver.indexOf("bool window_current("), driver.indexOf("struct StopElement"))
@@ -783,10 +783,22 @@ test("initial Windows window diagnostics preserve predicate order and leave fina
     "if (!valid_overlay_stop_request(observed_request)) { stage = Stage::window_current_request; invalid(); }",
   )
   expect(driver.match(/window_current\(observed_request, parent, window, life, &stage\)/g)).toHaveLength(1)
-  expect(driver.match(/window_current\(observed_request, parent, window, life\)/g)).toHaveLength(2)
-  expect(driver).toContain(
-    "window_current(observed_request, parent, window, life) && backend.quiet() && guardian->alive() && GetTickCount64() - prepared < 50",
-  )
+  expect(driver.match(/window_current\(observed_request, parent, window, life, &window_stage\)/g)).toHaveLength(1)
+  expect(driver.match(/window_current\(observed_request, parent, window, life\)/g)).toHaveLength(1)
+  const refresh = driver.slice(driver.indexOf("stage = Stage::refresh;"), driver.indexOf("stage = Stage::post;"))
+  const finalChecks = [
+    "refresh_stop(uia, window, observed_request, element",
+    'require_refresh(files.current(), L"files")',
+    'require_refresh(windows_owner_current(bootstrap), L"bootstrap-owner")',
+    "window_current(observed_request, parent, window, life, &window_stage)",
+    "error.refresh = OverlayDriverRefreshFailure{overlay_driver_stage_name(window_stage)}",
+    'require_refresh(backend.quiet(), L"quiet")',
+    'require_refresh(guardian->alive(), L"guardian-alive")',
+    'require_refresh_age(GetTickCount64() - prepared, L"pre-post-expired")',
+  ].map((step) => refresh.indexOf(step))
+  expect(finalChecks.every((index) => index >= 0)).toBe(true)
+  expect(finalChecks).toEqual([...finalChecks].sort((left, right) => left - right))
+  expect(refresh.match(/GetTickCount64\(\)/g)).toHaveLength(1)
   expect(driver).toContain(
     "!window_current(observed_request, parent, window, life) || !guardian->alive() || GetTickCount64() - prepared >= 50",
   )

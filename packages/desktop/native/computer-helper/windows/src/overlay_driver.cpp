@@ -33,6 +33,13 @@ static_assert(overlay_driver_identity::kElectronVersion == "42.11.4");
 constexpr size_t frame_limit = 8192;
 [[noreturn]] void invalid(std::wstring reason = L"proof_changed") { throw DriverFailure{std::move(reason)}; }
 void require(bool value, std::wstring reason = L"proof_changed") { if (!value) invalid(std::move(reason)); }
+void require_refresh(bool value, std::wstring_view check) {
+  if (!value) throw DriverFailure{L"proof_changed", OverlayDriverRefreshFailure{check}};
+}
+void require_refresh_age(uint64_t elapsed, std::wstring_view check) {
+  if (elapsed >= 50)
+    throw DriverFailure{L"proof_changed", OverlayDriverRefreshFailure{check, (std::min)(elapsed, uint64_t{255})}};
+}
 bool keys(const JsonObject& value, const std::set<std::wstring>& expected) {
   if (value.Size() != expected.size()) return false;
   for (const auto& entry : value) if (!expected.contains(std::wstring(entry.Key()))) return false;
@@ -184,8 +191,7 @@ std::wstring caption(HWND window, OverlayDriverStage* diagnostic = nullptr) { wc
 WindowsRect bounds(HWND window, OverlayDriverStage* diagnostic = nullptr) { RECT rect{}; const auto observed = GetWindowRect(window, &rect); if (observed == FALSE && diagnostic) *diagnostic = OverlayDriverStage::window_current_bounds; require(observed != FALSE); return {rect.left, rect.top, int64_t(rect.right) - rect.left, int64_t(rect.bottom) - rect.top}; }
 POINT point(const OverlayStopRequest& request) { return {static_cast<LONG>(request.stop_bounds.x + request.stop_bounds.width / 2), static_cast<LONG>(request.stop_bounds.y + request.stop_bounds.height / 2)}; }
 bool window_current(const OverlayStopRequest& request, const WindowsOwner& parent, const WindowsWindow& expected, const std::shared_ptr<Lifetime>& life, OverlayDriverStage* diagnostic = nullptr) {
-  // Only the initial pre-arm check supplies diagnostic. Store one closed bucket on its first failed
-  // predicate; final refresh/post checks retain the same queries, short-circuit order and deadline.
+  // Store one closed bucket only at the first failed predicate, without changing the window queries.
   if (!life->current() || std::chrono::steady_clock::now() >= life->deadline) { if (diagnostic) *diagnostic = OverlayDriverStage::window_current_lifetime; return false; }
   if (!windows_owner_current(parent)) { if (diagnostic) *diagnostic = OverlayDriverStage::window_current_owner; return false; }
   if (!windows_window_current(expected)) { if (diagnostic) *diagnostic = OverlayDriverStage::window_current_window; return false; }
@@ -270,7 +276,11 @@ uint64_t refresh_stop(const WindowsUiaBackend& uia, const WindowsWindow& window,
                       std::optional<OverlayDriverUiaFailure>& failure) {
   const auto started = GetTickCount64(); const auto current = observe_stop(uia, window, request, stage, diagnostic, OverlayDriverLookup::refresh, failure);
   stage = OverlayDriverStage::refresh;
-  require(uia.equal(current.root, expected.root) && uia.equal(current.element, expected.element) && current.security.bounds == expected.security.bounds && current.name.text == expected.name.text && GetTickCount64() - started < 50);
+  require_refresh(uia.equal(current.root, expected.root), L"root-equality");
+  require_refresh(uia.equal(current.element, expected.element), L"element-equality");
+  require_refresh(current.security.bounds == expected.security.bounds, L"bounds-equality");
+  require_refresh(current.name.text == expected.name.text, L"name-equality");
+  require_refresh_age(GetTickCount64() - started, L"observation-expired");
   return started;
 }
 // Each store below names the next fallible step for a failed result frame. They are plain enum
@@ -324,7 +334,19 @@ OverlayDriverResult click_stop(const OverlayDriverOptions& options, const std::s
       require(backend.post({InputEventKind::move, *selected, {}, 0, 0, backend.tag}, current) == InputPostResult::accepted, L"input_post_failed");
     }
     stage = Stage::refresh; const auto prepared = refresh_stop(uia, window, observed_request, element, stage, uia_diagnostic, uia_failure);
-    require(files.current() && windows_owner_current(bootstrap) && window_current(observed_request, parent, window, life) && backend.quiet() && guardian->alive() && GetTickCount64() - prepared < 50); stage = Stage::post;
+    require_refresh(files.current(), L"files");
+    require_refresh(windows_owner_current(bootstrap), L"bootstrap-owner");
+    auto window_stage = Stage::window_current;
+    try {
+      require(window_current(observed_request, parent, window, life, &window_stage));
+    } catch (DriverFailure& error) {
+      error.refresh = OverlayDriverRefreshFailure{overlay_driver_stage_name(window_stage)};
+      throw;
+    }
+    require_refresh(backend.quiet(), L"quiet");
+    require_refresh(guardian->alive(), L"guardian-alive");
+    require_refresh_age(GetTickCount64() - prepared, L"pre-post-expired");
+    stage = Stage::post;
     const auto outcome = backend.post({InputEventKind::button_down, point(observed_request), release, 0, 0, backend.tag}, [&] {
       if (!files.current() || !windows_owner_current(bootstrap) || !window_current(observed_request, parent, window, life) || !guardian->alive() || GetTickCount64() - prepared >= 50) return false;
       attempted = true; return true;
@@ -476,6 +498,21 @@ std::optional<JsonObject> uia_failure_wire(const OverlayDriverUiaFailure& value)
   }
   return result;
 }
+std::optional<JsonObject> refresh_failure_wire(const OverlayDriverRefreshFailure& value) {
+  constexpr std::array<std::wstring_view, 8> checks{L"root-equality", L"element-equality", L"bounds-equality", L"name-equality",
+    L"files", L"bootstrap-owner", L"quiet", L"guardian-alive"};
+  const auto window_first = overlay_driver_stages.begin() + static_cast<size_t>(OverlayDriverStage::window_current_lifetime);
+  const auto window_end = overlay_driver_stages.begin() + static_cast<size_t>(OverlayDriverStage::window_current_desktop) + 1;
+  const auto age_check = value.check == L"observation-expired" || value.check == L"pre-post-expired";
+  if (age_check) {
+    if (!value.elapsed_ms || *value.elapsed_ms < 50 || *value.elapsed_ms > 255) return {};
+  } else if (value.elapsed_ms || (std::find(checks.begin(), checks.end(), value.check) == checks.end() &&
+      value.check != L"window-current" && std::find(window_first, window_end, value.check) == window_end)) return {};
+  JsonObject result;
+  result.Insert(L"check", JsonValue::CreateStringValue(winrt::hstring(value.check)));
+  if (value.elapsed_ms) result.Insert(L"elapsedMs", JsonValue::CreateNumberValue(static_cast<double>(*value.elapsed_ms)));
+  return result;
+}
 }
 
 std::optional<POINT> overlay_driver_move_probe_point(const WindowsRect& bounds, POINT cursor) noexcept {
@@ -607,7 +644,11 @@ OverlayDriverResult overlay_driver_caught(OverlayDriverMode mode, OverlayDriverS
   auto result = diagnosed(L"native_failure", L"unknown");
   try { if (error) std::rethrow_exception(error); }
   catch (const DriverSkip& skip) { result = {false, true, skip.reason}; }
-  catch (const DriverFailure& driver) { result = mode == OverlayDriverMode::launch_electron && driver.reason == L"medium_token_unavailable" ? OverlayDriverResult{false, true, driver.reason} : diagnosed(driver.reason, L"driver_failure"); }
+  catch (const DriverFailure& driver) {
+    result = mode == OverlayDriverMode::launch_electron && driver.reason == L"medium_token_unavailable" ? OverlayDriverResult{false, true, driver.reason} : diagnosed(driver.reason, L"driver_failure");
+    if (mode == OverlayDriverMode::stop && stage == OverlayDriverStage::refresh && driver.reason == L"proof_changed")
+      result.refresh = driver.refresh;
+  }
   catch (const Failure& core_error) { result = diagnosed(L"native_failure", L"core_failure:" + windows_privileged_native_code(core_error.code)); }
   // A core ProtocolError carries the same closed code list; it must precede its std::exception base.
   catch (const ProtocolError& protocol) { result = diagnosed(L"native_failure", L"core_failure:" + windows_privileged_native_code(protocol.code)); }
@@ -630,6 +671,8 @@ JsonObject OverlayDriverResult::wire() const {
   if (coherent && !ok && !skipped && overlay_driver_stage(stage) && overlay_driver_cause(cause) && (cause == L"driver_failure" || reason == L"native_failure")) {
     result.Insert(L"stage", JsonValue::CreateStringValue(stage)); result.Insert(L"cause", JsonValue::CreateStringValue(cause));
     if (uia) if (const auto detail = uia_failure_wire(*uia)) result.Insert(L"uia", *detail);
+    if (refresh && !uia && stage == L"refresh" && cause == L"driver_failure" && reason == L"proof_changed")
+      if (const auto detail = refresh_failure_wire(*refresh)) result.Insert(L"refresh", *detail);
   }
   return result;
 }
