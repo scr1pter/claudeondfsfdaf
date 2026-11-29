@@ -69,7 +69,7 @@ The background title cases run locally.
 
 ## Left for others
 
-- `connected-workspace-release.md` still lists "The read-deny alias gap" as open. This branch carries #128's alias fix (`234ced66a`). #128 owns that item and its docs, so this run did not edit the line. Update it when #128 lands.
+- `connected-workspace-release.md` still lists "The read-deny alias gap" as open. This branch carries #128's alias fix (`234ced66a`). #128 owns that item and its docs, so this run did not edit the line. Update it when #128 lands. *2026-11-29:* #128 has landed, and this branch now records the closure there and in integration-runtime-boundaries.md (see below).
 
 ## 2026-11-29: merge main, independent review and fixes
 
@@ -77,10 +77,10 @@ The background title cases run locally.
 
 An independent review of this PR's own change, on top of #128's head and main, ran with three skeptics per finding. It confirmed one blocking and four minor findings, plus three nits. All are fixed in the commit after this merge:
 
-- **The new smoke-fixture test failed on Windows** (blocking). Git for Windows prints `--show-toplevel` with forward slashes and long folder names, so the string check against `path.join` failed on every Windows engine shard. The test now compares both paths through `realpathSync.native`.
+- **The new smoke-fixture test failed on Windows** (blocking). Git for Windows prints `--show-toplevel` with forward slashes and long folder names, so the string check against `path.join` would fail in whichever Windows engine shard runs the file (each test file runs in one shard). The test now compares both paths through `realpathSync.native`.
 - **"Outside Git" was only "discovery found no repository"** (two minor findings, one cause). Discovery gives the same context when Git refuses a checkout (another owner, no git on PATH) and when a repository is made after the folder opened. Such folders were told to "Open a Git repository", and a review of an isolated task's verified worktree was refused at admission, although `ConnectGit.use` exempts task reviews. `ConnectGit.nonRepository` now also needs no `.git` from the folder up to the root, checked when asked. A `.git` that cannot be checked counts as found. Those folders keep their behavior from before this PR: VectorScope is listed ready, and a review is refused later or runs on the task's worktree. Tests: git.test.ts, "the non-Git reason requires the selected instance's directory, global project, no Git VCS and no .git up the tree" (now in a real plain folder, plus a folder with `.git` and a subfolder of one), and vectorscope.test.ts, "a folder that has a .git since it opened is not called a non-Git folder". Both fail with the `.git` check turned off.
-- **CN-11 and CN-13 still described the held hand-off behavior** (minor). This PR refuses a list-only member before any ledger row or job. The deviations log now says so under both, and under CN-13's "Safe by default".
-- **Where the pre-consent refusal comes from** (nit). Admission checks the member's readiness before consent. `ConnectGit.use` gives the same reason after consent, as a second barrier. Fix 2 and the lead ruling above now say so.
+- **CN-11 and CN-13 still described the held hand-off behavior** (two minor findings, one item). This PR refuses a list-only member before any ledger row or job. The deviations log now says so under both, and under CN-13's "Safe by default".
+- **Where the pre-consent refusal comes from** (two nits, one item). Admission checks the member's readiness before consent. `ConnectGit.use` gives the same reason after consent, as a second barrier. Fix 2 and the lead ruling above now say so.
 - **CW-08 "Left open" (3)** (nit). The deviations log and the handoff now record that this PR closes it.
 
 `REVIEW_PIPELINE_SOURCES` is `0e58fa9120a06dd3`. `REVIEW_PIPELINE_REVISION` stays 5: the change decides which folders are refused before a review, not what a review finds or posts.
@@ -91,3 +91,10 @@ An independent review of this PR's own change, on top of #128's head and main, r
 - as root: node-smoke-fixture 3, hub 56, hands 11, github-agent 12, owner 8 and tool/connect 26 pass
 - core model-evidence: 37 pass
 - `bun typecheck` is clean for core and engine.
+
+## 2026-11-29: after #128 landed
+
+- **Merge.** `d0835c31f` merges `origin/main` at `291a7b457`, which includes #128. The only conflict was `REVIEW_PIPELINE_SOURCES`, which is now `32c9e7d9b40c8d9b`, the digest the pin test prints. `REVIEW_PIPELINE_REVISION` stays 5. This branch's diff against main is now only its own change.
+- **Review of the fix commit.** An independent review of `512754b0d` alone, with three skeptics per finding, found no code problem. It confirmed two wording nits in the section above (the finding count, and "every Windows engine shard"), fixed in the next commit.
+- **The read-deny alias gap is closed by #128.** #128 resolves each absolute read rule's literal path with realpath and maps it onto the repository, so a deny written through an alias of the repository applies (engine `test/connect/hub.test.ts`, "a rule-only subtree alias blocks its matching files before consent" and the other alias cases). connected-workspace-release.md §1.3 and integration-runtime-boundaries.md now say so. Two limits stay recorded: a rule in a folder Vector may not enter keeps only its literal spelling, and Windows 8.3 short names are covered only as far as the platform's realpath expands them, which was not checked on Windows here.
+- **Runs on `d0835c31f`** (one file at a time): as uid 1000, git 13, vectorscope 44 (1 skip), background 16, fix 13 and loop 2 pass; as root, node-smoke-fixture 3, hub 57, hands 11, github-agent 12, owner 8, tool/connect 26 and everywhere/offline-shell 18 (2 skip) pass; core model-evidence 37 and connect/frame 12 pass. `bun typecheck` is clean for core and engine.
