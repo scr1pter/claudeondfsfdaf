@@ -1,6 +1,7 @@
 export * as EverywhereSession from "./everywhere-session"
 
 import { Effect, Option, Schema } from "effect"
+import { KeyedMutex } from "@vectordevai/core/effect/keyed-mutex"
 import { EverywhereSessionWire } from "@vectordevai/core/everywhere/session-binding"
 import { unattendedMetadata, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
 import { Config } from "@/config/config"
@@ -22,6 +23,7 @@ type Placement = typeof UnattendedRecords.Placed.Type
 const matches = (left: Placement, right: Placement) =>
   left.jid === right.jid &&
   left.directory === right.directory &&
+  left.seed === right.seed &&
   left.project === right.project &&
   left.branch === right.branch &&
   left.base === right.base &&
@@ -37,13 +39,21 @@ export const make = Effect.gen(function* () {
   const config = yield* Config.Service
   const sessions = yield* Session.Service
   const path = yield* EverywherePreferences.StatePath
+  // Attempts for one job run one at a time, so a retry after a lost reply waits for the attempt still in flight and
+  // then finds its receipt, instead of failing on that attempt's exclusive intent.
+  const creating = KeyedMutex.makeUnsafe<string>()
 
   const create = Effect.fn("EverywhereSession.create")(function* (
     input: unknown,
   ): Effect.fn.Return<EverywhereSessionWire.Result, Error> {
     const decoded = Schema.decodeUnknownOption(EverywhereSessionWire.Request)(input)
     if (Option.isNone(decoded)) return refused
-    const request = decoded.value
+    return yield* creating.withLock(decoded.value.jid)(bind(decoded.value))
+  })
+
+  const bind = Effect.fnUntraced(function* (
+    request: typeof EverywhereSessionWire.Request.Type,
+  ): Effect.fn.Return<EverywhereSessionWire.Result, Error> {
     const placed = yield* worktree.withUnattendedPlacement(request, Effect.succeed)
     if (!placed || Config.lockedKeys().includes("everywhere")) return refused
     const loaded = (yield* store.loaded()).filter((item) => item.project.id === placed.project)
@@ -51,7 +61,7 @@ export const make = Effect.gen(function* () {
     // The creator must never bootstrap a checkout or use a context from another listener.
     const instance = loaded.find((item) => item.directory === placed.directory)
     if (!instance) return refused
-    const parent = yield* Worktree.canonicalPath(instance.project.worktree)
+    const parent = yield* Worktree.canonicalPath(placed.seed)
     if (!parent) return refused
     const paths = yield* Effect.forEach(loaded, (item) => Worktree.canonicalPath(item.directory))
     const checkout = loaded[paths.indexOf(parent)]

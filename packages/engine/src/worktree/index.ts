@@ -678,6 +678,7 @@ const layer: Layer.Layer<
               project: ctx.project.id,
               jid: input.jid,
               directory: placed,
+              seed: checkout,
               branch: input.branch,
               base: input.base,
               common: commonKey,

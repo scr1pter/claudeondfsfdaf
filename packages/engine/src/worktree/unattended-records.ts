@@ -24,6 +24,9 @@ export const Reservation = Schema.Struct({
 export const Placed = Schema.Struct({
   ...Reservation.fields,
   directory: EverywhereSessionWire.Placement.fields.directory,
+  // The listed checkout createUnattended verified and seeded from. The project row's worktree is the first checkout
+  // ever opened for the project ID, which another clone, a moved folder or a linked worktree can share.
+  seed: Schema.String,
   common: Schema.String,
   gitDirectory: Schema.String,
   directoryIdentity: Schema.String,
@@ -110,10 +113,10 @@ export const read = <S extends typeof Reservation | typeof Placed | typeof Bound
       try {
         const actual = await handle.stat()
         if (!actual.isFile() || !same(entry, actual) || entry.size !== actual.size) throw refused()
-        const { buffer, bytesRead } = await handle.read(Buffer.alloc(actual.size + 1), 0, actual.size + 1, 0)
-        if (bytesRead !== actual.size) throw refused()
-        const decoded = Schema.decodeUnknownOption(schema)(
-          JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, bytesRead))),
+        const chunk = await handle.read(Buffer.alloc(actual.size + 1), 0, actual.size + 1, 0)
+        if (chunk.bytesRead !== actual.size) throw refused()
+        const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(schema))(
+          new TextDecoder("utf-8", { fatal: true }).decode(chunk.buffer.subarray(0, chunk.bytesRead)),
         )
         if (Option.isNone(decoded)) throw refused()
         // A retry may see the link from an attempt interrupted before its directory sync completed.
