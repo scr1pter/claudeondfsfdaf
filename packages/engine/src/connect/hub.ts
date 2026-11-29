@@ -2233,8 +2233,14 @@ function literalRulePrefixes(root: string, rules: PermissionV1.Ruleset) {
 async function literalRuleOrigins(root: string, prefixes: ReadonlyMap<string, readonly string[]>) {
   const origins = new Map<string, ReadOrigin>()
   for (const [alias, patterns] of prefixes) {
-    const canonical = await resolveRulePath(alias)
-    if (Wildcard.match(canonical, alias)) continue
+    // Vector cannot resolve a rule in a folder it may not enter, so it cannot learn which files an alias there points to.
+    // As on main, which resolved no rule paths, the rule keeps only its literal spelling. Refusing instead would let any
+    // such rule block every review. A dangling or looping alias still refuses the review.
+    const canonical = await resolveRulePath(alias).catch((error: unknown) => {
+      if (denied(error)) return undefined
+      throw error
+    })
+    if (canonical === undefined || Wildcard.match(canonical, alias)) continue
     if (FSUtil.contains(root, canonical)) {
       origins.set(alias, { alias, canonical })
       continue
@@ -2393,6 +2399,11 @@ function readRule(rule: PermissionV1.Rule) {
 function gone(error: unknown) {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined
   return code === "ENOENT" || code === "ENOTDIR"
+}
+
+function denied(error: unknown) {
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined
+  return code === "EACCES" || code === "EPERM"
 }
 
 async function exists(target: string) {
