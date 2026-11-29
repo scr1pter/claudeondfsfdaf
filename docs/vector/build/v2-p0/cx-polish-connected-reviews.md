@@ -7,7 +7,7 @@ Branch `cx-polish-connected-reviews`, cut from origin/polish-connected-reviews `
 **What the PR does (Codex's code, verified here).**
 
 1. **A finished background review kept the title "VectorScope review: in the background"** (connected-workspace-release.md, CW-08 "Left open" (3)). `ConnectFrame.titleOf` (moved from `tool/connect.ts` to `core/src/connect/frame.ts`, which the tool now re-exports) gives the terminal title. When a background run ends, `connect/hub.ts` passes it to `patchPart` in `tool/subagent-lifecycle.ts`, which writes it to a completed tool part under the same part lock as the run metadata. The part's original output and the note delivery are unchanged. Cards stored before this change are not rewritten.
-2. **A folder outside Git listed VectorScope as ready and asked for consent before failing** (`connect/git.ts`, `connect/adapters/vectorscope.ts`). `ConnectGit.nonRepository` matches only the exact context project discovery builds for a non-Git folder: the selected instance's own directory, worktree `/`, the global project ID and no VCS. For that context the adapter lists VectorScope as `unavailable` with "Open a Git repository to use connected reviews.", and `ConnectGit.use` refuses a review with the same reason before any consent prompt. An empty Git checkout (global project ID, VCS `git`) stays ready. A folder reached through a link keeps the existing refusal.
+2. **A folder outside Git listed VectorScope as ready and asked for consent before failing** (`connect/git.ts`, `connect/adapters/vectorscope.ts`). `ConnectGit.nonRepository` matches only the exact context project discovery builds for a non-Git folder: the selected instance's own directory, worktree `/`, the global project ID and no VCS. For that context the adapter lists VectorScope as `unavailable` with "Open a Git repository to use connected reviews.". The hub's admission checks that before it asks for consent, so a review is refused with the same reason before any consent prompt. `ConnectGit.use` gives the same refusal to a direct caller; through the hub it runs only after consent, as a second barrier. *2026-11-29:* the predicate now also needs no `.git` from the folder up to the root (see "2026-11-29" below). An empty Git checkout (global project ID, VCS `git`) stays ready. A folder reached through a link keeps the existing refusal.
 3. **The native Node owner smoke used a plain folder** (`script/smoke-connect-node.ts`, `script/smoke-node-bundle.ts`, new `script/smoke-connect-fixture.ts`). After fix 2, that folder gets the early non-Git refusal instead of the consent prompt the smoke waits for. The smoke now creates a separate clean committed Git fixture (an empty template, a scrubbed Git environment and no remote) for approval, concurrent-start, peer-disconnect and directory lifecycle checks. It keeps the plain folder as a control and checks that this folder is refused before consent.
 
 **Codex's state.** The PR body reported the work done: 119 focused tests passed, and the Core and Engine typechecks were clean. It left the packaged Node bundle smoke to hosted CI. Every hosted job on the last head was cancelled after about 51 minutes, before any test ran, so there was no failing test to fix.
@@ -63,10 +63,31 @@ The background title cases run locally.
 
 ## Lead rulings
 
-- Codex's placement of the non-Git check stays as it is: one exact-context predicate, used by the adapter for the member list and by `ConnectGit.use` for the refusal. It is the narrowest option that closes the item. It changes nothing for empty Git checkouts or linked folders, and the generic hand-off path keeps its existing tests.
+- Codex's placement of the non-Git check stays as it is: one exact-context predicate, used by the adapter for the member list (which the hub's admission checks before consent) and by `ConnectGit.use` as a second barrier. It is the narrowest option that closes the item. It changes nothing for empty Git checkouts or linked folders, and the generic hand-off path keeps its existing tests.
 - The red-before proof uses both the stacked base and `origin/main`, because the branch also carries #128 and #159. Reverting to the stacked base isolates this PR's own change.
 - `REVIEW_PIPELINE_REVISION` stays at 5 and only the pinned source digest (`REVIEW_PIPELINE_SOURCES`) changes. The pipeline sources changed, but what a review finds or posts did not: the title fix only renames a finished background card, and the non-Git check refuses a review that could never have run. A bump would stop every certificate made before it from applying, with no change in review output to justify that.
 
 ## Left for others
 
 - `connected-workspace-release.md` still lists "The read-deny alias gap" as open. This branch carries #128's alias fix (`234ced66a`). #128 owns that item and its docs, so this run did not edit the line. Update it when #128 lands.
+
+## 2026-11-29: merge main, independent review and fixes
+
+`5a44edf1a` merges `origin/main` at `e4588fd7b`. The only conflict was `REVIEW_PIPELINE_SOURCES`. #128 is still open and will be merged into this branch once it lands on main.
+
+An independent review of this PR's own change, on top of #128's head and main, ran with three skeptics per finding. It confirmed one blocking and four minor findings, plus three nits. All are fixed in the commit after this merge:
+
+- **The new smoke-fixture test failed on Windows** (blocking). Git for Windows prints `--show-toplevel` with forward slashes and long folder names, so the string check against `path.join` failed on every Windows engine shard. The test now compares both paths through `realpathSync.native`.
+- **"Outside Git" was only "discovery found no repository"** (two minor findings, one cause). Discovery gives the same context when Git refuses a checkout (another owner, no git on PATH) and when a repository is made after the folder opened. Such folders were told to "Open a Git repository", and a review of an isolated task's verified worktree was refused at admission, although `ConnectGit.use` exempts task reviews. `ConnectGit.nonRepository` now also needs no `.git` from the folder up to the root, checked when asked. A `.git` that cannot be checked counts as found. Those folders keep their behavior from before this PR: VectorScope is listed ready, and a review is refused later or runs on the task's worktree. Tests: git.test.ts, "the non-Git reason requires the selected instance's directory, global project, no Git VCS and no .git up the tree" (now in a real plain folder, plus a folder with `.git` and a subfolder of one), and vectorscope.test.ts, "a folder that has a .git since it opened is not called a non-Git folder". Both fail with the `.git` check turned off.
+- **CN-11 and CN-13 still described the held hand-off behavior** (minor). This PR refuses a list-only member before any ledger row or job. The deviations log now says so under both, and under CN-13's "Safe by default".
+- **Where the pre-consent refusal comes from** (nit). Admission checks the member's readiness before consent. `ConnectGit.use` gives the same reason after consent, as a second barrier. Fix 2 and the lead ruling above now say so.
+- **CW-08 "Left open" (3)** (nit). The deviations log and the handoff now record that this PR closes it.
+
+`REVIEW_PIPELINE_SOURCES` is `0e58fa9120a06dd3`. `REVIEW_PIPELINE_REVISION` stays 5: the change decides which folders are refused before a review, not what a review finds or posts.
+
+**Runs after the fixes** (one file at a time):
+
+- as uid 1000, as CI runs them: git 13, vectorscope 44 (1 skip) and background 16 pass
+- as root: node-smoke-fixture 3, hub 56, hands 11, github-agent 12, owner 8 and tool/connect 26 pass
+- core model-evidence: 37 pass
+- `bun typecheck` is clean for core and engine.
