@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { devNull } from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 
@@ -15,8 +14,9 @@ export function connectSmokeGitEnvironment(directory: string, parent: NodeJS.Pro
     HOME: directory,
     USERPROFILE: directory,
     XDG_CONFIG_HOME: directory,
-    GIT_CONFIG_GLOBAL: devNull,
-    GIT_CONFIG_SYSTEM: devNull,
+    // Git for Windows reads "/dev/null" as its null device but cannot open os.devNull ("\\.\nul") as a config file.
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_ATTR_NOSYSTEM: "1",
     GIT_CONFIG_COUNT: "0",

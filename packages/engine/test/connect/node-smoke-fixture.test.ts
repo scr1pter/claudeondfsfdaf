@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { execFile } from "node:child_process"
 import { realpathSync } from "node:fs"
 import { access, mkdir, readFile, writeFile } from "node:fs/promises"
-import { devNull } from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { connectSmokeGitEnvironment, prepareConnectSmokeRepository } from "../../script/smoke-connect-fixture"
@@ -53,8 +52,8 @@ test("Git fixture children exclude inherited credentials, redirects, config and 
     HOME: "/fixture/home",
     USERPROFILE: "/fixture/home",
     XDG_CONFIG_HOME: "/fixture/home",
-    GIT_CONFIG_GLOBAL: devNull,
-    GIT_CONFIG_SYSTEM: devNull,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_ATTR_NOSYSTEM: "1",
     GIT_CONFIG_COUNT: "0",
