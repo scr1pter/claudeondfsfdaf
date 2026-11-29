@@ -848,8 +848,8 @@ it.instance(
         hits.length = 0
         const seen = gateway.seen.length
         for (const headers of callers) {
-          yield* send(loop, headers ? { headers } : {})
-          yield* send(codium, headers ? { headers } : {})
+          sentToRecorder(yield* send(loop, headers ? { headers } : {}))
+          expect(yield* send(codium, headers ? { headers } : {})).toBeUndefined()
         }
         return { generic: [...hits], plan: gateway.seen.slice(seen) }
       })
