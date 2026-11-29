@@ -10,7 +10,7 @@ import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
-import * as UnattendedSeccomp from "./unattended-seccomp"
+import { UnattendedSeccomp } from "./unattended-seccomp"
 
 export type Mechanism = "seatbelt" | "bubblewrap" | "none"
 
@@ -529,15 +529,19 @@ function unattendedEnvironment(env: NodeJS.ProcessEnv, searchPath: string): Node
   }
 }
 
-// Start the canonical file. Every ancestor must also be root-controlled, since a writable ancestor can replace it.
-function rootOnly(file: string) {
+// Start the canonical file. Every ancestor must also be root-controlled, since a writable ancestor can replace it. A
+// root folder others may write keeps its root-owned entries only with the sticky bit, as on the NixOS and Guix stores.
+// Each check uses lstat. The canonical path has no links, so another user who swaps their own entry in a sticky folder
+// for a link to a root folder shows up as a link or as their own entry, never as the root folder it points to.
+export function rootOnly(file: string) {
   try {
     const real = fs.realpathSync(file)
-    const info = fs.statSync(real)
+    const info = fs.lstatSync(real)
     if (!info.isFile() || info.uid !== 0 || (info.mode & 0o022) !== 0) return undefined
     for (let directory = path.dirname(real); ; directory = path.dirname(directory)) {
-      const parent = fs.statSync(directory)
-      if (!parent.isDirectory() || parent.uid !== 0 || (parent.mode & 0o022) !== 0) return undefined
+      const parent = fs.lstatSync(directory)
+      if (!parent.isDirectory() || parent.uid !== 0 || ((parent.mode & 0o022) !== 0 && (parent.mode & 0o1000) === 0))
+        return undefined
       if (directory === path.dirname(directory)) return real
     }
   } catch {

@@ -1202,6 +1202,32 @@ describe("checks before anything is asked", () => {
     }),
   )
 
+  it.instance("an absolute read rule in a folder the check may not enter does not refuse an unrelated review", () =>
+    Effect.gen(function* () {
+      // Permissions do not hold for root or on Windows, so there is nothing to check there.
+      if (process.platform === "win32" || process.getuid?.() === 0) return
+      const outside = yield* Effect.acquireRelease(
+        Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "connect-rule-denied-"))),
+        (directory) =>
+          Effect.promise(async () => {
+            await fs.chmod(path.join(directory, "locked"), 0o755).catch(() => undefined)
+            await fs.rm(directory, { recursive: true, force: true })
+          }),
+      )
+      const locked = path.join(outside, "locked")
+      yield* Effect.promise(() => fs.mkdir(path.join(locked, "inner"), { recursive: true }))
+      yield* Effect.promise(() => fs.chmod(locked, 0o000))
+      // The rule names a folder Vector may not enter, as /root/.ssh is for anyone but root.
+      const { directory, hub, requester } = yield* setup([
+        { permission: "read", pattern: "*", action: "allow" },
+        { permission: "read", pattern: path.join(locked, "inner", "*"), action: "deny" },
+      ])
+      const run = yield* hub.run({ request: review(requester.id, directory), call: asker() })
+      expect(run.result?.state).toBe("completed")
+      expect(seen).toHaveLength(1)
+    }),
+  )
+
   it.instance("Vector Local refuses a member that says it is ready but sends code to a provider, with no ask", () =>
     Effect.gen(function* () {
       const { directory, hub, requester } = yield* setup()
