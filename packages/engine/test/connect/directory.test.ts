@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn } from "bun:test"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { Clock, Deferred, Effect, Exit, Fiber, Layer, Option, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -433,6 +433,10 @@ it.instance(
       const old = now - ConnectDirectoryRequest.RETENTION_MS - 1
       const dead = BackgroundJobStore.open()
       const live = BackgroundJobStore.open()
+      const audience = yield* SessionAudience.Service
+      // A pid that existed and is gone, so only the machine or runtime check can keep the bindings that use it.
+      const exited = (process.platform === "win32" ? spawnSync("cmd", ["/c", "exit"]) : spawnSync("true")).pid
+      if (!exited) throw new Error("could not start a child process")
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           BackgroundJobStore.close(dead)
@@ -453,7 +457,7 @@ it.instance(
           if (admission.kind !== "reserved") throw new Error("The original directory request did not reserve")
           const anchor = yield* f.sessions.create({ internal: ConnectDirectory.INTERNAL })
           yield* f.requests.prepare(admission.token, anchor.id)
-          yield* (yield* SessionAudience.Service).fenceIsolation({ sessionID: anchor.id, actor: "owner" })
+          yield* audience.fenceIsolation({ sessionID: anchor.id, actor: "owner" })
           const token = yield* ConnectDirectory.issue({ sessionID: anchor.id, ...f.scope }, admission.claim.scope)
           const id = Connect.RunID.create()
           const run = {
@@ -521,8 +525,10 @@ it.instance(
         stalled,
         yield* seed({ owner: live }),
         yield* seed({ owner: live, status: "cancelled" }),
-        yield* seed({ owner: { ...dead, runtime: `${randomUUID()}:${randomUUID()}`, machine: randomUUID() } }),
-        yield* seed({ owner: { ...dead, runtime: "legacy-fixture" } }),
+        yield* seed({
+          owner: { ...dead, pid: exited, runtime: `${randomUUID()}:${randomUUID()}`, machine: randomUUID() },
+        }),
+        yield* seed({ owner: { ...dead, pid: exited, runtime: "legacy-fixture" } }),
         yield* seed({ owner: dead, mismatchedDigest: true }),
         yield* seed({ owner: dead, status: "completed" }),
         yield* seed({ owner: dead, young: true }),
