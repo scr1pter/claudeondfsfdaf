@@ -298,8 +298,9 @@ function refusal(platform: NodeJS.Platform, reason = "the sandbox could not be a
   ].join(" ")
 }
 
-// An unattended session's commands (R-M2) go through `unattended` below: `offline` with `writes: "workspace"`, so the
-// shell tool does pass that for those sessions, and only for them.
+// An unattended session's commands (R-M2) go through `unattended` below: the offline policy with `writes: "workspace"`
+// plus the host-home mask, which `offline` itself never applies. So the shell tool does pass that for those sessions,
+// and only for them.
 export const UNATTENDED_NOTICE =
   "This unattended run's commands go through Vector's offline sandbox. They cannot reach TCP or UDP services outside it, use filesystem Unix sockets, or write to this repository's Git metadata."
 export const UNATTENDED_REFUSAL =
@@ -373,12 +374,25 @@ export function unattended(
     return { type: "refused", message: UNATTENDED_REFUSAL }
   const home = unattendedHome(input.home ?? os.homedir(), input.workspaceRoot, input.env.PATH)
   const cwd = absoluteDirectory(input.cwd)
-  if (!home || !cwd || !containsOrSame(cwd, home.workspace) || containsOrSame(bootstrap, home.host))
+  // The shell runs by its canonical path, as the bootstrap does: the path it is known by may sit in a folder the
+  // sandbox replaces with an empty one (NixOS and Guix keep the login shell under /run/current-system). A shell the
+  // home mask would hide is refused here rather than missing inside.
+  const shell = path.isAbsolute(input.shell) ? canonical(input.shell) : undefined
+  if (
+    !home ||
+    !cwd ||
+    !shell ||
+    !fs.statSync(shell, { throwIfNoEntry: false })?.isFile() ||
+    !visibleWithPrivateHome(shell, home.host, home.workspace) ||
+    !containsOrSame(cwd, home.workspace) ||
+    containsOrSame(bootstrap, home.host)
+  )
     return { type: "refused", message: UNATTENDED_REFUSAL }
   const metadata = gitMetadata(home.workspace, home.host, canonical(input.data ?? Global.Path.data))
   const decided = offlineCommand(
     {
       ...input,
+      shell,
       cwd,
       workspaceRoot: home.workspace,
       home: home.host,
@@ -394,7 +408,8 @@ export function unattended(
     rootOnly(decided.wrapped.command) !== binary
   )
     return { type: "refused", message: UNATTENDED_REFUSAL }
-  // These mounts go after every mount wrapCommand makes, before the data folder turns read-only and the command starts.
+  // These mounts go after every mount wrapCommand makes, before the data folder and the masked home turn read-only (the
+  // Git binds land inside the home's tmpfs, which needs their mount points made first) and the command starts.
   const args = decided.wrapped.args
   const at = args.findIndex((arg) => arg === "--remount-ro" || arg === "--chdir")
   const chdir = args.indexOf("--chdir", at)
@@ -443,6 +458,10 @@ const SHARED_GIT = ["objects", "refs", "packed-refs", "reftable", "logs/refs", "
  * Anything unexpected binds nothing (git then fails inside): a gitdir that is not <common>/worktrees/<name>, a
  * back-reference to another checkout, an entry that is a link (it could name any folder of the home), a <common> that
  * holds the home folder or overlaps the checkout or Vector's data folder, or an entry that holds or sits in a secret.
+ *
+ * What comes back is the repository's whole store, not this job's history alone: the owner's other branches, other
+ * jobs' branches and the stash (which holds any ignored file `git stash --all` saved) are readable inside, as the whole
+ * home was before the mask. Only a separate object store per job would narrow that.
  */
 function linkedGit(marker: string, home: string, data: string) {
   try {
@@ -690,8 +709,10 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
       args: [
         "--die-with-parent",
         // Run as root (a container), bwrap would keep its capabilities, and a command could remount the root writable.
-        // Keep bwrap's namespace init in the caller's process group so group termination reaches it during startup.
-        // Review checks and unattended shell commands already start detached from the caller's terminal.
+        // No --new-session: bwrap's namespace init must stay in the caller's process group, whose one SIGKILL then
+        // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). Every caller (review checks,
+        // and the shell tool for its own sandbox, Web access None and unattended commands) starts bwrap detached, in a
+        // session of its own with no controlling terminal, so the command shares no terminal anyway.
         ...(workspace ? ["--cap-drop", "ALL"] : []),
         "--unshare-ipc",
         "--unshare-uts",
@@ -724,7 +745,8 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
           .filter((file) => visible(file) && fs.existsSync(file))
           .flatMap((file) => (fs.statSync(file).isDirectory() ? ["--tmpfs", file] : ["--ro-bind", "/dev/null", file])),
         // Last, once every mount point inside it exists: the data folder's own tmpfs becomes read-only (not the
-        // workspace or the PATH folders bound into it).
+        // workspace or the PATH folders bound into it), and so does the masked home's (not the checkout or the Git
+        // metadata bound into it).
         ...(hidden ? ["--remount-ro", hidden] : []),
         ...(hostHome ? ["--remount-ro", hostHome] : []),
         "--chdir",

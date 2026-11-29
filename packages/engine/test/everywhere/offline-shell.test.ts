@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto"
 import {
   chmodSync,
   closeSync,
+  copyFileSync,
   existsSync,
   fstatSync,
   mkdirSync,
@@ -247,11 +248,11 @@ function scratch() {
 /**
  * A job checkout as Worktree.createUnattended makes one: `git worktree add` from the owner's repository in a home folder
  * to a folder under the data folder there, so the checkout's own gitdir and the shared Git metadata sit in the folder the
- * unattended home mask hides. `root` is outside the private /tmp mount, so that mount alone cannot hide it. A second
- * job's checkout, a file of the main checkout and a key in that home's .ssh are there to stay hidden.
+ * unattended home mask hides. `fixture` is a new folder outside the private /tmp mount, so that mount alone cannot hide
+ * it; the caller makes it and removes it, so a failed setup leaves nothing behind. A second job's checkout, a file of
+ * the main checkout and a key in that home's .ssh are there to stay hidden.
  */
-function linkedCheckout(root: string) {
-  const fixture = realpathSync(mkdtempSync(path.join(root, ".vector-unattended-git-")))
+function linkedCheckout(fixture: string) {
   const home = path.join(fixture, "home")
   const project = path.join(home, "project")
   const jobs = path.join(home, ".local", "share", "vector", "everywhere-worktree", "project")
@@ -276,6 +277,18 @@ function linkedCheckout(root: string) {
   writeFileSync(path.join(project, "main-only.txt"), "main checkout only")
   const common = path.join(project, ".git")
   return { fixture, home, project, checkout, common, gitdir: path.join(common, "worktrees", "vej_fixture") }
+}
+
+/** Runs a decided unattended command as the shell tool does, with bubblewrap reading the seccomp program on stdin. */
+function runInside(wrapped: Sandbox.Wrapped, folder: string) {
+  const filter = path.join(folder, "seccomp-filter")
+  writeFileSync(filter, wrapped.seccomp!)
+  const fd = openSync(filter, "r")
+  try {
+    return Bun.spawnSync([wrapped.command, ...wrapped.args], { env: wrapped.env, stdio: [fd, "pipe", "pipe"] })
+  } finally {
+    closeSync(fd)
+  }
 }
 
 /** Git reads in the job checkout, then writes to its Git metadata and reads of the rest of the home, each reported. */
@@ -698,8 +711,9 @@ describe("an offline-only session's commands (R-M2)", () => {
     () =>
       Effect.gen(function* () {
         // The shell tool masks os.homedir(), which Bun reads once at startup, so the owner's repository goes there.
-        const git = linkedCheckout(os.homedir())
-        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(git.fixture, { recursive: true, force: true })))
+        const fixture = realpathSync(mkdtempSync(path.join(os.homedir(), ".vector-unattended-git-")))
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(fixture, { recursive: true, force: true })))
+        const git = linkedCheckout(fixture)
         const llm = yield* TestLLMServer
         const h = yield* harness(llm.url, git.checkout)
         const marked = yield* created(h, { title: "Unattended", metadata: MARKS })
@@ -991,35 +1005,38 @@ describe("Sandbox.unattended", () => {
     workspaceRoot: os.tmpdir(),
   })
 
-  test.skipIf(!linux)("the home plan rejects broader checkout grants and excludes inherited aliases into the host home", () => {
-    const fixture = scratch()
-    const host = path.join(fixture, "home")
-    const workspace = path.join(host, "job")
-    const userTools = path.join(host, "other", "bin")
-    const jobTools = path.join(workspace, "bin")
-    const systemTools = path.join(fixture, "system-bin")
-    const homeAlias = path.join(fixture, "home-alias")
-    const toolAlias = path.join(fixture, "tool-alias")
-    try {
-      mkdirSync(jobTools, { recursive: true })
-      mkdirSync(userTools, { recursive: true })
-      mkdirSync(systemTools, { recursive: true })
-      symlinkSync(host, homeAlias)
-      symlinkSync(userTools, toolAlias)
-      const searchPath = [host, fixture, userTools, toolAlias, "relative", systemTools, jobTools].join(path.delimiter)
-      expect(Sandbox.unattendedHome(homeAlias, workspace, searchPath)).toEqual({
-        host: realpathSync(host),
-        workspace: realpathSync(workspace),
-        path: [realpathSync(systemTools), realpathSync(jobTools)].join(path.delimiter),
-      })
-      expect(Sandbox.unattendedHome(homeAlias, fixture, searchPath)).toBeUndefined()
-      expect(Sandbox.unattendedHome(homeAlias, homeAlias, searchPath)).toBeUndefined()
-      expect(Sandbox.unattendedHome("/", workspace, searchPath)).toBeUndefined()
-      expect(Sandbox.unattendedHome(path.join(fixture, "missing"), workspace, searchPath)).toBeUndefined()
-    } finally {
-      rmSync(fixture, { recursive: true, force: true })
-    }
-  })
+  test.skipIf(!linux)(
+    "the home plan rejects broader checkout grants and excludes inherited aliases into the host home",
+    () => {
+      const fixture = scratch()
+      const host = path.join(fixture, "home")
+      const workspace = path.join(host, "job")
+      const userTools = path.join(host, "other", "bin")
+      const jobTools = path.join(workspace, "bin")
+      const systemTools = path.join(fixture, "system-bin")
+      const homeAlias = path.join(fixture, "home-alias")
+      const toolAlias = path.join(fixture, "tool-alias")
+      try {
+        mkdirSync(jobTools, { recursive: true })
+        mkdirSync(userTools, { recursive: true })
+        mkdirSync(systemTools, { recursive: true })
+        symlinkSync(host, homeAlias)
+        symlinkSync(userTools, toolAlias)
+        const searchPath = [host, fixture, userTools, toolAlias, "relative", systemTools, jobTools].join(path.delimiter)
+        expect(Sandbox.unattendedHome(homeAlias, workspace, searchPath)).toEqual({
+          host: realpathSync(host),
+          workspace: realpathSync(workspace),
+          path: [realpathSync(systemTools), realpathSync(jobTools)].join(path.delimiter),
+        })
+        expect(Sandbox.unattendedHome(homeAlias, fixture, searchPath)).toBeUndefined()
+        expect(Sandbox.unattendedHome(homeAlias, homeAlias, searchPath)).toBeUndefined()
+        expect(Sandbox.unattendedHome("/", workspace, searchPath)).toBeUndefined()
+        expect(Sandbox.unattendedHome(path.join(fixture, "missing"), workspace, searchPath)).toBeUndefined()
+      } finally {
+        rmSync(fixture, { recursive: true, force: true })
+      }
+    },
+  )
 
   test("is refused on Windows, macOS, other systems and Linux without bubblewrap, with no command to run", () => {
     for (const platform of ["win32", "darwin", "freebsd"] as const) {
@@ -1129,7 +1146,12 @@ describe("Sandbox.unattended", () => {
         expect(decided.notice).toBe(Sandbox.UNATTENDED_NOTICE)
         expect(decided.wrapped.mechanism).toBe("bubblewrap")
         expect(decided.wrapped.seccomp).toEqual(UnattendedSeccomp.filter())
-        const command = UnattendedSeccomp.command(Sandbox.unattendedBootstrap()!, ["/bin/sh", "-c", "true"])
+        // The shell runs by its canonical path, as the bootstrap does.
+        const command = UnattendedSeccomp.command(Sandbox.unattendedBootstrap()!, [
+          realpathSync("/bin/sh"),
+          "-c",
+          "true",
+        ])
         expect(decided.wrapped.args.slice(-command.length)).toEqual(command)
         const args = decided.wrapped.args.join("\n")
         for (const expected of [
@@ -1182,7 +1204,11 @@ describe("Sandbox.unattended", () => {
         })
         rmSync(linked, { recursive: true, force: true })
         // Web access None's own sandbox is unchanged: it still binds the host's temporary folder back in.
-        const web = Sandbox.offline({ ...input({ PATH: "/usr/bin", HOME: home }, workspace), home, workspaceRoot: workspace })
+        const web = Sandbox.offline({
+          ...input({ PATH: "/usr/bin", HOME: home }, workspace),
+          home,
+          workspaceRoot: workspace,
+        })
         expect(web.type === "sandboxed" ? web.wrapped.args.join("\n") : "").toContain(`--bind\n${os.tmpdir()}\n`)
         expect(web.type === "sandboxed" ? web.wrapped.args.join("\n") : "").not.toContain(`--tmpfs\n${home}\n`)
       } finally {
@@ -1230,19 +1256,7 @@ describe("Sandbox.unattended", () => {
         })
         expect(decided.type).toBe("sandboxed")
         if (decided.type !== "sandboxed") return
-        const filter = path.join(workspace, "test-filter")
-        writeFileSync(filter, decided.wrapped.seccomp!)
-        const fd = openSync(filter, "r")
-        const inside = (() => {
-          try {
-            return Bun.spawnSync([decided.wrapped.command, ...decided.wrapped.args], {
-              env: decided.wrapped.env,
-              stdio: [fd, "pipe", "pipe"],
-            })
-          } finally {
-            closeSync(fd)
-          }
-        })()
+        const inside = runInside(decided.wrapped, workspace)
         expect({ exitCode: inside.exitCode, stderr: inside.stderr.toString() }).toEqual({ exitCode: 0, stderr: "" })
         expect(readFileSync(path.join(workspace, "output.txt"), "utf8")).toBe("checked")
         expect(readFileSync(otherFile, "utf8")).toBe("host fixture")
@@ -1254,30 +1268,79 @@ describe("Sandbox.unattended", () => {
   )
 
   test.skipIf(!offline)(
-    "binds back only a linked checkout's own gitdir and the shared Git entries it reads, and nothing for a crafted one",
+    "runs the shell by its canonical path where the sandbox empties the folder it is known by, and refuses one it hides",
     () => {
-      const git = linkedCheckout("/var/tmp")
-      const decide = (checkout: string, command = "true") =>
+      // The shell's alias is in /tmp, which the sandbox replaces with an empty folder as it does /run, where NixOS and
+      // Guix keep the login shell. /var/tmp is outside that mount, so the checkout there stays reachable.
+      const fixture = mkdtempSync("/var/tmp/vector-unattended-shell-")
+      const aliases = mkdtempSync("/tmp/vector-unattended-shell-")
+      const home = path.join(fixture, "home")
+      const workspace = path.join(home, "job")
+      const shell = realpathSync("/bin/sh")
+      const decide = (file: string) =>
         Sandbox.unattended({
-          shell: "/bin/sh",
-          command,
-          cwd: checkout,
-          workspaceRoot: checkout,
-          home: git.home,
+          shell: file,
+          command: "printf ran > output.txt",
+          cwd: workspace,
+          workspaceRoot: workspace,
+          home,
+          data: path.join(fixture, "data"),
           env: { PATH: "/usr/bin:/bin" },
         })
-      // Every read-only bind source inside the host home, which the mask hides unless it is bound back.
-      const restored = (decided: ReturnType<typeof decide>) =>
-        decided.type === "sandboxed"
-          ? [
-              ...new Set(
-                decided.wrapped.args.flatMap((arg, index, args) =>
-                  arg === "--ro-bind" && args[index + 1]!.startsWith(`${git.home}/`) ? [args[index + 1]!] : [],
-                ),
-              ),
-            ].sort()
-          : undefined
       try {
+        mkdirSync(workspace, { recursive: true })
+        symlinkSync(shell, path.join(aliases, "sh"))
+        const decided = decide(path.join(aliases, "sh"))
+        expect(decided.type).toBe("sandboxed")
+        if (decided.type !== "sandboxed") return
+        expect(decided.wrapped.args.slice(-3)).toEqual([shell, "-c", "printf ran > output.txt"])
+        const inside = runInside(decided.wrapped, fixture)
+        expect({ exitCode: inside.exitCode, stderr: inside.stderr.toString() }).toEqual({ exitCode: 0, stderr: "" })
+        expect(readFileSync(path.join(workspace, "output.txt"), "utf8")).toBe("ran")
+        // A shell the home mask would hide, or one without an absolute path, is refused rather than missing inside.
+        const hidden = path.join(home, "bin", "sh")
+        mkdirSync(path.dirname(hidden))
+        copyFileSync(shell, hidden)
+        chmodSync(hidden, 0o755)
+        for (const file of [hidden, "sh"])
+          expect(decide(file)).toEqual({ type: "refused", message: Sandbox.UNATTENDED_REFUSAL })
+      } finally {
+        rmSync(fixture, { recursive: true, force: true })
+        rmSync(aliases, { recursive: true, force: true })
+      }
+    },
+  )
+
+  test.skipIf(!offline)(
+    "binds back only a linked checkout's own gitdir and the shared Git entries it reads, and nothing for a crafted one",
+    () => {
+      const fixture = realpathSync(mkdtempSync("/var/tmp/.vector-unattended-git-"))
+      try {
+        const git = linkedCheckout(fixture)
+        const decide = (checkout: string, command = "true", data?: string) =>
+          Sandbox.unattended({
+            shell: "/bin/sh",
+            command,
+            cwd: checkout,
+            workspaceRoot: checkout,
+            home: git.home,
+            data,
+            env: { PATH: "/usr/bin:/bin" },
+          })
+        // Every read-only bind source that is the host home, inside it or above it: the mask hides those unless they are
+        // bound back.
+        const covers = (source: string) =>
+          source === git.home || source.startsWith(`${git.home}/`) || git.home.startsWith(`${source}/`)
+        const restored = (decided: ReturnType<typeof decide>) =>
+          decided.type === "sandboxed"
+            ? [
+                ...new Set(
+                  decided.wrapped.args.flatMap((arg, index, args) =>
+                    arg === "--ro-bind" && covers(args[index + 1]!) ? [args[index + 1]!] : [],
+                  ),
+                ),
+              ].sort()
+            : undefined
         const decided = decide(git.checkout, gitProbe(git))
         expect(restored(decided)).toEqual(
           [
@@ -1287,41 +1350,89 @@ describe("Sandbox.unattended", () => {
           ].sort(),
         )
         if (decided.type !== "sandboxed") return
-        const filter = path.join(git.fixture, "filter")
-        writeFileSync(filter, decided.wrapped.seccomp!)
-        const fd = openSync(filter, "r")
-        const inside = (() => {
-          try {
-            return Bun.spawnSync([decided.wrapped.command, ...decided.wrapped.args], {
-              env: decided.wrapped.env,
-              stdio: [fd, "pipe", "pipe"],
-            })
-          } finally {
-            closeSync(fd)
-          }
-        })()
+        const inside = runInside(decided.wrapped, git.fixture)
         expect(inside.exitCode).toBe(0)
         expectGitProbe(inside.stdout.toString())
         expect(readFileSync(path.join(git.gitdir, "HEAD"), "utf8")).toBe("ref: refs/heads/vector/ve-fixture\n")
 
-        // A marker naming another job's gitdir (whose back-reference names that job's checkout) or a folder that is not
-        // a gitdir restores nothing but the marker itself.
-        for (const [name, gitdir] of [
-          ["borrowed", path.join(git.common, "worktrees", "vej_other")],
-          ["keys", path.join(git.home, ".ssh")],
-          ["home", git.home],
-        ]) {
-          const crafted = path.join(git.home, name)
-          mkdirSync(crafted)
-          writeFileSync(path.join(crafted, ".git"), `gitdir: ${gitdir}\n`)
-          expect(restored(decide(crafted))).toEqual([path.join(crafted, ".git")])
+        // A marker naming another job's gitdir, whose back-reference names that job's checkout, restores nothing but the
+        // marker itself.
+        const borrowed = path.join(git.home, "borrowed")
+        mkdirSync(borrowed)
+        writeFileSync(path.join(borrowed, ".git"), `gitdir: ${path.join(git.common, "worktrees", "vej_other")}\n`)
+        expect(restored(decide(borrowed))).toEqual([path.join(borrowed, ".git")])
+        // Each crafted checkout below has a gitdir with a commondir and a back-reference to its marker, and a <common>
+        // with the folders named, so it passes every check but the one its name gives, and restores no more than that
+        // marker.
+        const data = path.join(git.home, ".local", "share", "vector")
+        const craft = (checkout: string, gitdir: string, common: string, folders = ["objects", "refs"]) => {
+          for (const folder of [checkout, gitdir, ...folders.map((entry) => path.join(common, entry))])
+            mkdirSync(folder, { recursive: true })
+          writeFileSync(path.join(checkout, ".git"), `gitdir: ${gitdir}\n`)
+          writeFileSync(path.join(gitdir, "commondir"), `${common}\n`)
+          writeFileSync(path.join(gitdir, "gitdir"), `${path.join(checkout, ".git")}\n`)
+          return checkout
+        }
+        const crafted = [
+          // The gitdir is not <common>/worktrees/<name>.
+          { name: "shape", checkout: craft(path.join(git.home, "shape"), path.join(git.home, "loose"), git.common) },
+          // <common> has no object store.
+          {
+            name: "store",
+            checkout: craft(
+              path.join(git.home, "store"),
+              path.join(git.home, "storeless", "worktrees", "n"),
+              path.join(git.home, "storeless"),
+              ["refs"],
+            ),
+          },
+          // <common> is the home folder itself. The checkout is outside the home, so no other check applies.
+          {
+            name: "home",
+            checkout: craft(path.join(git.fixture, "outside"), path.join(git.home, "worktrees", "n"), git.home),
+          },
+          // <common> holds the checkout, so its other folders are the masked home's.
+          {
+            name: "checkout",
+            checkout: craft(
+              path.join(git.home, "enclosing", "job"),
+              path.join(git.home, "enclosing", "worktrees", "n"),
+              path.join(git.home, "enclosing"),
+            ),
+          },
+          // <common> is inside Vector's data folder.
+          {
+            name: "data",
+            checkout: craft(
+              path.join(git.home, "beside"),
+              path.join(data, "clone", "worktrees", "n"),
+              path.join(data, "clone"),
+            ),
+            data,
+          },
+          // <common> is a credential store the sandbox hides.
+          {
+            name: "secret",
+            checkout: craft(
+              path.join(git.home, "keys"),
+              path.join(git.home, ".ssh", "worktrees", "n"),
+              path.join(git.home, ".ssh"),
+            ),
+          },
+        ]
+        for (const item of crafted) {
+          const marker = path.join(item.checkout, ".git")
+          expect({ name: item.name, restored: restored(decide(item.checkout, "true", item.data)) }).toEqual({
+            name: item.name,
+            restored: marker.startsWith(`${git.home}/`) ? [marker] : [],
+          })
         }
         // A shared entry that is a link could name any folder of the home, so a link restores nothing either.
         renameSync(path.join(git.common, "objects"), path.join(git.common, "objects-real"))
         symlinkSync(path.join(git.common, "objects-real"), path.join(git.common, "objects"))
         expect(restored(decide(git.checkout))).toEqual([path.join(git.checkout, ".git")])
       } finally {
-        rmSync(git.fixture, { recursive: true, force: true })
+        rmSync(fixture, { recursive: true, force: true })
       }
     },
   )
