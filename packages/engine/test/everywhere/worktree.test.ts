@@ -1206,10 +1206,18 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     const trust = await call(`/config/trust?${new URLSearchParams({ directory })}`, { headers: owner })
     expect(trust.body).toMatchObject({ trusted: false, ignored: true })
     const command = {
-      ...f.input, directory, version: 1, platform: "slack", title: "Slack: Fixture", permission: [], claim: "a".repeat(64),
+      ...f.input,
+      directory,
+      version: 1,
+      platform: "slack",
+      title: "Slack: Fixture",
+      permission: [],
+      claim: "a".repeat(64),
     }
     // A retry after a lost reply can arrive while the first attempt is still running. It waits for that attempt.
-    const [first, second] = await Promise.all([command, command].map((item) => Effect.runPromise(privateSession!(item))))
+    const [first, second] = await Promise.all(
+      [command, command].map((item) => Effect.runPromise(privateSession!(item))),
+    )
     expect(first.kind).toBe("created")
     expect(second).toEqual(first)
   }, 30_000)
