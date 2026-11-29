@@ -7,10 +7,12 @@ import type { WslServersPlatform } from "../wsl/types"
 import type { UpdaterPlatform } from "../updater"
 import type { VectorAccountPlatform } from "../vector-account"
 import type { Computer } from "@vectordevai/schema/computer"
+import type { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
 import type { ReportsPlatform } from "../support-reports"
 import type { PhoneAlertEvent } from "./settings"
 import type { OpsMergeRequest, OpsRequest } from "../features/cloud/ops/ops-requests"
 import type { HostedRequest } from "../features/cloud/hosted/hosted-requests"
+import type { RemoteReviewAsk } from "./remote-review-ask"
 
 type PickerPaths = string | string[] | null
 type OpenDirectoryPickerOptions = { title?: string; multiple?: boolean }
@@ -59,6 +61,8 @@ export type RemoteStatus = {
     | { state: "failed"; message: string }
 }
 
+export type { RemoteReviewAsk }
+
 export type RemotePlatform = {
   status(): Promise<RemoteStatus>
   setEnabled(enabled: boolean): Promise<RemoteStatus>
@@ -70,9 +74,15 @@ export type RemotePlatform = {
   unpair(device: string): Promise<RemoteStatus>
   /** "Disconnect all phones": a new identity on this computer, and every relay connection closed. */
   disconnectAll(): Promise<RemoteStatus & { killed: boolean }>
-  /** Whether a phone started the turn any of these sessions runs (auto-accept leaves those to a person, S6). */
-  isPhoneTurn(sessionIDs: string[]): Promise<boolean>
+  /** Whether a phone started a session's turn or the review that raised this ask. */
+  isPhoneTurn(sessionIDs: string[], review?: RemoteReviewAsk): Promise<boolean>
   onChange(callback: (status: RemoteStatus) => void): () => void
+}
+
+export type EverywherePreferencesPlatform = {
+  read(): Promise<EverywherePreferenceWire.Result>
+  update(input: EverywherePreferenceWire.Update): Promise<EverywherePreferenceWire.ChangeResult>
+  onChange(callback: () => void): () => void
 }
 
 /** Brain Vault on this computer, as the desktop's main process reports it (WP A45). No key, code or content. */
@@ -264,6 +274,7 @@ type PlatformBase = {
 
   /** Vector Remote on this computer (desktop only; WP A41): pairing, the paired phones and "Disconnect all phones". */
   remote?: RemotePlatform
+  everywherePreferences?: EverywherePreferencesPlatform
 
   /** Brain Vault on this computer (desktop only; WP A45): Settings → Memory → Backup and the nightly backup. */
   vault?: VaultPlatform

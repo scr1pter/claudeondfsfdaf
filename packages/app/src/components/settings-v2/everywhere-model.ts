@@ -2,23 +2,19 @@ import { Option, Schema } from "effect"
 import type { GlobalSession, ProjectTrustStatus } from "@vectordevai/sdk/v2/client"
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { UNATTENDED_KEY } from "@vectordevai/core/everywhere/frame"
+import { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
 import { ConfigEverywhereV1 } from "@vectordevai/core/v1/config/everywhere"
 import { isJobId, isPlatform, type PlatformId } from "@vectordevai/schema/everywhere"
 import { EVERYWHERE_PAGE, PLATFORM_NAMES } from "@vectordevai/schema/everywhere-policy"
 import type { RemoteStatus } from "@/context/platform"
 import { pathKey } from "@/utils/path-key"
-import { JOBS_ONLY_LINE, remoteOffered, stateLine } from "./remote-model"
+import { JOBS_ONLY_LINE, stateLine } from "./remote-model"
 import { projectTrustSummary } from "./project-trust-model"
 
 /*
- * Settings → Vector everywhere (VE-41), as the app reads it. The page reads only the `everywhere` block of the built-in
- * engine's GET /global/config (EV-10), and lists this computer's jobs from the engine's sessions marked
- * `vector.unattended`. The desktop's runner reads the same block again on every check
- * (packages/desktop/src/main/everywhere-settings.ts), so nothing here talks to the runner directly.
- *
- * The page writes nothing: an engine before this release refuses a settings file with this key, and user/global config
- * is shared with such a Vector on the same computer, so the write waits for storage outside it (EV-21, "Ruling on
- * (a)"). That write path is rebuilt against its new storage; nothing here writes or prepares a write.
+ * Settings → Vector everywhere (VE-41). The built-in sidecar supplies the same settings to this panel and the runner.
+ * Older Desktop versions supply their global config for viewing. This computer's jobs still come from its engine's
+ * sessions marked `vector.unattended`.
  */
 
 export type EverywhereView = {
@@ -131,7 +127,7 @@ export const HOW_JOBS_RUN =
  * plan still sees it listed, so Remote's entitlement is the plan check.
  */
 export function everywhereOffered(status: ModelPlanStatus.Status | undefined) {
-  return Boolean(status?.listed?.includes("everywhere")) && remoteOffered(status)
+  return EverywherePreferenceWire.offered(status)
 }
 
 /**
@@ -309,6 +305,50 @@ export function everywhereJobs(sessions: readonly GlobalSession[]): EverywhereJo
     })
     .toSorted((a, b) => b.updated - a.updated)
     .slice(0, 20)
+}
+
+/** The status response lists active sessions. An absent job in a successful snapshot is idle. */
+export function continuationState(statuses: unknown, jobID: string, working: boolean) {
+  if (working) return "running"
+  if (!statuses || typeof statuses !== "object" || Array.isArray(statuses)) return "unavailable"
+  if (!Object.hasOwn(statuses, jobID)) return "ready"
+  const status = (statuses as Record<string, { type?: unknown } | undefined | null>)[jobID]
+  if (status?.type === "idle") return "ready"
+  if (status?.type === "busy" || status?.type === "retry") return "running"
+  return "unavailable"
+}
+
+export const JOB_UNCONFIRMED = "Vector could not confirm that this job has finished. Try again."
+export const CONTINUE_FAILED = "Vector could not start a new session in that folder."
+
+/**
+ * Continue a job in a new session: only after the Engine's status snapshot for the job's own folder shows it finished,
+ * and with the live busy check still applied. `current` turns false once the panel reads another Engine; from then on
+ * nothing is created, reported or opened.
+ */
+export async function continueEverywhereJob(input: {
+  job: string
+  working: () => boolean
+  current: () => boolean
+  status: () => Promise<unknown>
+  create: () => Promise<string | undefined>
+  open: (sessionID: string) => void
+  problem: (text: string) => void
+}) {
+  if (input.working()) return input.problem(JOB_RUNNING)
+  try {
+    const statuses = await input.status().catch(() => undefined)
+    if (!input.current()) return
+    const state = continuationState(statuses, input.job, input.working())
+    if (state === "running") return input.problem(JOB_RUNNING)
+    if (state === "unavailable") return input.problem(JOB_UNCONFIRMED)
+    const created = await input.create()
+    if (!input.current()) return
+    if (!created) return input.problem(CONTINUE_FAILED)
+    input.open(created)
+  } catch {
+    if (input.current()) input.problem(CONTINUE_FAILED)
+  }
 }
 
 /** The jobs page on vectordev.ai, linked only while the plan offers the perk (website rule). */
