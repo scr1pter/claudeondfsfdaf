@@ -237,9 +237,10 @@ test("a connected tool's fix asks on the phone with its change as text, and is a
   await expect(phone).not.toContainText("PRIVATE")
 
   await ask.getByRole("button", { name: "Allow once" }).click()
+  // A passkey-confirmed connect write carries the explicit confirmation the engine requires.
   await expect
     .poll(() => call(page, "replies"))
-    .toEqual([{ path: "/permission/per_fix/reply", body: { reply: "once" } }])
+    .toEqual([{ path: "/permission/per_fix/reply", body: { reply: "once", confirm: true } }])
   await expect(ask).toHaveCount(0)
   const { credentials: after } = await cdp.send("WebAuthn.getCredentials", { authenticatorId })
   expect(after[0]!.signCount).toBeGreaterThan(credentials[0]!.signCount)
