@@ -1,3 +1,5 @@
+export * as UnattendedSeccomp from "./unattended-seccomp"
+
 import { endianness } from "node:os"
 import { Stream } from "effect"
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { $ } from "bun"
 import { randomBytes } from "node:crypto"
 import {
   chmodSync,
@@ -14,7 +15,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs"
-import { readFile, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Exit, Layer } from "effect"
@@ -38,7 +39,7 @@ import { MessageID, SessionID } from "../../src/session/schema"
 import { UnattendedShell } from "../../src/session/unattended-shell"
 import { ShellTool } from "../../src/tool/shell"
 import { Sandbox } from "../../src/tool/shell/sandbox"
-import * as UnattendedSeccomp from "../../src/tool/shell/unattended-seccomp"
+import { UnattendedSeccomp } from "../../src/tool/shell/unattended-seccomp"
 import type { Tool } from "../../src/tool/tool"
 import { Truncate } from "../../src/tool/truncate"
 import { resetDatabase } from "../fixture/db"
@@ -927,6 +928,29 @@ describe("Sandbox.unattended", () => {
       rmSync(folder, { recursive: true, force: true })
     }
   })
+
+  // Only root can make the root-owned folders this needs, so it runs where the tests run as root.
+  test.skipIf(process.platform !== "linux" || process.getuid?.() !== 0)(
+    "a root-owned file under a sticky folder others may write qualifies, as in a NixOS store, and not without the bit",
+    async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "vector-root-only-"))
+      try {
+        const store = path.join(root, "store")
+        const bin = path.join(store, "pkg", "bin")
+        await mkdir(bin, { recursive: true })
+        const tool = path.join(bin, "tool")
+        await writeFile(tool, "#!/bin/sh\n", { mode: 0o755 })
+        for (const folder of [root, path.join(store, "pkg"), bin]) await chmod(folder, 0o755)
+        // Bun's chmod drops the sticky bit, so the system chmod sets it.
+        await $`chmod 1775 ${store}`
+        expect(Sandbox.rootOnly(tool)).toBe(await realpath(tool))
+        await $`chmod 0775 ${store}`
+        expect(Sandbox.rootOnly(tool)).toBeUndefined()
+      } finally {
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   test.skipIf(Sandbox.unattendedBinary() === undefined)(
     "wraps a command with no network, private /tmp and /run, the secrets hidden and a scrubbed environment",
