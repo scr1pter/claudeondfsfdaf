@@ -381,15 +381,16 @@ export function unattended(
     return { type: "refused", message: UNATTENDED_REFUSAL }
   // The shell keeps the name it is known by (bash run as sh stays in POSIX mode), in its folder's canonical path. That
   // folder may be one the sandbox replaces with an empty one (NixOS and Guix keep the login shell under
-  // /run/current-system), and where even the canonical folder is hidden the shell runs by its own canonical path, as
-  // the bootstrap does. A shell the sandbox hides either way is refused here rather than missing inside.
+  // /run/current-system), and where that name, or any link on the way from it, is hidden the shell runs by its own
+  // canonical path, as the bootstrap does. A shell the sandbox hides either way is refused here rather than missing
+  // inside.
   const named = path.isAbsolute(input.shell)
     ? path.join(canonical(path.dirname(input.shell)), path.basename(input.shell))
     : undefined
   const real = named && canonical(named)
   if (!named || !real || !fs.statSync(real, { throwIfNoEntry: false })?.isFile() || hiddenInside(real, home))
     return { type: "refused", message: UNATTENDED_REFUSAL }
-  const shell = hiddenInside(named, home) ? real : named
+  const shell = visibleChain(named, home) ? named : real
   const metadata = gitMetadata(home.workspace, home.host, canonical(input.data ?? Global.Path.data))
   if (metadata === undefined) return { type: "refused", message: UNATTENDED_REFUSAL }
   // PATH names each folder by its canonical path. NixOS and Guix also reach theirs through /run, which the sandbox
@@ -457,19 +458,31 @@ function gitMetadata(workspaceRoot: string, home: string, data: string) {
   const text = info?.isFile() ? readGitPointer(marker) : undefined
   if (text === undefined) return undefined
   const copy = markerCopy(text)
-  if (overlaps(copy, path.dirname(marker))) return undefined
+  if (!copy || overlaps(copy, path.dirname(marker))) return undefined
   return ["--ro-bind", copy, marker, ...readOnly(linkedGit(marker, text, home, data))]
 }
 
 // bwrap opens a bind's source again when the sandbox starts. A marker in the writable checkout, swapped for a link to
 // the home folder after these checks, would bind the real home over its mask, so the checked bytes go to a file only
-// Vector writes, in a folder of its own, named by their digest, and that copy is bound over the marker instead.
+// Vector writes, named by their digest, and that copy is bound over the marker instead. Its folder is one only this
+// user may enter, made again if a temporary-file cleaner removed it; a copy is written under a draft name and renamed,
+// so it is always whole. Anything that fails returns undefined, and the command is refused.
 const markerFolder = lazy(() => fs.mkdtempSync(path.join(os.tmpdir(), "vector-git-markers-")))
 
 function markerCopy(text: string) {
-  const file = path.join(markerFolder(), createHash("sha256").update(text).digest("hex"))
-  if (!fs.existsSync(file)) fs.writeFileSync(file, text, { flag: "wx", mode: 0o444 })
-  return file
+  try {
+    const kept = fs.lstatSync(markerFolder(), { throwIfNoEntry: false })
+    if (!kept?.isDirectory() || kept.uid !== process.getuid?.() || (kept.mode & 0o077) !== 0) markerFolder.reset()
+    const file = path.join(markerFolder(), createHash("sha256").update(text).digest("hex"))
+    if (fs.existsSync(file)) return file
+    const draft = `${file}.draft`
+    fs.rmSync(draft, { force: true })
+    fs.writeFileSync(draft, text, { flag: "wx", mode: 0o444 })
+    fs.renameSync(draft, file)
+    return file
+  } catch {
+    return undefined
+  }
 }
 
 // What git reads from a linked checkout's shared folder: objects, refs and the files beside them, never hooks, other
@@ -539,7 +552,15 @@ const GIT_POINTER_BYTES = 16 * 1024
 function readGitPointer(file: string) {
   const entry = fs.lstatSync(file, { throwIfNoEntry: false })
   if (!entry?.isFile() || entry.nlink !== 1 || entry.size > GIT_POINTER_BYTES) return undefined
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+  // Swapped for a link or removed after the lstat, the open fails, and so does the read.
+  const fd = (() => {
+    try {
+      return fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+    } catch {
+      return undefined
+    }
+  })()
+  if (fd === undefined) return undefined
   try {
     const actual = fs.fstatSync(fd)
     if (
@@ -576,6 +597,28 @@ function visibleWithPrivateHome(file: string, home: string, workspace: string) {
 function hiddenInside(file: string, home: { host: string; workspace: string }) {
   if (containsOrSame(file, home.workspace)) return false
   return containsOrSame(file, home.host) || ["/tmp", "/run", "/var/run"].some((root) => containsOrSame(file, root))
+}
+
+// Whether exec inside the sandbox reaches `file` by that name: resolved one part at a time, as the kernel does, every
+// path on the way (each link and what it names) must be one the sandbox shows.
+function visibleChain(file: string, home: { host: string; workspace: string }) {
+  const parts = file.split(path.sep).filter(Boolean)
+  let current: string = path.sep
+  let links = 0
+  while (parts.length > 0) {
+    const next = path.join(current, parts.shift()!)
+    const info = fs.lstatSync(next, { throwIfNoEntry: false })
+    if (!info || hiddenInside(next, home) || links > 40) return false
+    if (!info.isSymbolicLink()) {
+      current = next
+      continue
+    }
+    links++
+    const target = fs.readlinkSync(next)
+    parts.unshift(...target.split(path.sep).filter(Boolean))
+    if (path.isAbsolute(target)) current = path.sep
+  }
+  return true
 }
 
 /** Resolve the mask and keep canonical tool paths outside it or inside the authorized checkout. */

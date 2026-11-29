@@ -1154,7 +1154,6 @@ describe("Sandbox.unattended", () => {
         expect(decided.notice).toBe(Sandbox.UNATTENDED_NOTICE)
         expect(decided.wrapped.mechanism).toBe("bubblewrap")
         expect(decided.wrapped.seccomp).toEqual(UnattendedSeccomp.filter())
-        // The shell runs by its canonical path, as the bootstrap does.
         // The shell keeps its name, in its folder's canonical path.
         const command = UnattendedSeccomp.command(Sandbox.unattendedBootstrap()!, [
           path.join(realpathSync("/bin"), "sh"),
@@ -1324,6 +1323,18 @@ describe("Sandbox.unattended", () => {
         chmodSync(hidden, 0o755)
         for (const file of [hidden, path.relative(process.cwd(), shell)])
           expect(decide(file)).toEqual({ type: "refused", message: Sandbox.UNATTENDED_REFUSAL })
+        // A visible name whose link passes through the masked home runs by its canonical path instead.
+        const hop = path.join(home, "bin", "hop")
+        const visible = path.join(fixture, "visible", "sh")
+        symlinkSync(shell, hop)
+        mkdirSync(path.dirname(visible))
+        symlinkSync(hop, visible)
+        const chained = decide(visible)
+        expect(chained.type === "sandboxed" ? chained.wrapped.args.slice(-3) : chained).toEqual([
+          shell,
+          "-c",
+          "printf ran > output.txt",
+        ])
       } finally {
         rmSync(fixture, { recursive: true, force: true })
         rmSync(aliases, { recursive: true, force: true })
@@ -1420,6 +1431,9 @@ describe("Sandbox.unattended", () => {
         const inside = runInside(decided.wrapped, git.fixture)
         expect(inside.exitCode).toBe(0)
         expectGitProbe(inside.stdout.toString())
+        // A copy folder a temporary-file cleaner removed is made again.
+        rmSync(path.dirname(copy), { recursive: true, force: true })
+        expect(decide(git.checkout).type).toBe("sandboxed")
         expect(readFileSync(path.join(git.gitdir, "HEAD"), "utf8")).toBe("ref: refs/heads/vector/ve-fixture\n")
 
         // A marker swapped for a link to the home folder after the checks binds nothing of the home: bwrap opens each
