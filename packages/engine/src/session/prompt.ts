@@ -5665,7 +5665,8 @@ export const node = LayerNode.make({
  * document cards and passages, and the repository's own memory lines, learned skills listed and learned skills' steps
  * included. Counted from the recall, memory-tool and skill parts the request fills in (withheldRecall), so nothing is
  * read; `found` is whether what a tool found is filled in from personal memory and private documents, and `listed` how
- * many learned skills the system prompt lists.
+ * many repository items the caller adds: the learned skills the system prompt lists, plus the screened notes an
+ * owner-authenticated laptop job's request carries, which are read outside withheldRecall.
  */
 export function carriedOf(
   msgs: readonly SessionV1.WithParts[],

@@ -2189,8 +2189,9 @@ function literalRulePrefixes(root: string, rules: PermissionV1.Ruleset) {
 async function literalRuleOrigins(root: string, prefixes: ReadonlyMap<string, readonly string[]>) {
   const origins = new Map<string, ReadOrigin>()
   for (const [alias, patterns] of prefixes) {
-    // A rule in a folder Vector may not enter names nothing it can read. As on main, which resolved no rule paths, it
-    // keeps only its literal spelling. A dangling or looping alias still refuses the review.
+    // Vector cannot resolve a rule in a folder it may not enter, so it cannot learn which files an alias there points to.
+    // As on main, which resolved no rule paths, the rule keeps only its literal spelling. Refusing instead would let any
+    // such rule block every review. A dangling or looping alias still refuses the review.
     const canonical = await resolveRulePath(alias).catch((error: unknown) => {
       if (denied(error)) return undefined
       throw error

@@ -1217,13 +1217,14 @@ describe("checks before anything is asked", () => {
       const locked = path.join(outside, "locked")
       yield* Effect.promise(() => fs.mkdir(path.join(locked, "inner"), { recursive: true }))
       yield* Effect.promise(() => fs.chmod(locked, 0o000))
-      // The rule names a folder no one but its owner can enter, as /root/.ssh is for anyone else.
+      // The rule names a folder Vector may not enter, as /root/.ssh is for anyone but root.
       const { directory, hub, requester } = yield* setup([
         { permission: "read", pattern: "*", action: "allow" },
         { permission: "read", pattern: path.join(locked, "inner", "*"), action: "deny" },
       ])
       const run = yield* hub.run({ request: review(requester.id, directory), call: asker() })
-      expect(run.result?.refusal).not.toBe("read-rule")
+      expect(run.result?.state).toBe("completed")
+      expect(seen).toHaveLength(1)
     }),
   )
 
