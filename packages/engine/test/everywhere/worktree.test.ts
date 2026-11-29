@@ -8,6 +8,7 @@ import path from "node:path"
 import { Cause, ConfigProvider, Context, Effect, Exit, Layer, Scope } from "effect"
 import { HttpRouter } from "effect/unstable/http"
 import { ConfigManaged } from "@vectordevai/core/config/managed"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { GUEST_REQUEST_HEADER } from "@vectordevai/core/free-model-guests"
 import { GIT_HARDENING, fetchRef, runnerGitEnvironment } from "@vectordevai/core/everywhere/git"
 import { branchFor } from "@vectordevai/core/everywhere/publish"
@@ -27,10 +28,11 @@ import { InstanceStore } from "../../src/project/instance-store"
 import { Project } from "../../src/project/project"
 import { Event } from "../../src/server/event"
 import { HttpApiApp } from "../../src/server/routes/instance/httpapi/server"
+import type { EverywhereSession } from "../../src/server/everywhere-session"
 import { FileLock } from "../../src/tool/file-lock"
 import { Worktree } from "../../src/worktree"
 import { resetDatabase } from "../fixture/db"
-import { disposeAllInstances, provideInstance, tmpdir } from "../fixture/fixture"
+import { disposeAllInstances, provideInstance, tmpdir, trustWorkspace } from "../fixture/fixture"
 import { useManagedPolicyFixture } from "../fixture/managed-policy"
 import { testEffect } from "../lib/effect"
 import { waitGlobalBusEvent } from "../server/global-bus"
@@ -758,8 +760,9 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     ["config.json", "vector.json", "vector.jsonc"].map((name) => path.join(Global.Path.config, name))
 
   const memo = Layer.makeMemoMapUnsafe()
+  let privateSession: EverywhereSession.Handler | undefined
   const web = HttpRouter.toWebHandler(
-    HttpApiApp.createRoutes(undefined, preferencesPath).pipe(
+    HttpApiApp.createRoutes(undefined, preferencesPath, (handler) => { privateSession = handler }).pipe(
       Layer.provide(
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({
@@ -1104,6 +1107,170 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     expect(await readFile(file, "utf8")).toBe(original)
     refusedWith(await post(f.input), 403, OFF)
     await untouched(f)
+  }, 30_000)
+
+  test("only the listener's private creator can bind an unattended session after the scoped checkout trust probe", async () => {
+    const f = await repository(true)
+    await allow([f.repo])
+    await open(f.repo)
+    const result = await post(f.input)
+    expect(result.status).toBe(200)
+    const directory = result.body.directory as string
+    const folder = path.join(Global.Path.state, "everywhere-worktree-reservations")
+    const intent = path.join(folder, `${f.input.jid}.session-intent.json`)
+    const placedPath = path.join(folder, `${f.input.jid}.placed.json`)
+    const receipt = path.join(folder, `${f.input.jid}.session.json`)
+    const command = {
+      ...f.input, directory, version: 1, platform: "slack", title: "Slack: Fixture setting", permission: [], claim: "a".repeat(64),
+    }
+    const bind = (payload: unknown) => Effect.runPromise(privateSession!(payload))
+    // Placement never loads a checkout. A direct broker request cannot use the session creator to bootstrap it.
+    expect(await loaded()).not.toContain(FileLock.key(directory))
+    expect(await bind(command)).toEqual({ version: 1, kind: "refused" })
+    expect(await bind({ ...command, directory: f.repo })).toEqual({ version: 1, kind: "refused" })
+    expect(await loaded()).not.toContain(FileLock.key(directory))
+    expect(await present(intent)).toBe(false)
+    expect(await present(receipt)).toBe(false)
+
+    // Use the same scoped HTTP request the Desktop worktree adapter makes before sending a broker command.
+    const scoped = (route: string) => `${route}?${new URLSearchParams({ directory })}`
+    const trust = await call(scoped("/config/trust"), { headers: owner })
+    expect(trust.status).toBe(200)
+    expect(trust.body).toMatchObject({ trusted: false, ignored: true })
+    expect(await loaded()).toContain(FileLock.key(directory))
+    // Older reservations lack a positive Engine placement, even when the checkout has been opened.
+    const placedBody = await readFile(placedPath)
+    await rm(placedPath)
+    expect(await bind(command)).toEqual({ version: 1, kind: "refused" })
+    expect(await present(receipt)).toBe(false)
+    await writeFile(placedPath, placedBody, { mode: 0o600 })
+    await allow([f.repo], false)
+    expect(await bind(command)).toEqual({ version: 1, kind: "refused" })
+    expect(await present(intent)).toBe(false)
+    // The owner's current settings, the parent's trust and the company lock are checked again before every binding.
+    await allow([])
+    expect(await bind(command)).toEqual({ version: 1, kind: "refused" })
+    await allow([f.repo])
+    await WorkspaceTrust.forget(Global.Path.state, f.repo)
+    expect(await bind(command)).toEqual({ version: 1, kind: "refused" })
+    await trustWorkspace(f.repo)
+    const agent = process.env.VECTOR_AGENT_SESSION
+    delete process.env.VECTOR_AGENT_SESSION
+    const restore = useManagedPolicyFixture(managedDirectory)
+    try {
+      await mkdir(managedDirectory, { recursive: true })
+      await writeFile(
+        path.join(managedDirectory, "vector.json"),
+        JSON.stringify({ local: { lock: true, locked_keys: ["everywhere"] } }),
+      )
+      Config.refreshLocal()
+      Config.confirmLocal()
+      expect(Config.lockedKeys()).toContain("everywhere")
+      expect(await bind(command)).toEqual({ version: 1, kind: "refused" })
+    } finally {
+      await rm(managedDirectory, { force: true, recursive: true })
+      restore()
+      await rm(Config.localConfirmedFile(), { force: true })
+      Config.refreshLocal()
+      Config.confirmLocal()
+      if (agent !== undefined) process.env.VECTOR_AGENT_SESSION = agent
+    }
+    expect(await present(intent)).toBe(false)
+    const created = await bind(command)
+    expect(created.kind).toBe("created")
+    if (created.kind !== "created") throw new Error("Missing binding from the real session service")
+    expect(await bind(command)).toEqual(created)
+    expect(await bind({ ...command, claim: "b".repeat(64) })).toEqual({ version: 1, kind: "refused" })
+    expect(await bind({ ...command, terminal: true })).toEqual({ version: 1, kind: "refused" })
+    const details = await call(scoped(`/session/${created.sessionID}`), { headers: owner })
+    expect(details.status).toBe(200)
+    expect(details.body.metadata["vector.unattended"]).toEqual({ by: "everywhere", jid: f.input.jid, platform: "slack" })
+    const saved = JSON.parse(await readFile(receipt, "utf8"))
+    expect(saved).toMatchObject({ version: 1, sessionID: created.sessionID, directory, jid: f.input.jid, claim: command.claim })
+    expect(saved).not.toHaveProperty("terminal")
+  }, 30_000)
+
+  test("a job seeded from a linked worktree binds there, and two attempts at once get one session", async () => {
+    const f = await repository(true)
+    // The project row keeps the first checkout seen under its ID, f.repo. A linked worktree shares that ID, so the
+    // parent the creator checks must be the checkout the job was made from, not the project row's.
+    const linked = `${f.repo}-linked`
+    cleanup.push(linked)
+    await git(f.repo, "worktree", "add", "-b", "linked-checkout", linked)
+    await trustWorkspace(linked)
+    await allow([linked])
+    await open(linked)
+    const placed = await post({ ...f.input, directory: linked })
+    expect(placed.status).toBe(200)
+    const directory = placed.body.directory as string
+    const trust = await call(`/config/trust?${new URLSearchParams({ directory })}`, { headers: owner })
+    expect(trust.body).toMatchObject({ trusted: false, ignored: true })
+    const command = {
+      ...f.input,
+      directory,
+      version: 1,
+      platform: "slack",
+      title: "Slack: Fixture",
+      permission: [],
+      claim: "a".repeat(64),
+    }
+    // A retry after a lost reply can arrive while the first attempt is still running. It waits for that attempt.
+    const [first, second] = await Promise.all(
+      [command, command].map((item) => Effect.runPromise(privateSession!(item))),
+    )
+    expect(first.kind).toBe("created")
+    expect(second).toEqual(first)
+  }, 30_000)
+
+  test("an ordinary session cannot bind itself using unattended metadata", async () => {
+    const f = await repository(true)
+    await allow([f.repo])
+    await open(f.repo)
+    const placed = await post(f.input)
+    expect(placed.status).toBe(200)
+    const directory = placed.body.directory as string
+    const request = {
+      ...f.input, directory, version: 1, platform: "slack", title: "Slack: Fixture", permission: [], claim: "a".repeat(64),
+    }
+    const inline = await call(`/session?${new URLSearchParams({ directory })}`, {
+      method: "POST", headers: owner,
+      body: { title: request.title, metadata: { "vector.unattended": { by: "everywhere", jid: f.input.jid, platform: "slack" } } },
+    })
+    expect(inline.status).toBe(200)
+    expect(await Effect.runPromise(privateSession!({ ...request, sessionID: inline.body.id })))
+      .toEqual({ version: 1, kind: "refused" })
+    const folder = path.join(Global.Path.state, "everywhere-worktree-reservations")
+    expect(await present(path.join(folder, `${f.input.jid}.session-intent.json`))).toBe(false)
+    expect(await present(path.join(folder, `${f.input.jid}.session.json`))).toBe(false)
+  }, 30_000)
+
+  test("a checkout that changes while the Engine creates the session gets no binding", async () => {
+    const f = await repository(true)
+    await allow([f.repo])
+    await open(f.repo)
+    const created = await post(f.input)
+    expect(created.status).toBe(200)
+    const directory = created.body.directory as string
+    expect(await loaded()).not.toContain(FileLock.key(directory))
+    const trust = await call(`/config/trust?${new URLSearchParams({ directory })}`, { headers: owner })
+    expect(trust.body.trusted).toBe(false)
+    const folder = path.join(Global.Path.state, "everywhere-worktree-reservations")
+    const placement = JSON.parse(await readFile(path.join(folder, `${f.input.jid}.placed.json`), "utf8"))
+    const receipt = path.join(folder, `${f.input.jid}.session.json`)
+    let switched = false
+    const on = (event: { directory?: string; payload: { type: string } }) => {
+      if (event.directory !== directory || event.payload.type !== "session.created") return
+      // Simulate an outside Git writer after the session's durable creation. The proof rechecks the branch before publication.
+      writeFileSync(path.join(placement.gitDirectory, "HEAD"), `${f.base}\n`)
+      switched = true
+    }
+    GlobalBus.on("event", on)
+    const reply = await Effect.runPromise(privateSession!({
+      ...f.input, directory, version: 1, platform: "slack", title: "Slack: Fixture", permission: [], claim: "a".repeat(64),
+    })).finally(() => GlobalBus.off("event", on))
+    expect(switched).toBe(true)
+    expect(reply).toEqual({ version: 1, kind: "refused" })
+    expect(await present(receipt)).toBe(false)
   }, 30_000)
 
   test("a company lock on everywhere is off, with the project open and trusted", async () => {
