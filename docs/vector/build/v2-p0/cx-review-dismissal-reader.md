@@ -30,3 +30,18 @@ Takeover of Codex's draft PR #170 (branch `review-dismissal-reader`). It had bee
 
 - Review found nothing that must change. Two docs corrections: the bug note no longer says the list read path writes usage (sync rewrites mirror entry and source rows; `used()` is not on that path), and the takeover note no longer names a deadline.
 - Joined the PR head and current `main` again with merges, re-ran the touched test files one at a time and `bun typecheck` in core and engine, pushed to the PR head and marked the PR ready. It still merges after #167 and #163.
+
+## 2026-11-29, stack merges and review
+
+- **Merges.** #128 (`291a7b457`) and #162 (`7d14bb4f9`) are on main. This branch merges #163 as it will land (`reclaim-dead-bindings`) and #167's branch (`preserve-tool-metadata`). `processor.ts` and `processor-effect.test.ts` conflicted, because #179 already put #167's metadata fix on main with formatting changes. Both are taken as on main.
+- **Pin.** After those merges `REVIEW_PIPELINE_SOURCES` is `1952de9fe55a3926`, the digest the pin test prints. The `4b0ba56d8ecc52b9` above was the value at `087d6ebf6`. `REVIEW_PIPELINE_REVISION` stays 5: `ReviewContext.dismissals` has no production caller (only its definition and `test/review/dismissals.test.ts`), so the reader cannot change what a review finds or posts.
+- **Review.** An independent review of this branch's own change (with #167's note) on top of #163, with three skeptics per finding, found no code problem. It confirmed one nit: the stale digest in this note, fixed by the line above.
+- **Runs** (one file at a time):
+  - core `test/brain/brain.test.ts`: 62 pass
+  - core `test/brain/knowledge-recall.test.ts`: 11 pass
+  - core `test/review/model-evidence.test.ts`: 37 pass
+  - engine `test/review/dismissals.test.ts`: 4 pass
+  - engine `test/everywhere/unattended-session.test.ts`: 7 pass (#128's screened recall shares `brain.ts`)
+  - engine `test/session/processor-effect.test.ts`: 72 pass
+  - `bun typecheck` is clean in core and engine.
+- Merging this PR also brings #167's last commit into main. #167's code reached main as #179 (`55b4c4760`), so nothing else from it is pending.

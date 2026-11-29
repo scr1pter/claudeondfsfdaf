@@ -25,3 +25,7 @@ Merged `origin/main` (`dbeb0666`, 63 commits, then `b57b8d53` with #160) into th
 **CI.** Every job on the old head `66234b07` was cancelled after it had waited about six and a half hours in the queue. None of them ran, so there were no branch failures to read.
 
 **Checked here (macOS, one file at a time).** Typecheck passes for app, client, cloud-workspaces, core, desktop, engine, protocol, schema, sdk/js, server, tui and web. All of the PR's test files pass, with one exception. Engine `test/connect/hub.test.ts`, "missing snapshot capability lists configuration without probing MCP", fails on this Mac with main's own sources as well, so it is not caused by this branch. The engine (linux) CI shards cover it. The Linux-only seccomp and offline-shell cases skip on macOS; the "Vector everywhere tests" CI job covers them.
+
+## 2026-11-29, the fix is on main as #179
+
+The fix commit `66234b07` was ported to main as #179 (`55b4c4760`), with prettier formatting and a recomputed pin. So `processor.ts` and `processor-effect.test.ts` on main already hold this PR's change. #163 has landed, so the stacking note above no longer applies. #170 merges this branch's head and takes both files as on main. Merging #170 therefore brings this note into main, and this PR has nothing else left to land.
