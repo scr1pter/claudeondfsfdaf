@@ -1678,6 +1678,23 @@ supportedRepository(
 )
 
 supportedRepository(
+  "a folder that has a .git since it opened is not called a non-Git folder",
+  () =>
+    Effect.gen(function* () {
+      reset()
+      const ctx = yield* requireInstance
+      expect(ctx.worktree).toBe("/")
+      expect(ctx.project.vcs).toBeUndefined()
+      // Discovery gives the same context for a checkout Git refuses, such as one another user owns.
+      yield* git(ctx.directory, "init", "-q")
+      const hub = yield* ConnectHub.Service
+      const listed = (yield* hub.members()).find((item) => item.id === "vectorscope")
+      expect(listed).toMatchObject({ state: "ready" })
+    }),
+  { ...instance, git: false },
+)
+
+supportedRepository(
   "an empty Git checkout can still be ready under the global project ID",
   () =>
     Effect.gen(function* () {

@@ -216,7 +216,8 @@ export function codiumGateway(token: string) {
   })
   const forward = (url: string, init?: RequestInit) => {
     if (!url.startsWith(`${ModelPlanStatus.SITE}/`)) throw new Error(`Codium requests must go to vectordev.ai: ${url}`)
-    return fetch(`${server.url.origin}${url.slice(ModelPlanStatus.SITE.length)}`, init)
+    // The gateway is shared across tests: a pooled keep-alive socket its server closed while idle could lose a request.
+    return fetch(`${server.url.origin}${url.slice(ModelPlanStatus.SITE.length)}`, { ...init, keepalive: false })
   }
   return { server, state, seen, forward, stop: () => server.stop(true) }
 }

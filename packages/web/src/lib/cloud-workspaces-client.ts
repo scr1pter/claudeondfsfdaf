@@ -367,25 +367,30 @@ const hiddenConsentText =
 
 function readConnectWrite(metadata: unknown, patterns: string[]): CloudPermission["connectWrite"] {
   if (!record(metadata)) return
-  const { runID, description, diff } = metadata
   if (
-    typeof runID !== "string" ||
-    !/^cr_[A-Za-z0-9_-]{1,61}$/.test(runID) ||
-    typeof description !== "string" ||
-    !description.trim() ||
-    description.length > 2_000 ||
-    hiddenConsentText.test(description) ||
+    typeof metadata.runID !== "string" ||
+    !/^cr_[A-Za-z0-9_-]{1,61}$/.test(metadata.runID) ||
+    typeof metadata.description !== "string" ||
+    !metadata.description.trim() ||
+    metadata.description.length > 2_000 ||
+    hiddenConsentText.test(metadata.description) ||
     patterns.length === 0 ||
     patterns.length > 50 ||
     patterns.some((pattern) => !pattern.trim() || pattern.length > 500 || hiddenConsentText.test(pattern))
   )
     return
   if (
-    diff !== undefined &&
-    (typeof diff !== "string" || !diff.trim() || diff.length > 256 * 1024 || hiddenConsentText.test(diff))
+    metadata.diff !== undefined &&
+    (typeof metadata.diff !== "string" ||
+      !metadata.diff.trim() ||
+      metadata.diff.length > 256 * 1024 ||
+      hiddenConsentText.test(metadata.diff))
   )
     return
-  return { description, ...(diff !== undefined ? { diff } : {}) }
+  return {
+    description: metadata.description,
+    ...(metadata.diff !== undefined ? { diff: metadata.diff } : {}),
+  }
 }
 
 export function cloudPermissionReply(permission: CloudPermission, reply: "once" | "reject") {

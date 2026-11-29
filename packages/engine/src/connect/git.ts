@@ -1,7 +1,7 @@
 export * as ConnectGit from "./git"
 
 import path from "node:path"
-import { realpath } from "node:fs/promises"
+import { lstat, realpath } from "node:fs/promises"
 import { Cause, Effect, Stream } from "effect"
 import { ReadOnlyGit } from "@vectordevai/core/read-only-git"
 import { Connect } from "@vectordevai/schema/connect"
@@ -308,14 +308,31 @@ export const LINKED = "Open this project through its real folder path to use con
 
 export const NON_REPOSITORY = "Open a Git repository to use connected reviews."
 
-/** Project discovery reports this exact context when it opens a directory without a Git checkout. */
-export function nonRepository(instance: InstanceContext | undefined, directory: string) {
-  return (
-    instance?.directory === directory &&
-    instance.worktree === "/" &&
-    instance.project.id === ProjectID.global &&
-    instance.project.vcs === undefined
+/**
+ * Whether the folder is verified to be outside Git. Project discovery reports this exact context when it opens a
+ * directory without a Git checkout, but also when Git refuses one (another owner, no git on PATH) or before one is
+ * made in a folder already open. So the folder also needs no `.git` from it up to the root, checked now.
+ */
+export async function nonRepository(instance: InstanceContext | undefined, directory: string) {
+  if (
+    instance?.directory !== directory ||
+    instance.worktree !== "/" ||
+    instance.project.id !== ProjectID.global ||
+    instance.project.vcs !== undefined
   )
+    return false
+  return !(await dotGitFrom(directory))
+}
+
+// A `.git` that cannot be checked counts as found, so an unreadable folder never verifies the folder is outside Git.
+async function dotGitFrom(directory: string): Promise<boolean> {
+  const found = await lstat(path.join(directory, ".git")).then(
+    () => true,
+    (error: { code?: string }) => error.code !== "ENOENT",
+  )
+  if (found) return true
+  const parent = path.dirname(directory)
+  return parent !== directory && dotGitFrom(parent)
 }
 
 /**
@@ -339,7 +356,7 @@ export const use = <A, E, R>(
     const placed = task === undefined ? undefined : taskRoots.get(task)
     if (task !== undefined && !placed) return yield* refusal()
     const root = placed?.directory ?? instance?.worktree
-    if (task === undefined && nonRepository(instance, directory))
+    if (task === undefined && (yield* Effect.promise(() => nonRepository(instance, directory))))
       return yield* new Connect.Refusal({ code: "unavailable", message: NON_REPOSITORY })
     if (!root || root === "/") return yield* refusal()
     const active = () => task === undefined || taskRoots.get(task) === placed

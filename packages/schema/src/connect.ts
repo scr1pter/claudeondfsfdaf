@@ -192,10 +192,14 @@ export const MAX_PHONE_APPROVAL_DIFF = 12_000
 /** The details a client needs to show before asking for an explicit Connect write approval. */
 export function writeApprovalDetails(metadata: unknown, maxDiff = Infinity) {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return
-  const { runID, description, diff } = metadata as Record<string, unknown>
-  if (!Schema.is(RunID)(runID) || typeof description !== "string" || !description.trim()) return
-  if (diff !== undefined && (typeof diff !== "string" || !diff.trim() || diff.length > maxDiff)) return
-  return { description: description.trim(), diff }
+  const fields = metadata as Record<string, unknown>
+  if (!Schema.is(RunID)(fields.runID) || typeof fields.description !== "string" || !fields.description.trim()) return
+  if (
+    fields.diff !== undefined &&
+    (typeof fields.diff !== "string" || !fields.diff.trim() || fields.diff.length > maxDiff)
+  )
+    return
+  return { description: fields.description.trim(), diff: fields.diff }
 }
 
 // Who asked. A member never appears here, so a member cannot start another member's hand-off. `sessionID` is absent

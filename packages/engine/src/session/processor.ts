@@ -382,7 +382,7 @@ const layer = Layer.effect(
           const call = ctx.toolcalls[toolCallID]
           if (!call) return Effect.succeed(undefined)
           return call.writes.withPermits(1)(
-            Effect.suspend(() => ctx.toolcalls[toolCallID]?.done === call.done ? effect : Effect.succeed(undefined)),
+            Effect.suspend(() => (ctx.toolcalls[toolCallID]?.done === call.done ? effect : Effect.succeed(undefined))),
           )
         })
 

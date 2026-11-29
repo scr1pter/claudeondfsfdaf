@@ -860,31 +860,37 @@ local(
 )
 
 local(
-  "the non-Git reason requires the selected instance's directory, global project and no Git VCS",
+  "the non-Git reason requires the selected instance's directory, global project, no Git VCS and no .git up the tree",
   () =>
     Effect.gen(function* () {
       const instance = yield* requireInstance
       const project = { ...instance.project, id: ProjectID.global, vcs: undefined }
-      const nonRepository = { ...instance, worktree: "/", project }
+      const plain = yield* tmpdirScoped()
+      const nonRepository = { ...instance, directory: plain, worktree: "/", project }
       const linked = path.join(yield* tmpdirScoped(), "linked")
-      yield* Effect.promise(() => fs.symlink(instance.directory, linked, "dir"))
+      yield* Effect.promise(() => fs.symlink(plain, linked, "dir"))
+      // Discovery gives the same context for a checkout Git refuses, or one made after the folder opened.
+      const sub = path.join(instance.directory, "sub")
+      yield* Effect.promise(() => fs.mkdir(sub))
       for (const input of [
-        {
-          context: nonRepository,
-          directory: instance.directory,
-          reason: "Open a Git repository to use connected reviews.",
-        },
+        { context: nonRepository, directory: plain, reason: "Open a Git repository to use connected reviews." },
         { context: nonRepository, directory: linked, reason: REFUSED },
         {
           context: { ...nonRepository, project: { ...project, vcs: "git" as const } },
-          directory: instance.directory,
+          directory: plain,
           reason: REFUSED,
         },
         {
           context: { ...nonRepository, project: { ...project, id: instance.project.id } },
+          directory: plain,
+          reason: REFUSED,
+        },
+        {
+          context: { ...nonRepository, directory: instance.directory },
           directory: instance.directory,
           reason: REFUSED,
         },
+        { context: { ...nonRepository, directory: sub }, directory: sub, reason: REFUSED },
       ]) {
         const result = yield* ConnectGit.use(input.directory, () => Effect.die("Unexpected Git admission")).pipe(
           Effect.provideService(InstanceRef, input.context),

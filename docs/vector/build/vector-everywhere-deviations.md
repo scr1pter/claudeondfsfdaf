@@ -356,6 +356,7 @@ The rest of the review's test gap and spec §5 E8 ("everywhere-runner.test.ts (e
 - **Under the stop switch.** A publication settle (`changes`, or `failed` with `headSha`) is answered 200 `{action: "stop"}` without being recorded (jobs-api.ts:301), after the sweep cancelled the job (jobs.ts:1331-1334). events.ts:32 then posts `job.outcome ?? "cancelled"` with no branch or PR. The desktop sends the C3 payload and clears its receipt on that 200, while a pushed branch, and possibly a draft PR, exist; end to end the user is told the run was cancelled with nothing published, which is what C3 is meant to prevent.
 - **After a platform or user cancel, a lost job or a sponsor 404 during the push.** The publication settle is answered 409 `JOB_ENDED` (jobs.ts:1286) or 404, so `deliver` fails and the receipt stays pending with the C3 payload (pinned at :747 for `stop`, `lost`, 404 and 409 heartbeats, each with a confirmed and an ambiguous push). Every start's `recover()` re-sends it three times, and the server refuses it every time. The ledger refuses a new reservation once 32 receipts are pending (everywhere-ledger.ts:39; `remember` refuses a 33rd at :57), so 32 such receipts would silently stop the computer from taking any job.
 - **Follow-up (EV-04's switch and sweep order, or a new package).** Either settleJob and the jobs-api settle accept a publication result from the lease holder of a job stopped, cancelled or lost after its last accepted report, the platform reply shows the branch or PR, and the desktop client counts only `{settled: true}` as delivered for journaled receipts; or the runner retires a receipt the server refuses permanently (404/409), with a fixed local log line, never replacing it with "nothing published". The second needs the lead's answer on option (b) above.
+  *2026-11-26 (PR #118, v2 run):* the runner-side option is built: only a 200 `{settled: true}` clears a receipt, an authenticated 409 `JOB_ENDED` retires it after a fixed local warning, and an unanswered receipt retires after the 30-day job-record retention, also only after that warning. A 404 and the other 409 codes keep it. The server-side option, which would show a pushed branch in the platform notice after a cancel, stays open for the lead. Details and rulings: `v2-p0/everywhere-publication-ack.md`.
 
 ### Critique points
 
@@ -959,7 +960,7 @@ It matches EV-06's "The offer frame", with one stated substitution:
 - **(d2) The relay re-checks a job-only computer only at its 12-hour refresh** (review round one, recorded; no code). The relay checks standing and revocation (`standing(claims)`, `applyPlan`) and the kill flag when a computer connects or refreshes (account-relay.ts:198-202, :391-394), and the API checks the plan when it mints a ticket. Before, only a phone's connection refreshed, every 4 minutes. So a job-only computer whose account loses Remote, or whose plan drops its computer places, stays connected until its next refresh, up to 12 hours. When the API refuses that refresh's mint, `refresh()` sends nothing, and the relay closes the computer `TICKET_EXPIRED` on a wake more than `computerTicketMaxAgeMs` after its last ticket expired, as it closes today's idle computer with a phone paired and none attached. This is not a security break: the API's perk, plan and switch checks gate every offer before `job-offer` is called (EV-09), the relay sends no offer while the kill flag is set or the account is suspended, the account's `kill` ("Disconnect all") still closes the socket at once, and the desktop verifies every offer (E9).
 - **(e) The form check is the relay's, on bytes, with local constants** (critique, minor, both points taken). `OFFER_BYTES` and `JOBS_REFRESH_MS` are written in remote-link.ts rather than imported from `@vectordevai/relay/limits`, which no bundled desktop file imports today and whose header keeps §4.2's server-only values. The test file (not bundled) pins both against `RELAY_LIMITS`: the longest offer the relay forwards (`internalBodyBytes` bytes) arrives and one byte more is dropped, and over the simulated day the first refresh lands at `computerTicketMaxAgeMs / 2` and no ticket gap reaches `computerTicketMaxAgeMs`. The check replaces EV-06's `fromUtf8` (not exported, and it strips a BOM) with the stricter byte check above; schema's `OFFER_PATTERN` and the signature stay the subscriber's.
 - **(f) Hand-off, not await, with a fixed log line.** `offered()` calls `offer()` in a microtask and never waits for it, because the runner's `offer()` resolves only when its whole job ends. A synchronous throw or a rejection is caught and logged as "remote: a job offer was not taken", with no offer text, error text or meta, and never reaches the connection or onData's "remote: frame failed".
-- **(g) Refresh failures** (critique, minor, recorded; no code). A failed mint is skipped (`refresh()` sends nothing), and so is a refresh the relay rejects (`ticket-invalid` or `ticket-expired` notices are ignored by control(), as today). One failure is covered by the next refresh, 12 hours later and still inside the 24-hour window. Two in a row let the relay close the computer `TICKET_EXPIRED` on its next wake, which may be an offer's own (`internal()` runs `sweep(now)` before `jobOffer`, account-relay.ts:674), so that offer is lost for this computer; the link then reconnects with backoff, and EV-21's pending call on reconnect picks up waiting jobs. No retry timer is added.
+- **(g) Refresh failures** (critique, minor, recorded; no code). A failed mint is skipped (`refresh()` sends nothing), and so is a refresh the relay rejects (`ticket-invalid` or `ticket-expired` notices are ignored by control(), as today). One failure is covered by the next refresh, 12 hours later and still inside the 24-hour window. Two in a row let the relay close the computer `TICKET_EXPIRED` on its next wake, which may be an offer's own (`internal()` runs `sweep(now)` before `jobOffer`, account-relay.ts:674), so that offer is lost for this computer; the link then reconnects with backoff, and EV-21's pending call on reconnect picks up waiting jobs. No retry timer is added. *2026-11-27 (link-refresh-retry):* superseded: a failed or rejected jobs refresh is now retried with a backoff and a cap; see "2026-11-27, link-refresh-retry".
 - **(h) `want()` must be synchronous; one that throws counts as false** (the second half from review round one). It is read inside `wanted()`, `jobsOnly()` and `syncRefresher()`, which also run in `closed()` and `control()`, so a throw would break reconnects and the phone's cadence, not only jobs. `jobsWanted()` (:636-644) catches it and answers false. That closes a job-only connection and leaves the phone path as it is without jobs (E10's fail-closed rule; pinned by J12). It is the one try/catch this package adds, at the boundary where the link calls code it does not own on every connection decision.
 - **(i) The simulated day uses Bun's fake timers, stepped** (critique, major, taken). `jest.advanceTimersByTime` is synchronous, so a refresh's API call (after `await deps.token()`) runs only after the advance returns. The test therefore advances 24 one-hour steps and drains microtasks after each, so each mint reads the fake clock at the hour it was made; it asserts the first refresh lands in [12 h, 12 h + one step), 3,456 pings (`86_400_000 / heartbeatEveryMs`) and one or two refreshes. The second 12-hour tick falls exactly on the 24-hour boundary and is counted; a cadence shorter than 12 hours would make three. The identity is made under real timers first; under fake timers the test waits only on microtask turns (`turns()`, `flush()`), never on `until()`.
 - **(j) At most eight offers in flight** (critique, minor, first recorded with no limit; review round one, now a cap). The relay caps the API's job-offer calls at 30 an hour per account, but a compromised relay (E9's threat) could send any number of well-formed frames, each starting one signature verification. `offered()` (:742-762) now counts the offers handed to the subscriber and not yet settled (`state.offering`, released in a `finally` whether `offer()` resolves, rejects or throws) and drops a frame while eight are unsettled. A serial chain is still not used: it would hold the second job until the first ends, because the runner's `offer()` runs the job. Eight is above what the runner can hold. Its `offer()` stays unsettled for a running job's whole length, and it runs at most `COMPUTER_CAPS.atOnce.max` (3, packages/schema/src/everywhere.ts:396) jobs, so at least five places stay free for verifications and declines, which settle at once. A genuine offer is dropped only while eight are unsettled, that is under a flood; the router then waits out its 20 s, as for a computer that is not there. This answers the first critique's objection (a cap would count running jobs and swallow the decline the router waits for) in every case short of a flood. The count belongs to the link, not the connection: offers still settling keep their places across a reconnect, because the runner owns them, not the socket. A dropped frame is not logged, so a flood does not flood the log. There is no dedupe by text: the runner's `active.has(jid)` and the verifier's replay ledger (`useOnce`) already refuse a replay, and J7 hands the same text three times on purpose. **For EV-21:** if replays of one genuine offer should not each reach `useOnce`, drop a text already in flight before verifying.
@@ -1283,7 +1284,7 @@ Spec §11 R-M3; §3.11 "Laptop runs need no snapshot"; §5 E6; handoff "R-M3's s
 A session marked `vector.unattended` (the runner marks it at creation and prompts it with the guest header, so it is also guest-marked):
 
 - **System digest:** the screened outward digest (core brain.ts `digest`): no MEMORY.md, no fact, no entry learned beside a private document, no decision, lesson, failure or term with anything particular in it (`BrainPrivate.screened`), and of the owner's own entries only their rules, because the guest mark already makes `visible()` hide the rest. Pinned screened entries are listed; the "Vector also remembers N notes" line needs the memory tool, which the runner denies.
-- **Tier 1 recall:** none (b).
+- **Tier 1 recall:** none (b). *Changed 2026-11-29 (#128):* screened, pathless repository notes for an owner-authenticated laptop job's admitted request. See "2026-11-29, #128" below.
 - **A file it reads:** the file and nearby instruction files, with no memory attached (h).
 - **Still reaching it, by design:** the repository's instruction files in the system prompt (`files` stays `!OUTWARD_AGENTS.has(agent)`, (g)), and the pointer line of a read and the guard line of an edit for the repository's non-private documents, under the rule the outward digest already uses for documents (`personal && audience === "owner"` is false, so private documents stay out).
 - **Not offered:** the memory tool, learned skills (the guest mark) and subagents (`task` denied), so no brief.
@@ -1537,7 +1538,7 @@ A marked session's command: `execute` resolves the working folder and the backgr
 - **(f) The terminal tool refuses every action for a marked lineage** (critique, minor, taken: the simpler, fail-closed option). Refusing only open, type, keys and signal would still let an unattended session read and close the owner's terminals. E7's ruleset (EV-18) also denies `terminal` and `terminal_input`; this is the engine's own floor under it. terminal.ts is on §6.4's avoided row ((k)). POST /session/:id/shell (prompt.ts `shellImpl`) spawns outside the shell tool, so it answers 403 for a marked lineage; slash-command `!` snippets go through the shell tool's `execute` with the session's id and are covered there.
 - **(g) Which sessions count.** A session is offline-only when it or a stored session above it carries the shell mark, whatever its value (as EV-14 (d)). A missing ancestor ends the lineage (review round one; the first build refused it, which refused every shell and terminal command of an orphaned session that was never offline-only, an import or a replayed child, and answered 500 on its shell route). That is safe because no session of a marked lineage goes while one below it stays: the marks never change, Session.remove removes a session's children before it, and a sync replay may neither delete nor move a session of a marked lineage ((d); the workspace sync replays it leaves unchecked, and edits to the store outside the engine, aside). A loop or more than 64 levels is still refused (a loop needs a replayed move of a session outside every marked lineage). "a sync replay cannot change the marks, set them without the owner, or cut a session off from them" pins the orphan: a replayed session whose parent is not stored runs its POST /session/:id/shell (N1 red when a missing ancestor dies again). A session that is not stored is judged by the tool context's `parentID` and what is stored above that; with neither stored the command runs under the normal policy. That is a deliberate exception (critique, minor, partly taken): the shell and terminal tools' own tests run with unstored ids (terminal.test.ts's subagent cases pass an unstored `parentID`, and refusing them failed two of its tests in the first build), and a tool call always comes from a stored session in a running engine. The marks are flat keys, `"offline"` is the only accepted value at creation, and any value counts at run time.
 - **(h) The capability is honest where bubblewrap cannot start** (critique, major, taken: the self-test). `UnattendedShell.policy` runs `bwrap --die-with-parent --unshare-ipc --unshare-uts --unshare-pid --unshare-net --cap-drop ALL --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp /bin/sh -c :` once per process and binary (the first build ran `true` with PATH /usr/bin:/bin, which NixOS does not have, so its bubblewrap would never have qualified; /bin/sh is there on every system bubblewrap runs on), through the spawner (the probe handler gets it as the app's `AppProcess` service, which is the spawner; the shell tool uses its own), with a fixed environment, no input from anyone and a 10-second bound. Only exit 0 gives `offline-v1`; anything else, a timeout included, gives `none`, and the shell tool then refuses every command of a marked session before anything is asked. The answer is kept for the process, so a start that failed once (a loaded machine hitting the bound, say) leaves jobs edit-only until the engine restarts; that errs on the closed side. For the spawn review this is a fixed system helper with one owner: the spawner's scope starts it detached and kills its group when the bound interrupts it. `selfTest(spawner, binary)` is the uncached start alone, so the test can run it on a fake bubblewrap past the root-ownership check: "comes from a self-test that runs the fixed arguments and counts only exit 0" records the arguments the fake receives (exactly `SELF_TEST`) and pins exit 1 to `false` and exit 0 to `true` on any runner, root or not (N7 red). `policy` and `refusal` take the platform (default: this one), and "is none on Windows and macOS" asserts `none` and `UNATTENDED_REFUSAL` for win32 and darwin on this Linux runner, which has a bubblewrap that qualifies (N8 red).
-- **(i) Only a root-only bubblewrap qualifies** (critique, minor, taken). `which("bwrap")` searches PATH and Vector's own bin folder, either of which another user's files can reach. `unattendedBinary` accepts the binary only when its real path is a regular file and both it and its folder belong to root and nobody else may write them, as ProcessIsolation asks of /usr/bin/bwrap (without requiring that path, so NixOS's store path qualifies). `unattended` also refuses a plan whose command is not that same binary.
+- **(i) Only a root-only bubblewrap qualifies** (critique, minor, taken). `which("bwrap")` searches PATH and Vector's own bin folder, either of which another user's files can reach. `unattendedBinary` accepts the binary only when its real path is a regular file and both it and its folder belong to root and nobody else may write them, as ProcessIsolation asks of /usr/bin/bwrap (without requiring that path, so NixOS's store path qualifies). `unattended` also refuses a plan whose command is not that same binary. *2026-11-29 (#128):* every ancestor folder must now belong to root too. A folder others may write passes only with the sticky bit, so NixOS's `/nix/store` (root, mode 1775) still qualifies. Each check uses lstat on the canonical path, so another user's entry in such a folder, swapped for a link during the check, reads as a link or as theirs and is refused.
 - **(j) The lane workflow installs bubblewrap and must not skip quietly.** vector-everywhere.yml's tests job had no bubblewrap and Ubuntu 24.04 restricts unprivileged user namespaces, so the Linux cases would skip there. The new step installs it and lifts the limit as verify.yml does. One test-only variable, VECTOR_TEST_REQUIRE_BWRAP (set only on that step), makes "bubblewrap works on this runner" fail unless bubblewrap starts and the engine would advertise `offline-v1`. There is no runtime flag or environment variable, and no config key.
 - **(k) Avoided files.** packages/engine/src/tool/shell.ts, tool/terminal.ts and tool/shell/** are on §6.4's avoided row; R-M2 was a request to main's owners. They were built here under the lead's brief, as EV-14 built prompt.ts, with small hunks (shell.ts +17/-5, terminal.ts +6); §6.4 has a dated note. Spec :10 and the handoff's owner rules are not edited.
 - **(l) The home secrets are proven by running bubblewrap directly, not through a session.** The plan put HOME inside the checkout for the end-to-end case, but Bun reads `os.homedir()` once at start, so changing HOME inside the test process changes the command's $HOME and not the folder the profile protects. "a command it wraps cannot read the home folder's secrets, which a command outside it can" builds `Sandbox.unattended` with a fake home inside a checkout (.ssh/ and .netrc with a random secret, and a readable notes.txt), runs the wrapped bubblewrap command with `Bun.spawnSync`, and compares it with the same command outside: inside only notes.txt is read. The end-to-end case keeps the network, socket, /run, environment, cache and write checks.
@@ -1960,7 +1961,7 @@ A job on this computer now goes:
 - Company rules: a managed config's permission rules are not seen unless the key is locked, for the editing ids (pre-existing) and now for `bash`; nor are the engine's `VECTOR_PERMISSION` environment rules. Under a lock on `agent`, `mode` or `default_agent` the editing ids copy the user's own default agent's rules, not the company's (the shell is off then). The engine's own read defaults (asks for `.env` and `.ssh` files) are outranked by the session's `read` allow (pre-existing since VE-08).
 - The `testing` milestone (§3.5 step 7) is not built.
 - The macOS and Windows shell (not built; EV-16).
-- The owner can still trust a job's checkout by hand in the app. The adapter then refuses new checkouts for that folder only if the engine reports it trusted.
+- The owner can still trust a job's checkout by hand in the app. The adapter then refuses new checkouts for that folder only if the engine reports it trusted. *Closed 2026-11-27 (EV-RM2):* the engine refuses that approval; see "2026-11-27, EV-RM2" below.
 
 ### Mutations
 
@@ -2898,6 +2899,7 @@ The OAuth callbacks, every other route and api/ file, src/pages, the prune scrip
 - **The OAuth code limits differ** (review round one, finding 5): the Slack callback (api/_lib/everywhere/slack/install.ts:56) redirects codes of up to 2,048 characters, but identity.ts `OAUTH_CODE` and the landing's `OAUTH_CODE_PATTERN` (everywhere-model.ts:56) take at most 1,024, as the Linear callback does, so a Slack code of 1,025 to 2,048 characters lands and reads as `invalid-return` instead of a server problem. The callback and identity should use one limit, so a callback never redirects a code the landing refuses. Not changed here: the callbacks are outside this package.
 - **An ended job's sealed summary outlives its installation** (E13, for the lead): `eraseInstallationJobs` could clear `summaryEnc` on the installation's ended jobs; the history index has them.
 - **Cancelled and directory OAuth returns** (for the lead and the owner): `?error=access_denied&state=…` gets a blank 400 from both callbacks rather than a landing with a fixed problem, and spec §3.8's directory install (sign in first, then finish) is not built: a signed-out landing drops the return. Both matter for the listings (L2 Slack, L3 Linear).
+  *2026-11-27 (EV-23):* closed in code; see "2026-11-27, EV-23: cancelled sign-ins and directory installs". Registering the direct install URLs stays with the owner.
 - **The lane's path filter** (vector-everywhere.yml, FIT-4, review-fixes) does not cover packages/web/src/drafts/everywhere*.
 - **`?job=` is dropped by the sign-in round trip** (`signInPath` keeps the path only), and the desktop's link has none yet.
 - **No platform thread links**; the link page also reads each installation's repositories; the fragment stays in the address bar until the page's script runs.
@@ -4812,3 +4814,149 @@ body's `prUrl`, SETTLE_RECORDED's committed reply, the listeners and the release
 entries above, and no existing spec text changed meaning. vector-everywhere-spec.md §11 has a dated status line. Not
 forwarded here: `ChatContext.outside`, `taskPart`'s new parameter and the two import paths named in EV-28's list for
 vector-at-mention.yml, which are code facts the @vector lane can read from source.
+
+## 2026-11-27, link-refresh-retry: a failed jobs refresh is tried again (EV-11)
+
+Closes the handoff's "Two failed refreshes in a row on a job-only link" and supersedes EV-11 (g). Built on main
+`e522aa5b0`, which holds #138's one-shot `MODEL_PLAN_RENEWING` retry and #143's sign-out checks.
+
+- **What was wrong.** On a connection kept only for jobs, only a 503 `MODEL_PLAN_RENEWING` mint got a retry. Any other
+  failed mint, and any refresh the relay rejected, waited for the next 12-hour refresh. Two in a row let the relay close
+  the computer `TICKET_EXPIRED`, which can cost an offer.
+- **Change (packages/desktop/src/main/remote-link.ts).**
+  - `refresh(jobsLink?)` now answers `sent`, `skipped` or the mint's refusal. The jobs cadence calls the new
+    `refreshJobs(holdJobsLink())`; `holdJobsLink` holds the socket, identity and jobs cadence of the moment, and the
+    refresh, its wait and any retry go on only while all three are the same, the socket is open and jobs and Remote
+    are still wanted. A jobs refresh that changes owner mid-way (a phone's cadence taking over) is skipped.
+  - A refusal `unavailable` (the API unreachable, a 5xx, an unreadable or odd ticket, or a thrown mint) schedules one
+    retry. `signed-out`, `local-off` and `not-in-plan` (401, 402, 403, EgressBlocked) are not retried: `evaluate()` and
+    the existing paths handle them, so no more traffic reaches the account's Durable Object.
+  - A sent jobs refresh is marked pending (`state.refreshPending`). `{t:"refreshed"}` clears the mark, the failure
+    count and any waiting retry. `{t:"error", code:"ticket-invalid"|"ticket-expired"}` while the mark is set counts as
+    a rejection, and so does no `refreshed` within 30 s (`REFRESHED_WAIT_MS`), because the relay sends at most one
+    notice a second and can drop one.
+  - The delay is `timing.jobsRefreshRetryMs` (10 minutes), doubled with each failure in a row and capped at 2 hours.
+    The renewal's own short delay (at most 60 s) is kept, for the first failure in a row only. At most four retries are
+    scheduled in any 12 hours (`JOBS_REFRESH_RETRIES`). The first day with a mint that keeps failing costs the two
+    cadence refreshes and four retries; once a failure lasts past the first window, up to eight retries a day can go.
+  - `clearJobsRefreshRetry()` also clears the pending wait; it runs in `teardown()` (which also resets the failure
+    count), when the phone's cadence takes over in `syncRefresher`, and on `refreshed`. The retry window is kept
+    across reconnects. The header comment and the comment above `syncRefresher` say this.
+- **Fixture.** remote-relay.fixture.ts answers a refresh as the relay does: `refreshed` for the connection's own ticket,
+  a `ticket-invalid` notice for any other. remote-phone-app.test.ts (22 pass) and everywhere-wiring.test.ts (31 pass)
+  are unaffected; the phone client ignores both messages.
+- **Tests (remote-link.test.ts, "jobs (R-C2)").** Twelve new tests (eight cases, three of them table-driven), with
+  the app's own timing under fake timers: a 500 at
+  the 12-hour refresh is retried 10 minutes later and its refresh goes; a forged ticket the relay answers
+  `ticket-invalid` is minted and sent again; `refreshed` leaves no retry; 401, 403 and EgressBlocked are not retried;
+  over a day with a mint that keeps failing the requests come at 0, 12 h, then 10, 30, 70 and 150 minutes later, and
+  24 h (two cadence refreshes plus four retries); a refresh with no answer is retried 30 s plus 10 minutes later
+  (FakeSocket harness); a `ticket-invalid` or `ticket-expired` notice to a pending refresh is retried 10 minutes
+  later, without the 30-s wait (FakeSocket harness); and teardown or a phone's cadence taking over leaves no retry timer. The day test with
+  successful refreshes still allows at most two refreshes.
+  - Red on main's remote-link.ts: 4 fail (the 500 retry, `ticket-invalid`, the day with failing mints, the
+    unanswered refresh), 49 pass, before the `ticket-expired` case was added. Green: 55 pass. The `refreshed`, 401/403/EgressBlocked and teardown/takeover cases
+    pass on main too, because main never retries; they pin the new code. Mutations, each red: `refreshed` not
+    clearing (5 fail), no cap (1), retrying any refusal (3), teardown not clearing (1), takeover not clearing (1), the
+    short delay on every failure (1, the existing "plan still renewing" case), no doubling (1), ignoring
+    `ticket-invalid` (1), ignoring `ticket-expired` (1).
+- **Risk.** Each retry wakes the account's Durable Object; the cap bounds that at four more refreshes in 12 hours. The
+  Everywhere flag stays off, and remote-runtime.ts passes no `jobs`, so production behaviour does not change.
+
+## 2026-11-27, EV-23: cancelled sign-ins and directory installs
+
+Closes EV-23's "Cancelled and directory OAuth returns". PR #135 built the cancel half and was closed unmerged; its
+callback was reused here with the changes listed below. All of it sits behind VECTOR_EVERYWHERE_ENABLED (off) and in
+the unrouted drafts.
+
+- **What was wrong.** When a person cancelled at Slack or Linear, the platform returned
+  `?error=access_denied&state=…` and both callbacks answered a blank 400. Spec §3.8's install that starts in a
+  platform's directory (sign in first, then finish) was not built: `signInPath` dropped any intent, and a code with
+  no state got a blank 400.
+- **Callbacks.** `slackOAuthCallback` and `linearOAuthCallback` both return `oauthCallback(platform, config)` from the
+  new api/_lib/everywhere/oauth-callback.ts. It checks the method and the platform switch first, as before. A repeated
+  `code`, `state` or `error` answers 400. With an `error` and no `code`, and the error a short token
+  (`/^[a-z_]{1,64}$/`), it answers 303 to `/everywhere#platform=<p>&error=access_denied`; any other token gives
+  `error=other`. It never reads `error_description` or `error_uri`, and never puts the state in the address. A code
+  with a state works as before (`OAUTH_CODE`, the stored state shape). A code with no state, or an empty one, answers
+  303 to `/everywhere?install=<p>`: the code is dropped and never exchanged. Every redirect sets
+  `referrer-policy: no-referrer` and `cache-control: no-store`, and none makes a platform call or reads the store.
+- **Landing.** `readOAuthReturn` also accepts exactly `platform` (Slack or Linear) and `error=access_denied`, and
+  answers `{ platform, cancelled: true }`. `error=other`, a repeated key or an extra key reads as `invalid-return`.
+  `takeOAuthReturn` also strips a fragment that names `error`. `finishOAuth` turns a cancellation into the failed
+  landing `cancelled` ("You cancelled the sign-in. Start again from Connect or Link when you are ready.") and sends
+  nothing. The server's state was not used, and it expires after its 10 minutes.
+- **Directory install.** `/everywhere?install=slack|linear` is the documented direct install entry.
+  `takeInstallIntent` removes every `install` key from the address with `history.replaceState` before anything
+  starts, keeping the other query keys and the fragment, and answers the platform only for exactly one `slack` or
+  `linear`. The model's `installOnReady` holds it, and `startInstall`'s route runs once, after the lists have loaded
+  for a signed-in account (also after Try again, when the first load failed); signed out, refused or off it never
+  runs. Signed out, the state's `install` puts it in the
+  sign-in link: `signInPath(pathname, focus, install)` keeps only `job` and `install`, only on /everywhere, and its
+  same-origin check is unchanged, so no code, state or fragment reaches /login. `signInAgain` keeps it too.
+  EverywhereAccount.tsx drops the intent when the page also opened with an OAuth return, so a finishing return is not
+  cut short by a new install.
+- **Different from the plan or PR #135.** (a) The cancel redirect does not require a state: a cancel from a directory
+  install has none, and the notice is fixed text. PR #135 answered 400 without one. (b) Other error tokens map to
+  `error=other`, as the plan says, where PR #135 answered 400. (c) The page shows `error=other` as `invalid-return`
+  rather than a new problem, as the plan's `"invalid"` answer implies. (d) The plan's optional shared code limit was
+  already done by `40a6ee70c`.
+- **Tests.** everywhere-slack-oauth.test.ts and everywhere-linear-oauth.test.ts: `access_denied` with a state, an
+  `error_description` and an `error_uri` gives 303 to the fixed fragment with no-store and no-referrer; other tokens
+  give `error=other`; no parameters, a code with an error, a repeated key, an upper-case or over-long token, or a slash
+  give 400; a stateless code gives 303 to `/everywhere?install=<p>`; `native.calls` stays empty. everywhere-pages.test.ts:
+  a new describe, "cancelled sign-ins and directory installs" (the cancel through the real callback for each platform,
+  with the store untouched by the callback, no oauth-finish POST, the cancelled notice rendered and the state still
+  stored; `signInPath` with `install`; `takeInstallIntent`; the intent starting once and never while signed out or
+  off), plus eight malformed error fragments and one cancelled read in the existing landing case. Red first: against
+  main's callbacks the two new cases in each oauth file fail (400 for 303); against main's model with only a stub
+  `takeInstallIntent`, six pages cases fail. All pass with the change (7, 18 and 73 pass).
+- **Owner action left.** At the 2.0.0 move, set Slack's direct install URL and the Linear directory link to
+  `https://vectordev.ai/everywhere?install=slack` and `https://vectordev.ai/everywhere?install=linear`. Until then
+  no platform sends a person to the new entry.
+
+## 2026-11-27, EV-RM2: the owner cannot trust a job's checkout by hand
+
+- **What was wrong.** The engine never trusted a Vector everywhere job's checkout on its own, but `Config.approve`
+  had no check, so the owner could trust one by hand (Repository trust in the app, /trust in the TUI, or `vector trust
+  approve`). The checkout's own config, written by the job, would then load with the owner's permissions.
+- **Change.** `Config.jobCheckout()` (engine config.ts) says whether the instance's folder or worktree is inside
+  `<data>/everywhere-worktree`, compared as Worktree compares folders: real paths, case folded on Windows.
+  `Config.approve` dies there, which POST /config/trust already answers with its bodiless 400, so there is no new error
+  schema and no SDK regeneration. GET /config/trust returns `approvable: false` there, by the same check. `vector trust
+  approve` refuses first with "A Vector everywhere job's checkout is never trusted." (`Config.JOB_CHECKOUT_REFUSAL`).
+- **Tests.** Engine test/everywhere/worktree.test.ts, "the owner cannot trust the job's checkout by hand, but can still
+  trust a project folder": a real unattended checkout answers 400 to POST /config/trust, stays untrusted and reports
+  `approvable: false`, while another project folder reports `approvable: true` and is trusted. Engine
+  test/cli/trust.test.ts, "the owner cannot approve trust in a Vector everywhere job's checkout". Both were red before
+  the change (200 instead of 400; the CLI approved and printed "Status: trusted") and are green after it.
+- **Not built.** The plan's optional step 3, a desktop recheck of GET /config/trust before each runner prompt: with the
+  engine refusing every approval, nothing can make the checkout trusted between prompts.
+- **Left open.** The app reads `approvable: false` with `ignored: true` and `settings: true` as an invited guest's
+  view, in two places. The Repository trust page (project-trust-model.ts) says only "the person who invited you" can
+  trust it. The session header's ProjectTrustPrompt (session-header.tsx, project-trust-prompt.tsx through
+  `projectTrustHostDecides`) shows the owner a toast, "Only the host can trust this repository", saying Vector ignores
+  the settings "until the person who invited you trusts it", when they open a session in the job's checkout. No approval
+  is offered in either place, which is right, but the words are wrong for the owner. Fixing them needs the status to
+  say why it is not approvable (an API field and a regenerated SDK) or the app to recognise the folder, so both places
+  are left for the app lane. The flow is behind `VECTOR_EVERYWHERE_ENABLED`, which is off. The TUI's /trust does not
+  read `approvable`; it asks, then shows the 400 as "Could not trust this repository". The engine refusal keeps it
+  safe; its words need a decision on what the TUI says, which also covers an invited guest.
+- **CLI test.** The CLI test's harness resolves to what the real CLI prints (src/index.ts through `FormatError`), so
+  it checks that `vector trust approve` prints the refusal itself, not "Unexpected error" and the defect's message.
+
+## 2026-11-29, #128: review fixes and screened laptop recall
+
+- **Merge.** `567417db9` merges `origin/main` at `df73bc665`. The only conflict was `REVIEW_PIPELINE_SOURCES`, which is set to the digest the core pin test prints. `REVIEW_PIPELINE_REVISION` stays 5. `bun run generate` in `packages/client` leaves the generated SDK unchanged.
+- **What changes for outward roles.** An owner-authenticated laptop job gets screened, pathless repository notes recalled for each admitted request. They pass `BrainPrivate.screened` again before each provider call and are never saved in the transcript. Every other outward role still gets no Tier 1 recall. The R-M3 records above now say so.
+- **Review.** An independent review of the merged diff, with a skeptic checking each finding, confirmed these. All are fixed here:
+  - *A read rule in a folder Vector may not enter refused every review* (minor). Connect's new alias pass resolves every absolute read rule's literal path, so an EACCES or EPERM there (another user's `/root/.ssh`, a macOS folder without access) refused reviews of unrelated repositories. Main resolved no rule paths. Such a rule now keeps only its literal spelling, as on main. A dangling or looping alias still refuses the review. Test: hub.test.ts, "an absolute read rule in a folder the check may not enter does not refuse an unrelated review". It needs a non-root Linux or macOS run, so CI covers it.
+  - *NixOS and Guix stores failed the new ancestor check* (minor). `rootOnly` now accepts a root folder others may write only when it has the sticky bit, which keeps its root-owned entries from being replaced. Test: offline-shell.test.ts, "a root-owned file under a sticky folder others may write qualifies, as in a NixOS store, and not without the bit". It runs only as root.
+  - *The Bun fd3 startup repair had no caller* (minor). After `455881848` moved the seccomp policy to bubblewrap's stdin, nothing spawns with an fd3 input pipe. The repair's own tests spawned the descriptor shape that commit documents as unsafe under Bun. The spawner and its tests are back to main's.
+  - *The network log under-counted screened laptop recall* (minor). The screened notes carry no recall mark, so Vector Local's log counted none. Their count is now added to the request's repository total.
+  - *Nits.* `unattended-seccomp` exports its own namespace and its importers use it, instead of star imports. Two approval-detail readers use dot notation instead of destructuring (AGENTS.md).
+- **Second review.** An independent review of the fix commit `978a21526`, with three skeptics per finding, confirmed these. All are fixed in the next commit:
+  - *The sticky allowance made the ancestor check raceable* (minor). `rootOnly` checked the file and its ancestors with stat, which follows links. Another user who owns an entry in a root-owned sticky folder they may write could swap it for a link to `/usr` during the check, so their own bubblewrap passed as root's. Each check now uses lstat on the canonical path, which has no links, so a swapped entry reads as a link or as theirs. No test can time the swap, so the existing allowed and refused cases are the only cover.
+  - *The new hub test only checked the refusal reason* (nit). It now asserts that the review completes and reaches the adapter once.
+  - *Wording* (nits). The hub comment gives the real reason: Vector cannot resolve where such an alias points. `carriedOf`'s doc names the screened notes its caller adds. The handoff's EV-14 gate bullet now has a note, and the spec's R-M3 note says document cards have not landed.
+

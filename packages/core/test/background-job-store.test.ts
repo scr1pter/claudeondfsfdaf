@@ -80,6 +80,9 @@ describe("BackgroundJobStore", () => {
         BackgroundJobStore.useMachineFile(machineFile)
         expect(BackgroundJobStore.deadModernLease(owner)).toBe(true)
         expect(BackgroundJobStore.deadModernLease({ ...owner, boot: owner.boot + 1 })).toBe(false)
+        // The pid is gone in each case, so only the machine or runtime check keeps the lease.
+        expect(BackgroundJobStore.deadModernLease({ ...owner, machine: randomUUID() })).toBe(false)
+        expect(BackgroundJobStore.deadModernLease({ ...owner, runtime: "legacy-fixture" })).toBe(false)
         expect(readFileSync(machineFile, "utf8")).toBe(existing)
       } finally {
         BackgroundJobStore.useMachineFile(machineFile)

@@ -1052,7 +1052,12 @@ overlappingToolCall.effect("a tool annotation survives an overlapping provider t
         yield* Effect.acquireRelease(
           Effect.sync(() =>
             spyOn(session, "updatePart").mockImplementation(<T extends SessionV1.Part>(part: T) => {
-              if (part.type !== "tool" || part.callID !== "call-1" || part.state.status !== "running" || part.state.metadata)
+              if (
+                part.type !== "tool" ||
+                part.callID !== "call-1" ||
+                part.state.status !== "running" ||
+                part.state.metadata
+              )
                 return updatePart(part)
               // The provider read its previous state. Hold its write while the independent executor records metadata.
               return Deferred.succeed(reading, part).pipe(
