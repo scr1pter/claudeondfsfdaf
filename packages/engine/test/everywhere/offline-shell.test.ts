@@ -1316,6 +1316,20 @@ describe("Sandbox.unattended", () => {
           writeFileSync(path.join(crafted, ".git"), `gitdir: ${gitdir}\n`)
           expect(restored(decide(crafted))).toEqual([path.join(crafted, ".git")])
         }
+        // Host-side pointer reads refuse aliases and stop at a finite size, even if Git would accept the path.
+        for (const name of ["gitdir", "commondir"]) {
+          const pointer = path.join(git.gitdir, name)
+          const saved = pointer + "-real"
+          const original = readFileSync(pointer)
+          renameSync(pointer, saved)
+          symlinkSync(saved, pointer)
+          expect(restored(decide(git.checkout))).toEqual([path.join(git.checkout, ".git")])
+          rmSync(pointer)
+          renameSync(saved, pointer)
+          writeFileSync(pointer, Buffer.concat([original, Buffer.alloc(16 * 1024, 32)]))
+          expect(restored(decide(git.checkout))).toEqual([path.join(git.checkout, ".git")])
+          writeFileSync(pointer, original)
+        }
         // A shared entry that is a link could name any folder of the home, so a link restores nothing either.
         renameSync(path.join(git.common, "objects"), path.join(git.common, "objects-real"))
         symlinkSync(path.join(git.common, "objects-real"), path.join(git.common, "objects"))
