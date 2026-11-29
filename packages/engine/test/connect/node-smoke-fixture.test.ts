@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { execFile } from "node:child_process"
+import { realpathSync } from "node:fs"
 import { access, mkdir, readFile, writeFile } from "node:fs/promises"
 import { devNull } from "node:os"
 import path from "node:path"
@@ -20,7 +21,8 @@ test("the Connect smoke fixture is an actual clean committed Git repository befo
     (
       await execute("git", args, { cwd: directory, env: connectSmokeGitEnvironment(root.path), timeout: 5000 })
     ).stdout.trim()
-  expect(await git(["rev-parse", "--show-toplevel"])).toBe(directory)
+  // Git for Windows prints forward slashes and the long folder names, so compare the real paths.
+  expect(realpathSync.native(await git(["rev-parse", "--show-toplevel"]))).toBe(realpathSync.native(directory))
   expect(await git(["rev-parse", "--verify", "HEAD^{commit}"])).toMatch(/^[0-9a-f]{40}$/)
   expect(await git(["status", "--porcelain=v1", "--untracked-files=all"])).toBe("")
   expect(await git(["show", "HEAD:review-fixture.txt"])).toBe("Connected review smoke fixture.")

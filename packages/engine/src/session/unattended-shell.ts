@@ -6,7 +6,7 @@ import { ChildProcess } from "effect/unstable/process"
 import type { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
 import { Sandbox } from "@/tool/shell/sandbox"
-import * as UnattendedSeccomp from "@/tool/shell/unattended-seccomp"
+import { UnattendedSeccomp } from "@/tool/shell/unattended-seccomp"
 import type { Session } from "./session"
 import { SessionID } from "./schema"
 
@@ -194,7 +194,6 @@ export const selfTest = Effect.fn("UnattendedShell.selfTest")(function* (
     .exitCode(
       ChildProcess.make(binary, selfTestArgs(shell), {
         env: { PATH: "/usr/bin:/bin" },
-        stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
         ...UnattendedSeccomp.options(filter),

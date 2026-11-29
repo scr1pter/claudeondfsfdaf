@@ -3052,6 +3052,8 @@ const layer = Layer.effect(
             parts: message.parts.filter((part) => !SessionMemory.recall(part)),
           }))
         msgs = yield* withheldRecall(sessionID, msgs, { personal, audience, holdback })
+        // The screened notes carry no recall mark (they are never saved), so the network log counts them here.
+        const screened: string[] = []
         if (screenedRequest?.recall && screenedJobs.get(sessionID)?.request === screenedRequest) {
           const recall = screenedRequest.recall
           const place = yield* instruction.place()
@@ -3060,7 +3062,8 @@ const layer = Layer.effect(
             recall.ids.flatMap((id) => eligible.get(id) ?? []),
             { newest: recall.newest },
           )
-          if (text && screenedJobs.get(sessionID)?.request === screenedRequest)
+          if (text && screenedJobs.get(sessionID)?.request === screenedRequest) {
+            screened.push(...recall.ids.filter((id) => eligible.has(id)))
             msgs = msgs.map((message) =>
               message.info.id !== lastUser.id
                 ? message
@@ -3079,10 +3082,11 @@ const layer = Layer.effect(
                     ],
                   },
             )
+          }
         }
         // What the request carries out of the brain, for Vector Local's network log; counted only while it is on.
         const carried = Egress.policy().enabled
-          ? carriedOf(msgs, personal, personal && audience === "owner", learned.length)
+          ? carriedOf(msgs, personal, personal && audience === "owner", learned.length + screened.length)
           : undefined
         // What this agent may launch here: a general or specialist turned off is missing from the list, Plan mode or a
         // child session denies one by permission, and a subagent's own session is told not to start general Subagents
@@ -5661,7 +5665,8 @@ export const node = LayerNode.make({
  * document cards and passages, and the repository's own memory lines, learned skills listed and learned skills' steps
  * included. Counted from the recall, memory-tool and skill parts the request fills in (withheldRecall), so nothing is
  * read; `found` is whether what a tool found is filled in from personal memory and private documents, and `listed` how
- * many learned skills the system prompt lists.
+ * many repository items the caller adds: the learned skills the system prompt lists, plus the screened notes an
+ * owner-authenticated laptop job's request carries, which are read outside withheldRecall.
  */
 export function carriedOf(
   msgs: readonly SessionV1.WithParts[],

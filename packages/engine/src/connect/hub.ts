@@ -1307,15 +1307,23 @@ export const layerWith = <R>(factories: readonly ConnectAdapter.Factory<R>[]) =>
           const persisted = yield* entry.call.directory.complete(completed).pipe(Effect.exit)
           if (Exit.isSuccess(persisted)) entry.receiptHash = persisted.value
           if (Exit.isFailure(persisted)) {
-            // A result too large to preserve is a failed review, never a truncated clean result. Keep only actual
-            // trusted usage and lineage, then attempt a bounded failure receipt before notifying the owner.
+            // A result that could not be preserved, too large or refused by the file system, is a failed review, never
+            // a truncated clean result. Keep only actual trusted usage and lineage, then attempt a bounded failure
+            // receipt before notifying the owner.
+            const error = Cause.squash(persisted.cause)
+            yield* Effect.logWarning("directory review result could not be saved", {
+              cause: Cause.pretty(persisted.cause),
+            })
             completed = {
               ...completed,
               result: {
                 ...result,
                 state: "failed",
                 verdict: "incomplete",
-                summary: "The directory review result could not be saved within its receipt limits.",
+                summary:
+                  error instanceof ConnectDirectory.Error && error.oversized
+                    ? "The directory review result could not be saved within its receipt limits."
+                    : "The directory review result could not be saved.",
                 findings: [],
                 notes: ["Vector did not retain a complete result. Run the review again after resolving this error."],
               },
@@ -2225,8 +2233,14 @@ function literalRulePrefixes(root: string, rules: PermissionV1.Ruleset) {
 async function literalRuleOrigins(root: string, prefixes: ReadonlyMap<string, readonly string[]>) {
   const origins = new Map<string, ReadOrigin>()
   for (const [alias, patterns] of prefixes) {
-    const canonical = await resolveRulePath(alias)
-    if (Wildcard.match(canonical, alias)) continue
+    // Vector cannot resolve a rule in a folder it may not enter, so it cannot learn which files an alias there points to.
+    // As on main, which resolved no rule paths, the rule keeps only its literal spelling. Refusing instead would let any
+    // such rule block every review. A dangling or looping alias still refuses the review.
+    const canonical = await resolveRulePath(alias).catch((error: unknown) => {
+      if (denied(error)) return undefined
+      throw error
+    })
+    if (canonical === undefined || Wildcard.match(canonical, alias)) continue
     if (FSUtil.contains(root, canonical)) {
       origins.set(alias, { alias, canonical })
       continue
@@ -2385,6 +2399,11 @@ function readRule(rule: PermissionV1.Rule) {
 function gone(error: unknown) {
   const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined
   return code === "ENOENT" || code === "ENOTDIR"
+}
+
+function denied(error: unknown) {
+  const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined
+  return code === "EACCES" || code === "EPERM"
 }
 
 async function exists(target: string) {

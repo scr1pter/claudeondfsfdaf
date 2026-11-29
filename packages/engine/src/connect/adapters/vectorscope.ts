@@ -387,7 +387,7 @@ export const make = (deps: Deps = {}): ConnectAdapter.Factory<Services> =>
               reason: "Connect could not check VectorScope's review model.",
             },
           )
-        if (ConnectGit.nonRepository(ctx, ctx.directory))
+        if (yield* Effect.promise(() => ConnectGit.nonRepository(ctx, ctx.directory)))
           return member({ state: "unavailable", reason: ConnectGit.NON_REPOSITORY })
         return member({ state: "ready", sendsTo: widest(exit.value) })
       }).pipe(
