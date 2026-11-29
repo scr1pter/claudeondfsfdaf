@@ -251,21 +251,25 @@ export function createJobsApi(deps: JobsApiDeps = {}) {
     const decoded = decodeGithubThreadCheck(await body(request))
     if (!decoded.ok) throw invalid(decoded.error)
     const from = device(request)
-    const { jid, lease } = decoded.value
     const eligible = async () => {
-      const { account, ctx, stopped } = await session({ ...started, now: clock() }, deps, false)
-      if (stopped) return undefined
-      const job = await readJob(ctx.store, jid)
+      const s = await session({ ...started, now: clock() }, deps, false)
+      if (s.stopped) return undefined
+      const job = await readJob(s.ctx.store, decoded.value.jid)
       if (!job || job.platform !== "github" || job.state !== "claimed" || job.route !== "laptop" ||
-        job.sponsor !== account || job.requester.account !== account || job.device !== from || job.lease?.id !== lease ||
+        job.sponsor !== s.account || job.requester.account !== s.account || job.device !== from ||
+        job.lease?.id !== decoded.value.lease ||
         job.github?.kind !== "issue" || !job.github.actorId || String(job.github.actorId) !== job.requester.userId ||
         (job.github.event !== "issues" && job.github.event !== "issue_comment") || job.offeredAt === undefined || !job.limits)
         return undefined
       const expiresAt = Math.min(job.offeredAt + TIMING.offerWindowMs, job.lease.expiresAt, job.limits.deadline)
-      const generation = openReply(ctx, job)?.githubBindingGeneration
+      const generation = openReply(s.ctx, job)?.githubBindingGeneration
       if (clock() >= expiresAt || typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 1)
         return undefined
-      return { version: job.version, expiresAt, proof: { account, actorId: job.github.actorId, installation: job.installation, generation, repository: job.repository } }
+      return {
+        version: job.version,
+        expiresAt,
+        proof: { account: s.account, actorId: job.github.actorId, installation: job.installation, generation, repository: job.repository },
+      }
     }
     const claimed = await eligible()
     if (!claimed) throw denied()

@@ -79,29 +79,18 @@ export async function readEverywhereGithubThread(access: GithubAccess, input: Ev
   return readThread(access, verifiedJob(input))
 }
 
+type RepositoryFacts = { id: number; full_name: string; node_id?: unknown; visibility?: unknown; private?: unknown }
+
 async function readThread(access: GithubAccess, job: EverywhereJob, authority?: ThreadReadAuthority): Promise<FrameOptions> {
   const reference = job.github!
-  let signal = authority?.signal
-  const read = <T>(path: string, timeoutMs?: number) => {
+  const reader = (signal: AbortSignal | undefined) => <T>(path: string, timeoutMs?: number) => {
     signal?.throwIfAborted()
     return githubJson<T>(access, path, { timeoutMs, ...(signal ? { signal, redirect: "error" } : {}) })
   }
-  const repository = await read<{ id: number; full_name: string; node_id?: unknown; visibility?: unknown; private?: unknown }>(`/repositories/${job.repository.id}`)
+  const repository = await reader(authority?.signal)<RepositoryFacts>(`/repositories/${job.repository.id}`)
   if (repository.id !== job.repository.id || repository.full_name.toLowerCase() !== job.repository.fullName.toLowerCase()) throw new Error("The Github repository changed")
-  if (authority) {
-    const visibility = repository.visibility
-    if ((visibility !== "private" && visibility !== "internal" && visibility !== "public") ||
-      repository.private !== (visibility !== "public") || job.repository.shared !== (visibility !== "private"))
-      throw new Error("The Github repository visibility changed")
-    // REST's issues endpoint also returns pull requests. Prove the native kind before reading either body.
-    await verifyIssueKind(access, job, repository.node_id, authority.signal)
-    const expiresAt = await authority.authorize(job, authority.signal)
-    const current = await authority.access()
-    if (current?.source !== "vector" || current.token !== access.token) throw new Error("The bound Github account changed")
-    const remaining = expiresAt - (authority.now ?? Date.now)()
-    if (!Number.isSafeInteger(remaining) || remaining <= 0 || remaining > TIMING.offerWindowMs) throw new Error("The Github lease expired")
-    signal = AbortSignal.any([authority.signal, AbortSignal.timeout(remaining)])
-  }
+  // Every read after the repository's is bound to the proven lease.
+  const read = reader(authority ? await proveThread(access, job, repository, authority) : undefined)
   const base = `/repos/${job.repository.fullName}`
   const issue = await read<unknown>(`${base}/issues/${reference.number}`)
   if (!record(issue) || issue.number !== reference.number || (reference.kind === "pr") !== record(issue.pull_request)) throw new Error("The Github thread changed")
@@ -156,4 +145,31 @@ async function readThread(access: GithubAccess, job: EverywhereJob, authority?: 
     if (!remaining || context.length >= LIMITS.contextItems) break
   }
   return { thread: { task: trigger.body, context } }
+}
+
+// The server's proof for this thread read, before any body: the repository's visibility, the native issue kind, the
+// lease's authorization and the same bound account. Returns the signal that ends with the proven lease.
+async function proveThread(
+  access: GithubAccess,
+  job: EverywhereJob,
+  repository: RepositoryFacts,
+  authority: ThreadReadAuthority,
+) {
+  const visibility = repository.visibility
+  if (
+    (visibility !== "private" && visibility !== "internal" && visibility !== "public") ||
+    repository.private !== (visibility !== "public") ||
+    job.repository.shared !== (visibility !== "private")
+  )
+    throw new Error("The Github repository visibility changed")
+  // REST's issues endpoint also returns pull requests. Prove the native kind before reading either body.
+  await verifyIssueKind(access, job, repository.node_id, authority.signal)
+  const expiresAt = await authority.authorize(job, authority.signal)
+  const current = await authority.access()
+  if (current?.source !== "vector" || current.token !== access.token)
+    throw new Error("The bound Github account changed")
+  const remaining = expiresAt - (authority.now ?? Date.now)()
+  if (!Number.isSafeInteger(remaining) || remaining <= 0 || remaining > TIMING.offerWindowMs)
+    throw new Error("The Github lease expired")
+  return AbortSignal.any([authority.signal, AbortSignal.timeout(remaining)])
 }
