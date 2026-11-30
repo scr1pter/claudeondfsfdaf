@@ -7,7 +7,7 @@ import { EventPaths } from "../../src/server/routes/instance/httpapi/groups/even
 import { SessionPaths } from "../../src/server/routes/instance/httpapi/groups/session"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, TestInstance, tmpdirScoped } from "../fixture/fixture"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import { TestLLMServer } from "../lib/llm-server"
 import { testProviderConfig } from "../lib/test-provider"
 import { httpApiLayer, requestInDirectory } from "./httpapi-layer"
@@ -218,6 +218,59 @@ describe("prompt refusals", () => {
       expect(stored[2].info.id).toBe(messageID)
       expect(stored[3].info.id > messageID).toBe(true)
       expect(yield* llm.calls).toBe(2)
+    }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
+  )
+
+  it.live("deleting a part is refused while a run is busy", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLMServer
+      const directory = yield* tmpdirScoped({ trusted: true, git: true, config: testProviderConfig(llm.url) })
+      const sessionID = yield* createSession(directory)
+      // The model's answer waits for this, which keeps the run busy until the test lets it finish.
+      const answer = Promise.withResolvers<void>()
+      yield* llm.hold("done", answer.promise)
+
+      const started = yield* send(directory, path(SessionPaths.promptAsync, { sessionID }), {
+        agent: "build",
+        model,
+        parts: hello,
+      })
+      expect(started.status).toBe(204)
+      yield* pollWithTimeout(
+        status(directory, sessionID).pipe(Effect.map((type) => (type === "busy" ? true : undefined))),
+        "the run never started",
+        "10 seconds",
+      )
+      const user = (yield* messages(directory, sessionID)).find((message) => message.info.role === "user")!
+
+      const removed = yield* requestInDirectory(
+        path(SessionPaths.deletePart, { sessionID, messageID: user.info.id, partID: user.parts[0].id }),
+        directory,
+        { method: "DELETE" },
+      )
+      expect(removed.status).toBe(409)
+      expect(yield* removed.json).toMatchObject({ _tag: "SessionBusyError", sessionID })
+
+      answer.resolve()
+      yield* pollWithTimeout(
+        status(directory, sessionID).pipe(Effect.map((type) => (type === "idle" ? true : undefined))),
+        "the run never finished",
+        "10 seconds",
+      )
+      const after = yield* messages(directory, sessionID)
+      expect(after.find((message) => message.info.role === "user")?.parts).toEqual(user.parts)
+      expect(after.map((message) => message.info.role)).toEqual(["user", "assistant"])
+
+      // Once the run is over, the same delete goes through.
+      const idle = yield* requestInDirectory(
+        path(SessionPaths.deletePart, { sessionID, messageID: user.info.id, partID: user.parts[0].id }),
+        directory,
+        { method: "DELETE" },
+      )
+      expect(idle.status).toBe(200)
+      expect(
+        (yield* messages(directory, sessionID)).find((message) => message.info.role === "user")?.parts,
+      ).toHaveLength(user.parts.length - 1)
     }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
   )
 })
