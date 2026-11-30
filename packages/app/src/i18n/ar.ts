@@ -169,6 +169,10 @@ export const dict = {
   "provider.custom.error.duplicate": "مكرر",
   "provider.disconnect.toast.disconnected.title": "تم فصل {{provider}}",
   "provider.disconnect.toast.disconnected.description": "لم تعد نماذج {{provider}} متاحة.",
+  "provider.disconnect.toast.keyRemoved.title": "تمت إزالة مفتاح {{provider}} المحفوظ",
+  "provider.disconnect.toast.configured.title": "{{provider}} مُعدّ في ملف الإعدادات",
+  "provider.disconnect.toast.configured.description":
+    "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}}. أزل هذا الإدخال لفصله.",
   "model.tag.latest": "الأحدث",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

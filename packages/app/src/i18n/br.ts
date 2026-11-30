@@ -173,6 +173,10 @@ export const dict = {
   "provider.custom.error.duplicate": "Duplicado",
   "provider.disconnect.toast.disconnected.title": "{{provider}} desconectado",
   "provider.disconnect.toast.disconnected.description": "Os modelos de {{provider}} não estão mais disponíveis.",
+  "provider.disconnect.toast.keyRemoved.title": "Sua chave salva do {{provider}} foi removida",
+  "provider.disconnect.toast.configured.title": "{{provider}} está configurado no seu arquivo de configuração",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}}. Remova essa entrada para desconectá-lo.",
   "model.tag.latest": "Mais recente",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

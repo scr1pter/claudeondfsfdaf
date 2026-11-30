@@ -185,6 +185,10 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} отключён",
   "provider.disconnect.toast.disconnected.description": "Модели {{provider}} больше недоступны.",
+  "provider.disconnect.toast.keyRemoved.title": "Сохранённый ключ {{provider}} удалён",
+  "provider.disconnect.toast.configured.title": "{{provider}} настроен в вашем файле конфигурации",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}}. Удалите эту запись, чтобы отключить его.",
   "model.tag.latest": "Последняя",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

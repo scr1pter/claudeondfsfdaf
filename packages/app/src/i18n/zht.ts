@@ -182,6 +182,10 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} 已中斷連線",
   "provider.disconnect.toast.disconnected.description": "{{provider}} 模型已不再可用。",
+  "provider.disconnect.toast.keyRemoved.title": "已刪除你儲存的 {{provider}} 金鑰",
+  "provider.disconnect.toast.configured.title": "{{provider}} 是在你的設定檔中設定的",
+  "provider.disconnect.toast.configured.description":
+    "只要你的設定檔中有 provider.{{id}}，{{provider}} 就會保留在清單中。刪除該項目即可中斷連線。",
   "model.tag.latest": "最新",
 
   "model.provider.anthropic": "Anthropic",

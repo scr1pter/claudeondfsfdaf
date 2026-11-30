@@ -185,6 +185,10 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} odspojen",
   "provider.disconnect.toast.disconnected.description": "{{provider}} modeli više nisu dostupni.",
+  "provider.disconnect.toast.keyRemoved.title": "Uklonjen je vaš sačuvani ključ za {{provider}}",
+  "provider.disconnect.toast.configured.title": "{{provider}} je podešen u vašoj konfiguracijskoj datoteci",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}}. Uklonite taj unos da ga isključite.",
 
   "model.tag.latest": "Najnovije",
   "model.provider.anthropic": "Anthropic",

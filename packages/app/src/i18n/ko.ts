@@ -173,6 +173,10 @@ export const dict = {
   "provider.custom.error.duplicate": "중복",
   "provider.disconnect.toast.disconnected.title": "{{provider}} 연결 해제됨",
   "provider.disconnect.toast.disconnected.description": "{{provider}} 모델을 더 이상 사용할 수 없습니다.",
+  "provider.disconnect.toast.keyRemoved.title": "저장된 {{provider}} 키를 삭제했습니다",
+  "provider.disconnect.toast.configured.title": "{{provider}}는 설정 파일에 구성되어 있습니다",
+  "provider.disconnect.toast.configured.description":
+    "설정 파일에 provider.{{id}} 항목이 있는 동안 {{provider}}는 목록에 남습니다. 연결을 끊으려면 해당 항목을 삭제하세요.",
   "model.tag.latest": "최신",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

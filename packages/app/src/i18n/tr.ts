@@ -189,6 +189,10 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} bağlantısı kesildi",
   "provider.disconnect.toast.disconnected.description": "{{provider}} modelleri artık kullanılabilir değil.",
+  "provider.disconnect.toast.keyRemoved.title": "Kayıtlı {{provider}} anahtarınız kaldırıldı",
+  "provider.disconnect.toast.configured.title": "{{provider}} yapılandırma dosyanızda ayarlı",
+  "provider.disconnect.toast.configured.description":
+    "Yapılandırma dosyanızda provider.{{id}} olduğu sürece {{provider}} listede kalır. Bağlantıyı kesmek için o girdiyi kaldırın.",
 
   "model.tag.latest": "En yeni",
   "model.provider.anthropic": "Anthropic",

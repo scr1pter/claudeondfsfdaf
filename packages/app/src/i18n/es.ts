@@ -184,6 +184,10 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} desconectado",
   "provider.disconnect.toast.disconnected.description": "Los modelos de {{provider}} ya no están disponibles.",
+  "provider.disconnect.toast.keyRemoved.title": "Se quitó tu clave guardada de {{provider}}",
+  "provider.disconnect.toast.configured.title": "{{provider}} está configurado en tu archivo de configuración",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}}. Quita esa entrada para desconectarlo.",
 
   "model.tag.latest": "Último",
   "model.provider.anthropic": "Anthropic",

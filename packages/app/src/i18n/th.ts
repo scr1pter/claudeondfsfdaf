@@ -183,6 +183,10 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} ที่ยกเลิกการเชื่อมต่อแล้ว",
   "provider.disconnect.toast.disconnected.description": "โมเดล {{provider}} ไม่พร้อมใช้งานอีกต่อไป",
+  "provider.disconnect.toast.keyRemoved.title": "ลบคีย์ {{provider}} ที่บันทึกไว้แล้ว",
+  "provider.disconnect.toast.configured.title": "{{provider}} ถูกตั้งค่าไว้ในไฟล์การกำหนดค่าของคุณ",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}} ลบรายการนั้นเพื่อยกเลิกการเชื่อมต่อ",
 
   "model.tag.latest": "ล่าสุด",
   "model.provider.anthropic": "Anthropic",

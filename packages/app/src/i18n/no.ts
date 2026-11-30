@@ -187,6 +187,10 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} frakoblet",
   "provider.disconnect.toast.disconnected.description": "Modeller fra {{provider}} er ikke lenger tilgjengelige.",
+  "provider.disconnect.toast.keyRemoved.title": "Den lagrede {{provider}}-nøkkelen din er fjernet",
+  "provider.disconnect.toast.configured.title": "{{provider}} er satt opp i konfigurasjonsfilen din",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}. Fjern den oppføringen for å koble den fra.",
 
   "model.tag.latest": "Nyeste",
   "model.provider.anthropic": "Anthropic",

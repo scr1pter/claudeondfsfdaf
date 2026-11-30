@@ -205,6 +205,10 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} 已断开连接",
   "provider.disconnect.toast.disconnected.description": "{{provider}} 模型已不再可用。",
+  "provider.disconnect.toast.keyRemoved.title": "已删除你保存的 {{provider}} 密钥",
+  "provider.disconnect.toast.configured.title": "{{provider}} 是在你的配置文件中设置的",
+  "provider.disconnect.toast.configured.description":
+    "只要你的配置文件中有 provider.{{id}}，{{provider}} 就会保留在列表中。删除该条目即可断开连接。",
 
   "model.tag.latest": "最新",
   "model.provider.anthropic": "Anthropic",

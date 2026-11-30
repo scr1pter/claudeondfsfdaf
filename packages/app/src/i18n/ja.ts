@@ -173,6 +173,10 @@ export const dict = {
   "provider.custom.error.duplicate": "重複",
   "provider.disconnect.toast.disconnected.title": "{{provider}}が切断されました",
   "provider.disconnect.toast.disconnected.description": "{{provider}}のモデルは利用できなくなりました。",
+  "provider.disconnect.toast.keyRemoved.title": "保存済みの {{provider}} キーを削除しました",
+  "provider.disconnect.toast.configured.title": "{{provider}} は設定ファイルで設定されています",
+  "provider.disconnect.toast.configured.description":
+    "設定ファイルに provider.{{id}} がある限り、{{provider}} は一覧に残ります。切断するにはそのエントリを削除してください。",
   "model.tag.latest": "最新",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
