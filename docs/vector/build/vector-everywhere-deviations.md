@@ -4965,3 +4965,57 @@ the unrouted drafts.
 - **What lands.** `Sandbox.unattended` mounts a tmpfs over the canonical home folder, binds the job's checkout back writable and then makes the home read-only. HOME is an empty `/tmp/vector-unattended-home`, and PATH keeps only folders outside the home folder or inside the checkout. A linked checkout's own gitdir and its repository's shared `objects`, `refs`, `packed-refs`, `reftable`, `logs/refs`, `config`, `HEAD`, `shallow` and `info` come back read-only (`linkedGit`). They are found from the files git writes, without running git on the host, and anything unexpected binds nothing. The shell keeps the name it is known by, in its folder's canonical path (its own canonical path where that folder is hidden), and a shell the sandbox would hide either way is refused. A PATH folder reached through /run (NixOS, Guix) also comes back by that name. The checkout's `.git` marker file is bound from a copy of the bytes checked, never by its own path, so swapping it for a link after the checks binds nothing of the home; a checkout without a marker is refused. Plain `Sandbox.offline` (Web access None) and the shell tool's own sandbox are unchanged. Notes: v2-p0/cx-document-sandbox-writes.md.
 - **What stays readable inside.** The owner's repository's whole Git store: its other branches, other jobs' branches, the stash (which holds any ignored file `git stash --all` saved) and the shared config. Before this, the whole home folder was readable. Only a separate object store per job would narrow it. Object alternates (`objects/info/alternates`), submodule and LFS metadata are not bound, so git inside fails for a repository that borrows objects from another one in the home.
 - **Tests** (offline-shell.test.ts, Linux with bubblewrap; the hosted "Vector everywhere tests" job runs them): "the home plan rejects broader checkout grants and excludes inherited aliases into the host home"; "masks the canonical host home before restoring only the job checkout and keeps selected system tools"; "the private home hides sibling project files while the nested job checkout and system tools still work"; "runs the shell by its canonical path where the sandbox empties the folder it is known by, and refuses one it hides"; "binds back only a linked checkout's own gitdir and the shared Git entries it reads, and nothing for a crafted one"; "a PATH folder reached through /run also comes back by that name, as NixOS and Guix need" (root only); "git reads a linked job checkout whose repository sits in the masked home, and its metadata stays read-only".
+
+## 2026-11-27, EV-12: the 7-day sweep
+
+- **What was missing.** A job's checkout under `<data>/everywhere-worktree/<project id>/` was never removed. A failed
+  reservation left an empty folder, a failed reset or HEAD check left git's registration and the job's branch with no
+  sandbox, and a checkout the adapter's trust check refused, or a finished one, stayed with its branch and sandbox.
+  `Worktree.remove` refuses all of them since #137, so nothing could clear them.
+- **Change.** `Worktree.sweepUnattended(now)` in packages/engine/src/worktree/index.ts. Under the same `FileLock.forTree`
+  lock `createUnattended` takes, it lists the project's job folders and checks each against `git worktree list
+  --porcelain` and `git for-each-ref refs/heads/vector/ve-*`. A folder is kept while its own mtime, or any session in it
+  or in a folder below it (an instance opened in `<checkout>/sub`), changed in the last 7 days, or while it has a session other than the job's root session (no parent, a
+  `vector.unattended` mark naming this jid) and the sessions below that one. A fork copies the mark, so a copy of the
+  job's session is another session and keeps the folder. The rest goes: `worktree remove --force`, then, only if git
+  refused, the folder by hand and `worktree prune`; then `branch -D` for the job's branch in either `branchFor` form, and
+  `project.removeSandbox`. Every git call is `unattendedGit` (hooks, fsmonitor and transport off, no inherited
+  environment), run in the project's own checkout, never in the job's. A folder name that is not a jid is left alone. A
+  link, or a folder whose real path is not directly under the project's real folder for jobs, is refused, and so is a
+  project folder (or the folder for jobs) that is a link or lands outside the data folder. An instance of a job's own
+  checkout sweeps nothing.
+- **Trigger: an engine instance hook, not a desktop call.** The plan left this open. `SWEEP_HOOK`
+  (`everywhere-worktree-sweep`) is registered by the Worktree layer, as task recovery registers its own: at every
+  instance boot, with a 10-second boot wait (so a sandbox it removes is gone before the app lists them; the pass carries
+  on past it), then every 6 hours. It runs only while the user's own config has an `everywhere` block, on or off, so a
+  computer that never set up Vector everywhere does nothing. The lead may move it to the desktop wiring instead.
+- **No runner ledger check.** The plan keeps a checkout while the runner ledger lists its job as running. The ledger is
+  the desktop's private file (userData/everywhere/runner.json, outside the engine's reach), so the engine does not read
+  it. A job runs at most `COMPUTER_CAPS.minutes.max` (120 minutes), and its session changes as it runs, so a job still
+  running is always inside the 7-day window. The residual: a ledger entry a crash left behind could outlive its folder.
+  The runner's `recover()` settles such an entry as interrupted and releases it on its next start.
+- **Residuals.** Prune drops every registration whose folder is gone, not only the job's, so it runs only on the
+  by-hand path. The sweep never touches the job's reservation receipt (#153, `everywhere-worktree-reservations/<jid>.json`
+  in the state folder), so a swept jid stays refused as reserved. A checkout whose branch was switched by hand keeps that branch; only the job's own branch is
+  deleted. `branch -D` also deletes a job's branch whose commits were never pushed (the push path is still stand-ins),
+  so after 7 idle days that work has no named ref left; its objects stay until git's gc. The lead may want the sweep to
+  check the push first. `FileLock.forTree` is process-local, so two engines (the desktop's and a CLI's) sweeping at the
+  same moment can both pick the same folder: the second `worktree remove` then fails because the first already removed
+  the registration, and the second runs the repository-wide prune anyway. Prune drops only registrations whose folder
+  is gone and that are not locked, as `git gc` does later; a deterministic test needs a second process, so it is left.
+- **Tests.** packages/engine/test/worktree/unattended-sweep.test.ts (12 cases, real git, a fresh repository and data
+  folder per case): the empty reserved folder; registration plus branch with no sandbox; a made checkout no session was
+  ever opened in (as a refused trust check leaves it); the same checkout's receipt, kept, so `createUnattended` refuses
+  the swept jid (added after merging #153); an 8-day-old finished checkout with a child and a grandchild session (removed); folders and sessions changed
+  2 days ago and a folder reserved just now (kept); an owner session continued in the folder, and a fork of the job's
+  session (kept); an owner session in a subfolder of an 8-day-old checkout, fresh or old and below no job session
+  (kept; the review found these were swept, red before the fix); a job folder and a project folder that are links out of the data folder (refused, nothing outside
+  touched); hooks the repository and the job planted in `.husky` (no marker, after a positive control shows plain git
+  fires them); and the boot hook with and without an `everywhere` block. Against main's worktree/index.ts 9 of 10 fail
+  (`sweepUnattended` is not a function); the case without a block passes trivially there. Mutations, each failing one
+  case: dropping the folder mtime check, the session time check, the other-session check, the walk below the root
+  session, or the config gate; running `branch -D` through plain git; and dropping the job folder's containment (lstat
+  and real path) or the project folder's (link, name and data folder). Each containment layer alone is covered by the
+  others, so those two were mutated as a whole.
+- **Not run here.** The Windows and macOS engine shards (canonical path case, the remove lock) and the
+  vector-everywhere lane run in CI only.
