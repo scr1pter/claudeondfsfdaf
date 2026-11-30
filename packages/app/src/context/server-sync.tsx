@@ -559,13 +559,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         secrets?: Record<string, string>,
       ) => {
         const key = directoryKey(directory)
-        const sdk = sdkFor(key)
         return addMcp({
+          mcp: sdkFor(key).mcp,
           name,
-          add: async () => (await sdk.mcp.add({ name, config, secrets })).data,
-          connect: async () => {
-            await sdk.mcp.connect({ name })
-          },
+          config,
+          secrets,
           refresh: async () => {
             await queryClient.refetchQueries(queryOptionsApi.mcp(key))
             await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))

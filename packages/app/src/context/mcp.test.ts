@@ -1,10 +1,17 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test"
-import type { McpRemoteConfig, McpStatus } from "@vectordevai/sdk/v2/client"
+import {
+  createVectorClient,
+  type McpLocalConfig,
+  type McpRemoteConfig,
+  type McpStatus,
+} from "@vectordevai/sdk/v2/client"
+import { addMcp } from "./global-sync/mcp"
 import type { useMcpAdd } from "./mcp"
 
-// The real hook runs under a real QueryClient. Only what it calls out to is replaced: the directory sync it hands the
-// add to, the language, and the toast it shows. Bun resolves solid-js to its server build, which has no reactive
-// owner for the query client's context, so the browser builds are used as the plugins dialog's test does.
+// The real hook runs under a real QueryClient, and its add goes through the real addMcp and SDK client to an engine
+// that answers in place of a server. Only the directory sync around them, the language and the toast are replaced.
+// Bun resolves solid-js to its server build, which has no reactive owner for the query client's context, so the
+// browser builds are used as the plugins dialog's test does.
 const browserSolid = "solid-js/dist/solid.js"
 const solid: typeof import("solid-js") = await import(browserSolid)
 mock.module("solid-js", () => solid)
@@ -12,9 +19,23 @@ const browserStore = "solid-js/store/dist/store.js"
 const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
-const adds: unknown[][] = []
+const adds: unknown[] = []
 const toasts: { variant?: string; title?: string; description?: string }[] = []
-const answer: { status: McpStatus | undefined } = { status: { status: "connected" } }
+const answer: { add: Record<string, McpStatus> } = { add: {} }
+const engine = createVectorClient({
+  baseUrl: "http://engine.test",
+  throwOnError: true,
+  fetch: Object.assign(
+    async (source: RequestInfo | URL, init?: RequestInit) => {
+      const request = source instanceof Request ? source : new Request(source, init)
+      const route = `${request.method} ${new URL(request.url).pathname}`
+      if (route !== "POST /mcp") throw new Error(`Unexpected request: ${route}`)
+      adds.push(await request.json())
+      return Response.json(answer.add)
+    },
+    { preconnect() {} },
+  ),
+})
 
 let useAdd: typeof useMcpAdd
 let query: typeof import("@tanstack/solid-query")
@@ -23,10 +44,9 @@ beforeAll(async () => {
   mock.module("@/context/sync", () => ({
     useSync: () => () => ({
       mcp: {
-        add: async (...args: unknown[]) => {
-          adds.push(args)
-          return answer.status
-        },
+        // As server-sync wires it, with no MCP view open: nothing to refetch, and the status query reads nothing.
+        add: (name: string, config: McpLocalConfig | McpRemoteConfig, secrets?: Record<string, string>) =>
+          addMcp({ mcp: engine.mcp, name, config, secrets, refresh: async () => undefined, status: () => undefined }),
       },
     }),
   }))
@@ -67,11 +87,11 @@ const github: McpRemoteConfig = {
 describe("useMcpAdd", () => {
   test("hands a plugin's credentials to the engine along with its config", async () => {
     adds.length = 0
-    answer.status = { status: "connected" }
+    answer.add = { github: { status: "connected" } }
     const view = mount()
     try {
       await view.add.mutateAsync({ name: "github", config: github, secrets: { token: "ghp_example" } })
-      expect(adds).toEqual([["github", github, { token: "ghp_example" }]])
+      expect(adds).toEqual([{ name: "github", config: github, secrets: { token: "ghp_example" } }])
     } finally {
       view.dispose()
     }
@@ -79,9 +99,9 @@ describe("useMcpAdd", () => {
 
   test("shows the engine's reason when it refuses the server", async () => {
     toasts.length = 0
-    answer.status = {
-      status: "failed",
-      error: "MCP remote URLs must use HTTPS (HTTP only on your own machine or network).",
+    // The engine stores nothing for a refused server, so its answer is the only place the reason is.
+    answer.add = {
+      x: { status: "failed", error: "MCP remote URLs must use HTTPS (HTTP only on your own machine or network)." },
     }
     const view = mount()
     try {

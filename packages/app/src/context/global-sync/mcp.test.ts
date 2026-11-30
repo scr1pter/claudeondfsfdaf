@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { McpStatus } from "@vectordevai/sdk/v2/client"
+import { createVectorClient, type McpRemoteConfig, type McpStatus } from "@vectordevai/sdk/v2/client"
 import { addMcp, toggleMcp } from "./mcp"
 
 describe("toggleMcp", () => {
@@ -36,25 +36,55 @@ describe("toggleMcp", () => {
 
 describe("addMcp", () => {
   // The engine's add answers with every server's status, or, when it refuses the input, with the reason under that
-  // name and nothing stored. `stored` is what the status query reads back afterwards.
-  const run = (answer: Record<string, McpStatus> | undefined, stored?: McpStatus) => {
+  // name and nothing stored. The request goes through the real SDK client, so what is checked is the request the
+  // engine receives and the answer it sends back; `stored` is what the status query reads back afterwards.
+  const github: McpRemoteConfig = {
+    type: "remote",
+    url: "https://api.githubcopilot.com/mcp/",
+    headers: { Authorization: "Bearer {vault:token}" },
+  }
+  const run = (answer: Record<string, McpStatus>, stored?: McpStatus, secrets?: Record<string, string>) => {
     const calls: string[] = []
+    const bodies: unknown[] = []
+    const engine = createVectorClient({
+      baseUrl: "http://engine.test",
+      throwOnError: true,
+      fetch: Object.assign(
+        async (source: RequestInfo | URL, init?: RequestInit) => {
+          const request = source instanceof Request ? source : new Request(source, init)
+          const route = `${request.method} ${new URL(request.url).pathname}`
+          if (route === "POST /mcp") {
+            calls.push("add")
+            bodies.push(await request.json())
+            return Response.json(answer)
+          }
+          if (route === "POST /mcp/x/connect") {
+            calls.push("connect")
+            return Response.json(true)
+          }
+          throw new Error(`Unexpected request: ${route}`)
+        },
+        { preconnect() {} },
+      ),
+    })
     const result = addMcp({
+      mcp: engine.mcp,
       name: "x",
-      add: async () => {
-        calls.push("add")
-        return answer
-      },
-      connect: async () => {
-        calls.push("connect")
-      },
+      config: github,
+      secrets,
       refresh: async () => {
         calls.push("refresh")
       },
       status: () => stored,
     })
-    return { calls, result }
+    return { calls, bodies, result }
   }
+
+  test("sends the config and a plugin's credentials to the engine in the add", async () => {
+    const view = run({ x: { status: "connected" } }, { status: "connected" }, { token: "ghp_example" })
+    expect(await view.result).toEqual({ status: "connected" })
+    expect(view.bodies).toEqual([{ name: "x", config: github, secrets: { token: "ghp_example" } }])
+  })
 
   test("does not start a server a second time once the add has started it", async () => {
     const view = run({ x: { status: "connected" } }, { status: "connected" })
@@ -84,6 +114,12 @@ describe("addMcp", () => {
 
   test("connects a server the add left disabled", async () => {
     const view = run({ x: { status: "disabled" } }, { status: "connected" })
+    expect(await view.result).toEqual({ status: "connected" })
+    expect(view.calls).toEqual(["add", "connect", "refresh"])
+  })
+
+  test("connects, and reports the status read back, when the engine's answer has no status for the server", async () => {
+    const view = run({ other: { status: "connected" } }, { status: "connected" })
     expect(await view.result).toEqual({ status: "connected" })
     expect(view.calls).toEqual(["add", "connect", "refresh"])
   })
