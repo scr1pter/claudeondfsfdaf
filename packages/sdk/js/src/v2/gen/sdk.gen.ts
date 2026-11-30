@@ -3028,7 +3028,7 @@ export class Trust extends HeyApiClient {
   /**
    * Get project trust
    *
-   * Whether the project's own config and .vector content are trusted, and whether they are being ignored until they are.
+   * Whether the project's own config and .vector content are trusted, and whether they are being ignored: until they are trusted, and after an approval until the work running in the folder ends and it reloads.
    */
   public get<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -3058,7 +3058,7 @@ export class Trust extends HeyApiClient {
   /**
    * Trust project
    *
-   * Approve the project's config and .vector content as they are now, so Vector loads them. Any later change to anything that can run needs approval again.
+   * Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.
    */
   public approve<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -3385,7 +3385,7 @@ export class Worktree extends HeyApiClient {
   /**
    * Remove worktree
    *
-   * Remove a git worktree and delete its branch.
+   * Remove a git worktree. Its branch is deleted only when Vector created it and its commits are merged. A folder Git does not list as a worktree is deleted only inside Vector's own worktree folders; any other is left on disk.
    */
   public remove<ThrowOnError extends boolean = false>(
     parameters?: {

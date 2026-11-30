@@ -157,14 +157,17 @@ export function useProjectTrustDialog() {
     }
     const approve = async () => {
       const status = await trust.approve(input.client, input.scope)
-      if (status) {
+      if (status?.trusted) {
         state.trusted = true
         return true
       }
+      // An answer that is not trusted is a refusal, not a failure: the settings changed after Vector read them.
       showToast({
         variant: "error",
-        title: language.t("project.trust.approve.failed"),
-        description: language.t("project.trust.approve.failed.description"),
+        title: language.t(status ? "project.trust.approve.changed" : "project.trust.approve.failed"),
+        description: language.t(
+          status ? "project.trust.approve.changed.description" : "project.trust.approve.failed.description",
+        ),
       })
       return false
     }

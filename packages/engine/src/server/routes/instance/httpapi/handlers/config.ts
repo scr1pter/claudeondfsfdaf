@@ -10,6 +10,7 @@ import { Effect } from "effect"
 import { omit } from "remeda"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { ServerAuth } from "@/server/auth"
+import { GlobalLifecycle } from "@/server/global-lifecycle"
 import { InstanceHttpApi } from "../api"
 import { ConfigLockedError, PromptTrustApproval } from "../groups/config"
 import { markInstanceForDisposal } from "../lifecycle"
@@ -69,12 +70,22 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       }
     })
 
-    // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect.
+    // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect, once no
+    // work runs there. Settings changed since the status was last read are not approved and nothing reloads: the reply
+    // says untrusted, for the settings as they are now, which the next approval covers.
     const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* () {
       if (Flag.VECTOR_PURE) return yield* new HttpApiError.BadRequest({})
-      yield* configSvc.approve().pipe(Effect.catchDefect(() => Effect.fail(new HttpApiError.BadRequest({}))))
-      yield* markInstanceForDisposal(yield* InstanceState.context)
-      return yield* trust()
+      const approved = yield* configSvc
+        .approve()
+        .pipe(Effect.catchDefect(() => Effect.fail(new HttpApiError.BadRequest({}))))
+      const status = yield* trust()
+      if (!approved) return status
+      const ctx = yield* InstanceState.context
+      yield* markInstanceForDisposal(ctx, { idle: true })
+      // The reply goes out before the reload. An idle folder reloads with the trusted settings right after it; a busy one
+      // keeps ignoring them until its work ends, which the reply says.
+      if (yield* GlobalLifecycle.working(ctx)) return status
+      return { ...status, ignored: false }
     })
 
     // Held prompt files are the owner's own paths, and approving them loads what an agent may have written, so neither is
@@ -101,7 +112,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         shown: ctx.payload.files,
       })
       if (result.refused) return yield* new HttpApiError.Conflict({})
-      yield* markInstanceForDisposal(yield* InstanceState.context)
+      yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
       return { approved: result.approved.length }
     })
 
