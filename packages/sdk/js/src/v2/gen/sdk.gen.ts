@@ -9981,7 +9981,7 @@ export class Session2 extends HeyApiClient {
   /**
    * Send async message
    *
-   * Create and send a new message to a session asynchronously, starting the session if needed and returning immediately.
+   * Create and send a new message to a session asynchronously, starting the session if needed. Replies once the message is accepted, without waiting for the AI response; a messageID up to 5 seconds ahead of the server's clock holds the reply until the clock reaches it. A refused message, such as one for an agent that does not exist, answers 400 with the reason.
    */
   public promptAsync<ThrowOnError extends boolean = false>(
     parameters: {
