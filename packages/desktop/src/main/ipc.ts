@@ -325,11 +325,7 @@ export function registerIpcHandlers(deps: Deps) {
   )
   handle("github-agents-runs", () => githubAgents.runs())
   handle("github-agents-brain-preview", (_event, cwd: string) => githubAgents.previewBrain(cwd))
-  registerGithubAgentsReturnedIpc(
-    (channel, listener) => ipcMain.handle(channel, listener),
-    assertTrustedRenderer,
-    githubAgents,
-  )
+  registerGithubAgentsReturnedIpc(handle, assertTrustedRenderer, githubAgents)
   app.once("will-quit", () => {
     void githubAgents.clearBrain()
   })
