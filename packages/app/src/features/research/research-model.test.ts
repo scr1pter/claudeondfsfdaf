@@ -415,7 +415,7 @@ describe("the report card", () => {
     expect(formatPreference(undefined)).toBe("Always write research reports as a report")
   })
 
-  test("Keep this format leaves one kept format: the newest takes the new words and any older one is put away", () => {
+  test("Keep this format leaves one kept format: the newest takes the new words and replaces any older one", () => {
     const kept = (id: string, text: string, updatedAt: number, fields: { origin?: string; status?: string } = {}) => ({
       id,
       kind: "preference",
@@ -433,7 +433,7 @@ describe("the report card", () => {
     ]
     expect(keepFormatChanges(unrelated, "table")).toEqual({
       create: "Always write research reports as a table",
-      archive: [],
+      supersede: [],
     })
     // What the button saved before (pinned or not), and what the plan card's Always box kept.
     const before = [
@@ -442,11 +442,17 @@ describe("the report card", () => {
       kept("always", "Always write research reports as a report", 3, { origin: "agent" }),
       kept("button", "Always write research reports as a memo", 2),
     ]
+    // The older formats are replaced by the one kept, never archived: what the user archives Vector does not learn
+    // again, so the plan card's Always box could no longer choose them, nor "report", whose words are nearly theirs.
+    const replaced = [
+      { memoryID: "button", supersededBy: "always" },
+      { memoryID: "old", supersededBy: "always" },
+    ]
     expect(keepFormatChanges(before, "table")).toEqual({
       update: { id: "always", text: "Always write research reports as a table" },
-      archive: ["button", "old"],
+      supersede: replaced,
     })
-    expect(keepFormatChanges(before, "report")).toEqual({ archive: ["button", "old"] })
+    expect(keepFormatChanges(before, "report")).toEqual({ supersede: replaced })
   })
 })
 

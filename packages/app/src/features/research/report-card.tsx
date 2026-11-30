@@ -265,9 +265,7 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
                     await client.memory.create({ kind: "preference", scope: "personal", text: changes.create })
                   if (changes.update)
                     await client.memory.update({ memoryID: changes.update.id, text: changes.update.text })
-                  await Promise.all(
-                    changes.archive.map((memoryID) => client.memory.update({ memoryID, action: "archive" })),
-                  )
+                  await Promise.all(changes.supersede.map((change) => client.memory.update(change)))
                 }, "Vector will keep this format for research")
               }
             >

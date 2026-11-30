@@ -16505,6 +16505,7 @@ export type MemoryUpdateData = {
     text?: string
     pinned?: boolean
     facet?: "format" | "workflow" | "vocabulary" | "tooling" | "sources" | "style"
+    supersededBy?: string
     action?: "approve" | "reject" | "archive" | "restore" | "undo"
   }
   path: {

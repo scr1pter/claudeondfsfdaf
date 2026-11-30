@@ -355,6 +355,56 @@ it.instance(
 )
 
 it.instance(
+  "Keep this format retires the older kept formats without putting them away, so the plan card's Always box can choose any format again",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const card = (format: Research.Format) =>
+        `vector-plan:${JSON.stringify({ action: "start", plan: { format }, always: ["format"] })}`
+      yield* answer([card("report"), card("table")])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      const place = yield* instruction.place()
+      // What an earlier plan card's Always box kept, as research_plan keeps it, then a click of the report card's
+      // button from before it replaced the format kept already.
+      const table = yield* brain.propose(place, {
+        kind: "preference",
+        text: Research.keepFormat("table"),
+        scope: "personal",
+        facet: "format",
+        origin: "agent",
+        evidence: { type: "message", quote: Research.keepFormat("table"), verified: true },
+        learner: true,
+        sessionID: "ses_earlier",
+      })
+      if (table.type === "refused") throw new Error(table.message)
+      yield* Effect.sleep(5)
+      const memo = yield* keptByButton(Research.keepFormat("memo"))
+      // Keep this format on a brief: what the button sends to PATCH /memory/:id (MemoryHttpApi.update, as the user).
+      // The newest kept format takes the new words and replaces the older one.
+      yield* brain.update(place, memo.id, { text: Research.keepFormat("brief") }, "user")
+      yield* brain.update(place, table.entry.id, { supersededBy: memo.id }, "user")
+      const inUse = Effect.gen(function* () {
+        return (yield* brain.list(place, { scope: "personal" }))
+          .filter((entry) => entry.status === "active" && Research.keptFormat(entry.text) !== undefined)
+          .map((entry) => entry.text)
+      })
+      expect(yield* inUse).toEqual([Research.keepFormat("brief")])
+
+      // Always for "report", whose words share most of the retired format's, then for the retired format itself.
+      for (const format of ["report", "table"] as const) {
+        const session = yield* sessions.create({ title: "Research" })
+        yield* test.llm.tool("research_plan", plan())
+        yield* test.llm.text("Done.")
+        yield* send({ sessionID: session.id, agent: "research", text: "Research how much heat pumps save." })
+        expect(yield* inUse).toEqual([Research.keepFormat(format)])
+      }
+    }),
+  90_000,
+)
+
+it.instance(
   "what the user ticks Always for on the plan card is kept as their preference in use, carried by the next plan, and a later choice adds to it",
   () =>
     Effect.gen(function* () {

@@ -555,13 +555,18 @@ type KeptEntry = {
 
 /**
  * What "Keep this format" changes in the user's personal memory, so one preference keeps the format: the newest format
- * the user or the plan card's Always box kept before, in either wording, takes the new words; any other is put away;
- * and with none kept before, the preference is added.
+ * the user or the plan card's Always box kept before, in either wording, takes the new words; any other is replaced by
+ * it; and with none kept before, the preference is added. A replaced format is not put away: what the user puts away
+ * Vector never learns again, and the plan card's Always box must still be able to choose any format.
  */
 export function keepFormatChanges(
   entries: readonly KeptEntry[],
   format: Research.Format | undefined,
-): { create?: string; update?: { id: string; text: string }; archive: string[] } {
+): {
+  create?: string
+  update?: { id: string; text: string }
+  supersede: { memoryID: string; supersededBy: string }[]
+} {
   const text = formatPreference(format)
   const [newest, ...older] = entries
     .filter(
@@ -572,10 +577,10 @@ export function keepFormatChanges(
         Research.keptFormat(entry.text) !== undefined,
     )
     .toSorted((left, right) => right.updatedAt - left.updatedAt)
-  const archive = older.map((entry) => entry.id)
-  if (!newest) return { create: text, archive }
-  if (newest.text === text) return { archive }
-  return { update: { id: newest.id, text }, archive }
+  if (!newest) return { create: text, supersede: [] }
+  const supersede = older.map((entry) => ({ memoryID: entry.id, supersededBy: newest.id }))
+  if (newest.text === text) return { supersede }
+  return { update: { id: newest.id, text }, supersede }
 }
 
 /** Bytes as a short size. */

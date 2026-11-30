@@ -256,6 +256,11 @@ export type Change = {
   readonly pinned?: boolean
   /** Files a preference or a term under another facet. */
   readonly facet?: BrainSchema.Facet
+  /**
+   * Another learned entry in use, of the same kind and scope, takes this one's place, as a newer choice replaces an
+   * older one. Unlike archive, nothing is put away, so Vector may learn these words again.
+   */
+  readonly supersededBy?: string
   /** undo: the user takes back what Vector learned. It is put away as theirs to bring back, and not learned again. */
   readonly action?: "approve" | "reject" | "archive" | "restore" | "undo"
 }
@@ -2306,11 +2311,38 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       yield* forgetRow(row)
       return { type: "merged" as const, entry: toEntry({ ...row, status: "archived" }) }
     }
-    if ((change.action === "archive" || change.action === "restore" || change.action === "undo") && !learned)
+    if (
+      (change.action === "archive" ||
+        change.action === "restore" ||
+        change.action === "undo" ||
+        change.supersededBy !== undefined) &&
+      !learned
+    )
       return refuse(
         "file-entry",
         `${row.id} comes from ${row.source_file ? path.basename(row.source_file) : "a file"}; edit that file.`,
       )
+    // A replacement retires the entry as one written for it would: it points to its replacement, and what the user put
+    // away (archived) is not, so it never stops Vector learning the same or similar words again.
+    if (change.supersededBy !== undefined && row.status === "active") {
+      const by = yield* find(place, change.supersededBy, true)
+      if (
+        !by ||
+        by.id === row.id ||
+        by.status !== "active" ||
+        by.kind !== row.kind ||
+        by.repository_id !== row.repository_id ||
+        !LEARNED.includes(by.origin)
+      )
+        return refuse("not-found", `No other memory ${change.supersededBy} like ${row.id} is in use to replace it.`)
+      yield* db
+        .update(BrainEntryTable)
+        .set({ status: "superseded", superseded_by: by.id, updated_at: now })
+        .where(eq(BrainEntryTable.id, id))
+        .run()
+        .pipe(Effect.orDie)
+      yield* event(row, "replaced", actor, { by: by.id })
+    }
     if (change.action === "archive" && row.status === "active") {
       yield* db
         .update(BrainEntryTable)

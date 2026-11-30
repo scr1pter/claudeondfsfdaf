@@ -7000,7 +7000,7 @@ export class Memory extends HeyApiClient {
   /**
    * Change a memory entry
    *
-   * Edit, pin or unpin, approve or reject a held entry, archive or restore. `undo` takes back what Vector learned: it is archived as your decision and Vector does not learn it again. A learned skill is refused with reason `skill-entry`: change it under /memory/skills.
+   * Edit, pin or unpin, approve or reject a held entry, archive or restore. `supersededBy` names another entry in use, of the same kind and scope, that replaces this one: unlike archive, it is not put away, so Vector may learn its words again. `undo` takes back what Vector learned: it is archived as your decision and Vector does not learn it again. A learned skill is refused with reason `skill-entry`: change it under /memory/skills.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
@@ -7010,6 +7010,7 @@ export class Memory extends HeyApiClient {
       text?: string
       pinned?: boolean
       facet?: "format" | "workflow" | "vocabulary" | "tooling" | "sources" | "style"
+      supersededBy?: string
       action?: "approve" | "reject" | "archive" | "restore" | "undo"
     },
     options?: Options<never, ThrowOnError>,
@@ -7025,6 +7026,7 @@ export class Memory extends HeyApiClient {
             { in: "body", key: "text" },
             { in: "body", key: "pinned" },
             { in: "body", key: "facet" },
+            { in: "body", key: "supersededBy" },
             { in: "body", key: "action" },
           ],
         },
