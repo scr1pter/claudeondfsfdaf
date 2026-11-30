@@ -15,6 +15,12 @@ test("the unreleased feature's page stays out of the published docs until Hands 
   expect(handsReleasePreview.availability).toContain("Unreleased")
 })
 
+test("the app links to the page only while it is published", async () => {
+  expect(Hands.DOCS_PUBLISHED).toBe(
+    await Bun.file(new URL(`../src/pages/docs/${Hands.DOCS}.astro`, import.meta.url)).exists(),
+  )
+})
+
 test("the draft page keeps the stable docs id, the shared brand and the release stage", () => {
   expect(Hands.DOCS).toBe("vector-hands")
   expect(page).toContain('<DocsPage id="vector-hands">')

@@ -4,7 +4,7 @@ import type { DesktopTheme } from "@vectordevai/ui/theme/types"
 import vectorModernThemeJson from "../../../ui/src/theme/themes/vector-modern.json"
 import { randomUUID } from "node:crypto"
 import { rmSync } from "node:fs"
-import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol } from "electron"
+import { app, BrowserWindow, dialog, net, nativeImage, nativeTheme, protocol, type Session } from "electron"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import type { TitlebarTheme } from "../preload/types"
@@ -15,6 +15,7 @@ import { createUnresponsiveSampler } from "./unresponsive"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
 import { isComputerOverlay, shouldEmitWindowAllClosed } from "./computer-overlay-registry"
+import { relaunchOptions } from "./deep-link-queue"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -42,12 +43,13 @@ protocol.registerSchemesAsPrivileged([
 let backgroundColor: string | undefined
 let relaunchHandler = () => {
   setAppQuitting()
-  app.relaunch()
+  app.relaunch(relaunchOptions(process.argv))
   app.exit(0)
 }
 const titlebarThemes = new WeakMap<BrowserWindow, Partial<TitlebarTheme>>()
 const pinchZoomEnabled = new WeakMap<BrowserWindow, boolean>()
 const windowIDs = new WeakMap<BrowserWindow, string>()
+const permissionSessions = new WeakSet<Session>()
 const registry = createWindowRegistry<BrowserWindow>({
   read: () => getStore().get(WINDOW_IDS_KEY),
   write: (ids) => getStore().set(WINDOW_IDS_KEY, ids),
@@ -462,20 +464,28 @@ function addDocumentPolicy(response: Response, file: string) {
 }
 
 function allowRendererPermissions(win: BrowserWindow) {
-  const webContentsId = win.webContents.id
+  // Every main window shares the default session, and a session keeps one handler of each kind. Install them once
+  // and accept any open main window: a handler per window would leave only the newest window with permissions.
+  const session = win.webContents.session
+  if (permissionSessions.has(session)) return
+  permissionSessions.add(session)
 
-  win.webContents.session.setPermissionRequestHandler((webContents, permission, callback, details) => {
+  session.setPermissionRequestHandler((webContents, permission, callback, details) => {
     callback(
       allowsRendererPermissionRequest(permission, "mediaTypes" in details ? details.mediaTypes : undefined) &&
         isTrustedRendererUrl(details.requestingUrl) &&
-        webContents.id === webContentsId,
+        isMainWebContents(webContents.id),
     )
   })
-  win.webContents.session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+  session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     if (!allowsRendererPermission(permission, details.mediaType)) return false
-    if (webContents && webContents.id !== webContentsId) return false
+    if (webContents && !isMainWebContents(webContents.id)) return false
     return isTrustedRendererUrl(details.requestingUrl) || isTrustedRendererUrl(requestingOrigin)
   })
+}
+
+function isMainWebContents(id: number) {
+  return getMainWindows().some((win) => win.webContents.id === id)
 }
 
 export function isTrustedRendererUrl(value?: string) {

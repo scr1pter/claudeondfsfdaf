@@ -103,6 +103,55 @@ test("an answer without a report id is delivered but not tracked, and errors kee
   expect(limited.calls).toHaveLength(1)
 })
 
+test("under Vector Local a report is the support-report source: sent once allowed, and named when it is not", async () => {
+  const blocked = service(() => Response.json({ delivered: true, id: "email_1", report: { id: ID } }))
+  Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+  const refused = await sendBugReport({ message: "Broken" }, deps(blocked.fetcher))
+  expect(refused.delivered).toBe(false)
+  expect(refused.error).toContain("Vector Local")
+  expect(blocked.calls).toEqual([])
+  expect(Egress.events({ blocked: true }).map((event) => `${event.source} ${event.origin}`)).toContain(
+    "support-report https://vectordev.ai",
+  )
+
+  const allowed = service(() => Response.json({ delivered: true, id: "email_1", report: { id: ID } }))
+  Egress.configure(
+    LocalPolicy.resolve({
+      global: {
+        enabled: true,
+        allow: [{ source: "support-report", reason: "Report a bug", added_at: 1, added_by: "app" }],
+      },
+    }),
+  )
+  expect(await sendBugReport({ message: "Broken" }, deps(allowed.fetcher))).toEqual({ delivered: true, tracked: true })
+  expect(allowed.calls.map((call) => call.url)).toEqual(["https://vectordev.ai/api/support/bug-report"])
+  expect(guard.outside()).toEqual([])
+})
+
+test("a report Vector Local blocks for another reason names that reason, not the Support reports setting", async () => {
+  const { calls, fetcher } = service(() => Response.json({ delivered: true, id: "email_1", report: { id: ID } }))
+  const allow = [{ source: "support-report", reason: "Report a bug", added_at: 1, added_by: "app" as const }]
+
+  // Allowing Support reports cannot help while Web access is None or while the policy is still being read.
+  Egress.configure(LocalPolicy.resolve({ global: { enabled: true, web: "none", allow } }))
+  const offline = await sendBugReport({ message: "Broken" }, deps(fetcher))
+  expect(offline.delivered).toBe(false)
+  expect(offline.error).toContain("Web access is set to None")
+  expect(offline.error).not.toContain("allow Support reports")
+
+  Egress.configure(LocalPolicy.PENDING)
+  const starting = await sendBugReport({ message: "Broken" }, deps(fetcher))
+  expect(starting.delivered).toBe(false)
+  expect(starting.error).toContain("Vector Local is starting")
+  expect(starting.error).not.toContain("allow Support reports")
+
+  expect(calls).toEqual([])
+  expect(Egress.events({ blocked: true }).map((event) => event.rule)).toEqual(
+    expect.arrayContaining(["web-none", "pending"]),
+  )
+  expect(guard.outside()).toEqual([])
+})
+
 test("statuses come from vectordev.ai by id, in the body, and reach the renderer without ids", async () => {
   await writeFile(
     file,

@@ -1601,6 +1601,8 @@ export const dict = {
   "computer.settings.blocked.yours": "Your blocked apps",
   "computer.settings.blocked.search": "Search apps",
   "computer.settings.blocked.none": "No apps found",
+  "computer.settings.blocked.searchOff": "Turn on {{name}} to search your apps.",
+  "computer.settings.blocked.unavailable": "{{name}} is not available on this computer, so it can't search your apps.",
   "computer.settings.blocked.terminals": "Terminals and script tools",
   "computer.settings.blocked.terminals.description": "Vector uses its own terminal",
   "computer.settings.blocked.vector": "Vector",
