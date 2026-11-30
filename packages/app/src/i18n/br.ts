@@ -738,7 +738,8 @@ export const dict = {
   "session.permission.terminal.text": "Texto a digitar",
   "session.permission.terminal.enter": "Depois pressiona Enter",
   "session.permission.terminal.keys": "Teclas a pressionar",
-  "settings.permissions.tool.unsandboxed_shell.description": "Executar um comando de shell fora do sandbox do shell",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Executar um comando de shell fora do sandbox do shell. Permitir sempre deixa todo comando seguinte que não puder ir para o sandbox rodar fora dele sem perguntar",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Abrir um terminal fora do sandbox do shell. Pergunta todas as vezes",
   "session.permission.unsandboxed.command": "Comando",

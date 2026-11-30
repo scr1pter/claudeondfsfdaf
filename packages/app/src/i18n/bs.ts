@@ -807,7 +807,8 @@ export const dict = {
   "session.permission.terminal.text": "Tekst za kucanje",
   "session.permission.terminal.enter": "Zatim pritisne Enter",
   "session.permission.terminal.keys": "Tipke za pritisnuti",
-  "settings.permissions.tool.unsandboxed_shell.description": "Pokretanje shell komande izvan shell sandboxa",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Pokretanje shell komande izvan shell sandboxa. Uvijek dozvoli pušta svaku sljedeću komandu koja se ne može pokrenuti u sandboxu da radi izvan njega bez pitanja",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Otvaranje terminala izvan shell sandboxa. Pita svaki put",
   "session.permission.unsandboxed.command": "Komanda",

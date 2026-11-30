@@ -800,7 +800,8 @@ export const dict = {
   "session.permission.terminal.text": "Tekst der skrives",
   "session.permission.terminal.enter": "Trykker derefter på Enter",
   "session.permission.terminal.keys": "Taster der trykkes",
-  "settings.permissions.tool.unsandboxed_shell.description": "Kør en shell-kommando uden for shell-sandkassen",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Kør en shell-kommando uden for shell-sandkassen. Tillad altid lader hver senere kommando, der ikke kan køre i sandkassen, køre uden for den uden at spørge",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Åbn en terminal uden for shell-sandkassen. Der spørges hver gang",
   "session.permission.unsandboxed.command": "Kommando",

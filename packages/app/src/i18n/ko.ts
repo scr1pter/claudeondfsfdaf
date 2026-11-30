@@ -730,7 +730,8 @@ export const dict = {
   "session.permission.terminal.text": "입력할 텍스트",
   "session.permission.terminal.enter": "그다음 Enter 누르기",
   "session.permission.terminal.keys": "누를 키",
-  "settings.permissions.tool.unsandboxed_shell.description": "셸 샌드박스 밖에서 셸 명령 실행",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "셸 샌드박스 밖에서 셸 명령 실행. 항상 허용을 선택하면 샌드박스에 넣을 수 없는 이후의 모든 명령이 묻지 않고 샌드박스 밖에서 실행됩니다",
   "settings.permissions.tool.unsandboxed_terminal.description": "셸 샌드박스 밖에서 터미널 열기. 매번 확인합니다",
   "session.permission.unsandboxed.command": "명령",
   "session.delete.failed.title": "세션 삭제 실패",

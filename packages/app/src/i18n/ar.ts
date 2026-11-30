@@ -726,7 +726,8 @@ export const dict = {
   "session.permission.terminal.text": "النص المراد كتابته",
   "session.permission.terminal.enter": "ثم يضغط Enter",
   "session.permission.terminal.keys": "المفاتيح المراد ضغطها",
-  "settings.permissions.tool.unsandboxed_shell.description": "تشغيل أمر shell خارج بيئة shell المعزولة",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "تشغيل أمر shell خارج بيئة shell المعزولة. يتيح «السماح دائمًا» لكل أمر لاحق يتعذّر عزله أن يعمل خارجها دون سؤال",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "فتح محطة طرفية خارج بيئة shell المعزولة. يُطلب الإذن في كل مرة",
   "session.permission.unsandboxed.command": "الأمر",

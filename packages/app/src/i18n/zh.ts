@@ -810,7 +810,8 @@ export const dict = {
   "session.permission.terminal.text": "要输入的文本",
   "session.permission.terminal.enter": "然后按 Enter",
   "session.permission.terminal.keys": "要按的键",
-  "settings.permissions.tool.unsandboxed_shell.description": "在 shell 沙箱之外运行 shell 命令",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "在 shell 沙箱之外运行 shell 命令。“始终允许”会让之后每条无法放入沙箱的命令都不经询问在沙箱之外运行",
   "settings.permissions.tool.unsandboxed_terminal.description": "在 shell 沙箱之外打开终端。每次都会询问",
   "session.permission.unsandboxed.command": "命令",
 

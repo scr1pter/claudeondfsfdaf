@@ -809,7 +809,8 @@ export const dict = {
   "session.permission.terminal.text": "Текст для ввода",
   "session.permission.terminal.enter": "Затем нажимает Enter",
   "session.permission.terminal.keys": "Клавиши для нажатия",
-  "settings.permissions.tool.unsandboxed_shell.description": "Выполнить команду оболочки вне песочницы оболочки",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Выполнить команду оболочки вне песочницы оболочки. «Разрешить всегда» позволяет каждой следующей команде, которую нельзя запустить в песочнице, выполняться вне её без вопроса",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Открыть терминал вне песочницы оболочки. Спрашивает каждый раз",
   "session.permission.unsandboxed.command": "Команда",

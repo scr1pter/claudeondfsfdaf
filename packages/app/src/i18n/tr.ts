@@ -815,7 +815,8 @@ export const dict = {
   "session.permission.terminal.text": "Yazılacak metin",
   "session.permission.terminal.enter": "Ardından Enter'a basar",
   "session.permission.terminal.keys": "Basılacak tuşlar",
-  "settings.permissions.tool.unsandboxed_shell.description": "Kabuk komutunu kabuk korumalı alanının dışında çalıştır",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Kabuk komutunu kabuk korumalı alanının dışında çalıştır. Her zaman izin ver, korumalı alana alınamayan sonraki her komutun sormadan bu alanın dışında çalışmasına izin verir",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Kabuk korumalı alanının dışında bir terminal aç. Her seferinde sorar",
   "session.permission.unsandboxed.command": "Komut",

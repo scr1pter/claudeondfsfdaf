@@ -735,7 +735,8 @@ export const dict = {
   "session.permission.terminal.text": "Tekst do wpisania",
   "session.permission.terminal.enter": "Następnie naciska Enter",
   "session.permission.terminal.keys": "Klawisze do naciśnięcia",
-  "settings.permissions.tool.unsandboxed_shell.description": "Uruchom polecenie powłoki poza piaskownicą powłoki",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Uruchom polecenie powłoki poza piaskownicą powłoki. Zezwalaj zawsze pozwala każdemu kolejnemu poleceniu, którego nie da się uruchomić w piaskownicy, działać poza nią bez pytania",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Otwórz terminal poza piaskownicą powłoki. Pyta za każdym razem",
   "session.permission.unsandboxed.command": "Polecenie",

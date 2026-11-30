@@ -470,6 +470,11 @@ describe("terminal and sandbox permission dock", () => {
     expect(view.host.querySelector("pre")?.textContent).toBe("npm test")
     expect(view.host.textContent).toContain("bwrap is not installed.")
     expect(view.host.querySelector("code")).toBeNull()
+    // The always pattern is the platform alone, so the one command on screen is not what Allow always approves.
+    expect(view.button("Allow always")).toBeDefined()
+    expect(view.host.textContent).toContain(
+      "Allow always lets every later command that cannot be sandboxed run outside it without asking",
+    )
     const terminal = mount({
       ...app("unsandboxed-terminal"),
       permission: "unsandboxed_terminal",

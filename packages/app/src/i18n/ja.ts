@@ -734,7 +734,8 @@ export const dict = {
   "session.permission.terminal.text": "入力するテキスト",
   "session.permission.terminal.enter": "その後 Enter を押す",
   "session.permission.terminal.keys": "押すキー",
-  "settings.permissions.tool.unsandboxed_shell.description": "シェルのサンドボックスの外でシェルコマンドを実行する",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "シェルのサンドボックスの外でシェルコマンドを実行する。「常に許可」を選ぶと、サンドボックスに入れられない以降のコマンドはすべて確認なしでその外で実行されます",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "シェルのサンドボックスの外でターミナルを開く。毎回確認します",
   "session.permission.unsandboxed.command": "コマンド",

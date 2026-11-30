@@ -748,7 +748,8 @@ export const dict = {
   "session.permission.terminal.text": "Zu tippender Text",
   "session.permission.terminal.enter": "Drückt danach Enter",
   "session.permission.terminal.keys": "Zu drückende Tasten",
-  "settings.permissions.tool.unsandboxed_shell.description": "Einen Shell-Befehl außerhalb der Shell-Sandbox ausführen",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Einen Shell-Befehl außerhalb der Shell-Sandbox ausführen. Immer erlauben lässt jeden späteren Befehl, der nicht in der Sandbox laufen kann, ohne Nachfrage außerhalb laufen",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Ein Terminal außerhalb der Shell-Sandbox öffnen. Fragt jedes Mal",
   "session.permission.unsandboxed.command": "Befehl",

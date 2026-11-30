@@ -746,7 +746,8 @@ export const dict = {
   "session.permission.terminal.text": "Texte à saisir",
   "session.permission.terminal.enter": "Puis appuie sur Entrée",
   "session.permission.terminal.keys": "Touches à presser",
-  "settings.permissions.tool.unsandboxed_shell.description": "Exécuter une commande shell hors du bac à sable du shell",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Exécuter une commande shell hors du bac à sable du shell. Toujours autoriser laisse chaque commande suivante qui ne peut pas y être placée s'exécuter hors du bac à sable sans demander",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Ouvrir un terminal hors du bac à sable du shell. La demande revient à chaque fois",
   "session.permission.unsandboxed.command": "Commande",

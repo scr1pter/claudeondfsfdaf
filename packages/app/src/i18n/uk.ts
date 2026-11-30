@@ -926,7 +926,8 @@ export const dict = {
   "session.permission.terminal.text": "Текст для введення",
   "session.permission.terminal.enter": "Потім натискає Enter",
   "session.permission.terminal.keys": "Клавіші для натискання",
-  "settings.permissions.tool.unsandboxed_shell.description": "Виконати команду оболонки поза пісочницею оболонки",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Виконати команду оболонки поза пісочницею оболонки. «Дозволяти завжди» дозволяє кожній наступній команді, яку не можна запустити в пісочниці, виконуватися поза нею без запиту",
   "settings.permissions.tool.unsandboxed_terminal.description":
     "Відкрити термінал поза пісочницею оболонки. Запитує щоразу",
   "session.permission.unsandboxed.command": "Команда",

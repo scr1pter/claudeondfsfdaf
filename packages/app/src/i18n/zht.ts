@@ -789,7 +789,8 @@ export const dict = {
   "session.permission.terminal.text": "要輸入的文字",
   "session.permission.terminal.enter": "然後按 Enter",
   "session.permission.terminal.keys": "要按的鍵",
-  "settings.permissions.tool.unsandboxed_shell.description": "在 shell 沙箱之外執行 shell 指令",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "在 shell 沙箱之外執行 shell 指令。「永遠允許」會讓之後每條無法放入沙箱的指令都不經詢問在沙箱之外執行",
   "settings.permissions.tool.unsandboxed_terminal.description": "在 shell 沙箱之外開啟終端機。每次都會詢問",
   "session.permission.unsandboxed.command": "指令",
 
