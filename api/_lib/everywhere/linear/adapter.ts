@@ -235,7 +235,10 @@ export function createLinearAdapter(deps: LinearDeps): PlatformAdapter {
           if (linearObject((await call("session", { id: reference(view.reply).session,
             input: { plan, addedExternalUrls: links } })).agentSessionUpdate).success !== true) throw new LinearFailure(true)
         }
-        await activity(view, "resultActivityId", { type: current.outcome === "failed" || current.state === "failed" ? "error" : "response", body: result.text }, { final: true })
+        // EV-25: an Actions job's link arrives after its result was posted, and an activity cannot be posted twice under
+        // one id, so the result with the link is its own activity.
+        const kind = current.route === "actions" && current.result?.prUrl ? "pullRequestActivityId" : "resultActivityId"
+        await activity(view, kind, { type: current.outcome === "failed" || current.state === "failed" ? "error" : "response", body: result.text }, { final: true })
         if (result.privateText && openReply(ctx(), current)?.privateDelivered !== true) {
           if (!deps.privateResult) throw new ApiError(503, "LINEAR_PRIVATE_DELIVERY_UNAVAILABLE", "The private result is held until the owner surface is connected.")
           await assertAuthority(view)

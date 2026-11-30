@@ -558,11 +558,11 @@ function capturingStatus() {
   const posted: string[] = []
   const port: GithubStatusPort = {
     findOwnComment: async () => undefined,
-    comment: async (_repository, _issue, body) => {
+    comment: async (_target, body) => {
       posted.push(body)
       return { id: 700 }
     },
-    editComment: async (_repository, _id, body) => {
+    editComment: async (_target, _id, body) => {
       posted.push(body)
     },
   }
