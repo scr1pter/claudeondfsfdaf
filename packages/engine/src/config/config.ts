@@ -598,7 +598,10 @@ export interface Interface {
   readonly trustedPath: (path: string) => Effect.Effect<string | undefined>
   readonly waitForDependencies: () => Effect.Effect<void>
   readonly trust: () => Effect.Effect<TrustStatus>
-  /** Whether it approved: settings changed since they were loaded are not, as nobody was shown them. */
+  /**
+   * Whether the settings on disk are now approved, so a reload loads them trusted: settings changed since they were
+   * loaded are not approved, as nobody was shown them, unless they were approved before.
+   */
   readonly approve: () => Effect.Effect<boolean>
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
@@ -2666,8 +2669,11 @@ const layer = Layer.effect(
           if (WorkspaceTrust.unavailableReason(s.trust) === undefined) {
             const current = await WorkspaceTrust.snapshot(s.trustInputWorkspace, s.trustInputs).catch(() => undefined)
             if (current?.fingerprint !== s.trust.fingerprint) {
-              if (current) s.trust = current
-              return false
+              if (!current) return false
+              s.trust = current
+              // Files approved before as they are now, such as a trusted branch checked out again, need no approval but
+              // still the reload that loads them: the status now says trusted, so no client offers another approval.
+              return (await WorkspaceTrust.status(Global.Path.state, current)).trusted
             }
           }
           await WorkspaceTrust.approve(Global.Path.state, s.trust)

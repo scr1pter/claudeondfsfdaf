@@ -177,6 +177,30 @@ describe("config HttpApi", () => {
     }),
   )
 
+  // The folder loaded settings nobody approved, then the disk went back to settings approved earlier, as when switching
+  // back to a trusted branch. The approval was refused for the change, but its reply said trusted and nothing reloaded
+  // the folder, so the approved settings stayed ignored while every client stopped offering the approval.
+  it.live(
+    "reloads the folder when the settings on disk changed back to approved ones",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({ config: { model: "test/project-model", formatter: false }, trusted: true })
+      const request = requestIn(tmp.path)
+      const file = Bun.file(path.join(tmp.path, "vector.json"))
+      const approved = yield* Effect.promise(() => file.bytes())
+      yield* edit(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* request("/config")).body.model).not.toBe("test/edited-model")
+      yield* Effect.promise(() => Bun.write(file, approved))
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      const reply = yield* request("/config/trust", { method: "POST" })
+      expect(reply).toMatchObject({ status: 200, body: { trusted: true, ignored: false } })
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+    }),
+  )
+
   // A refused approval reloaded the folder only once its work ended, and every approval until then compared the disk
   // with what the folder had loaded, so each retry was refused again while a session ran.
   it.live(

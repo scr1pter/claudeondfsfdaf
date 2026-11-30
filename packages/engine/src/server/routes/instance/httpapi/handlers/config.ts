@@ -72,7 +72,8 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
 
     // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect, once no
     // work runs there. Settings changed since the status was last read are not approved and nothing reloads: the reply
-    // says untrusted, for the settings as they are now, which the next approval covers.
+    // says untrusted, for the settings as they are now, which the next approval covers. Changed settings approved before
+    // reload as an approval does.
     const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* () {
       if (Flag.VECTOR_PURE) return yield* new HttpApiError.BadRequest({})
       const approved = yield* configSvc
