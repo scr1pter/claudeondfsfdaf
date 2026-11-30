@@ -5,9 +5,10 @@ import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { goingFirst, runState, type TaskRow } from "@/features/connect/task-rows"
 import type { EngineAnswer, EngineEvent, RemoteRequest, RemoteState, RemoteView } from "./client"
 
-// What the phone's Remote pages show (WP A42), as pure functions of what the computer and Vector's API answer. The
-// computer decides what a request may do (its allowlist) and the server decides what the plan allows (S1); these only
-// decide what is on screen.
+// What the phone's Remote pages show (WP A42), as pure functions of what the computer and Vector's API answer, and
+// readComputerSessions, the one that asks: it sends Sessions' reads to the computer through the request function it is
+// given. The computer decides what a request may do (its allowlist) and the server decides what the plan allows (S1);
+// these only decide what is on screen and what Sessions asks for.
 
 /** The relay this phone app connects to. The phone origin's CSP (vercel.json) names the same host. */
 export const RELAY_HOST = "relay.vectordev.ai"
