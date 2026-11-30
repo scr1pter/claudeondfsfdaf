@@ -289,7 +289,9 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
               otherCode: other.code,
               otherStderr: other.stderr,
             })
-            return []
+            // Not an empty list: a failed listing says nothing about what the tree leaves out, and an empty list would
+            // erase the record of the unchanged tree written next.
+            return
           }
 
           const tracked = diff.text.split("\0").filter(Boolean)
@@ -406,12 +408,20 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
         })
         // A tree is the same whether or not such a file is on disk, so each track() replaces the record with what it
         // left out. Adding to it instead kept a large file that was deleted since, and undo then kept a new file of that
-        // name that a later step created from the same tree.
+        // name that a later step created from the same tree. Every folder of the worktree shares this record, but a
+        // track lists only its own folder, so it replaces only that folder's entries: another folder writing the same
+        // tree dropped a large file it never looked at, and undo then deleted it.
         const remember = Effect.fnUntraced(function* (hash: string, files: string[]) {
           if (!/^[0-9a-f]+$/.test(hash)) return
           const file = oversized(hash)
-          const text = files.length ? encodeNulTerminatedPaths(files) : ""
-          if ((yield* read(file)) === text) return
+          const known = yield* read(file)
+          const scope = path.relative(state.worktree, state.directory).split(path.sep).join("/")
+          const kept = [
+            ...known.split("\0").filter((item) => item && scope && item !== scope && !item.startsWith(`${scope}/`)),
+            ...files,
+          ].sort()
+          const text = kept.length ? encodeNulTerminatedPaths(kept) : ""
+          if (known === text) return
           const failed = (error: unknown) =>
             Effect.logWarning("failed to record files left out of snapshot", { hash, error })
           if (!text) return yield* fs.remove(file).pipe(Effect.catch(failed))
@@ -444,7 +454,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
               const result = yield* git(args(["write-tree"]), { cwd: state.directory })
               const hash = result.text.trim()
               yield* anchor(hash)
-              yield* remember(hash, skipped)
+              if (skipped) yield* remember(hash, skipped)
               yield* Effect.logInfo("tracking", { hash, cwd: state.directory, git: state.gitdir })
               return hash
             }),
