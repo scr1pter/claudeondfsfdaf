@@ -1,9 +1,10 @@
 // A window's page, as the queue needs it: its webContents id and the events that end its listener.
 type Page = {
   id: number
+  on(event: "did-navigate", listener: () => void): unknown
   on(
-    event: "did-start-navigation",
-    listener: (details: { isMainFrame: boolean; isSameDocument: boolean }) => void,
+    event: "did-fail-provisional-load",
+    listener: (event: unknown, code: number, description: string, url: string, isMainFrame: boolean) => void,
   ): unknown
   on(event: "render-process-gone", listener: () => void): unknown
   once(event: "destroyed", listener: () => void): unknown
@@ -32,9 +33,13 @@ export function createDeepLinkQueue() {
       if (!watched.has(page.id)) {
         watched.add(page.id)
         // A reload, a new document or a crash drops the page's listener until that page consumes again. A webContents
-        // keeps its id across reloads, so it is watched once.
-        page.on("did-start-navigation", (details) => {
-          if (details.isMainFrame && !details.isSameDocument) listening.delete(page.id)
+        // keeps its id across reloads, so it is watched once. Only a main-frame navigation that commits replaces the
+        // document: did-navigate, or did-fail-provisional-load for an error page. did-start-navigation also fires for
+        // one that will-navigate then cancels, which leaves the page and its listener in place. Electron emits the
+        // commit before the new document's first IPC message, so it never undoes that document's consume.
+        page.on("did-navigate", () => listening.delete(page.id))
+        page.on("did-fail-provisional-load", (_event, _code, _description, _url, isMainFrame) => {
+          if (isMainFrame) listening.delete(page.id)
         })
         page.on("render-process-gone", () => listening.delete(page.id))
         page.once("destroyed", () => {

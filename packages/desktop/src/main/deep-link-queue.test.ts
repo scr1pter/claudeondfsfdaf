@@ -1,18 +1,26 @@
 import { describe, expect, test } from "bun:test"
 import { createDeepLinkQueue, launchDeepLinks } from "./deep-link-queue"
 
-// A window and its page: the webContents id, and the navigation, crash and destroyed events the queue watches.
+// A window and its page: the webContents id, and the events Electron 42 emits for its navigations, crash and end.
+// Measured there: a navigation will-navigate cancels emits did-start-navigation and nothing that commits; a reload
+// emits did-navigate before the new document's first IPC message; an error page emits did-fail-provisional-load.
 function page(id: number) {
-  const listeners = new Map<string, ((details?: { isMainFrame: boolean; isSameDocument: boolean }) => void)[]>()
-  const add = (event: string, listener: (details: never) => void) =>
+  const listeners = new Map<string, ((...args: never[]) => void)[]>()
+  const add = (event: string, listener: (...args: never[]) => void) =>
     listeners.set(event, [...(listeners.get(event) ?? []), listener])
-  const fire = (event: string, details?: { isMainFrame: boolean; isSameDocument: boolean }) =>
-    (listeners.get(event) ?? []).forEach((fn) => fn(details))
+  const fire = (event: string, ...args: unknown[]) =>
+    (listeners.get(event) ?? []).forEach((fn) => (fn as (...args: unknown[]) => void)(...args))
   const contents = {
     id,
     on: add,
     once: add,
-    navigate: (details: { isMainFrame: boolean; isSameDocument: boolean }) => fire("did-start-navigation", details),
+    // A main-frame, cross-document navigation that starts; `blocked` is one will-navigate then cancels.
+    navigate: (blocked = false) => {
+      fire("did-start-navigation", { isMainFrame: true, isSameDocument: false })
+      if (!blocked) fire("did-navigate", {}, "oc://renderer/index.html", 200, "OK")
+    },
+    errorPage: (isMainFrame: boolean) =>
+      fire("did-fail-provisional-load", {}, -6, "ERR_FILE_NOT_FOUND", "oc://renderer/missing", isMainFrame),
     crash: () => fire("render-process-gone"),
     destroy: () => fire("destroyed"),
   }
@@ -31,7 +39,7 @@ describe("deep link queue", () => {
     expect(sent).toEqual([["vector://open-project?directory=/work"]])
 
     // View > Reload: the same page consumes again; File > New Window: another page consumes.
-    first.navigate({ isMainFrame: true, isSameDocument: false })
+    first.navigate()
     expect(queue.consume(first)).toEqual([])
     expect(queue.consume(page(2))).toEqual([])
   })
@@ -52,22 +60,27 @@ describe("deep link queue", () => {
     expect(queue.consume(page(2))).toEqual([])
   })
 
-  test("a page that reloads, crashes or is destroyed stops listening until it consumes again", () => {
+  test("a page whose document is replaced, crashes or is destroyed stops listening until it consumes again", () => {
     const queue = createDeepLinkQueue()
     const win = page(1)
     const sent: string[][] = []
     queue.consume(win)
 
-    // In-page and subframe navigations keep the listener.
-    win.navigate({ isMainFrame: true, isSameDocument: true })
-    win.navigate({ isMainFrame: false, isSameDocument: false })
+    // A navigation will-navigate cancels (a link to an outside site) and a subframe's error page keep the document.
+    win.navigate(true)
+    win.errorPage(false)
     queue.emit(["vector://open-project?directory=/a"], win, send(sent))
     expect(sent).toEqual([["vector://open-project?directory=/a"]])
 
-    win.navigate({ isMainFrame: true, isSameDocument: false })
+    win.navigate()
     queue.emit(["vector://open-project?directory=/b"], win, send(sent))
     expect(sent).toHaveLength(1)
     expect(queue.consume(win)).toEqual(["vector://open-project?directory=/b"])
+
+    win.errorPage(true)
+    queue.emit(["vector://open-project?directory=/e"], win, send(sent))
+    expect(sent).toHaveLength(1)
+    expect(queue.consume(win)).toEqual(["vector://open-project?directory=/e"])
 
     win.crash()
     queue.emit(["vector://open-project?directory=/c"], win, send(sent))
