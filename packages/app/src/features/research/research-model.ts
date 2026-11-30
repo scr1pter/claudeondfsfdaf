@@ -536,9 +536,12 @@ export function reportPath(question: string, created: number) {
   return `.vector/research/${date}-${slug}.md`
 }
 
-/** "Keep this format": what Vector remembers about how the user likes research written. */
+/**
+ * "Keep this format": what Vector remembers about how the user likes research written, in the words the plan card's
+ * Always box uses, so research_plan applies it to the next plan.
+ */
 export function formatPreference(format: Research.Format | undefined) {
-  return `Write Deep research results as a ${format ?? "report"}.`
+  return Research.keepFormat(format ?? "report")
 }
 
 /** Bytes as a short size. */

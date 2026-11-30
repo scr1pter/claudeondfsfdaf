@@ -20,6 +20,11 @@ export type Scope = typeof Scope.Type
 export const Format = Schema.Literals(["brief", "report", "table", "memo"]).annotate({ identifier: "ResearchFormat" })
 export type Format = typeof Format.Type
 
+// The personal preference that keeps a report format for every run. The plan card's Always box and the report card's
+// "Keep this format" both write it, and `research_plan` applies a kept format only from a preference worded so.
+export const KEEP_FORMAT = "Always write research reports as a "
+export const keepFormat = (format: Format) => `${KEEP_FORMAT}${format}`
+
 // Where each sub-question stands. A plan call that only changes these never asks the user again.
 export const SubquestionStatus = Schema.Literals(["open", "answered", "dropped"]).annotate({
   identifier: "ResearchSubquestionStatus",

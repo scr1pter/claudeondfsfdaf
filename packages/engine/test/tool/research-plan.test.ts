@@ -8,6 +8,7 @@ import { ResearchStore } from "@vectordevai/core/research/store"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { MemoryEvent } from "@vectordevai/schema/memory-event"
+import { Research } from "@vectordevai/schema/research"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Question } from "../../src/question"
 import { Session } from "@/session/session"
@@ -272,6 +273,47 @@ it.instance(
       const [planned] = yield* calls(second.id, "research_plan")
       expect(metadataOf(planned)).toMatchObject({ approved: true, answer: "start" })
       expect(metadataOf(planned).card).toBeUndefined()
+    }),
+  90_000,
+)
+
+it.instance(
+  "the report card's Keep this format, saved as the user's own memory, sets the next plan's format, and a later one wins",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const asked = yield* answer(["Start", "Start"])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      // What POST /memory (MemoryHttpApi.create) proposes for the button: the user's own personal preference.
+      const keep = (format: Research.Format) =>
+        Effect.gen(function* () {
+          const result = yield* brain.propose(yield* instruction.place(), {
+            kind: "preference",
+            text: Research.keepFormat(format),
+            scope: "personal",
+            origin: "user",
+            evidence: { type: "user" },
+          })
+          expect(result.type).not.toBe("refused")
+        })
+      yield* keep("memo")
+      const first = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: first.id, agent: "research", text: "Research how much heat pumps save." })
+      yield* Effect.sleep(5)
+      yield* keep("table")
+      const second = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: second.id, agent: "research", text: "Research how loud heat pumps are." })
+
+      expect(asked[0]).toContain("Format: memo (from your preferences)")
+      expect(asked[1]).toContain("Format: table (from your preferences)")
+      const [later] = yield* calls(second.id, "research_plan")
+      expect(metadataOf(later)).toMatchObject({ plan: { format: "table" }, learned: { format: "table" } })
     }),
   90_000,
 )

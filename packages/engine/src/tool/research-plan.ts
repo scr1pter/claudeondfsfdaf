@@ -588,13 +588,13 @@ const NOTHING_KEPT: Learned = {}
 const ALWAYS = {
   prefer_domains: "Always prefer these sites as research sources: ",
   avoid_domains: "Never use these sites as research sources: ",
-  format: "Always write research reports as a ",
+  format: Research.KEEP_FORMAT,
 } as const
 
 // The preference an "Always" box writes: the plan's sites before the ones kept already, as many as one memory holds, or
 // the plan's format. Nothing when the plan has none.
 function alwaysText(field: keyof typeof ALWAYS, plan: Research.Plan, previous?: string) {
-  if (field === "format") return plan.format ? `${ALWAYS.format}${plan.format}` : undefined
+  if (field === "format") return plan.format ? Research.keepFormat(plan.format) : undefined
   const sites = [
     ...new Set([
       ...(plan[field] ?? []).map((site) => site.trim().toLowerCase()),

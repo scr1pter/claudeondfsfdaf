@@ -408,8 +408,10 @@ describe("the report card", () => {
       ".vector/research/2026-10-22-how-much-do-heat-pumps-cut-bills.md",
     )
     expect(reportPath("???", Date.UTC(2026, 9, 22))).toBe(".vector/research/2026-10-22-research.md")
-    expect(formatPreference("table")).toBe("Write Deep research results as a table.")
-    expect(formatPreference(undefined)).toBe("Write Deep research results as a report.")
+    // The words research_plan applies a kept format from (the plan card's Always box writes the same), with no full
+    // stop after the format, so the next plan starts with it and marks it as from the user's preferences.
+    expect(formatPreference("table")).toBe("Always write research reports as a table")
+    expect(formatPreference(undefined)).toBe("Always write research reports as a report")
   })
 })
 
