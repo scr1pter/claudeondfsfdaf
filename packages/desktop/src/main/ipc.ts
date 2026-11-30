@@ -37,7 +37,7 @@ import { openLiveViewWindow } from "./hosted-window"
 import { resolveGithubAccess } from "./github-access"
 import { askHelpAssistant, type HelpInput } from "./help-assistant"
 import { clearLocalMemory, readLocalMemory, writeLocalMemory } from "./local-memory"
-import { desktopLocalStatus } from "./local-mode"
+import { checkedDesktopLocalStatus } from "./local-mode"
 import { deleteRepoRule, listRepoRules, saveRepoRule, type SaveRepoRuleInput } from "./repo-rules"
 import { ensureRuntime, preparePluginCommand, type RuntimeName } from "./runtime-bootstrap"
 import { convertHeicToJpeg } from "./image-convert"
@@ -477,7 +477,9 @@ export function registerIpcHandlers(deps: Deps) {
           broadcastRendererStatus(BrowserWindow.getAllWindows(), "everywhere-preferences-changed", true)
         }
       },
-    }).finally(() => { updatingEverywhere = false })
+    }).finally(() => {
+      updatingEverywhere = false
+    })
   })
   handle("remote-pair-start", () => remote().startPairing())
   handle("remote-pair-confirm", (_event, code: unknown) =>
@@ -488,8 +490,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("remote-disconnect-all", () => remote().disconnectAll())
   // Asked before the app's auto-accept answers a request: a turn a phone started is left to a person (S6). Until
   // Remote has started no phone can have started one.
-  handle("remote-phone-turn", (_event, sessionIDs: unknown, review?: unknown) =>
-    remoteLink()?.isPhoneTurn(sessionIDs, review) ?? false,
+  handle(
+    "remote-phone-turn",
+    (_event, sessionIDs: unknown, review?: unknown) => remoteLink()?.isPhoneTurn(sessionIDs, review) ?? false,
   )
   handle(
     "phone-alert-send",
@@ -583,7 +586,7 @@ export function registerIpcHandlers(deps: Deps) {
   handle("local-memory-read", () => readLocalMemory())
   handle("local-memory-write", (_event, content: string) => writeLocalMemory(String(content ?? "")))
   handle("local-memory-clear", () => clearLocalMemory())
-  handle("vector-local-status", () => desktopLocalStatus())
+  handle("vector-local-status", () => checkedDesktopLocalStatus())
   handle("repo-rules-list", (_event: IpcMainInvokeEvent, repositoryPath?: string) =>
     listRepoRules(repositoryPath ? String(repositoryPath) : undefined),
   )

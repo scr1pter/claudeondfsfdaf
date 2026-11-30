@@ -367,11 +367,13 @@ const main = Effect.gen(function* () {
       if (process.platform !== "darwin") app.quit()
       return
     }
-    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then((status) => {
-      logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
-      void updateTray()
-      if (!status.keepAlive) app.quit()
-    })
+    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then(
+      (status) => {
+        logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
+        void updateTray()
+        if (!status.keepAlive) app.quit()
+      },
+    )
   })
 
   app.on("activate", () => {
@@ -612,6 +614,8 @@ const main = Effect.gen(function* () {
       changed: () => {
         chromium.apply()
         void wslServers.applyLocalPolicy().catch((error) => logger.error("could not stop WSL for Vector Local", error))
+        // Turning Vector Local on answers the first run's question.
+        void firstRun.check()
       },
       log: (message, data) => logger.log(message, data),
     })
