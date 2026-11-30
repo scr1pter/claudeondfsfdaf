@@ -626,18 +626,23 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                       </ul>
                       {managed("blocked")}
                       <Show
-                        when={store.blocking}
+                        when={store.blocking && lists().search}
                         fallback={
-                          <div data-slot="computer-actions">
-                            <ButtonV2
-                              size="small"
-                              variant="outline"
-                              disabled={busy() || locked("blocked")}
-                              onClick={() => setStore("blocking", true)}
-                            >
-                              {t("computer.action.blockApp")}
-                            </ButtonV2>
-                          </div>
+                          <>
+                            <div data-slot="computer-actions">
+                              <ButtonV2
+                                size="small"
+                                variant="outline"
+                                disabled={busy() || locked("blocked") || !lists().search}
+                                onClick={() => setStore("blocking", true)}
+                              >
+                                {t("computer.action.blockApp")}
+                              </ButtonV2>
+                            </div>
+                            <Show when={!lists().search}>
+                              <p data-slot="computer-muted">{t("computer.settings.blocked.searchOff")}</p>
+                            </Show>
+                          </>
                         }
                       >
                         <div data-slot="computer-search">

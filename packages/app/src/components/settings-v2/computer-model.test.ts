@@ -381,6 +381,13 @@ describe("app lists", () => {
     expect(locked.yours.every((row) => !row.editable)).toBe(true)
   })
 
+  test("Block an app… searches only while Hands is on, because main lists no apps before consent", () => {
+    expect(ComputerSettings.blockedRows(settings()).search).toBe(true)
+    expect(ComputerSettings.blockedRows(settings({ prefs: { enabled: false } })).search).toBe(false)
+    expect(ComputerSettings.blockedRows(settings({ prefs: { consentedAt: undefined } })).search).toBe(false)
+    expect(ComputerSettings.blockedRows(settings({ policy: { enabled: false } })).search).toBe(false)
+  })
+
   test("allowing and re-blocking a default row changes only removable keys", () => {
     const resolved = settings({
       prefs: { unblocked: ["builtin:find-my"] },

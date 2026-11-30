@@ -266,6 +266,12 @@ export function blockedRows(settings: Settings) {
         editable: !locked("blocked", settings),
       }),
     ),
+    // Block an app… lists this computer's apps only while Hands is on: no helper starts before consent (INV-C1), so
+    // with Hands off a search could only ever find nothing.
+    search:
+      settings.prefs.enabled === true &&
+      settings.policy.enabled === true &&
+      ComputerOnboarding.consented(settings.prefs.consentedAt),
   }
 }
 
