@@ -21,6 +21,7 @@ import { requireServerKey } from "@/utils/session-route"
 import type { ServerScope } from "@/utils/server-scope"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
+import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 import { codiumActions, codiumErrorText } from "@/components/codium-error"
 import { useCodiumPurchase } from "@/components/codium-purchase"
 import { createNotificationEventGate, sessionNotificationAllowed } from "./notification-event-gate"
@@ -420,7 +421,12 @@ function createServerNotificationState(input: {
         error,
       })
       const href = sessionID ? `/${base64Encode(directory)}/session/${sessionID}` : `/${base64Encode(directory)}`
-      if (viewedInCurrentSession(directory, sessionID) && !freeModelsLimitNotice(error)) {
+      if (
+        viewedInCurrentSession(directory, sessionID) &&
+        !freeModelsLimitNotice(error) &&
+        // A refused prompt is also the failed send's reply, which the composer shows.
+        (!sessionID || showSessionErrorOnce("event", sessionID, description))
+      ) {
         const codium = ModelPlanStatus.failureAction(error)
         showToast({
           title: language.t("notification.session.error.title"),

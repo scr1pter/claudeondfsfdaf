@@ -1,7 +1,9 @@
 import { Pty } from "@vectordevai/core/pty"
+import { PtyHold } from "@vectordevai/core/pty/hold"
 import { PtyProtocol } from "@vectordevai/core/pty/protocol"
 import { PtyTicket } from "@vectordevai/core/pty/ticket"
 import { Location } from "@vectordevai/core/location"
+import { LocationServiceMap } from "@vectordevai/core/location-service-map"
 import { Effect, Queue } from "effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/unstable/httpapi"
@@ -23,6 +25,7 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
     const tickets = yield* PtyTicket.Service
     const cors = yield* CorsConfig
     const environment = yield* PtyEnvironment.Service
+    const locations = yield* LocationServiceMap.Service
 
     return handlers
       .handle(
@@ -38,15 +41,27 @@ export const PtyHandler = HttpApiBuilder.group(Api, "server.pty", (handlers) =>
           const location = yield* Location.Service
           const cwd = ctx.payload.cwd || location.directory
           return yield* response(
-            pty.create({
-              ...ctx.payload,
-              args: ctx.payload.args ? [...ctx.payload.args] : undefined,
-              cwd,
-              env: {
-                ...ctx.payload.env,
-                ...(yield* environment.get({ directory: location.directory, cwd })),
-              },
-            }),
+            pty
+              .create({
+                ...ctx.payload,
+                args: ctx.payload.args ? [...ctx.payload.args] : undefined,
+                cwd,
+                env: {
+                  ...ctx.payload.env,
+                  ...(yield* environment.get({ directory: location.directory, cwd })),
+                },
+              })
+              .pipe(
+                // The user's terminal keeps its location's services, and so itself, alive while it runs (PtyHold).
+                // The ref matches the one the location middleware keyed these services by.
+                Effect.tap((info) =>
+                  PtyHold.whileRunning(
+                    locations,
+                    Location.Ref.make({ directory: location.directory, workspaceID: location.workspaceID }),
+                    info.id,
+                  ),
+                ),
+              ),
           )
         }),
       )
