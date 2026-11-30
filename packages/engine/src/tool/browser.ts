@@ -437,9 +437,12 @@ function requests(report: BrowserReport, filter: string | undefined) {
 
 // A query or fragment key that holds a credential, by how it ends, so every kind of token is caught: access_token,
 // id_token, provider_token and provider_refresh_token (Supabase's OAuth redirect), accessToken, client_secret, api_key
-// and X-Amz-Signature. The short words count only as a whole word (code, auth_code), so token_type, expires_in and
-// zipcode stay readable.
-const SECRET_PARAM = /(token|secret|password|passwd|apikey|signature|jwt)$|(^|[-_.])(key|sig|code|auth|authorization)$/i
+// and X-Amz-Signature. Session ids in the address (sid, PHPSESSID, jsessionid), one-time tickets, codes and hashes (a
+// CAS ticket, otp, Firebase's oobCode, authCode, Supabase's token_hash) and a SAML response are caught too. The short
+// words count only as a whole word (code, auth_code), so token_type, expires_in and zipcode stay readable, and so does
+// session_id, which names a checkout session rather than holding a sign-in.
+const SECRET_PARAM =
+  /(token|secret|password|passwd|apikey|signature|jwt|token_?hash|sessid|sessionid|samlresponse|oobcode|authcode)$|(^|[-_.])(key|sig|code|auth|authorization|sid|ticket|otp)$/i
 
 function safeReportUrl(value: string) {
   if (!URL.canParse(value)) return value
