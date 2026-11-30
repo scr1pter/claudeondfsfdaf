@@ -266,6 +266,8 @@ describe("the Local API", () => {
     await turnOn()
     const cases: (readonly [unknown, string])[] = [
       [{ allow: { add: [{ source: "cloud-inference", reason: "Faster" }] } }, "keeps it off"],
+      // No entry turns automatic update checks on, so none is saved for them.
+      [{ allow: { add: [{ source: "updates", reason: "Stay current" }] } }, "keeps automatic update checks off"],
       [{ allow: { add: [{ source: "no-such-source", reason: "Why not" }] } }, "no service called no-such-source"],
       [{ allow: { add: [{ source: "github", reason: "  " }] } }, "Say why you allow github"],
       [{ endpoints: { add: ["http://user:secret@127.0.0.1:8000"] } }, "no user name or password"],
@@ -617,7 +619,10 @@ describe("the Local API", () => {
         asked.status,
         JSON.stringify({
           body: refusal,
-          studioPaths: studio.hits().slice(-12).map((hit) => hit.path.split("?")[0]!.slice(0, 128)),
+          studioPaths: studio
+            .hits()
+            .slice(-12)
+            .map((hit) => hit.path.split("?")[0]!.slice(0, 128)),
           local: { enabled: policy.enabled, endpoints: policy.endpoints.slice(0, 8).map((item) => item.origin) },
         }),
       ).toBe(409)
