@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { afterFirstRun, desktopLocal, mayFetch, type DesktopLocal } from "./desktop-local"
+import { afterFirstRun, desktopLocal, desktopLocalAfter, mayFetch, type DesktopLocal } from "./desktop-local"
 
 const status = (input: Partial<DesktopLocal> = {}): DesktopLocal => ({
   enabled: true,
@@ -29,6 +29,38 @@ test("reads the status from the desktop app, and nothing from one that cannot an
   expect(await desktopLocal()).toEqual(status())
   window.api = { vectorLocal: { status: () => Promise.reject(new Error("no handler")) } }
   expect(await desktopLocal()).toBeUndefined()
+})
+
+test("reads desktop main again until it shows the switch the engine just changed, then gives what it holds", async () => {
+  // Settings turned Vector Local on; main applies it when its own local.updated arrives, two reads later.
+  const asked = { count: 0 }
+  window.api = {
+    vectorLocal: {
+      status: async () => {
+        asked.count++
+        return asked.count < 3 ? status({ enabled: false }) : status({ restartNeeded: true })
+      },
+    },
+  }
+  expect(await desktopLocalAfter(true, { wait: 1 })).toEqual(status({ restartNeeded: true }))
+  expect(asked.count).toBe(3)
+  // Main holding a stricter switch of its own is answered as it is, after a few reads.
+  asked.count = 0
+  window.api = {
+    vectorLocal: {
+      status: async () => {
+        asked.count++
+        return status({ mismatch: "This app keeps Vector Local on." })
+      },
+    },
+  }
+  expect(await desktopLocalAfter(false, { wait: 1, tries: 3 })).toEqual(
+    status({ mismatch: "This app keeps Vector Local on." }),
+  )
+  expect(asked.count).toBe(3)
+  // Outside the desktop app there is nothing to read.
+  delete window.api
+  expect(await desktopLocalAfter(true, { wait: 1 })).toBeUndefined()
 })
 
 test("runs what the first run's hold kept back once the person has answered, in the same window", async () => {

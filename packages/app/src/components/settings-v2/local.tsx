@@ -41,7 +41,7 @@ import {
   serverLabels,
   type Role,
 } from "@/features/local/local-model"
-import { desktopLocal } from "@/utils/desktop-local"
+import { desktopLocalAfter } from "@/utils/desktop-local"
 import { installLocalTranscription, localTranscriptionInstalled } from "@/services/local-transcription"
 import {
   CERTIFICATES,
@@ -82,7 +82,12 @@ export function SettingsLocalV2() {
   const [notice, setNotice] = createSignal("")
   const [error, setError] = createSignal("")
   const [pending, setPending] = createSignal(false)
-  const [desktop] = createResource(() => desktopLocal())
+  // What desktop main holds, read again whenever the engine's Vector Local changes, so the restart and mismatch notes
+  // follow the switch on this page.
+  const [desktop] = createResource(
+    () => reader.status()?.policy,
+    (policy) => desktopLocalAfter(policy.enabled),
+  )
 
   const run = async (update: Parameters<typeof local.change>[1], done: string) => {
     const client = reader.client()
@@ -554,7 +559,10 @@ function RolesCard(props: { status: LocalStatus; reader: ReturnType<typeof useLo
   const [dictation, { refetch: recheckDictation }] = createResource(() =>
     localTranscriptionInstalled().catch(() => false),
   )
-  const [desktop] = createResource(() => desktopLocal())
+  const [desktop] = createResource(
+    () => props.status.policy,
+    (policy) => desktopLocalAfter(policy.enabled),
+  )
   const dictationAsks = () =>
     props.status.policy.enabled && desktop.latest !== undefined && desktop.latest.sources["dictation-model"] !== "allow"
 
