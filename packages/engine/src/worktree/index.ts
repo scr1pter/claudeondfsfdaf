@@ -903,18 +903,16 @@ const layer: Layer.Layer<
           message: "The registered task worktree no longer checks out its reserved branch.",
         })
 
-      // Clones of one repository share a project, so a second clone or a worktree the user made shows up as a
-      // workspace too. Only a checkout Vector made, in its worktree folder or on a vector/ branch, is deleted; any
-      // other is only dropped from the list, with its files and branch left as they are.
-      const owned =
-        expectedBranch !== undefined ||
-        pathSvc.dirname(directory) === (yield* canonical(pathSvc.join(Global.Path.data, "worktree", ctx.project.id))) ||
-        entry?.branch?.startsWith("refs/heads/vector/") === true
-      if (!owned) return true
-
       if (!entry?.path) {
+        // Clones of one repository share a project, so a second clone the user opened shows up as a workspace. It is no
+        // worktree of this checkout, and only a folder inside Vector's own worktree folders is deleted; any other is
+        // only dropped from the list.
+        const roots = yield* Effect.forEach(["worktree", "task-worktree"], (folder) =>
+          canonical(pathSvc.join(Global.Path.data, folder, ctx.project.id)),
+        )
+        const owned = roots.some((root) => root !== directory && FSUtil.contains(root, directory))
         const directoryExists = yield* fs.exists(directory).pipe(Effect.orDie)
-        if (directoryExists) {
+        if (owned && directoryExists) {
           yield* stopFsmonitor(directory, expectedBranch !== undefined)
           yield* cleanDirectory(directory)
         }
@@ -944,7 +942,8 @@ const layer: Layer.Layer<
       yield* cleanDirectory(entry.path)
 
       const branch = expectedBranch ?? entry.branch?.replace(/^refs\/heads\//, "")
-      if (!branch) return true
+      // Only a branch Vector made goes with its checkout: a worktree the user made keeps the user's own branch.
+      if (!branch || (!expectedBranch && !branch.startsWith("vector/"))) return true
       // A workspace's commits live only on its branch, and the delete dialog can only see uncommitted files. -d keeps a
       // branch whose commits are not merged, so they can still be found. A task's branch is discarded on purpose.
       const deleted = yield* removeGit(["branch", expectedBranch ? "-D" : "-d", branch], { cwd: ctx.worktree })

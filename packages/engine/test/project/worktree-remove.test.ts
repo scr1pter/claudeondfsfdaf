@@ -137,8 +137,9 @@ describe("Worktree.remove", () => {
     { git: true },
   )
 
+  // A worktree the user made also shows up as a workspace, and its delete force-deleted the user's own branch.
   it.instance(
-    "a worktree the user made is not force-removed and its branch is kept",
+    "a worktree the user made keeps the user's branch",
     () =>
       Effect.gen(function* () {
         const root = (yield* TestInstance).directory
@@ -146,11 +147,30 @@ describe("Worktree.remove", () => {
         const directory = yield* sibling(root, "hand-made")
         const branch = `feature-${randomUUID().slice(0, 8)}`
         yield* Effect.promise(() => $`git worktree add -b ${branch} ${directory}`.cwd(root).quiet())
-        yield* Effect.promise(() => Bun.write(path.join(directory, "draft.txt"), "uncommitted\n"))
+        yield* Effect.promise(() => Bun.write(path.join(directory, "feature.txt"), "work\n"))
+        yield* Effect.promise(() => $`git add feature.txt`.cwd(directory).quiet())
+        yield* Effect.promise(() => $`git commit -m feature`.cwd(directory).quiet())
+        const commit = (yield* Effect.promise(() => $`git rev-parse HEAD`.cwd(directory).quiet().text())).trim()
 
         expect(yield* svc.remove({ directory })).toBe(true)
-        expect(yield* Effect.promise(() => Bun.file(path.join(directory, "draft.txt")).text())).toBe("uncommitted\n")
-        expect(yield* listed(root)).toContain(path.basename(directory))
+        expect(yield* listed(root)).not.toContain(path.basename(directory))
+        expect(yield* branchExists(root, branch)).toBe(true)
+        expect((yield* Effect.promise(() => $`git rev-parse ${branch}`.cwd(root).quiet().text())).trim()).toBe(commit)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "a merged branch of a worktree the user made is kept",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const svc = yield* Worktree.Service
+        const directory = yield* sibling(root, "hand-made-merged")
+        const branch = `feature-${randomUUID().slice(0, 8)}`
+        yield* Effect.promise(() => $`git worktree add -b ${branch} ${directory}`.cwd(root).quiet())
+
+        expect(yield* svc.remove({ directory })).toBe(true)
         expect(yield* branchExists(root, branch)).toBe(true)
       }),
     { git: true },

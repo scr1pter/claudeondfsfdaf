@@ -287,9 +287,7 @@ describe("Worktree", () => {
             directory: normalize(directory),
           })
 
-          // Worktree.remove leaves a worktree the user made where it is, so the test removes its own.
-          yield* git(test.directory, ["worktree", "remove", "--force", target])
-          yield* fs.remove(parent, { recursive: true, force: true })
+          yield* svc.remove({ directory: target })
         }),
       { git: true },
     )
