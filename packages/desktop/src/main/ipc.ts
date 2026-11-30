@@ -241,6 +241,7 @@ type Deps = {
   relaunch: () => void
   awaitInitialization: () => Promise<ServerReadyData>
   consumeInitialDeepLinks: (contents: WebContents) => Promise<string[]> | string[]
+  deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null> | string | null
   setDefaultServerUrl: (url: string | null) => Promise<void> | void
   getDisplayBackend: () => Promise<string | null>
@@ -394,6 +395,10 @@ export function registerIpcHandlers(deps: Deps) {
   handle("kill-sidecar", () => deps.killSidecar())
   handle("await-initialization", () => deps.awaitInitialization())
   handle("consume-initial-deep-links", (event: IpcMainInvokeEvent) => deps.consumeInitialDeepLinks(event.sender))
+  on("deep-links-handled", (_event: IpcMainEvent, urls: unknown) => {
+    if (!Array.isArray(urls)) return
+    deps.deepLinksHandled(urls.filter((url): url is string => typeof url === "string"))
+  })
   handle("get-default-server-url", () => deps.getDefaultServerUrl())
   handle("set-default-server-url", (_event: IpcMainInvokeEvent, url: string | null) => deps.setDefaultServerUrl(url))
   handle("get-display-backend", () => deps.getDisplayBackend())

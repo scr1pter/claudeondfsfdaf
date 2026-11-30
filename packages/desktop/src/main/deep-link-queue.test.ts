@@ -103,22 +103,57 @@ describe("deep link queue", () => {
     expect(launchDeepLinks(["/Applications/Vector.app/Contents/MacOS/Vector", "vector://x"], "darwin")).toEqual([])
   })
 
-  test("a relaunch keeps the launch's arguments but not the links it already routed", () => {
+  test("a relaunch keeps the launch's arguments but not the links a page already handled", () => {
     const launched = ["/opt/Vector/vector-desktop", "--no-sandbox", "vector://new-session?directory=/work&prompt=hi"]
-    expect(relaunchOptions(launched)).toEqual({ args: ["--no-sandbox"] })
+    expect(relaunchOptions(launched, [])).toEqual({ args: ["--no-sandbox"] })
     // An AppImage relaunches its file, with the same arguments and still without the link.
-    expect(relaunchOptions(launched, "/home/me/Vector.AppImage")).toEqual({
+    expect(relaunchOptions(launched, [], "/home/me/Vector.AppImage")).toEqual({
       execPath: "/home/me/Vector.AppImage",
       args: ["--no-sandbox"],
     })
-    expect(relaunchOptions(["C:\\Vector\\Vector.exe", "--", "vector://open-project?directory=C:%5Cwork"])).toEqual({
+    expect(relaunchOptions(["C:\\Vector\\Vector.exe", "--", "vector://open-project?directory=C:%5Cwork"], [])).toEqual({
       args: ["--"],
     })
     // With no link to drop, Electron's default (the same command line) stays.
-    expect(relaunchOptions(["/opt/Vector/vector-desktop", "--no-sandbox"])).toBeUndefined()
-    expect(relaunchOptions(["/opt/Vector/vector-desktop"], "/home/me/Vector.AppImage")).toEqual({
+    expect(relaunchOptions(["/opt/Vector/vector-desktop", "--no-sandbox"], [])).toBeUndefined()
+    expect(relaunchOptions(["/opt/Vector/vector-desktop"], [], "/home/me/Vector.AppImage")).toEqual({
       execPath: "/home/me/Vector.AppImage",
       args: [],
     })
+  })
+
+  test("a relaunch passes on a launch link that no page has handled", () => {
+    const queue = createDeepLinkQueue()
+    const link = "vector://new-session?directory=/work&prompt=hi"
+    const launched = ["/opt/Vector/vector-desktop", "--no-sandbox", link]
+    queue.emit(launchDeepLinks(launched, "linux"), null, send([]))
+
+    // The page takes the link when it loads, but startup fails before the app's layout opens it, and the person
+    // presses Restart on the error page.
+    expect(queue.consume(page(1))).toEqual([link])
+    expect(relaunchOptions(launched, queue.unhandled())).toBeUndefined()
+    expect(relaunchOptions(launched, queue.unhandled(), "/home/me/Vector.AppImage")).toEqual({
+      execPath: "/home/me/Vector.AppImage",
+      args: ["--no-sandbox", link],
+    })
+
+    // Once a page has handled it, a later restart no longer opens it again.
+    queue.handled([link])
+    expect(queue.unhandled()).toEqual([])
+    expect(relaunchOptions(launched, queue.unhandled())).toEqual({ args: ["--no-sandbox"] })
+  })
+
+  test("a link sent live stays unhandled until a page says it handled it", () => {
+    const queue = createDeepLinkQueue()
+    const win = page(1)
+    queue.consume(win)
+    const sent: string[][] = []
+    queue.emit(["vector://open-project?directory=/a", "vector://open-project?directory=/b"], win, send(sent))
+    expect(sent).toEqual([["vector://open-project?directory=/a", "vector://open-project?directory=/b"]])
+    expect(queue.unhandled()).toEqual(["vector://open-project?directory=/a", "vector://open-project?directory=/b"])
+
+    // A link the main process never forwarded changes nothing.
+    queue.handled(["vector://open-project?directory=/a", "vector://open-project?directory=/z"])
+    expect(queue.unhandled()).toEqual(["vector://open-project?directory=/b"])
   })
 })

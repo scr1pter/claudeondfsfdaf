@@ -287,6 +287,8 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
       window.api.relaunch()
     },
 
+    deepLinksHandled: (urls) => window.api.deepLinksHandled(urls),
+
     notify: async (title, description, href, options) => {
       const focused = await window.api.getWindowFocused().catch(() => document.hasFocus())
       if (focused && !options?.force) return

@@ -254,11 +254,12 @@ const main = Effect.gen(function* () {
     void stopSidecars().finally(() => {
       // An AppImage runs from a temporary mount that is removed when this process exits, so relaunch the AppImage
       // file instead. APPIMAGE alone can be inherited from another AppImage (e.g. a dev run from its terminal), so
-      // only trust it when this executable is inside APPDIR. The new instance never gets the vector:// links this
-      // launch was given: they were routed at startup and would open again.
+      // only trust it when this executable is inside APPDIR. The new instance gets only the vector:// links this
+      // launch was given that no page has handled yet: a handled one would open again, and one a page took but never
+      // opened (startup failed before the app's layout mounted) would be lost.
       const appDir = process.env.APPDIR
       const appImage = appDir && process.execPath.startsWith(`${appDir}/`) ? process.env.APPIMAGE : undefined
-      app.relaunch(relaunchOptions(process.argv, appImage))
+      app.relaunch(relaunchOptions(process.argv, deepLinks.unhandled(), appImage))
       app.exit(0)
     })
   }
@@ -478,6 +479,7 @@ const main = Effect.gen(function* () {
       (e) => Effect.runPromise(e),
     ),
     consumeInitialDeepLinks: (contents) => deepLinks.consume(contents),
+    deepLinksHandled: (urls) => deepLinks.handled(urls),
     getDefaultServerUrl: () => getDefaultServerUrl(),
     setDefaultServerUrl: (url) => setDefaultServerUrl(url),
     getDisplayBackend: async () => null,

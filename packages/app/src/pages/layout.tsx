@@ -1023,6 +1023,10 @@ export default function LegacyLayout(props: ParentProps) {
   }
 
   const handleDeepLinks = (urls: string[]) => {
+    if (urls.length === 0) return
+    // The desktop passes a launch's links on to a restart until a page has taken them here, so one that startup failed
+    // to reach still opens after a restart. A link taken here, opened or left for a remote server, is not passed on.
+    platform.deepLinksHandled?.(urls)
     if (!server.isLocal()) return
 
     for (const directory of collectOpenProjectDeepLinks(urls)) {

@@ -955,6 +955,8 @@ export type ElectronAPI = {
   spendLimits: SpendLimitsAPI
   failureMemory: FailureMemoryAPI
   consumeInitialDeepLinks: () => Promise<string[]>
+  /** The page handled these deep links, so a relaunch no longer passes the launch's copies on. */
+  deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null>
   setDefaultServerUrl: (url: string | null) => Promise<void>
   getDisplayBackend: () => Promise<LinuxDisplayBackend | null>

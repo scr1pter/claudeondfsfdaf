@@ -15,7 +15,6 @@ import { createUnresponsiveSampler } from "./unresponsive"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
 import { isComputerOverlay, shouldEmitWindowAllClosed } from "./computer-overlay-registry"
-import { relaunchOptions } from "./deep-link-queue"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -41,9 +40,11 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let backgroundColor: string | undefined
+// index.ts replaces this before any window opens. Without its deep link queue there is no telling whether a page
+// handled the launch's vector:// links, so this keeps Electron's default: the same command line, links included.
 let relaunchHandler = () => {
   setAppQuitting()
-  app.relaunch(relaunchOptions(process.argv))
+  app.relaunch()
   app.exit(0)
 }
 const titlebarThemes = new WeakMap<BrowserWindow, Partial<TitlebarTheme>>()

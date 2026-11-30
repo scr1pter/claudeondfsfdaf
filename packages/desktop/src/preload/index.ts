@@ -192,6 +192,7 @@ const api: ElectronAPI = {
     clear: (projectPath) => ipcRenderer.invoke("failure-memory-clear", projectPath),
   },
   consumeInitialDeepLinks: () => ipcRenderer.invoke("consume-initial-deep-links"),
+  deepLinksHandled: (urls) => ipcRenderer.send("deep-links-handled", urls),
   getDefaultServerUrl: () => ipcRenderer.invoke("get-default-server-url"),
   setDefaultServerUrl: (url) => ipcRenderer.invoke("set-default-server-url", url),
   getDisplayBackend: () => ipcRenderer.invoke("get-display-backend"),

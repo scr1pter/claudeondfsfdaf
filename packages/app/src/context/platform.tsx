@@ -225,6 +225,9 @@ type PlatformBase = {
   /** Restart the app  */
   restart(): Promise<void>
 
+  /** This page handled these deep links, so a restart no longer opens the launch's copies again (desktop only) */
+  deepLinksHandled?(urls: string[]): void
+
   /** Navigate back in history */
   back(): void
 
