@@ -62,7 +62,6 @@ export function reportHash(id: string) {
 export async function sendBugReport(input: BugReportInput, deps: ReportDependencies = {}): Promise<BugReportResult> {
   const message = String(input?.message ?? "").trim()
   if (!message) return { delivered: false, error: "Describe the bug before sending the report." }
-  const send = deps.fetch ?? fetch
   const body = JSON.stringify({
     message,
     email: input.email?.trim() || undefined,
@@ -71,14 +70,20 @@ export async function sendBugReport(input: BugReportInput, deps: ReportDependenc
     arch: arch(),
     channel: process.env.VECTOR_CHANNEL || "prod",
   })
+  // Vector Local's `support-report` source: off until the person allows it, so a report is never sent unlabelled.
   const post = (token?: string) =>
-    send(`${API}/bug-report`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
-      body,
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-    }).catch((cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause))))
+    Egress.fetch(
+      "support-report",
+      `${API}/bug-report`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body,
+        redirect: "error",
+        signal: AbortSignal.timeout(20_000),
+      },
+      deps.fetch ? (target, options) => deps.fetch!(target, options) : undefined,
+    ).catch((cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause))))
 
   // Signed in, the report carries the account token, so a paid plan's tag and limit apply. A token vectordev.ai no
   // longer accepts (expired or revoked) never costs the report: it is sent again without one.
@@ -86,6 +91,13 @@ export async function sendBugReport(input: BugReportInput, deps: ReportDependenc
   let response = await post(token)
   if (token && !(response instanceof Error) && response.status === 401) response = await post()
 
+  if (response instanceof EgressGuard.EgressBlocked) {
+    return {
+      delivered: false,
+      error:
+        "Vector Local is on, so bug reports stay off. To send one, allow Support reports in Settings > Vector Local.",
+    }
+  }
   if (response instanceof Error) {
     return { delivered: false, error: "Vector could not reach the report service. Check your connection." }
   }

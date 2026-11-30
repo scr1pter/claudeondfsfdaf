@@ -103,6 +103,31 @@ test("an answer without a report id is delivered but not tracked, and errors kee
   expect(limited.calls).toHaveLength(1)
 })
 
+test("under Vector Local a report is the support-report source: sent once allowed, and named when it is not", async () => {
+  const blocked = service(() => Response.json({ delivered: true, id: "email_1", report: { id: ID } }))
+  Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+  const refused = await sendBugReport({ message: "Broken" }, deps(blocked.fetcher))
+  expect(refused.delivered).toBe(false)
+  expect(refused.error).toContain("Vector Local")
+  expect(blocked.calls).toEqual([])
+  expect(Egress.events({ blocked: true }).map((event) => `${event.source} ${event.origin}`)).toContain(
+    "support-report https://vectordev.ai",
+  )
+
+  const allowed = service(() => Response.json({ delivered: true, id: "email_1", report: { id: ID } }))
+  Egress.configure(
+    LocalPolicy.resolve({
+      global: {
+        enabled: true,
+        allow: [{ source: "support-report", reason: "Report a bug", added_at: 1, added_by: "app" }],
+      },
+    }),
+  )
+  expect(await sendBugReport({ message: "Broken" }, deps(allowed.fetcher))).toEqual({ delivered: true, tracked: true })
+  expect(allowed.calls.map((call) => call.url)).toEqual(["https://vectordev.ai/api/support/bug-report"])
+  expect(guard.outside()).toEqual([])
+})
+
 test("statuses come from vectordev.ai by id, in the body, and reach the renderer without ids", async () => {
   await writeFile(
     file,
