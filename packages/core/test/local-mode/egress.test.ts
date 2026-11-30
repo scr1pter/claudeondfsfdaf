@@ -232,6 +232,20 @@ describe("Egress.decide", () => {
     expect(Egress.events({ blocked: true }).map((event) => event.source)).toEqual(["model-catalog"])
   })
 
+  test("counts a results page the research browser opened for research_search as a search, not a page read", () => {
+    Egress.configure(on())
+    EgressAttribution.run({ sessionID: "ses_research", agent: "research" }, () => {
+      const open = (url: string, tool?: string) =>
+        Egress.record(
+          { source: "research-browser", url, resource: "page", tool },
+          LocalPolicy.decide(Egress.policy(), { purpose: "research-browser", url, source: "research-browser" }),
+        )
+      open("https://html.duckduckgo.com/html/?q=refresh+tokens", Egress.SEARCH_TOOL)
+      open("https://journal.example.org/paper")
+    })
+    expect(Egress.summary("ses_research")).toMatchObject({ pages: 1, hosts: 0, searches: 1 })
+  })
+
   test("counts a page a browser opened as a page and what the page loaded only as hosts it reached", () => {
     Egress.configure(on())
     EgressAttribution.run({ sessionID: "ses_browse", agent: "build" }, () => {

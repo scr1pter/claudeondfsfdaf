@@ -78,6 +78,8 @@ export type Send = (input: RequestInfo | URL, init?: RequestInit) => Promise<Res
 export const NOTICE_WINDOW = 10 * 60 * 1000
 
 const ZERO: LocalMode.Carried = { personal: 0, documents: 0, repository: 0 }
+/** The tool a search engine's results page is opened for, which the desktop names on its log line. */
+export const SEARCH_TOOL = "research_search"
 const WEB = new Set<LocalMode.Purpose>(["web-page", "browser", "research-reader", "research-browser"])
 
 type Totals = {
@@ -648,16 +650,17 @@ function count(key: string, event: LocalMode.Event, agent: string | undefined) {
     return
   }
   if (event.purpose === "inference") totals.model_calls[event.origin] = (totals.model_calls[event.origin] ?? 0) + 1
+  // A search is a search engine's results page the research browser opened for research_search (the desktop labels
+  // it with the tool), or a request to a search server, as an earlier version logged one.
+  const search = event.purpose === "web-search" || (event.tool === SEARCH_TOOL && event.resource === "page")
+  if (search) totals.searches += 1
   if (WEB.has(event.purpose)) {
     // What a page loaded (an image, a script, a frame) is another host it reached, not a page read; a page's own
-    // origin is not one of the other hosts.
-    if (event.resource !== "subresource") {
-      totals.pages += 1
-      totals.pageOrigins.add(event.origin)
-    }
+    // origin, and a search's, is not one of the other hosts.
+    if (event.resource !== "subresource" && !search) totals.pages += 1
+    if (event.resource !== "subresource") totals.pageOrigins.add(event.origin)
     totals.hosts.add(event.origin)
   }
-  if (event.purpose === "web-search") totals.searches += 1
   totals.carried.personal += event.carried.personal
   totals.carried.documents += event.carried.documents
   totals.carried.repository += event.carried.repository
