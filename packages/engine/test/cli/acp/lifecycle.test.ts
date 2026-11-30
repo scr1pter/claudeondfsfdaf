@@ -6,6 +6,7 @@ import type {
   ResumeSessionResponse,
 } from "@agentclientprotocol/sdk"
 import { Duration, Effect } from "effect"
+import { tmpdir } from "../../fixture/fixture"
 import { cliIt } from "../../lib/cli-process"
 import { expectOk, selectConfigOption } from "./acp-test-client"
 import { createAcpClient, initialize, newSession, verifierConfig } from "./helpers"
@@ -92,6 +93,32 @@ describe("vector acp lifecycle subprocess", () => {
         const listed = expectOk(yield* acp.request<ListSessionsResponse>("session/list", { cwd: home }))
 
         expect(listed.sessions.some((item) => item.sessionId === session.sessionId)).toBe(true)
+      }),
+    60_000,
+  )
+
+  // `--cwd` is the directory the agent works in when a request names none, as `session/list` may not. The process is
+  // started elsewhere (the test home), so only the flag can point it at the project.
+  cliIt.live(
+    "--cwd sets the directory a request without a cwd reads",
+    ({ llm, vector }) =>
+      Effect.gen(function* () {
+        const project = yield* Effect.acquireRelease(
+          Effect.promise(() => tmpdir({ git: true })),
+          (dir) => Effect.promise(() => dir[Symbol.asyncDispose]()),
+        )
+        const acp = yield* createAcpClient(
+          { vector },
+          { VECTOR_CONFIG_CONTENT: JSON.stringify(verifierConfig(llm.url)) },
+          ["--cwd", project.path],
+        )
+        yield* initialize(acp)
+        const session = yield* newSession(acp, project.path)
+        // Closing drops the session from the agent's own list, so only the engine's listing for the directory remains.
+        expectOk(yield* acp.request<CloseSessionResponse>("session/close", { sessionId: session.sessionId }))
+        const listed = expectOk(yield* acp.request<ListSessionsResponse>("session/list", {}))
+
+        expect(listed.sessions.map((item) => item.sessionId)).toContain(session.sessionId)
       }),
     60_000,
   )

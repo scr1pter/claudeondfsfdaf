@@ -1,3 +1,4 @@
+import path from "node:path"
 import { Effect } from "effect"
 import { effectCmd } from "../effect-cmd"
 import { withNetworkOptions, resolveNetworkOptions } from "../network"
@@ -13,7 +14,11 @@ export const AcpCommand = effectCmd({
       default: process.cwd(),
     })
   },
+  // The working directory the agent starts in: its instance, and the directory a request that names none (such as
+  // session/list without a cwd) is read in. Sessions still run in the cwd the client sends for each one.
+  directory: (args) => path.resolve(args.cwd),
   handler: Effect.fn("Cli.acp")(function* (args) {
+    process.chdir(path.resolve(args.cwd))
     const { AgentSideConnection, ndJsonStream } = yield* Effect.promise(() => import("@agentclientprotocol/sdk"))
     const { ServerAuth } = yield* Effect.promise(() => import("@/server/auth"))
     const { createVectorClient } = yield* Effect.promise(() => import("@vectordevai/sdk/v2"))
