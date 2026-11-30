@@ -153,6 +153,100 @@ describe("browser sensitive action detection", () => {
     }
   })
 
+  test("requires approval for checkout, consent, posting and account clicks, by ref or selector", () => {
+    for (const label of [
+      "Place order",
+      "Place your order",
+      "Order now",
+      "Allow",
+      "Grant access",
+      "Accept",
+      "Post",
+      "Reply",
+      "Tweet",
+      "Comment",
+      "Share",
+      "Sign up",
+      "Register",
+      "Subscribe",
+      "Unsubscribe",
+      "Cancel subscription",
+      "Close account",
+      "Donate",
+      "Withdraw",
+    ]) {
+      const byRef = { ...page("https://shop.example.com/checkout"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+      const bySelector = {
+        ...page("https://shop.example.com/checkout"),
+        domSummary: { textSample: "", inputs: [], interactives: [{ tag: "button", text: label, selector: "#go" }] },
+      }
+      expect({
+        label,
+        asked: describeSensitiveBrowserAction({ action: "click", selector: "#go" }, bySelector),
+      }).toEqual({ label, asked: `Click ${label} on an external page` })
+    }
+    // A dialog's Cancel or Close and a list of past orders change nothing.
+    for (const label of ["Cancel", "Close", "Order history", "Your orders"]) {
+      const byRef = { ...page("https://shop.example.com/checkout"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: undefined,
+      })
+    }
+  })
+
+  test("consent and posting words ask only as the element's own command, and a cookie banner's choice does not ask", () => {
+    for (const label of ["Accept invitation", "Allow access", "Post your answer", "Post comment", "Share post"]) {
+      const byRef = { ...page("https://news.example.com/"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+    }
+    for (const label of [
+      "Accept all cookies",
+      "Accept all",
+      "Allow all",
+      "Allow cookies",
+      "Allow selection",
+      "Read post",
+      "Next post",
+      "Blog post",
+      "1 comment",
+      "Post a job",
+      "Share feedback",
+      "Share on LinkedIn",
+    ]) {
+      const byRef = { ...page("https://news.example.com/"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: undefined,
+      })
+    }
+    // A selector's class or id is not the element's name: WordPress marks articles `.post` and `#post-42`, and a bare
+    // Accept or Allow inside a cookie widget answers the banner.
+    for (const [selector, text] of [
+      ["#post-42 a.more-link", "Read more"],
+      ["article.post h2 a", "Hello world"],
+      ["#onetrust-accept-btn-handler", "Accept"],
+      ["a.cc-allow", "Allow"],
+      ["#CybotCookiebotDialogBodyButtonAccept", "Accept"],
+    ]) {
+      const report = {
+        ...page("https://news.example.com/"),
+        domSummary: { textSample: "", inputs: [], interactives: [{ tag: "a", text, selector }] },
+      }
+      expect({ selector, asked: describeSensitiveBrowserAction({ action: "click", selector }, report) }).toEqual({
+        selector,
+        asked: undefined,
+      })
+    }
+  })
+
   test("does not interrupt harmless navigation clicks", () => {
     expect(
       describeSensitiveBrowserAction(

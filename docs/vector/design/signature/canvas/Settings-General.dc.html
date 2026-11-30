@@ -540,11 +540,10 @@ button{cursor:default;-webkit-tap-highlight-color:transparent}
 <section aria-labelledby="g-s-local" style="margin-top: 16px">
 <div style="padding: 16px 0 10px">
 <h2 id="g-s-local" style="margin: 0; font-size: 13px; line-height: 18px; font-weight: 600; color: {{t.text}}">Local data</h2>
-<p style="margin: 2px 0 0; font-size: 12px; line-height: 16px; color: {{t.text2}}">Preferences and caches stored on this device. Repository files are never touched.</p>
+<p style="margin: 2px 0 0; font-size: 12px; line-height: 16px; color: {{t.text2}}">Preferences stored on this device. Repository files are never touched.</p>
 </div>
 <div style="border-top: 1px solid {{t.hairline}}">
 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 0; border-bottom: 1px solid {{t.hairline}}">
-<button class="vx-h" onClick="{{gen.clearCache}}" style="height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; box-sizing: border-box; border: 1px solid {{t.hairlineStrong}}; border-radius: 7px; background: transparent; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.text}}"><span aria-hidden="true" style="display: grid; place-items: center; color: {{t.icon}}"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.08 4.45H17.92M4.17 4.58L4.58 17.91H15.42L15.83 4.58M6.84 4.35A3.3 3.3 0 0 1 13.16 4.35"></path></svg></span>Clear application cache</button>
 <button class="vx-danger" onClick="{{gen.askRestore}}" aria-expanded="{{gen.confirmExpanded}}" style="height: 28px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; box-sizing: border-box; border: 1px solid {{t.dangerBorder}}; border-radius: 7px; background: transparent; font-size: 12px; line-height: 16px; font-weight: 500; color: {{t.diffDel}}"><span aria-hidden="true" style="display: grid; place-items: center"><svg width="12" height="12" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.83333 4.16406L2.5 7.4974L5.83333 10.8307M3.33333 7.4974H17.9167V15.4141H10"></path></svg></span>Restore default settings</button>
 </div>
 <sc-if value="{{gen.confirm}}" hint-placeholder-val="{{ false }}">
@@ -1762,7 +1761,6 @@ class Component extends DCLogic {
       judgeScope: mkSel('judgeScope', ['Large tasks', 'Every task that changes files'], 'Tasks the judge checks'),
       shell: mkSel('shell', [['Auto (Default)', '/bin/zsh'], ['zsh', '/bin/zsh'], ['bash', '/bin/bash'], ['sh', '/bin/sh']], 'Terminal Shell'),
       confirm: !!s.confirm, confirmExpanded: s.confirm ? 'true' : 'false',
-      clearCache: () => this.setState({ menu: null, toast: say('Application cache cleared.') }),
       askRestore: () => this.setState({ confirm: !s.confirm, menu: null }),
       restore: () => this.setState({ v: {}, confirm: false, menu: null, toast: say('Vector preferences restored.') }),
       cancelRestore: () => this.setState({ confirm: false })

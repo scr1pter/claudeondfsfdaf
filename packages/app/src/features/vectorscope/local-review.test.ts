@@ -170,6 +170,37 @@ describe("engine-owned local review controller", () => {
     expect(f.calls.stop).toEqual([])
   })
 
+  test("a live refresh keeps the running review and its Stop on screen, also when one poll fails", async () => {
+    const f = fixture()
+    await f.controller.check()
+    await f.controller.start("working-tree")
+    expect(f.state().current?.run.status).toBe("running")
+    const gate = pause()
+    f.api.get = async (id) => {
+      f.calls.get.push(id)
+      return gate.promise
+    }
+    const refreshing = f.controller.refresh()
+    await Promise.resolve()
+    expect(f.state().busy).toBe("reading")
+    expect(f.state().current?.run.runID).toBe(runID)
+    gate.resolve(info())
+    await refreshing
+    expect(f.state().busy).toBeUndefined()
+    expect(f.state().current?.run.status).toBe("running")
+    // A poll the engine did not answer leaves the last verified result, so polling and Stop carry on.
+    f.api.get = async () => {
+      throw new Error("connection reset")
+    }
+    await f.controller.refresh()
+    expect(f.state().error).toBe("The engine could not complete the local review request.")
+    expect(f.state().current?.run.status).toBe("running")
+    await f.controller.stop()
+    expect(f.calls.stop).toEqual([runID])
+    expect(f.state().current?.run.status).toBe("cancelled")
+    f.controller.dispose()
+  })
+
   test("a late target proof after navigation cannot submit model work", async () => {
     const gate = Promise.withResolvers<ReviewRun.Target>(),
       f = fixture()

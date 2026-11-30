@@ -822,6 +822,44 @@ describe("the Local API", () => {
     }
   })
 
+  test("Check models records the result in the default vector.jsonc for a server that does not report its version", async () => {
+    // LM Studio's API does not report its version, so the recorded check has none: the first check of a model writes
+    // an entry the config file does not have yet.
+    const fake = await LocalServers.serve("lmstudio", { routes: { "POST /v1/chat/completions": LocalServers.chat() } })
+    try {
+      const read = await json<Read>(await send("POST", "/local/probe", { url: fake.origin }))
+      expect(read.server).toMatchObject({ kind: "lmstudio" })
+      expect(read.server?.version ?? null).toBeNull()
+      await providers({
+        "lmstudio-test": {
+          npm: "@ai-sdk/openai-compatible",
+          name: "LM Studio (test)",
+          options: { baseURL: `${fake.origin}/v1` },
+          models: { "qwen2.5-coder-7b-instruct": { name: "qwen2.5-coder-7b-instruct", tool_call: true } },
+        },
+      })
+      expect(GLOBAL_FILES.filter((file) => existsSync(file)).map((file) => path.basename(file))).toEqual([
+        "vector.jsonc",
+      ])
+      await turnOn({ endpoints: { add: [fake.origin] }, pins: { [fake.origin]: read.server!.pin } })
+      const response = await send("POST", "/local/check", {
+        model: "lmstudio-test/qwen2.5-coder-7b-instruct",
+        confirmed: true,
+      })
+      expect(response.status).toBe(200)
+      const checked = (await json<Report>(response)).model
+      expect(checked?.model).toBe("qwen2.5-coder-7b-instruct")
+      expect(checked?.server_version ?? null).toBeNull()
+      const recorded = (written()?.checked as Record<string, Record<string, unknown>> | undefined)?.[
+        "lmstudio-test/qwen2.5-coder-7b-instruct"
+      ]
+      expect(recorded).toMatchObject({ result: checked?.result })
+      expect(recorded).not.toHaveProperty("server_version")
+    } finally {
+      await fake.close()
+    }
+  })
+
   test("Check models records a LiteLLM proxy as passing every prompt on, so its steps are never free local ones", async () => {
     const fake = await LocalServers.serve("openai", { routes: { "POST /v1/chat/completions": LocalServers.chat() } })
     try {

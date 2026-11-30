@@ -534,3 +534,30 @@ test("an unlimited Codium run sends neither a dollar cap nor a tightening instru
     await ledger.setPolicy({ interactive: { perDay: { usd: 10 } } })
   }
 })
+
+// The V2 engine a Vector-runtime workspace runs on has no judge and no task tool, so telling its agent to hand the
+// work to a judge before it may finish asked for something it cannot do, and invited a verdict nobody gave.
+test("with LLM-as-a-judge on, a Vector-runtime agent is not told to use a judge, and the workspace says it is not judged", async () => {
+  const sourcePath = join(userDataPath, "setting-on")
+  await mkdir(sourcePath, { recursive: true })
+  await writeFile(join(sourcePath, "README.md"), "# Spend\n", "utf8")
+  const created = await createParallelWorkspace({
+    name: "setting-on",
+    taskPrompt: "Read README.md and report its title.",
+    runtime: "vector",
+    parentSessionId: "session-spend",
+    provider: engineState.provider,
+    model: "model-test",
+    sourcePath,
+    llmJudge: true,
+  })
+  await runParallelWorkspace(created.id, engine)
+  const record = await settle(created.id)
+
+  const task = engineState.prompts.find((entry) => entry.body.prompt.text.includes("Read README.md"))
+  expect(task?.body.prompt.text).toContain("Task: Read README.md and report its title.")
+  expect(task?.body.prompt.text).not.toMatch(/judge|vector_verified_completion/i)
+  expect(record.logs).toContain(
+    "LLM-as-a-judge does not check parallel workspaces. Only the repository checks run here.",
+  )
+})

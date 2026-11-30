@@ -15,8 +15,9 @@ import contextMenu from "electron-context-menu"
 import type { ServerReadyData } from "../preload/types"
 import { checkAppExists, resolveAppPath } from "./apps"
 import { CHANNEL } from "./constants"
+import { createDeepLinkQueue, launchDeepLinks, relaunchOptions } from "./deep-link-queue"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand } from "./ipc"
-import { forwardInitializationFailure } from "./initialization"
+import { forwardInitializationFailure, sidecarHealthy } from "./initialization"
 import { exportDebugLogs, initCrashReporter, initLogging, startNetLog, write as writeLog } from "./logging"
 import { parseMarkdown } from "./markdown"
 import { createMenu } from "./menu"
@@ -112,7 +113,7 @@ const computerLifecycle = createComputerLifecycle<ComputerRuntime>((runtime) => 
 })
 let trayReady = false
 
-const pendingDeepLinks: string[] = []
+const deepLinks = createDeepLinkQueue()
 
 function useEnvProxy() {
   try {
@@ -123,13 +124,6 @@ function useEnvProxy() {
   }
 }
 
-function emitDeepLinks(urls: string[]) {
-  if (urls.length === 0) return
-  pendingDeepLinks.push(...urls)
-  const win = getLastFocusedWindow()
-  if (win) sendDeepLinks(win, urls)
-}
-
 async function routeDeepLinks(urls: string[]) {
   if (urls.length === 0) return
   const remaining = await handleCloudOAuthDeepLinks(await vectorAccount.consume(urls))
@@ -138,7 +132,7 @@ async function routeDeepLinks(urls: string[]) {
     handled: urls.length - remaining.length,
     forwarded: remaining.length,
   })
-  emitDeepLinks(remaining)
+  deepLinks.emit(remaining, getLastFocusedWindow(), sendDeepLinks)
 }
 
 async function killSidecar() {
@@ -260,11 +254,11 @@ const main = Effect.gen(function* () {
     void stopSidecars().finally(() => {
       // An AppImage runs from a temporary mount that is removed when this process exits, so relaunch the AppImage
       // file instead. APPIMAGE alone can be inherited from another AppImage (e.g. a dev run from its terminal), so
-      // only trust it when this executable is inside APPDIR. Electron drops the original arguments whenever execPath
-      // is given, so pass them on.
+      // only trust it when this executable is inside APPDIR. The new instance never gets the vector:// links this
+      // launch was given: they were routed at startup and would open again.
       const appDir = process.env.APPDIR
       const appImage = appDir && process.execPath.startsWith(`${appDir}/`) ? process.env.APPIMAGE : undefined
-      app.relaunch(appImage ? { execPath: appImage, args: process.argv.slice(1) } : undefined)
+      app.relaunch(relaunchOptions(process.argv, appImage))
       app.exit(0)
     })
   }
@@ -329,6 +323,9 @@ const main = Effect.gen(function* () {
     event.preventDefault()
     void routeDeepLinks([url])
   })
+  // On Windows and Linux the link that starts Vector arrives as an argument, not through second-instance or open-url.
+  // It waits in the queue until a window's page loads.
+  void routeDeepLinks(launchDeepLinks(process.argv, process.platform))
 
   let quitting = false
   let quitFinished = false
@@ -480,7 +477,7 @@ const main = Effect.gen(function* () {
       },
       (e) => Effect.runPromise(e),
     ),
-    consumeInitialDeepLinks: () => pendingDeepLinks.splice(0),
+    consumeInitialDeepLinks: (contents) => deepLinks.consume(contents),
     getDefaultServerUrl: () => getDefaultServerUrl(),
     setDefaultServerUrl: (url) => setDefaultServerUrl(url),
     getDisplayBackend: async () => null,
@@ -592,17 +589,13 @@ const main = Effect.gen(function* () {
       password,
     })
 
-    const healthy = yield* Effect.promise(() => health.wait).pipe(
-      Effect.timeout("30 seconds"),
-      Effect.as(true),
-      Effect.catch((e) =>
-        Effect.sync(() => {
-          logger.error("sidecar health check failed", e.toString())
-          hands?.engineExit()
-          if (hands) void computerLifecycle.retire(hands)
-          return false
-        }),
-      ),
+    const healthy = yield* sidecarHealthy(
+      () => health.wait,
+      (error) => {
+        logger.error("sidecar health check failed", String(error))
+        hands?.engineExit()
+        if (hands) void computerLifecycle.retire(hands)
+      },
     )
     if (sidecarsStopping) return yield* Effect.interrupt
 

@@ -6,6 +6,7 @@ import {
   vercelRuntimeLogs,
   type VercelDeployment,
 } from "./cloud-vercel-deployments"
+import { cloudFetch } from "./cloud-fetch"
 
 export { vercelLogEntries } from "./cloud-vercel-deployments"
 
@@ -121,7 +122,7 @@ function recordedLogEntries(deployment: CloudDeployment): CloudLogEntry[] {
   ]
 }
 
-export async function fetchCloudLogs(input: CloudLogsInput, request: CloudFetch = fetch): Promise<CloudLogReport> {
+export async function fetchCloudLogs(input: CloudLogsInput, request: CloudFetch = cloudFetch): Promise<CloudLogReport> {
   const lines = boundLogLines(input.limit)
   const source = input.source ?? "build"
   const deployments = [...listDeployments(input.projectPath, input.taskId)].sort((left, right) =>

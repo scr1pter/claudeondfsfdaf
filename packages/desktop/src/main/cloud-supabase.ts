@@ -54,6 +54,7 @@ import {
 } from "./cloud-supabase-projects"
 import { securityCheck } from "./cloud-supabase-security"
 import { createBucket, deleteBucket, listBuckets, updateBucket } from "./cloud-supabase-storage"
+import { cloudFetch } from "./cloud-fetch"
 
 // One entry point for everything Vector does with a linked Supabase project,
 // shared by the Cloud console (IPC) and the agent (the loopback bridge), so a
@@ -197,7 +198,7 @@ async function run(
         dryRun: bool(input, "dryRun") === true,
         approvalID: text(input, "approvalID"),
       },
-      options.request ?? fetch,
+      options.request ?? cloudFetch,
     )
   }
   if (command === "vercel_redirect_urls") return vercelRedirectSuggestions(project.projectPath, options.request)

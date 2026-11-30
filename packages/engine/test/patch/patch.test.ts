@@ -106,6 +106,22 @@ describe("Patch namespace", () => {
       }
     })
 
+    test("marks a chunk that ends with *** End of File", () => {
+      const result = Patch.parsePatch(
+        "*** Begin Patch\n*** Update File: f.txt\n@@\n-x\n+y\n*** End of File\n@@\n-a\n+b\n*** End Patch",
+      )
+      expect(result.hunks).toEqual([
+        {
+          type: "update",
+          path: "f.txt",
+          chunks: [
+            { old_lines: ["x"], new_lines: ["y"], is_end_of_file: true },
+            { old_lines: ["a"], new_lines: ["b"] },
+          ],
+        },
+      ])
+    })
+
     test("should throw error for invalid patch format", () => {
       const invalidPatch = `This is not a valid patch`
 

@@ -6,6 +6,7 @@ import { cloudProjectScopeKey, connectDatabase, getDatabase, type CloudDatabaseC
 import { getSupabaseManagementToken } from "./cloud-connections"
 import { encryptCloudCredential } from "./cloud-credential-vault"
 import { getStore } from "./store"
+import { cloudFetch } from "./cloud-fetch"
 
 // Vector could only ever link a Supabase project the user had already created,
 // which turns "add signup" into a dashboard errand in the middle of a build.
@@ -371,7 +372,7 @@ async function provision(
   options: CloudProvisionOptions,
   context: ProvisionContext,
 ): Promise<CloudProvisionReport> {
-  const request = options.request ?? fetch
+  const request = options.request ?? cloudFetch
   const wait = options.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const attempts = Math.max(1, Math.trunc(options.pollAttempts ?? DEFAULT_POLL_ATTEMPTS))
   const intervalMs = Math.max(0, Math.trunc(options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS))

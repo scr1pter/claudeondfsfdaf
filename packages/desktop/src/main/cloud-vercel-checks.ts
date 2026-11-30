@@ -1,6 +1,7 @@
 import { VECTOR_USER_AGENT } from "./user-agent"
 import type { VercelFetch } from "./cloud-vercel-api"
 import type { VercelProtection } from "./cloud-vercel-projects"
+import { cloudFetch } from "./cloud-fetch"
 
 // Vercel Deployment Protection puts previews (and, with Standard Protection,
 // every generated deployment URL) behind Vercel Authentication or a password.
@@ -59,7 +60,7 @@ export async function probeVercelUrl(
   // protection and the bypass header stays with the checked origin.
   const hop = async (current: string, redirects: number): Promise<VercelProbe> => {
     if (redirects > MAX_REDIRECTS) return { kind: "failed", error: "Too many redirects.", latencyMs: elapsed() }
-    const response = await (options.request ?? fetch)(current, {
+    const response = await (options.request ?? cloudFetch)(current, {
       method: "GET",
       redirect: "manual",
       headers: {

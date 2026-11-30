@@ -17,18 +17,6 @@ import { navigatorLocks } from "@/features/followup/followup-store"
 
 export type SettingsSection = "general" | "notifications" | "accessibility"
 
-const localKeys = () => {
-  if (typeof localStorage === "undefined") return []
-  return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter(Boolean) as string[]
-}
-
-const removeMatchingLocalKeys = (patterns: RegExp[]) => {
-  if (typeof localStorage === "undefined") return 0
-  const keys = localKeys().filter((key) => patterns.some((pattern) => pattern.test(key)))
-  for (const key of keys) localStorage.removeItem(key)
-  return keys.length
-}
-
 // Its own component so only the General page asks the server for its shells, not Accessibility.
 const TerminalCard: Component = () => {
   const language = useLanguage()
@@ -80,12 +68,6 @@ export const SettingsGeneralV2: Component<{
     if (statusTimeout !== undefined) clearTimeout(statusTimeout)
     setStatus(message)
     statusTimeout = setTimeout(() => setStatus(""), 2400)
-  }
-
-  const clearApplicationCache = () => {
-    const removed = removeMatchingLocalKeys([/cache/i, /\btemp\b/i, /temporary/i])
-    if (typeof sessionStorage !== "undefined") sessionStorage.clear()
-    announce(`Cleared ${removed} cached local entries.`)
   }
 
   const resetLocalPreferences = () => {
@@ -173,15 +155,15 @@ export const SettingsGeneralV2: Component<{
             />
           </Card>
         </Show>
+        {/* No "Clear application cache": the only cache Vector kept in this browser, a theme's styles, is dropped on
+            every launch (public/vector-theme-preload.js). The dictation model's files are an install that Settings >
+            Vector Local shows, not a cache. */}
         <Card
           icon="reset"
           title="Local data"
-          description="Preferences and caches stored on this device. Repository files are never touched."
+          description="Preferences stored on this device. Repository files are never touched."
         >
           <div class="settings-v2-action-grid">
-            <ButtonV2 variant="outline" icon="trash" onClick={clearApplicationCache}>
-              Clear application cache
-            </ButtonV2>
             <ButtonV2 variant="danger" icon="reset" onClick={resetLocalPreferences}>
               Restore default settings
             </ButtonV2>
@@ -200,7 +182,7 @@ export const SettingsGeneralV2: Component<{
           />
           <ToggleRow
             title="LLM-as-a-judge"
-            description="When Vector finishes a task that changed files, a separate judge compares the result against your request. On a failed verdict Vector repairs it and the judge looks again, up to three rounds. Choose below which tasks it checks; greetings and questions are never judged. Costs extra model calls."
+            description="When Vector finishes a task that changed files, a separate judge compares the result against your request. On a failed verdict Vector repairs it and the judge looks again, up to three rounds. Choose below which tasks it checks; greetings, questions and parallel workspaces are not judged. Costs extra model calls."
             checked={settings.general.llmJudge()}
             onChange={settings.general.setLlmJudge}
           />

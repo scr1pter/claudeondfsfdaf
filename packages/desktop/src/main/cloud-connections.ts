@@ -13,6 +13,7 @@ import { decryptCloudCredential, encryptCloudCredential } from "./cloud-credenti
 import { getStore, removeStoreFileIfEmpty } from "./store"
 import { validateCloudProviderToken, type CloudProviderId } from "./cloud-provider-token"
 import { vercelApiBase } from "./cloud-vercel-api"
+import { cloudFetch } from "./cloud-fetch"
 
 export { decryptCloudCredential, encryptCloudCredential } from "./cloud-credential-vault"
 export type { CloudProviderId } from "./cloud-provider-token"
@@ -91,6 +92,8 @@ const STORE_KEY = "records"
 const DEFAULT_BROKER_URL = "https://vectordev.ai/api/cloud/oauth"
 const PROVIDERS: CloudProviderId[] = ["vercel", "supabase"]
 const activeFlows = new Map<CloudProviderId, ActiveOAuthFlow>()
+// Sign-ins still asking the broker to start. A cancel or restart aborts the request, so no sign-in page opens.
+const startingFlows = new Map<CloudProviderId, AbortController>()
 
 function brokerUrl(): string {
   return (process.env.VECTOR_OAUTH_BROKER_URL?.trim() || DEFAULT_BROKER_URL).replace(/\/$/, "")
@@ -148,7 +151,7 @@ function connectionLabel(provider: CloudProviderId): string {
   return provider === "vercel" ? "Vercel" : "Supabase"
 }
 
-async function brokerRequest<T>(path: string, init?: RequestInit, request: CloudFetch = fetch): Promise<T> {
+async function brokerRequest<T>(path: string, init?: RequestInit, request: CloudFetch = cloudFetch): Promise<T> {
   const headers = new Headers(init?.headers)
   headers.set("accept", "application/json")
   if (init?.body) headers.set("content-type", "application/json")
@@ -225,6 +228,8 @@ function makePkce(): { verifier: string; challenge: string } {
 }
 
 function cancelFlow(provider: CloudProviderId, error?: Error): void {
+  startingFlows.get(provider)?.abort(error)
+  startingFlows.delete(provider)
   const flow = activeFlows.get(provider)
   if (!flow) return
   clearTimeout(flow.timeout)
@@ -234,6 +239,8 @@ function cancelFlow(provider: CloudProviderId, error?: Error): void {
 
 export async function connectCloudProvider(provider: CloudProviderId): Promise<CloudProviderConnection> {
   cancelFlow(provider, new Error(`${connectionLabel(provider)} connection was restarted.`))
+  const starting = new AbortController()
+  startingFlows.set(provider, starting)
 
   const pkce = provider === "supabase" ? makePkce() : undefined
   const relay = provider === "supabase" ? undefined : createCloudOAuthRelay()
@@ -241,31 +248,50 @@ export async function connectCloudProvider(provider: CloudProviderId): Promise<C
   const start = await brokerRequest<{ authorizeUrl: string; callbackUrl: string; state: string }>("/start", {
     method: "POST",
     body: JSON.stringify({ provider, state, codeChallenge: pkce?.challenge }),
+    signal: AbortSignal.any([starting.signal, AbortSignal.timeout(20_000)]),
   })
+    // Cancelled or started again while the broker answered: that, not the aborted request, ended this sign-in.
+    .catch((error) => {
+      starting.signal.throwIfAborted()
+      throw error
+    })
+    .finally(() => {
+      if (startingFlows.get(provider) === starting) startingFlows.delete(provider)
+    })
+  starting.signal.throwIfAborted()
   const authorizeUrl = cloudOAuthAuthorizeUrl(provider, start.authorizeUrl)
 
-  const pending = new Promise<CloudProviderConnection>((resolve, reject) => {
-    const timeout = setTimeout(() => {
+  const pending = Promise.withResolvers<CloudProviderConnection>()
+  const flow: ActiveOAuthFlow = {
+    provider,
+    state: start.state,
+    codeVerifier: pkce?.verifier,
+    privateKey: relay?.privateKey,
+    timeout: setTimeout(() => {
       activeFlows.delete(provider)
-      reject(new Error(`${connectionLabel(provider)} connection timed out. Start again.`))
-    }, 10 * 60_000)
-    timeout.unref()
-    activeFlows.set(provider, {
-      provider,
-      state: start.state,
-      codeVerifier: pkce?.verifier,
-      privateKey: relay?.privateKey,
-      timeout,
-      resolve,
-      reject,
-    })
-  })
+      pending.reject(new Error(`${connectionLabel(provider)} connection timed out. Start again.`))
+    }, 10 * 60_000),
+    resolve: pending.resolve,
+    reject: pending.reject,
+  }
+  flow.timeout.unref()
+  activeFlows.set(provider, flow)
+  // A cancel can land while the page opens. Its rejection then waits for the return below instead of going unhandled.
+  pending.promise.catch(() => undefined)
 
   await shell.openExternal(authorizeUrl).catch((error) => {
-    cancelFlow(provider)
+    if (activeFlows.get(provider) === flow) cancelFlow(provider)
     throw new Error(error instanceof Error ? error.message : "Could not open the provider sign-in page.")
   })
-  return pending
+  return pending.promise
+}
+
+/**
+ * Ends a browser sign-in the person gave up on, at whatever step it is on, so Connections is free again. One cancelled
+ * while it starts opens no sign-in page, and an answer that comes back, or is still being checked, connects nothing.
+ */
+export function cancelCloudProviderConnect(provider: CloudProviderId): void {
+  cancelFlow(provider, new Error(`${connectionLabel(provider)} sign-in was cancelled.`))
 }
 
 export async function connectCloudProviderWithToken(
@@ -305,7 +331,7 @@ async function providerJson(
   token: string,
   url: string,
   init?: RequestInit,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
 ): Promise<unknown> {
   const headers = new Headers(init?.headers)
   headers.set("accept", "application/json")
@@ -328,13 +354,9 @@ async function providerJson(
   return body
 }
 
-async function finishOAuthDeepLink(url: URL, request: CloudFetch): Promise<void> {
-  const providerValue = url.searchParams.get("provider")
-  if (!isProvider(providerValue)) return
-  const flow = activeFlows.get(providerValue)
-  if (!flow) throw new Error(`No ${connectionLabel(providerValue)} connection is waiting for approval.`)
-  const authorization = readCloudOAuthCallback(providerValue, url, flow)
-  const returnedState = flow.state
+async function finishOAuthDeepLink(url: URL, flow: ActiveOAuthFlow, request: CloudFetch): Promise<void> {
+  const provider = flow.provider
+  const authorization = readCloudOAuthCallback(provider, url, flow)
 
   const token = await brokerRequest<{
     accessToken: string
@@ -346,21 +368,23 @@ async function finishOAuthDeepLink(url: URL, request: CloudFetch): Promise<void>
     {
       method: "POST",
       body: JSON.stringify({
-        provider: providerValue,
+        provider,
         code: authorization,
-        state: returnedState,
+        state: flow.state,
         codeVerifier: flow.codeVerifier,
       }),
     },
     request,
   )
   const teamId = token.teamId ?? url.searchParams.get("teamId") ?? undefined
-  if (!token.accessToken) throw new Error(`${connectionLabel(providerValue)} did not return an access token.`)
+  if (!token.accessToken) throw new Error(`${connectionLabel(provider)} did not return an access token.`)
 
-  const identity = await validateCloudProviderToken(providerValue, token.accessToken, request, teamId)
+  const identity = await validateCloudProviderToken(provider, token.accessToken, request, teamId)
+  // Cancelled or started again while the answer was checked: the person no longer wants this sign-in.
+  if (activeFlows.get(provider) !== flow) return
   const connectedAt = now()
   saveConnection({
-    provider: providerValue,
+    provider,
     accessToken: encryptCloudCredential(token.accessToken),
     refreshToken: token.refreshToken ? encryptCloudCredential(token.refreshToken) : undefined,
     expiresAt: token.expiresIn ? new Date(Date.now() + token.expiresIn * 1000).toISOString() : undefined,
@@ -371,9 +395,9 @@ async function finishOAuthDeepLink(url: URL, request: CloudFetch): Promise<void>
     connectedAt,
   })
   clearTimeout(flow.timeout)
-  activeFlows.delete(providerValue)
+  activeFlows.delete(provider)
   flow.resolve({
-    provider: providerValue,
+    provider,
     configured: true,
     manualTokenSupported: true,
     connected: true,
@@ -384,7 +408,7 @@ async function finishOAuthDeepLink(url: URL, request: CloudFetch): Promise<void>
   })
 }
 
-export async function handleCloudOAuthDeepLinks(urls: string[], request: CloudFetch = fetch): Promise<string[]> {
+export async function handleCloudOAuthDeepLinks(urls: string[], request: CloudFetch = cloudFetch): Promise<string[]> {
   const remaining: string[] = []
   for (const value of urls) {
     let url: URL
@@ -402,18 +426,13 @@ export async function handleCloudOAuthDeepLinks(urls: string[], request: CloudFe
     const flow = isProvider(provider) ? activeFlows.get(provider) : undefined
     // An unrelated protocol invocation must not cancel a pending approval.
     if (!flow || !matchesCloudOAuthState(flow.state, url.searchParams.get("state") ?? "")) continue
-    try {
-      await finishOAuthDeepLink(url, request)
-    } catch (error) {
-      if (isProvider(provider)) {
-        const flow = activeFlows.get(provider)
-        if (flow) {
-          clearTimeout(flow.timeout)
-          activeFlows.delete(provider)
-          flow.reject(error instanceof Error ? error : new Error(String(error)))
-        }
-      }
-    }
+    await finishOAuthDeepLink(url, flow, request).catch((error) => {
+      // Only the sign-in this answer belongs to ends; one started since keeps waiting.
+      if (activeFlows.get(flow.provider) !== flow) return
+      clearTimeout(flow.timeout)
+      activeFlows.delete(flow.provider)
+      flow.reject(error instanceof Error ? error : new Error(String(error)))
+    })
   }
   return remaining
 }
@@ -425,7 +444,7 @@ export async function handleCloudOAuthDeepLinks(urls: string[], request: CloudFe
 // The local credential goes even when revoking fails, and `detail` says which.
 export async function disconnectCloudProvider(
   provider: CloudProviderId,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
 ): Promise<{ revoked: boolean; detail: string }> {
   cancelFlow(provider, new Error(`${connectionLabel(provider)} connection was cancelled.`))
   const connection = storedConnection(provider)
@@ -496,7 +515,7 @@ async function revokeConnection(connection: StoredConnection, request: CloudFetc
 
 async function accessToken(
   provider: CloudProviderId,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
 ): Promise<{ token: string; record: StoredConnection }> {
   let record = storedConnection(provider)
   if (!record) throw new Error(`Connect ${connectionLabel(provider)} in Vector Cloud first.`)
@@ -538,7 +557,7 @@ async function accessToken(
   return { token, record }
 }
 
-export async function getSupabaseManagementToken(request: CloudFetch = fetch): Promise<string | undefined> {
+export async function getSupabaseManagementToken(request: CloudFetch = cloudFetch): Promise<string | undefined> {
   if (!storedConnection("supabase")) return undefined
   return (await accessToken("supabase", request)).token
 }

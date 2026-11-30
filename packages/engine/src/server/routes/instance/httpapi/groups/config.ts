@@ -13,6 +13,8 @@ const root = "/config"
 export const TrustStatus = Schema.Struct({
   workspace: Schema.String,
   trusted: Schema.Boolean,
+  // Whether the folder runs without the project's own settings or the user's tools in it. After an approval it stays
+  // true, with `trusted`, until the work running in the folder ends and it reloads with them.
   ignored: Schema.Boolean,
   // Whether the project has settings of its own (config, .vector or skills content) that trust decides on. Without
   // them `ignored` means only the user's language servers, formatters and MCP servers are held back.
@@ -103,7 +105,7 @@ export const ConfigApi = HttpApi.make("config")
             identifier: "config.trust.get",
             summary: "Get project trust",
             description:
-              "Whether the project's own config and .vector content are trusted, and whether they are being ignored until they are.",
+              "Whether the project's own config and .vector content are trusted, and whether they are being ignored: until they are trusted, and after an approval until the work running in the folder ends and it reloads.",
           }),
         ),
         HttpApiEndpoint.post("approveTrust", `${root}/trust`, {
@@ -115,7 +117,7 @@ export const ConfigApi = HttpApi.make("config")
             identifier: "config.trust.approve",
             summary: "Trust project",
             description:
-              "Approve the project's config and .vector content as they are now, so Vector loads them. Any later change to anything that can run needs approval again.",
+              "Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.",
           }),
         ),
         HttpApiEndpoint.get("promptTrust", `${root}/prompt-trust`, {

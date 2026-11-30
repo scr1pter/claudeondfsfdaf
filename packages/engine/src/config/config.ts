@@ -13,7 +13,7 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
-import { applyEdits, modify, parse } from "jsonc-parser"
+import { applyEdits, findNodeAtLocation, modify, parse, parseTree } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, readFileSync, renameSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
@@ -598,7 +598,8 @@ export interface Interface {
   readonly trustedPath: (path: string) => Effect.Effect<string | undefined>
   readonly waitForDependencies: () => Effect.Effect<void>
   readonly trust: () => Effect.Effect<TrustStatus>
-  readonly approve: () => Effect.Effect<void>
+  /** Whether it approved: settings changed since they were loaded are not, as nobody was shown them. */
+  readonly approve: () => Effect.Effect<boolean>
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
@@ -656,6 +657,12 @@ function globalConfigFile() {
 }
 
 function patchJsonc(input: string, patch: unknown, path: string[] = []): string {
+  // A field sent as undefined removes it. Under a key the file does not have yet there is nothing to remove, where
+  // jsonc-parser throws instead of doing nothing.
+  if (patch === undefined) {
+    const root = parseTree(input)
+    if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
+  }
   if (!isRecord(patch)) {
     const edits = modify(input, path, patch, {
       formattingOptions: {
@@ -2634,8 +2641,10 @@ const layer = Layer.effect(
           const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
           return {
             ...status,
+            // An approval applies once the folder reloads, which waits for the work running there: until then the
+            // settings it loaded without trust stay ignored, though they are now trusted.
             ignored:
-              !status.trusted &&
+              (!status.trusted || !s.trusted) &&
               !Flag.VECTOR_PURE &&
               (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
             settings: WorkspaceTrust.hasInputs(s.trust),
@@ -2647,8 +2656,23 @@ const layer = Layer.effect(
     const approve = Effect.fn("Config.approve")(function* () {
       // A defect, which POST /config/trust answers with its bodiless 400; `vector trust approve` refuses first.
       if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
-      yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, s.trust)),
+      return yield* InstanceState.useEffect(state, (s) =>
+        Effect.promise(async () => {
+          // What gets approved is what the folder last reported, and only while it is still what is on disk: the next
+          // load reads the files as they are now, so approving older ones reported trust for settings that stayed
+          // ignored. A refusal reports the files as they are now instead, and an approval after it covers those: the
+          // folder keeps its loaded settings until it reloads, which waits for the work running there, and until then
+          // every approval would be refused again.
+          if (WorkspaceTrust.unavailableReason(s.trust) === undefined) {
+            const current = await WorkspaceTrust.snapshot(s.trustInputWorkspace, s.trustInputs).catch(() => undefined)
+            if (current?.fingerprint !== s.trust.fingerprint) {
+              if (current) s.trust = current
+              return false
+            }
+          }
+          await WorkspaceTrust.approve(Global.Path.state, s.trust)
+          return true
+        }),
       )
     })
 

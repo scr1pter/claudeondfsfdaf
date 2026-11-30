@@ -2189,8 +2189,8 @@ export default function NewLayout(props: ParentProps) {
           // runtime), and on its CLI's default until one is.
           runtimeModel: isExternalRuntime(runtime) ? launchRuntimeModel(runtimeModels.picks[runtime]) : undefined,
           teamId: team?.id,
-          // The verified-completion setting is global, so an isolated agent runs
-          // under the same policy as a prompt typed into the composer.
+          // Parallel workspaces are not judged, so a workspace launched with the
+          // setting on says so in its activity instead of leaving it unclear.
           llmJudge: settings.general.llmJudge(),
           // The first member provisions a new team's tree. Later launches join
           // its existing checkout even when its members belong to another task.

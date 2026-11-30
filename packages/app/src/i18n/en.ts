@@ -944,8 +944,14 @@ export const dict = {
   "project.trust.host.title": "Only the host can trust this repository",
   "project.trust.host.description":
     "{{name}} has its own Vector settings, which Vector ignores until the person who invited you trusts it.",
+  "project.trust.job.title": "Vector never trusts a job's checkout",
+  "project.trust.job.description":
+    "{{name}} is a Vector everywhere job's checkout, so Vector keeps its own Vector settings off. The job could change any file in it.",
   "project.trust.approve.failed": "Could not trust this repository",
   "project.trust.approve.failed.description": "Vector could not save the approval. Try again in a moment.",
+  "project.trust.approve.changed": "The repository's settings changed",
+  "project.trust.approve.changed.description":
+    "Its Vector settings changed after Vector read them, so nothing was trusted. Check what changed, then trust it again.",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "File Explorer",
   "session.header.open.fileManager": "File Manager",
@@ -1619,6 +1625,8 @@ export const dict = {
   "computer.settings.blocked.yours": "Your blocked apps",
   "computer.settings.blocked.search": "Search apps",
   "computer.settings.blocked.none": "No apps found",
+  "computer.settings.blocked.searchOff": "Turn on {{name}} to search your apps.",
+  "computer.settings.blocked.unavailable": "{{name}} is not available on this computer, so it can't search your apps.",
   "computer.settings.blocked.terminals": "Terminals and script tools",
   "computer.settings.blocked.terminals.description": "Vector uses its own terminal",
   "computer.settings.blocked.vector": "Vector",

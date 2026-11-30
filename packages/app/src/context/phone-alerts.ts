@@ -32,12 +32,15 @@ function alertsOffered(platform: Platform, now: number) {
   return offered.value
 }
 
-/** Sends one phone alert when this computer can, the event is on, it is not quiet hours, and the plan includes it. */
+/**
+ * Sends one phone alert when this computer can, the event is on, it is not quiet hours, and the plan includes it.
+ * Resolves whether it went.
+ */
 export function sendPhoneAlert(platform: Platform, choices: Choices, alert: PhoneAlert, date = new Date()) {
   const send = platform.phoneAlerts?.send
   if (!send || !phoneAlertAllowed(choices, alert.event, date)) return Promise.resolve(false)
   return alertsOffered(platform, date.getTime())
-    .then((ok) => (ok ? send(alert).then(() => true) : false))
+    .then((ok) => (ok ? send(alert).then((result) => result.sent === true) : false))
     .catch(() => false)
 }
 

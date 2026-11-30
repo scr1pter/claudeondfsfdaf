@@ -8,6 +8,7 @@ import { ResearchStore } from "@vectordevai/core/research/store"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { MemoryEvent } from "@vectordevai/schema/memory-event"
+import { Research } from "@vectordevai/schema/research"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Question } from "../../src/question"
 import { Session } from "@/session/session"
@@ -272,6 +273,83 @@ it.instance(
       const [planned] = yield* calls(second.id, "research_plan")
       expect(metadataOf(planned)).toMatchObject({ approved: true, answer: "start" })
       expect(metadataOf(planned).card).toBeUndefined()
+    }),
+  90_000,
+)
+
+// What POST /memory (MemoryHttpApi.create) proposes for the report card's Keep this format: the user's own personal
+// preference.
+const keptByButton = (text: string) =>
+  Effect.gen(function* () {
+    const brain = yield* Brain.Service
+    const instruction = yield* Instruction.Service
+    const result = yield* brain.propose(yield* instruction.place(), {
+      kind: "preference",
+      text,
+      scope: "personal",
+      origin: "user",
+      evidence: { type: "user" },
+    })
+    if (result.type === "refused") throw new Error(result.message)
+    return result.entry
+  })
+
+it.instance(
+  "a format kept with the report card's Keep this format sets the next plan's, in the words it once used too, and the newest wins over a pinned one",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const asked = yield* answer(["Start", "Start"])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      // What the button saved before it used research_plan's words, then pinned in Settings > Memory.
+      const before = yield* keptByButton("Write Deep research results as a memo.")
+      yield* brain.update(yield* instruction.place(), before.id, { pinned: true }, "user")
+      const first = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: first.id, agent: "research", text: "Research how much heat pumps save." })
+      yield* Effect.sleep(5)
+      yield* keptByButton(Research.keepFormat("table"))
+      const second = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: second.id, agent: "research", text: "Research how loud heat pumps are." })
+
+      expect(asked[0]).toContain("Format: memo (from your preferences)")
+      expect(asked[1]).toContain("Format: table (from your preferences)")
+      const [later] = yield* calls(second.id, "research_plan")
+      expect(metadataOf(later)).toMatchObject({ plan: { format: "table" }, learned: { format: "table" } })
+    }),
+  90_000,
+)
+
+it.instance(
+  "ticking Always for a format replaces the one Keep this format kept, so only one format stays in use",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const card = `vector-plan:${JSON.stringify({ action: "start", plan: { format: "table" }, always: ["format"] })}`
+      yield* answer([card])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      const memo = yield* keptByButton(Research.keepFormat("memo"))
+      yield* brain.update(yield* instruction.place(), memo.id, { pinned: true }, "user")
+      const session = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: session.id, agent: "research", text: "Research how much heat pumps save." })
+
+      const formats = (yield* brain.list(yield* instruction.place(), { scope: "personal", filter: "all" }))
+        .filter((entry) => Research.keptFormat(entry.text) !== undefined)
+        .map((entry) => [entry.text, entry.origin, entry.status])
+        .toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
+      expect(formats).toEqual([
+        ["Always write research reports as a memo", "user", "superseded"],
+        ["Always write research reports as a table", "agent", "active"],
+      ])
     }),
   90_000,
 )

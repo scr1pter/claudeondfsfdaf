@@ -88,6 +88,7 @@ import * as TuiAudio from "./audio"
 import { win32DisableProcessedInput, win32FlushInputBuffer } from "./terminal-win32"
 import { destroyRenderer } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
+import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 
 const appGlobalBindingCommands = [
   "session.list",
@@ -776,7 +777,20 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
           const result = await sdk.client.config.trust.approve(undefined, { throwOnError: true }).catch((error) => {
             toast.show({ message: `Could not trust this repository: ${String(error)}`, variant: "error" })
           })
-          if (!result?.data?.trusted) return
+          if (!result) return
+          // An untrusted answer is a refusal: the settings changed after Vector read them, and nothing was approved.
+          if (!result.data.trusted)
+            return toast.show({
+              message:
+                "This repository's settings changed after Vector read them, so nothing was trusted. Check what changed, then run /trust again.",
+              variant: "warning",
+            })
+          // Work running here holds the reload off; the trusted settings load once it ends.
+          if (result.data.ignored)
+            return toast.show({
+              message: "Repository configuration is trusted. It loads once the work running here ends.",
+              variant: "success",
+            })
           await sync.bootstrap()
           toast.show({ message: "Repository configuration is trusted and reloaded.", variant: "success" })
         },
@@ -1066,6 +1080,8 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
           return
         }
         const message = errorMessage(error)
+        // A refused prompt is also the failed send's reply, which the prompt shows.
+        if (evt.properties.sessionID && !showSessionErrorOnce("event", evt.properties.sessionID, message)) return
 
         toast.show({
           variant: "error",

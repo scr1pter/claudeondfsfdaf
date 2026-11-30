@@ -289,13 +289,13 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
               otherCode: other.code,
               otherStderr: other.stderr,
             })
-            return
+            return []
           }
 
           const tracked = diff.text.split("\0").filter(Boolean)
           const untracked = other.text.split("\0").filter(Boolean)
           const all = Array.from(new Set([...tracked, ...untracked]))
-          if (!all.length) return
+          if (!all.length) return []
 
           // Resolve source-repo ignore rules against the exact candidate set.
           // --no-index keeps this pattern-based even when a path is already tracked.
@@ -309,7 +309,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           }
 
           const allow = all.filter((item) => !ignored.has(item))
-          if (!allow.length) return
+          if (!allow.length) return []
 
           const large = new Set(
             (yield* Effect.all(
@@ -332,6 +332,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           yield* sync(Array.from(block))
           // Stage only the allowed candidate paths so snapshot updates stay scoped.
           yield* stage(allow.filter((item) => !block.has(item)))
+          return Array.from(block)
         })
 
         const cleanup = Effect.fnUntraced(function* () {
@@ -395,6 +396,28 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           return result.code === 0
         })
 
+        // Untracked files over `limit` never enter a snapshot's tree, so a path missing from a tree may still have
+        // existed when the tree was written. Each tree's left-out paths are kept beside the shadow repo, which outlives
+        // the process, so revert can tell such a file from one the step created and never deletes it.
+        const oversized = (hash: string) => path.join(state.gitdir, "vector", "oversized", hash)
+        const leftOut = Effect.fnUntraced(function* (hash: string) {
+          if (!/^[0-9a-f]+$/.test(hash)) return new Set<string>()
+          return new Set((yield* read(oversized(hash))).split("\0").filter(Boolean))
+        })
+        // A tree is the same whether or not such a file is on disk, so each track() replaces the record with what it
+        // left out. Adding to it instead kept a large file that was deleted since, and undo then kept a new file of that
+        // name that a later step created from the same tree.
+        const remember = Effect.fnUntraced(function* (hash: string, files: string[]) {
+          if (!/^[0-9a-f]+$/.test(hash)) return
+          const file = oversized(hash)
+          const text = files.length ? encodeNulTerminatedPaths(files) : ""
+          if ((yield* read(file)) === text) return
+          const failed = (error: unknown) =>
+            Effect.logWarning("failed to record files left out of snapshot", { hash, error })
+          if (!text) return yield* fs.remove(file).pipe(Effect.catch(failed))
+          yield* fs.writeWithDirs(file, text).pipe(Effect.catch(failed))
+        })
+
         const track = Effect.fnUntraced(function* () {
           return yield* locked(
             Effect.gen(function* () {
@@ -417,10 +440,11 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                 yield* seed()
                 yield* Effect.logInfo("initialized")
               }
-              yield* add()
+              const skipped = yield* add()
               const result = yield* git(args(["write-tree"]), { cwd: state.directory })
               const hash = result.text.trim()
               yield* anchor(hash)
+              yield* remember(hash, skipped)
               yield* Effect.logInfo("tracking", { hash, cwd: state.directory, git: state.gitdir })
               return hash
             }),
@@ -435,10 +459,12 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
               // into one entry whose --name-only output is only the destination,
               // so revert would delete the new file and never restore the old
               // one — both halves of a rename gone. diffFull already disables it.
+              // -z: git C-quotes a name holding a double quote, a backslash or a control character, even with
+              // core.quotepath off, and revert then missed the real file and still reported success.
               const result = yield* git(
                 [
                   ...quote,
-                  ...args(["diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", hash, "--", "."]),
+                  ...args(["diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", "-z", hash, "--", "."]),
                 ],
                 {
                   cwd: state.directory,
@@ -448,11 +474,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                 yield* Effect.logWarning("failed to get diff", { hash, exitCode: result.code })
                 return { hash, files: [] }
               }
-              const files = result.text
-                .trim()
-                .split("\n")
-                .map((x) => x.trim())
-                .filter(Boolean)
+              const files = result.text.split("\0").filter(Boolean)
 
               // Hide ignored-file removals from the user-facing patch output.
               const ignored = yield* ignore(files)
@@ -461,7 +483,8 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                 hash,
                 files: files
                   .filter((item) => !ignored.has(item))
-                  .map((x) => path.join(state.worktree, x).replaceAll("\\", "/")),
+                  // Only the platform separator turns into /: on POSIX a backslash is part of a file's name.
+                  .map((x) => path.join(state.worktree, x).split(path.sep).join("/")),
               }
             }),
           )
@@ -508,7 +531,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                   ops.push({
                     hash: item.hash,
                     file,
-                    rel: path.relative(state.worktree, file).replaceAll("\\", "/"),
+                    rel: path.relative(state.worktree, file).split(path.sep).join("/"),
                   })
                 }
               }
@@ -541,6 +564,13 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                   })
                   return yield* Effect.fail(new SnapshotUnavailableError({ hash: op.hash, file: op.file }))
                 }
+                if ((yield* leftOut(op.hash)).has(op.rel)) {
+                  yield* Effect.logWarning("file was too large for the snapshot, keeping it", {
+                    file: op.file,
+                    hash: op.hash,
+                  })
+                  return
+                }
                 yield* Effect.logInfo("file did not exist in snapshot, deleting", { file: op.file, hash: op.hash })
                 yield* remove(op.file)
               })
@@ -572,7 +602,10 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                 // then failed the membership test below and was deleted as
                 // "not in the snapshot".
                 const tree = yield* git(
-                  [...quote, ...args(["ls-tree", "--name-only", first.hash, "--", ...run.map((item) => item.rel)])],
+                  [
+                    ...quote,
+                    ...args(["ls-tree", "--name-only", "-z", first.hash, "--", ...run.map((item) => item.rel)]),
+                  ],
                   {
                     cwd: state.worktree,
                   },
@@ -590,13 +623,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                   continue
                 }
 
-                const have = new Set(
-                  tree.text
-                    .trim()
-                    .split("\n")
-                    .map((item) => item.trim())
-                    .filter(Boolean),
-                )
+                const have = new Set(tree.text.split("\0").filter(Boolean))
                 const list = run.filter((item) => have.has(item.rel))
                 if (list.length) {
                   yield* Effect.logInfo("reverting", { hash: first.hash, files: list.length })
@@ -624,10 +651,18 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                 // itself is readable — otherwise an unreadable tree reads as an
                 // empty one and this loop would delete everything in the batch.
                 const treeReadable = yield* readable(first.hash)
+                const kept = yield* leftOut(first.hash)
                 for (const op of run) {
                   if (have.has(op.rel)) continue
                   if (!treeReadable) {
                     yield* Effect.logWarning("snapshot unreadable, refusing to delete", {
+                      file: op.file,
+                      hash: op.hash,
+                    })
+                    continue
+                  }
+                  if (kept.has(op.rel)) {
+                    yield* Effect.logWarning("file was too large for the snapshot, keeping it", {
                       file: op.file,
                       hash: op.hash,
                     })
@@ -807,31 +842,38 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
               const result: FileDiff[] = []
               const status = new Map<string, "added" | "deleted" | "modified">()
 
+              // -z for the reason patch() gives: without it a quoted name never matches the file it names.
               const statuses = yield* git(
-                [...quote, ...args(["diff", "--no-ext-diff", "--name-status", "--no-renames", from, to, "--", "."])],
+                [
+                  ...quote,
+                  ...args(["diff", "--no-ext-diff", "--name-status", "--no-renames", "-z", from, to, "--", "."]),
+                ],
                 { cwd: state.directory },
               )
 
-              for (const line of statuses.text.trim().split("\n")) {
-                if (!line) continue
-                const [code, file] = line.split("\t")
+              // Each entry is the status, then the path, both NUL-terminated.
+              const fields = statuses.text.split("\0")
+              for (let i = 0; i + 1 < fields.length; i += 2) {
+                const code = fields[i]
+                const file = fields[i + 1]
                 if (!code || !file) continue
                 status.set(file, code.startsWith("A") ? "added" : code.startsWith("D") ? "deleted" : "modified")
               }
 
               const numstat = yield* git(
-                [...quote, ...args(["diff", "--no-ext-diff", "--no-renames", "--numstat", from, to, "--", "."])],
+                [...quote, ...args(["diff", "--no-ext-diff", "--no-renames", "--numstat", "-z", from, to, "--", "."])],
                 {
                   cwd: state.directory,
                 },
               )
 
               const rows = numstat.text
-                .trim()
-                .split("\n")
+                .split("\0")
                 .filter(Boolean)
                 .flatMap((line) => {
-                  const [adds, dels, file] = line.split("\t")
+                  // The path itself may hold a tab.
+                  const [adds, dels] = line.split("\t")
+                  const file = line.split("\t").slice(2).join("\t")
                   if (!file) return []
                   const binary = adds === "-" && dels === "-"
                   const additions = binary ? 0 : parseInt(adds)
