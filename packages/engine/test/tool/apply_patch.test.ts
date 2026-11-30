@@ -311,6 +311,142 @@ describe("tool.apply_patch freeform", () => {
     }),
   )
 
+  it.instance("applies several Update File sections for one file in order", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const { ctx, calls } = makeCtx()
+      const target = path.join(test.directory, "dup.txt")
+      yield* writeText(target, "a\nb\nc\n")
+
+      // The third section matches text the first one wrote, and ./dup.txt is the same file.
+      const result = yield* execute(
+        {
+          patchText:
+            "*** Begin Patch\n*** Update File: dup.txt\n@@\n-a\n+A\n*** Update File: ./dup.txt\n@@\n-c\n+C\n*** Update File: dup.txt\n@@\n-A\n+AA\n*** End Patch",
+        },
+        ctx,
+      )
+
+      expect(yield* readText(target)).toBe("AA\nb\nC\n")
+      expect(calls).toHaveLength(1)
+      expect(calls[0].patterns).toHaveLength(1)
+      expect(calls[0].metadata.files).toHaveLength(1)
+      expect(calls[0].metadata.files[0]).toMatchObject({ type: "update", additions: 2, deletions: 2 })
+      expect(calls[0].metadata.diff).toContain("+AA")
+      expect(calls[0].metadata.diff).toContain("+C")
+      expect(result.output.split("\n").filter((line) => line.startsWith("M "))).toHaveLength(1)
+    }),
+  )
+
+  it.instance("an Update File section for a file added earlier in the same patch", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const { ctx, calls } = makeCtx()
+      const target = path.join(test.directory, "fresh.txt")
+
+      yield* execute(
+        {
+          patchText:
+            "*** Begin Patch\n*** Add File: fresh.txt\n+one\n+two\n*** Update File: fresh.txt\n@@\n-two\n+three\n*** End Patch",
+        },
+        ctx,
+      )
+
+      expect(yield* readText(target)).toBe("one\nthree\n")
+      expect(calls[0].metadata.files).toHaveLength(1)
+      expect(calls[0].metadata.files[0]).toMatchObject({ type: "add", additions: 2, deletions: 0 })
+    }),
+  )
+
+  it.instance("an Update File section after a move applies at the new path", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const { ctx } = makeCtx()
+      const source = path.join(test.directory, "from.txt")
+      const destination = path.join(test.directory, "to.txt")
+      yield* writeText(source, "x\nkeep\n")
+
+      yield* execute(
+        {
+          patchText:
+            "*** Begin Patch\n*** Update File: from.txt\n*** Move to: to.txt\n@@\n-x\n+y\n*** Update File: to.txt\n@@\n-y\n+z\n*** End Patch",
+        },
+        ctx,
+      )
+
+      yield* expectReadFailure(source)
+      expect(yield* readText(destination)).toBe("z\nkeep\n")
+    }),
+  )
+
+  it.instance("a later section that cannot follow an earlier one for the same file is refused before the ask", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const { ctx, calls } = makeCtx()
+      const keep = path.join(test.directory, "keep.txt")
+      const from = path.join(test.directory, "from.txt")
+      const other = path.join(test.directory, "other.txt")
+      yield* writeText(keep, "a\n")
+      yield* writeText(from, "x\n")
+      const refused = [
+        ["*** Delete File: keep.txt\n*** Update File: keep.txt\n@@\n-a\n+b", "deleted or moved earlier in this patch"],
+        [
+          "*** Update File: from.txt\n*** Move to: other.txt\n@@\n-x\n+y\n*** Update File: from.txt\n@@\n-x\n+z",
+          "deleted or moved earlier in this patch",
+        ],
+        ["*** Add File: new.txt\n+a\n*** Add File: new.txt\n+b", "changed earlier in this patch"],
+        ["*** Update File: keep.txt\n@@\n-a\n+b\n*** Delete File: keep.txt", "changed earlier in this patch"],
+        [
+          "*** Update File: keep.txt\n@@\n-a\n+b\n*** Update File: keep.txt\n*** Move to: other.txt\n@@\n-b\n+c",
+          "changed earlier in this patch",
+        ],
+        [
+          "*** Update File: from.txt\n*** Move to: other.txt\n@@\n-x\n+y\n*** Add File: other.txt\n+b",
+          "changed earlier in this patch",
+        ],
+        [
+          "*** Add File: other.txt\n+b\n*** Update File: from.txt\n*** Move to: other.txt\n@@\n-x\n+y",
+          "changed earlier in this patch",
+        ],
+      ]
+      for (const [body, message] of refused)
+        yield* expectFailure(execute({ patchText: `*** Begin Patch\n${body}\n*** End Patch` }, ctx), message)
+
+      expect(calls).toHaveLength(0)
+      expect(yield* readText(keep)).toBe("a\n")
+      expect(yield* readText(from)).toBe("x\n")
+      yield* expectReadFailure(other)
+      yield* expectReadFailure(path.join(test.directory, "new.txt"))
+    }),
+  )
+
+  it.instance("a same-session change during the ask is re-applied under every section for the file", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const target = path.join(test.directory, "sections.txt")
+      yield* writeText(target, "a\nb\nc\n")
+
+      const tool = yield* (yield* ApplyPatchTool).init()
+      yield* execute(
+        {
+          patchText:
+            "*** Begin Patch\n*** Update File: sections.txt\n@@\n-a\n+A\n*** Update File: sections.txt\n@@\n-c\n+C\n*** End Patch",
+        },
+        {
+          ...baseCtx,
+          ask: () =>
+            tool
+              .execute(
+                { patchText: "*** Begin Patch\n*** Update File: sections.txt\n@@\n-b\n+B\n*** End Patch" },
+                { ...baseCtx, ask: () => Effect.void },
+              )
+              .pipe(Effect.asVoid),
+        },
+      )
+      expect(yield* readText(target)).toBe("A\nB\nC\n")
+    }),
+  )
+
   it.instance("does not invent a first-line diff for BOM files", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
@@ -652,6 +788,21 @@ describe("tool.apply_patch freeform", () => {
       yield* execute({ patchText }, ctx)
       // First marker unchanged, second marker changed
       expect(yield* readText(target)).toBe("start\nmarker\nmiddle\nmarker-changed\nend\n")
+    }),
+  )
+
+  it.instance("EOF anchor changes the last copy of lines that also occur earlier", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const { ctx } = makeCtx()
+      const target = path.join(test.directory, "eof_repeat.txt")
+      yield* writeText(target, "x\na\nx\n")
+
+      yield* execute(
+        { patchText: "*** Begin Patch\n*** Update File: eof_repeat.txt\n@@\n-x\n+y\n*** End of File\n*** End Patch" },
+        ctx,
+      )
+      expect(yield* readText(target)).toBe("x\na\ny\n")
     }),
   )
 

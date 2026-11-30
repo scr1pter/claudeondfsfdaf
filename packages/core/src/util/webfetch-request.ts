@@ -1,6 +1,6 @@
 export * as WebFetchRequest from "./webfetch-request"
 
-import { Effect, Exit, Scope } from "effect"
+import { Clock, Duration, Effect, Exit, Scope } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse, UrlParams } from "effect/unstable/http"
 import type { LookupAddress, LookupAllOptions, LookupOneOptions, LookupOptions } from "node:dns"
 import { lookup } from "node:dns/promises"
@@ -107,6 +107,53 @@ export const execute = (
 
     return yield* follow(request, 0)
   })
+
+/**
+ * A fetch's time limit that stands still while `pause` runs. Wrap the asks in authorize and authorizePrivate with
+ * `pause`: the time a person takes to answer is theirs, so only the network's own time counts. Each run of `limit`
+ * starts the clock again.
+ */
+export function timer(duration: Duration.Input) {
+  const total = Duration.toMillis(Duration.fromInputUnsafe(duration))
+  // The time used so far, when the current stretch started (none while a pause runs), and how many pauses run.
+  const state = { used: 0, since: undefined as number | undefined, pauses: 0 }
+  const expired: Effect.Effect<void> = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis
+    const left = total - state.used - (state.since === undefined ? 0 : now - state.since)
+    if (left <= 0) return
+    yield* Effect.sleep(left)
+    return yield* expired
+  })
+  return {
+    /** Runs the fetch within the limit; `orElse` is what running out gives. */
+    limit:
+      <A2, E2, R2>(orElse: () => Effect.Effect<A2, E2, R2>) =>
+      <A, E, R>(self: Effect.Effect<A, E, R>) =>
+        Effect.gen(function* () {
+          state.used = 0
+          state.pauses = 0
+          state.since = yield* Clock.currentTimeMillis
+          return yield* Effect.raceFirst(self, expired.pipe(Effect.andThen(orElse)))
+        }),
+    /** Runs an ask with the clock stopped. */
+    pause: <A, E, R>(ask: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis
+          if (state.pauses++ > 0 || state.since === undefined) return
+          state.used += now - state.since
+          state.since = undefined
+        }),
+        () => ask,
+        () =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis
+            state.pauses -= 1
+            if (state.pauses === 0) state.since = now
+          }),
+      ),
+  }
+}
 
 export const resolvePublicDestination = (input: string | URL, resolver?: DestinationResolver) =>
   resolveDestination(input, resolver).pipe(
