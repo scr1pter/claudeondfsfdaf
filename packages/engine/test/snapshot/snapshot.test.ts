@@ -412,6 +412,67 @@ it.live(
   }),
 )
 
+// A global setting that makes `git add` of a *.fail file fail, as a listed temp file deleted before the add does, while
+// listing and `git write-tree` still succeed.
+const failingAddConfig = Effect.fn("SnapshotTest.failingAddConfig")(function* (home: string) {
+  yield* write(`${home}/attributes`, "*.fail filter=broken\n")
+  yield* write(
+    `${home}/broken.gitconfig`,
+    `[core]\n\tattributesFile = ${home}/attributes\n[filter "broken"]\n\tclean = false\n\trequired = true\n`,
+  )
+  return `${home}/broken.gitconfig`
+})
+
+// A track whose add failed staged nothing and so wrote the opening tree, and the list it made then replaced the record
+// of what that tree left out: the large file, small by then, was missing from it.
+it.live(
+  "revert keeps a large untracked file that shrank when a closing track could not stage",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* write(`${dir}/data/app.db`, "agent replaced the data")
+      yield* write(`${dir}/b.txt`, "a file the step made")
+      yield* write(`${dir}/temp.fail`, "a temp file")
+      expect(yield* withGitConfigGlobal(config, snapshot.track())).toBe(before)
+      yield* rm(`${dir}/temp.fail`)
+      const patch = yield* snapshot.patch(before!)
+      expect([...patch.files].sort()).toEqual([fwd(dir, "b.txt"), fwd(dir, "data", "app.db")].sort())
+      // One file goes through single(), both together through the batched path.
+      yield* snapshot.revert([{ hash: patch.hash, files: [fwd(dir, "data", "app.db")] }])
+      expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+      yield* snapshot.revert([patch])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+    expect(yield* exists(`${dir}/b.txt`)).toBe(false)
+  }),
+)
+
+// After a failed add the tree can also be one no track has recorded yet, here the first one, so the track still records
+// the large files it found rather than nothing.
+it.live(
+  "revert keeps a large untracked file that shrank when the first track could not stage",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* write(`${dir}/temp.fail`, "a temp file")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* withGitConfigGlobal(config, snapshot.track())
+      expect(before).toBeTruthy()
+      yield* rm(`${dir}/temp.fail`)
+      yield* write(`${dir}/data/app.db`, "agent replaced the data")
+      yield* snapshot.revert([yield* snapshot.patch(before!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+  }),
+)
+
 it.instance(
   "nested directory revert",
   withTrackedSnapshot(({ tmp, snapshot, before }) =>

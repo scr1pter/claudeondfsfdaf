@@ -174,7 +174,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
         })
 
         const stage = Effect.fnUntraced(function* (files: string[]) {
-          if (!files.length) return
+          if (!files.length) return true
           const result = yield* git(
             [...cfg, ...args(["add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"])],
             {
@@ -182,11 +182,12 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
               stdin: encodeTopLevelLiteralPathspecs(files),
             },
           )
-          if (result.code === 0) return
+          if (result.code === 0) return true
           yield* Effect.logWarning("failed to add snapshot files", {
             exitCode: result.code,
             stderr: result.stderr,
           })
+          return false
         })
 
         const exists = (file: string) => fs.exists(file).pipe(Effect.orDie)
@@ -289,15 +290,14 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
               otherCode: other.code,
               otherStderr: other.stderr,
             })
-            // Not an empty list: a failed listing says nothing about what the tree leaves out, and an empty list would
-            // erase the record of the unchanged tree written next.
-            return
+            // A failed listing stages nothing and says nothing about what the tree written next leaves out.
+            return { files: [], staged: false }
           }
 
           const tracked = diff.text.split("\0").filter(Boolean)
           const untracked = other.text.split("\0").filter(Boolean)
           const all = Array.from(new Set([...tracked, ...untracked]))
-          if (!all.length) return []
+          if (!all.length) return { files: [], staged: true }
 
           // Resolve source-repo ignore rules against the exact candidate set.
           // --no-index keeps this pattern-based even when a path is already tracked.
@@ -311,7 +311,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           }
 
           const allow = all.filter((item) => !ignored.has(item))
-          if (!allow.length) return []
+          if (!allow.length) return { files: [], staged: true }
 
           const large = new Set(
             (yield* Effect.all(
@@ -333,8 +333,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           const block = new Set(untracked.filter((item) => large.has(item)))
           yield* sync(Array.from(block))
           // Stage only the allowed candidate paths so snapshot updates stay scoped.
-          yield* stage(allow.filter((item) => !block.has(item)))
-          return Array.from(block)
+          return { files: Array.from(block), staged: yield* stage(allow.filter((item) => !block.has(item))) }
         })
 
         const cleanup = Effect.fnUntraced(function* () {
@@ -410,16 +409,22 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
         // left out. Adding to it instead kept a large file that was deleted since, and undo then kept a new file of that
         // name that a later step created from the same tree. Every folder of the worktree shares this record, but a
         // track lists only its own folder, so it replaces only that folder's entries: another folder writing the same
-        // tree dropped a large file it never looked at, and undo then deleted it.
-        const remember = Effect.fnUntraced(function* (hash: string, files: string[]) {
+        // tree dropped a large file it never looked at, and undo then deleted it. A track whose add failed staged
+        // nothing, so it writes the tree an earlier add left in the index, and the record then only grows: a large file
+        // of that tree that has since shrunk is no longer listed as large, and dropping it made undo delete the file.
+        const remember = Effect.fnUntraced(function* (hash: string, files: string[], staged: boolean) {
           if (!/^[0-9a-f]+$/.test(hash)) return
           const file = oversized(hash)
           const known = yield* read(file)
           const scope = path.relative(state.worktree, state.directory).split(path.sep).join("/")
-          const kept = [
-            ...known.split("\0").filter((item) => item && scope && item !== scope && !item.startsWith(`${scope}/`)),
-            ...files,
-          ].sort()
+          const kept = Array.from(
+            new Set([
+              ...known
+                .split("\0")
+                .filter((item) => item && (!staged || (scope && item !== scope && !item.startsWith(`${scope}/`)))),
+              ...files,
+            ]),
+          ).sort()
           const text = kept.length ? encodeNulTerminatedPaths(kept) : ""
           if (known === text) return
           const failed = (error: unknown) =>
@@ -450,11 +455,11 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                 yield* seed()
                 yield* Effect.logInfo("initialized")
               }
-              const skipped = yield* add()
+              const listed = yield* add()
               const result = yield* git(args(["write-tree"]), { cwd: state.directory })
               const hash = result.text.trim()
               yield* anchor(hash)
-              if (skipped) yield* remember(hash, skipped)
+              yield* remember(hash, listed.files, listed.staged)
               yield* Effect.logInfo("tracking", { hash, cwd: state.directory, git: state.gitdir })
               return hash
             }),
