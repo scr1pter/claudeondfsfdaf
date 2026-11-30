@@ -1,6 +1,6 @@
 import { BrowserWindow, WebContentsView, session, type IpcMainInvokeEvent, type WebContents } from "electron"
 import { CLIPBOARD_REFUSED, parseKeyPress } from "./browser-agent-keys"
-import { clickTargetLabel } from "./browser-click-target"
+import { clickTargetLabel, inCookieBanner } from "./browser-click-target"
 import {
   bindSelector,
   chooseOptions,
@@ -1482,19 +1482,28 @@ export function clearLogs() {
 
 /**
  * What a click on a ref, or on a selector's first match, would press, as clickTargetLabel names it: the engine's
- * sensitive check before a click, and the desktop's own check that the target is still the one judged.
+ * sensitive check before a click, and the desktop's own check that the target is still the one judged. The names apart
+ * come only when there is more than one, and the cookie banner mark only when the page gives one.
  */
 async function inspectTarget(ref: string | undefined, selector: string | undefined) {
   const key =
     ref ?? (selector && (await runPageScript<boolean>(bindSelector, selector, SELECTOR_REF)) ? SELECTOR_REF : "")
   if (!key) return { found: false, label: "" }
   return runPageScript<NonNullable<BrowserAutomationRun["target"]>>(
-    (win: Window, name: string, label: typeof clickTargetLabel) => {
+    (win: Window, name: string, label: typeof clickTargetLabel, banner: typeof inCookieBanner) => {
       const element = (win as unknown as { __vectorRefs?: Map<string, Element> }).__vectorRefs?.get(name)
-      return element ? { found: true, label: label(element) } : { found: false, label: "" }
+      if (!element) return { found: false, label: "" }
+      const names = label(element, true).split("\n")
+      return {
+        found: true,
+        label: label(element),
+        ...(names.length > 1 ? { names } : {}),
+        ...(banner(element) ? { cookieBanner: true } : {}),
+      }
     },
     key,
     clickTargetLabel,
+    inCookieBanner,
   )
 }
 

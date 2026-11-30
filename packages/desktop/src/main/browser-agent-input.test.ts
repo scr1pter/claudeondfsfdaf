@@ -592,6 +592,29 @@ describe("the page Vector checked is the page it acts on", () => {
   })
 })
 
+describe("what a click would press", () => {
+  test("inspectDom names the element the selector matches, each name apart, and whether the page marks it", async () => {
+    html(`<div id="onetrust-banner-sdk"><button id="onetrust-accept-btn-handler">Accept</button></div>
+      <form><button id="allow" class="primary">Allow</button>
+      <button id="comment" title="Ctrl+Enter">Comment</button></form>`)
+    // A selector can name a cookie only to rule one out: what it matches is still the consent screen's Allow.
+    expect((await run({ command: "inspectDom", selector: "button.primary:not([data-cookie])" })).target).toEqual({
+      found: true,
+      label: "Allow",
+    })
+    expect((await run({ command: "inspectDom", selector: "#onetrust-accept-btn-handler" })).target).toEqual({
+      found: true,
+      label: "Accept",
+      cookieBanner: true,
+    })
+    expect((await run({ command: "inspectDom", selector: "#comment" })).target).toEqual({
+      found: true,
+      label: "Ctrl+Enter Comment",
+      names: ["Ctrl+Enter", "Comment"],
+    })
+  })
+})
+
 describe("reading the page", () => {
   test("inspectPageHtml says how long the whole document is when it sends only the start", async () => {
     html(`<main>${"<p>Field study notes.</p>".repeat(6_000)}</main>`)

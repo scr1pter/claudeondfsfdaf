@@ -247,6 +247,81 @@ describe("browser sensitive action detection", () => {
     }
   })
 
+  test("the selector the model writes never answers a cookie banner: only what the page says of the element does", () => {
+    // An OAuth consent screen's Allow or Accept, matched by a selector that names a cookie only to rule one out, or
+    // that matches the summary's cookie button by part of its selector while the page's first match is the Allow.
+    for (const [selector, label] of [
+      ["button.primary:not([data-cookie])", "Allow"],
+      ["#idBtn_Accept:not(.cookie)", "Accept"],
+      ["button:not(.cookie-banner button)", "Allow"],
+      ["a", "Allow"],
+    ]) {
+      const report = {
+        ...page("https://login.example.com/oauth/consent"),
+        target: { found: true, label },
+        domSummary: {
+          textSample: "",
+          inputs: [],
+          interactives: [{ tag: "a", text: "Accept all cookies", selector: "#onetrust-accept-btn-handler" }],
+        },
+      }
+      expect({ selector, asked: describeSensitiveBrowserAction({ action: "click", selector }, report) }).toEqual({
+        selector,
+        asked: `Click ${label} on an external page`,
+      })
+    }
+    // The desktop's own check of the element the click hits, by its id or class or a consent widget around it.
+    for (const params of [{ selector: "#onetrust-accept-btn-handler" }, { ref: "ref_4" }]) {
+      const report = {
+        ...page("https://news.example.com/"),
+        target: { found: true, label: "Accept", cookieBanner: true },
+      }
+      expect(describeSensitiveBrowserAction({ action: "click", ...params }, report)).toBeUndefined()
+    }
+  })
+
+  test("a command asks wherever one of the element's names or a run of its text begins with it", () => {
+    // A title, an image's alt or an icon's ligature ahead of the visible word, as the desktop reports each on its own.
+    for (const names of [
+      ["Ctrl+Enter", "Comment"],
+      ["paper plane", "Post"],
+      ["edit_note", "Post"],
+      ["check", "Grant access"],
+    ]) {
+      const label = names.join(" ")
+      const report = { ...page("https://forum.example.com/"), target: { found: true, label, names } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+    }
+    // A check mark or an emoji, and a confirmation's "Yes," or "I", before the command in one name.
+    for (const label of [
+      "✓ Grant access",
+      "🔔 Subscribe",
+      "Yes, unsubscribe",
+      "Yes, withdraw",
+      "I accept",
+      "Yes, I accept",
+    ]) {
+      const report = { ...page("https://forum.example.com/"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+    }
+    // A run of text is read on with what follows it, so "Share" before "on LinkedIn" is still a link out, and a count
+    // is not something to read past.
+    for (const names of [["Share", "on LinkedIn"], ["Accept", "all"], ["1 comment"], ["Read post"]]) {
+      const label = names.join(" ")
+      const report = { ...page("https://forum.example.com/"), target: { found: true, label, names } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
+        label,
+        asked: undefined,
+      })
+    }
+  })
+
   test("does not interrupt harmless navigation clicks", () => {
     expect(
       describeSensitiveBrowserAction(

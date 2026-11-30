@@ -510,8 +510,12 @@ export type BrowserAutomationRun = {
     interactives: BrowserAutomationRun["interactives"]
     inputs: BrowserAutomationRun["inputs"]
   }
-  /** For an inspectDom with a selector: the element it matches and the name of what a click there would press. */
-  target?: { found: boolean; label: string }
+  /**
+   * For an inspectDom with a selector or a ref: the element it matches and the name of what a click there would press,
+   * each name and run of text in it apart when there is more than one, and whether the page marks it as part of a cookie
+   * banner.
+   */
+  target?: { found: boolean; label: string; names?: string[]; cookieBanner?: boolean }
   computedStyles?: {
     tag: string
     selector: string
