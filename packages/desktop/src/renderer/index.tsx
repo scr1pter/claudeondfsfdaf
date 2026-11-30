@@ -274,9 +274,8 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     vault: window.api.vault,
     ops: window.api.ops,
     hosted: window.api.hosted,
-    phoneAlerts: {
-      send: async (alert) => void (await window.api.phoneAlerts.send(alert)),
-    },
+    // The main process's answer says whether the alert went (remote-notify.ts); sendPhoneAlert reads it.
+    phoneAlerts: window.api.phoneAlerts,
     serverCredentials: window.api.serverCredentials,
 
     exportDebugLogs: () => window.api.exportDebugLogs(),

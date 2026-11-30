@@ -9,7 +9,7 @@ import {
   connectCard,
   connectionsOn,
   decodeMessages,
-  decodeProjects,
+  readComputerSessions,
   refusalText,
   sessionRows,
   type MessageView,
@@ -90,25 +90,11 @@ function ComputerSessions(props: { remote: PhoneRemote; computer: ComputerView; 
     () => (props.computer.channel === "open" ? props.computer.device : undefined),
     async (device) => {
       setProblem(undefined)
-      const answer = await props.remote.request(device, { method: "GET", path: "/project" })
-      const projects = decodeProjects(answer.body).slice(0, 8)
-      const all: SessionRow[] = []
-      for (const project of projects) {
-        const [sessions, statuses] = await Promise.all([
-          props.remote.request(device, {
-            method: "GET",
-            path: "/session",
-            directory: project.worktree,
-            query: { roots: "true", limit: "20" },
-          }),
-          props.remote.request(device, { method: "GET", path: "/session/status", directory: project.worktree }),
-        ])
-        all.push(...sessionRows(project, project.worktree, sessions.body, statuses.body))
-      }
-      setRows(all.sort((a, b) => b.updated - a.updated))
+      const read = await readComputerSessions((input) => props.remote.request(device, input))
+      setRows(read.rows)
       // Live changes come as events while this page watches; nothing is asked again on its own.
       await props.remote.watch(device, true).catch(() => {})
-      return projects
+      return read.projects
     },
   )
   onCleanup(() => void props.remote.watch(props.computer.device, false).catch(() => {}))

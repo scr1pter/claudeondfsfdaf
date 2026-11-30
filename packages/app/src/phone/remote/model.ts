@@ -3,11 +3,12 @@ import { destinationLabel, metadataRunID, verdictLabel } from "@/features/connec
 import { connectConsentDetails, connectConsentDiff } from "@/features/connect/consent"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { goingFirst, runState, type TaskRow } from "@/features/connect/task-rows"
-import type { EngineEvent, RemoteState, RemoteView } from "./client"
+import type { EngineAnswer, EngineEvent, RemoteRequest, RemoteState, RemoteView } from "./client"
 
-// What the phone's Remote pages show (WP A42), as pure functions of what the computer and Vector's API answer. The
-// computer decides what a request may do (its allowlist) and the server decides what the plan allows (S1); these only
-// decide what is on screen.
+// What the phone's Remote pages show (WP A42), as pure functions of what the computer and Vector's API answer, and
+// readComputerSessions, the one that asks: it sends Sessions' reads to the computer through the request function it is
+// given. The computer decides what a request may do (its allowlist) and the server decides what the plan allows (S1);
+// these only decide what is on screen and what Sessions asks for.
 
 /** The relay this phone app connects to. The phone origin's CSP (vercel.json) names the same host. */
 export const RELAY_HOST = "relay.vectordev.ai"
@@ -205,6 +206,26 @@ export function sessionRows(
       ]
     })
     .sort((a, b) => b.updated - a.updated)
+}
+
+/**
+ * The sessions on a computer, newest first, and the projects they were read from: the first eight the computer lists
+ * (it lists the ones opened most recently first), since each folder read loads it on that computer. The engine lists a
+ * session only under the folder it runs in, so each project's worktree and each of its sandboxes is read, as Approvals
+ * does.
+ */
+export async function readComputerSessions(ask: (input: RemoteRequest) => Promise<EngineAnswer>) {
+  const projects = decodeProjects((await ask({ method: "GET", path: "/project" })).body).slice(0, 8)
+  const rows: SessionRow[] = []
+  for (const project of projects)
+    for (const directory of [project.worktree, ...project.sandboxes]) {
+      const [sessions, statuses] = await Promise.all([
+        ask({ method: "GET", path: "/session", directory, query: { roots: "true", limit: "20" } }),
+        ask({ method: "GET", path: "/session/status", directory }),
+      ])
+      rows.push(...sessionRows(project, directory, sessions.body, statuses.body))
+    }
+  return { projects, rows: rows.sort((a, b) => b.updated - a.updated) }
 }
 
 export type PartView =

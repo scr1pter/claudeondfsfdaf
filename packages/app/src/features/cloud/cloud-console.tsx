@@ -20,6 +20,7 @@ import {
   type PublishTarget,
 } from "./cloud-api"
 import { cloudProviderConnectionMode, cloudProviderTokenGuide } from "./cloud-provider-token"
+import { createCloudProviderActivity } from "./cloud-provider-activity"
 import { createCloudEnvironment } from "./cloud-environment"
 import { VercelDeployments } from "./vercel/vercel-deployments"
 import { VercelDomains } from "./vercel/vercel-domains"
@@ -338,7 +339,7 @@ export function CloudConsole(props: {
   >({})
   const [providerLinks, setProviderLinks] = createSignal<CloudProviderProjectLink[]>([])
   const [providerSelections, setProviderSelections] = createSignal<Partial<Record<CloudProviderId, string>>>({})
-  const [providerBusy, setProviderBusy] = createSignal<CloudProviderId | "">("")
+  const providerActivity = createCloudProviderActivity()
   const [manualTokenProvider, setManualTokenProvider] = createSignal<CloudProviderId | "">("")
   const [manualToken, setManualToken] = createSignal("")
   const [manualTokenError, setManualTokenError] = createSignal("")
@@ -657,8 +658,7 @@ export function CloudConsole(props: {
   })
 
   const connectProvider = async (provider: CloudProviderId) => {
-    if (!api) return
-    setProviderBusy(provider)
+    if (!api || !providerActivity.start(provider, "signing-in")) return
     try {
       const connection = await api.connections.connect(provider)
       setConnections((items) => [connection, ...items.filter((item) => item.provider !== provider)])
@@ -671,13 +671,21 @@ export function CloudConsole(props: {
         text: `${providerLabel(provider)} connected${connection.account ? ` as ${connection.account}` : ""}.`,
       })
     } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : `Could not connect ${providerLabel(provider)}.`,
-      })
+      setNotice(
+        providerActivity.of(provider) === "cancelling"
+          ? { tone: "info", text: `${providerLabel(provider)} sign-in cancelled.` }
+          : {
+              tone: "error",
+              text: error instanceof Error ? error.message : `Could not connect ${providerLabel(provider)}.`,
+            },
+      )
     } finally {
-      setProviderBusy("")
+      providerActivity.finish(provider)
     }
+  }
+
+  const cancelSignIn = (provider: CloudProviderId) => {
+    if (api && providerActivity.cancel(provider)) void api.connections.cancel(provider)
   }
 
   const openManualToken = (provider: CloudProviderId) => {
@@ -693,7 +701,7 @@ export function CloudConsole(props: {
   }
 
   const connectProviderWithToken = async (provider: CloudProviderId) => {
-    if (!api || providerBusy()) return
+    if (!api || providerActivity.of(provider)) return
     const token = manualToken().trim()
     if (!token) {
       setManualTokenError(`Paste a ${providerLabel(provider)} access token before connecting.`)
@@ -703,12 +711,12 @@ export function CloudConsole(props: {
       setManualTokenError("Update Vector to connect this provider with an access token.")
       return
     }
-    setProviderBusy(provider)
+    providerActivity.start(provider, "working")
     setManualTokenError("")
     try {
       const connection = await api.connections.connectWithToken(provider, token)
-      // The saved credential no longer belongs in the renderer draft.
-      cancelManualToken()
+      // The saved credential no longer belongs in the renderer draft. The form may show another provider by now.
+      if (manualTokenProvider() === provider) cancelManualToken()
       setConnections((items) => [connection, ...items.filter((item) => item.provider !== provider)])
       if (provider === "supabase") {
         const resources = await api.providers.resources(provider).catch(() => [])
@@ -719,17 +727,16 @@ export function CloudConsole(props: {
         text: `${providerLabel(provider)} connected${connection.account ? ` as ${connection.account}` : ""}.`,
       })
     } catch (error) {
-      setManualTokenError(
-        error instanceof Error ? error.message : `${providerLabel(provider)} rejected that access token.`,
-      )
+      const text = error instanceof Error ? error.message : `${providerLabel(provider)} rejected that access token.`
+      if (manualTokenProvider() === provider) setManualTokenError(text)
+      else setNotice({ tone: "error", text })
     } finally {
-      setProviderBusy("")
+      providerActivity.finish(provider)
     }
   }
 
   const disconnectProvider = async (provider: CloudProviderId) => {
-    if (!api) return
-    setProviderBusy(provider)
+    if (!api || !providerActivity.start(provider, "working")) return
     try {
       const result = await api.connections.disconnect(provider)
       setConnections((items) =>
@@ -740,7 +747,7 @@ export function CloudConsole(props: {
         ),
       )
       setProviderResources((current) => ({ ...current, [provider]: [] }))
-      cancelManualToken()
+      if (manualTokenProvider() === provider) cancelManualToken()
       setNotice({ tone: result.revoked ? "success" : "info", text: result.detail })
     } catch (error) {
       setNotice({
@@ -748,7 +755,7 @@ export function CloudConsole(props: {
         text: error instanceof Error ? error.message : `Could not disconnect ${providerLabel(provider)}.`,
       })
     } finally {
-      setProviderBusy("")
+      providerActivity.finish(provider)
     }
   }
 
@@ -1056,14 +1063,14 @@ export function CloudConsole(props: {
                                   class="cloud-button"
                                   data-variant="primary"
                                   type="submit"
-                                  disabled={!manualToken().trim() || providerBusy() === provider}
+                                  disabled={!manualToken().trim() || Boolean(providerActivity.of(provider))}
                                 >
-                                  {providerBusy() === provider ? "Validating…" : "Save and connect"}
+                                  {providerActivity.of(provider) === "working" ? "Validating…" : "Save and connect"}
                                 </button>
                                 <button
                                   class="cloud-button"
                                   type="button"
-                                  disabled={providerBusy() === provider}
+                                  disabled={providerActivity.of(provider) === "working"}
                                   onClick={cancelManualToken}
                                 >
                                   Cancel
@@ -1107,7 +1114,9 @@ export function CloudConsole(props: {
                                       class="cloud-button"
                                       data-variant="primary"
                                       type="button"
-                                      disabled={providerBusy() === provider || manualTokenProvider() === provider}
+                                      disabled={
+                                        Boolean(providerActivity.of(provider)) || manualTokenProvider() === provider
+                                      }
                                       onClick={() => openManualToken(provider)}
                                     >
                                       {manualTokenProvider() === provider ? "Enter token below" : "Use access token"}
@@ -1119,21 +1128,35 @@ export function CloudConsole(props: {
                                   class="cloud-button"
                                   data-variant="primary"
                                   type="button"
-                                  disabled={!api || providerBusy() === provider}
+                                  disabled={!api || Boolean(providerActivity.of(provider))}
                                   onClick={() => void connectProvider(provider)}
                                 >
-                                  {providerBusy() === provider
+                                  {providerActivity.signingIn(provider)
                                     ? "Waiting for sign-in…"
                                     : `Connect ${providerLabel(provider)}`}
                                 </button>
-                                <Show when={manualTokenProvider() !== provider}>
+                                <Show
+                                  when={providerActivity.signingIn(provider)}
+                                  fallback={
+                                    <Show when={manualTokenProvider() !== provider}>
+                                      <button
+                                        class="cloud-button"
+                                        type="button"
+                                        disabled={Boolean(providerActivity.of(provider))}
+                                        onClick={() => openManualToken(provider)}
+                                      >
+                                        Use access token
+                                      </button>
+                                    </Show>
+                                  }
+                                >
                                   <button
                                     class="cloud-button"
                                     type="button"
-                                    disabled={providerBusy() === provider}
-                                    onClick={() => openManualToken(provider)}
+                                    disabled={providerActivity.of(provider) === "cancelling"}
+                                    onClick={() => cancelSignIn(provider)}
                                   >
-                                    Use access token
+                                    Cancel
                                   </button>
                                 </Show>
                               </Show>
@@ -1143,7 +1166,7 @@ export function CloudConsole(props: {
                               class="cloud-button"
                               data-variant="danger"
                               type="button"
-                              disabled={providerBusy() === provider}
+                              disabled={Boolean(providerActivity.of(provider))}
                               onClick={() =>
                                 requestConfirm(`disconnect-${provider}`, () => void disconnectProvider(provider))
                               }

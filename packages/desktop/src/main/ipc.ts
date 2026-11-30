@@ -117,6 +117,7 @@ import {
   setEnv,
 } from "./cloud-console"
 import {
+  cancelCloudProviderConnect,
   connectCloudProvider,
   connectCloudProviderWithToken,
   disconnectCloudProvider,
@@ -838,6 +839,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("cloud-connections-list", () => listCloudProviderConnections())
   handle("cloud-connections-connect", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
     connectCloudProvider(provider),
+  )
+  handle("cloud-connections-cancel", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
+    cancelCloudProviderConnect(provider),
   )
   handle("cloud-connections-connect-token", (_event: IpcMainInvokeEvent, provider: CloudProviderId, token: string) =>
     connectCloudProviderWithToken(provider, token),

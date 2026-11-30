@@ -12,6 +12,7 @@ import {
   type SupabaseContext,
   type SupabaseOptions,
 } from "./cloud-supabase-api"
+import { cloudFetch } from "./cloud-fetch"
 
 // Supabase projects as a repository sees them: the account's organizations and
 // projects to choose from, creating one (the same path the agent's
@@ -61,7 +62,7 @@ async function accountContext(options: SupabaseOptions): Promise<SupabaseContext
     projectName: "",
     projectUrl: "",
     token,
-    request: options.request ?? fetch,
+    request: options.request ?? cloudFetch,
     secrets: [token],
   }
 }
