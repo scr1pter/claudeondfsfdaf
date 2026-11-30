@@ -5,7 +5,6 @@ import { cp, lstat, mkdir, readFile, readdir, rename, rm, stat, statfs, writeFil
 import { availableParallelism } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 import { app } from "electron"
-import { VERIFIED_COMPLETION_POLICY } from "@vectordevai/app/judge"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { TaskMailbox } from "@vectordevai/core/task-mailbox"
 import { taskBoardChanged } from "./task-board-events"
@@ -152,9 +151,6 @@ export type ParallelWorkspaceRecord = {
   swarmRunId?: string
   swarmTaskId?: string
   swarmRole?: "coordinator" | "worker"
-  // Whether this workspace's agent runs under the verified-completion policy.
-  // Captured per workspace so a run keeps the behaviour it was launched with.
-  llmJudge?: boolean
   teamId?: string
   status: ParallelWorkspaceStatus
   progress: number
@@ -315,6 +311,7 @@ export type CreateParallelWorkspaceInput = {
   swarmRole?: "coordinator" | "worker"
   teamId?: string
   sharedPath?: string
+  // Whether LLM-as-a-judge was on at launch, so the workspace can say it is not judged.
   llmJudge?: boolean
 }
 
@@ -738,10 +735,8 @@ function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
     // external CLI reads its own instruction files and never sees that one, so
     // the prompt is the only place the rules reliably reach every runtime.
     formatRulesForPrompt(repoRulesForPrompt(record.sourcePath, record.changedFiles)),
-    // Same policy the composer injects, so turning the setting on covers
-    // isolated agents too rather than only the session you are typing in.
-    record.llmJudge ? "" : undefined,
-    record.llmJudge ? VERIFIED_COMPLETION_POLICY : undefined,
+    // No verified-completion policy: it tells the agent to hand its work to a
+    // judge subagent, and the V2 engine this agent runs on has none.
     "",
     contextPack,
     "",
@@ -1578,6 +1573,10 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
   let gitBranch: string | undefined
   let baseCommit: string | undefined
   const logs: string[] = []
+  // The V2 engine a Vector-runtime workspace runs on has no judge and no subagents, and the user's own agent is never
+  // judged, so the setting cannot apply here. Saying so beats leaving the result looking judged.
+  if (input.llmJudge)
+    logs.push("LLM-as-a-judge does not check parallel workspaces. Only the repository checks run here.")
   // Working and queued agents compete for the CPU (a comparison creates every
   // record before it runs any of them); results waiting for review don't.
   // activeInScope still names the new agent above.
@@ -1720,7 +1719,6 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
     swarmTaskId: input.swarmTaskId,
     swarmRole: input.swarmRole,
     teamId: input.teamId,
-    llmJudge: input.llmJudge === true,
     status: "queued",
     runOwnerID: PROCESS_ID,
     stopReason: undefined,

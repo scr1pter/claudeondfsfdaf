@@ -929,7 +929,7 @@ describe("running a user's own coding agent", () => {
       runtime: "claude-code",
       parentSessionId: "ses_parent",
       sourcePath,
-      // The verified-completion setting is Vector's own agent's policy; the user's agent never gets it.
+      // With LLM-as-a-judge on, the user's own agent is still given no judge policy of Vector's.
       llmJudge: true,
     })
     started.push(created.id)
