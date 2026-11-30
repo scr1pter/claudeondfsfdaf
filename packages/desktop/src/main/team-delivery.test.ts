@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -293,6 +293,77 @@ describe("team outbox delivery while members are running", () => {
       ).toEqual([retry.id, retry.id])
     } finally {
       await Promise.all(records.map((record) => stopParallelWorkspace(record.id)))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      server.stop(true)
+    }
+  })
+
+  test("a shared-main team leaves no marker or outbox in the user's checkout once no member is running", async () => {
+    // "Directly on main" puts the team in the user's own repository. A marker left there offered every later
+    // session in that folder a teammate tool, and the messages it queued were never read.
+    const sourcePath = join(userDataPath, "project")
+    await mkdir(sourcePath, { recursive: true })
+    await writeFile(join(sourcePath, "README.md"), "# Team\n")
+    const team = createAgentTeam({ name: "team", topology: "shared-main", sourcePath, sharedPath: sourcePath })
+    const marker = join(sourcePath, ".vector", "team.json")
+    const markerWhilePrompted: boolean[] = []
+    let busy = true
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname
+        if (path === "/session") return Response.json({ id: "ses_shared_main" })
+        if (path === "/api/session/active") return Response.json({ data: busy ? { ses_shared_main: {} } : {} })
+        if (path.endsWith("/prompt")) markerWhilePrompted.push(await Bun.file(marker).exists())
+        return Response.json({ data: [] })
+      },
+    })
+    const engine = { url: server.url.toString(), username: null, password: null }
+    const teammate = (name: string) =>
+      createParallelWorkspace({
+        sourcePath,
+        sharedPath: sourcePath,
+        parentSessionId: "ses_parent",
+        taskPrompt: "Inspect README.md.",
+        name,
+        teamId: team.id,
+      })
+    const record = await teammate("Alpha")
+    // A teammate that is not running keeps no marker in place.
+    const idle = await teammate("Beta")
+    try {
+      addTeamMember(team.id, record.id)
+      addTeamMember(team.id, idle.id)
+      expect(record.isolatedPath).toBe(sourcePath)
+      await runParallelWorkspace(record.id, engine)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (getParallelWorkspace(record.id)?.logs.some((log) => log.startsWith("Task admitted"))) break
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      // What the member's teammate tool writes while it runs.
+      await mkdir(join(sourcePath, ".vector", "team-outbox"), { recursive: true })
+      await writeFile(
+        join(sourcePath, ".vector", "team-outbox", "message-1.json"),
+        JSON.stringify({ id: "message-1", message: "README checked", sessionID: "ses_shared_main" }),
+      )
+      busy = false
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const current = getParallelWorkspace(record.id)
+        if (current && ["needs review", "complete", "failed", "stopped"].includes(current.status)) break
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      for (let attempt = 0; attempt < 100 && (await Bun.file(marker).exists()); attempt += 1)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+
+      // The member could message its team while it ran, and what it wrote was routed before the marker went.
+      expect(markerWhilePrompted).toEqual([true])
+      expect(pendingFor(getAgentTeam(team.id)!, idle.id).map((message) => message.text)).toContain("README checked")
+      expect(await Bun.file(marker).exists()).toBe(false)
+      expect(await readdir(join(sourcePath, ".vector"))).not.toContain("team-outbox")
+      expect(await Bun.file(join(sourcePath, "README.md")).text()).toBe("# Team\n")
+    } finally {
+      await stopParallelWorkspace(record.id)
       await new Promise((resolve) => setTimeout(resolve, 50))
       server.stop(true)
     }

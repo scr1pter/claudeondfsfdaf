@@ -1,7 +1,7 @@
 import { Billing } from "@vectordevai/schema/billing"
 import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { cp, lstat, mkdir, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises"
+import { cp, lstat, mkdir, readFile, readdir, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises"
 import { availableParallelism } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 import { app } from "electron"
@@ -1072,6 +1072,30 @@ export async function drainTeamOutbox(record: ParallelWorkspaceRecord) {
 
 const outboxDrains = new Map<string, Promise<void>>()
 
+async function writeTeamMarker(record: Pick<ParallelWorkspaceRecord, "id" | "name" | "isolatedPath" | "teamId">) {
+  await mkdir(join(record.isolatedPath, ".vector"), { recursive: true }).catch(() => undefined)
+  await writeFile(
+    join(record.isolatedPath, ".vector", "team.json"),
+    JSON.stringify({ teamId: record.teamId, workspaceId: record.id, name: record.name }, null, 2),
+    "utf8",
+  ).catch(() => undefined)
+}
+
+// The last member to finish in the user's own checkout takes the marker and the
+// drained outbox with it. Left behind, they offered every later session in that
+// folder a teammate tool whose messages nobody would read.
+async function releaseSharedTeamMarker(record: ParallelWorkspaceRecord) {
+  if (!record.teamId || record.isolatedPath !== record.sourcePath) return
+  const othersRunning = readRecords().some(
+    (item) => item.id !== record.id && item.isolatedPath === record.isolatedPath && activeRuns.has(item.id),
+  )
+  if (othersRunning) return
+  await rm(join(record.isolatedPath, ".vector", "team.json"), { force: true }).catch(() => undefined)
+  // rmdir refuses a folder that still holds anything, so a message the drain
+  // could not route stays for the next run to deliver.
+  await rmdir(join(record.isolatedPath, ".vector", "team-outbox")).catch(() => undefined)
+}
+
 async function readDirectoryIfExists(directory: string) {
   return readdir(directory).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return []
@@ -1635,14 +1659,10 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
   //
   // The engine-side tool checks for this marker before offering to message a
   // teammate, so an agent working alone is never told a message was queued.
-  if (input.teamId) {
-    await mkdir(join(isolatedPath, ".vector"), { recursive: true }).catch(() => undefined)
-    await writeFile(
-      join(isolatedPath, ".vector", "team.json"),
-      JSON.stringify({ teamId: input.teamId, workspaceId: id, name }, null, 2),
-      "utf8",
-    ).catch(() => undefined)
-  }
+  // A shared-main team works in the user's own checkout, so there the marker
+  // is written only while a member runs (see executeParallelWorkspace).
+  if (input.teamId && isolatedPath !== sourceRoot)
+    await writeTeamMarker({ id, name, isolatedPath, teamId: input.teamId })
 
   // Copy workspaces have no commit to serve as their immutable comparison
   // base. Persist the copied tree's hashes before publishing the record so a
@@ -2200,6 +2220,9 @@ async function executeParallelWorkspace(id: string, engine: ParallelWorkspaceEng
     }
     const initial = await ensureParallelWorkspaceIsolation(persisted)
     controller.signal.throwIfAborted()
+    // A shared-main team works in the user's own checkout, so its marker is
+    // there only while a member runs; the finally below takes it away.
+    if (initial.teamId && initial.isolatedPath === initial.sourcePath) await writeTeamMarker(initial)
     // Started before either runtime branch: every member of a team has to be
     // swept while the others are still working, which is the only window in
     // which a queued message can reach anybody.
@@ -2491,6 +2514,7 @@ async function executeParallelWorkspace(id: string, engine: ParallelWorkspaceEng
     if (settled) {
       await drainTeamOutbox(settled).catch(() => undefined)
       stopTeamSweep(settled)
+      await releaseSharedTeamMarker(settled)
     }
     activeRuns.delete(id)
     drainParallelRunQueue()
