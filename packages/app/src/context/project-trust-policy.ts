@@ -55,10 +55,23 @@ export function projectTrustPrompt(
  * Vector ignores. The server refuses a guest's approval, so asking would only lead to an error.
  */
 export function projectTrustHostDecides(
-  status: Pick<ProjectTrustStatus, "ignored" | "settings" | "approvable"> | undefined,
+  status: (Pick<ProjectTrustStatus, "ignored" | "settings" | "approvable"> & { workspace?: string }) | undefined,
 ) {
-  return Boolean(status?.ignored && status.settings && !status.approvable)
+  return Boolean(status?.ignored && status.settings && !status.approvable && !projectTrustJobCheckout(status))
 }
+
+/**
+ * Whether a status is for a Vector everywhere job's checkout, <data>/everywhere-worktree/<project>/<job>. The engine
+ * refuses every approval there, the owner's own included (engine Config.jobCheckout), and its status gives no reason,
+ * so the folder is what tells it apart from a guest's view of the host's repository.
+ */
+export function projectTrustJobCheckout(
+  status: (Pick<ProjectTrustStatus, "ignored" | "approvable"> & { workspace?: string }) | undefined,
+) {
+  return Boolean(status?.ignored && !status.approvable && JOB_CHECKOUT.test(status.workspace ?? ""))
+}
+
+const JOB_CHECKOUT = /[\\/]everywhere-worktree[\\/][^\\/]+[\\/]/
 
 /**
  * The answer to keep after seeing a status. A project the engine trusts is remembered as trusted however it was

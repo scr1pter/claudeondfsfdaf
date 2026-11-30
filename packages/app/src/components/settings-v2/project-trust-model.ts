@@ -1,4 +1,5 @@
 import type { ProjectTrustStatus } from "@vectordevai/sdk/v2/client"
+import { projectTrustJobCheckout } from "@/context/project-trust-policy"
 
 export type ProjectTrustSummary = {
   state: "unknown" | "trusted" | "untrusted" | "pure" | "none"
@@ -23,6 +24,16 @@ export function projectTrustSummary(status: ProjectTrustStatus | undefined, name
       description: status.settings
         ? `Vector loads ${name}'s own settings as they were when you trusted it. If they change, Vector ignores them until you trust the repository again.`
         : `${name} has no Vector settings of its own, and your language servers, formatters and MCP servers run in it.`,
+      canTrust: false,
+    }
+  // A Vector everywhere job wrote what is in its checkout, so the engine trusts none, whoever asks.
+  if (projectTrustJobCheckout(status))
+    return {
+      state: "untrusted",
+      title: "Not trusted",
+      description: `${name} is a Vector everywhere job's checkout, which Vector never trusts because the job could change any file in it. ${
+        status.settings ? "Its own Vector settings, your" : "Your"
+      } language servers and formatters stay off in it, and your MCP servers start outside it.`,
       canTrust: false,
     }
   // An invited guest reads the host's status, but the server refuses a guest's approval.

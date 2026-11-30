@@ -47,6 +47,35 @@ describe("projectTrustSummary", () => {
     expect(toolsOnly.description).not.toContain("your language servers")
   })
 
+  test("a Vector everywhere job's checkout says Vector never trusts it, not that a host decides", () => {
+    // The engine refuses every approval in <data>/everywhere-worktree, the owner's own included (Config.jobCheckout).
+    for (const workspace of [
+      "/home/me/.local/share/vector/everywhere-worktree/prj_1/job_1",
+      "C:\\Users\\me\\AppData\\Roaming\\vector\\everywhere-worktree\\prj_1\\job_1",
+    ])
+      for (const settings of [true, false]) {
+        const summary = projectTrustSummary(
+          { ...status({ trusted: false, ignored: true, settings, approvable: false }), workspace },
+          "job_1",
+        )
+        expect(summary.state).toBe("untrusted")
+        expect(summary.canTrust).toBe(false)
+        expect(summary.description).toContain("Vector everywhere job")
+        expect(summary.description).toContain("never trusts")
+        expect(summary.description).not.toContain("invited you")
+        expect(summary.description).not.toContain("host")
+      }
+    // A repository merely named like it, outside such a folder, keeps the guest wording.
+    const named = projectTrustSummary(
+      {
+        ...status({ trusted: false, ignored: true, settings: true, approvable: false }),
+        workspace: "/work/everywhere-worktree",
+      },
+      "everywhere-worktree",
+    )
+    expect(named.description).toContain("until the person who invited you trusts it")
+  })
+
   test("a trusted repository has nothing to approve and says a change asks again", () => {
     const summary = projectTrustSummary(status({ trusted: true, ignored: false, settings: true }), "app")
     expect(summary.state).toBe("trusted")
