@@ -14,7 +14,6 @@ import { useServerSync } from "@/context/server-sync"
 import { Card, Page, RangeRow, SelectRow, ToggleRow } from "./parts/page"
 import { followupDescriptionKeys } from "@/features/followup/followup-model"
 import { navigatorLocks } from "@/features/followup/followup-store"
-import { clearApplicationCache, clearedMessage } from "./local-data-model"
 
 export type SettingsSection = "general" | "notifications" | "accessibility"
 
@@ -70,16 +69,6 @@ export const SettingsGeneralV2: Component<{
     setStatus(message)
     statusTimeout = setTimeout(() => setStatus(""), 2400)
   }
-
-  const clearCache = () =>
-    announce(
-      clearedMessage(
-        clearApplicationCache(
-          typeof localStorage === "undefined" ? undefined : localStorage,
-          typeof sessionStorage === "undefined" ? undefined : sessionStorage,
-        ),
-      ),
-    )
 
   const resetLocalPreferences = () => {
     settings.resetAll()
@@ -166,15 +155,14 @@ export const SettingsGeneralV2: Component<{
             />
           </Card>
         </Show>
+        {/* No "Clear application cache": this browser keeps no cache Vector could clear. The theme preload drops the
+            cached theme styles on every launch (public/vector-theme-preload.js). */}
         <Card
           icon="reset"
           title="Local data"
-          description="Preferences and caches stored on this device. Repository files are never touched."
+          description="Preferences stored on this device. Repository files are never touched."
         >
           <div class="settings-v2-action-grid">
-            <ButtonV2 variant="outline" icon="trash" onClick={clearCache}>
-              Clear application cache
-            </ButtonV2>
             <ButtonV2 variant="danger" icon="reset" onClick={resetLocalPreferences}>
               Restore default settings
             </ButtonV2>
