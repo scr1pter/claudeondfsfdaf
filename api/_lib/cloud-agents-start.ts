@@ -27,8 +27,10 @@ const Ticket = Schema.Struct({
   source: Schema.Literals(RUN_SOURCES),
   purpose: Schema.Literals(["task", "review", "incident", "changes"]),
   exp: Whole,
-  // The one optional field (R-A1): a ticket without it decodes as before, and the ledger's RESERVE admits only it.
+  // The optional fields (R-A1, EV-30): a ticket without them decodes as before, and the ledger's RESERVE admits only
+  // these. `maxRunSeconds` caps the run's reservation below the plan's longest run, never above it.
   jobId: Schema.optionalKey(Schema.String.check(Schema.isPattern(JOB_ID_PATTERN))),
+  maxRunSeconds: Schema.optionalKey(Whole),
 })
 const decodeTicket = Schema.decodeUnknownOption(Schema.fromJsonString(Ticket), { onExcessProperty: "error" })
 const FORMAT = /^vtk_[A-Za-z0-9_-]{43}$/
@@ -57,8 +59,10 @@ export type StartCloudRunResult =
 /**
  * A run trigger plus Vector everywhere's job id (R-A1, spec 3.6 "Correlation"). The id is kept on the ticket only so the
  * run start listener can name the job (cloud-agents-runs.ts); it is never a workflow input and grants nothing.
+ * `maxRunSeconds` (EV-30) is kept on the ticket too: the mint reserves no longer than it, so a Jira job's run ends
+ * before the Jira deadline. It only ever shortens a run.
  */
-export type CloudRunTrigger = RunTrigger & { readonly jobId?: string }
+export type CloudRunTrigger = RunTrigger & { readonly jobId?: string; readonly maxRunSeconds?: number }
 
 export type PreparedCloudRun = {
   ok: true
@@ -91,6 +95,7 @@ export async function prepareCloudRun(
     throw invalidRequest()
   if (trigger.jobId !== undefined && (typeof trigger.jobId !== "string" || !JOB_ID_PATTERN.test(trigger.jobId)))
     throw invalidRequest()
+  if (trigger.maxRunSeconds !== undefined && !Schema.is(Whole)(trigger.maxRunSeconds)) throw invalidRequest()
   if (trigger.purpose === "scheduled") return { ok: false, reason: "purpose-unavailable" }
   if (
     !Schema.is(Account)(trigger.account) ||
@@ -122,6 +127,7 @@ export async function prepareCloudRun(
     purpose: trigger.purpose,
     exp: now() + TTL * 1000,
     ...(trigger.jobId === undefined ? {} : { jobId: trigger.jobId }),
+    ...(trigger.maxRunSeconds === undefined ? {} : { maxRunSeconds: trigger.maxRunSeconds }),
   }
   if (!Schema.is(Ticket)(record)) throw invalidRequest()
   const key = ticketKey(ticket)

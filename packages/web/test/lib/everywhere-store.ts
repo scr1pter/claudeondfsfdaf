@@ -10,6 +10,7 @@ import {
 import { FINISH_DELIVERY_SCRIPT } from "../../../../api/_lib/everywhere/dedupe"
 import { CHECK_INSTALL_AUTHORITY_SCRIPT, CREATE_STATE_SCRIPT, LINK_TRIES_SCRIPT } from "../../../../api/_lib/everywhere/identity"
 import {
+  ATTACH_PR_SCRIPT,
   RECORD_SEEN_SCRIPT,
   CREATE_JOB_SCRIPT,
   READ_BODY_ONCE_SCRIPT,
@@ -135,6 +136,16 @@ export class FakeStore {
     }],
     [CREATE_JOB_SCRIPT, (keys, argv) => this.createJob(keys, argv)],
     [TRANSITION_SCRIPT, (keys, argv) => this.transition(keys, argv)],
+    [ATTACH_PR_SCRIPT, (keys, argv) => {
+      const raw = this.run("GET", [keys[0]!]) as string | null
+      if (raw === null) return 0
+      const match = /^\{"version":(\d+),"state":"([a-z]+)"/.exec(raw)
+      if (!match || match[1] !== argv[0] || match[2] !== argv[1]) return -1
+      if (this.read(keys[2]!)) return -3
+      this.run("SET", [keys[0]!, argv[2]!, "PX", argv[3]!])
+      this.run("ZADD", [keys[1]!, argv[5]!, argv[4]!])
+      return 1
+    }],
     [READ_BODY_ONCE_SCRIPT, (keys, argv) => this.readBodyOnce(keys, argv)],
     [FINISH_DELIVERY_SCRIPT, (keys, argv) => {
       const current = this.run("GET", [keys[0]!]) as string | null
