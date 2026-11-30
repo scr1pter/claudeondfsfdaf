@@ -137,6 +137,54 @@ describe("Worktree.remove", () => {
     { git: true },
   )
 
+  // Only folders inside Vector's own worktree folders are deleted once Git no longer lists them. A workspace folder
+  // whose registration is gone is still one of those, and a path that fails to match them would leave it on disk
+  // while remove reported success.
+  it.instance(
+    "a workspace folder Git no longer lists is deleted",
+    () =>
+      Effect.gen(function* () {
+        const svc = yield* Worktree.Service
+        const ctx = yield* InstanceState.context
+        const directory = path.join(Global.Path.data, "worktree", ctx.project.id, `ws-${randomUUID().slice(0, 8)}`)
+        yield* Effect.promise(() => fs.mkdir(directory, { recursive: true }))
+        yield* Effect.promise(() => Bun.write(path.join(directory, "left.txt"), "left over\n"))
+
+        expect(yield* svc.remove({ directory })).toBe(true)
+        expect(yield* present(directory)).toBe(false)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "a workspace folder Git no longer lists is deleted when the data folder is reached through a link",
+    () =>
+      Effect.gen(function* () {
+        const svc = yield* Worktree.Service
+        const ctx = yield* InstanceState.context
+        const outer = yield* Effect.acquireRelease(
+          Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "vector-worktree-link-"))),
+          (dir) => Effect.promise(() => fs.rm(dir, { recursive: true, force: true })),
+        )
+        const linked = path.join(outer, "linked-data")
+        yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            fs.symlink(path.dirname(Global.Path.data), linked, process.platform === "win32" ? "junction" : "dir"),
+          ),
+          () => Effect.promise(() => fs.unlink(linked)),
+        )
+        yield* useData(path.join(linked, path.basename(Global.Path.data)))
+        const directory = path.join(Global.Path.data, "worktree", ctx.project.id, `ws-${randomUUID().slice(0, 8)}`)
+        yield* Effect.promise(() => fs.mkdir(directory, { recursive: true }))
+        yield* Effect.promise(() => Bun.write(path.join(directory, "left.txt"), "left over\n"))
+
+        expect(yield* svc.remove({ directory })).toBe(true)
+        expect(yield* present(directory)).toBe(false)
+        expect(yield* present(realpathSync.native(path.dirname(directory)))).toBe(true)
+      }),
+    { git: true },
+  )
+
   // A worktree the user made also shows up as a workspace, and its delete force-deleted the user's own branch.
   it.instance(
     "a worktree the user made keeps the user's branch",
