@@ -638,6 +638,10 @@ export type BrowserAgentInput = {
   expectOrigin?: string
   /** A click runs only while its target still has this name (clickTargetLabel): the one the engine judged. */
   expectLabel?: string
+  /** A click runs only while its target still has these names apart (inspectDom's `target.names`, none as []). */
+  expectNames?: string[]
+  /** A click runs only while the page still marks its target as part of a cookie banner, or still does not. */
+  expectCookieBanner?: boolean
   /** false: return once the action is sent, without waiting for the page to settle. */
   settle?: boolean
 }

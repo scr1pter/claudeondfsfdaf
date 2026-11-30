@@ -11,9 +11,11 @@ import {
   focusedCredential,
   focusedFileField,
   observePage,
+  pressHeld,
   readPage,
   replaceText,
   typingMoved,
+  watchPress,
   type Chosen,
   type ClickPoint,
   type Focus,
@@ -1284,9 +1286,16 @@ async function clickTarget(ref: string, label: string, kind: ClickKind = {}) {
   const zoom = contents.getZoomFactor()
   const at = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) }
   if (point.hit) {
+    if (count === 2) await runPageScript(watchPress, ref)
     contents.sendInputEvent({ type: "mouseMove", ...at })
-    // A double click is two presses, the second counted as the second of a pair, as Chromium reads a user's.
+    // A double click is two presses, the second counted as the second of a pair, as Chromium reads a user's. The second
+    // goes only once the first has reached the page and the point still shows the target: a first press that takes
+    // away what covered another element would put the second on that element, which no check judged.
     for (let press = 1; press <= count; press++) {
+      if (press === 2 && !(await runPageScript<boolean>(pressHeld, ref, point, clickPoint)))
+        throw new Error(
+          `The page changed under ${label} after the first press of the double-click, so Vector did not press it again. Check the page again.`,
+        )
       contents.sendInputEvent({ type: "mouseDown", ...at, button, clickCount: press })
       contents.sendInputEvent({ type: "mouseUp", ...at, button, clickCount: press })
     }
@@ -1525,7 +1534,13 @@ async function checkExpected(input: BrowserAgentInput) {
     input.command === "clickRef"
       ? await inspectTarget(input.ref, undefined)
       : await inspectTarget(undefined, input.selector)
-  if (target.label !== input.expectLabel)
+  // The engine's verdict read the names apart and the cookie banner mark too, and another element of the same name can
+  // take a selector's first match in between: a cookie banner's Accept giving way to a consent screen's.
+  if (
+    target.label !== input.expectLabel ||
+    (input.expectNames !== undefined && (target.names ?? []).join("\n") !== input.expectNames.join("\n")) ||
+    (input.expectCookieBanner !== undefined && (target.cookieBanner === true) !== input.expectCookieBanner)
+  )
     throw new Error("The element changed since Vector checked it, so nothing was clicked. Check the page again.")
 }
 

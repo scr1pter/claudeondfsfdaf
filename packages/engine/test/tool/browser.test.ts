@@ -287,6 +287,8 @@ describe("browser sensitive action detection", () => {
       ["paper plane", "Post"],
       ["edit_note", "Post"],
       ["check", "Grant access"],
+      ["Ctrl ↵", "Comment"],
+      ["✓", "add_comment", "Comment"],
     ]) {
       const label = names.join(" ")
       const report = { ...page("https://forum.example.com/"), target: { found: true, label, names } }
@@ -311,8 +313,18 @@ describe("browser sensitive action detection", () => {
       })
     }
     // A run of text is read on with what follows it, so "Share" before "on LinkedIn" is still a link out, and a count
-    // is not something to read past.
-    for (const names of [["Share", "on LinkedIn"], ["Accept", "all"], ["1 comment"], ["Read post"]]) {
+    // is not something to read past. The desktop keeps ordinary text whole, a count or a heading in a span of its own
+    // and a screen reader's title after it included, apart only from a title of the element's own.
+    for (const names of [
+      ["Share", "on LinkedIn"],
+      ["Accept", "all"],
+      ["1 comment"],
+      ["Read post"],
+      ["View comments", "1 comment"],
+      ['Continue reading "Share your story"'],
+      ["Learn how to allow pop-ups"],
+      ["Politics Grant funding cut"],
+    ]) {
       const label = names.join(" ")
       const report = { ...page("https://forum.example.com/"), target: { found: true, label, names } }
       expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
@@ -517,6 +529,8 @@ describe("browser tool", () => {
         selector: "#pay",
         expectOrigin: "https://shop.example.com",
         expectLabel: "Pay now",
+        expectNames: [],
+        expectCookieBanner: false,
       })
       for (const params of [
         { action: "type", selector: "#q", text: "shoes" },
@@ -532,6 +546,8 @@ describe("browser tool", () => {
           sent: { expectOrigin: "https://shop.example.com" },
         })
         expect(driven.sent.at(-1)).not.toHaveProperty("expectLabel")
+        expect(driven.sent.at(-1)).not.toHaveProperty("expectNames")
+        expect(driven.sent.at(-1)).not.toHaveProperty("expectCookieBanner")
       }
       // A target the page no longer has gives no name to hold the click to; reading the page holds nothing.
       expect((yield* run({ action: "click", selector: "#gone" })).sent.at(-1)).not.toHaveProperty("expectLabel")
@@ -543,6 +559,33 @@ describe("browser tool", () => {
         expectOrigin: "http://localhost:3000",
       })
       expect(asked).toEqual([])
+    }),
+  )
+
+  it.instance("a click is held to the names apart and the cookie banner mark its sensitive check read", () =>
+    Effect.gen(function* () {
+      // A cookie banner's Accept, which asks nothing: the click goes only while the selector's first match is still
+      // one the page marks as a banner's, and not a same-named Accept elsewhere that would have asked.
+      const inspected = (target: Record<string, unknown>) => (call: FakeBridge.Call) =>
+        call.body.command === "inspectDom"
+          ? FakeBridge.visible({ url: "https://news.example.com/", title: "News", target })
+          : FakeBridge.visible({ url: "https://news.example.com/", title: "News" })
+      bridge.answer(inspected({ found: true, label: "Accept", cookieBanner: true }))
+      const banner = yield* run({ action: "click", selector: "#onetrust-accept-btn-handler, #idBtn_Accept" })
+      expect(banner.asked).toEqual(["browser_interact"])
+      expect(banner.sent.at(-1)).toMatchObject({
+        command: "click",
+        expectLabel: "Accept",
+        expectNames: [],
+        expectCookieBanner: true,
+      })
+      bridge.answer(inspected({ found: true, label: "Ctrl+Enter Reply", names: ["Ctrl+Enter", "Reply"] }))
+      expect((yield* run({ action: "click", ref: "ref_2" })).sent.at(-1)).toMatchObject({
+        command: "clickRef",
+        expectLabel: "Ctrl+Enter Reply",
+        expectNames: ["Ctrl+Enter", "Reply"],
+        expectCookieBanner: false,
+      })
     }),
   )
 

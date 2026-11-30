@@ -70,6 +70,35 @@ describe("clickTargetLabel, split", () => {
     // A click on the mark inside the button: the button's runs already hold the mark's text.
     expect(label(byId("mark"), true).split("\n")).toEqual(["✓", "Grant access"])
   })
+
+  test("splits the text only after an icon or a mark: something drawn, a key, or what screen readers skip", () => {
+    page(`<button id="drawn"><svg><title>paper plane</title></svg> Post</button>
+      <button id="key"><kbd>Ctrl ↵</kbd> Comment</button>
+      <button id="hidden"><span aria-hidden="true">Send</span> Reply</button>
+      <button id="icons"><span>✓</span><span class="material-symbols-outlined">add_comment</span>Comment</button>`)
+    expect(label(byId("drawn"), true).split("\n")).toEqual(["paper plane", "Post"])
+    expect(label(byId("key"), true).split("\n")).toEqual(["Ctrl ↵", "Comment"])
+    expect(label(byId("hidden"), true).split("\n")).toEqual(["Send", "Reply"])
+    expect(label(byId("icons"), true).split("\n")).toEqual(["✓", "add_comment", "Comment"])
+  })
+
+  test("keeps ordinary text in one piece: a count, a heading or a screen reader's title is no icon", () => {
+    page(`<a id="count" href="/post/42#comments"><span>1</span> comment</a>
+      <a id="replies" href="/t/7"><span class="count">1</span> reply</a>
+      <a id="more" href="/story">Continue reading<span class="screen-reader-text"> "Share your story"</span></a>
+      <a id="posted" href="/story">Read more<span class="screen-reader-text"> Post: the new office</span></a>
+      <a id="popups" href="/help">Learn how to <b>allow</b> pop-ups</a>
+      <a id="card" href="/news/9"><span>Politics</span> Grant funding cut</a>`)
+    expect(label(byId("count"), true)).toBe("1 comment")
+    expect(label(byId("replies"), true)).toBe("1 reply")
+    expect(label(byId("more"), true)).toBe('Continue reading "Share your story"')
+    expect(label(byId("posted"), true)).toBe("Read more Post: the new office")
+    expect(label(byId("popups"), true)).toBe("Learn how to allow pop-ups")
+    expect(label(byId("card"), true)).toBe("Politics Grant funding cut")
+    // A title still comes apart from the text, which stays whole after it.
+    page(`<a id="titled" href="/post/42#comments" title="View comments"><span>1</span> comment</a>`)
+    expect(label(byId("titled"), true).split("\n")).toEqual(["View comments", "1 comment"])
+  })
 })
 
 describe("inCookieBanner", () => {
