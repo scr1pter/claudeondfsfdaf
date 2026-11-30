@@ -398,7 +398,8 @@ describe("WebFetchTool registration", () => {
       reset()
       answer = Duration.seconds(2)
       const registry = yield* ToolRegistry.Service
-      const url = "http://localhost:3000/health"
+      // An address, so no real name lookup runs between the two asks while the test clock moves.
+      const url = "http://127.0.0.1:3000/health"
       const fiber = yield* executeTool(registry, call({ url, format: "text", timeout: 1 })).pipe(Effect.forkChild)
       // Both asks, the site's and the private network's, take 2 s each against a 1 s limit.
       yield* TestClock.adjust(Duration.seconds(2))
@@ -420,6 +421,8 @@ describe("WebFetchTool registration", () => {
         call({ url: "https://1.1.1.1/slow", format: "text", timeout: 1 }),
       ).pipe(Effect.forkChild)
       yield* TestClock.adjust(Duration.seconds(2))
+      // The 2 s answer used none of the 1 s limit, so the fetch still runs.
+      expect(fiber.pollUnsafe()).toBeUndefined()
       yield* TestClock.adjust(Duration.seconds(1))
 
       expect(yield* Fiber.join(fiber)).toEqual({ type: "error", value: "Unable to fetch https://1.1.1.1/slow" })
