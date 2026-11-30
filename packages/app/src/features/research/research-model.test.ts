@@ -13,6 +13,7 @@ import {
   encodePlanAnswer,
   formatPreference,
   highlights,
+  keepFormatChanges,
   modesFor,
   hasResearch,
   requireResearch,
@@ -412,6 +413,40 @@ describe("the report card", () => {
     // stop after the format, so the next plan starts with it and marks it as from the user's preferences.
     expect(formatPreference("table")).toBe("Always write research reports as a table")
     expect(formatPreference(undefined)).toBe("Always write research reports as a report")
+  })
+
+  test("Keep this format leaves one kept format: the newest takes the new words and any older one is put away", () => {
+    const kept = (id: string, text: string, updatedAt: number, fields: { origin?: string; status?: string } = {}) => ({
+      id,
+      kind: "preference",
+      origin: "user",
+      status: "active",
+      text,
+      updatedAt,
+      ...fields,
+    })
+    const unrelated = [
+      kept("style", "Keep answers short.", 9),
+      // A line in the user's MEMORY.md is theirs to edit in the file.
+      kept("file", "Always write research reports as a brief", 9, { origin: "file" }),
+      kept("gone", "Always write research reports as a brief", 9, { status: "archived" }),
+    ]
+    expect(keepFormatChanges(unrelated, "table")).toEqual({
+      create: "Always write research reports as a table",
+      archive: [],
+    })
+    // What the button saved before (pinned or not), and what the plan card's Always box kept.
+    const before = [
+      ...unrelated,
+      kept("old", "Write Deep research results as a memo.", 1),
+      kept("always", "Always write research reports as a report", 3, { origin: "agent" }),
+      kept("button", "Always write research reports as a memo", 2),
+    ]
+    expect(keepFormatChanges(before, "table")).toEqual({
+      update: { id: "always", text: "Always write research reports as a table" },
+      archive: ["button", "old"],
+    })
+    expect(keepFormatChanges(before, "report")).toEqual({ archive: ["button", "old"] })
   })
 })
 

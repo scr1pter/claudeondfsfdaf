@@ -544,6 +544,40 @@ export function formatPreference(format: Research.Format | undefined) {
   return Research.keepFormat(format ?? "report")
 }
 
+type KeptEntry = {
+  readonly id: string
+  readonly kind: string
+  readonly origin: string
+  readonly status: string
+  readonly text: string
+  readonly updatedAt: number
+}
+
+/**
+ * What "Keep this format" changes in the user's personal memory, so one preference keeps the format: the newest format
+ * the user or the plan card's Always box kept before, in either wording, takes the new words; any other is put away;
+ * and with none kept before, the preference is added.
+ */
+export function keepFormatChanges(
+  entries: readonly KeptEntry[],
+  format: Research.Format | undefined,
+): { create?: string; update?: { id: string; text: string }; archive: string[] } {
+  const text = formatPreference(format)
+  const [newest, ...older] = entries
+    .filter(
+      (entry) =>
+        entry.kind === "preference" &&
+        entry.status === "active" &&
+        (entry.origin === "user" || entry.origin === "agent") &&
+        Research.keptFormat(entry.text) !== undefined,
+    )
+    .toSorted((left, right) => right.updatedAt - left.updatedAt)
+  const archive = older.map((entry) => entry.id)
+  if (!newest) return { create: text, archive }
+  if (newest.text === text) return { archive }
+  return { update: { id: newest.id, text }, archive }
+}
+
 /** Bytes as a short size. */
 export function size(bytes: number) {
   if (bytes < 1_000) return `${bytes} B`
