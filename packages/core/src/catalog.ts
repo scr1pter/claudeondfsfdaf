@@ -40,6 +40,9 @@ export class FreeModelsUnavailableError extends Schema.TaggedErrorClass<FreeMode
 
 export const PolicyActions = Schema.Literals(["provider.use"])
 
+// The headers a V1 config's options.apiKey becomes for OpenAI, Anthropic, Google and Azure.
+const KEY_HEADERS = new Set(["authorization", "x-api-key", "x-goog-api-key", "api-key"])
+
 export const Event = Catalog.Event
 
 type Data = {
@@ -95,6 +98,10 @@ const layer = Layer.effect(
     const available = (provider: ProviderV2.Info, integration: Integration.Info | undefined) => {
       if (provider.disabled) return false
       if (typeof provider.request.body.apiKey === "string") return true
+      // A key from config, where a V1 config's options.apiKey goes (v1/config/provider-options.ts): an SDK setting or
+      // an auth header. Without this, a configured provider that shares a built-in integration's ID stays hidden.
+      if (typeof provider.api.settings?.apiKey === "string") return true
+      if (Object.keys(provider.request.headers).some((name) => KEY_HEADERS.has(name.toLowerCase()))) return true
       if (integration?.connections.length) return true
       return provider.integrationID === undefined && !integration
     }

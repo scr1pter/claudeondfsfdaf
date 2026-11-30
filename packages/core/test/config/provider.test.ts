@@ -112,6 +112,56 @@ describe("ConfigProviderPlugin.Plugin", () => {
     }),
   )
 
+  // The model catalog registers an environment method for a built-in provider such as LM Studio, whose integration has
+  // no connection until that variable is set. A key the user's own config gives the provider counts as one.
+  it.effect("makes a built-in provider available with a key from the user's config", () =>
+    withEnv({ LMSTUDIO_API_KEY: undefined, OPENAI_API_KEY: undefined, GROQ_API_KEY: undefined }, () =>
+      Effect.gen(function* () {
+        const catalog = yield* Catalog.Service
+        const integrations = yield* Integration.Service
+        const builtIn = { lmstudio: "LMSTUDIO_API_KEY", openai: "OPENAI_API_KEY", groq: "GROQ_API_KEY" }
+        yield* integrations.transform((editor) =>
+          Object.entries(builtIn).forEach(([id, name]) =>
+            editor.method.update({ integrationID: Integration.ID.make(id), method: { type: "env", names: [name] } }),
+          ),
+        )
+        const config = Config.Service.of({
+          entries: () =>
+            Effect.succeed([
+              new Config.Document({
+                type: "document",
+                info: decode({
+                  providers: {
+                    // Where a V1 config's options.apiKey goes: an OpenAI-compatible SDK setting, OpenAI's auth header.
+                    lmstudio: {
+                      api: {
+                        type: "aisdk",
+                        package: "@ai-sdk/openai-compatible",
+                        url: "http://127.0.0.1:1234/v1",
+                        settings: { apiKey: "test-key" },
+                      },
+                      models: { "test-model": {} },
+                    },
+                    openai: { request: request({ Authorization: "Bearer test-key" }), models: { "gpt-test": {} } },
+                    // Configured without a key, it still waits for one.
+                    groq: { models: { "llama-test": {} } },
+                  },
+                }),
+              }),
+            ]),
+        })
+
+        yield* addPlugin(config)
+
+        const available = (yield* catalog.provider.available()).map((provider) => provider.id as string)
+        expect(Object.keys(builtIn).filter((id) => available.includes(id))).toEqual(["lmstudio", "openai"])
+        expect((yield* catalog.model.available()).map((model) => `${model.providerID}/${model.id}`)).toContain(
+          "lmstudio/test-model",
+        )
+      }),
+    ),
+  )
+
   it.effect("keeps configured model variant bodies unchanged", () =>
     Effect.gen(function* () {
       const catalog = yield* Catalog.Service
