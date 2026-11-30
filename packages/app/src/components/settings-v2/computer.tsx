@@ -84,7 +84,7 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
   })
   const blocked = createMemo(() => {
     const current = settings()
-    return current && ComputerSettings.blockedRows(current)
+    return current && ComputerSettings.blockedRows(current, store.state.status)
   })
   const retention = createMemo(() => ComputerSettings.retentionOptions(settings()?.policy.maxRetentionDays))
   let retentionControl: HTMLDivElement | undefined
@@ -639,8 +639,8 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
                                 {t("computer.action.blockApp")}
                               </ButtonV2>
                             </div>
-                            <Show when={!lists().search}>
-                              <p data-slot="computer-muted">{t("computer.settings.blocked.searchOff")}</p>
+                            <Show when={lists().searchOff}>
+                              {(note) => <p data-slot="computer-muted">{t(note())}</p>}
                             </Show>
                           </>
                         }
