@@ -126,6 +126,8 @@ type State = {
   noticed: Map<string, number>
   /** One-time grants left by source; Infinity for a grant that lasts while this process runs. */
   grants: Map<string, number>
+  /** The downloads of a source running now (`download`), and whether a grant answered one of their asks. */
+  downloads: Map<string, { active: number; granted: boolean }>
   /** Origins a source may read while the owner checks a server there (`checking`), counted by "source origin". */
   checks: Map<string, number>
   totals: Map<string, Totals>
@@ -145,6 +147,7 @@ const state: State = (holder[KEY] ??= {
   noticeListeners: new Set(),
   noticed: new Map(),
   grants: new Map(),
+  downloads: new Map(),
   checks: new Map(),
   totals: new Map(),
 })
@@ -261,10 +264,11 @@ export function decide(request: Request): Decided {
     source: request.source,
     manual: request.manual,
   })
-  // A one-time grant answers one ask: a download, or a manual update check the user confirmed. A server the owner is
-  // checking (`checking`) is read where allowing the source would let it be.
+  // A one-time grant answers one ask, or every ask of the download it answered (`download`): a model or tool download,
+  // or a manual update check the user confirmed. A server the owner is checking (`checking`) is read where allowing
+  // the source would let it be.
   const final =
-    verdict.decision === "ask" && take(request.source)
+    verdict.decision === "ask" && answered(request.source)
       ? { ...verdict, decision: "allow" as const, reason: "You allowed this once." }
       : verdict.decision !== "allow" && verdict.allowable && state.checks.has(checkKey(request.source, request.url))
         ? { ...verdict, decision: "allow" as const, rule: "allowed-source" as const, reason: CHECKING }
@@ -302,6 +306,33 @@ export function grant(source: string, options: { readonly once: boolean } = { on
 /** Takes back what `grant` let through for `source`, so its next ask asks again. */
 export function revoke(source: string) {
   state.grants.delete(source)
+  const open = state.downloads.get(source)
+  if (open) open.granted = false
+}
+
+/**
+ * Opens one download of `source`, which may take several requests and redirects (a model's files, a release asset
+ * GitHub sends on to its asset host), and returns what closes it. While it is open, a one-time grant that answers one
+ * of its asks answers every later ask of `source`, so one Allow once lets the whole download through. Another download
+ * of `source` running at the same time shares that grant; once the last one closes, the next ask asks again.
+ */
+export function download(source: string) {
+  const open = state.downloads.get(source) ?? { active: 0, granted: false }
+  open.active += 1
+  state.downloads.set(source, open)
+  const closed = { done: false }
+  return () => {
+    if (closed.done) return
+    closed.done = true
+    open.active -= 1
+    if (open.active <= 0 && state.downloads.get(source) === open) state.downloads.delete(source)
+  }
+}
+
+/** Runs `run` as one download of `source` (see `download`). */
+export function downloading<T>(source: string, run: () => Promise<T>): Promise<T> {
+  const close = download(source)
+  return Promise.resolve().then(run).finally(close)
 }
 
 /**
@@ -318,9 +349,7 @@ export function checking<T>(source: string, origin: string | URL, run: () => Pro
     if (left > 0) return void state.checks.set(key, left)
     state.checks.delete(key)
   }
-  return Promise.resolve()
-    .then(run)
-    .finally(done)
+  return Promise.resolve().then(run).finally(done)
 }
 
 /**
@@ -663,6 +692,16 @@ const CHECKING = "You asked Vector to read this server."
 
 function checkKey(source: string | undefined, input: string | URL) {
   return `${source ?? ""} ${originOf(input)}`
+}
+
+// Whether the user answered an ask of `source`: a one-time grant left, or one that answered an ask of a download of
+// `source` that is still running.
+function answered(source: string) {
+  const open = state.downloads.get(source)
+  if (open?.granted) return true
+  if (!take(source)) return false
+  if (open) open.granted = true
+  return true
 }
 
 function take(source: string) {

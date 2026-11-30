@@ -26,6 +26,19 @@ export const labelled =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.provideService(Label, source))
 
+/**
+ * Runs an effect as one download of `source` (Egress.download), however many requests and redirects it makes, so one
+ * Allow once answers all of them.
+ */
+export const download =
+  (source: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => Egress.download(source)),
+      () => effect,
+      (close) => Effect.sync(close),
+    )
+
 /** Wraps any HttpClient built on FetchHttpClient so its requests are labelled. */
 export const make = (client: HttpClient.HttpClient) =>
   HttpClient.transform(client, (effect) =>

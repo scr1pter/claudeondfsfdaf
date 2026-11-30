@@ -138,6 +138,68 @@ describe("Egress.decide", () => {
     expect(download()).toBe("ask")
   })
 
+  test("answers every ask of one download with one grant, and asks again once it ends", () => {
+    Egress.configure(on())
+    const file = (name: string) =>
+      Egress.decide({ source: "embedding-model", url: `https://huggingface.co/m/resolve/r/${name}` }).decision
+    // A download that needs no answer takes no grant.
+    const unanswered = Egress.download("embedding-model")
+    expect(file("model.onnx")).toBe("ask")
+    unanswered()
+    Egress.grant("embedding-model", { once: true })
+    const close = Egress.download("embedding-model")
+    expect([file("model.onnx"), file("tokenizer.json"), file("tokenizer_config.json")]).toEqual([
+      "allow",
+      "allow",
+      "allow",
+    ])
+    // Another download of the source running at the same time shares the grant; closing one keeps it for the other.
+    const other = Egress.download("embedding-model")
+    close()
+    close()
+    expect(file("again.onnx")).toBe("allow")
+    other()
+    expect(file("model.onnx")).toBe("ask")
+    // Taken back, a running download asks again.
+    Egress.grant("embedding-model", { once: true })
+    const revoked = Egress.download("embedding-model")
+    expect(file("model.onnx")).toBe("allow")
+    Egress.revoke("embedding-model")
+    expect(file("tokenizer.json")).toBe("ask")
+    revoked()
+  })
+
+  test("lets a download's redirect through on the grant its first hop took", async () => {
+    Egress.configure(on())
+    const sent: string[] = []
+    // GitHub answers a release download with a redirect to its asset host.
+    const send: Egress.Send = async (input) => {
+      const url = input instanceof Request ? input.url : String(input)
+      sent.push(new URL(url).host)
+      return url.startsWith("https://github.com/")
+        ? new Response(null, {
+            status: 302,
+            headers: { location: "https://release-assets.githubusercontent.com/rg.tar.gz" },
+          })
+        : new Response("archive")
+    }
+    const release = () =>
+      Egress.fetch(
+        "ripgrep-download",
+        "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/rg.tar.gz",
+        {},
+        send,
+      )
+    Egress.grant("ripgrep-download", { once: true })
+    expect(await (await Egress.downloading("ripgrep-download", release)).text()).toBe("archive")
+    expect(sent).toEqual(["github.com", "release-assets.githubusercontent.com"])
+    // The grant answered that download only.
+    await expect(Egress.downloading("ripgrep-download", release)).rejects.toThrow(
+      "Vector asks before it downloads this",
+    )
+    expect(sent).toHaveLength(2)
+  })
+
   test("attributes each event to its session, and rolls helpers up into the session that launched them", () => {
     Egress.configure(on())
     const carried = { personal: 2, documents: 1, repository: 3 }
