@@ -157,4 +157,28 @@ describe("v2 location HttpApi", () => {
     })
     await reader.return(undefined)
   })
+
+  test("streams the engine's own events, as its API documents them, and keeps streaming after them", async () => {
+    await using tmp = await tmpdir({ git: true })
+    const response = await request("/api/event", tmp.path)
+    const reader = eventStream(response.body!)
+    expect((await readEvent(reader)).type).toBe("server.connected")
+
+    // A toast is an engine event the server package's own union does not list.
+    const toast = await request("/tui/show-toast", tmp.path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "hello from the engine", variant: "info" }),
+    })
+    expect(toast.status).toBe(200)
+    expect(await readEventType(reader, "tui.toast.show")).toMatchObject({
+      type: "tui.toast.show",
+      data: { message: "hello from the engine", variant: "info" },
+    })
+
+    const created = await request("/session", tmp.path, { method: "POST" })
+    expect(created.status).toBe(200)
+    expect(await readEventType(reader, "session.created")).toMatchObject({ type: "session.created" })
+    await reader.return(undefined)
+  })
 })
