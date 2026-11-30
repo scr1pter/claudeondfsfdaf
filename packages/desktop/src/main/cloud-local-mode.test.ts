@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { readdir } from "node:fs/promises"
 import path from "node:path"
+import ts from "typescript"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { supabaseSqlRunner } from "./cloud-migrations"
@@ -101,19 +102,62 @@ describe("Vector Cloud under Vector Local", () => {
   })
 
   test("every Vector Cloud request sends through the labelled fetch", async () => {
-    // A default of the plain fetch would leave a request unlabelled, which Vector Local blocks whatever is allowed.
+    // The plain fetch, called or passed on, would leave a request unlabelled, which Vector Local blocks whatever is
+    // allowed.
     const files = (await readdir(import.meta.dir)).filter(
       (file) => /^cloud-.*\.ts$/.test(file) && !file.includes(".test."),
     )
     const plain = (
       await Promise.all(
-        files.map(async (file) => {
-          const text = await Bun.file(path.join(import.meta.dir, file)).text()
-          return [...text.matchAll(/(?:=|\?\?|\()\s*fetch\b(?!\w)/g)].map(() => file)
-        }),
+        files.map(async (file) =>
+          plainFetches(file, await Bun.file(path.join(import.meta.dir, file)).text()).map((line) => `${file}:${line}`),
+        ),
       )
     ).flat()
     expect(files.length).toBeGreaterThan(10)
     expect(plain).toEqual([])
   })
+
+  test("the scan finds the plain fetch however it is written", () => {
+    const source = [
+      "const a = await fetch(url)", // 1
+      "return fetch(url, init)", // 2
+      "fetch(url).then(read)", // 3
+      "const b = (request = fetch) => request", // 4
+      "const c = options.request ?? fetch", // 5
+      "send({ request: fetch })", // 6
+      "send({ fetch })", // 7
+      "globalThis.fetch(url)", // 8
+      "// a plain fetch in a comment, and 'fetch' in a string", // 9
+      "Egress.fetch('vector-cloud', url)", // 10
+      "const d = { fetch: cloudFetch }", // 11
+      "cloudFetch(url)", // 12
+    ].join("\n")
+    expect(plainFetches("sample.ts", source)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  })
 })
+
+// The lines where a file names the global fetch: a call, a default, a value passed on, or globalThis.fetch. Another
+// object's fetch, such as Egress.fetch, and a property merely named fetch are not it; comments and strings never are.
+function plainFetches(file: string, text: string) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+  const names = (node: ts.Node): ts.Identifier[] => [
+    ...(ts.isIdentifier(node) && node.text === "fetch" && !otherFetch(node) ? [node] : []),
+    ...node.getChildren(source).flatMap(names),
+  ]
+  return names(source).map((node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)
+}
+
+function otherFetch(node: ts.Identifier) {
+  const parent = node.parent
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node)
+    return !["globalThis", "window", "self"].includes(parent.expression.getText())
+  return (
+    (ts.isPropertyAssignment(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isMethodSignature(parent)) &&
+    parent.name === node
+  )
+}
