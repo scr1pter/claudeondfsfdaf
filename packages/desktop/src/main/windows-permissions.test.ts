@@ -1,0 +1,108 @@
+import { afterAll, expect, mock, test } from "bun:test"
+
+// Every main window shares Electron's default session, which keeps one permission handler of each kind. Drive the
+// real createMainWindow() with inert native edges; no Electron process or OS window is created.
+const handlers: {
+  request?: (webContents: unknown, permission: string, callback: (allowed: boolean) => void, details: object) => void
+  check?: (webContents: unknown, permission: string, origin: string, details: object) => boolean
+} = {}
+const session = {
+  setPermissionRequestHandler: (fn: typeof handlers.request) => (handlers.request = fn),
+  setPermissionCheckHandler: (fn: typeof handlers.check) => (handlers.check = fn),
+  webRequest: { onHeadersReceived() {} },
+}
+const windows: FakeWindow[] = []
+class FakeWindow {
+  static getAllWindows = () => windows.filter((win) => !win.destroyed)
+  static getFocusedWindow = () => null
+  destroyed = false
+  listeners = new Map<string, (() => void)[]>()
+  webContents = {
+    id: windows.length + 1,
+    session,
+    setWindowOpenHandler() {},
+    on() {},
+    once() {},
+    setZoomFactor() {},
+    getZoomFactor: () => 1,
+    send() {},
+    isDestroyed: () => this.destroyed,
+    getURL: () => "oc://renderer/index.html",
+  }
+  constructor() {
+    windows.push(this)
+  }
+  on(event: string, fn: () => void) {
+    this.listeners.set(event, [...(this.listeners.get(event) ?? []), fn])
+  }
+  once(event: string, fn: () => void) {
+    this.on(event, fn)
+  }
+  close() {
+    this.destroyed = true
+    ;(this.listeners.get("closed") ?? []).forEach((fn) => fn())
+  }
+  isDestroyed() {
+    return this.destroyed
+  }
+  loadURL() {
+    return Promise.resolve()
+  }
+  setTitleBarOverlay() {}
+}
+mock.module("electron", () => ({
+  app: { getPath: () => "/nonexistent", isPackaged: false, isReady: () => true, emit() {} },
+  BrowserWindow: FakeWindow,
+  dialog: {},
+  net: {},
+  nativeImage: {},
+  nativeTheme: { shouldUseDarkColors: false },
+  protocol: { registerSchemesAsPrivileged() {}, isProtocolHandled: () => true },
+}))
+mock.module("electron-window-state", () => ({ default: () => ({ x: 0, y: 0, width: 1, height: 1, manage() {} }) }))
+mock.module("./logging", () => ({ exportDebugLogs() {}, write() {} }))
+const stored = new Map<string, unknown>()
+mock.module("./store", () => ({
+  getStore: () => ({
+    get: (key: string) => stored.get(key),
+    set: (key: string, value: unknown) => stored.set(key, value),
+  }),
+  removeStoreFile() {},
+}))
+const { createMainWindow } = await import("./windows")
+afterAll(() => mock.restore())
+
+const url = "oc://renderer/index.html"
+const microphone = (win: unknown) =>
+  new Promise<boolean>((resolve) =>
+    handlers.request?.((win as FakeWindow).webContents, "media", resolve, {
+      mediaTypes: ["audio"],
+      requestingUrl: url,
+    }),
+  )
+const allowed = (win: unknown, permission: string) =>
+  handlers.check?.((win as FakeWindow).webContents, permission, "oc://renderer", { requestingUrl: url })
+
+test("every open main window keeps microphone, notification and clipboard permission", async () => {
+  const first = createMainWindow("first")
+  const second = createMainWindow("second")
+
+  expect(await microphone(first)).toBe(true)
+  expect(allowed(first, "notifications")).toBe(true)
+  expect(allowed(first, "clipboard-sanitized-write")).toBe(true)
+  expect(await microphone(second)).toBe(true)
+  expect(allowed(second, "notifications")).toBe(true)
+
+  // Closing the newest window leaves the older one with its permissions, and the closed one gets none.
+  ;(second as unknown as FakeWindow).close()
+  expect(await microphone(first)).toBe(true)
+  expect(allowed(first, "notifications")).toBe(true)
+  expect(await microphone(second)).toBe(false)
+  expect(allowed(second, "notifications")).toBe(false)
+})
+
+test("a webContents that is not a main window gets no renderer permission", async () => {
+  const other = { webContents: { id: 999 } }
+  expect(await microphone(other)).toBe(false)
+  expect(allowed(other, "notifications")).toBe(false)
+})
