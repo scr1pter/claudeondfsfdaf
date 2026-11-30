@@ -9,6 +9,7 @@ import {
   canAlwaysAllowPermission,
   cloudPermissionDetails,
   computerPermissionDetails,
+  terminalPermissionDetails,
   workflowAsk,
   workflowPlanLines,
   type WorkflowAsk,
@@ -312,6 +313,25 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                 icon: "◇",
                 title: workflow.plan ? `Run workflow ${sanitizeTerminalText(workflow.plan.title)}` : "Run a workflow",
                 body: <WorkflowBody ask={workflow} patterns={props.request.patterns ?? []} />,
+              }
+            }
+
+            const terminal = terminalPermissionDetails(props.request)
+            if (terminal) {
+              return {
+                icon: "#",
+                title: terminal.title,
+                body: (
+                  <box paddingLeft={1} flexDirection="column" gap={1}>
+                    <For each={terminal.lines}>
+                      {(line) => (
+                        <text fg={theme.text} wrapMode="word">
+                          {line}
+                        </text>
+                      )}
+                    </For>
+                  </box>
+                ),
               }
             }
 
