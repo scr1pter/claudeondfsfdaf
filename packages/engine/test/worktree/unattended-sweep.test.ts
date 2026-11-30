@@ -1,5 +1,5 @@
 import { afterEach, describe, expect } from "bun:test"
-import { lstat, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Layer } from "effect"
@@ -358,6 +358,8 @@ describe("Worktree.sweepUnattended", () => {
         expect(yield* sweep()).toEqual([])
         expect(yield* Effect.promise(() => present(path.join(outside, "keep.txt")))).toBe(true)
         expect(yield* Effect.promise(() => present(linked))).toBe(true)
+        // A link goes by unlink: on Windows, Bun's rm fails on a junction (EFAULT).
+        yield* Effect.promise(() => unlink(linked))
         yield* Effect.promise(() => rm(f.root, { recursive: true, force: true }))
 
         // The project's folder for jobs is a link, holding an old job folder.
@@ -368,7 +370,7 @@ describe("Worktree.sweepUnattended", () => {
         expect(yield* sweep()).toEqual([])
         expect(yield* Effect.promise(() => present(job))).toBe(true)
         expect(yield* Effect.promise(() => present(path.join(outside, "keep.txt")))).toBe(true)
-        yield* Effect.promise(() => rm(f.root, { force: true, recursive: false }))
+        yield* Effect.promise(() => unlink(f.root))
       }),
     { git: true },
   )
