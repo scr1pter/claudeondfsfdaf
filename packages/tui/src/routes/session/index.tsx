@@ -49,6 +49,7 @@ import { useDialog } from "../../ui/dialog"
 import { DialogAlert } from "../../ui/dialog-alert"
 import { TodoItem } from "../../component/todo-item"
 import { DialogMessage } from "./dialog-message"
+import { revertSession } from "./revert"
 import type { PromptInfo } from "../../component/prompt/history"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { DialogTimeline } from "./dialog-timeline"
@@ -632,18 +633,18 @@ export function Session() {
       },
       run: async () => {
         const status = sync.data.session_status?.[route.sessionID]
-        if (status?.type !== "idle") await sdk.client.session.abort({ sessionID: route.sessionID }).catch(() => {})
         const revert = session()?.revert?.messageID
         const message = messages().findLast((x) => (!revert || x.id < revert) && x.role === "user")
         if (!message) return
-        void sdk.client.session
-          .revert({
-            sessionID: route.sessionID,
-            messageID: message.id,
-          })
-          .then(() => {
-            toBottom()
-          })
+        dialog.clear()
+        const refused = await revertSession(sdk.client, {
+          sessionID: route.sessionID,
+          messageID: message.id,
+          busy: status?.type !== "idle",
+        })
+        // The composer gets the message back only once the undo happened, so a refused one is not resent by mistake.
+        if (refused) return toast.show({ variant: "error", message: refused, duration: 5000 })
+        toBottom()
         const parts = sync.data.part[message.id]
         prompt?.set(
           parts.reduce(
@@ -657,7 +658,6 @@ export function Session() {
             { input: "", parts: [] as PromptInfo["parts"] },
           ),
         )
-        dialog.clear()
       },
     },
     {
@@ -668,22 +668,19 @@ export function Session() {
       slash: {
         name: "redo",
       },
-      run: () => {
+      run: async () => {
         dialog.clear()
         const messageID = session()?.revert?.messageID
         if (!messageID) return
         const message = messages().find((x) => x.role === "user" && x.id > messageID)
-        if (!message) {
-          void sdk.client.session.unrevert({
-            sessionID: route.sessionID,
-          })
-          prompt?.set({ input: "", parts: [] })
-          return
-        }
-        void sdk.client.session.revert({
+        // With no later message to stop at, redo undoes the whole revert.
+        const refused = await revertSession(sdk.client, {
           sessionID: route.sessionID,
-          messageID: message.id,
+          messageID: message?.id,
+          busy: false,
         })
+        if (refused) return toast.show({ variant: "error", message: refused, duration: 5000 })
+        if (!message) prompt?.set({ input: "", parts: [] })
       },
     },
     {

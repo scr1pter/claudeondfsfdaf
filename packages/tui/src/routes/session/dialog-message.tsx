@@ -6,6 +6,8 @@ import { useRoute } from "../../context/route"
 import { useClipboard } from "../../context/clipboard"
 import type { PromptInfo } from "../../component/prompt/history"
 import { stripPromptPartIDs as strip } from "../../prompt/part"
+import { useToast } from "../../ui/toast"
+import { revertSession } from "./revert"
 
 export function DialogMessage(props: {
   messageID: string
@@ -17,6 +19,7 @@ export function DialogMessage(props: {
   const message = createMemo(() => sync.data.message[props.sessionID]?.find((x) => x.id === props.messageID))
   const route = useRoute()
   const clipboard = useClipboard()
+  const toast = useToast()
 
   return (
     <DialogSelect
@@ -26,14 +29,17 @@ export function DialogMessage(props: {
           title: "Revert",
           value: "session.revert",
           description: "undo messages and file changes",
-          onSelect: (dialog) => {
+          onSelect: async (dialog) => {
             const msg = message()
             if (!msg) return
 
-            void sdk.client.session.revert({
+            dialog.clear()
+            const refused = await revertSession(sdk.client, {
               sessionID: props.sessionID,
               messageID: msg.id,
+              busy: (sync.data.session_status?.[props.sessionID]?.type ?? "idle") !== "idle",
             })
+            if (refused) return toast.show({ variant: "error", message: refused, duration: 5000 })
 
             if (props.setPrompt) {
               const parts = sync.data.part[msg.id]
@@ -49,8 +55,6 @@ export function DialogMessage(props: {
               )
               props.setPrompt(promptInfo)
             }
-
-            dialog.clear()
           },
         },
         {
