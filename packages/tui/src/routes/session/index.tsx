@@ -637,27 +637,27 @@ export function Session() {
         const message = messages().findLast((x) => (!revert || x.id < revert) && x.role === "user")
         if (!message) return
         dialog.clear()
-        const refused = await revertSession(sdk.client, {
+        await revertSession(sdk.client, {
           sessionID: route.sessionID,
           messageID: message.id,
           busy: status?.type !== "idle",
+          toast,
+          done: () => {
+            toBottom()
+            prompt?.set(
+              sync.data.part[message.id].reduce(
+                (agg, part) => {
+                  if (part.type === "text") {
+                    if (!part.synthetic) agg.input += part.text
+                  }
+                  if (part.type === "file") agg.parts.push(part)
+                  return agg
+                },
+                { input: "", parts: [] as PromptInfo["parts"] },
+              ),
+            )
+          },
         })
-        // The composer gets the message back only once the undo happened, so a refused one is not resent by mistake.
-        if (refused) return toast.show({ variant: "error", message: refused, duration: 5000 })
-        toBottom()
-        const parts = sync.data.part[message.id]
-        prompt?.set(
-          parts.reduce(
-            (agg, part) => {
-              if (part.type === "text") {
-                if (!part.synthetic) agg.input += part.text
-              }
-              if (part.type === "file") agg.parts.push(part)
-              return agg
-            },
-            { input: "", parts: [] as PromptInfo["parts"] },
-          ),
-        )
       },
     },
     {
@@ -673,14 +673,14 @@ export function Session() {
         const messageID = session()?.revert?.messageID
         if (!messageID) return
         const message = messages().find((x) => x.role === "user" && x.id > messageID)
-        // With no later message to stop at, redo undoes the whole revert.
-        const refused = await revertSession(sdk.client, {
+        // With no later message to stop at, redo undoes the whole revert, which leaves nothing to send again.
+        await revertSession(sdk.client, {
           sessionID: route.sessionID,
           messageID: message?.id,
           busy: false,
+          toast,
+          done: message ? undefined : () => prompt?.set({ input: "", parts: [] }),
         })
-        if (refused) return toast.show({ variant: "error", message: refused, duration: 5000 })
-        if (!message) prompt?.set({ input: "", parts: [] })
       },
     },
     {

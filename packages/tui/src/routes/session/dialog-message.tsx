@@ -34,27 +34,25 @@ export function DialogMessage(props: {
             if (!msg) return
 
             dialog.clear()
-            const refused = await revertSession(sdk.client, {
+            await revertSession(sdk.client, {
               sessionID: props.sessionID,
               messageID: msg.id,
               busy: (sync.data.session_status?.[props.sessionID]?.type ?? "idle") !== "idle",
+              toast,
+              done: () =>
+                props.setPrompt?.(
+                  sync.data.part[msg.id].reduce(
+                    (agg, part) => {
+                      if (part.type === "text") {
+                        if (!part.synthetic) agg.input += part.text
+                      }
+                      if (part.type === "file") agg.parts.push(strip(part))
+                      return agg
+                    },
+                    { input: "", parts: [] as PromptInfo["parts"] },
+                  ),
+                ),
             })
-            if (refused) return toast.show({ variant: "error", message: refused, duration: 5000 })
-
-            if (props.setPrompt) {
-              const parts = sync.data.part[msg.id]
-              const promptInfo = parts.reduce(
-                (agg, part) => {
-                  if (part.type === "text") {
-                    if (!part.synthetic) agg.input += part.text
-                  }
-                  if (part.type === "file") agg.parts.push(strip(part))
-                  return agg
-                },
-                { input: "", parts: [] as PromptInfo["parts"] },
-              )
-              props.setPrompt(promptInfo)
-            }
           },
         },
         {
