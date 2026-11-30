@@ -598,7 +598,8 @@ export interface Interface {
   readonly trustedPath: (path: string) => Effect.Effect<string | undefined>
   readonly waitForDependencies: () => Effect.Effect<void>
   readonly trust: () => Effect.Effect<TrustStatus>
-  readonly approve: () => Effect.Effect<void>
+  /** Whether it approved: settings changed since they were loaded are not, as nobody was shown them. */
+  readonly approve: () => Effect.Effect<boolean>
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
@@ -2647,8 +2648,20 @@ const layer = Layer.effect(
     const approve = Effect.fn("Config.approve")(function* () {
       // A defect, which POST /config/trust answers with its bodiless 400; `vector trust approve` refuses first.
       if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
-      yield* InstanceState.useEffect(state, (s) =>
-        Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, s.trust)),
+      return yield* InstanceState.useEffect(state, (s) =>
+        Effect.promise(async () => {
+          // What was loaded is what gets approved, and only while it is still what is on disk: the next load reads the
+          // files as they are now, so approving the old ones reported trust for settings that stayed ignored.
+          const changed =
+            WorkspaceTrust.unavailableReason(s.trust) === undefined &&
+            (await WorkspaceTrust.snapshot(s.trustInputWorkspace, s.trustInputs).then(
+              (current) => current.fingerprint !== s.trust.fingerprint,
+              () => true,
+            ))
+          if (changed) return false
+          await WorkspaceTrust.approve(Global.Path.state, s.trust)
+          return true
+        }),
       )
     })
 

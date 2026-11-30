@@ -44,6 +44,14 @@ const disposeIdleInstances = Effect.fnUntraced(function* (store: InstanceStore.I
   const background = yield* Effect.serviceOption(BackgroundJob.Service)
   const statuses = yield* Effect.serviceOption(SessionStatus.Service)
   if (Option.isNone(background) || Option.isNone(statuses)) return yield* store.disposeAll()
+  yield* Effect.forEach(yield* store.loaded(), (ctx) => disposeWhenIdle(store, ctx), { discard: true })
+})
+
+// The same wait for one instance, for a reload that only brings new settings to its folder, such as approving its trust.
+export const disposeWhenIdle = Effect.fnUntraced(function* (store: InstanceStore.Interface, ctx: InstanceContext) {
+  const background = yield* Effect.serviceOption(BackgroundJob.Service)
+  const statuses = yield* Effect.serviceOption(SessionStatus.Service)
+  if (Option.isNone(background) || Option.isNone(statuses)) return yield* store.dispose(ctx)
   const busy = (ctx: InstanceContext) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
@@ -58,14 +66,8 @@ const disposeIdleInstances = Effect.fnUntraced(function* (store: InstanceStore.I
       // A session waiting to retry a failed provider call is waiting on settings like the ones this reload brings.
       return [...(yield* statuses.value.list()).values()].some((status) => status.type !== "retry")
     }).pipe(Effect.provideService(InstanceRef, ctx))
-  yield* Effect.forEach(
-    yield* store.loaded(),
-    Effect.fnUntraced(function* (ctx) {
-      if (!(yield* busy(ctx))) return yield* store.dispose(ctx)
-      yield* deferDispose(store, ctx, busy)
-    }),
-    { discard: true },
-  )
+  if (!(yield* busy(ctx))) return yield* store.dispose(ctx)
+  yield* deferDispose(store, ctx, busy)
 })
 
 // How long a finished background subagent's report takes to reach its parent session: the batching window for reports

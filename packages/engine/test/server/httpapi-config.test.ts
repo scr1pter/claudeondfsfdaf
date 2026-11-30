@@ -4,8 +4,13 @@ import { Server } from "../../src/server/server"
 import { Effect, Fiber } from "effect"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
-import { it } from "../lib/effect"
+import { it, pollWithTimeout } from "../lib/effect"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
+import { AppRuntime, type AppServices } from "@/effect/app-runtime"
+import { Permission } from "@/permission"
+import { InstanceStore } from "@/project/instance-store"
+import { SessionID } from "@/session/schema"
+import { SessionStatus } from "@/session/status"
 import { waitGlobalBusEvent } from "./global-bus"
 
 function app() {
@@ -18,6 +23,12 @@ function waitDisposed(directory: string) {
     predicate: (event) => event.payload.type === "server.instance.disposed" && event.directory === directory,
   })
 }
+
+/** Runs in the server's own instance of `directory`, the one its routes use. */
+const inFolder = <A, E>(directory: string, effect: Effect.Effect<A, E, AppServices>) =>
+  Effect.promise(() =>
+    AppRuntime.runPromiseExit(InstanceStore.Service.use((store) => store.provide({ directory }, effect))),
+  )
 
 const tmpdirEffect = (options: Parameters<typeof tmpdir>[0]) =>
   Effect.acquireRelease(
@@ -60,6 +71,98 @@ describe("config HttpApi", () => {
       expect(approved).toMatchObject({ status: 200, body: { trusted: true, ignored: false } })
       yield* Fiber.join(disposed)
       expect((yield* request("/config")).body.model).toBe("test/project-model")
+    }),
+  )
+
+  // Approving reloads the folder so the trusted settings apply. Reloading under a running session stopped its turn and
+  // failed its pending ask as if the user had rejected it.
+  it.live(
+    "approving trust while a session works keeps its pending ask and reloads once the session is idle",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({ config: { model: "test/project-model", formatter: false }, trusted: false })
+      const request = (route: string, init: RequestInit = {}) =>
+        Effect.promise(async () => {
+          const response = await app().request(route, {
+            ...init,
+            headers: { "content-type": "application/json", "x-vector-directory": tmp.path },
+          })
+          return { status: response.status, body: await response.json() }
+        })
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      const session = SessionID.make("ses_trust_while_busy")
+      yield* inFolder(
+        tmp.path,
+        SessionStatus.Service.use((statuses) => statuses.set(session, { type: "busy" })),
+      )
+      const asked = yield* inFolder(
+        tmp.path,
+        Permission.Service.use((permission) =>
+          permission.ask({
+            sessionID: session,
+            permission: "bash",
+            patterns: ["ls"],
+            always: ["ls"],
+            metadata: {},
+            ruleset: [],
+          }),
+        ),
+      ).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* pollWithTimeout(
+        request("/permission").pipe(Effect.map((listed) => (listed.body.length === 1 ? true : undefined))),
+        "the ask never reached the folder",
+      )
+
+      const approved = yield* request("/config/trust", { method: "POST" })
+      expect(approved).toMatchObject({ status: 200, body: { trusted: true, ignored: false } })
+      // The same instance still holds the session's ask: nothing was torn down under it.
+      expect((yield* request("/permission")).body).toHaveLength(1)
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* inFolder(
+        tmp.path,
+        SessionStatus.Service.use((statuses) => statuses.set(session, { type: "idle" })),
+      )
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      yield* Fiber.join(asked)
+    }),
+  )
+
+  // Approval covers what the folder loaded. When vector.json changed since, the reply said trusted while the reload
+  // read the new file, found it unapproved and ignored it again.
+  it.live(
+    "does not report trust for settings that changed after the folder loaded them",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({ config: { model: "test/project-model", formatter: false }, trusted: false })
+      const request = (route: string, init: RequestInit = {}) =>
+        Effect.promise(async () => {
+          const response = await app().request(route, {
+            ...init,
+            headers: { "content-type": "application/json", "x-vector-directory": tmp.path },
+          })
+          return { status: response.status, body: await response.json() }
+        })
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      yield* Effect.promise(() =>
+        Bun.write(
+          path.join(tmp.path, "vector.json"),
+          JSON.stringify({ $schema: "https://vectordev.ai/config.json", model: "test/edited-model", formatter: false }),
+        ),
+      )
+
+      const reloaded = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      const refused = yield* request("/config/trust", { method: "POST" })
+      expect(refused).toMatchObject({ status: 200, body: { trusted: false, ignored: true } })
+      yield* Fiber.join(reloaded)
+      // The folder now holds the edited settings, still waiting for an answer.
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* request("/config")).body.model).not.toBe("test/edited-model")
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      const approved = yield* request("/config/trust", { method: "POST" })
+      expect(approved).toMatchObject({ status: 200, body: { trusted: true, ignored: false } })
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config")).body.model).toBe("test/edited-model")
     }),
   )
 

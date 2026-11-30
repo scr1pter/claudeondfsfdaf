@@ -69,11 +69,13 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       }
     })
 
-    // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect.
+    // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect, once no
+    // work runs there. Settings changed since the load are not approved: the reply says untrusted, and the reload reads
+    // them so they can be asked about.
     const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* () {
       if (Flag.VECTOR_PURE) return yield* new HttpApiError.BadRequest({})
       yield* configSvc.approve().pipe(Effect.catchDefect(() => Effect.fail(new HttpApiError.BadRequest({}))))
-      yield* markInstanceForDisposal(yield* InstanceState.context)
+      yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
       return yield* trust()
     })
 
@@ -101,7 +103,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         shown: ctx.payload.files,
       })
       if (result.refused) return yield* new HttpApiError.Conflict({})
-      yield* markInstanceForDisposal(yield* InstanceState.context)
+      yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
       return { approved: result.approved.length }
     })
 
