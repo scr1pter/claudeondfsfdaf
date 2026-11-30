@@ -1,5 +1,6 @@
 export * as Egress from "./egress"
 
+import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { isMainThread, threadId } from "node:worker_threads"
 import { Context, Effect, Layer } from "effect"
@@ -74,6 +75,9 @@ export type LogOptions = { readonly directory: string; readonly retainDays?: num
 /** The fetch a labelled request's hops go through. */
 export type Send = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
+/** One download of a source (`download`): whether a one-time grant answered one of its asks, and whether it is open. */
+export type Download = { readonly source: string; granted: boolean; open: boolean }
+
 /** Unlabelled blocks and the blocks a user caused are told once per source in this window. */
 export const NOTICE_WINDOW = 10 * 60 * 1000
 
@@ -128,8 +132,8 @@ type State = {
   noticed: Map<string, number>
   /** One-time grants left by source; Infinity for a grant that lasts while this process runs. */
   grants: Map<string, number>
-  /** The downloads of a source running now (`download`), and whether a grant answered one of their asks. */
-  downloads: Map<string, { active: number; granted: boolean }>
+  /** The downloads running now (`download`), which `revoke` reaches. */
+  downloads: Set<Download>
   /** Origins a source may read while the owner checks a server there (`checking`), counted by "source origin". */
   checks: Map<string, number>
   totals: Map<string, Totals>
@@ -138,7 +142,8 @@ type State = {
 // One state per thread, shared by every copy of this module a bundle or a test loads, as the guard reads it.
 const KEY = Symbol.for("vector.egress.state")
 const CHANNEL = "vector.egress"
-const holder = globalThis as unknown as { [KEY]?: State }
+const DOWNLOAD = Symbol.for("vector.egress.download")
+const holder = globalThis as unknown as { [KEY]?: State; [DOWNLOAD]?: AsyncLocalStorage<Download | undefined> }
 const state: State = (holder[KEY] ??= {
   policy: LocalPolicy.OFF,
   version: [0, threadId],
@@ -149,10 +154,12 @@ const state: State = (holder[KEY] ??= {
   noticeListeners: new Set(),
   noticed: new Map(),
   grants: new Map(),
-  downloads: new Map(),
+  downloads: new Set(),
   checks: new Map(),
   totals: new Map(),
 })
+// The download the code running now belongs to (`within`), shared by every copy of this module like the state.
+const running = (holder[DOWNLOAD] ??= new AsyncLocalStorage<Download | undefined>())
 
 export function policy() {
   return state.policy
@@ -310,36 +317,42 @@ export function granted(source: string) {
   return (state.grants.get(source) ?? 0) > 0
 }
 
-/** Takes back what `grant` let through for `source`, so its next ask asks again. */
+/** Takes back what `grant` let through for `source`, so its next ask asks again, in a download running now too. */
 export function revoke(source: string) {
   state.grants.delete(source)
-  const open = state.downloads.get(source)
-  if (open) open.granted = false
+  state.downloads.forEach((item) => {
+    if (item.source === source) item.granted = false
+  })
 }
 
 /**
  * Opens one download of `source`, which may take several requests and redirects (a model's files, a release asset
- * GitHub sends on to its asset host), and returns what closes it. While it is open, a one-time grant that answers one
- * of its asks answers every later ask of `source`, so one Allow once lets the whole download through. Another download
- * of `source` running at the same time shares that grant; once the last one closes, the next ask asks again.
+ * GitHub sends on to its asset host, an install's registry and git host). The asks made `within` it are its own: a
+ * one-time grant that answers one of them answers every later one until it is closed, so one Allow once lets the whole
+ * download through, and only that download. Another download of `source` running at the same time asks for itself.
  */
-export function download(source: string) {
-  const open = state.downloads.get(source) ?? { active: 0, granted: false }
-  open.active += 1
-  state.downloads.set(source, open)
-  const closed = { done: false }
-  return () => {
-    if (closed.done) return
-    closed.done = true
-    open.active -= 1
-    if (open.active <= 0 && state.downloads.get(source) === open) state.downloads.delete(source)
-  }
+export function download(source: string): Download {
+  const opened = { source, granted: false, open: true }
+  state.downloads.add(opened)
+  return opened
 }
 
-/** Runs `run` as one download of `source` (see `download`). */
+/** Closes a download `download` opened: an ask still made within it asks again. */
+export function close(opened: Download) {
+  opened.open = false
+  opened.granted = false
+  state.downloads.delete(opened)
+}
+
+/** Runs `run` within `opened`, or within no download, whatever it runs in now. */
+export function within<T>(opened: Download | undefined, run: () => T): T {
+  return running.run(opened, run)
+}
+
+/** Runs `run` as one download of `source` (see `download`), closed once it settles. */
 export function downloading<T>(source: string, run: () => Promise<T>): Promise<T> {
-  const close = download(source)
-  return Promise.resolve().then(run).finally(close)
+  const opened = download(source)
+  return within(opened, () => Promise.resolve().then(run)).finally(() => close(opened))
 }
 
 /**
@@ -702,13 +715,14 @@ function checkKey(source: string | undefined, input: string | URL) {
   return `${source ?? ""} ${originOf(input)}`
 }
 
-// Whether the user answered an ask of `source`: a one-time grant left, or one that answered an ask of a download of
-// `source` that is still running.
+// Whether the user answered an ask of `source`: a one-time grant left, or one that answered an earlier ask of the open
+// download of `source` this ask is made within. Another download's grant never answers it.
 function answered(source: string) {
-  const open = state.downloads.get(source)
-  if (open?.granted) return true
+  const now = running.getStore()
+  const current = now?.source === source && now.open ? now : undefined
+  if (current?.granted) return true
   if (!take(source)) return false
-  if (open) open.granted = true
+  if (current) current.granted = true
   return true
 }
 

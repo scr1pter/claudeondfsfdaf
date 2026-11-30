@@ -10,10 +10,11 @@ import { LocalSources } from "./sources"
 
 // The Effect HttpClient for Vector Local: FetchHttpClient, with each request labelled by the registry source its call
 // site provides (`Label`) and attributed by the fiber's EgressAttribution.Reference, which is copied into a scope
-// around the request. A labelled request goes through Egress.fetch, which decides and logs every hop before it is made
-// (a model call never follows a redirect), and still sends through whichever fetch the caller provides, such as
-// WebFetchRequest's pinned one. An unlabelled request goes straight to that fetch, where the backstop guard decides it
-// as purpose `unknown`. Nothing about the label or the session is written into a request's headers.
+// around the request with the download it is made within (`Download`). A labelled request goes through Egress.fetch,
+// which decides and logs every hop before it is made (a model call never follows a redirect), and still sends through
+// whichever fetch the caller provides, such as WebFetchRequest's pinned one. An unlabelled request goes straight to
+// that fetch, where the backstop guard decides it as purpose `unknown`. Nothing about the label or the session is
+// written into a request's headers.
 
 /** The registry source (LocalSources) the requests of an effect are for. */
 export const Label = Context.Reference<string | undefined>("@vector/EgressHttpClient/Label", {
@@ -26,17 +27,22 @@ export const labelled =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(Effect.provideService(Label, source))
 
+/** The download (Egress.download) an effect's HTTP requests are made within, if any. */
+export const Download = Context.Reference<Egress.Download | undefined>("@vector/EgressHttpClient/Download", {
+  defaultValue: () => undefined,
+})
+
 /**
  * Runs an effect as one download of `source` (Egress.download), however many requests and redirects it makes, so one
- * Allow once answers all of them.
+ * Allow once answers all of them and no other download's.
  */
 export const download =
   (source: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.acquireUseRelease(
       Effect.sync(() => Egress.download(source)),
-      () => effect,
-      (close) => Effect.sync(close),
+      (opened) => effect.pipe(Effect.provideService(Download, opened)),
+      (opened) => Effect.sync(() => Egress.close(opened)),
     )
 
 /** Wraps any HttpClient built on FetchHttpClient so its requests are labelled. */
@@ -45,13 +51,18 @@ export const make = (client: HttpClient.HttpClient) =>
     Effect.gen(function* () {
       const source = yield* Label
       const attribution = yield* EgressAttribution.Reference
+      const download = yield* Download
       // The caller's own fetch when it provided one. FetchHttpClient's default is the global fetch as it was when first
       // read, so without one the global fetch is read at each request, past whatever wraps it now.
       const provided = Context.getOrUndefined(yield* Effect.context<never>(), FetchHttpClient.Fetch)
       const inner: Egress.Send = provided ?? ((input, init) => globalThis.fetch(input, init))
+      // The fiber's download, set around the request: a fiber can resume in the async context another fiber left, so
+      // the download a request is made within is never read from there.
       const fetch = ((input, init) =>
-        EgressAttribution.run(attribution ?? {}, () =>
-          source ? Egress.fetch(source, input, init, inner) : inner(input, init),
+        Egress.within(download, () =>
+          EgressAttribution.run(attribution ?? {}, () =>
+            source ? Egress.fetch(source, input, init, inner) : inner(input, init),
+          ),
         )) as typeof globalThis.fetch
       // Bun's fetch has a preconnect the wrapped one keeps; Node's types have none, so it is copied untyped.
       Object.assign(fetch, {

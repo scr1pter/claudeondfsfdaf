@@ -144,29 +144,43 @@ describe("Egress.decide", () => {
       Egress.decide({ source: "embedding-model", url: `https://huggingface.co/m/resolve/r/${name}` }).decision
     // A download that needs no answer takes no grant.
     const unanswered = Egress.download("embedding-model")
-    expect(file("model.onnx")).toBe("ask")
-    unanswered()
+    expect(Egress.within(unanswered, () => file("model.onnx"))).toBe("ask")
+    Egress.close(unanswered)
     Egress.grant("embedding-model", { once: true })
-    const close = Egress.download("embedding-model")
-    expect([file("model.onnx"), file("tokenizer.json"), file("tokenizer_config.json")]).toEqual([
-      "allow",
-      "allow",
-      "allow",
-    ])
-    // Another download of the source running at the same time shares the grant; closing one keeps it for the other.
-    const other = Egress.download("embedding-model")
-    close()
-    close()
-    expect(file("again.onnx")).toBe("allow")
-    other()
+    const opened = Egress.download("embedding-model")
+    expect(
+      Egress.within(opened, () => [file("model.onnx"), file("tokenizer.json"), file("tokenizer_config.json")]),
+    ).toEqual(["allow", "allow", "allow"])
+    // Outside it, and in it once it is closed, the next ask asks again.
     expect(file("model.onnx")).toBe("ask")
+    Egress.close(opened)
+    expect(Egress.within(opened, () => file("again.onnx"))).toBe("ask")
     // Taken back, a running download asks again.
     Egress.grant("embedding-model", { once: true })
     const revoked = Egress.download("embedding-model")
-    expect(file("model.onnx")).toBe("allow")
+    expect(Egress.within(revoked, () => file("model.onnx"))).toBe("allow")
     Egress.revoke("embedding-model")
-    expect(file("tokenizer.json")).toBe("ask")
-    revoked()
+    expect(Egress.within(revoked, () => file("tokenizer.json"))).toBe("ask")
+    Egress.close(revoked)
+  })
+
+  test("answers the asks of the download that took a grant only, never another running at the same time", async () => {
+    Egress.configure(on())
+    const ask = (url: string) => Egress.decide({ source: "lsp-install", url }).decision
+    const installed = Promise.withResolvers<void>()
+    // One Allow once for language server installs: gopls's install takes it and is still running when rubocop's asks.
+    Egress.grant("lsp-install", { once: true })
+    const gopls = Egress.downloading("lsp-install", async () => {
+      const first = ask("https://proxy.golang.org/")
+      await installed.promise
+      return [first, ask("https://proxy.golang.org/golang.org/x/tools/gopls/@v/list")]
+    })
+    const rubocop = Egress.downloading("lsp-install", async () => ask("https://rubygems.org/"))
+    expect(await rubocop).toBe("ask")
+    installed.resolve()
+    expect(await gopls).toEqual(["allow", "allow"])
+    // The grant answered gopls's install only.
+    expect(await Egress.downloading("lsp-install", async () => ask("https://proxy.golang.org/"))).toBe("ask")
   })
 
   test("lets a download's redirect through on the grant its first hop took", async () => {

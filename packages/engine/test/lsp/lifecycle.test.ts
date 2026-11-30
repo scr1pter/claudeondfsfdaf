@@ -163,6 +163,54 @@ describe("LSP service lifecycle", () => {
     { trusted: true, config: { lsp: true } },
   )
 
+  it.instance(
+    "lets one Allow once through for the language server install that took it, not another starting at the same time",
+    () =>
+      LSP.Service.use((lsp) =>
+        Effect.gen(function* () {
+          const directory = (yield* TestInstance).directory
+          const asked: Record<string, string> = {}
+          const goplsAsked = Promise.withResolvers<void>()
+          const installed = Promise.withResolvers<void>()
+          // No real installer runs. Each install gate decides lsp-install as server.ts's do, and gopls's install is
+          // still running when rubocop's asks.
+          const gopls = spyOn(LSPServer.Gopls, "spawn").mockImplementation(async () => {
+            asked.gopls = Egress.decide({ source: "lsp-install", url: "https://proxy.golang.org/" }).decision
+            goplsAsked.resolve()
+            await installed.promise
+            return undefined
+          })
+          const rubocop = spyOn(LSPServer.Rubocop, "spawn").mockImplementation(async () => {
+            await goplsAsked.promise
+            asked.rubocop = Egress.decide({ source: "lsp-install", url: "https://rubygems.org/" }).decision
+            installed.resolve()
+            return undefined
+          })
+          yield* Effect.gen(function* () {
+            Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+            Egress.grant("lsp-install", { once: true })
+            yield* Effect.all(
+              [lsp.touchFile(path.join(directory, "main.go")), lsp.touchFile(path.join(directory, "app.rb"))],
+              {
+                concurrency: "unbounded",
+              },
+            )
+            expect(asked).toEqual({ gopls: "allow", rubocop: "ask" })
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                gopls.mockRestore()
+                rubocop.mockRestore()
+                Egress.revoke("lsp-install")
+                Egress.configure(LocalPolicy.OFF)
+              }),
+            ),
+          )
+        }),
+      ),
+    { trusted: true, config: { lsp: true } },
+  )
+
   it.instance("multiple init() calls are idempotent", () =>
     LSP.Service.use((lsp) =>
       Effect.gen(function* () {
