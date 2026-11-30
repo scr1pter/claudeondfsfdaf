@@ -6,6 +6,7 @@ import path from "path"
 import { pathToFileURL, fileURLToPath } from "url"
 import * as LSPServer from "./server"
 import { Config } from "@/config/config"
+import { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { Process } from "@/util/process"
 import { spawn as lspspawn } from "./launch"
 import { Effect, Layer, Context, Schema } from "effect"
@@ -214,6 +215,17 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@vector/LSP") {}
 
+/**
+ * Language servers stay off in an isolated task workspace unless `sizing.subagents.isolation.lsp` turns them on. The
+ * tool registry reads the same rule, so the lsp tool is not offered where no server can start.
+ */
+export function offInTaskWorkspace(cfg: Pick<ConfigV1.Info, "sizing">, ctx: { directory: string; worktree: string }) {
+  return (
+    (TaskPlace.isTaskDirectory(ctx.directory) || TaskPlace.isTaskDirectory(ctx.worktree)) &&
+    cfg.sizing?.subagents?.isolation?.lsp !== true
+  )
+}
+
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -229,10 +241,7 @@ const layer = Layer.effect(
 
         if (!cfg.lsp) {
           yield* Effect.logInfo("all LSPs are disabled")
-        } else if (
-          (TaskPlace.isTaskDirectory(ctx.directory) || TaskPlace.isTaskDirectory(ctx.worktree)) &&
-          cfg.sizing?.subagents?.isolation?.lsp !== true
-        ) {
+        } else if (offInTaskWorkspace(cfg, ctx)) {
           yield* Effect.logInfo("LSP servers stay off in isolated task workspaces")
         } else if (!(yield* config.trust()).trusted) {
           // Language servers run the project's own code: binaries under its node_modules/.bin, its tsserver and

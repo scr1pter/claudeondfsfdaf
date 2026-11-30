@@ -23,6 +23,8 @@ import { Session } from "@/session/session"
 import { Plugin } from "@/plugin"
 import { Agent } from "@/agent/agent"
 import { InstanceState } from "@/effect/instance-state"
+import { InstanceRef } from "@/effect/instance-ref"
+import { taskDirectory } from "../fixture/task-directory"
 
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { MessageID, SessionID } from "@/session/schema"
@@ -175,7 +177,15 @@ for (const entry of [
   { name: "with lsp unset in the config", present: false, config: {}, trusted: true },
   { name: "with lsp on in a project that is not trusted", present: false, config: { lsp: true }, trusted: false },
   { name: "with lsp on in a trusted project", present: true, config: { lsp: true }, trusted: true },
-] satisfies { name: string; present: boolean; config: ConfigV1.Info; trusted: boolean }[]) {
+  { name: "in an isolated task workspace", present: false, config: { lsp: true }, trusted: true, task: true },
+  {
+    name: "in an isolated task workspace whose setting starts language servers",
+    present: true,
+    config: { lsp: true, sizing: { subagents: { isolation: { lsp: true } } } },
+    trusted: true,
+    task: true,
+  },
+] satisfies { name: string; present: boolean; config: ConfigV1.Info; trusted: boolean; task?: boolean }[]) {
   const lsp = testEffect(
     LayerNode.compile(root, [
       [
@@ -189,21 +199,59 @@ for (const entry of [
       [RuntimeFlags.node, RuntimeFlags.layer({ experimentalLspTool: true })],
     ]),
   )
-  lsp.instance(`lsp is ${entry.present ? "offered" : "not offered"} ${entry.name}`, () =>
-    Effect.gen(function* () {
-      const registry = yield* ToolRegistry.Service
-      const agents = yield* Agent.Service
-      const agent = yield* agents.get("build")
-      if (!agent) throw new Error("test agent missing")
-      const tools = yield* registry.tools({
-        providerID: ProviderV2.ID.make("test"),
-        modelID: ModelV2.ID.make("reader-test"),
-        agent,
-      })
-      expect(tools.some((tool) => tool.id === "lsp")).toBe(entry.present)
-    }),
+  lsp.instance(
+    `lsp is ${entry.present ? "offered" : "not offered"} ${entry.name}`,
+    () =>
+      Effect.gen(function* () {
+        const place = "task" in entry ? (yield* taskDirectory()).context : yield* InstanceState.context
+        const registry = yield* ToolRegistry.Service
+        const agents = yield* Agent.Service
+        const agent = yield* agents.get("build")
+        if (!agent) throw new Error("test agent missing")
+        const tools = yield* registry
+          .tools({
+            providerID: ProviderV2.ID.make("test"),
+            modelID: ModelV2.ID.make("reader-test"),
+            agent,
+          })
+          .pipe(Effect.provideService(InstanceRef, place))
+        expect(tools.some((tool) => tool.id === "lsp")).toBe(entry.present)
+      }),
+    { git: true },
   )
 }
+
+// A project's own tool named lsp is not the built-in: it stays offered with the built-in's flag off.
+it.instance("a custom tool named lsp is offered without the lsp flag", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    const tool = path.join(test.directory, ".vector", "tool")
+    yield* Effect.promise(() => fs.mkdir(tool, { recursive: true }))
+    yield* Effect.promise(() =>
+      Bun.write(
+        path.join(tool, "lsp.ts"),
+        [
+          "export default {",
+          "  description: 'project lsp',",
+          "  args: {},",
+          "  execute: async () => 'ok',",
+          "}",
+          "",
+        ].join("\n"),
+      ),
+    )
+    const registry = yield* ToolRegistry.Service
+    const agents = yield* Agent.Service
+    const agent = yield* agents.get("build")
+    if (!agent) throw new Error("test agent missing")
+    const tools = yield* registry.tools({
+      providerID: ProviderV2.ID.make("test"),
+      modelID: ModelV2.ID.make("reader-test"),
+      agent,
+    })
+    expect(tools.filter((item) => item.id === "lsp").map((item) => item.description)).toEqual(["project lsp"])
+  }),
+)
 
 const recovery = { probes: 0 }
 const recoveredComputer = testEffect(

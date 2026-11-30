@@ -217,8 +217,8 @@ The catch is that a lot of the best flexibility isn't in the docs. That includes
   - Evidence: `app/src/components/dialog-settings.tsx:8, 67`; `app/src/context/settings.tsx:279`; `web/src/pages/docs/desktop-app.astro:56`.
 - **The shell picker is also only in the old settings dialog.**
   - Evidence: `app/src/components/settings-general.tsx:106-109`.
-- **The agent's `lsp` tool is off unless `VECTOR_EXPERIMENTAL_LSP_TOOL` or `VECTOR_EXPERIMENTAL` is set.** The desktop app always sets it. Even then the tool is offered only when `lsp` is set in the config and the project is trusted, since no language server starts otherwise. No app setting turns `lsp` on; it is set in `vector.json`. The docs present it as a standard tool.
-  - Evidence: `engine/src/effect/runtime-flags.ts:40`; `desktop/src/main/agent-runtime.ts:8`; `engine/src/tool/registry.ts` (`lspOn`); `engine/src/lsp/lsp.ts:229-241`; `web/src/pages/docs/vector-agent.astro:36`.
+- **The agent's `lsp` tool is off unless `VECTOR_EXPERIMENTAL_LSP_TOOL` or `VECTOR_EXPERIMENTAL` is set.** The desktop app always sets it. Even then the tool is offered only when `lsp` is set in the config, the project is trusted, and the session is not in an isolated task workspace (unless `sizing.subagents.isolation.lsp` is on), since no language server starts otherwise. No app setting turns `lsp` on; it is set in `vector.json`. The docs present it as a standard tool.
+  - Evidence: `engine/src/effect/runtime-flags.ts:40`; `desktop/src/main/agent-runtime.ts:8`; `engine/src/tool/registry.ts` (`lspOn`); `engine/src/lsp/lsp.ts:217-252` (`offInTaskWorkspace`); `web/src/pages/docs/vector-agent.astro:36`.
 
 **Switched off on purpose (turn on when the service is ready):**
 - **Provider sign-ins:** ChatGPT, xAI, Poe, DigitalOcean, GitLab and Copilot. The docs say these are paused.
