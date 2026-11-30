@@ -16,7 +16,7 @@ import type { GithubIdentity, GithubOidcPurpose } from "../../github-oidc.js"
 import { ApiError } from "../../http.js"
 import { persistentStore } from "../../persistent-store.js"
 import type { GithubHandoffBinding, GithubHandoffIdentity } from "../github/adapter.js"
-import type { ActionsOutcome, ActionsRunEnd, JobRecord, JobsContext } from "../jobs.js"
+import type { ActionsOutcome, ActionsRunEnd, JobRecord, JobsContext, RunPullRequest } from "../jobs.js"
 import { everywhereKeys } from "../keys.js"
 import type { Ports, PreparedDispatch } from "../ports.js"
 import { getValue, type Store } from "../store.js"
@@ -354,8 +354,9 @@ export type RunHooksDeps = { readonly store: Store; readonly load: () => Promise
  *   `startDispatched` moves the job to `running` and links the run (`run:<rid>`, `run:<rid>:settle`).
  * - settle: the settle index names the job, so every other @vector settle costs one GET. A fresh settle is posted
  *   while the budget lasts; otherwise the transition's reply outbox and the cron's `postPending` post it once. The
- *   reported pull request is dropped (E6, E17): it comes from the model-driven agent phase, and no check confirms
- *   that its head branch is this run's yet.
+ *   reported pull request is dropped (E6, E17): it comes from the model-driven agent phase. Instead, a run that may
+ *   have opened one (`changes`, or `draft`, which kept its work as a draft) settles with its result branch (EV-25), and
+ *   the cron finds the pull request on that branch itself (`createActionsPullRequest`), with no GitHub read here.
  */
 export function createRunHooks(deps: RunHooksDeps) {
   return {
@@ -373,7 +374,12 @@ export function createRunHooks(deps: RunHooksDeps) {
       const jobs = await deps.load()
       if ((await jobs.switch()) === "stop" || signal.aborted) return
       const { settleDispatched } = await import("../jobs.js")
-      const settled = await settleDispatched(jobs.context(), jid, { rid, outcome: ACTIONS_OUTCOME[end.outcome] })
+      const opened = end.branch !== undefined && (end.outcome === "changes" || end.outcome === "draft")
+      const settled = await settleDispatched(jobs.context(), jid, {
+        rid,
+        outcome: ACTIONS_OUTCOME[end.outcome],
+        ...(opened ? { branch: end.branch } : {}),
+      })
       if (settled.ok && settled.fresh && !signal.aborted) await jobs.settled(settled.job)
     },
   } satisfies { readonly start: RunStartListener; readonly settle: RunSettleListener }
@@ -395,6 +401,35 @@ export function createActionsRunEnd(
     const { readCloudRunOutcome } = await import("../../cloud-agents-runs.js")
     const outcome = await readCloudRunOutcome(account, rid, deps.store)
     return outcome && ACTIONS_OUTCOME[outcome]
+  }
+}
+
+/**
+ * EV-25: the cron's reader of the pull request a settled Actions job's run opened on its result branch: through the
+ * repository's active binding, with the App's check (github-app.ts runPullRequest), which refuses a fork, another
+ * branch, another base, any author but the publish job's and a body without the run's marker. A job with no run, or a
+ * binding that is missing, suspended, or now another account's or repository's, answers none, with no GitHub read.
+ */
+export function createActionsPullRequest(
+  deps: {
+    readonly store?: typeof persistentStore
+    readonly app?: {
+      readonly runPullRequest: (
+        binding: RepoBinding,
+        input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
+      ) => Promise<string | undefined>
+    }
+  } = {},
+): RunPullRequest {
+  return async (job, branch) => {
+    if (!job.rid) return undefined
+    const binding = await currentBinding(job.repository.id, deps.store)
+    if (!binding?.installationId || binding.account !== job.sponsor.toLowerCase()) return undefined
+    return (deps.app ?? defaultPullRequests).runPullRequest(binding, {
+      repositoryId: binding.repositoryId,
+      rid: job.rid,
+      branch,
+    })
   }
 }
 
@@ -438,6 +473,16 @@ const defaultApp: NonNullable<CloudPortsDeps["app"]> = {
   attachmentRepository: async (binding, options) => {
     const { githubApp } = await import("../../github-app.js")
     return githubApp.attachmentRepository(binding, options)
+  },
+}
+
+const defaultPullRequests = {
+  runPullRequest: async (
+    binding: RepoBinding,
+    input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
+  ) => {
+    const { githubApp } = await import("../../github-app.js")
+    return githubApp.runPullRequest(binding, input)
   },
 }
 

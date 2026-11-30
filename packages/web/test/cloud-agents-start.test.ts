@@ -1682,7 +1682,13 @@ function integrationTests() {
       expect(heard.settles).toEqual([
         {
           rid: minted.body.runId,
-          end: { outcome, runUrl: run.runUrl, prUrl: `https://github.com/${run.repository}/pull/${pulls[outcome]}` },
+          // EV-25: a dispatch run's settle also names the branch its publish job pushes to.
+          end: {
+            outcome,
+            runUrl: run.runUrl,
+            prUrl: `https://github.com/${run.repository}/pull/${pulls[outcome]}`,
+            branch: "vector/dispatch-1000-1",
+          },
         },
       ])
       expect(reads).toEqual([runRecordKey(minted.body.runId)])
@@ -1724,7 +1730,11 @@ function integrationTests() {
       const own = (await listCloudRuns(f.account))[0]!.repository!
       expect((await f.send("settle", probe.body.token, { outcome: "changes" })).status).toBe(200)
       await until(() => heard.settles.length === 1)
-      expect(heard.settles[0]!.end).toEqual({ outcome: "changes", runUrl: expect.any(String) })
+      expect(heard.settles[0]!.end).toEqual({
+        outcome: "changes",
+        runUrl: expect.any(String),
+        branch: "vector/dispatch-1000-1",
+      })
       const cases: Array<[unknown, string | undefined]> = [
         [`https://github.com/${own}/pull/12`, `https://github.com/${own}/pull/12`],
         [`https://github.com/${own.toUpperCase()}/pull/13`, `https://github.com/${own}/pull/13`],
@@ -1753,7 +1763,12 @@ function integrationTests() {
         const runUrl = (await listCloudRuns(f.account)).find((run) => run.rid === minted.body.runId)?.runUrl
         expect(heard.settles[index + 1]).toEqual({
           rid: minted.body.runId,
-          end: { outcome: "draft", runUrl, ...(kept === undefined ? {} : { prUrl: kept }) },
+          end: {
+            outcome: "draft",
+            runUrl,
+            branch: "vector/dispatch-1000-1",
+            ...(kept === undefined ? {} : { prUrl: kept }),
+          },
         })
       }
       // Every other field is still refused, before the run token is read.

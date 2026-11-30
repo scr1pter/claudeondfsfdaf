@@ -5102,3 +5102,92 @@ unchanged: `RESERVED` still keeps Jira out of ENABLED_SOURCES (R-C8/R-A8 is the 
 - **Publish queue time (recorded).** The 15-minute publish margin is the publish job's `timeout-minutes`, which does
   not count the runner's queue time, so a result can arrive after 50 minutes. The Jira job still ends at 50 minutes,
   because the sweep ends it then whatever the run does.
+
+## 2026-11-27, EV-25: the cron finds a settled Actions run's pull request itself
+
+Base: origin/main `6cb6020a5`. Branch `pr-settle-link`. Closes "No pull request reaches the settle listener in
+production" (EV-25's Left open) and EV-30's "head-branch check" by the handoff's second option: the server finds the
+pull request itself. The publish job still holds no run token, and the engine's reported `prUrl` is still dropped at
+the settle and never posted unchecked. Everything stays dark while VECTOR_EVERYWHERE_ENABLED is off: the sweep answers
+`enabled: false` first, and no listener is registered.
+
+### Taken in code
+
+- **One branch rule.** `GithubAgents.resultBranch` (packages/core/src/github-agents.ts) is the publish job's own rule,
+  now called by github.publish.ts. `notifyRunSettle` adds `branch` to `RunEnd` for a `workflow_dispatch` record only,
+  from the record's run id and attempt.
+- **The settle keeps a window.** The settle listener passes the branch for a `changes` or `draft` run only (a draft run
+  keeps its work as a draft pull request). `settleDispatched` then writes `run:<rid>:pr` (the branch, 30 minutes) and
+  the job's place in `jobs:prs`, before its fenced transition. The job's end does not erase them; account erase does.
+  The settle's own result and post are unchanged.
+- **The read.** `runPullRequest(binding, { repositoryId, branch })` in github-app.ts checks the installation, mints a
+  `pull_requests: read` token, reads the repository's default branch (it must still be the binding's), lists
+  `pulls?head=<owner>:<branch>&state=all`, revokes the token, and answers only `runPullRequestOf`'s match. Any failed
+  read answers none. `createActionsPullRequest` reaches it only through the sponsor's own installed binding.
+- **The attach.** `attachPullRequest` writes `result.prUrl` only on that run's settled Actions job of the link's
+  repository, once, while `run:<rid>:pr` lasts, and queues the job on the reply outbox in the same script
+  (`ATTACH_PR_SCRIPT`). It waits while a post of the job holds its post lock, and `events.ts` now renders the record it
+  reads under that lock, so a link that lands between a settle and its post is posted, not lost.
+- **The sweep.** The per-minute cron runs `sweepPullRequests` after the due jobs and after the reply outbox, so a slow
+  GitHub never holds back a reply (not under `stop`). It starts no ask once 20 s (PR_SWEEP_MS) have passed since the
+  sweep began, and asks about at most 20 jobs. `jobs:prs` is scored by when a job was settled or last asked about, so
+  the longest waiting go first and each job asked moves behind the rest: old windows that keep answering none never
+  starve a newer settle, and the jobs a short sweep left are first the next minute. A job whose window ended, that has
+  a link, or that ended another way leaves the index; one not asked about for a whole window leaves it unread. A link
+  found is posted by a second pass of the outbox in the same run. The extra GitHub reads are in the cron, never in the
+  5 s settle listener.
+- **The follow-up post** goes through each adapter's existing result rendering (`renderResult` with `prUrl`). Slack edits
+  the thread's result message to add the link and does not resend the private copy. Linear adds the link to the
+  session's external links and posts the result with the link as its own activity (`pullRequestActivityId`), since an
+  activity id cannot be posted twice. GitHub and Jira jobs never take the Actions route, so they are unchanged.
+
+### Disagreements and choices
+
+- **The author rule.** The handoff plan said the pull request's author must be "the App's own login". On a ticket
+  dispatch the publish job never uses App credentials (`!dispatchedByBot` in github.publish.ts), so the author is
+  `github-actions[bot]`. A check for the App's bot alone would never match. `runPullRequestOf` accepts the two logins
+  the publish job writes as, `github-actions[bot]` and `<slug>[bot]`, with type `Bot`. GitHub keeps `[bot]` logins for
+  apps, so no person can hold one. After review, the pull request's body must also carry the run's own
+  `<!-- vector:rid <rid> -->` marker, which github.publish.ts writes when VECTOR_RUN_ID is set (always, for a Codium
+  dispatch). That is Ship Desk's existing rule for a `github-actions[bot]` pull request (ops.ts, ship-desk.ts), and it
+  only narrows what matches. Another GITHUB_TOKEN workflow of the same repository could still copy the branch name and
+  the rid, both visible in the Actions UI; that needs write access to the repository, and the link still points into
+  it. **Needs the lead's sign-off before merge:** accepting `github-actions[bot]` at all, against the plan's "the App's
+  own login".
+- **Exactly one match.** Two pull requests that both pass the check answer none rather than a guess.
+- **Not built (optional in the plan):** the App's `pull_request.opened` webhook path, and using the reported `prUrl`
+  as a hint. The sweep alone covers the window.
+- **Not covered:** a run the cron settles from @vector's record after its longest run (EV-30) gets no window, and a
+  re-run whose publish attempt differs from the run's attempt names another branch; both post no link, which fails
+  closed.
+- **For the lead, copy:** a `draft` run maps to the Actions outcome `failed` (ACTIONS_OUTCOME, unchanged), and it now
+  gets a window. Its follow-up reads "The run in GitHub Actions failed." then "[Draft pull request](...)", and Linear
+  posts it as an `error` activity, although the run kept its work as a draft pull request. Kept as built: a clearer
+  line needs a new outcome in everywhere-policy.ts, which is copy.
+
+### Tests (all fakes; red on the old source)
+
+- `github-app.test.ts`: `runPullRequest` over the App fixture finds the publish job's pull request with one revoked
+  read token and the exact query; it refuses a fork, another branch, a person, a person named like the bot, another
+  bot, another base, a base in another repository, a non-numeric number, a body with no marker, no body, another run's
+  marker and two markers; two matches, a failed read, a moved default branch (also for a pull request into the new
+  one), another repository, a suspended binding and a missing installation answer none; another App's, a suspended or
+  another account's installation answers none with no token minted.
+- `everywhere-jobs.test.ts` P1 to P7 and one Valkey case: the window, the fenced and idempotent attach that leaves
+  laptop jobs alone (one carrying the run's rid included), the lock wait, the sweep's index and its unread trim, the
+  rotation (21 watched jobs: the 21st is asked the next minute), the time bound, and account erase.
+- `everywhere-sweep.test.ts`: under `stop` the reader is never called; with a reader that takes 15 s an ask, every
+  queued reply posts before GitHub is first asked and the third ask never starts.
+- `everywhere-cloud-adapter.test.ts` K1 to K5: only `changes` and `draft` keep a window; the cron finds the pull request
+  and posts once; nothing is posted for a wrong pull request or after the window; the reader asks only through the
+  sponsor's installed binding; a post that read the job before its link landed posts the link.
+- `everywhere-journey-actions.test.ts`: the Slack and Linear journeys (and their Valkey runs) now expect no post when
+  GitHub lists a pull request on another branch, then one follow-up with the link after the publish fake opens the
+  run's own. Jira never takes the Actions route (EV-30 (j)), so its journey is unchanged.
+- `cloud-agents-start.test.ts` expects the new `branch` on a dispatch run's settle; `github-agents.test.ts` pins
+  `resultBranch`.
+- Mutations, each caught: the post's re-read, the Linear activity kind, the sweep call, the bot check, the listener's
+  outcome gate, the script's lock check and the settle's branch pattern. After review, also each of the installation's
+  app id, account and suspension checks, the moved-default check, the attach's route check, the marker check, the
+  reader's rid gate, the sweep's `stop` gate, its outbox order, its time bound, its second outbox pass, the index
+  rotation and the index trim.

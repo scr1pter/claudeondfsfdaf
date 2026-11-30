@@ -5,6 +5,7 @@ import { notifyRunSettle, notifyRunStart } from "../../../api/_lib/cloud-agents-
 import { cloudAgentsEnabled } from "../../../api/_lib/model-plan-config"
 import {
   ACTIONS_OUTCOME,
+  createActionsPullRequest,
   createActionsRunEnd,
   createCloudPorts,
   createRunHooks,
@@ -23,8 +24,10 @@ import {
   offerJob,
   readJob,
   recordSeen,
+  settleDispatched,
   startDispatched,
   sweepDue,
+  attachPullRequest,
 } from "../../../api/_lib/everywhere/jobs"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { routeJob } from "../../../api/_lib/everywhere/router"
@@ -36,7 +39,8 @@ import { getValue, type Store } from "../../../api/_lib/everywhere/store"
 import { createSweep } from "../../../api/_lib/everywhere/sweep"
 import { ENABLED_SOURCES, type RunSource } from "../../../packages/schema/src/codium-run-trigger"
 import { ACTIONS_JOB_PROMPT, TIMING, createJobId, jobOfActionsPrompt } from "../../../packages/schema/src/everywhere"
-import type { SwitchState } from "../../../packages/schema/src/everywhere-policy"
+import { renderResult, type SwitchState } from "../../../packages/schema/src/everywhere-policy"
+import { runPullRequestOf } from "../../../api/_lib/github-app"
 import { githubAppFixture } from "./github-app-fixture"
 import { everywhereEnv, RouteHarness, secret } from "./lib/everywhere-account"
 import {
@@ -1316,5 +1320,204 @@ describe("the cron's run read (VE-30b)", () => {
     } finally {
       errors.mockRestore()
     }
+  })
+})
+
+/*
+ * EV-25: the pull request of a settled Actions run. The settle listener keeps a `changes` or `draft` dispatch run's
+ * result branch; the cron asks GitHub, through the repository's binding and the App's check, for the pull request on
+ * that branch, and posts the result once more with its link. The GitHub listing is a stand-in, checked by the App's
+ * real runPullRequestOf.
+ */
+describe("the run's pull request (EV-25)", () => {
+  const harness = new RouteHarness()
+  beforeAll(() => harness.start())
+  afterAll(() => harness.stop())
+  const PR = "https://github.com/acme/app/pull/7"
+
+  /** `hooked()`'s job settled with `outcome`, and the cron with a GitHub listing `pulls` behind the binding. */
+  async function linked(h: Awaited<ReturnType<typeof hooked>>, outcome: GithubAgents.Outcome = "changes") {
+    await notifyRunStart(h.ticket, h.rid, h.job.jid)
+    await notifyRunSettle(h.rid, { outcome }, h.vector.store)
+    const branch = GithubAgents.resultBranch({ kind: "dispatch", runId: h.rid.split("-")[2]!, attempt: "1" })
+    const github = { pulls: [] as unknown[], asked: [] as { repositoryId: string; rid: string; branch: string }[] }
+    const binding = bindingStore(() => bindingFields({ repositoryId: "101", account: h.f.account }))
+    const pullRequest = createActionsPullRequest({
+      store: binding.store,
+      app: {
+        runPullRequest: async (_binding, input) => {
+          github.asked.push(input)
+          return runPullRequestOf(github.pulls, {
+            ...input,
+            repository: "acme/app",
+            defaultBranch: "main",
+            bots: ["vector-fixture[bot]", "github-actions[bot]"],
+          })
+        },
+      },
+    })
+    const cronSecret = secret()
+    harness.mount({
+      "/sweep": createSweep({
+        config: () => ({ ...h.f.config, cronSecret }),
+        context: h.f.context,
+        platforms: () => ({ slack: h.f.adapter }),
+        stopped: async () => false,
+        pullRequest,
+      }),
+    })
+    const sweep = async () => (await harness.call("GET", "/sweep", { token: cronSecret })).body
+    const pull = (change: Record<string, unknown> = {}) => ({
+      number: 7,
+      user: { login: "github-actions[bot]", type: "Bot" },
+      head: { ref: branch, repo: { id: 101 } },
+      base: { ref: "main", repo: { id: 101 } },
+      body: `<!-- vector:rid ${h.rid} -->`,
+      ...change,
+    })
+    return { branch, github, sweep, pull }
+  }
+
+  test("K1: a changes or draft dispatch run keeps its result branch; other outcomes keep none", async () => {
+    for (const [outcome, kept] of [
+      ["changes", true],
+      ["draft", true],
+      ["no-changes", false],
+      ["failed", false],
+      ["refused", false],
+      ["cancelled", false],
+    ] as const)
+      await withHooks(async (h) => {
+        await notifyRunStart(h.ticket, h.rid, h.job.jid)
+        await notifyRunSettle(h.rid, { outcome }, h.vector.store)
+        const branch = await getValue(h.f.store, everywhereKeys.runPr(h.rid))
+        expect({ outcome, branch }).toEqual({
+          outcome,
+          branch: kept
+            ? GithubAgents.resultBranch({ kind: "dispatch", runId: h.rid.split("-")[2]!, attempt: "1" })
+            : undefined,
+        })
+        expect(h.f.fake.sorted(everywhereKeys.jobsPrs())).toEqual(kept ? [h.job.jid] : [])
+      })
+  })
+
+  test("K2: the sweep finds the pull request on the run's branch and posts it once, after the result", () =>
+    withHooks(async (h) => {
+      const l = await linked(h)
+      expect(h.finishes()).toEqual([{ kind: "finish", value: { text: "Done in GitHub Actions." } }])
+      // Not opened yet: GitHub is asked, nothing is posted, and the cron asks again a minute later.
+      expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
+      expect(l.github.asked).toEqual([{ repositoryId: "101", rid: h.rid, branch: l.branch }])
+      h.f.fake.clock.advance(60_000)
+      l.github.pulls = [l.pull()]
+      expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
+      expect(await readJob(h.f.store, h.job.jid)).toMatchObject({ state: "settled", result: { prUrl: PR } })
+      expect(h.finishes()).toEqual([
+        { kind: "finish", value: { text: "Done in GitHub Actions." } },
+        {
+          kind: "finish",
+          value: renderResult({
+            platform: "slack",
+            route: "actions",
+            outcome: "changes",
+            shared: false,
+            repository: "acme/app",
+            prUrl: PR,
+          }),
+        },
+      ])
+      // Once linked, the job leaves the watch: no more reads, no more posts.
+      h.f.fake.clock.advance(60_000)
+      expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
+      expect(l.github.asked).toHaveLength(2)
+      expect(h.finishes()).toHaveLength(2)
+    }))
+
+  test("K3: a pull request on another branch, from a fork or from a person is never posted; none at all after the window", () =>
+    withHooks(async (h) => {
+      const l = await linked(h)
+      l.github.pulls = [
+        l.pull({ head: { ref: "vector/dispatch-1-1", repo: { id: 101 } } }),
+        l.pull({ head: { ref: l.branch, repo: { id: 999 } } }),
+        l.pull({ user: { login: "fixture-person", type: "User" } }),
+      ]
+      for (let minute = 0; minute < 30; minute++) {
+        expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
+        h.f.fake.clock.advance(60_000)
+      }
+      expect(l.github.asked).toHaveLength(30)
+      // Past the window the right pull request comes too late: nothing is read or posted.
+      l.github.pulls = [l.pull()]
+      expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
+      expect(l.github.asked).toHaveLength(30)
+      expect((await readJob(h.f.store, h.job.jid))?.result).toBeUndefined()
+      expect(h.finishes()).toHaveLength(1)
+      expect(JSON.stringify(h.f.calls)).not.toContain("/pull/")
+    }))
+
+  test("K5: a post that read the job before its link landed posts the record as it is under the post lock", async () => {
+    const f = routerFixture()
+    const job = await f.create()
+    const ticket = randomBytes(32).toString("hex")
+    const rid = runId()
+    expect((await dispatchJob(f.context(), job.jid, { ticketHash: ticket })).ok).toBe(true)
+    expect((await startDispatched(f.context(), ticket, rid, job.jid)).ok).toBe(true)
+    const settled = await settleDispatched(f.context(), job.jid, {
+      rid,
+      outcome: "changes",
+      branch: "vector/dispatch-1-1",
+    })
+    if (!settled.ok) throw new Error("settle refused")
+    // The sweep links the job between the settle and the settle listener's post, which still holds the settled record.
+    expect(await attachPullRequest(f.context(), job.jid, { rid, prUrl: PR })).toMatchObject({ ok: true, fresh: true })
+    await createJobEvents(f.context, { slack: f.adapter }).settled!(settled.job)
+    expect(f.calls.filter((call) => call.kind === "finish")).toEqual([
+      {
+        kind: "finish",
+        value: renderResult({
+          platform: "slack",
+          route: "actions",
+          outcome: "changes",
+          shared: false,
+          repository: "acme/app",
+          prUrl: PR,
+        }),
+      },
+    ])
+    expect(f.fake.sorted(everywhereKeys.jobsPosts())).toEqual([])
+  })
+
+  test("K4: the reader asks GitHub only through the sponsor's own installed binding", async () => {
+    const asked: string[] = []
+    const app = {
+      runPullRequest: async (_binding: unknown, input: { readonly branch: string }) => {
+        asked.push(input.branch)
+        return PR
+      },
+    }
+    const job = {
+      repository: { id: 101, fullName: "acme/app", shared: false },
+      sponsor: ACCOUNT,
+      rid: runId(),
+    } as Parameters<ReturnType<typeof createActionsPullRequest>>[0]
+    for (const fields of [
+      undefined,
+      bindingFields({ repositoryId: "101", account: randomUUID() }),
+      bindingFields({ repositoryId: "101", account: ACCOUNT, drop: ["installationId"] }),
+      bindingFields({ repositoryId: "101", account: ACCOUNT, with: { suspended: "1" } }),
+    ]) {
+      const read = createActionsPullRequest({ store: bindingStore(() => fields).store, app })
+      expect(await read(job, "vector/dispatch-1-1")).toBeUndefined()
+    }
+    expect(asked).toEqual([])
+    const read = createActionsPullRequest({
+      store: bindingStore(() => bindingFields({ repositoryId: "101", account: ACCOUNT })).store,
+      app,
+    })
+    // A job with no run has no marker to check.
+    expect(await read({ ...job, rid: undefined }, "vector/dispatch-1-1")).toBeUndefined()
+    expect(asked).toEqual([])
+    expect(await read(job, "vector/dispatch-1-1")).toBe(PR)
+    expect(asked).toEqual(["vector/dispatch-1-1"])
   })
 })
