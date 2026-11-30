@@ -170,16 +170,47 @@ const STATES: Record<string, string> = {
   "placeholder:": "::placeholder",
 }
 
-const selector = (name: string) => `.${name.replaceAll(":", "\\:").replaceAll("/", "\\/")}`
+// Each classList toggle in the app's markup, once from each side: the classes one key paints, beside those of the key
+// whose condition is its negation (mode() === "swarm" beside mode() !== "swarm", or enabled() beside !enabled()).
+async function toggles() {
+  const found: { classes: string[]; other: string[] }[] = []
+  const negate = (condition: string) =>
+    condition.includes(" === ") ? condition.replace(" === ", " !== ") : `!${condition}`
+  for await (const file of new Bun.Glob("**/*.tsx").scan({ cwd: SOURCE })) {
+    if (file.endsWith(".test.tsx")) continue
+    const text = await Bun.file(path.join(SOURCE, file)).text()
+    found.push(
+      ...[...text.matchAll(/classList=\{\{([\s\S]*?)\}\}/g)].flatMap((list) => {
+        const keys = [...list[1].matchAll(/"([^"]*)"\s*:\s*((?:[^,"]|"[^"]*")+)/g)].map((key) => ({
+          classes: key[1].split(/\s+/),
+          condition: key[2].trim(),
+        }))
+        return keys.flatMap((key) =>
+          keys
+            .filter((other) => other.condition === negate(key.condition) || key.condition === negate(other.condition))
+            .map((other) => ({ classes: key.classes, other: other.classes })),
+        )
+      }),
+    )
+  }
+  return found
+}
 
-// Each plain one as Tailwind paints it, so one the stylesheet misses keeps its own white.
+const selector = (name: string) => `.${name.replace(/[^\w-]/g, "\\$&")}`
+
+// Each plain one as Tailwind paints it, so one the stylesheet misses keeps its own colour: an arbitrary colour
+// (text-[color:var(--vx-purple-bright)]) as its value, and a white at its opacity. This theme resets --color-*, so the
+// app's Tailwind paints no white and that text shows what it inherits; a white is painted anyway, so one the stylesheet
+// misses fails on its own faint colour.
 function paintAsTailwind(names: string[]) {
   const utilities = document.createElement("style")
   utilities.dataset.highContrastTest = ""
   utilities.textContent = names
     .flatMap((name) => {
       const alpha = /^text-white\/(\d+)$/.exec(name)
-      return alpha ? [`${selector(name)} { color: rgba(255, 255, 255, ${Number(alpha[1]) / 100}); }`] : []
+      if (alpha) return [`${selector(name)} { color: rgba(255, 255, 255, ${Number(alpha[1]) / 100}); }`]
+      const value = /^text-\[color:(.+)\]$/.exec(name)
+      return value ? [`${selector(name)} { color: ${value[1].replaceAll("_", " ")}; }`] : []
     })
     .join("\n")
   document.head.prepend(utilities)
@@ -274,6 +305,27 @@ describe("High contrast mode", () => {
           )
           .map((fainter) => `${whiter.name} shows dimmer than ${fainter.name} on ${surface}`),
       ),
+    )
+    expect(dimmer).toEqual([])
+  })
+
+  test("never shows a selected option's own colour dimmer than the raised white of the option it toggles with", async () => {
+    // A toggle marks its selected option with a colour of its own (text-[color:var(--vx-purple-bright)]) and the other
+    // with a white raised here (text-white/48), so that colour must show at least as bright as the raised white.
+    const beside = (await toggles()).flatMap((toggle) =>
+      toggle.classes
+        .filter((name) => /^text-\[color:.+\]$/.test(name))
+        .flatMap((name) =>
+          toggle.other.filter((base) => /^text-white\/\d+$/.test(base)).map((base) => ({ name, base })),
+        ),
+    )
+    expect(beside.length).toBeGreaterThan(0)
+    document.documentElement.dataset.vectorHighContrast = "true"
+    paintAsTailwind(beside.flatMap((pair) => [pair.name, pair.base]))
+    const dimmer = surfaces().flatMap((surface) =>
+      beside
+        .filter((pair) => luminance(over(paint(pair.name), surface)) < luminance(over(paint(pair.base), surface)))
+        .map((pair) => `${pair.name} shows dimmer than ${pair.base} on ${surface}`),
     )
     expect(dimmer).toEqual([])
   })

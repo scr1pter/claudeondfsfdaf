@@ -102,7 +102,7 @@ html {
  * theme's (--text-*, --border-*) and the v2 components' (--v2-text-*, --v2-border-*); Settings' own follow in
  * settings-workspace.css. Unlayered and on html, so it wins over the :root ramp above, the layered tokens in
  * index.css and the :root style the theme provider writes. Fixed colours in markup are not tokens: only the white
- * text utilities below are raised, and any other fixed colour keeps its value. */
+ * text utilities and the selected purple text below are raised, and any other fixed colour keeps its value. */
 html[data-vector-high-contrast="true"] {
   --vx-line: rgba(240, 232, 246, 0.46);
   --vx-line-strong: rgba(240, 232, 246, 0.62);
@@ -133,8 +133,9 @@ html[data-vector-high-contrast="true"] {
  * 7:1 on Vector's surfaces is raised here: under half to --vx-text-muted, the rest to --vx-text-subtle. The whiter
  * ones pass 7:1 already but are raised to --vx-text too: markup marks hover, a selected option or a heading with a
  * whiter white than the text beside it, and left as they are they would show dimmer than that text once it is raised.
- * high-contrast.test.ts fails when markup uses one that is missing. An element's own hover colour still shows while
- * it is hovered. */
+ * That is pure white, the brightest step, so text in it cannot brighten on hover: text-white/75 to /90 already show
+ * the colour hover:text-white names. high-contrast.test.ts fails when markup uses one that is missing.
+ * These rules step aside while an element that has a hover colour (hover:text-...) is hovered. */
 html[data-vector-high-contrast="true"] .text-white\/15:not([class*="hover:text-"]:hover),
 html[data-vector-high-contrast="true"] .text-white\/18:not([class*="hover:text-"]:hover),
 html[data-vector-high-contrast="true"] .text-white\/24:not([class*="hover:text-"]:hover),
@@ -194,6 +195,16 @@ html[data-vector-high-contrast="true"] .placeholder\:text-white\/35::placeholder
 html[data-vector-high-contrast="true"] .placeholder\:text-white\/40::placeholder,
 html[data-vector-high-contrast="true"] .placeholder\:text-white\/45::placeholder {
   color: var(--vx-text-muted);
+}
+
+/* A toggle marks its selected option with --vx-purple-bright text beside an option in white text (the parallel
+ * composer's mode switch, Plan mode). Those whites are raised above, so this text is raised too, to a lavender at
+ * least as bright as --vx-text-subtle, or the selected option would show dimmer than the one beside it. Only the text
+ * utility is raised: the token also fills buttons that carry white text, which a lighter fill would wash out. It stays
+ * while hovered, because the one hover colour markup gives this text (hover:text-white) paints nothing in this theme,
+ * which resets --color-*. */
+html[data-vector-high-contrast="true"] .text-\[color\:var\(--vx-purple-bright\)\] {
+  color: #ebe4ff;
 }
 
 /* A progress bar for work of unknown length: one segment sweeping across. */
