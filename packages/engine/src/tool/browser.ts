@@ -465,9 +465,13 @@ function safeReportUrl(value: string) {
 
 // Includes what the Vercel and Supabase dashboards call the actions vector_cloud
 // asks for every time (Promote, Instant Rollback, Run in the SQL editor, Save on
-// a variable), so the browser is not a way around those prompts.
+// a variable), so the browser is not a way around those prompts. Checkout,
+// consent (an OAuth Allow), posting and account buttons ask too, as the tool's
+// rules hand purchases and messages to the person. A dialog's bare Cancel or
+// Close and a list of past orders do not: only cancelling or closing something
+// that lasts, and placing an order, ask.
 const SENSITIVE_ACTION =
-  /\b(add|approve|authorize|book|buy|checkout|confirm|create|delete|deploy|disconnect|discard|invite|merge|message|pause|pay|promote|publish|purchase|redeploy|remove|reserve|reset|restore|revoke|roll ?back|rotate|run|save|send|submit|transfer|uninstall|upgrade)\b/i
+  /\b(accept|add|allow|approve|authorize|book|buy|checkout|comment|confirm|create|delete|deploy|disconnect|discard|donate|grant|invite|merge|message|pause|pay|post|promote|publish|purchase|redeploy|register|remove|reply|reserve|reset|restore|revoke|roll ?back|rotate|run|save|send|share|sign ?up|submit|subscribe|transfer|tweet|uninstall|unsubscribe|upgrade|withdraw|place (?:your |the )?order|order now|cancel (?:my |your |the )?(?:subscription|membership|plan|order|account|booking|reservation)|close (?:my |your |the )?account)\b/i
 
 // Keys that press the focused button or submit the active form, alone or with
 // a modifier (`Control+Enter` runs a query in the Supabase SQL editor). A line

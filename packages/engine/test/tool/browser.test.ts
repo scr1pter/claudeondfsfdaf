@@ -153,6 +153,52 @@ describe("browser sensitive action detection", () => {
     }
   })
 
+  test("requires approval for checkout, consent, posting and account clicks, by ref or selector", () => {
+    for (const label of [
+      "Place order",
+      "Place your order",
+      "Order now",
+      "Allow",
+      "Grant access",
+      "Accept",
+      "Post",
+      "Reply",
+      "Tweet",
+      "Comment",
+      "Share",
+      "Sign up",
+      "Register",
+      "Subscribe",
+      "Unsubscribe",
+      "Cancel subscription",
+      "Close account",
+      "Donate",
+      "Withdraw",
+    ]) {
+      const byRef = { ...page("https://shop.example.com/checkout"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+      const bySelector = {
+        ...page("https://shop.example.com/checkout"),
+        domSummary: { textSample: "", inputs: [], interactives: [{ tag: "button", text: label, selector: "#go" }] },
+      }
+      expect({
+        label,
+        asked: describeSensitiveBrowserAction({ action: "click", selector: "#go" }, bySelector),
+      }).toEqual({ label, asked: `Click ${label} on an external page` })
+    }
+    // A dialog's Cancel or Close and a list of past orders change nothing.
+    for (const label of ["Cancel", "Close", "Order history", "Your orders"]) {
+      const byRef = { ...page("https://shop.example.com/checkout"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: undefined,
+      })
+    }
+  })
+
   test("does not interrupt harmless navigation clicks", () => {
     expect(
       describeSensitiveBrowserAction(
