@@ -73,15 +73,20 @@ const { createMainWindow } = await import("./windows")
 afterAll(() => mock.restore())
 
 const url = "oc://renderer/index.html"
+// The first createMainWindow() installs the handlers. Asking before then fails at once instead of waiting forever.
+const installed = () => {
+  if (!handlers.request || !handlers.check) throw new Error("no main window installed the permission handlers")
+  return { request: handlers.request, check: handlers.check }
+}
 const microphone = (win: unknown) =>
   new Promise<boolean>((resolve) =>
-    handlers.request?.((win as FakeWindow).webContents, "media", resolve, {
+    installed().request((win as FakeWindow).webContents, "media", resolve, {
       mediaTypes: ["audio"],
       requestingUrl: url,
     }),
   )
 const allowed = (win: unknown, permission: string) =>
-  handlers.check?.((win as FakeWindow).webContents, permission, "oc://renderer", { requestingUrl: url })
+  installed().check((win as FakeWindow).webContents, permission, "oc://renderer", { requestingUrl: url })
 
 test("every open main window keeps microphone, notification and clipboard permission", async () => {
   const first = createMainWindow("first")
@@ -102,7 +107,10 @@ test("every open main window keeps microphone, notification and clipboard permis
 })
 
 test("a webContents that is not a main window gets no renderer permission", async () => {
+  // Opens its own main window, so the handlers are installed when this test runs alone too.
+  const main = createMainWindow("main")
   const other = { webContents: { id: 999 } }
+  expect(await microphone(main)).toBe(true)
   expect(await microphone(other)).toBe(false)
   expect(allowed(other, "notifications")).toBe(false)
 })
