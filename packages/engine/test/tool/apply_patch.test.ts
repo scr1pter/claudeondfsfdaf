@@ -655,6 +655,21 @@ describe("tool.apply_patch freeform", () => {
     }),
   )
 
+  it.instance("EOF anchor changes the last copy of lines that also occur earlier", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const { ctx } = makeCtx()
+      const target = path.join(test.directory, "eof_repeat.txt")
+      yield* writeText(target, "x\na\nx\n")
+
+      yield* execute(
+        { patchText: "*** Begin Patch\n*** Update File: eof_repeat.txt\n@@\n-x\n+y\n*** End of File\n*** End Patch" },
+        ctx,
+      )
+      expect(yield* readText(target)).toBe("x\na\ny\n")
+    }),
+  )
+
   it.instance("parses heredoc-wrapped patch", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance
