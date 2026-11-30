@@ -9,6 +9,7 @@ import {
   canAlwaysAllowPermission,
   cloudPermissionDetails,
   computerPermissionDetails,
+  terminalPermissionDetails,
   workflowAsk,
   workflowPlanLines,
   type WorkflowAsk,
@@ -213,6 +214,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
   })
   const pathFormatter = usePathFormatter()
   const computer = createMemo(() => computerPermissionDetails(props.request))
+  const terminalAlways = createMemo(() => terminalPermissionDetails(props.request)?.always)
   const canAlways = createMemo(
     () =>
       (computer()?.canAlways ??
@@ -244,6 +246,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
           body={
             <Switch>
               <Match when={computer()}>{(details) => <TextBody title={details().alwaysDescription} />}</Match>
+              <Match when={terminalAlways()}>{(description) => <TextBody title={description()} />}</Match>
               <Match when={props.request.always.length === 1 && props.request.always[0] === "*"}>
                 <TextBody title={"This will allow " + props.request.permission + " until Vector is restarted."} />
               </Match>
@@ -312,6 +315,25 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                 icon: "◇",
                 title: workflow.plan ? `Run workflow ${sanitizeTerminalText(workflow.plan.title)}` : "Run a workflow",
                 body: <WorkflowBody ask={workflow} patterns={props.request.patterns ?? []} />,
+              }
+            }
+
+            const terminal = terminalPermissionDetails(props.request)
+            if (terminal) {
+              return {
+                icon: "#",
+                title: terminal.title,
+                body: (
+                  <box paddingLeft={1} flexDirection="column" gap={1}>
+                    <For each={terminal.lines}>
+                      {(line) => (
+                        <text fg={theme.text} wrapMode="word">
+                          {line}
+                        </text>
+                      )}
+                    </For>
+                  </box>
+                ),
               }
             }
 

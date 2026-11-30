@@ -185,6 +185,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} отключён",
   "provider.disconnect.toast.disconnected.description": "Модели {{provider}} больше недоступны.",
+  "provider.disconnect.toast.keyRemoved.title": "Сохранённый ключ {{provider}} удалён",
+  "provider.disconnect.toast.configured.title": "{{provider}} настроен в вашем файле конфигурации",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}} или задана одна из этих переменных окружения: {{env}}.",
   "model.tag.latest": "Последняя",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -553,6 +559,7 @@ export const dict = {
   "terminal.title": "Терминал",
   "terminal.title.numbered": "Терминал {{number}}",
   "terminal.close": "Закрыть терминал",
+  "terminal.createFailed.title": "Не удалось открыть терминал",
   "terminal.agent": "Открыт агентом",
   "terminal.exited": "завершён {{code}}",
   "terminal.ended": "завершён",
@@ -787,7 +794,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.description":
     "Обнаружение повторяющихся вызовов инструментов с одинаковыми входными данными",
   "settings.permissions.tool.terminal.description":
-    "Чтение, ожидание, изменение размера или закрытие терминала, который агент не открывал: вашего или терминала другой сессии",
+    "Чтение, ожидание, изменение размера, переименование или закрытие терминала, который агент не открывал, вашего или терминала другой сессии, либо остановка программы в нём. «Разрешить всегда» распространяется на всё это для этого терминала",
   "settings.permissions.tool.terminal_input.description":
     "Ввод текста или нажатие клавиш в терминале. Каждая отправленная строка также проверяется как команда оболочки",
   "session.permission.terminal.name": "Терминал",
@@ -795,9 +802,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Дождаться вывода",
   "session.permission.terminal.action.resize": "Изменить размер",
   "session.permission.terminal.action.close": "Закрыть и завершить процесс",
+  "session.permission.terminal.action.rename": "Переименовать",
+  "session.permission.terminal.action.signal": "Отправить сигнал его программе",
+  "session.permission.terminal.rename": "Переименовать в «{{title}}»",
+  "session.permission.terminal.signal.interrupt": "Прервать его программу, как Ctrl+C",
+  "session.permission.terminal.signal.terminate": "Завершить его программу",
+  "session.permission.terminal.signal.kill": "Немедленно убить его программу",
   "session.permission.terminal.text": "Текст для ввода",
   "session.permission.terminal.enter": "Затем нажимает Enter",
   "session.permission.terminal.keys": "Клавиши для нажатия",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Выполнить команду оболочки вне песочницы оболочки. «Разрешить всегда» позволяет каждой следующей команде, которую нельзя запустить в песочнице, выполняться вне её без вопроса",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Открыть терминал вне песочницы оболочки. Спрашивает каждый раз",
+  "session.permission.unsandboxed.command": "Команда",
 
   "session.delete.failed.title": "Не удалось удалить сессию",
   "session.delete.title": "Удалить сессию",

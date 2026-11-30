@@ -216,6 +216,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} disconnected",
   "provider.disconnect.toast.disconnected.description": "{{provider}} models are no longer available.",
+  "provider.disconnect.toast.keyRemoved.title": "Removed your saved {{provider}} key",
+  "provider.disconnect.toast.configured.title": "{{provider}} is set up in your config file",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} stays listed while your config file has provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} stays listed while your config file has provider.{{id}} or one of these environment variables is set: {{env}}.",
 
   "model.tag.latest": "Latest",
   "model.provider.anthropic": "Anthropic",
@@ -975,6 +981,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Close terminal",
+  "terminal.createFailed.title": "Could not open a terminal",
   "terminal.agent": "Opened by an agent",
   "browser.activity.own": "Agent is using the browser",
   "browser.activity.helper": "A helper is using the browser",
@@ -1309,7 +1316,7 @@ export const dict = {
   "settings.permissions.tool.computer_sensitive.title": `${Hands.NAME} sensitive actions`,
   "settings.permissions.tool.computer_sensitive.description": `${Hands.NAME} asks before every sensitive action. These approvals apply once and are never saved.`,
   "settings.permissions.tool.terminal.description":
-    "Read, wait on, resize or close a terminal the agent did not open: yours, or another session's",
+    "Read, wait on, resize, rename or close a terminal the agent did not open, yours or another session's, or stop the program in it. Allow always covers all of these for that terminal",
   "settings.permissions.tool.terminal_input.description":
     "Type text or press keys in a terminal. A line this submits is also checked as the shell command it is",
   "session.permission.terminal.name": "Terminal",
@@ -1317,9 +1324,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Wait for its output",
   "session.permission.terminal.action.resize": "Resize it",
   "session.permission.terminal.action.close": "Close it and end its process",
+  "session.permission.terminal.action.rename": "Rename it",
+  "session.permission.terminal.action.signal": "Send a signal to its program",
+  "session.permission.terminal.rename": "Rename it to “{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Interrupt its program, as Ctrl+C does",
+  "session.permission.terminal.signal.terminate": "Terminate its program",
+  "session.permission.terminal.signal.kill": "Kill its program at once",
   "session.permission.terminal.text": "Text to type",
   "session.permission.terminal.enter": "Then presses Enter",
   "session.permission.terminal.keys": "Keys to press",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Run a shell command outside the shell sandbox. Allow always lets every later command that cannot be sandboxed run outside it without asking",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Open a terminal outside the shell sandbox. It asks every time",
+  "session.permission.unsandboxed.command": "Command",
   "settings.permissions.tool.research_keep.description":
     "Keep this research in the repository's brain, so later requests can recall its report. It was written from web pages, so keep only research you trust",
   "settings.permissions.tool.memory_source.description":

@@ -174,6 +174,12 @@ export const dict = {
   "provider.custom.error.duplicate": "Duplikat",
   "provider.disconnect.toast.disconnected.title": "Rozłączono {{provider}}",
   "provider.disconnect.toast.disconnected.description": "Modele {{provider}} nie są już dostępne.",
+  "provider.disconnect.toast.keyRemoved.title": "Usunięto zapisany klucz {{provider}}",
+  "provider.disconnect.toast.configured.title": "{{provider}} jest skonfigurowany w Twoim pliku konfiguracyjnym",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}} lub ustawiona jest jedna z tych zmiennych środowiskowych: {{env}}.",
   "model.tag.latest": "Najnowszy",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -498,6 +504,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Zamknij terminal",
+  "terminal.createFailed.title": "Nie udało się otworzyć terminala",
   "terminal.agent": "Otwarty przez agenta",
   "terminal.exited": "zakończony {{code}}",
   "terminal.ended": "zakończony",
@@ -713,7 +720,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Zapętlenie",
   "settings.permissions.tool.doom_loop.description": "Wykrywanie powtarzających się wywołań narzędzi (doom loop)",
   "settings.permissions.tool.terminal.description":
-    "Odczyt, oczekiwanie, zmiana rozmiaru lub zamknięcie terminala, którego agent nie otworzył: Twojego lub innej sesji",
+    "Odczyt, oczekiwanie, zmiana rozmiaru, zmiana nazwy lub zamknięcie terminala, którego agent nie otworzył, Twojego lub innej sesji, albo zatrzymanie działającego w nim programu. Zezwalaj zawsze obejmuje to wszystko dla tego terminala",
   "settings.permissions.tool.terminal_input.description":
     "Wpisywanie tekstu lub naciskanie klawiszy w terminalu. Każdy wysłany wiersz jest też sprawdzany jako polecenie powłoki",
   "session.permission.terminal.name": "Terminal",
@@ -721,9 +728,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Poczekaj na wyjście",
   "session.permission.terminal.action.resize": "Zmień jego rozmiar",
   "session.permission.terminal.action.close": "Zamknij go i zakończ proces",
+  "session.permission.terminal.action.rename": "Zmień jego nazwę",
+  "session.permission.terminal.action.signal": "Wyślij sygnał do jego programu",
+  "session.permission.terminal.rename": "Zmień nazwę na „{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Przerwij jego program, jak Ctrl+C",
+  "session.permission.terminal.signal.terminate": "Zakończ jego program",
+  "session.permission.terminal.signal.kill": "Natychmiast zabij jego program",
   "session.permission.terminal.text": "Tekst do wpisania",
   "session.permission.terminal.enter": "Następnie naciska Enter",
   "session.permission.terminal.keys": "Klawisze do naciśnięcia",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Uruchom polecenie powłoki poza piaskownicą powłoki. Zezwalaj zawsze pozwala każdemu kolejnemu poleceniu, którego nie da się uruchomić w piaskownicy, działać poza nią bez pytania",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Otwórz terminal poza piaskownicą powłoki. Pyta za każdym razem",
+  "session.permission.unsandboxed.command": "Polecenie",
   "session.delete.failed.title": "Nie udało się usunąć sesji",
   "session.delete.title": "Usuń sesję",
   "session.delete.confirm": 'Usunąć sesję "{{name}}"?',

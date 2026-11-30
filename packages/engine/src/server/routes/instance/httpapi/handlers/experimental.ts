@@ -360,6 +360,10 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
     const capabilities = Effect.fn("ExperimentalHttpApi.capabilities")(function* () {
       const agent = yield* agents.defaultInfo()
       const disabled = Permission.disabled(["task", "workflow"], agent.permission)
+      // A local review reads the checkout through the pinned-directory adapter, which only Linux has
+      // (ReadOnlyGit.metadataHead refuses elsewhere). Off Linux every local review, and every review after a task, is
+      // refused before it starts, so neither is offered: the app then keeps its own review of uncommitted changes.
+      const localReviews = process.platform === "linux"
       return {
         computer: yield* computer.capabilities(),
         workflows: flags.backgroundSubagents && !disabled.has("task") && !disabled.has("workflow"),
@@ -373,13 +377,13 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
         taskIsolation: true,
         backgroundShells: true,
         vectorscopeSettings: true,
-        vectorscopeRuns: true,
+        vectorscopeRuns: localReviews,
         // Owner data controls only; this does not advertise automatic review-context consumption.
         vectorscopeReviewMemoryControls: true,
         // The routes exist; the owner setting, the platform and a CI job are checked on every call.
         vectorscopeLocalFixes: true,
         // A prompt's codeReview field asks for a VectorScope review once the run that changed files is done.
-        codeReviewAfterTask: true,
+        codeReviewAfterTask: localReviews,
         connections: flags.experimentalConnect,
       }
     })

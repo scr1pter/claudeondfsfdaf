@@ -93,6 +93,7 @@ import {
 } from "@/features/agents/external-runtime-models"
 import { PullRequests } from "@/features/pull-requests/pull-requests"
 import { localFixesMounted } from "@/features/vectorscope/local-fix-slot"
+import { localReviewOpensChanges } from "@/features/vectorscope/local-review-route"
 import {
   isInternalProjectPath,
   isManagedAgentWorkspacePath,
@@ -6935,7 +6936,10 @@ export default function NewLayout(props: ParentProps) {
         open={pullRequestsOpen()}
         projectPath={activeWorkspaceScope().sourcePath}
         onClose={() => setPullRequestsOpen(false)}
-        factoryLocal={serverSync().globalConfig()?.experimental?.vectorscope === true}
+        factoryLocal={localReviewOpensChanges({
+          vectorscope: serverSync().globalConfig()?.experimental?.vectorscope,
+          runs: serverSync().capabilities().vectorscopeRuns,
+        })}
         localReview={
           serverSync().capabilities().vectorscopeRuns ||
           (serverSync().capabilities().vectorscopeReviewMemoryControls &&

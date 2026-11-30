@@ -173,6 +173,12 @@ export const dict = {
   "provider.custom.error.duplicate": "Doublon",
   "provider.disconnect.toast.disconnected.title": "{{provider}} déconnecté",
   "provider.disconnect.toast.disconnected.description": "Les modèles {{provider}} ne sont plus disponibles.",
+  "provider.disconnect.toast.keyRemoved.title": "Votre clé {{provider}} enregistrée a été supprimée",
+  "provider.disconnect.toast.configured.title": "{{provider}} est configuré dans votre fichier de configuration",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} reste dans la liste tant que votre fichier de configuration contient provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} reste dans la liste tant que votre fichier de configuration contient provider.{{id}} ou que l'une de ces variables d'environnement est définie : {{env}}.",
   "model.tag.latest": "Dernier",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -505,6 +511,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Fermer le terminal",
+  "terminal.createFailed.title": "Impossible d'ouvrir un terminal",
   "terminal.agent": "Ouvert par un agent",
   "terminal.exited": "terminé {{code}}",
   "terminal.ended": "terminé",
@@ -724,7 +731,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Boucle infernale",
   "settings.permissions.tool.doom_loop.description": "Détecter les appels d'outils répétés avec une entrée identique",
   "settings.permissions.tool.terminal.description":
-    "Lire, attendre, redimensionner ou fermer un terminal que l'agent n'a pas ouvert : le vôtre ou celui d'une autre session",
+    "Lire, attendre, redimensionner, renommer ou fermer un terminal que l'agent n'a pas ouvert, le vôtre ou celui d'une autre session, ou arrêter le programme qui y tourne. Toujours autoriser couvre tout cela pour ce terminal",
   "settings.permissions.tool.terminal_input.description":
     "Saisir du texte ou appuyer sur des touches dans un terminal. Chaque ligne envoyée est aussi vérifiée comme la commande shell qu'elle est",
   "session.permission.terminal.name": "Terminal",
@@ -732,9 +739,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Attendre sa sortie",
   "session.permission.terminal.action.resize": "Le redimensionner",
   "session.permission.terminal.action.close": "Le fermer et arrêter son processus",
+  "session.permission.terminal.action.rename": "Le renommer",
+  "session.permission.terminal.action.signal": "Envoyer un signal à son programme",
+  "session.permission.terminal.rename": "Le renommer en « {{title}} »",
+  "session.permission.terminal.signal.interrupt": "Interrompre son programme, comme Ctrl+C",
+  "session.permission.terminal.signal.terminate": "Terminer son programme",
+  "session.permission.terminal.signal.kill": "Tuer son programme immédiatement",
   "session.permission.terminal.text": "Texte à saisir",
   "session.permission.terminal.enter": "Puis appuie sur Entrée",
   "session.permission.terminal.keys": "Touches à presser",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Exécuter une commande shell hors du bac à sable du shell. Toujours autoriser laisse chaque commande suivante qui ne peut pas y être placée s'exécuter hors du bac à sable sans demander",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Ouvrir un terminal hors du bac à sable du shell. La demande revient à chaque fois",
+  "session.permission.unsandboxed.command": "Commande",
   "session.delete.failed.title": "Échec de la suppression de la session",
   "session.delete.title": "Supprimer la session",
   "session.delete.confirm": 'Supprimer la session "{{name}}" ?',

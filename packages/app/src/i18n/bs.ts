@@ -185,6 +185,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} odspojen",
   "provider.disconnect.toast.disconnected.description": "{{provider}} modeli više nisu dostupni.",
+  "provider.disconnect.toast.keyRemoved.title": "Uklonjen je vaš sačuvani ključ za {{provider}}",
+  "provider.disconnect.toast.configured.title": "{{provider}} je podešen u vašoj konfiguracijskoj datoteci",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}} ili je postavljena jedna od ovih varijabli okruženja: {{env}}.",
 
   "model.tag.latest": "Najnovije",
   "model.provider.anthropic": "Anthropic",
@@ -554,6 +560,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Zatvori terminal",
+  "terminal.createFailed.title": "Nije moguće otvoriti terminal",
   "terminal.agent": "Otvorio agent",
   "terminal.exited": "završeno {{code}}",
   "terminal.ended": "završeno",
@@ -785,7 +792,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Beskonačna petlja",
   "settings.permissions.tool.doom_loop.description": "Otkriva ponovljene pozive alata sa identičnim unosom",
   "settings.permissions.tool.terminal.description":
-    "Čitanje, čekanje, promjena veličine ili zatvaranje terminala koji agent nije otvorio: vašeg ili terminala druge sesije",
+    "Čitanje, čekanje, promjena veličine, preimenovanje ili zatvaranje terminala koji agent nije otvorio, vašeg ili terminala druge sesije, ili zaustavljanje programa u njemu. Uvijek dozvoli pokriva sve ovo za taj terminal",
   "settings.permissions.tool.terminal_input.description":
     "Kucanje teksta ili pritiskanje tipki u terminalu. Svaka poslana linija se provjerava i kao shell komanda",
   "session.permission.terminal.name": "Terminal",
@@ -793,9 +800,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Čekanje na izlaz",
   "session.permission.terminal.action.resize": "Promjena veličine",
   "session.permission.terminal.action.close": "Zatvaranje i završavanje procesa",
+  "session.permission.terminal.action.rename": "Preimenovanje",
+  "session.permission.terminal.action.signal": "Slanje signala njegovom programu",
+  "session.permission.terminal.rename": "Preimenovanje u „{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Prekidanje njegovog programa, kao Ctrl+C",
+  "session.permission.terminal.signal.terminate": "Završavanje njegovog programa",
+  "session.permission.terminal.signal.kill": "Trenutno ubijanje njegovog programa",
   "session.permission.terminal.text": "Tekst za kucanje",
   "session.permission.terminal.enter": "Zatim pritisne Enter",
   "session.permission.terminal.keys": "Tipke za pritisnuti",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Pokretanje shell komande izvan shell sandboxa. Uvijek dozvoli pušta svaku sljedeću komandu koja se ne može pokrenuti u sandboxu da radi izvan njega bez pitanja",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Otvaranje terminala izvan shell sandboxa. Pita svaki put",
+  "session.permission.unsandboxed.command": "Komanda",
 
   "session.delete.failed.title": "Neuspjelo brisanje sesije",
   "session.delete.title": "Izbriši sesiju",
