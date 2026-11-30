@@ -13,6 +13,7 @@ import { decryptCloudCredential, encryptCloudCredential } from "./cloud-credenti
 import { getStore, removeStoreFileIfEmpty } from "./store"
 import { validateCloudProviderToken, type CloudProviderId } from "./cloud-provider-token"
 import { vercelApiBase } from "./cloud-vercel-api"
+import { cloudFetch } from "./cloud-fetch"
 
 export { decryptCloudCredential, encryptCloudCredential } from "./cloud-credential-vault"
 export type { CloudProviderId } from "./cloud-provider-token"
@@ -148,7 +149,7 @@ function connectionLabel(provider: CloudProviderId): string {
   return provider === "vercel" ? "Vercel" : "Supabase"
 }
 
-async function brokerRequest<T>(path: string, init?: RequestInit, request: CloudFetch = fetch): Promise<T> {
+async function brokerRequest<T>(path: string, init?: RequestInit, request: CloudFetch = cloudFetch): Promise<T> {
   const headers = new Headers(init?.headers)
   headers.set("accept", "application/json")
   if (init?.body) headers.set("content-type", "application/json")
@@ -305,7 +306,7 @@ async function providerJson(
   token: string,
   url: string,
   init?: RequestInit,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
 ): Promise<unknown> {
   const headers = new Headers(init?.headers)
   headers.set("accept", "application/json")
@@ -384,7 +385,7 @@ async function finishOAuthDeepLink(url: URL, request: CloudFetch): Promise<void>
   })
 }
 
-export async function handleCloudOAuthDeepLinks(urls: string[], request: CloudFetch = fetch): Promise<string[]> {
+export async function handleCloudOAuthDeepLinks(urls: string[], request: CloudFetch = cloudFetch): Promise<string[]> {
   const remaining: string[] = []
   for (const value of urls) {
     let url: URL
@@ -425,7 +426,7 @@ export async function handleCloudOAuthDeepLinks(urls: string[], request: CloudFe
 // The local credential goes even when revoking fails, and `detail` says which.
 export async function disconnectCloudProvider(
   provider: CloudProviderId,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
 ): Promise<{ revoked: boolean; detail: string }> {
   cancelFlow(provider, new Error(`${connectionLabel(provider)} connection was cancelled.`))
   const connection = storedConnection(provider)
@@ -496,7 +497,7 @@ async function revokeConnection(connection: StoredConnection, request: CloudFetc
 
 async function accessToken(
   provider: CloudProviderId,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
 ): Promise<{ token: string; record: StoredConnection }> {
   let record = storedConnection(provider)
   if (!record) throw new Error(`Connect ${connectionLabel(provider)} in Vector Cloud first.`)
@@ -538,7 +539,7 @@ async function accessToken(
   return { token, record }
 }
 
-export async function getSupabaseManagementToken(request: CloudFetch = fetch): Promise<string | undefined> {
+export async function getSupabaseManagementToken(request: CloudFetch = cloudFetch): Promise<string | undefined> {
   if (!storedConnection("supabase")) return undefined
   return (await accessToken("supabase", request)).token
 }

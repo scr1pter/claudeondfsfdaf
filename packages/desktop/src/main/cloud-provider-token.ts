@@ -1,4 +1,5 @@
 import { VECTOR_USER_AGENT } from "./user-agent"
+import { cloudFetch } from "./cloud-fetch"
 export type CloudProviderId = "vercel" | "supabase"
 
 type CloudFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
@@ -35,7 +36,7 @@ async function providerJson(token: string, url: string, request: CloudFetch): Pr
 export async function validateCloudProviderToken(
   provider: CloudProviderId,
   value: string,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
   teamId?: string,
 ): Promise<{ account?: string; accountId?: string }> {
   const accessToken = value.trim()
