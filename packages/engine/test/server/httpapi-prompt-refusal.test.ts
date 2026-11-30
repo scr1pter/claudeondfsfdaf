@@ -152,37 +152,86 @@ describe("prompt refusals", () => {
   )
 
   it.instance(
-    "a client message ID ahead of the server's clock is refused before anything runs",
+    "a client message ID that sorts after the server's is refused before anything runs, on every route that takes one",
     () =>
       Effect.gen(function* () {
         const { directory } = yield* TestInstance
         const sessionID = yield* createSession(directory)
-        const messageID = "msg_zzzzzzzzzzzzzzzzzzzzzzzzzz"
-        const refusal = {
+        const refusal = (message: string) => ({
           _tag: "InvalidRequestError",
-          message: expect.stringContaining("ahead of the server's clock"),
-        }
-
-        const queued = yield* send(directory, path(SessionPaths.promptAsync, { sessionID }), {
-          model,
-          messageID,
-          parts: hello,
+          message: expect.stringContaining(message),
         })
-        expect(queued.status).toBe(400)
-        expect(yield* queued.json).toMatchObject(refusal)
+        const refused = (response: { status: number; json: Effect.Effect<unknown, unknown> }, message: string) =>
+          Effect.gen(function* () {
+            expect(response.status).toBe(400)
+            expect(yield* response.json).toMatchObject(refusal(message))
+          })
 
-        const init = yield* send(directory, path(SessionPaths.init, { sessionID }), { ...model, messageID })
-        expect(init.status).toBe(400)
-        expect(yield* init.json).toMatchObject(refusal)
+        // Not made from a time, so it sorts after every ID the server makes and no reply could ever follow it.
+        const timeless = "msg_zzzzzzzzzzzzzzzzzzzzzzzzzz"
+        const leaveOut = "was not made from a time like the server's IDs"
+        yield* refused(
+          yield* send(directory, path(SessionPaths.promptAsync, { sessionID }), {
+            model,
+            messageID: timeless,
+            parts: hello,
+          }),
+          leaveOut,
+        )
+        yield* refused(
+          yield* send(directory, path(SessionPaths.init, { sessionID }), { ...model, messageID: timeless }),
+          leaveOut,
+        )
+        // Before the command is even looked up, so before any of its shell snippets could run.
+        yield* refused(
+          yield* send(directory, path(SessionPaths.command, { sessionID }), {
+            command: "no-such-command",
+            arguments: "",
+            messageID: timeless,
+          }),
+          leaveOut,
+        )
+        // The shell route runs its command before any model turn, so it is refused before the command runs.
+        yield* refused(
+          yield* send(directory, path(SessionPaths.shell, { sessionID }), {
+            agent: "build",
+            model,
+            messageID: timeless,
+            command: "true",
+          }),
+          leaveOut,
+        )
 
-        // An ID made like the server's, but a minute ahead of its clock.
-        const later = yield* send(directory, path(SessionPaths.prompt, { sessionID }), {
-          model,
-          messageID: Identifier.create("msg", "ascending", Date.now() + 60_000),
-          parts: hello,
-        })
-        expect(later.status).toBe(400)
-        expect(yield* later.json).toMatchObject(refusal)
+        // Made like the server's IDs, but a minute ahead of its clock.
+        const ahead = "more than 5 seconds ahead of the server's"
+        yield* refused(
+          yield* send(directory, path(SessionPaths.prompt, { sessionID }), {
+            model,
+            messageID: Identifier.create("msg", "ascending", Date.now() + 60_000),
+            parts: hello,
+          }),
+          ahead,
+        )
+        yield* refused(
+          yield* send(directory, path(SessionPaths.shell, { sessionID }), {
+            agent: "build",
+            model,
+            messageID: Identifier.create("msg", "ascending", Date.now() + 60_000),
+            command: "true",
+          }),
+          ahead,
+        )
+
+        // Made a minute before the time field last wrapped: it reads as past, yet sorts after every ID made since.
+        const wrapped = Math.floor(Date.now() / 2 ** 36) * 2 ** 36
+        const early = Identifier.create("msg", "ascending", wrapped - 60_000)
+        expect(early > Identifier.ascending("message")).toBe(true)
+        expect(Identifier.timestamp(early)).toBeLessThan(Date.now())
+        yield* refused(
+          yield* send(directory, path(SessionPaths.prompt, { sessionID }), { model, messageID: early, parts: hello }),
+          "has an earlier date than the server's clock",
+        )
+
         expect(yield* messages(directory, sessionID)).toEqual([])
       }),
     offline,

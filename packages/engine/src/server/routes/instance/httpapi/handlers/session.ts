@@ -145,8 +145,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* new ForbiddenError({ message: "Only the server owner can allow tools in a session" })
     })
 
-    // A prompt or command refused before anything was saved answers with why (SessionPrompt.Refusal); an image the
-    // engine could not read stays a plain bad request.
+    // A prompt, command or shell command refused before anything was saved answers with why (SessionPrompt.Refusal);
+    // an image the engine could not read stays a plain bad request.
     const refused = (error: unknown) =>
       NamedError.Unknown.isInstance(error)
         ? new InvalidRequestError({ message: error.data.message })
@@ -641,7 +641,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       if (unattended) return yield* new ForbiddenError({ message: UnattendedShell.USER_SHELL })
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
-      return yield* SessionError.mapBusy(promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }))
+      return yield* promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
+        Effect.catchTag("SessionBusyError", (error) => SessionError.mapBusy(Effect.fail(error))),
+        Effect.catchIf(NamedError.Unknown.isInstance, (error) => Effect.fail(refused(error))),
+      )
     })
 
     const revert = Effect.fn("SessionHttpApi.revert")(function* (ctx: {

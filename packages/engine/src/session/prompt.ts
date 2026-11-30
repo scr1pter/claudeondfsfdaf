@@ -170,9 +170,9 @@ export class ReviewContextUnavailable extends Error {
   }
 }
 /**
- * Why a prompt or command was refused before anything was saved: an unknown agent or command, a may-train free model
- * for a sender who cannot accept its notice, or a message ID ahead of the server's clock. The HTTP routes answer with
- * its message.
+ * Why a prompt, command or shell command was refused before anything was saved: an unknown agent or command, a
+ * may-train free model for a sender who cannot accept its notice, or a message ID the session could never answer. The
+ * HTTP routes answer with its message.
  */
 export type Refusal = InstanceType<typeof NamedError.Unknown>
 // A client's message ID at most this far ahead of the server's clock waits for it; one further ahead is refused.
@@ -180,18 +180,30 @@ const MESSAGE_CLOCK_SKEW_MS = 5_000
 
 /**
  * A run takes its user message as answered once a reply sorts after it (MessageV2.latest), and every reply gets the
- * server's own ascending ID. A message stored under an ID ahead of the server's clock would be answered again on every
- * step until the clock caught up, or forever for an ID not made from a time. A client's ID a moment ahead waits for the
- * clock before anything is saved; one further ahead, or not made like MessageID.ascending, is refused.
+ * server's own ascending ID. A message stored under an ID that sorts after the server's would be answered again on
+ * every step until the clock caught up, or forever. A client's ID a moment ahead waits for the clock before anything is
+ * saved; any other ID that sorts after the server's is refused, with what the sender can do about it.
  */
 const awaitMessageClock = Effect.fn("SessionPrompt.awaitMessageClock")(function* (messageID: MessageID | undefined) {
   if (!messageID || messageID <= MessageID.ascending()) return
-  // An ID from before the time field last wrapped (Identifier.timestamp) sorts after newer ones and reads as past.
-  const ahead = /^msg_[0-9a-f]{12}/.test(messageID) ? Identifier.timestamp(messageID) - Date.now() : Infinity
-  if (ahead < 0 || ahead > MESSAGE_CLOCK_SKEW_MS)
+  if (!/^msg_[0-9a-f]{12}/.test(messageID))
     return yield* Effect.fail(
       new NamedError.Unknown({
-        message: `Message ID ${messageID} is ahead of the server's clock. Leave messageID out, or check this device's date and time.`,
+        message: `Message ID ${messageID} was not made from a time like the server's IDs and sorts after them, so the message was not sent. Leave messageID out.`,
+      }),
+    )
+  const ahead = Identifier.timestamp(messageID) - Date.now()
+  // An ID made before the time field last wrapped (Identifier.timestamp) reads as past yet sorts after newer ones.
+  if (ahead < 0)
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `Message ID ${messageID} has an earlier date than the server's clock but sorts after the IDs the server makes now, so the message was not sent. Check this device's date and time, then send again.`,
+      }),
+    )
+  if (ahead > MESSAGE_CLOCK_SKEW_MS)
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `This device's clock is more than ${MESSAGE_CLOCK_SKEW_MS / 1000} seconds ahead of the server's, so the message was not sent. Check the date and time on this device and on the server, then send again.`,
       }),
     )
   yield* Effect.sleep(ahead + 1)
@@ -368,7 +380,7 @@ export interface Interface {
     input: ResumeFreeModelsInput,
     options?: Pick<PromptOptions, "refuseTrainingFreeModels">,
   ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | FreeModelsResumeError>
-  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError>
+  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError | Refusal>
   readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
   readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
   /**
@@ -4666,6 +4678,8 @@ const layer = Layer.effect(
 
     const shell: Interface["shell"] = (input) => executing(input.sessionID, shellHere(input))
     const shellHere = Effect.fn("SessionPrompt.shell")(function* (input: ShellInput) {
+      // Before the command runs, which a refused message ID must not.
+      yield* awaitMessageClock(input.messageID)
       const ready = yield* Latch.make()
       return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input, ready), ready)
     })
