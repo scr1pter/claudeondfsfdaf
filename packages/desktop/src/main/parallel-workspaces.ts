@@ -1818,6 +1818,14 @@ async function ensureParallelWorkspaceIsolation(record: ParallelWorkspaceRecord)
       "The repository folder no longer exists. Open the repository again before rerunning this workspace.",
     )
   }
+  // Rebuilding removes the tree's parent folder, so it is done only for a tree Vector made inside its own workspace
+  // folder. A shared team works in the user's own folder (its parent can be a folder of the user's repository), and a
+  // record read from disk can name any path.
+  if (!relative(workspaceRoot(), dirname(record.isolatedPath)) || inUserFolder(dirname(record.isolatedPath))) {
+    throw new Error(
+      `The workspace folder ${record.isolatedPath} no longer exists. Vector rebuilds only folders it made, so open the repository again and start a new workspace.`,
+    )
+  }
 
   await rm(dirname(record.isolatedPath), { recursive: true, force: true }).catch(() => undefined)
   await copyProject(record.sourcePath, record.isolatedPath)

@@ -533,6 +533,37 @@ describe("sending a follow-up to an external workspace", () => {
     await expect(followUpParallelWorkspace(seeded.id, engine, "hi")).rejects.toThrow("isolated folder is gone")
   })
 
+  // A team joined at a folder of the user's repository works in that folder, so rebuilding it by removing its parent
+  // would delete the repository's other folders.
+  test("a rerun never removes the parent of a missing folder Vector did not make", async () => {
+    const repo = join(userDataPath, "repo")
+    await mkdir(join(repo, "packages", "core"), { recursive: true })
+    await writeFile(join(repo, "packages", "core", "index.ts"), "export {}\n")
+    const seeded = await seed({ sourcePath: repo, isolatedPath: join(repo, "packages", "app"), status: "failed" })
+
+    await runParallelWorkspace(seeded.id, engine, undefined, dependencies)
+    const settled = await settle(seeded.id)
+
+    expect(settled.status).toBe("failed")
+    expect(settled.error).toContain("Vector rebuilds only folders it made")
+    expect(await Bun.file(join(repo, "packages", "core", "index.ts")).text()).toBe("export {}\n")
+    expect(runCalls).toHaveLength(0)
+  })
+
+  test("a rerun rebuilds a missing folder Vector made from the repository", async () => {
+    const repo = join(userDataPath, "rebuild-repo")
+    await mkdir(repo, { recursive: true })
+    await writeFile(join(repo, "README.md"), "# Rebuild\n")
+    const isolatedPath = join(userDataPath, "parallel-workspace-runs", "ws-gone", "workspace")
+    const seeded = await seed({ sourcePath: repo, isolatedPath, status: "failed" })
+
+    await runParallelWorkspace(seeded.id, engine, undefined, dependencies)
+    await settle(seeded.id)
+
+    expect(await Bun.file(join(isolatedPath, "README.md")).text()).toBe("# Rebuild\n")
+    expect(runCalls).toHaveLength(1)
+  })
+
   test("a shared-main agent is told that its edits apply directly to the project", async () => {
     const sourcePath = join(userDataPath, "shared-project")
     await mkdir(sourcePath, { recursive: true })
