@@ -2635,8 +2635,10 @@ const layer = Layer.effect(
           const status = await WorkspaceTrust.status(Global.Path.state, s.trust)
           return {
             ...status,
+            // An approval applies once the folder reloads, which waits for the work running there: until then the
+            // settings it loaded without trust stay ignored, though they are now trusted.
             ignored:
-              !status.trusted &&
+              (!status.trusted || !s.trusted) &&
               !Flag.VECTOR_PURE &&
               (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
             settings: WorkspaceTrust.hasInputs(s.trust),
@@ -2650,15 +2652,18 @@ const layer = Layer.effect(
       if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
       return yield* InstanceState.useEffect(state, (s) =>
         Effect.promise(async () => {
-          // What was loaded is what gets approved, and only while it is still what is on disk: the next load reads the
-          // files as they are now, so approving the old ones reported trust for settings that stayed ignored.
-          const changed =
-            WorkspaceTrust.unavailableReason(s.trust) === undefined &&
-            (await WorkspaceTrust.snapshot(s.trustInputWorkspace, s.trustInputs).then(
-              (current) => current.fingerprint !== s.trust.fingerprint,
-              () => true,
-            ))
-          if (changed) return false
+          // What gets approved is what the folder last reported, and only while it is still what is on disk: the next
+          // load reads the files as they are now, so approving older ones reported trust for settings that stayed
+          // ignored. A refusal reports the files as they are now instead, and an approval after it covers those: the
+          // folder keeps its loaded settings until it reloads, which waits for the work running there, and until then
+          // every approval would be refused again.
+          if (WorkspaceTrust.unavailableReason(s.trust) === undefined) {
+            const current = await WorkspaceTrust.snapshot(s.trustInputWorkspace, s.trustInputs).catch(() => undefined)
+            if (current?.fingerprint !== s.trust.fingerprint) {
+              if (current) s.trust = current
+              return false
+            }
+          }
           await WorkspaceTrust.approve(Global.Path.state, s.trust)
           return true
         }),

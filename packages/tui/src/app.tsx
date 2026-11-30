@@ -776,7 +776,20 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
           const result = await sdk.client.config.trust.approve(undefined, { throwOnError: true }).catch((error) => {
             toast.show({ message: `Could not trust this repository: ${String(error)}`, variant: "error" })
           })
-          if (!result?.data?.trusted) return
+          if (!result) return
+          // An untrusted answer is a refusal: the settings changed after Vector read them, and nothing was approved.
+          if (!result.data.trusted)
+            return toast.show({
+              message:
+                "This repository's settings changed after Vector read them, so nothing was trusted. Check what changed, then run /trust again.",
+              variant: "warning",
+            })
+          // Work running here holds the reload off; the trusted settings load once it ends.
+          if (result.data.ignored)
+            return toast.show({
+              message: "Repository configuration is trusted. It loads once the work running here ends.",
+              variant: "success",
+            })
           await sync.bootstrap()
           toast.show({ message: "Repository configuration is trusted and reloaded.", variant: "success" })
         },

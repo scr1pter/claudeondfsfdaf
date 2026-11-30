@@ -940,6 +940,9 @@ export const dict = {
     "{{name}} has its own Vector settings, which Vector ignores until the person who invited you trusts it.",
   "project.trust.approve.failed": "Could not trust this repository",
   "project.trust.approve.failed.description": "Vector could not save the approval. Try again in a moment.",
+  "project.trust.approve.changed": "The repository's settings changed",
+  "project.trust.approve.changed.description":
+    "Its Vector settings changed after Vector read them, so nothing was trusted. Check what changed, then trust it again.",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "File Explorer",
   "session.header.open.fileManager": "File Manager",

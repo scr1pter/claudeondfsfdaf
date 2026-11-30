@@ -38,13 +38,15 @@ export function projectTrustAnswer(value: unknown): ProjectTrustAnswer | undefin
  * Whether opening a project asks the user to trust it. Only a project whose own Vector settings are being ignored
  * asks: never one without settings, one the engine trusts, or one the user answered "Not now" for. A project the user
  * trusted whose settings changed since then is no longer trusted by the engine, so it asks again as `changed`. An
- * invited guest is never asked, because only the server's owner may approve; see projectTrustHostDecides.
+ * invited guest is never asked, because only the server's owner may approve; see projectTrustHostDecides. A trusted
+ * project whose settings stay ignored is waiting for the work running in it to end before it loads them, and is not
+ * asked either.
  */
 export function projectTrustPrompt(
-  status: (Pick<ProjectTrustStatus, "ignored" | "settings"> & { approvable?: boolean }) | undefined,
+  status: (Pick<ProjectTrustStatus, "ignored" | "settings"> & { approvable?: boolean; trusted?: boolean }) | undefined,
   answer: ProjectTrustAnswer | undefined,
 ): ProjectTrustPrompt | undefined {
-  if (!status?.ignored || !status.settings || status.approvable === false) return
+  if (status?.trusted || !status?.ignored || !status.settings || status.approvable === false) return
   if (answer === "dismissed") return
   if (answer === "trusted") return "changed"
   return "ask"
@@ -52,12 +54,13 @@ export function projectTrustPrompt(
 
 /**
  * Whether to tell an invited guest, instead of asking, that the host decides about a repository whose own settings
- * Vector ignores. The server refuses a guest's approval, so asking would only lead to an error.
+ * Vector ignores. The server refuses a guest's approval, so asking would only lead to an error. Nothing is left to
+ * decide about a trusted repository, even while its settings wait to load.
  */
 export function projectTrustHostDecides(
-  status: Pick<ProjectTrustStatus, "ignored" | "settings" | "approvable"> | undefined,
+  status: (Pick<ProjectTrustStatus, "ignored" | "settings" | "approvable"> & { trusted?: boolean }) | undefined,
 ) {
-  return Boolean(status?.ignored && status.settings && !status.approvable)
+  return Boolean(!status?.trusted && status?.ignored && status.settings && !status.approvable)
 }
 
 /**

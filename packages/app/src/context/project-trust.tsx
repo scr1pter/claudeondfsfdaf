@@ -55,13 +55,15 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
         return true
       },
       // Approves the project's settings as they are now through the engine, which is the only thing that grants
-      // trust. Resolves to the new status, or undefined when the engine could not save the approval.
+      // trust. Resolves to the engine's new status, or undefined when the engine could not save the approval. A status
+      // that is not trusted means the settings changed after the engine last read them: it approved nothing and now
+      // reports the changed ones, which approving again covers.
       async approve(client: VectorClient, scope: ServerScope) {
         const status = await client.config.trust
           .approve()
           .then((result) => projectTrustStatus(result.data))
           .catch(() => undefined)
-        if (!status?.trusted) return
+        if (!status?.trusted) return status
         batch(() => {
           setVersion((value) => value + 1)
           remember(scope, status.workspace, "trusted")

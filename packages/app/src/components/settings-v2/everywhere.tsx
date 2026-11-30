@@ -49,6 +49,7 @@ import {
   type FolderTrust,
   type RemoteState,
 } from "./everywhere-model"
+import { projectTrustRefusal } from "./project-trust-model"
 import "./settings-v2.css"
 import "./settings-remote.css"
 
@@ -255,7 +256,7 @@ export const SettingsEverywhereV2: Component<{ offered: boolean }> = (props) => 
     setProblem(undefined)
     void trust.approve(client, sdk().scope).then((status) => {
       setTrusting(false)
-      if (!status) setProblem("Vector could not save the approval. Try again in a moment.")
+      if (!status?.trusted) setProblem(projectTrustRefusal(status, getFilename(directory) || "This folder"))
     })
   }
 

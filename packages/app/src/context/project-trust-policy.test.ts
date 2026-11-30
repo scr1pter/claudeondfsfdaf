@@ -143,6 +143,14 @@ describe("projectTrustPrompt", () => {
     expect(projectTrustPrompt({ ignored: false, settings: true }, "trusted")).toBeUndefined()
   })
 
+  // Approving a repository while work runs in it loads its settings once that work ends; until then the engine reports
+  // it trusted with its settings still ignored. Asking then would ask about a repository the user just trusted.
+  test("never asks for a trusted repository whose settings wait for its running work to end", () => {
+    expect(projectTrustPrompt({ trusted: true, ignored: true, settings: true }, "trusted")).toBeUndefined()
+    expect(projectTrustPrompt({ trusted: true, ignored: true, settings: true }, undefined)).toBeUndefined()
+    expect(projectTrustPrompt({ trusted: false, ignored: true, settings: true }, "trusted")).toBe("changed")
+  })
+
   test("never asks while the status is unknown", () => {
     expect(projectTrustPrompt(undefined, undefined)).toBeUndefined()
   })
@@ -217,6 +225,7 @@ describe("projectTrustHostDecides", () => {
     expect(projectTrustHostDecides({ ...ignored, approvable: true })).toBe(false)
     expect(projectTrustHostDecides({ ignored: false, settings: true, approvable: false })).toBe(false)
     expect(projectTrustHostDecides({ ignored: true, settings: false, approvable: false })).toBe(false)
+    expect(projectTrustHostDecides({ trusted: true, ignored: true, settings: true, approvable: false })).toBe(false)
     expect(projectTrustHostDecides(undefined)).toBe(false)
   })
 })
