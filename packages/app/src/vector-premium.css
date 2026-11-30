@@ -130,7 +130,9 @@ html[data-vector-high-contrast="true"] {
 }
 
 /* The app's markup also writes text as white at a fixed opacity (Tailwind's text-white/NN). Each one too faint for
- * 7:1 on Vector's surfaces is raised here: under half to --vx-text-muted, the rest to --vx-text-subtle.
+ * 7:1 on Vector's surfaces is raised here: under half to --vx-text-muted, the rest to --vx-text-subtle. The whiter
+ * ones pass 7:1 already but are raised to --vx-text too: markup marks hover, a selected option or a heading with a
+ * whiter white than the text beside it, and left as they are they would show dimmer than that text once it is raised.
  * high-contrast.test.ts fails when markup uses one that is missing. An element's own hover colour still shows while
  * it is hovered. */
 html[data-vector-high-contrast="true"] .text-white\/15:not([class*="hover:text-"]:hover),
@@ -169,6 +171,21 @@ html[data-vector-high-contrast="true"] .hover\:text-white\/68:hover,
 html[data-vector-high-contrast="true"] .hover\:text-white\/72:hover,
 html[data-vector-high-contrast="true"] .focus-within\:text-white\/65:focus-within {
   color: var(--vx-text-subtle);
+}
+
+html[data-vector-high-contrast="true"] .text-white\/75:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/76:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/78:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/80:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/82:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/85:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/86:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/88:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/90:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .hover\:text-white\/75:hover,
+html[data-vector-high-contrast="true"] .hover\:text-white\/78:hover,
+html[data-vector-high-contrast="true"] .hover\:text-white\/80:hover {
+  color: var(--vx-text);
 }
 
 html[data-vector-high-contrast="true"] .placeholder\:text-white\/28::placeholder,

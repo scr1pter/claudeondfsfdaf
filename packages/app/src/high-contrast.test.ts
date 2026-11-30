@@ -170,6 +170,43 @@ const STATES: Record<string, string> = {
   "placeholder:": "::placeholder",
 }
 
+const selector = (name: string) => `.${name.replaceAll(":", "\\:").replaceAll("/", "\\/")}`
+
+// Each plain one as Tailwind paints it, so one the stylesheet misses keeps its own white.
+function paintAsTailwind(names: string[]) {
+  const utilities = document.createElement("style")
+  utilities.dataset.highContrastTest = ""
+  utilities.textContent = names
+    .flatMap((name) => {
+      const alpha = /^text-white\/(\d+)$/.exec(name)
+      return alpha ? [`${selector(name)} { color: rgba(255, 255, 255, ${Number(alpha[1]) / 100}); }`] : []
+    })
+    .join("\n")
+  document.head.prepend(utilities)
+}
+
+// The colour a white text utility shows: a plain one as painted, and one shown only while hovered, focused or empty
+// as the stylesheet raises that state, or else as Tailwind paints it. happy-dom does not match :hover, so the state's
+// rule is looked up rather than matched.
+function paint(name: string) {
+  const element = document.createElement("span")
+  document.body.append(element)
+  const variant = /^((?:[\w-]+:)*)/.exec(name)?.[1] ?? ""
+  if (variant === "") {
+    element.className = name
+    return getComputedStyle(element).color
+  }
+  const state = `html[data-vector-high-contrast="true"] ${selector(name)}${STATES[variant]}`
+  const raised = [...document.styleSheets]
+    .flatMap((sheet) => [...sheet.cssRules])
+    .find((rule) => rule instanceof CSSStyleRule && rule.selectorText.split(",").some((part) => part.trim() === state))
+  element.style.color =
+    raised instanceof CSSStyleRule
+      ? raised.style.getPropertyValue("color")
+      : `rgba(255, 255, 255, ${Number(/\/(\d+)$/.exec(name)?.[1]) / 100})`
+  return getComputedStyle(element).color
+}
+
 describe("High contrast mode", () => {
   test("raises Vector's, the theme's and the v2 text tokens to at least 7:1, lines to 3:1 and focus to 4.5:1", () => {
     document.documentElement.dataset.vectorHighContrast = "true"
@@ -196,17 +233,7 @@ describe("High contrast mode", () => {
       )
     })
     expect(faint.length).toBeGreaterThan(0)
-    const selector = (name: string) => `.${name.replaceAll(":", "\\:").replaceAll("/", "\\/")}`
-    // Each plain one as Tailwind paints it, so one the stylesheet misses keeps its own faint white.
-    const utilities = document.createElement("style")
-    utilities.dataset.highContrastTest = ""
-    utilities.textContent = faint
-      .flatMap((name) => {
-        const alpha = /^text-white\/(\d+)$/.exec(name)
-        return alpha ? [`${selector(name)} { color: rgba(255, 255, 255, ${Number(alpha[1]) / 100}); }`] : []
-      })
-      .join("\n")
-    document.head.prepend(utilities)
+    paintAsTailwind(faint)
     for (const name of faint) {
       const variant = /^((?:[\w-]+:)*)/.exec(name)?.[1] ?? ""
       // A plain one is read as painted; one shown only while hovered, focused or empty is found in the stylesheet.
@@ -226,6 +253,29 @@ describe("High contrast mode", () => {
         covered: true,
       })
     }
+  })
+
+  test("never shows hover or selected text dimmer than the raised text beside it", async () => {
+    // Markup marks hover and selection with a whiter white than the text at rest (text-white/50 hover:text-white/78,
+    // or text-white/88 on the selected option beside text-white/50), and a heading with a whiter white than the text
+    // under it. So each whiter white must still show at least as bright as every fainter one once that is raised.
+    const used = await whiteText()
+    document.documentElement.dataset.vectorHighContrast = "true"
+    paintAsTailwind(used)
+    const painted = used.map((name) => ({ name, alpha: Number(/\/(\d+)$/.exec(name)?.[1]), color: paint(name) }))
+    expect(painted.some((item) => item.name.startsWith("hover:"))).toBe(true)
+    const dimmer = surfaces().flatMap((surface) =>
+      painted.flatMap((whiter) =>
+        painted
+          .filter(
+            (fainter) =>
+              fainter.alpha < whiter.alpha &&
+              luminance(over(whiter.color, surface)) < luminance(over(fainter.color, surface)),
+          )
+          .map((fainter) => `${whiter.name} shows dimmer than ${fainter.name} on ${surface}`),
+      ),
+    )
+    expect(dimmer).toEqual([])
   })
 
   test("leaves the fills under bars and badges dark, so a progress bar's fill stays clear of its track", () => {
