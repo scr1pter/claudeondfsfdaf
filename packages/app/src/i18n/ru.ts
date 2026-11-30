@@ -553,6 +553,7 @@ export const dict = {
   "terminal.title": "Терминал",
   "terminal.title.numbered": "Терминал {{number}}",
   "terminal.close": "Закрыть терминал",
+  "terminal.createFailed.title": "Не удалось открыть терминал",
   "terminal.agent": "Открыт агентом",
   "terminal.exited": "завершён {{code}}",
   "terminal.ended": "завершён",

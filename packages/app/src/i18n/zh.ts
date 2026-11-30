@@ -563,6 +563,7 @@ export const dict = {
   "terminal.title": "终端",
   "terminal.title.numbered": "终端 {{number}}",
   "terminal.close": "关闭终端",
+  "terminal.createFailed.title": "无法打开终端",
   "terminal.agent": "由智能体打开",
   "terminal.exited": "已退出 {{code}}",
   "terminal.ended": "已结束",

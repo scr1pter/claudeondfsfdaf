@@ -496,6 +496,7 @@ export const dict = {
   "terminal.title": "터미널",
   "terminal.title.numbered": "터미널 {{number}}",
   "terminal.close": "터미널 닫기",
+  "terminal.createFailed.title": "터미널을 열 수 없습니다",
   "terminal.agent": "에이전트가 연 터미널",
   "terminal.exited": "종료됨 {{code}}",
   "terminal.ended": "종료됨",

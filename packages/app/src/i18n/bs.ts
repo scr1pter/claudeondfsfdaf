@@ -554,6 +554,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Zatvori terminal",
+  "terminal.createFailed.title": "Nije moguće otvoriti terminal",
   "terminal.agent": "Otvorio agent",
   "terminal.exited": "završeno {{code}}",
   "terminal.ended": "završeno",

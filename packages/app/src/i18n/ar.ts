@@ -492,6 +492,7 @@ export const dict = {
   "terminal.title": "محطة طرفية",
   "terminal.title.numbered": "محطة طرفية {{number}}",
   "terminal.close": "إغلاق المحطة الطرفية",
+  "terminal.createFailed.title": "تعذّر فتح محطة طرفية",
   "terminal.agent": "فتحها وكيل",
   "terminal.exited": "انتهت بالرمز {{code}}",
   "terminal.ended": "انتهت",

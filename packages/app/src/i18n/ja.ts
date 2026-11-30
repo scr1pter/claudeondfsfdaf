@@ -498,6 +498,7 @@ export const dict = {
   "terminal.title": "ターミナル",
   "terminal.title.numbered": "ターミナル {{number}}",
   "terminal.close": "ターミナルを閉じる",
+  "terminal.createFailed.title": "ターミナルを開けませんでした",
   "terminal.agent": "エージェントが開いたターミナル",
   "terminal.exited": "終了 {{code}}",
   "terminal.ended": "終了",

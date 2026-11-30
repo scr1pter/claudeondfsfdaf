@@ -500,6 +500,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Fechar terminal",
+  "terminal.createFailed.title": "Não foi possível abrir um terminal",
   "terminal.agent": "Aberto por um agente",
   "terminal.exited": "encerrado {{code}}",
   "terminal.ended": "encerrado",

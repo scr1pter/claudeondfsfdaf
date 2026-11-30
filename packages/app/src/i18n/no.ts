@@ -555,6 +555,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Lukk terminal",
+  "terminal.createFailed.title": "Kunne ikke åpne en terminal",
   "terminal.agent": "Åpnet av en agent",
   "terminal.exited": "avsluttet {{code}}",
   "terminal.ended": "avsluttet",

@@ -543,6 +543,7 @@ export const dict = {
   "terminal.title": "終端機",
   "terminal.title.numbered": "終端機 {{number}}",
   "terminal.close": "關閉終端機",
+  "terminal.createFailed.title": "無法開啟終端機",
   "terminal.agent": "由代理程式開啟",
   "terminal.exited": "已結束 {{code}}",
   "terminal.ended": "已結束",

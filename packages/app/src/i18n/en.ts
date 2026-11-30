@@ -975,6 +975,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Close terminal",
+  "terminal.createFailed.title": "Could not open a terminal",
   "terminal.agent": "Opened by an agent",
   "browser.activity.own": "Agent is using the browser",
   "browser.activity.helper": "A helper is using the browser",

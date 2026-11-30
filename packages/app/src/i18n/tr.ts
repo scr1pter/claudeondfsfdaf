@@ -559,6 +559,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Terminali kapat",
+  "terminal.createFailed.title": "Terminal açılamadı",
   "terminal.agent": "Bir ajan tarafından açıldı",
   "terminal.exited": "sonlandı {{code}}",
   "terminal.ended": "sonlandı",

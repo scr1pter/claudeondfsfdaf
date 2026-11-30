@@ -606,6 +606,7 @@ export const dict = {
   "terminal.title": "Термінал",
   "terminal.title.numbered": "Термінал {{number}}",
   "terminal.close": "Закрити термінал",
+  "terminal.createFailed.title": "Не вдалося відкрити термінал",
   "terminal.agent": "Відкрито агентом",
   "terminal.exited": "завершено {{code}}",
   "terminal.ended": "завершено",

@@ -550,6 +550,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Luk terminal",
+  "terminal.createFailed.title": "Kunne ikke åbne en terminal",
   "terminal.agent": "Åbnet af en agent",
   "terminal.exited": "afsluttet {{code}}",
   "terminal.ended": "afsluttet",
