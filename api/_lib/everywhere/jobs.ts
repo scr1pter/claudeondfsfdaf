@@ -518,9 +518,11 @@ export function dueOf(record: Omit<JobRecord, "version">): number | undefined {
     case "claimed":
       return record.lease?.expiresAt ?? record.receivedAt
     case "running":
-      return record.route === "actions"
-        ? (record.startedAt ?? record.receivedAt) + ACTIONS_OVERDUE_MS
-        : (record.lease?.expiresAt ?? record.receivedAt)
+      if (record.route !== "actions") return record.lease?.expiresAt ?? record.receivedAt
+      // A Jira job ends 50 minutes after intake whatever its run does (4.4, EV-30).
+      return record.platform === "jira"
+        ? Math.min(overdueAt(record), record.receivedAt + TIMING.jiraEndMs)
+        : overdueAt(record)
     case "dispatched":
       return (record.dispatchedAt ?? record.receivedAt) + TIMING.dispatchStartMs
     case "waiting":
@@ -528,6 +530,10 @@ export function dueOf(record: Omit<JobRecord, "version">): number | undefined {
     default:
       return undefined
   }
+}
+
+function overdueAt(record: Omit<JobRecord, "version">) {
+  return (record.startedAt ?? record.receivedAt) + ACTIONS_OVERDUE_MS
 }
 
 /**
@@ -1612,8 +1618,9 @@ type Sweep = { readonly lazy: boolean; readonly runEnd?: ActionsRunEnd }
  * queue when it has one, else expires; a laptop job with no report for a lease length is `lost`; a dispatch with no
  * start hook in 900 s fails (`not-started`). An Actions run past its longest run is settled with the outcome @vector
  * recorded once it ended, and otherwise fails (outcome `failed`); an account's own sweep, and the cron while the record
- * cannot be read, leave it for ACTIONS_CRON_GRACE_MS first (EV-30). Under the `stop` switch every live job ends at
- * once: waiting ones expire and the rest are cancelled.
+ * cannot be read, leave it for ACTIONS_CRON_GRACE_MS first (EV-30). A Jira Actions run is due 50 minutes after intake:
+ * unless the cron read that it ended, it expires then with `jira-actions-running`, with no grace. Under the `stop`
+ * switch every live job ends at once: waiting ones expire and the rest are cancelled.
  */
 function timeout(job: JobRecord, now: number, stop: boolean, overdue: Overdue): Decision<Swept> | undefined {
   const expire = (ending: Ending = job.platform === "jira" ? "jira-waiting" : "expired"): Decision<Swept> => ({
@@ -1651,8 +1658,14 @@ function timeout(job: JobRecord, now: number, stop: boolean, overdue: Overdue): 
           next: ended(job, "lost", now, { ending: "lost" }),
           done: (written) => ({ job: written, ended: true, ending: "lost" as const }),
         }
-      if ((overdue.lazy || overdue.read === "unread") && now < due + ACTIONS_CRON_GRACE_MS) return undefined
       const read = overdue.read === "unread" ? undefined : overdue.read
+      // EV-30: a Jira job cannot wait for the grace. Its run still publishes its draft pull request on GitHub.
+      if (job.platform === "jira" && !read)
+        return {
+          next: ended(job, "expired", now, { outcome: "expired", ending: "jira-actions-running" }),
+          done: (written) => ({ job: written, ended: true, ending: "jira-actions-running" as const }),
+        }
+      if ((overdue.lazy || overdue.read === "unread") && now < due + ACTIONS_CRON_GRACE_MS) return undefined
       return {
         next: ended(job, read ? "settled" : "failed", now, { outcome: read ?? "failed" }),
         done: (written) => ({ job: written, ended: true }),

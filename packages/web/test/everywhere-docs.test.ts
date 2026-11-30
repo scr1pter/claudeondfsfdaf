@@ -551,7 +551,7 @@ describe("the owner's go-live guides", () => {
       expect(before).toContain("`privateResult`")
     }
     // Wording that promises routes not built is a gate exactly while it is there.
-    for (const platform of ["slack", "linear"] as const)
+    for (const platform of ["slack", "linear", "jira"] as const)
       expect({
         platform,
         gate: section(guide(platform), "Before you start").includes("(or in GitHub Actions)"),

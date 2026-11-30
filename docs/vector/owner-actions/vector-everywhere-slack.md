@@ -12,7 +12,7 @@ These gates are in the code or with the lead, not yours. Check that each one is 
 
 - `LAPTOP_ROUTE_WIRED` is `false` (`api/_lib/everywhere/config.ts`): no paying customer's job runs until a reviewed package sets it.
 - `OFFER_KEYS` is empty (`packages/desktop/src/main/everywhere-offer.ts`): every computer refuses every offer until your public key is pinned and a desktop release ships it (Keys, step 2).
-- The Actions fallback is off: its adapter and its run hooks are built (EV-29, EV-30), but it has no route until the live workflow read is built (no work package yet) and R-C8 is answered, and `RESERVED` in `packages/schema/src/codium-run-trigger.ts` keeps Slack, Linear and Jira out of Actions until you say yes. Jira stays out of Actions even then, until a run limit ends a Jira job before 50 minutes. A job whose computer is away waits or expires.
+- The Actions fallback is off: its adapter and its run hooks are built (EV-29, EV-30), but it has no route until the live workflow read is built (no work package yet) and R-C8 is answered, and `RESERVED` in `packages/schema/src/codium-run-trigger.ts` keeps Slack, Linear and Jira out of Actions until you say yes. Once Jira is allowed, its Actions run has a limit that ends a Jira job before 50 minutes (EV-30). A job whose computer is away waits or expires.
 - macOS and Windows have no shell for jobs: jobs there edit files and run no commands (spec §7, Stage B note of 2026-11-16).
 - The desktop page cannot turn jobs on or allow a folder yet: Settings → Vector everywhere is read-only until the write path is built (vector-everywhere-deviations.md, "2026-11-20, EV-21", "Ruling on (a)").
 - The decisions are the ones you confirmed on 2026-11-11 (spec §10): Q5 (Slack reads a mention's thread once), Q13 (GitHub laptop-first only if @vector agrees) and Q14 (a platform goes live when its own steps are met).
@@ -20,7 +20,7 @@ These gates are in the code or with the lead, not yours. Check that each one is 
 - Repository lookup requires the requester's verified GitHub binding. In a Slack channel, the connector or an eligible requester can map it with `@Vector repo owner/name`.
 - /everywhere is still a draft (PUB-8): installs, links, connect codes and mapping all happen on that page, so go-live waits for the 2.0.0 move (At 2.0.0).
 - Listing Codium's `everywhere` perk needs EV-21's four preconditions first (spec §10, "Codium listing", note of 2026-11-20).
-- The `help` text promises a route that is not built: `renderHelp` in `packages/schema/src/everywhere-policy.ts` says "(or in GitHub Actions)" for Slack and Linear. That wording changes before go-live (R-A4, R-C8).
+- The `help` text promises a route that is not built: `renderHelp` in `packages/schema/src/everywhere-policy.ts` says "(or in GitHub Actions)" for Slack, Linear and Jira. That wording changes before go-live (R-A4, R-C8).
 - The app's own text names a route that is not built: `display_information.description` and `features.agent_view.agent_description` in `integrations/slack/manifest.json` name a "GitHub runner". Both change before go-live (Texts you provide).
 
 ## Keys (once, for every platform)

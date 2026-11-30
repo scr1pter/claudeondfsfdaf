@@ -204,6 +204,8 @@ describe("module shape", () => {
     // A Jira job ends before 50 minutes, queue included (4.4).
     expect(TIMING.jiraQueueMs + TIMING.jiraRunMs).toBeLessThan(TIMING.jiraEndMs)
     expect(TIMING.jiraEndMs).toBe(50 * 60_000)
+    // A Jira Actions run fits its dispatch window, its shortest run and its publish job inside the 50 minutes (EV-30).
+    expect(TIMING.dispatchStartMs + TIMING.jiraActionsMinRunMs + TIMING.actionsPublishMs).toBeLessThan(TIMING.jiraEndMs)
   })
 })
 

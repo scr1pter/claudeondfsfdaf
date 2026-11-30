@@ -96,6 +96,7 @@ function world(
     requestedBy: { platform: "slack", userId: "U0ALICE01" },
     repositoryId: 123,
     bodyReference: jid,
+    receivedAt: Date.now(),
   }
   return { account, jid, store, app, prep, mode, ports, input }
 }
@@ -121,17 +122,72 @@ describe("prepareCloud", () => {
     ])
   })
 
-  test("P13 (EV-30): Jira has no Actions route even as an enabled source, until a run limit ends it before 50 minutes", async () => {
-    const w = world({ sources: sources("jira") })
-    expect(w.ports.prepareCloud).toBeUndefined()
-    expect(w.ports.cloudSource!("jira")).toBe(false)
-    const both = world({ sources: sources("slack", "jira") })
-    expect(await both.ports.prepareCloud!({ ...both.input, source: "jira" })).toBeUndefined()
-    expect({ store: both.store.commands.length, prepare: both.prep.state.triggers.length }).toEqual({
-      store: 0,
-      prepare: 0,
+  test("P13 (EV-30): Jira takes the Actions route as an enabled source, with a run limit that ends it before 50 minutes", async () => {
+    const at = Date.now()
+    const jira = (w: ReturnType<typeof world>, receivedAt = at) => ({
+      ...w.input,
+      source: "jira" as const,
+      requestedBy: { platform: "jira", userId: "5b10a2844c20165700ede21g" },
+      receivedAt,
     })
-    expect(both.ports.cloudSource!("slack")).toBe(true)
+    const w = world({ sources: sources("jira"), now: () => at })
+    expect(w.ports.cloudSource!("jira")).toBe(true)
+    const prepared = await w.ports.prepareCloud!(jira(w))
+    expect(prepared?.ticketHash).toBe(w.prep.state.ticketHash)
+    expect(w.prep.state.triggers).toEqual([
+      expect.objectContaining({ source: "jira", jobId: w.jid, maxRunSeconds: 20 * 60 }),
+    ])
+    // The run mints within the ticket's 900 s, runs at most its limit, and publishes within its job's 15 minutes.
+    expect(GithubAgents.TICKET_SECONDS * 1000).toBe(TIMING.dispatchStartMs)
+    expect(TIMING.actionsPublishMs).toBe(GithubAgents.TIMEOUT_MIN.publish * 60_000)
+    const limit = w.prep.state.triggers[0]!.maxRunSeconds! * 1000
+    expect(at + TIMING.dispatchStartMs + limit + TIMING.actionsPublishMs).toBeLessThanOrEqual(at + TIMING.jiraEndMs)
+    expect(limit).toBeLessThanOrEqual(TIMING.jiraRunMs)
+
+    // Time spent before the route counts against the limit.
+    const later = world({ sources: sources("jira"), now: () => at + 10 * 60_000 + 999 })
+    expect(await later.ports.prepareCloud!(jira(later))).toBeDefined()
+    expect(later.prep.state.triggers[0]!.maxRunSeconds).toBe(9 * 60 + 59)
+    // A receive time ahead of the clock never gives more than a laptop's 35 minutes.
+    const ahead = world({ sources: sources("jira"), now: () => at })
+    expect(await ahead.ports.prepareCloud!(jira(ahead, at + 60 * 60_000))).toBeDefined()
+    expect(ahead.prep.state.triggers[0]!.maxRunSeconds).toBe(TIMING.jiraRunMs / 1000)
+
+    // Other platforms keep the plan's longest run: their ticket carries no limit.
+    const slack = world({ sources: sources("slack", "jira"), now: () => at })
+    expect(await slack.ports.prepareCloud!(slack.input)).toBeDefined()
+    expect(slack.prep.state.triggers[0]).not.toHaveProperty("maxRunSeconds")
+  })
+
+  test("P14 (EV-30): a Jira job with less than 5 minutes of run left takes no Actions route and reads nothing", async () => {
+    const at = Date.now()
+    // 50 minutes, less the ticket's 15, the publish job's 15 and the shortest run's 5.
+    const last = at + TIMING.jiraEndMs - TIMING.dispatchStartMs - TIMING.actionsPublishMs - TIMING.jiraActionsMinRunMs
+    for (const [now, receivedAt, routed] of [
+      [last, at, true],
+      [last + 1, at, false],
+      [at, Number.NaN, false],
+      [at, at + 0.5, false],
+    ] as const) {
+      const w = world({ sources: sources("jira"), now: () => now })
+      const input = { ...w.input, source: "jira" as const, receivedAt }
+      expect({ now: now - at, receivedAt, routed: (await w.ports.prepareCloud!(input)) !== undefined }).toEqual({
+        now: now - at,
+        receivedAt,
+        routed,
+      })
+      if (routed) expect(w.prep.state.triggers[0]!.maxRunSeconds).toBe(TIMING.jiraActionsMinRunMs / 1000)
+      if (!routed)
+        expect({
+          store: w.store.commands.length,
+          app: w.app.calls.length,
+          prepare: w.prep.state.triggers.length,
+        }).toEqual({
+          store: 0,
+          app: 0,
+          prepare: 0,
+        })
+    }
   })
 
   test("P2: without the live mode read there is no prepareCloud", () => {
@@ -347,6 +403,7 @@ describe("prepareCloud", () => {
       requestedBy: { platform: "linear", userId: "linear-user" },
       repositoryId: 123,
       bodyReference: jid,
+      receivedAt: Date.now(),
     }
     expect(await ports.prepareCloud!(input)).toBeUndefined()
     // Only the adapter's binding read reached the store: prepareCloudRun said source-unavailable before its ticket.

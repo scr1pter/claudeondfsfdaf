@@ -4,6 +4,7 @@ import {
   ACTIONS_JOB_PROMPT,
   JOB_ID_PATTERN,
   PLATFORMS,
+  TIMING,
   isRepositoryName,
   type PlatformId,
 } from "../../../../packages/schema/src/everywhere.js"
@@ -65,6 +66,8 @@ export type CloudPortsDeps = {
   readonly liveMode?: (binding: RepoBinding) => Promise<WorkflowMode | undefined>
   /** Default: ENABLED_SOURCES, which reserves slack, linear and jira until the owner says yes (R-C8/R-A8). */
   readonly sources?: ReadonlySet<RunSource>
+  /** The clock a Jira run's limit counts down on (EV-30). Default: Date.now. */
+  readonly now?: () => number
 }
 
 export function createCloudPorts(
@@ -72,9 +75,8 @@ export function createCloudPorts(
 ): Pick<Ports, "cloudSource" | "binding" | "visibility" | "prepareCloud"> {
   const sources = deps.sources ?? ENABLED_SOURCES
   const liveMode = deps.liveMode
-  // Jira has no Actions route whatever the sources say (EV-30): a Jira job must end before 50 minutes from intake
-  // (4.4), and an Actions run takes @vector's plan limit, up to 120 minutes.
-  const cloudSource = (platform: PlatformId) => platform !== "github" && platform !== "jira" && sources.has(platform)
+  // A Jira job must end before 50 minutes from intake (4.4), so its run carries a limit on its ticket (EV-30).
+  const cloudSource = (platform: PlatformId) => platform !== "github" && sources.has(platform)
   const ports = {
     cloudSource,
     binding: async (repositoryId: number) => {
@@ -103,6 +105,9 @@ export function createCloudPorts(
         !ACCOUNT_ID_PATTERN.test(input.sponsor)
       )
         return undefined
+      // Checked before any read: a Jira job with too little time left never takes the Actions route.
+      const limit = runLimit(input.source, input.receivedAt, (deps.now ?? Date.now)())
+      if (limit === "too-late") return undefined
       const binding = await currentBinding(input.repositoryId, deps.store)
       if (!binding || binding.workflowMode !== "codium" || binding.account !== input.sponsor.toLowerCase())
         return undefined
@@ -120,6 +125,7 @@ export function createCloudPorts(
           prompt: `${ACTIONS_JOB_PROMPT}${input.jid}`,
           purpose: "task",
           jobId: input.jid,
+          ...(limit === undefined ? {} : { maxRunSeconds: limit }),
         },
         { store: deps.store ?? persistentStore },
       ).catch(() => undefined)
@@ -137,6 +143,20 @@ export function createCloudPorts(
       } satisfies PreparedDispatch
     },
   }
+}
+
+/**
+ * A run's limit in seconds (EV-30), or none for a platform that keeps the plan's longest run. A Jira job ends 50 minutes
+ * after intake (4.4). Its run may mint as late as the ticket's 900 s after this call, and its publish job may take 15
+ * minutes after the run's limit, so the limit is what is left of the 50 minutes after both, and never more than a
+ * laptop's 35 minutes. With less than 5 minutes left there is no Actions route.
+ */
+function runLimit(source: PlatformId, receivedAt: number, now: number) {
+  if (source !== "jira") return undefined
+  const left = receivedAt + TIMING.jiraEndMs - TIMING.dispatchStartMs - TIMING.actionsPublishMs - now
+  const limit = Math.min(left, TIMING.jiraRunMs)
+  if (!Number.isSafeInteger(receivedAt) || !(limit >= TIMING.jiraActionsMinRunMs)) return "too-late" as const
+  return Math.floor(limit / 1000)
 }
 
 /** Read live visibility using the same active GitHub App binding as the run's verified token. */

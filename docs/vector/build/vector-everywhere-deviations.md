@@ -4139,6 +4139,7 @@ Spec §8 VE-30; §3.4 (the job states, the sweep); §3.6 "Correlation"; §3.7; �
   - **The service gate (critique, taken).** While the cloud-agents service is off (`cloudAgentsEnabled()` false) the reader answers undefined without a read, as cloud-agents-run-registration.ts does for every run reader, and the job fails at its due time (C2, C5, M24). The gate is a lazy import of model-plan-config.js, which is now in the workflow paths and the lane test's `helpers`.
   - **Account sweeps (trade-off, recorded; critique).** The jobs API, the intake and Jira's GetTask sweep an account lazily: they read no @vector record and leave an overdue run to the cron for 10 minutes, which avoids racing the cron from 30-second laptop calls. Past the grace they fail it unread (A5). So if the cron has been down for 10 minutes, a run that ended with changes is posted "failed", although it may have opened a PR. Letting sweepAccount read too (it has the sponsor) would close that, but adds a @vector read to the desktop's frequent calls for a case that needs the cron to be down; it is not built, and A5 pins today's behaviour. A job whose authority ended is the exception: no sweep reads its record, so there is nothing to wait for, and an account's sweep retires it at its due time, as the cron does and as every sweep did before EV-30 (A9; review round one).
 - **(j) Jira (critique, taken: kept off).** A Jira job must end before 50 minutes from intake, queue included (§4.4), and the laptop path caps a run at 35 minutes. An Actions run takes @vector's plan limit, up to 120 minutes, and this package's overdue rule is 135 minutes plus the grace for every platform, so a Jira Actions run could settle long after its A2A task can take a reply (the task completes at 50 minutes with "Still running on your computer", which is also wrong for Actions). The adapter's `cloudSource` therefore refuses Jira whatever the sources say (P13, M27), so lifting R-C8/R-A8 for Jira opens no Jira Actions route until a Jira run limit exists (Left open). The four guides say so.
+  *2026-11-27 (jira-actions-limit):* closed. Jira takes the Actions route once it leaves RESERVED, with a run limit on its ticket that ends the job before 50 minutes and Actions wording at 50 minutes. See "2026-11-27, jira-actions-limit".
 - **(k) Lost correlation (critique, taken: recorded and pinned).** Reconciliation is not built:
   - EV-28 settles `failed` within about 6 s of a missing link, so at 900 s `liveRun` no longer sees the run, and the run record holds no ticket hash, so the reconciliation EV-25 asked for cannot find it then.
   - **A lost start event** (the start listener failed or was frozen, or the concurrent-mint interleaving of EV-25 (d)) leaves the job `dispatched`; its run gets 404 on the body and settles `failed`, but the settle listener finds no `run:<rid>:settle`, reads that one key and moves nothing. At 900 s the job ends `not-started` and the post says "GitHub Actions did not start; check the workflow uses Codium.", which is misleading: the run did start (L7 pins it).
@@ -4482,6 +4483,7 @@ The change is test-only. No file under api/, packages/schema or any runtime pack
 ### Decisions
 
 - **(a) Jira has no Actions route (EV-30 (j)).** `cloudSource` refuses Jira whatever the sources say, so the Jira journey (J1) puts `jira` in the injected sources and shows that routing never looks at Actions: no binding, visibility, mode or prepare read, no ticket, presence only; the job waits Jira's 10 minutes (`TIMING.jiraQueueMs`) and ends with Jira's own text, TASK_STATE_FAILED with `renderEnd("jira-waiting", "jira")`. The brief's Jira steps 4 to 7 cannot be built until a Jira run limit exists (Left open).
+  *2026-11-27 (jira-actions-limit):* superseded. J1 now runs a Jira assignment in GitHub Actions with a run limit and ends it at 50 minutes with `jira-actions-running`. See "2026-11-27, jira-actions-limit".
 - **(b) The result has no PR link and no "checks did not run" line (EV-30 (f)).** Every reported `prUrl` is dropped, and renderResult's Actions form adds the checks line only with a link or a branch. So step 6 sends @vector's real settle a same-repository PR URL, a second, recording listener shows that @vector's notify passed it on (`{outcome, runUrl, prUrl}`), and step 7 pins the post as the outcome line alone, "Done in GitHub Actions.", with neither PR_URL nor CHECKS in any native call. The brief's checks assertion is Left open, tied to the head-branch check (the lead's).
 - **(c) No `public-repository` answer (EV-29 (e), still the lead's).** `decideRoute` never answers `public-repository`. A repository stored private and read public live is refused `no-place` when the queue is blocked too. P1 uses a computer that was never seen, so the posted text, the computer line alone, is true. P1 pins the refusal, the read counts and the absence of any ticket, never the missing "not private" sentence. The `why` itself is not observable in a journey (below, (d)): only the facts'-read row has `why.actions: "public"`; in the other two the facts read private and the refusal comes from routeJob's fallback, whose `why` is `{computer: "not-seen", actions: "none"}`. EV-29's R2 pins the facts'-read `why` directly. A fourth row makes the facts' read fail (`stubApp` throws): `liveVisibility` turns the failure into no visibility, which the policy counts as public (everywhere-policy.ts, "absent (a failed read) counts as public"), and the outcome is the facts'-read row's exactly. That is E11's other half end to end; EV-29's P6 and R3 hold it at the adapter.
 - **(d) An addition to EV-29 (e), not a new finding.** EV-29 (e) already records that `refuseJob` keeps only the code and that the posted no-place line is the generic one. The journey adds the pre-job path: intake.ts calls `adapter.refuse(trigger, decision.code)` without `why`, and the Slack, Linear and Jira adapters' `refuse` pass none to `renderRefusal`, so a refusal at intake (P1's first row) drops `why` too. The lead's question in EV-29 (e), whether to carry `why` to the reply, covers both paths.
@@ -5019,3 +5021,84 @@ the unrouted drafts.
   others, so those two were mutated as a whole.
 - **Not run here.** The Windows and macOS engine shards (canonical path case, the remove lock) and the
   vector-everywhere lane run in CI only.
+
+## 2026-11-27, jira-actions-limit: a run limit for Jira's Actions route (EV-30 (j))
+
+Closes EV-30 (j) and EV-32 (a). A Jira job must end 50 minutes after intake (§4.4). Before this, an Actions run took
+@vector's plan limit (up to 120 minutes), so `cloudSource` refused Jira whatever the sources said. Production is
+unchanged: `RESERVED` still keeps Jira out of ENABLED_SOURCES (R-C8/R-A8 is the owner's), and production still has no
+`prepareCloud` (D1, S1, P1 and P12 are unchanged).
+
+### Taken in code
+
+- **The ticket's run limit.** `CloudRunTrigger` and the ticket gain an optional `maxRunSeconds` (a whole number from
+  1). The mint passes it from the peeked ticket to `reserveBoundRun`, and RESERVE holds and charges
+  `min(longestRunMin × 60, maxRunSeconds)`. A ticket without it, and a renewal, behave as before. RESERVE's ticket
+  check admits the new field only as a whole number from 1; any other value is `corrupt` (503).
+- **The Jira limit.** `cloudSource` no longer refuses Jira. For a Jira job, `prepareCloud` (which now receives the
+  job's `receivedAt`) passes `maxRunSeconds = floor((receivedAt + jiraEndMs − dispatchStartMs − actionsPublishMs −
+  now) / 1000)`, capped at `jiraRunMs`. With less than `jiraActionsMinRunMs` (5 minutes) left, or a bad `receivedAt`,
+  it answers no Actions route before any read. At intake this gives 20 minutes. Other platforms' tickets carry no
+  limit.
+- **The due time and the ending.** `dueOf` makes a Jira Actions run due at `min(startedAt + 135 min, receivedAt + 50
+  min)`. Then the sweep settles it with @vector's recorded outcome if the cron read one; otherwise it ends `expired`
+  with the new ending `jira-actions-running`, with no grace, whichever sweep runs. `not-started` is unchanged.
+- **The text.** `ENDINGS` gains `jira-actions-running`: "Still running in GitHub Actions; the draft pull request will
+  appear on GitHub." vectordev.ai's `JOB_ENDINGS` mirrors it. The A2A route's 50-minute fallback picks it for a running
+  Actions job and for a job the sweep already ended with it. The Jira task reads COMPLETED for that ending, as the
+  fallback writes it, not FAILED.
+
+### Deviations from the plan
+
+- **The publish margin is 15 minutes,** `TIMING.actionsPublishMs`, the workflow's publish job timeout
+  (`GithubAgents.TIMEOUT_MIN.publish`; P13 pins the two equal). The limit counts from `prepareCloud`, not from the start
+  hook, so the ticket's 900 s window stays subtracted.
+- **The ending's state is `expired` (outcome `expired`),** not `failed`: the run may still open its draft pull
+  request. The plan named no state.
+- **Two small changes the plan did not list:** `jiraJobState` maps the new ending to COMPLETED (jira/render.ts), and
+  the A2A fallback also reads an ended job's ending. Without them the cron's post read FAILED, and a poll after the
+  sweep but before the post said "Your computer did not pick this up in time".
+- **The four owner guides' sentence** "Jira stays out of Actions even then…" now says Jira's Actions run has a limit
+  once Jira is allowed.
+
+### Tests
+
+- schema: everywhere.test.ts (the ticket window, the shortest run and the publish job fit in 50 minutes);
+  everywhere-policy.test.ts (the new text, which differs from the laptop texts).
+- cloud-agents-start.test.ts: the ticket keeps the limit; the mint's deadline and reservation follow it; a longer limit
+  or none keeps the plan's 45 minutes; bad values are refused 400; RESERVE refuses a limit rewritten after the peek.
+- cloud-agents-ledger.test.ts: the reserve holds and charges the smaller cap; bad limits are 400.
+- everywhere-cloud-adapter.test.ts: P13 flipped (Jira routes with a limit inside 50 minutes, time spent counts, at
+  most 35 minutes, other platforms carry none); P14 refuses with less than 5 minutes left and reads nothing.
+- everywhere-jobs.test.ts: A10 (due at 50 minutes, `jira-actions-running` with no grace, a read outcome still
+  settles, Slack unchanged); A11 (an account's own sweep ends it at its due time).
+- everywhere-jira-a2a.test.ts: the 50-minute text for an Actions job, also after the sweep ended it.
+- everywhere-journey-actions.test.ts J1: the Jira journey through the Actions route to the 50-minute end.
+- Each new case is red on origin/main's code. Mutations: dropping RESERVE's limit check, the 5-minute refusal or the
+  COMPLETED mapping each fails its test.
+
+### Left open
+
+- **The wording** "Still running in GitHub Actions; the draft pull request will appear on GitHub." should get a lead
+  glance.
+- **R-C8/R-A8** for Jira stays the owner's.
+
+### Review round one (2026-11-27)
+
+- **The Jira task's text before and during the run (wrong, taken).** A dispatched Jira Actions job maps to SUBMITTED,
+  so `jiraTask` said "Received your request. Waiting for your computer." until the start hook, up to 900 s, and
+  "Reading the code" once it ran, since an Actions run reports no milestone. `jiraTask` now answers an Actions job
+  with no milestone, SUBMITTED or WORKING, with the existing step text `renderMilestone("actions")`, "Running in
+  GitHub Actions", as Slack and Linear post. J1 checks the polled text after the dispatch, after the start and just
+  before 50 minutes; it was red without the fix.
+- **Jira's help (minor, taken).** `renderHelp("jira")` now says "It runs on your computer (or in GitHub Actions) and
+  opens a draft pull request.", as Slack's and Linear's do (everywhere-policy.test.ts pins all three). That wording
+  promises a route that is still off, so the Jira guide gains the same go-live gate as Slack's and Linear's, the docs
+  tripwire covers Jira too, and the handoff's wording item names Jira. Part of the lead's wording glance.
+- **RESERVE caps by the ticket itself (minor, taken as hardening).** RESERVE took the limit only from the mint's
+  peek. It now also caps a fresh reservation at the stored ticket's `maxRunSeconds`. Only the server writes a ticket
+  and SET NX keeps it, so this changes nothing today. A cloud-agents-start case rewrites the ticket to a shorter limit
+  after the peek and sees the shorter deadline; it was red without the cap.
+- **Publish queue time (recorded).** The 15-minute publish margin is the publish job's `timeout-minutes`, which does
+  not count the runner's queue time, so a result can arrive after 50 minutes. The Jira job still ends at 50 minutes,
+  because the sweep ends it then whatever the run does.

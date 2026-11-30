@@ -17,6 +17,7 @@ import {
   createJob,
   declineJob,
   dispatchJob,
+  dueOf,
   encodeJobRecord,
   eraseAccountJobs,
   eraseInstallationJobs,
@@ -873,9 +874,9 @@ describe("timeouts", () => {
 })
 
 describe("the Actions settle (EV-30)", () => {
-  /** A Slack job dispatched with its own ticket and, unless `start` is false, started as run `rid`. */
-  async function actionsJob(rid: string, start = true) {
-    const job = await created()
+  /** A Slack job (or `input`'s) dispatched with its own ticket and, unless `start` is false, started as run `rid`. */
+  async function actionsJob(rid: string, start = true, input: NewJob = slackJob()) {
+    const job = await created(input)
     const ticket = `ticket-hash-${randomBytes(8).toString("hex")}`
     expect((await dispatchJob(ctx(), job.jid, { ticketHash: ticket })).ok).toBe(true)
     if (start) expect((await startDispatched(ctx(), ticket, rid, job.jid)).ok).toBe(true)
@@ -1108,6 +1109,73 @@ describe("the Actions settle (EV-30)", () => {
     expect(
       (await sweepAccount(ctx(), ALICE)).map((entry) => [entry.job.jid, entry.job.state, entry.job.outcome]),
     ).toEqual([[later.jid, "failed", "failed"]])
+  })
+
+  test("A10 (EV-30): a Jira Actions run is due 50 minutes after intake and ends jira-actions-running then, with no grace", async () => {
+    const jira = () =>
+      slackJob({
+        platform: "jira",
+        installation: JIRA,
+        requester: { userId: "5b10a2844c20165700ede21g", account: ALICE },
+      })
+    const open = await actionsJob("run-a10-open", true, jira())
+    const ended = await actionsJob("run-a10-ended", true, jira())
+    const unread = await actionsJob("run-a10-unread", true, jira())
+    // Another sponsor's, as a sponsor has at most three live jobs.
+    const slack = await actionsJob(
+      "run-a10-slack",
+      true,
+      slackJob({ installation: SLACK_OTHER, sponsor: BOB, requester: { userId: "U0BOB0001", account: BOB } }),
+    )
+    const receivedAt = open.job.receivedAt
+    // A Slack run keeps the longest run's due time; a Jira run is due at the Jira end.
+    for (const run of [open, ended, unread])
+      expect(dueOf((await readJob(store, run.jid))!)).toBe(run.job.receivedAt + TIMING.jiraEndMs)
+    const started = (await readJob(store, slack.jid))!
+    expect(dueOf(started)).toBe(started.startedAt! + ACTIONS_OVERDUE_MS)
+
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const runEnd: ActionsRunEnd = async (_account, rid) => {
+        if (rid === "run-a10-unread") throw storeUnavailable()
+        return rid === "run-a10-ended" ? "changes" : undefined
+      }
+      fake.clock.now = receivedAt + TIMING.jiraEndMs - 1
+      expect(await sweepDue(ctx(), { runEnd })).toEqual([])
+      fake.clock.now = receivedAt + TIMING.jiraEndMs
+      const swept = await sweepDue(ctx(), { runEnd })
+      expect(
+        Object.fromEntries(swept.map((entry) => [entry.job.jid, [entry.job.state, entry.job.outcome, entry.ending]])),
+      ).toEqual({
+        [open.jid]: ["expired", "expired", "jira-actions-running"],
+        // A run the cron read as ended is settled with its outcome, as any overdue run is.
+        [ended.jid]: ["settled", "changes", undefined],
+        // A failed read waits no grace: the Jira job cannot outlive its 50 minutes.
+        [unread.jid]: ["expired", "expired", "jira-actions-running"],
+      })
+      expect(await readJob(store, open.jid)).toMatchObject({ state: "expired", ending: "jira-actions-running" })
+      expect(await state(slack.jid)).toBe("running")
+      expect(fake.read(everywhereKeys.jobBody(open.jid))).toBeUndefined()
+      // A late settle hook finds the job ended and posts nothing more.
+      expect(await settleDispatched(ctx(), open.jid, { rid: "run-a10-open", outcome: "changes" })).toMatchObject({
+        ok: false,
+        state: "expired",
+      })
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  test("A11 (EV-30): an account's own sweep ends a Jira Actions run at its due time without waiting for the cron", async () => {
+    const run = await actionsJob("run-a11", true, slackJob({
+      platform: "jira",
+      installation: JIRA,
+      requester: { userId: "5b10a2844c20165700ede21g", account: ALICE },
+    }))
+    fake.clock.now = run.job.receivedAt + TIMING.jiraEndMs
+    expect((await sweepAccount(ctx(), ALICE)).map((entry) => [entry.job.jid, entry.job.state, entry.ending])).toEqual([
+      [run.jid, "expired", "jira-actions-running"],
+    ])
   })
 
   test("A7 (E8): a late laptop claim gets 409 after the dispatch, after the start and after the settle", async () => {
