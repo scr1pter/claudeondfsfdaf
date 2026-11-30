@@ -6,6 +6,7 @@ import type {
   ResumeSessionResponse,
 } from "@agentclientprotocol/sdk"
 import { Duration, Effect } from "effect"
+import path from "node:path"
 import { tmpdir } from "../../fixture/fixture"
 import { cliIt } from "../../lib/cli-process"
 import { expectOk, selectConfigOption } from "./acp-test-client"
@@ -119,6 +120,21 @@ describe("vector acp lifecycle subprocess", () => {
         const listed = expectOk(yield* acp.request<ListSessionsResponse>("session/list", {}))
 
         expect(listed.sessions.map((item) => item.sessionId)).toContain(session.sessionId)
+      }),
+    60_000,
+  )
+
+  cliIt.live(
+    "--cwd naming no directory fails with a short message",
+    ({ home, vector }) =>
+      Effect.gen(function* () {
+        const missing = path.join(home, "missing-project")
+        const result = yield* vector.spawn(["acp", "--cwd", missing])
+
+        vector.expectExit(result, 1)
+        expect(result.stderr).toContain(`Failed to change directory to ${missing}`)
+        expect(result.stderr).not.toContain("Unexpected error")
+        expect(result.stderr).not.toContain("ENOENT")
       }),
     60_000,
   )

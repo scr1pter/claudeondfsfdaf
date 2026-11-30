@@ -1,6 +1,6 @@
 import path from "node:path"
 import { Effect } from "effect"
-import { effectCmd } from "../effect-cmd"
+import { CliError, effectCmd } from "../effect-cmd"
 import { withNetworkOptions, resolveNetworkOptions } from "../network"
 import { ACPProfile } from "@/acp/profile"
 
@@ -18,7 +18,11 @@ export const AcpCommand = effectCmd({
   // session/list without a cwd) is read in. Sessions still run in the cwd the client sends for each one.
   directory: (args) => path.resolve(args.cwd),
   handler: Effect.fn("Cli.acp")(function* (args) {
-    process.chdir(path.resolve(args.cwd))
+    // A --cwd that names no directory is a mistyped flag, not an internal error.
+    yield* Effect.try({
+      try: () => process.chdir(path.resolve(args.cwd)),
+      catch: () => new CliError({ message: `Failed to change directory to ${args.cwd}` }),
+    })
     const { AgentSideConnection, ndJsonStream } = yield* Effect.promise(() => import("@agentclientprotocol/sdk"))
     const { ServerAuth } = yield* Effect.promise(() => import("@/server/auth"))
     const { createVectorClient } = yield* Effect.promise(() => import("@vectordevai/sdk/v2"))
