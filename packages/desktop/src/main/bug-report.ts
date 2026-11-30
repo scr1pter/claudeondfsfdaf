@@ -92,11 +92,15 @@ export async function sendBugReport(input: BugReportInput, deps: ReportDependenc
   if (token && !(response instanceof Error) && response.status === 401) response = await post()
 
   if (response instanceof EgressGuard.EgressBlocked) {
-    return {
-      delivered: false,
-      error:
-        "Vector Local is on, so bug reports stay off. To send one, allow Support reports in Settings > Vector Local.",
-    }
+    // Only Vector Local's own-services rule gives way to allowing Support reports. Web access None, a policy still
+    // being read or a proxy the request would go through block the report whatever is allowed, so name that instead.
+    if (response.rule === "vector-service")
+      return {
+        delivered: false,
+        error:
+          "Vector Local is on, so bug reports stay off. To send one, allow Support reports in Settings > Vector Local.",
+      }
+    return { delivered: false, error: `The report was not sent. ${response.message}` }
   }
   if (response instanceof Error) {
     return { delivered: false, error: "Vector could not reach the report service. Check your connection." }
