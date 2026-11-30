@@ -1,6 +1,6 @@
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { Effect } from "effect"
-import { cliIt } from "../../lib/cli-process"
+import { cliIt, withCliFixture } from "../../lib/cli-process"
 
 // `vector run --interactive` is the split-footer interface `vector --mini` starts, so it refuses what that interface
 // cannot do instead of running the one-shot prompt.
@@ -12,6 +12,41 @@ cliIt.live("run --interactive starts the split-footer interface, which needs a t
 
       vector.expectExit(result, 1)
       expect(result.stderr).toContain("--interactive requires a TTY stdout")
+    }
+  }),
+)
+
+// Bun's pseudo-terminals are POSIX only.
+test.skipIf(process.platform === "win32")(
+  "run --interactive names itself when it has a terminal to draw on but none to read from",
+  () =>
+    Effect.runPromise(
+      Effect.scoped(
+        withCliFixture(({ vector }) =>
+          Effect.gen(function* () {
+            const result = yield* vector.spawnWithoutInputTerminal(["run", "-i", "hello"])
+
+            vector.expectExit(result, 1)
+            expect(result.stderr).toContain("--interactive requires a controlling terminal for input")
+            expect(result.stderr).not.toContain("--mini")
+          }),
+        ),
+      ),
+    ),
+)
+
+cliIt.live("run names --interactive, not --mini, for the options only the split-footer interface takes", ({ vector }) =>
+  Effect.gen(function* () {
+    for (const option of [["--demo"], ["--replay-limit", "5"]]) {
+      const refused = yield* vector.spawn(["run", ...option, "hello"])
+      vector.expectExit(refused, 1)
+      expect(refused.stderr).toContain(`${option[0]} requires --interactive`)
+
+      // The flag the message names gets past that refusal, to the interface's own need for a terminal.
+      const accepted = yield* vector.spawn(["run", "-i", ...option, "hello"])
+      vector.expectExit(accepted, 1)
+      expect(accepted.stderr).not.toContain(`${option[0]} requires`)
+      expect(accepted.stderr).toContain("--interactive requires a TTY stdout")
     }
   }),
 )

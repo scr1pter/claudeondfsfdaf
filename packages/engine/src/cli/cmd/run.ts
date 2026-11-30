@@ -484,8 +484,9 @@ export const RunCommand = effectCmd({
         process.exit(1)
       }
       const dieInteractive = (error: unknown): never => {
+        // The input error names --mini, which `vector run` refuses, so say the flag the user typed.
         if (error instanceof Error && error.message === INTERACTIVE_INPUT_ERROR) {
-          die(error.message)
+          die(`${mode} requires a controlling terminal for input`)
         }
 
         throw error
@@ -516,8 +517,10 @@ export const RunCommand = effectCmd({
         die(`--stop-helpers cannot be used with ${mode}`)
       }
 
+      // Only `vector run` reaches these two without the interface (`vector --mini` always starts it), and it takes
+      // --interactive, not --mini.
       if (args.demo && !interactive) {
-        die("--demo requires --mini")
+        die("--demo requires --interactive")
       }
 
       if (interactive && args.format === "json") {
@@ -525,7 +528,7 @@ export const RunCommand = effectCmd({
       }
 
       if (args["replay-limit"] !== undefined && !interactive) {
-        die("--replay-limit requires --mini")
+        die("--replay-limit requires --interactive")
       }
 
       if (
