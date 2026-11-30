@@ -444,6 +444,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       loadLsp: () => {
         void queryClient.fetchQuery(queryOptionsApi.lsp(key))
       },
+      // Invalidating reads the status again only where a view has the MCP query on, and cancels a read that started
+      // before the server changed.
+      loadMcp: () => {
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcp(key).queryKey })
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcpResources(key).queryKey })
+      },
       // fetchLatest: a reload after the engine changed cancels a references fetch in flight, and this would otherwise
       // join that fetch and reject with nothing to catch it.
       loadReferences: () => {
