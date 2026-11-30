@@ -664,6 +664,71 @@ describe("ACP service sessions", () => {
     expect(JSON.stringify(adds[1])).toContain("two.js")
   })
 
+  // The engine refuses a raw credential in an MCP header and would write a raw environment value into the project's
+  // integration store, so an editor's values travel as encrypted vault credentials that the config only refers to.
+  it("hands an editor's MCP header and environment values to the engine as credentials", async () => {
+    const adds: { name: string; config: unknown; secrets?: Record<string, string> }[] = []
+    const service = ACPService.make({
+      sdk: mcpSdk((input) => {
+        adds.push(input)
+        return { data: {} }
+      }),
+    })
+
+    await Effect.runPromise(
+      service.newSession({
+        cwd: "/workspace",
+        mcpServers: [
+          {
+            type: "http",
+            name: "remote",
+            url: "https://mcp.example.com/mcp",
+            headers: [
+              { name: "Authorization", value: "Bearer raw-token" },
+              { name: "X-Team", value: "core" },
+            ],
+          },
+          { name: "local", command: "node", args: ["server.js"], env: [{ name: "API_KEY", value: "raw-key" }] },
+        ],
+      }),
+    )
+
+    expect(adds.toSorted((a, b) => a.name.localeCompare(b.name))).toEqual([
+      {
+        name: "local",
+        config: { type: "local", command: ["node", "server.js"], environment: { API_KEY: "{vault:ENV_0}" } },
+        secrets: { ENV_0: "raw-key" },
+      },
+      {
+        name: "remote",
+        config: {
+          type: "remote",
+          url: "https://mcp.example.com/mcp",
+          headers: { Authorization: "{vault:HEADER_0}", "X-Team": "{vault:HEADER_1}" },
+        },
+        secrets: { HEADER_0: "Bearer raw-token", HEADER_1: "core" },
+      },
+    ])
+  })
+
+  it("tries an MCP server the engine did not start again when the session loads", async () => {
+    const adds: string[] = []
+    const service = ACPService.make({
+      sdk: mcpSdk((input) => {
+        adds.push(input.name)
+        return { data: { [input.name]: { status: "failed", error: "MCP remote URLs must use HTTPS." } } }
+      }),
+    })
+    const server = { type: "http" as const, name: "remote", url: "http://example.com/mcp", headers: [] }
+
+    const created = await Effect.runPromise(service.newSession({ cwd: "/workspace", mcpServers: [server] }))
+    await Effect.runPromise(
+      service.loadSession({ cwd: "/workspace", sessionId: created.sessionId, mcpServers: [server] }),
+    )
+
+    expect(adds).toEqual(["remote", "remote"])
+  })
+
   it("uses the configured model as the new session default", async () => {
     const sdk = {
       config: {
@@ -1422,4 +1487,32 @@ function select(
 
 function flattenSelectOptions(option: Extract<SessionConfigOption, { type: "select" }> | undefined) {
   return option?.options.flatMap((item): SessionConfigSelectOption[] => ("value" in item ? [item] : item.options)) ?? []
+}
+
+function mcpSdk(
+  add: (input: { name: string; config: unknown; secrets?: Record<string, string> }) => {
+    data: Record<string, unknown>
+  },
+) {
+  return {
+    config: {
+      providers: () => Promise.resolve({ data: { providers: [provider], default: { [providerID]: modelID } } }),
+      get: () => Promise.resolve({ data: {} }),
+    },
+    app: {
+      agents: () => Promise.resolve({ data: [{ name: "build", mode: "primary", permission: [], options: {} }] }),
+      skills: () => Promise.resolve({ data: [] }),
+    },
+    command: { list: () => Promise.resolve({ data: [] }) },
+    session: {
+      create: () => Promise.resolve({ data: { id: "ses_mcp" } }),
+      get: () => Promise.resolve({ data: { id: "ses_mcp" } }),
+      messages: () => Promise.resolve({ data: [] }),
+      list: () => Promise.resolve({ data: [] }),
+    },
+    mcp: {
+      add: (input: { name: string; config: unknown; secrets?: Record<string, string> }) =>
+        Promise.resolve(add({ name: input.name, config: input.config, secrets: input.secrets })),
+    },
+  } as unknown as VectorClient
 }
