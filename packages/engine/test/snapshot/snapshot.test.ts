@@ -418,7 +418,8 @@ const failingAddConfig = Effect.fn("SnapshotTest.failingAddConfig")(function* (h
   yield* write(`${home}/attributes`, "*.fail filter=broken\n")
   yield* write(
     `${home}/broken.gitconfig`,
-    `[core]\n\tattributesFile = ${home}/attributes\n[filter "broken"]\n\tclean = false\n\trequired = true\n`,
+    // Git reads a backslash in a config value as an escape, so a Windows path goes in with forward slashes.
+    `[core]\n\tattributesFile = ${home.replaceAll("\\", "/")}/attributes\n[filter "broken"]\n\tclean = false\n\trequired = true\n`,
   )
   return `${home}/broken.gitconfig`
 })
@@ -470,6 +471,52 @@ it.live(
       yield* snapshot.revert([yield* snapshot.patch(before!)])
     }).pipe(provideInstance(dir))
     expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+  }),
+)
+
+// A track whose add failed keeps only the entries still on disk: a large file deleted before the step protects nothing,
+// and kept in the record it made undo keep a new file of that name that the step created.
+it.live(
+  "revert deletes a file the step created where a large file was deleted before a track that could not stage",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* rm(`${dir}/data/app.db`)
+      yield* write(`${dir}/temp.fail`, "a temp file")
+      const opening = yield* withGitConfigGlobal(config, snapshot.track())
+      expect(opening).toBe(before)
+      yield* rm(`${dir}/temp.fail`)
+      yield* write(`${dir}/data/app.db`, "a small file the step created")
+      yield* snapshot.revert([yield* snapshot.patch(opening!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* exists(`${dir}/data/app.db`)).toBe(false)
+  }),
+)
+
+// The exclude patterns written for large files are escaped: unescaped, /big[1].log also matched big1.log, which then
+// never entered a snapshot, so undo could not bring it back.
+it.live(
+  "a large file whose name holds glob characters does not keep another file out of the snapshot",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    yield* write(`${dir}/big[1].log`, "x".repeat(3 * 1024 * 1024))
+    yield* write(`${dir}/big1.log`, "the user's small log")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* write(`${dir}/big1.log`, "the agent rewrote it")
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files).toContain(fwd(dir, "big1.log"))
+      yield* snapshot.revert([patch])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/big1.log`)).toBe("the user's small log")
+    expect(yield* exists(`${dir}/big[1].log`)).toBe(true)
   }),
 )
 

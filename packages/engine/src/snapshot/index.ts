@@ -222,7 +222,10 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           const target = path.join(state.gitdir, "info", "exclude")
           const text = [
             file ? (yield* read(file)).trimEnd() : "",
-            ...list.map((item) => `/${item.replaceAll("\\", "/")}`),
+            // git lists paths with forward slashes on every platform. A path is a pattern here, so its glob and escape
+            // characters are escaped: unescaped, /big[1].log also left big1.log out of every snapshot, and naming that
+            // file in the add then failed every add.
+            ...list.map((item) => `/${item.replace(/[\\[\]*?]/g, "\\$&").replace(/ $/, "\\ ")}`),
           ]
             .filter(Boolean)
             .join("\n")
@@ -410,21 +413,20 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
         // name that a later step created from the same tree. Every folder of the worktree shares this record, but a
         // track lists only its own folder, so it replaces only that folder's entries: another folder writing the same
         // tree dropped a large file it never looked at, and undo then deleted it. A track whose add failed staged
-        // nothing, so it writes the tree an earlier add left in the index, and the record then only grows: a large file
-        // of that tree that has since shrunk is no longer listed as large, and dropping it made undo delete the file.
+        // nothing, so it writes the tree an earlier add left in the index: a large file of that tree that has since
+        // shrunk is no longer listed as large, and dropping it made undo delete the file. Such a track keeps every entry
+        // still on disk, and only those: one deleted since protects nothing, and kept, it covered a new file of that name
+        // that the step created, so undo kept it.
         const remember = Effect.fnUntraced(function* (hash: string, files: string[], staged: boolean) {
           if (!/^[0-9a-f]+$/.test(hash)) return
           const file = oversized(hash)
           const known = yield* read(file)
           const scope = path.relative(state.worktree, state.directory).split(path.sep).join("/")
-          const kept = Array.from(
-            new Set([
-              ...known
-                .split("\0")
-                .filter((item) => item && (!staged || (scope && item !== scope && !item.startsWith(`${scope}/`)))),
-              ...files,
-            ]),
-          ).sort()
+          const entries = known.split("\0").filter(Boolean)
+          const others = staged
+            ? entries.filter((item) => scope && item !== scope && !item.startsWith(`${scope}/`))
+            : yield* Effect.filter(entries, (item) => exists(path.join(state.worktree, item)))
+          const kept = Array.from(new Set([...others, ...files])).sort()
           const text = kept.length ? encodeNulTerminatedPaths(kept) : ""
           if (known === text) return
           const failed = (error: unknown) =>
