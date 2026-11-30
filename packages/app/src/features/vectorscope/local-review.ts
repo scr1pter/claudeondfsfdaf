@@ -277,7 +277,9 @@ export function localReviewController(input: {
     if (stopping && (!summary.canStop || summary.status !== "running")) return
     const operation = begin(stopping ? "stopping" : "reading")
     if (!operation) return
-    emit({ current: undefined })
+    // Refreshing or stopping the run on screen keeps its last verified result there until the engine answers, so its
+    // card and Stop do not vanish on every poll. Opening another run clears it, so no other run's result shows.
+    if (state.current?.run.runID !== summary.runID) emit({ current: undefined })
     try {
       const result = await decoded(
         await (stopping ? scope.api.stop : scope.api.get)(summary.runID, operation.signal),
@@ -292,7 +294,9 @@ export function localReviewController(input: {
         })
       }
     } catch (cause) {
-      if (operation.current()) emit({ error: failure(cause) })
+      // An answer that could not be verified never leaves a result on screen; a lost connection keeps the last one.
+      if (operation.current())
+        emit({ error: failure(cause), ...(cause instanceof LocalReviewRefusal ? { current: undefined } : {}) })
     } finally {
       if (operation.current()) emit({ busy: undefined })
     }
