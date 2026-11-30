@@ -14,6 +14,7 @@ import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
+import { Image } from "@/image/image"
 import { SessionRevert } from "@/session/revert"
 import { SessionRunState } from "@/session/run-state"
 import { SessionStatus } from "@/session/status"
@@ -36,9 +37,10 @@ import { Database } from "@vectordevai/core/database/database"
 import { PartTable } from "@vectordevai/core/session/sql"
 import { eq } from "drizzle-orm"
 import { isDeepStrictEqual } from "node:util"
-import { Cause, Effect, Option, Schema, Scope } from "effect"
+import { Cause, Deferred, Effect, Option, Schema, Scope } from "effect"
 import * as Stream from "effect/Stream"
 import { InstanceState } from "@/effect/instance-state"
+import { isRecord } from "@/util/record"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError, HttpApiSchema } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
@@ -142,6 +144,13 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         return
       return yield* new ForbiddenError({ message: "Only the server owner can allow tools in a session" })
     })
+
+    // A prompt or command refused before anything was saved answers with why (SessionPrompt.Refusal); an image the
+    // engine could not read stays a plain bad request.
+    const refused = (error: unknown) =>
+      NamedError.Unknown.isInstance(error)
+        ? new InvalidRequestError({ message: error.data.message })
+        : new HttpApiError.BadRequest({})
 
     const get = Effect.fn("SessionHttpApi.get")(function* (ctx: { params: { sessionID: SessionID } }) {
       return yield* requireSession(ctx.params.sessionID)
@@ -378,7 +387,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           command: Command.Default.INIT,
           arguments: "",
         })
-        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+        .pipe(Effect.mapError(refused))
       return true
     })
 
@@ -533,7 +542,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* holdReview(info, ctx.payload)
       const message = yield* promptSvc
         .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }, yield* promptOptions)
-        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+        .pipe(Effect.mapError(refused))
       return HttpServerResponse.stream(Stream.make(JSON.stringify(message)).pipe(Stream.encodeText), {
         contentType: "application/json",
       })
@@ -548,18 +557,40 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       yield* holdReview(info, ctx.payload)
-      yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }, yield* promptOptions).pipe(
-        Effect.catchCause((cause) =>
-          Effect.gen(function* () {
-            yield* Effect.logError("prompt_async failed", { sessionID: ctx.params.sessionID, cause })
-            yield* events.publish(Session.Event.Error, {
-              sessionID: ctx.params.sessionID,
-              error: new NamedError.Unknown({ message: Cause.pretty(cause) }).toObject(),
-            })
-          }),
-        ),
-        Effect.forkIn(scope, { startImmediately: true }),
-      )
+      // The reply waits until the prompt is past the checks that refuse one (SessionPrompt.Refusal), not for its parts,
+      // whose reading may wait on a permission request. A refused prompt, such as one for an agent that does not exist,
+      // fails this request, so the sender is not left waiting for a run that never starts.
+      const acceptance = yield* Deferred.make<void, Image.Error | SessionPrompt.Refusal>()
+      yield* promptSvc
+        .prompt(
+          { ...ctx.payload, sessionID: ctx.params.sessionID },
+          { ...(yield* promptOptions), accepted: Deferred.succeed(acceptance, undefined) },
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.gen(function* () {
+              if (yield* Deferred.failCause(acceptance, cause)) return
+              yield* Effect.logError("prompt_async failed", { sessionID: ctx.params.sessionID, cause })
+              // The logs keep the stack; the session's error says only what went wrong.
+              const error = Cause.squash(cause)
+              const data = error instanceof NamedError ? error.toObject().data : undefined
+              yield* events.publish(Session.Event.Error, {
+                sessionID: ctx.params.sessionID,
+                error: new NamedError.Unknown({
+                  message:
+                    isRecord(data) && typeof data.message === "string"
+                      ? data.message
+                      : error instanceof Error
+                        ? error.message
+                        : String(error),
+                }).toObject(),
+              })
+            }),
+          ),
+          Effect.ensuring(Deferred.interrupt(acceptance)),
+          Effect.forkIn(scope, { startImmediately: true }),
+        )
+      yield* Deferred.await(acceptance).pipe(Effect.mapError(refused))
       return HttpApiSchema.NoContent.make()
     })
 
@@ -593,7 +624,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc
         .command({ ...ctx.payload, sessionID: ctx.params.sessionID })
-        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+        .pipe(Effect.mapError(refused))
     })
 
     const shell = Effect.fn("SessionHttpApi.shell")(function* (ctx: {
