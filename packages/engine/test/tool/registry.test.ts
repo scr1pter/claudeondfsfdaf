@@ -170,6 +170,41 @@ for (const entry of [
   )
 }
 
+// The desktop app turns the lsp tool's flag on; the tool is offered only where a language server can start.
+for (const entry of [
+  { name: "with lsp unset in the config", present: false, config: {}, trusted: true },
+  { name: "with lsp on in a project that is not trusted", present: false, config: { lsp: true }, trusted: false },
+  { name: "with lsp on in a trusted project", present: true, config: { lsp: true }, trusted: true },
+] satisfies { name: string; present: boolean; config: ConfigV1.Info; trusted: boolean }[]) {
+  const lsp = testEffect(
+    LayerNode.compile(root, [
+      [
+        Config.node,
+        TestConfig.layer({
+          get: () => Effect.succeed(entry.config),
+          trust: () =>
+            Effect.succeed({ workspace: "", fingerprint: "", trusted: entry.trusted, ignored: false, settings: false }),
+        }),
+      ],
+      [RuntimeFlags.node, RuntimeFlags.layer({ experimentalLspTool: true })],
+    ]),
+  )
+  lsp.instance(`lsp is ${entry.present ? "offered" : "not offered"} ${entry.name}`, () =>
+    Effect.gen(function* () {
+      const registry = yield* ToolRegistry.Service
+      const agents = yield* Agent.Service
+      const agent = yield* agents.get("build")
+      if (!agent) throw new Error("test agent missing")
+      const tools = yield* registry.tools({
+        providerID: ProviderV2.ID.make("test"),
+        modelID: ModelV2.ID.make("reader-test"),
+        agent,
+      })
+      expect(tools.some((tool) => tool.id === "lsp")).toBe(entry.present)
+    }),
+  )
+}
+
 const recovery = { probes: 0 }
 const recoveredComputer = testEffect(
   LayerNode.compile(root, [
