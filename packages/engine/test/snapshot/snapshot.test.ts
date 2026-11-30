@@ -498,6 +498,49 @@ it.live(
   }),
 )
 
+// A link to a large file counts as large. Once its target is gone the link is still there, so a track that could not
+// stage keeps it in the record, and undo keeps the user's link.
+nonWindowsIt(
+  "revert keeps a link to a large file whose target was removed before a track that could not stage",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const outside = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${outside}/model.bin`, "x".repeat(3 * 1024 * 1024))
+    yield* Effect.promise(() => fs.symlink(`${outside}/model.bin`, `${dir}/model.bin`, "file"))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* rm(`${outside}/model.bin`)
+      yield* write(`${dir}/temp.fail`, "a temp file")
+      expect(yield* withGitConfigGlobal(config, snapshot.track())).toBe(before)
+      yield* rm(`${dir}/temp.fail`)
+      yield* snapshot.revert([yield* snapshot.patch(before!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* Effect.promise(() => fs.readlink(`${dir}/model.bin`))).toBe(`${outside}/model.bin`)
+  }),
+)
+
+// A recorded entry whose folder became a file cannot be checked, and that keeps the entry rather than failing the track.
+it.live(
+  "a track that could not stage still writes its tree when a recorded file's folder became a file",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* rm(`${dir}/data`)
+      yield* write(`${dir}/data`, "now a file")
+      yield* write(`${dir}/temp.fail`, "a temp file")
+      expect(yield* withGitConfigGlobal(config, snapshot.track())).toBeTruthy()
+    }).pipe(provideInstance(dir))
+  }),
+)
+
 // The exclude patterns written for large files are escaped: unescaped, /big[1].log also matched big1.log, which then
 // never entered a snapshot, so undo could not bring it back.
 it.live(

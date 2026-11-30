@@ -2,6 +2,7 @@ import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Cause, Duration, Effect, Layer, Schedule, Schema, Semaphore, Context } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { formatPatch, structuredPatch } from "diff"
+import { lstatSync } from "fs"
 import path from "path"
 import { AppProcess } from "@vectordevai/core/process"
 import { InstanceState } from "@/effect/instance-state"
@@ -416,7 +417,8 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
         // nothing, so it writes the tree an earlier add left in the index: a large file of that tree that has since
         // shrunk is no longer listed as large, and dropping it made undo delete the file. Such a track keeps every entry
         // still on disk, and only those: one deleted since protects nothing, and kept, it covered a new file of that name
-        // that the step created, so undo kept it.
+        // that the step created, so undo kept it. "On disk" is lstat's answer, so a link whose target is gone stays, and
+        // a check that cannot answer (a folder that became a file, no permission) keeps the entry too.
         const remember = Effect.fnUntraced(function* (hash: string, files: string[], staged: boolean) {
           if (!/^[0-9a-f]+$/.test(hash)) return
           const file = oversized(hash)
@@ -425,7 +427,12 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           const entries = known.split("\0").filter(Boolean)
           const others = staged
             ? entries.filter((item) => scope && item !== scope && !item.startsWith(`${scope}/`))
-            : yield* Effect.filter(entries, (item) => exists(path.join(state.worktree, item)))
+            : yield* Effect.filter(entries, (item) =>
+                Effect.try({
+                  try: () => lstatSync(path.join(state.worktree, item), { throwIfNoEntry: false }) !== undefined,
+                  catch: (error) => error,
+                }).pipe(Effect.catch(() => Effect.succeed(true))),
+              )
           const kept = Array.from(new Set([...others, ...files])).sort()
           const text = kept.length ? encodeNulTerminatedPaths(kept) : ""
           if (known === text) return
