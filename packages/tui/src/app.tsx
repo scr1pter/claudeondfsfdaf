@@ -88,6 +88,7 @@ import * as TuiAudio from "./audio"
 import { win32DisableProcessedInput, win32FlushInputBuffer } from "./terminal-win32"
 import { destroyRenderer } from "./util/renderer"
 import { cliErrorMessage, errorFormat } from "./util/error"
+import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 
 const appGlobalBindingCommands = [
   "session.list",
@@ -1066,6 +1067,8 @@ function App(props: { onSnapshot?: () => Promise<string[]>; pluginHost: TuiPlugi
           return
         }
         const message = errorMessage(error)
+        // A refused prompt is also the failed send's reply, which the prompt shows.
+        if (evt.properties.sessionID && !showSessionErrorOnce("event", evt.properties.sessionID, message)) return
 
         toast.show({
           variant: "error",
