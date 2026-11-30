@@ -14,20 +14,9 @@ import { useServerSync } from "@/context/server-sync"
 import { Card, Page, RangeRow, SelectRow, ToggleRow } from "./parts/page"
 import { followupDescriptionKeys } from "@/features/followup/followup-model"
 import { navigatorLocks } from "@/features/followup/followup-store"
+import { clearApplicationCache, clearedMessage } from "./local-data-model"
 
 export type SettingsSection = "general" | "notifications" | "accessibility"
-
-const localKeys = () => {
-  if (typeof localStorage === "undefined") return []
-  return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter(Boolean) as string[]
-}
-
-const removeMatchingLocalKeys = (patterns: RegExp[]) => {
-  if (typeof localStorage === "undefined") return 0
-  const keys = localKeys().filter((key) => patterns.some((pattern) => pattern.test(key)))
-  for (const key of keys) localStorage.removeItem(key)
-  return keys.length
-}
 
 // Its own component so only the General page asks the server for its shells, not Accessibility.
 const TerminalCard: Component = () => {
@@ -82,11 +71,15 @@ export const SettingsGeneralV2: Component<{
     statusTimeout = setTimeout(() => setStatus(""), 2400)
   }
 
-  const clearApplicationCache = () => {
-    const removed = removeMatchingLocalKeys([/cache/i, /\btemp\b/i, /temporary/i])
-    if (typeof sessionStorage !== "undefined") sessionStorage.clear()
-    announce(`Cleared ${removed} cached local entries.`)
-  }
+  const clearCache = () =>
+    announce(
+      clearedMessage(
+        clearApplicationCache(
+          typeof localStorage === "undefined" ? undefined : localStorage,
+          typeof sessionStorage === "undefined" ? undefined : sessionStorage,
+        ),
+      ),
+    )
 
   const resetLocalPreferences = () => {
     settings.resetAll()
@@ -179,7 +172,7 @@ export const SettingsGeneralV2: Component<{
           description="Preferences and caches stored on this device. Repository files are never touched."
         >
           <div class="settings-v2-action-grid">
-            <ButtonV2 variant="outline" icon="trash" onClick={clearApplicationCache}>
+            <ButtonV2 variant="outline" icon="trash" onClick={clearCache}>
               Clear application cache
             </ButtonV2>
             <ButtonV2 variant="danger" icon="reset" onClick={resetLocalPreferences}>
