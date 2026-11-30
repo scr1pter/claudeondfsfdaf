@@ -938,6 +938,9 @@ export const dict = {
   "project.trust.host.title": "Only the host can trust this repository",
   "project.trust.host.description":
     "{{name}} has its own Vector settings, which Vector ignores until the person who invited you trusts it.",
+  "project.trust.job.title": "Vector never trusts a job's checkout",
+  "project.trust.job.description":
+    "{{name}} is a Vector everywhere job's checkout, so Vector keeps its own Vector settings off. The job could change any file in it.",
   "project.trust.approve.failed": "Could not trust this repository",
   "project.trust.approve.failed.description": "Vector could not save the approval. Try again in a moment.",
   "project.trust.approve.changed": "The repository's settings changed",

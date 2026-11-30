@@ -2338,7 +2338,7 @@ html[data-vector-reduce-animations="true"] *::after {
   width: 100%;
   padding: 12px;
   border-radius: 9px;
-  background: var(--v2-border-border-muted);
+  background: var(--vx-track);
 }
 
 .settings-notice-details summary { cursor: pointer; }

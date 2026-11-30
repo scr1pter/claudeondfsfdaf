@@ -4,6 +4,7 @@ import { dict } from "../i18n/en"
 import {
   projectTrustAnswer,
   projectTrustHostDecides,
+  projectTrustJobCheckout,
   projectTrustParent,
   projectTrustPrompt,
   projectTrustRecord,
@@ -219,6 +220,15 @@ describe("projectTrustStatus", () => {
 describe("projectTrustHostDecides", () => {
   test("tells an invited guest that the host decides about a repository's ignored settings", () => {
     expect(projectTrustHostDecides({ ...ignored, approvable: false })).toBe(true)
+  })
+
+  test("says nothing about a Vector everywhere job's checkout, which nobody can trust", () => {
+    const workspace = "/home/me/.local/share/vector/everywhere-worktree/prj_1/job_1"
+    expect(projectTrustHostDecides({ ...ignored, approvable: false, workspace })).toBe(false)
+    expect(projectTrustJobCheckout({ ...ignored, approvable: false, workspace })).toBe(true)
+    expect(projectTrustJobCheckout({ ...ignored, approvable: false, workspace: "/work/app" })).toBe(false)
+    expect(projectTrustJobCheckout({ ...ignored, approvable: true, workspace })).toBe(false)
+    expect(projectTrustJobCheckout(undefined)).toBe(false)
   })
 
   test("says nothing to the owner, about a trusted repository, or about one with no settings of its own", () => {
