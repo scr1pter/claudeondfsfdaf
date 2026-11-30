@@ -789,7 +789,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "死循环",
   "settings.permissions.tool.doom_loop.description": "检测具有相同输入的重复工具调用",
   "settings.permissions.tool.terminal.description":
-    "读取、等待、调整大小或关闭智能体未打开的终端：你的终端或其他会话的终端",
+    "读取、等待、调整大小、重命名或关闭智能体未打开的终端（你的终端或其他会话的终端），或停止其中的程序。“始终允许”涵盖对该终端的所有这些操作",
   "settings.permissions.tool.terminal_input.description":
     "在终端中输入文本或按键。提交的每一行也会按 shell 命令进行检查",
   "session.permission.terminal.name": "终端",
@@ -797,9 +797,18 @@ export const dict = {
   "session.permission.terminal.action.wait": "等待其输出",
   "session.permission.terminal.action.resize": "调整其大小",
   "session.permission.terminal.action.close": "关闭并结束其进程",
+  "session.permission.terminal.action.rename": "重命名",
+  "session.permission.terminal.action.signal": "向其程序发送信号",
+  "session.permission.terminal.rename": "重命名为“{{title}}”",
+  "session.permission.terminal.signal.interrupt": "像 Ctrl+C 一样中断其程序",
+  "session.permission.terminal.signal.terminate": "终止其程序",
+  "session.permission.terminal.signal.kill": "立即强制结束其程序",
   "session.permission.terminal.text": "要输入的文本",
   "session.permission.terminal.enter": "然后按 Enter",
   "session.permission.terminal.keys": "要按的键",
+  "settings.permissions.tool.unsandboxed_shell.description": "在 shell 沙箱之外运行 shell 命令",
+  "settings.permissions.tool.unsandboxed_terminal.description": "在 shell 沙箱之外打开终端。每次都会询问",
+  "session.permission.unsandboxed.command": "命令",
 
   "session.delete.failed.title": "删除会话失败",
   "session.delete.title": "删除会话",

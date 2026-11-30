@@ -791,7 +791,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Bucle Infinito",
   "settings.permissions.tool.doom_loop.description": "Detectar llamadas a herramientas repetidas con entrada idéntica",
   "settings.permissions.tool.terminal.description":
-    "Leer, esperar, cambiar el tamaño o cerrar un terminal que el agente no abrió: el tuyo o el de otra sesión",
+    "Leer, esperar, cambiar el tamaño, renombrar o cerrar un terminal que el agente no abrió, el tuyo o el de otra sesión, o detener el programa que corre en él. Permitir siempre cubre todo esto para ese terminal",
   "settings.permissions.tool.terminal_input.description":
     "Escribir texto o pulsar teclas en un terminal. Cada línea enviada también se revisa como el comando de shell que es",
   "session.permission.terminal.name": "Terminal",
@@ -799,9 +799,19 @@ export const dict = {
   "session.permission.terminal.action.wait": "Esperar su salida",
   "session.permission.terminal.action.resize": "Cambiar su tamaño",
   "session.permission.terminal.action.close": "Cerrarlo y terminar su proceso",
+  "session.permission.terminal.action.rename": "Renombrarlo",
+  "session.permission.terminal.action.signal": "Enviar una señal a su programa",
+  "session.permission.terminal.rename": "Renombrarlo a “{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Interrumpir su programa, como hace Ctrl+C",
+  "session.permission.terminal.signal.terminate": "Terminar su programa",
+  "session.permission.terminal.signal.kill": "Matar su programa de inmediato",
   "session.permission.terminal.text": "Texto que se escribirá",
   "session.permission.terminal.enter": "Después pulsa Enter",
   "session.permission.terminal.keys": "Teclas que se pulsarán",
+  "settings.permissions.tool.unsandboxed_shell.description": "Ejecutar un comando de shell fuera del sandbox del shell",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Abrir un terminal fuera del sandbox del shell. Pregunta cada vez",
+  "session.permission.unsandboxed.command": "Comando",
 
   "session.delete.failed.title": "Fallo al eliminar sesión",
   "session.delete.title": "Eliminar sesión",

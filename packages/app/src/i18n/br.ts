@@ -717,7 +717,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Loop Infinito",
   "settings.permissions.tool.doom_loop.description": "Detectar chamadas de ferramentas repetidas com entrada idêntica",
   "settings.permissions.tool.terminal.description":
-    "Ler, aguardar, redimensionar ou fechar um terminal que o agente não abriu: o seu ou o de outra sessão",
+    "Ler, aguardar, redimensionar, renomear ou fechar um terminal que o agente não abriu, o seu ou o de outra sessão, ou parar o programa nele. Permitir sempre cobre tudo isso para esse terminal",
   "settings.permissions.tool.terminal_input.description":
     "Digitar texto ou pressionar teclas em um terminal. Cada linha enviada também é verificada como o comando de shell que é",
   "session.permission.terminal.name": "Terminal",
@@ -725,9 +725,19 @@ export const dict = {
   "session.permission.terminal.action.wait": "Aguardar a saída",
   "session.permission.terminal.action.resize": "Redimensionar",
   "session.permission.terminal.action.close": "Fechar e encerrar o processo",
+  "session.permission.terminal.action.rename": "Renomear",
+  "session.permission.terminal.action.signal": "Enviar um sinal ao programa",
+  "session.permission.terminal.rename": "Renomear para “{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Interromper o programa, como Ctrl+C faz",
+  "session.permission.terminal.signal.terminate": "Encerrar o programa",
+  "session.permission.terminal.signal.kill": "Matar o programa imediatamente",
   "session.permission.terminal.text": "Texto a digitar",
   "session.permission.terminal.enter": "Depois pressiona Enter",
   "session.permission.terminal.keys": "Teclas a pressionar",
+  "settings.permissions.tool.unsandboxed_shell.description": "Executar um comando de shell fora do sandbox do shell",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Abrir um terminal fora do sandbox do shell. Pergunta todas as vezes",
+  "session.permission.unsandboxed.command": "Comando",
   "session.delete.failed.title": "Falha ao excluir sessão",
   "session.delete.title": "Excluir sessão",
   "session.delete.confirm": 'Excluir sessão "{{name}}"?',

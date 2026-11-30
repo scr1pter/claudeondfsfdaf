@@ -1654,7 +1654,39 @@ describe("tool.terminal lifecycle", () => {
         expect(asked.map((ask) => [ask.permission, ask.patterns])).toEqual([
           ["terminal", [`other:${opened.metadata.id}`]],
         ])
+        // The ask names the new title, so Allow is not given for a rename the user has not seen.
+        expect(asked[0]?.metadata).toEqual({
+          action: "rename",
+          id: opened.metadata.id,
+          title: "dev server",
+          rename: "mine",
+        })
         yield* tool.execute({ action: "close", id: opened.metadata.id }, context())
+      }),
+    ),
+  )
+
+  ptyTest("a signal to another session's terminal asks first and names the signal", () =>
+    project(({ pty }) =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const user = yield* pty.create(bun(IDLE))
+        const asked: Ask[] = []
+        for (const signal of ["interrupt", "terminate", "kill"] as const) {
+          const exit = yield* tool
+            .execute({ action: "signal", id: user.id, signal }, context(asked, { reject: () => true }))
+            .pipe(Effect.exit)
+          expect(failure(exit)).toContain("rejected terminal")
+        }
+        expect(asked.map((ask) => [ask.permission, ask.patterns, ask.metadata])).toEqual(
+          (["interrupt", "terminate", "kill"] as const).map((signal) => [
+            "terminal",
+            [`other:${user.id}`],
+            { action: "signal", id: user.id, title: user.title, signal },
+          ]),
+        )
+        expect((yield* pty.get(user.id)).status).toBe("running")
+        yield* pty.remove(user.id)
       }),
     ),
   )

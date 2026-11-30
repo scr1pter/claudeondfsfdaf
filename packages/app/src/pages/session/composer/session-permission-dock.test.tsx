@@ -430,6 +430,59 @@ describe("Connect permission dock", () => {
   })
 })
 
+describe("terminal and sandbox permission dock", () => {
+  test("a signal or rename on another terminal names what it would do, and that Allow always covers it", () => {
+    for (const [signal, line] of [
+      ["interrupt", "Interrupt its program, as Ctrl+C does"],
+      ["terminate", "Terminate its program"],
+      ["kill", "Kill its program at once"],
+    ]) {
+      const view = mount({
+        ...app(`signal-${signal}`),
+        permission: "terminal",
+        patterns: ["other:pty_1"],
+        always: ["other:pty_1"],
+        metadata: { action: "signal", id: "pty_1", title: "zsh", signal },
+      })
+      expect(view.host.textContent).toContain("Terminal: zsh (pty_1)")
+      expect(view.host.textContent).toContain(line)
+      expect(view.host.textContent).toContain("Allow always covers all of these for that terminal")
+    }
+    const rename = mount({
+      ...app("rename"),
+      permission: "terminal",
+      patterns: ["other:pty_1"],
+      always: ["other:pty_1"],
+      metadata: { action: "rename", id: "pty_1", title: "zsh", rename: "dev server" },
+    })
+    expect(rename.host.textContent).toContain("Rename it to “dev server”")
+  })
+
+  test("an ask to run outside the shell sandbox shows the command and the reason, not the bare platform", () => {
+    const view = mount({
+      ...app("unsandboxed-shell"),
+      permission: "unsandboxed_shell",
+      patterns: ["linux"],
+      always: ["linux"],
+      metadata: { command: "npm test", platform: "linux", reason: "bwrap is not installed." },
+    })
+    expect(view.host.textContent).toContain("Run a shell command outside the shell sandbox")
+    expect(view.host.querySelector("pre")?.textContent).toBe("npm test")
+    expect(view.host.textContent).toContain("bwrap is not installed.")
+    expect(view.host.querySelector("code")).toBeNull()
+    const terminal = mount({
+      ...app("unsandboxed-terminal"),
+      permission: "unsandboxed_terminal",
+      patterns: ["darwin"],
+      always: [],
+      metadata: { command: "zsh", platform: "darwin", reason: "Terminals run outside the shell sandbox." },
+    })
+    expect(terminal.host.textContent).toContain("Open a terminal outside the shell sandbox. It asks every time")
+    expect(terminal.host.querySelector("pre")?.textContent).toBe("zsh")
+    expect(terminal.button("Allow always")).toBeUndefined()
+  })
+})
+
 describe("Hands permission controller", () => {
   test("keeps only computer asks composable, while the pending decision still blocks execution", () => {
     const view = controller()

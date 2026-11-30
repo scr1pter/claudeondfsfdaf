@@ -727,7 +727,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Doom Loop",
   "settings.permissions.tool.doom_loop.description": "Wiederholte Tool-Aufrufe mit identischer Eingabe erkennen",
   "settings.permissions.tool.terminal.description":
-    "Ein Terminal lesen, darauf warten, seine Größe ändern oder es schließen, das der Agent nicht geöffnet hat: deines oder das einer anderen Sitzung",
+    "Ein Terminal lesen, darauf warten, seine Größe ändern, es umbenennen oder schließen, das der Agent nicht geöffnet hat, deines oder das einer anderen Sitzung, oder das Programm darin stoppen. Immer erlauben gilt für all das bei diesem Terminal",
   "settings.permissions.tool.terminal_input.description":
     "Text in ein Terminal tippen oder Tasten drücken. Jede abgeschickte Zeile wird zusätzlich als Shell-Befehl geprüft",
   "session.permission.terminal.name": "Terminal",
@@ -735,9 +735,19 @@ export const dict = {
   "session.permission.terminal.action.wait": "Auf Ausgabe warten",
   "session.permission.terminal.action.resize": "Größe ändern",
   "session.permission.terminal.action.close": "Schließen und Prozess beenden",
+  "session.permission.terminal.action.rename": "Umbenennen",
+  "session.permission.terminal.action.signal": "Ein Signal an sein Programm senden",
+  "session.permission.terminal.rename": "Umbenennen in „{{title}}“",
+  "session.permission.terminal.signal.interrupt": "Sein Programm unterbrechen, wie Strg+C",
+  "session.permission.terminal.signal.terminate": "Sein Programm beenden",
+  "session.permission.terminal.signal.kill": "Sein Programm sofort abbrechen (kill)",
   "session.permission.terminal.text": "Zu tippender Text",
   "session.permission.terminal.enter": "Drückt danach Enter",
   "session.permission.terminal.keys": "Zu drückende Tasten",
+  "settings.permissions.tool.unsandboxed_shell.description": "Einen Shell-Befehl außerhalb der Shell-Sandbox ausführen",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Ein Terminal außerhalb der Shell-Sandbox öffnen. Fragt jedes Mal",
+  "session.permission.unsandboxed.command": "Befehl",
   "session.delete.failed.title": "Sitzung konnte nicht gelöscht werden",
   "session.delete.title": "Sitzung löschen",
   "session.delete.confirm": 'Sitzung "{{name}}" löschen?',

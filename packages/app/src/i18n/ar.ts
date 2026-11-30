@@ -705,7 +705,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "حلقة الموت",
   "settings.permissions.tool.doom_loop.description": "اكتشاف استدعاءات الأدوات المتكررة بمدخلات متطابقة",
   "settings.permissions.tool.terminal.description":
-    "قراءة محطة طرفية لم يفتحها الوكيل، أو انتظار مخرجاتها، أو تغيير حجمها، أو إغلاقها: محطتك أو محطة جلسة أخرى",
+    "قراءة محطة طرفية لم يفتحها الوكيل، أو انتظار مخرجاتها، أو تغيير حجمها، أو إعادة تسميتها، أو إغلاقها: محطتك أو محطة جلسة أخرى، أو إيقاف البرنامج الذي يعمل فيها. يشمل «السماح دائمًا» كل ذلك لتلك المحطة",
   "settings.permissions.tool.terminal_input.description":
     "كتابة نص أو ضغط مفاتيح في محطة طرفية. يُفحص كل سطر يُرسَل أيضًا كأمر صدفة",
   "session.permission.terminal.name": "المحطة الطرفية",
@@ -713,9 +713,19 @@ export const dict = {
   "session.permission.terminal.action.wait": "انتظار مخرجاتها",
   "session.permission.terminal.action.resize": "تغيير حجمها",
   "session.permission.terminal.action.close": "إغلاقها وإنهاء عمليتها",
+  "session.permission.terminal.action.rename": "إعادة تسميتها",
+  "session.permission.terminal.action.signal": "إرسال إشارة إلى برنامجها",
+  "session.permission.terminal.rename": "إعادة تسميتها إلى «{{title}}»",
+  "session.permission.terminal.signal.interrupt": "مقاطعة برنامجها، كما يفعل Ctrl+C",
+  "session.permission.terminal.signal.terminate": "إنهاء برنامجها",
+  "session.permission.terminal.signal.kill": "إيقاف برنامجها فورًا (kill)",
   "session.permission.terminal.text": "النص المراد كتابته",
   "session.permission.terminal.enter": "ثم يضغط Enter",
   "session.permission.terminal.keys": "المفاتيح المراد ضغطها",
+  "settings.permissions.tool.unsandboxed_shell.description": "تشغيل أمر shell خارج بيئة shell المعزولة",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "فتح محطة طرفية خارج بيئة shell المعزولة. يُطلب الإذن في كل مرة",
+  "session.permission.unsandboxed.command": "الأمر",
   "session.delete.failed.title": "فشل حذف الجلسة",
   "session.delete.title": "حذف الجلسة",
   "session.delete.confirm": 'حذف الجلسة "{{name}}"؟',

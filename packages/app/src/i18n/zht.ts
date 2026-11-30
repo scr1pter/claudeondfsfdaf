@@ -768,7 +768,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Doom Loop",
   "settings.permissions.tool.doom_loop.description": "偵測具有相同輸入的重複工具呼叫",
   "settings.permissions.tool.terminal.description":
-    "讀取、等待、調整大小或關閉代理程式未開啟的終端機：你的終端機或其他工作階段的終端機",
+    "讀取、等待、調整大小、重新命名或關閉代理程式未開啟的終端機（你的終端機或其他工作階段的終端機），或停止其中的程式。「永遠允許」涵蓋對該終端機的所有這些操作",
   "settings.permissions.tool.terminal_input.description":
     "在終端機中輸入文字或按鍵。送出的每一行也會依 shell 指令進行檢查",
   "session.permission.terminal.name": "終端機",
@@ -776,9 +776,18 @@ export const dict = {
   "session.permission.terminal.action.wait": "等待其輸出",
   "session.permission.terminal.action.resize": "調整其大小",
   "session.permission.terminal.action.close": "關閉並結束其程序",
+  "session.permission.terminal.action.rename": "重新命名",
+  "session.permission.terminal.action.signal": "向其程式傳送訊號",
+  "session.permission.terminal.rename": "重新命名為「{{title}}」",
+  "session.permission.terminal.signal.interrupt": "像 Ctrl+C 一樣中斷其程式",
+  "session.permission.terminal.signal.terminate": "終止其程式",
+  "session.permission.terminal.signal.kill": "立即強制結束其程式",
   "session.permission.terminal.text": "要輸入的文字",
   "session.permission.terminal.enter": "然後按 Enter",
   "session.permission.terminal.keys": "要按的鍵",
+  "settings.permissions.tool.unsandboxed_shell.description": "在 shell 沙箱之外執行 shell 指令",
+  "settings.permissions.tool.unsandboxed_terminal.description": "在 shell 沙箱之外開啟終端機。每次都會詢問",
+  "session.permission.unsandboxed.command": "指令",
 
   "session.delete.failed.title": "刪除工作階段失敗",
   "session.delete.title": "刪除工作階段",

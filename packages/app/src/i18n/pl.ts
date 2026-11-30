@@ -714,7 +714,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Zapętlenie",
   "settings.permissions.tool.doom_loop.description": "Wykrywanie powtarzających się wywołań narzędzi (doom loop)",
   "settings.permissions.tool.terminal.description":
-    "Odczyt, oczekiwanie, zmiana rozmiaru lub zamknięcie terminala, którego agent nie otworzył: Twojego lub innej sesji",
+    "Odczyt, oczekiwanie, zmiana rozmiaru, zmiana nazwy lub zamknięcie terminala, którego agent nie otworzył, Twojego lub innej sesji, albo zatrzymanie działającego w nim programu. Zezwalaj zawsze obejmuje to wszystko dla tego terminala",
   "settings.permissions.tool.terminal_input.description":
     "Wpisywanie tekstu lub naciskanie klawiszy w terminalu. Każdy wysłany wiersz jest też sprawdzany jako polecenie powłoki",
   "session.permission.terminal.name": "Terminal",
@@ -722,9 +722,19 @@ export const dict = {
   "session.permission.terminal.action.wait": "Poczekaj na wyjście",
   "session.permission.terminal.action.resize": "Zmień jego rozmiar",
   "session.permission.terminal.action.close": "Zamknij go i zakończ proces",
+  "session.permission.terminal.action.rename": "Zmień jego nazwę",
+  "session.permission.terminal.action.signal": "Wyślij sygnał do jego programu",
+  "session.permission.terminal.rename": "Zmień nazwę na „{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Przerwij jego program, jak Ctrl+C",
+  "session.permission.terminal.signal.terminate": "Zakończ jego program",
+  "session.permission.terminal.signal.kill": "Natychmiast zabij jego program",
   "session.permission.terminal.text": "Tekst do wpisania",
   "session.permission.terminal.enter": "Następnie naciska Enter",
   "session.permission.terminal.keys": "Klawisze do naciśnięcia",
+  "settings.permissions.tool.unsandboxed_shell.description": "Uruchom polecenie powłoki poza piaskownicą powłoki",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Otwórz terminal poza piaskownicą powłoki. Pyta za każdym razem",
+  "session.permission.unsandboxed.command": "Polecenie",
   "session.delete.failed.title": "Nie udało się usunąć sesji",
   "session.delete.title": "Usuń sesję",
   "session.delete.confirm": 'Usunąć sesję "{{name}}"?',

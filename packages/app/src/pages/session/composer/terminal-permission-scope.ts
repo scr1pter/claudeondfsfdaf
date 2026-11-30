@@ -1,13 +1,17 @@
+import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 
 /** The terminal actions that ask, under the terminal permission, for a terminal the agent did not open. */
-export const TERMINAL_ACTIONS = ["read", "wait", "resize", "close"] as const
+export const TERMINAL_ACTIONS = ["read", "wait", "resize", "rename", "signal", "close"] as const
 export type TerminalAction = (typeof TERMINAL_ACTIONS)[number]
 
-// The terminal tool asks before it reads, waits on, resizes or closes a terminal the agent did not open, and before it
-// types into a terminal. The prompt names the terminal by its title and shows the text and keys exactly as they would
-// be sent, so Allow is never given for input the user has not seen. The metadata comes from the engine; anything that
-// is not this shape is left out.
+/** The signals a signal action sends to a terminal's foreground program. */
+export const TERMINAL_SIGNALS = ["interrupt", "terminate", "kill"] as const
+
+// The terminal tool asks before it reads, waits on, resizes, renames, signals or closes a terminal the agent did not
+// open, and before it types into a terminal. The prompt names the terminal by its title, the signal and the new title,
+// and shows the text and keys exactly as they would be sent, so Allow is never given for input the user has not seen.
+// The metadata comes from the engine; anything that is not this shape is left out.
 export function terminalPermissionScope(request: Pick<PermissionRequest, "permission" | "metadata">) {
   if (request.permission !== "terminal" && request.permission !== "terminal_input") return
   const meta = request.metadata
@@ -28,8 +32,20 @@ export function terminalPermissionScope(request: Pick<PermissionRequest, "permis
   return {
     terminal,
     action: TERMINAL_ACTIONS.find((item) => item === action),
+    signal: action === "signal" ? TERMINAL_SIGNALS.find((item) => item === string("signal")) : undefined,
+    rename: action === "rename" ? string("rename")?.trim() || undefined : undefined,
     text,
     enter: text !== undefined && meta.enter === true,
     keys,
   }
+}
+
+// With the shell sandbox on, a command whose sandbox could not be applied, and every terminal, asks to run outside it.
+// The ask's patterns are only the platform, so the prompt shows the command and the engine's reason instead.
+export function unsandboxedPermissionScope(request: Pick<PermissionRequest, "permission" | "metadata">) {
+  if (request.permission !== "unsandboxed_shell" && request.permission !== PermissionPolicy.TERMINAL_UNSANDBOXED) return
+  const command = typeof request.metadata.command === "string" ? request.metadata.command : undefined
+  const reason = typeof request.metadata.reason === "string" ? request.metadata.reason.trim() || undefined : undefined
+  if (command === undefined && reason === undefined) return
+  return { command, reason }
 }

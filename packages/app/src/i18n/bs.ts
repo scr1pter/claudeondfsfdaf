@@ -786,7 +786,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Beskonačna petlja",
   "settings.permissions.tool.doom_loop.description": "Otkriva ponovljene pozive alata sa identičnim unosom",
   "settings.permissions.tool.terminal.description":
-    "Čitanje, čekanje, promjena veličine ili zatvaranje terminala koji agent nije otvorio: vašeg ili terminala druge sesije",
+    "Čitanje, čekanje, promjena veličine, preimenovanje ili zatvaranje terminala koji agent nije otvorio, vašeg ili terminala druge sesije, ili zaustavljanje programa u njemu. Uvijek dozvoli pokriva sve ovo za taj terminal",
   "settings.permissions.tool.terminal_input.description":
     "Kucanje teksta ili pritiskanje tipki u terminalu. Svaka poslana linija se provjerava i kao shell komanda",
   "session.permission.terminal.name": "Terminal",
@@ -794,9 +794,19 @@ export const dict = {
   "session.permission.terminal.action.wait": "Čekanje na izlaz",
   "session.permission.terminal.action.resize": "Promjena veličine",
   "session.permission.terminal.action.close": "Zatvaranje i završavanje procesa",
+  "session.permission.terminal.action.rename": "Preimenovanje",
+  "session.permission.terminal.action.signal": "Slanje signala njegovom programu",
+  "session.permission.terminal.rename": "Preimenovanje u „{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Prekidanje njegovog programa, kao Ctrl+C",
+  "session.permission.terminal.signal.terminate": "Završavanje njegovog programa",
+  "session.permission.terminal.signal.kill": "Trenutno ubijanje njegovog programa",
   "session.permission.terminal.text": "Tekst za kucanje",
   "session.permission.terminal.enter": "Zatim pritisne Enter",
   "session.permission.terminal.keys": "Tipke za pritisnuti",
+  "settings.permissions.tool.unsandboxed_shell.description": "Pokretanje shell komande izvan shell sandboxa",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Otvaranje terminala izvan shell sandboxa. Pita svaki put",
+  "session.permission.unsandboxed.command": "Komanda",
 
   "session.delete.failed.title": "Neuspjelo brisanje sesije",
   "session.delete.title": "Izbriši sesiju",

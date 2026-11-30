@@ -713,7 +713,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "無限ループ",
   "settings.permissions.tool.doom_loop.description": "同一入力による繰り返しのツール呼び出しを検出",
   "settings.permissions.tool.terminal.description":
-    "エージェントが開いていないターミナル(あなたのものや別のセッションのもの)を読み取る、待機する、サイズを変更する、または閉じる",
+    "エージェントが開いていないターミナル(あなたのものや別のセッションのもの)を読み取る、待機する、サイズを変更する、名前を変更する、閉じる、またはその中のプログラムを止める。「常に許可」はそのターミナルに対するこれらすべてに適用されます",
   "settings.permissions.tool.terminal_input.description":
     "ターミナルにテキストを入力するかキーを押す。送信される行はシェルコマンドとしても確認されます",
   "session.permission.terminal.name": "ターミナル",
@@ -721,9 +721,19 @@ export const dict = {
   "session.permission.terminal.action.wait": "出力を待つ",
   "session.permission.terminal.action.resize": "サイズを変更する",
   "session.permission.terminal.action.close": "閉じてプロセスを終了する",
+  "session.permission.terminal.action.rename": "名前を変更する",
+  "session.permission.terminal.action.signal": "プログラムにシグナルを送る",
+  "session.permission.terminal.rename": "名前を「{{title}}」に変更する",
+  "session.permission.terminal.signal.interrupt": "Ctrl+C と同じようにプログラムを中断する",
+  "session.permission.terminal.signal.terminate": "プログラムを終了する",
+  "session.permission.terminal.signal.kill": "プログラムを即座に強制終了する",
   "session.permission.terminal.text": "入力するテキスト",
   "session.permission.terminal.enter": "その後 Enter を押す",
   "session.permission.terminal.keys": "押すキー",
+  "settings.permissions.tool.unsandboxed_shell.description": "シェルのサンドボックスの外でシェルコマンドを実行する",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "シェルのサンドボックスの外でターミナルを開く。毎回確認します",
+  "session.permission.unsandboxed.command": "コマンド",
   "session.delete.failed.title": "セッションの削除に失敗しました",
   "session.delete.title": "セッションの削除",
   "session.delete.confirm": 'セッション "{{name}}" を削除しますか？',
