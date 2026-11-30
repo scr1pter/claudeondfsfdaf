@@ -161,6 +161,15 @@ export function editable(entry: Pick<MemoryEntryView, "origin">) {
   return entry.origin === "user" || entry.origin === "agent" || entry.origin === "import"
 }
 
+/**
+ * Said in place of the desktop's memory file editor while another server is connected. That server reads the
+ * MEMORY.md in its own config folder (GET /memory's files.memory), not this computer's.
+ */
+export function remoteMemoryFile(path: string | undefined) {
+  const file = path ? `its own memory file, ${path}` : "its own memory file"
+  return `The connected server reads ${file}. Edit that file on the computer the server runs on.`
+}
+
 /** Where to change an entry that comes from a file: the user's own file by name, a repository file by its path in it. */
 export function fileLabel(file: string, files?: MemoryFiles, root?: string) {
   if (files && file === files.memory) return "your MEMORY.md"
