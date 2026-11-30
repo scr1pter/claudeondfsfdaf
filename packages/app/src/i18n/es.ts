@@ -187,7 +187,9 @@ export const dict = {
   "provider.disconnect.toast.keyRemoved.title": "Se quitó tu clave guardada de {{provider}}",
   "provider.disconnect.toast.configured.title": "{{provider}} está configurado en tu archivo de configuración",
   "provider.disconnect.toast.configured.description":
-    "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}}. Quita esa entrada para desconectarlo.",
+    "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}} o esté definida una de estas variables de entorno: {{env}}.",
 
   "model.tag.latest": "Último",
   "model.provider.anthropic": "Anthropic",

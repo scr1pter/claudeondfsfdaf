@@ -172,7 +172,9 @@ export const dict = {
   "provider.disconnect.toast.keyRemoved.title": "تمت إزالة مفتاح {{provider}} المحفوظ",
   "provider.disconnect.toast.configured.title": "{{provider}} مُعدّ في ملف الإعدادات",
   "provider.disconnect.toast.configured.description":
-    "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}}. أزل هذا الإدخال لفصله.",
+    "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}} أو كان أحد متغيرات البيئة هذه مضبوطًا: {{env}}.",
   "model.tag.latest": "الأحدث",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

@@ -186,7 +186,9 @@ export const dict = {
   "provider.disconnect.toast.keyRemoved.title": "ลบคีย์ {{provider}} ที่บันทึกไว้แล้ว",
   "provider.disconnect.toast.configured.title": "{{provider}} ถูกตั้งค่าไว้ในไฟล์การกำหนดค่าของคุณ",
   "provider.disconnect.toast.configured.description":
-    "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}} ลบรายการนั้นเพื่อยกเลิกการเชื่อมต่อ",
+    "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}}",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}} หรือมีการตั้งค่าตัวแปรสภาพแวดล้อมตัวใดตัวหนึ่งต่อไปนี้: {{env}}",
 
   "model.tag.latest": "ล่าสุด",
   "model.provider.anthropic": "Anthropic",

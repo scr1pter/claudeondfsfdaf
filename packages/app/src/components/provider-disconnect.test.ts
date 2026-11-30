@@ -38,6 +38,7 @@ describe("disconnectProvider", () => {
       providerID: "openai",
       name: "OpenAI",
       configured: false,
+      env: ["OPENAI_API_KEY"],
       t,
     })
     expect(fixture.requests).toEqual(["DELETE /auth/openai", "POST /global/dispose"])
@@ -55,6 +56,7 @@ describe("disconnectProvider", () => {
       providerID: "anthropic",
       name: "Anthropic",
       configured: true,
+      env: ["ANTHROPIC_API_KEY"],
       t,
     })
     expect(fixture.requests).toEqual(["GET /auth/anthropic", "DELETE /auth/anthropic", "POST /global/dispose"])
@@ -62,7 +64,7 @@ describe("disconnectProvider", () => {
       variant: "success",
       title: "Removed your saved Anthropic key",
       description:
-        "Anthropic stays listed while your config file has provider.anthropic. Remove that entry to disconnect it.",
+        "Anthropic stays listed while your config file has provider.anthropic or one of these environment variables is set: ANTHROPIC_API_KEY.",
     })
   })
 
@@ -70,17 +72,40 @@ describe("disconnectProvider", () => {
     const fixture = server([])
     const notice = await disconnectProvider({
       client: fixture.client,
-      providerID: "anthropic",
-      name: "Anthropic",
+      providerID: "local-gateway",
+      name: "Local gateway",
       configured: true,
+      env: [],
       t,
     })
-    expect(fixture.requests).toEqual(["GET /auth/anthropic"])
+    expect(fixture.requests).toEqual(["GET /auth/local-gateway"])
     expect(notice).toEqual({
       variant: undefined,
-      title: "Anthropic is set up in your config file",
-      description:
-        "Anthropic stays listed while your config file has provider.anthropic. Remove that entry to disconnect it.",
+      title: "Local gateway is set up in your config file",
+      description: "Local gateway stays listed while your config file has provider.local-gateway.",
     })
+  })
+
+  // The engine reports a provider with a config entry as from the config even when an environment variable holds its
+  // key, and removing the entry then leaves it listed from the environment. The notice names the variables and does
+  // not promise that removing the entry disconnects it.
+  test("a config provider whose key may come from the environment names the variables too", async () => {
+    const fixture = server([])
+    const notice = await disconnectProvider({
+      client: fixture.client,
+      providerID: "google-vertex",
+      name: "Vertex",
+      configured: true,
+      env: ["GOOGLE_CLOUD_PROJECT", "GOOGLE_VERTEX_PROJECT"],
+      t,
+    })
+    expect(fixture.requests).toEqual(["GET /auth/google-vertex"])
+    expect(notice).toEqual({
+      variant: undefined,
+      title: "Vertex is set up in your config file",
+      description:
+        "Vertex stays listed while your config file has provider.google-vertex or one of these environment variables is set: GOOGLE_CLOUD_PROJECT, GOOGLE_VERTEX_PROJECT.",
+    })
+    expect(notice.description).not.toContain("disconnect")
   })
 })

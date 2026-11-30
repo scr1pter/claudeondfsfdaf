@@ -188,7 +188,9 @@ export const dict = {
   "provider.disconnect.toast.keyRemoved.title": "Сохранённый ключ {{provider}} удалён",
   "provider.disconnect.toast.configured.title": "{{provider}} настроен в вашем файле конфигурации",
   "provider.disconnect.toast.configured.description":
-    "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}}. Удалите эту запись, чтобы отключить его.",
+    "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}} или задана одна из этих переменных окружения: {{env}}.",
   "model.tag.latest": "Последняя",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

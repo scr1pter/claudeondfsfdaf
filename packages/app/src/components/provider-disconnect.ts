@@ -6,7 +6,9 @@ type Translate = (key: keyof typeof dict, params?: Record<string, string>) => st
 /**
  * Disconnect for a provider that is not a custom one (a custom provider is turned off in disabled_providers instead).
  * A provider the config file sets up is built from that entry whether or not a key is saved, so removing the key does
- * not take it off the list: its notice says so, rather than that its models are gone.
+ * not take it off the list: its notice says so, rather than that its models are gone. The engine reports such a
+ * provider as from the config even when an environment variable holds its key, and the app cannot see which variables
+ * are set, so the notice names the provider's variables too rather than promise that removing the entry disconnects it.
  */
 export async function disconnectProvider(input: {
   client: VectorClient
@@ -14,6 +16,8 @@ export async function disconnectProvider(input: {
   name: string
   /** The provider comes from the config file (source "config"). */
   configured: boolean
+  /** The environment variables the engine reads the provider's key from. */
+  env: readonly string[]
   t: Translate
 }) {
   const provider = input.name
@@ -36,6 +40,13 @@ export async function disconnectProvider(input: {
       saved ? "provider.disconnect.toast.keyRemoved.title" : "provider.disconnect.toast.configured.title",
       { provider },
     ),
-    description: input.t("provider.disconnect.toast.configured.description", { provider, id: input.providerID }),
+    description:
+      input.env.length > 0
+        ? input.t("provider.disconnect.toast.configured.envDescription", {
+            provider,
+            id: input.providerID,
+            env: input.env.join(", "),
+          })
+        : input.t("provider.disconnect.toast.configured.description", { provider, id: input.providerID }),
   }
 }

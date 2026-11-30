@@ -192,7 +192,9 @@ export const dict = {
   "provider.disconnect.toast.keyRemoved.title": "Kayıtlı {{provider}} anahtarınız kaldırıldı",
   "provider.disconnect.toast.configured.title": "{{provider}} yapılandırma dosyanızda ayarlı",
   "provider.disconnect.toast.configured.description":
-    "Yapılandırma dosyanızda provider.{{id}} olduğu sürece {{provider}} listede kalır. Bağlantıyı kesmek için o girdiyi kaldırın.",
+    "Yapılandırma dosyanızda provider.{{id}} olduğu sürece {{provider}} listede kalır.",
+  "provider.disconnect.toast.configured.envDescription":
+    "Yapılandırma dosyanızda provider.{{id}} olduğu ya da şu ortam değişkenlerinden biri ayarlı olduğu sürece {{provider}} listede kalır: {{env}}.",
 
   "model.tag.latest": "En yeni",
   "model.provider.anthropic": "Anthropic",

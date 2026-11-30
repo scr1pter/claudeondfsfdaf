@@ -190,7 +190,9 @@ export const dict = {
   "provider.disconnect.toast.keyRemoved.title": "Den lagrede {{provider}}-nøkkelen din er fjernet",
   "provider.disconnect.toast.configured.title": "{{provider}} er satt opp i konfigurasjonsfilen din",
   "provider.disconnect.toast.configured.description":
-    "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}. Fjern den oppføringen for å koble den fra.",
+    "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}, eller en av disse miljøvariablene er satt: {{env}}.",
 
   "model.tag.latest": "Nyeste",
   "model.provider.anthropic": "Anthropic",

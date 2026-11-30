@@ -124,7 +124,9 @@ const SettingsProvidersContent: Component = () => {
       })
   }
 
-  const disconnect = async (providerID: string, name: string, source: ProviderSource | undefined) => {
+  const disconnect = async (item: ProviderItem) => {
+    const providerID = item.id
+    const name = providerDisplayName(item.id, item.name)
     if (isConfigCustom(providerID)) {
       await serverSDK()
         .client.auth.remove({ providerID })
@@ -136,7 +138,8 @@ const SettingsProvidersContent: Component = () => {
       client: serverSDK().client,
       providerID,
       name,
-      configured: source === "config",
+      configured: source(item) === "config",
+      env: item.env,
       t: language.t,
     })
       .then((notice) => showToast({ ...notice, icon: notice.variant ? "circle-check" : undefined }))
@@ -187,11 +190,7 @@ const SettingsProvidersContent: Component = () => {
                         </span>
                       }
                     >
-                      <Button
-                        size="large"
-                        variant="ghost"
-                        onClick={() => void disconnect(item.id, providerDisplayName(item.id, item.name), source(item))}
-                      >
+                      <Button size="large" variant="ghost" onClick={() => void disconnect(item)}>
                         {language.t("common.disconnect")}
                       </Button>
                     </Show>

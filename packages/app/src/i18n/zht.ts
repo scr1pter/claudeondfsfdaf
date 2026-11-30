@@ -185,7 +185,9 @@ export const dict = {
   "provider.disconnect.toast.keyRemoved.title": "已刪除你儲存的 {{provider}} 金鑰",
   "provider.disconnect.toast.configured.title": "{{provider}} 是在你的設定檔中設定的",
   "provider.disconnect.toast.configured.description":
-    "只要你的設定檔中有 provider.{{id}}，{{provider}} 就會保留在清單中。刪除該項目即可中斷連線。",
+    "只要你的設定檔中有 provider.{{id}}，{{provider}} 就會保留在清單中。",
+  "provider.disconnect.toast.configured.envDescription":
+    "只要你的設定檔中有 provider.{{id}}，或設定了以下任一環境變數，{{provider}} 就會保留在清單中：{{env}}。",
   "model.tag.latest": "最新",
 
   "model.provider.anthropic": "Anthropic",

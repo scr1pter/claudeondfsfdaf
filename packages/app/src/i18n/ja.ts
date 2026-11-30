@@ -176,7 +176,9 @@ export const dict = {
   "provider.disconnect.toast.keyRemoved.title": "保存済みの {{provider}} キーを削除しました",
   "provider.disconnect.toast.configured.title": "{{provider}} は設定ファイルで設定されています",
   "provider.disconnect.toast.configured.description":
-    "設定ファイルに provider.{{id}} がある限り、{{provider}} は一覧に残ります。切断するにはそのエントリを削除してください。",
+    "設定ファイルに provider.{{id}} がある限り、{{provider}} は一覧に残ります。",
+  "provider.disconnect.toast.configured.envDescription":
+    "設定ファイルに provider.{{id}} があるか、環境変数 {{env}} のいずれかが設定されている限り、{{provider}} は一覧に残ります。",
   "model.tag.latest": "最新",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
