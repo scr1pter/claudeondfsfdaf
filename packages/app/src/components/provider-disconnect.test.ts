@@ -64,7 +64,7 @@ describe("disconnectProvider", () => {
       variant: "success",
       title: "Removed your saved Anthropic key",
       description:
-        "Anthropic stays listed while your config file has provider.anthropic or one of these environment variables is set: ANTHROPIC_API_KEY.",
+        "Anthropic stays listed while your config file has provider.anthropic or an environment variable it reads is set, such as ANTHROPIC_API_KEY.",
     })
   })
 
@@ -104,7 +104,7 @@ describe("disconnectProvider", () => {
       variant: undefined,
       title: "Vertex is set up in your config file",
       description:
-        "Vertex stays listed while your config file has provider.google-vertex or one of these environment variables is set: GOOGLE_CLOUD_PROJECT, GOOGLE_VERTEX_PROJECT.",
+        "Vertex stays listed while your config file has provider.google-vertex or an environment variable it reads is set, such as GOOGLE_CLOUD_PROJECT, GOOGLE_VERTEX_PROJECT.",
     })
     expect(notice.description).not.toContain("disconnect")
   })

@@ -183,7 +183,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} bleibt in der Liste, solange deine Konfigurationsdatei provider.{{id}} enthält.",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} bleibt in der Liste, solange deine Konfigurationsdatei provider.{{id}} enthält oder eine dieser Umgebungsvariablen gesetzt ist: {{env}}.",
+    "{{provider}} bleibt in der Liste, solange deine Konfigurationsdatei provider.{{id}} enthält oder eine Umgebungsvariable gesetzt ist, die er liest, zum Beispiel {{env}}.",
   "model.tag.latest": "Neueste",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

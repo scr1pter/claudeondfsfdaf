@@ -178,7 +178,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "設定ファイルに provider.{{id}} がある限り、{{provider}} は一覧に残ります。",
   "provider.disconnect.toast.configured.envDescription":
-    "設定ファイルに provider.{{id}} があるか、環境変数 {{env}} のいずれかが設定されている限り、{{provider}} は一覧に残ります。",
+    "設定ファイルに provider.{{id}} があるか、{{provider}} が読む環境変数 ({{env}} など) が設定されている限り、{{provider}} は一覧に残ります。",
   "model.tag.latest": "最新",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

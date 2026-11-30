@@ -174,7 +174,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
-    "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}} أو كان أحد متغيرات البيئة هذه مضبوطًا: {{env}}.",
+    "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}} أو كان أحد متغيرات البيئة التي يقرؤها مضبوطًا، مثل {{env}}.",
   "model.tag.latest": "الأحدث",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

@@ -221,7 +221,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} stays listed while your config file has provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} stays listed while your config file has provider.{{id}} or one of these environment variables is set: {{env}}.",
+    "{{provider}} stays listed while your config file has provider.{{id}} or an environment variable it reads is set, such as {{env}}.",
 
   "model.tag.latest": "Latest",
   "model.provider.anthropic": "Anthropic",

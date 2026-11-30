@@ -193,7 +193,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}} або задано одну з цих змінних середовища: {{env}}.",
+    "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}} або задано змінну середовища, яку він читає, наприклад {{env}}.",
 
   "model.tag.latest": "Остання",
   "model.provider.anthropic": "Anthropic",

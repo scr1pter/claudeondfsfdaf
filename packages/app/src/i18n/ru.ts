@@ -190,7 +190,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}} или задана одна из этих переменных окружения: {{env}}.",
+    "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}} или задана переменная окружения, которую он читает, например {{env}}.",
   "model.tag.latest": "Последняя",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

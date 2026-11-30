@@ -192,7 +192,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}, eller en av disse miljøvariablene er satt: {{env}}.",
+    "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}, eller en miljøvariabel den leser er satt, for eksempel {{env}}.",
 
   "model.tag.latest": "Nyeste",
   "model.provider.anthropic": "Anthropic",

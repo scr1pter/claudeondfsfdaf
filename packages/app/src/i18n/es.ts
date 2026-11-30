@@ -189,7 +189,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}} o esté definida una de estas variables de entorno: {{env}}.",
+    "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}} o esté definida una variable de entorno que lee, como {{env}}.",
 
   "model.tag.latest": "Último",
   "model.provider.anthropic": "Anthropic",

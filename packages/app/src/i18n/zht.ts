@@ -187,7 +187,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "只要你的設定檔中有 provider.{{id}}，{{provider}} 就會保留在清單中。",
   "provider.disconnect.toast.configured.envDescription":
-    "只要你的設定檔中有 provider.{{id}}，或設定了以下任一環境變數，{{provider}} 就會保留在清單中：{{env}}。",
+    "只要你的設定檔中有 provider.{{id}}，或設定了它讀取的某個環境變數（例如 {{env}}），{{provider}} 就會保留在清單中。",
   "model.tag.latest": "最新",
 
   "model.provider.anthropic": "Anthropic",

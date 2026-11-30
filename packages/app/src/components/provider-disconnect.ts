@@ -9,6 +9,7 @@ type Translate = (key: keyof typeof dict, params?: Record<string, string>) => st
  * not take it off the list: its notice says so, rather than that its models are gone. The engine reports such a
  * provider as from the config even when an environment variable holds its key, and the app cannot see which variables
  * are set, so the notice names the provider's variables too rather than promise that removing the entry disconnects it.
+ * They are examples: a config entry's own env list replaces the built-in one, which applies again once it is removed.
  */
 export async function disconnectProvider(input: {
   client: VectorClient

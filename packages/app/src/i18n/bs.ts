@@ -190,7 +190,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}} ili je postavljena jedna od ovih varijabli okruženja: {{env}}.",
+    "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}} ili je postavljena neka varijabla okruženja koju čita, na primjer {{env}}.",
 
   "model.tag.latest": "Najnovije",
   "model.provider.anthropic": "Anthropic",

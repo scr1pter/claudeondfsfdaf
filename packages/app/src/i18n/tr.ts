@@ -194,7 +194,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "Yapılandırma dosyanızda provider.{{id}} olduğu sürece {{provider}} listede kalır.",
   "provider.disconnect.toast.configured.envDescription":
-    "Yapılandırma dosyanızda provider.{{id}} olduğu ya da şu ortam değişkenlerinden biri ayarlı olduğu sürece {{provider}} listede kalır: {{env}}.",
+    "Yapılandırma dosyanızda provider.{{id}} olduğu ya da okuduğu bir ortam değişkeni (örneğin {{env}}) ayarlı olduğu sürece {{provider}} listede kalır.",
 
   "model.tag.latest": "En yeni",
   "model.provider.anthropic": "Anthropic",

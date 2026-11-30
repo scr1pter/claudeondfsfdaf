@@ -179,7 +179,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}} lub ustawiona jest jedna z tych zmiennych środowiskowych: {{env}}.",
+    "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}} lub ustawiona jest zmienna środowiskowa, którą odczytuje, na przykład {{env}}.",
   "model.tag.latest": "Najnowszy",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

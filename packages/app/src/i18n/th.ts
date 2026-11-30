@@ -188,7 +188,7 @@ export const dict = {
   "provider.disconnect.toast.configured.description":
     "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}}",
   "provider.disconnect.toast.configured.envDescription":
-    "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}} หรือมีการตั้งค่าตัวแปรสภาพแวดล้อมตัวใดตัวหนึ่งต่อไปนี้: {{env}}",
+    "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}} หรือมีการตั้งค่าตัวแปรสภาพแวดล้อมที่ผู้ให้บริการนี้อ่าน เช่น {{env}}",
 
   "model.tag.latest": "ล่าสุด",
   "model.provider.anthropic": "Anthropic",
