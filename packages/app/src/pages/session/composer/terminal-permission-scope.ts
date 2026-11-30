@@ -6,7 +6,7 @@ export const TERMINAL_ACTIONS = ["read", "wait", "resize", "rename", "signal", "
 export type TerminalAction = (typeof TERMINAL_ACTIONS)[number]
 
 /** The signals a signal action sends to a terminal's foreground program. */
-export const TERMINAL_SIGNALS = ["interrupt", "terminate", "kill"] as const
+const TERMINAL_SIGNALS = ["interrupt", "terminate", "kill"] as const
 
 // The terminal tool asks before it reads, waits on, resizes, renames, signals or closes a terminal the agent did not
 // open, and before it types into a terminal. The prompt names the terminal by its title, the signal and the new title,
