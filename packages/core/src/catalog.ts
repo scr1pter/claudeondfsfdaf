@@ -16,6 +16,8 @@ import { FREE_ROUTER_ID, isFreeModelRef } from "@vectordevai/schema/free-model"
 export type ProviderRecord = {
   provider: ProviderV2.MutableInfo
   models: Map<ModelV2.ID, ModelV2.MutableInfo>
+  /** A config names this provider, so it is listed with or without a key (Draft.provider.configure). */
+  configured?: boolean
 }
 
 export type DefaultModel = { providerID: ProviderV2.ID; modelID: ModelV2.ID }
@@ -55,6 +57,11 @@ export type Draft = {
     list: () => readonly ProviderRecord[]
     get: (providerID: ProviderV2.ID) => ProviderRecord | undefined
     update: (providerID: ProviderV2.ID, fn: (provider: ProviderV2.MutableInfo) => void) => void
+    /**
+     * Lists the provider whether or not it has a key, as V1 lists every provider a config names. A keyless local server,
+     * such as LM Studio's, shares a built-in integration's ID and would otherwise wait for that integration's key.
+     */
+    configure: (providerID: ProviderV2.ID) => void
     remove: (providerID: ProviderV2.ID) => void
   }
   model: {
@@ -95,11 +102,13 @@ const layer = Layer.effect(
     const policy = yield* Policy.Service
     const integrations = yield* Integration.Service
 
-    const available = (provider: ProviderV2.Info, integration: Integration.Info | undefined) => {
+    const available = (record: ProviderRecord, integration: Integration.Info | undefined) => {
+      const provider = record.provider
       if (provider.disabled) return false
+      if (record.configured) return true
+      // A key the provider carries itself, such as one a plugin set: in the request body, an SDK setting or an auth
+      // header, the places v1/config/provider-options.ts puts a V1 config's options.apiKey.
       if (typeof provider.request.body.apiKey === "string") return true
-      // A key from config, where a V1 config's options.apiKey goes (v1/config/provider-options.ts): an SDK setting or
-      // an auth header. Without this, a configured provider that shares a built-in integration's ID stays hidden.
       if (typeof provider.api.settings?.apiKey === "string") return true
       if (Object.keys(provider.request.headers).some((name) => KEY_HEADERS.has(name.toLowerCase()))) return true
       if (integration?.connections.length) return true
@@ -160,6 +169,10 @@ const layer = Layer.effect(
               fn(current.provider)
               current.provider.id = providerID
               normalizeApi(current.provider)
+            },
+            configure: (providerID) => {
+              const current = draft.providers.get(providerID)
+              if (current) current.configured = true
             },
             remove: (providerID) => {
               draft.providers.delete(providerID)
@@ -226,9 +239,11 @@ const layer = Layer.effect(
 
         available: Effect.fn("CatalogV2.provider.available")(function* () {
           const active = new Map((yield* integrations.list()).map((integration) => [integration.id, integration]))
-          return (yield* result.provider.all()).filter((provider) =>
-            available(provider, active.get(provider.integrationID ?? Integration.ID.make(provider.id))),
-          )
+          return Array.fromIterable(state.get().providers.values())
+            .filter((record) =>
+              available(record, active.get(record.provider.integrationID ?? Integration.ID.make(record.provider.id))),
+            )
+            .map((record) => record.provider)
         }),
       },
 
