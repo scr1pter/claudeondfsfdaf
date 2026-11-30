@@ -641,8 +641,10 @@ export const SOURCES: readonly Source[] = [
     why: "Vector Cloud runs your Vercel and Supabase accounts",
     local: "allow-with-reason",
     where: ["desktop"],
-    // Every Vector Cloud request goes through cloudFetch: the providers' APIs, Vector's connection service (sign-ins
-    // and their tokens) and a release's own address.
+    // The Vector Cloud requests Vector makes itself go through cloudFetch: the providers' APIs, Vector's connection
+    // service (sign-ins and their tokens) and a release's own address. Two paths do not: the Vercel CLI that a publish
+    // runs is a program of its own, which Vector Local does not see, and the window that checks a release in a browser
+    // has a session of its own, whose requests Vector Local decides as unlabelled.
     callSites: [
       "packages/desktop/src/main/cloud-fetch.ts",
       "packages/desktop/src/main/cloud-vercel-api.ts",
