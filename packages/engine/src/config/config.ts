@@ -13,7 +13,7 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { Auth } from "../auth"
 import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
-import { applyEdits, modify, parse } from "jsonc-parser"
+import { applyEdits, findNodeAtLocation, modify, parse, parseTree } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
 import { existsSync, readFileSync, renameSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
@@ -656,6 +656,12 @@ function globalConfigFile() {
 }
 
 function patchJsonc(input: string, patch: unknown, path: string[] = []): string {
+  // A field sent as undefined removes it. Under a key the file does not have yet there is nothing to remove, where
+  // jsonc-parser throws instead of doing nothing.
+  if (patch === undefined) {
+    const root = parseTree(input)
+    if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
+  }
   if (!isRecord(patch)) {
     const edits = modify(input, path, patch, {
       formattingOptions: {
