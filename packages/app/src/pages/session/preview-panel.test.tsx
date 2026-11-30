@@ -55,7 +55,7 @@ afterAll(() => {
   mock.restore()
 })
 
-// A desktop bridge that records every command and lets the test hold an attach in flight.
+// A desktop bridge that records every command and lets the test hold a context's next attach in flight.
 function desktop() {
   const sent: BrowserAgentInput[] = []
   const listeners = new Set<(event: BrowserAgentPageEvent) => void>()
@@ -66,7 +66,7 @@ function desktop() {
       runBrowserAgent: (input: BrowserAgentInput) => {
         sent.push(input)
         const report = { actions: [], interactives: [], inputs: [] }
-        if (input.command !== "attach" || !hold.has(input.contextId)) return Promise.resolve(report)
+        if (input.command !== "attach" || !hold.delete(input.contextId)) return Promise.resolve(report)
         return new Promise((resolve) => held.set(input.contextId, () => resolve(report)))
       },
       onBrowserAgentPageEvent: (listener: (event: BrowserAgentPageEvent) => void) => {
@@ -164,9 +164,54 @@ describe("Preview panel", () => {
     ])
   })
 
-  test("at narrow widths the toolbar drops Forward and keeps Back", () => {
-    desktop()
+  test("a late attach does not detach the browser a newer panel for the same session has attached", async () => {
+    const bridge = desktop()
+    bridge.hold.add("ses_a")
     const view = mount("ses_a")
+    view.switchTo("ses_b")
+    bridge.page("ses_b", "http://localhost:5173/b")
+    await settle()
+    view.switchTo("ses_a")
+    bridge.page("ses_a", "http://localhost:5173/a")
+    await settle()
+    bridge.release("ses_a")
+    await settle()
+    expect(bridge.placement()).toEqual([
+      ["attach", "ses_a"],
+      ["detach", "ses_a"],
+      ["attach", "ses_b"],
+      ["detach", "ses_b"],
+      ["attach", "ses_a"],
+    ])
+    expect(view.address()).toBe("http://localhost:5173/a")
+
+    // Once that panel closes too, nothing shows the session and its browser is detached.
+    view.dispose()
+    expect(bridge.placement().at(-1)).toEqual(["detach", "ses_a"])
+  })
+
+  test("a Preview closed and reopened during an attach keeps the browser the reopened one attached", async () => {
+    const bridge = desktop()
+    bridge.hold.add("ses_a")
+    const first = mount("ses_a")
+    first.dispose()
+    const second = mount("ses_a")
+    bridge.page("ses_a", "http://localhost:5173/a")
+    bridge.release("ses_a")
+    await settle()
+    expect(bridge.placement()).toEqual([
+      ["attach", "ses_a"],
+      ["detach", "ses_a"],
+      ["attach", "ses_a"],
+    ])
+    expect(second.address()).toBe("http://localhost:5173/a")
+  })
+
+  test("at narrow widths the toolbar drops Forward and keeps Back", () => {
+    const bridge = desktop()
+    const view = mount("ses_a")
+    // A known page keeps the panel from probing the dev-server ports on this machine.
+    bridge.page("ses_a", "http://localhost:5173/a")
     expect(view.button("Go back").hasAttribute("data-vector-browser-forward")).toBe(false)
     expect(view.button("Go forward").hasAttribute("data-vector-browser-forward")).toBe(true)
   })

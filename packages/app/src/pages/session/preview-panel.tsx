@@ -26,6 +26,11 @@ async function probePreviewUrl(candidate: string, timeoutMs = 1200) {
   }
 }
 
+// The panels on screen for each browser context. A panel closed while its attach was in flight detaches again once
+// the attach lands, but not while a newer panel shows that context: the desktop's detach is for the context, not the
+// panel, so it would park the browser that panel has just attached.
+const openPanels = new Map<string, number>()
+
 type PreviewPanelProps = {
   sessionKey: string
   contextId: string
@@ -154,10 +159,14 @@ function ContextPreview(props: PreviewPanelProps) {
     setOnboardingFlag("preview")
     const run = browserApi()
     if (!run) return
+    openPanels.set(props.contextId, (openPanels.get(props.contextId) ?? 0) + 1)
     void run({ contextId: props.contextId, command: "attach" })
       .then(() => {
         // Closed while the attach was in flight: the desktop may have handled the detach first, so detach again.
-        if (disposed) return run({ contextId: props.contextId, command: "detach" }).then(() => undefined)
+        if (disposed)
+          return openPanels.has(props.contextId)
+            ? undefined
+            : run({ contextId: props.contextId, command: "detach" }).then(() => undefined)
         setAttached(true)
         return detect()
       })
@@ -184,6 +193,8 @@ function ContextPreview(props: PreviewPanelProps) {
     const detectionTimer = setInterval(() => void detect(), 2_500)
     onCleanup(() => {
       disposed = true
+      openPanels.set(props.contextId, (openPanels.get(props.contextId) ?? 1) - 1)
+      if (openPanels.get(props.contextId) === 0) openPanels.delete(props.contextId)
       clearInterval(detectionTimer)
       resizeObserver?.disconnect()
       removePageListener?.()
