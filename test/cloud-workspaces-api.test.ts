@@ -786,7 +786,7 @@ test("the host's whole-number usage passes through, a workspace without it still
 
 // The host's refusals carry fixed guidance written in packages/cloud-workspaces/src/service.ts that says what to do next,
 // such as deleting a workspace whose setup failed. The gateway passes that guidance on for the codes it knows, and keeps
-// any other answer generic: an unknown code, a 5xx, or a host not-found.
+// any other refusal generic: an unknown code or a message that is not text. The next test covers a 5xx and a not-found.
 test("the host's guidance for a refused request reaches the browser for the codes the gateway knows", async () => {
   for (const [status, code, message] of [
     [409, "WORKSPACE_NOT_READY", "This workspace did not finish setup. Delete it and create a new workspace."],
@@ -813,4 +813,35 @@ test("the host's guidance for a refused request reaches the browser for the code
   const malformed = await send({ body: { action: "start", workspaceId: WORKSPACE } })
   expect(malformed.status).toBe(409)
   expect(JSON.stringify(malformed.body)).not.toContain("fixture-private")
+})
+
+// The host answers 502 with ENGINE_REQUEST_FAILED when a workspace's engine fails, and 404 with MODEL_UNAVAILABLE, both
+// codes the gateway passes on from a refusal. A 5xx or a not-found body is still never read, whatever code it carries.
+test("a known code in a host 5xx or not-found answer keeps the generic message", async () => {
+  for (const [status, code] of [
+    [500, "WORKSPACE_NOT_READY"],
+    [502, "ENGINE_REQUEST_FAILED"],
+    [503, "WORKSPACE_BUSY"],
+    [404, "MODEL_UNAVAILABLE"],
+  ] as const) {
+    state.upstreamStatus = status
+    state.override = { error: { code, message: "fixture-private-detail" } }
+    const result = await send({ body: { action: "start", workspaceId: WORKSPACE } })
+    expect({ status: result.status, body: result.body }).toEqual(
+      status === 404
+        ? {
+            status: 404,
+            body: { error: { code: "WORKSPACE_NOT_FOUND", message: "This workspace could not be found." } },
+          }
+        : {
+            status: 503,
+            body: {
+              error: {
+                code: "WORKSPACE_SERVICE_UNAVAILABLE",
+                message: "Cloud workspaces are temporarily unavailable. Please try again.",
+              },
+            },
+          },
+    )
+  }
 })
