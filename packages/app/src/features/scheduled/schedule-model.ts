@@ -82,8 +82,7 @@ export function nextRun(recurrence: Recurrence, from: Date): Date | undefined {
   ).filter((candidate) => candidate > from)
   if (recurrence.kind === "daily") return candidates[0]
   if (recurrence.kind === "weekdays") return candidates.find(isWeekday)
-  const weekday = recurrence.weekday
-  return candidates.find((candidate) => candidate.getDay() === weekday)
+  return candidates.find((candidate) => candidate.getDay() === recurrence.weekday)
 }
 
 // "Next run in 6 days" / "Next run in 2 hours". Deliberately coarse: a live
