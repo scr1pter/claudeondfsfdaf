@@ -336,6 +336,7 @@ describe("team outbox delivery while members are running", () => {
       addTeamMember(team.id, record.id)
       addTeamMember(team.id, idle.id)
       expect(record.isolatedPath).toBe(sourcePath)
+      expect(await Bun.file(marker).exists()).toBe(false)
       await runParallelWorkspace(record.id, engine)
       for (let attempt = 0; attempt < 100; attempt += 1) {
         if (getParallelWorkspace(record.id)?.logs.some((log) => log.startsWith("Task admitted"))) break
@@ -366,6 +367,173 @@ describe("team outbox delivery while members are running", () => {
       await stopParallelWorkspace(record.id)
       await new Promise((resolve) => setTimeout(resolve, 50))
       server.stop(true)
+    }
+  })
+
+  // An engine whose sessions stay busy until they are stopped. It records whether the marker was in place each time a
+  // member's task reached it.
+  const busyEngine = (marker: string) => {
+    const prompted: boolean[] = []
+    let sessions = 0
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname
+        if (path === "/session") return Response.json({ id: `ses_member_${(sessions += 1)}` })
+        if (path === "/api/session/active")
+          return Response.json({
+            data: Object.fromEntries(Array.from({ length: sessions }, (_, index) => [`ses_member_${index + 1}`, {}])),
+          })
+        if (path.endsWith("/prompt")) prompted.push(await Bun.file(marker).exists())
+        return Response.json({ data: [] })
+      },
+    })
+    return { server, prompted, engine: { url: server.url.toString(), username: null, password: null } }
+  }
+
+  const waitFor = async (done: () => boolean | Promise<boolean>) => {
+    for (let attempt = 0; attempt < 150 && !(await done()); attempt += 1)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+
+  const admitted = (id: string) =>
+    getParallelWorkspace(id)?.logs.some((log) => log.startsWith("Task admitted")) ?? false
+
+  test("members of a shared-main team that stop together still take the marker away", async () => {
+    // Stopping a whole team settles its members in the same tick. Each saw the other still running and left the
+    // marker for it, so nobody removed it.
+    const sourcePath = join(userDataPath, "project")
+    await mkdir(sourcePath, { recursive: true })
+    await writeFile(join(sourcePath, "README.md"), "# Team\n")
+    const team = createAgentTeam({ name: "team", topology: "shared-main", sourcePath, sharedPath: sourcePath })
+    const marker = join(sourcePath, ".vector", "team.json")
+    const outbox = join(sourcePath, ".vector", "team-outbox")
+    const loopback = busyEngine(marker)
+    const teammate = (name: string) =>
+      createParallelWorkspace({
+        sourcePath,
+        sharedPath: sourcePath,
+        parentSessionId: "ses_parent",
+        taskPrompt: "Inspect README.md.",
+        name,
+        teamId: team.id,
+      })
+    const members = [await teammate("Alpha"), await teammate("Beta")]
+    try {
+      members.forEach((member) => addTeamMember(team.id, member.id))
+      await Promise.all(members.map((member) => runParallelWorkspace(member.id, loopback.engine)))
+      await waitFor(() => members.every((member) => admitted(member.id)))
+      // What each member's teammate tool writes while it runs, so both settle through the same drain of the outbox.
+      await mkdir(outbox, { recursive: true })
+      await Promise.all(
+        members.map((member) =>
+          writeFile(
+            join(outbox, `${member.name}.json`),
+            JSON.stringify({
+              id: `from-${member.name}`,
+              message: `${member.name} checked README`,
+              sessionID: getParallelWorkspace(member.id)?.agentSessionId,
+            }),
+          ),
+        ),
+      )
+      await Promise.all(members.map((member) => stopParallelWorkspace(member.id)))
+      await waitFor(async () => !(await Bun.file(marker).exists()))
+
+      expect(loopback.prompted).toEqual([true, true])
+      expect(await Bun.file(marker).exists()).toBe(false)
+      expect(await readdir(join(sourcePath, ".vector"))).not.toContain("team-outbox")
+      expect(pendingFor(getAgentTeam(team.id)!, members[1]!.id).map((message) => message.text)).toContain(
+        "Alpha checked README",
+      )
+    } finally {
+      await Promise.all(members.map((member) => stopParallelWorkspace(member.id)))
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      loopback.server.stop(true)
+    }
+  })
+
+  test("a shared-main member that Vector closed on takes the marker away on the next launch", async () => {
+    // Quitting, an update restart or a crash never reaches the run's own cleanup, so the next launch has to do it.
+    const sourcePath = join(userDataPath, "project")
+    await mkdir(sourcePath, { recursive: true })
+    await writeFile(join(sourcePath, "README.md"), "# Team\n")
+    const team = createAgentTeam({ name: "team", topology: "shared-main", sourcePath, sharedPath: sourcePath })
+    const teammate = (name: string) =>
+      createParallelWorkspace({
+        sourcePath,
+        sharedPath: sourcePath,
+        parentSessionId: "ses_parent",
+        taskPrompt: "Inspect README.md.",
+        name,
+        teamId: team.id,
+      })
+    const record = await teammate("Alpha")
+    const idle = await teammate("Beta")
+    addTeamMember(team.id, record.id)
+    addTeamMember(team.id, idle.id)
+    // What a member that was running when Vector closed left in the user's folder.
+    const marker = join(sourcePath, ".vector", "team.json")
+    await mkdir(join(sourcePath, ".vector", "team-outbox"), { recursive: true })
+    await writeFile(marker, JSON.stringify({ teamId: team.id, workspaceId: record.id, name: record.name }))
+    await writeFile(
+      join(sourcePath, ".vector", "team-outbox", "message-1.json"),
+      JSON.stringify({ id: "message-1", message: "README checked", sessionID: "ses_closed" }),
+    )
+    const state = store.get("parallel-workspaces-state")!
+    state.set(
+      "records",
+      (state.get("records") as { id: string }[]).map((item) =>
+        item.id === record.id
+          ? { ...item, status: "editing", agentSessionId: "ses_closed", runOwnerID: "previous-process" }
+          : item,
+      ),
+    )
+
+    expect(listParallelWorkspaces().find((item) => item.id === record.id)?.status).toBe("failed")
+    await waitFor(async () => !(await Bun.file(marker).exists()))
+
+    expect(await Bun.file(marker).exists()).toBe(false)
+    expect(await readdir(join(sourcePath, ".vector"))).not.toContain("team-outbox")
+    expect(pendingFor(getAgentTeam(team.id)!, idle.id).map((message) => message.text)).toContain("README checked")
+  })
+
+  test("a shared-main team opened at a repository subfolder keeps the marker there only while a member runs", async () => {
+    // The record's source is the repository's top level, which a package folder inside it never equals. Comparing the
+    // two wrote the marker into the user's folder at creation and never took it away.
+    const repository = join(userDataPath, "monorepo")
+    const sourcePath = join(repository, "packages", "app")
+    await mkdir(sourcePath, { recursive: true })
+    await writeFile(join(sourcePath, "README.md"), "# App\n")
+    await Bun.spawn(["git", "init", "-q"], { cwd: repository, stdout: "ignore", stderr: "ignore" }).exited
+    const team = createAgentTeam({ name: "team", topology: "shared-main", sourcePath, sharedPath: sourcePath })
+    const marker = join(sourcePath, ".vector", "team.json")
+    const loopback = busyEngine(marker)
+    const record = await createParallelWorkspace({
+      sourcePath,
+      sharedPath: sourcePath,
+      parentSessionId: "ses_parent",
+      taskPrompt: "Inspect README.md.",
+      name: "Alpha",
+      teamId: team.id,
+    })
+    try {
+      addTeamMember(team.id, record.id)
+      expect(record.isolatedPath).toBe(sourcePath)
+      expect(record.sourcePath).not.toBe(sourcePath)
+      expect(await Bun.file(marker).exists()).toBe(false)
+      await runParallelWorkspace(record.id, loopback.engine)
+      await waitFor(() => admitted(record.id))
+      await stopParallelWorkspace(record.id)
+      await waitFor(async () => !(await Bun.file(marker).exists()))
+
+      expect(loopback.prompted).toEqual([true])
+      expect(await Bun.file(marker).exists()).toBe(false)
+    } finally {
+      await stopParallelWorkspace(record.id)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      loopback.server.stop(true)
     }
   })
 

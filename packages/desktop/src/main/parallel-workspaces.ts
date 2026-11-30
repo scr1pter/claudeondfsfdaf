@@ -3,7 +3,7 @@ import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { cp, lstat, mkdir, readFile, readdir, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises"
 import { availableParallelism } from "node:os"
-import { basename, dirname, join, relative } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import { app } from "electron"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { TaskMailbox } from "@vectordevai/core/task-mailbox"
@@ -1081,19 +1081,51 @@ async function writeTeamMarker(record: Pick<ParallelWorkspaceRecord, "id" | "nam
   ).catch(() => undefined)
 }
 
-// The last member to finish in the user's own checkout takes the marker and the
-// drained outbox with it. Left behind, they offered every later session in that
-// folder a teammate tool whose messages nobody would read.
+// A team tree outside Vector's own workspace folder is a folder the user opened
+// ("Directly on main"), not one Vector made for the team. Placed by location: the
+// record's source is the git top level, which a project opened at a subfolder of
+// its repository never equals.
+function inUserFolder(path: string) {
+  const inside = relative(workspaceRoot(), path)
+  return inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)
+}
+
+// The members running in each user folder, which hold its marker there. Joining
+// and leaving are synchronous, so of members that settle together exactly one
+// finds the folder empty. A folder's file work runs in order, so a member that
+// starts as the last one leaves writes its marker after that removal.
+const userFolderTeams = new Map<string, { members: Set<string>; files: Promise<void> }>()
+
+function userFolderTeam(path: string) {
+  const existing = userFolderTeams.get(path)
+  if (existing) return existing
+  const created = { members: new Set<string>(), files: Promise.resolve() }
+  userFolderTeams.set(path, created)
+  return created
+}
+
+async function holdSharedTeamMarker(record: ParallelWorkspaceRecord) {
+  const folder = userFolderTeam(record.isolatedPath)
+  folder.members.add(record.id)
+  folder.files = folder.files.then(() => writeTeamMarker(record))
+  await folder.files
+}
+
+// The last member to leave a user folder takes the marker and the drained
+// outbox with it. Left behind, they offered every later session in that folder
+// a teammate tool whose messages nobody would read.
 async function releaseSharedTeamMarker(record: ParallelWorkspaceRecord) {
-  if (!record.teamId || record.isolatedPath !== record.sourcePath) return
-  const othersRunning = readRecords().some(
-    (item) => item.id !== record.id && item.isolatedPath === record.isolatedPath && activeRuns.has(item.id),
-  )
-  if (othersRunning) return
-  await rm(join(record.isolatedPath, ".vector", "team.json"), { force: true }).catch(() => undefined)
-  // rmdir refuses a folder that still holds anything, so a message the drain
-  // could not route stays for the next run to deliver.
-  await rmdir(join(record.isolatedPath, ".vector", "team-outbox")).catch(() => undefined)
+  if (!record.teamId || !inUserFolder(record.isolatedPath)) return
+  const folder = userFolderTeam(record.isolatedPath)
+  folder.members.delete(record.id)
+  if (folder.members.size) return
+  folder.files = folder.files.then(async () => {
+    await rm(join(record.isolatedPath, ".vector", "team.json"), { force: true }).catch(() => undefined)
+    // rmdir refuses a folder that still holds anything, so a message the drain
+    // could not route stays for the next run to deliver.
+    await rmdir(join(record.isolatedPath, ".vector", "team-outbox")).catch(() => undefined)
+  })
+  await folder.files
 }
 
 async function readDirectoryIfExists(directory: string) {
@@ -1513,6 +1545,16 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
   next
     .filter((record) => record.cleanupPending && !finishingMerges.has(record.id))
     .forEach((record) => void finishInterruptedMerge(record))
+  // Quitting or a crash skips a run's own cleanup, so a member interrupted in
+  // the user's folder routes what it wrote and lets go of the marker here.
+  next
+    .filter((record, index) => record !== records[index] && record.teamId && inUserFolder(record.isolatedPath))
+    .forEach(
+      (record) =>
+        void drainTeamOutbox(record)
+          .catch(() => undefined)
+          .then(() => releaseSharedTeamMarker(record)),
+    )
   if (!scope) return next.map(workspaceBilling)
   return next
     .filter((record) => {
@@ -1659,9 +1701,9 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
   //
   // The engine-side tool checks for this marker before offering to message a
   // teammate, so an agent working alone is never told a message was queued.
-  // A shared-main team works in the user's own checkout, so there the marker
-  // is written only while a member runs (see executeParallelWorkspace).
-  if (input.teamId && isolatedPath !== sourceRoot)
+  // A shared-main team works in the user's own folder, so there the marker is
+  // written only while a member runs (see executeParallelWorkspace).
+  if (input.teamId && !inUserFolder(isolatedPath))
     await writeTeamMarker({ id, name, isolatedPath, teamId: input.teamId })
 
   // Copy workspaces have no commit to serve as their immutable comparison
@@ -2220,9 +2262,9 @@ async function executeParallelWorkspace(id: string, engine: ParallelWorkspaceEng
     }
     const initial = await ensureParallelWorkspaceIsolation(persisted)
     controller.signal.throwIfAborted()
-    // A shared-main team works in the user's own checkout, so its marker is
+    // A shared-main team works in the user's own folder, so its marker is
     // there only while a member runs; the finally below takes it away.
-    if (initial.teamId && initial.isolatedPath === initial.sourcePath) await writeTeamMarker(initial)
+    if (initial.teamId && inUserFolder(initial.isolatedPath)) await holdSharedTeamMarker(initial)
     // Started before either runtime branch: every member of a team has to be
     // swept while the others are still working, which is the only window in
     // which a queued message can reach anybody.
