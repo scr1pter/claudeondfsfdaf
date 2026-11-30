@@ -48,7 +48,7 @@ import { ServerConnection, useServer } from "./server"
 import { retry } from "@vectordevai/core/util/retry"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
-import { toggleMcp } from "./global-sync/mcp"
+import { addMcp, toggleMcp } from "./global-sync/mcp"
 import { createServerSession } from "./server-session"
 import {
   NO_CAPABILITIES,
@@ -554,16 +554,18 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       ) => {
         const key = directoryKey(directory)
         const sdk = sdkFor(key)
-        await sdk.mcp.add({ name, config, secrets })
-        await queryClient.refetchQueries(queryOptionsApi.mcp(key))
-        await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
-        await sdk.mcp.connect({ name }).catch(() => undefined)
-        await queryClient.refetchQueries(queryOptionsApi.mcp(key))
-        await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
-        // Return the post-connect status so callers can tell whether the server actually
-        // came up — connect() can fail (bad command, missing npx/Chrome, timeout) and we
-        // must not report success for a server that never started.
-        return children.child(key, { bootstrap: false })[0].mcp[name]
+        return addMcp({
+          name,
+          add: async () => (await sdk.mcp.add({ name, config, secrets })).data,
+          connect: async () => {
+            await sdk.mcp.connect({ name })
+          },
+          refresh: async () => {
+            await queryClient.refetchQueries(queryOptionsApi.mcp(key))
+            await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
+          },
+          status: () => children.child(key, { bootstrap: false })[0].mcp[name],
+        })
       },
       remove: async (directory: string, name: string) => {
         const key = directoryKey(directory)
