@@ -176,9 +176,10 @@ vector github review --pr 482 --dry-run</code><button class="doc-cmd-copy" type=
           <h3 id="reading-the-command">Reading the command</h3>
           <p>
             The parser strips HTML comments, code fences and quoted lines before it looks for anything, so showing or
-            quoting a command never runs it. Only the first line that starts with a mention can name a verb: a known
-            verb runs that verb, and anything else is treated as a task for the agent rather than ignored. A mention
-            anywhere else on a line, written as a word of its own, starts a task too, even in the middle of a sentence.
+            quoting a command never runs it. Only the first line that starts with a mention can name a verb, and that
+            line alone decides what runs: a known verb runs that verb, and anything else is treated as a task for the
+            agent rather than ignored. When no line starts with a mention, a mention anywhere else on a line, written as
+            a word of its own, starts a task, even in the middle of a sentence.
           </p>
 
           <h3 id="skip-ladder">The skip ladder</h3>
