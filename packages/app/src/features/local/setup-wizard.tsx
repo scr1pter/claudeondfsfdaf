@@ -26,7 +26,7 @@ import {
   roleLocked,
   rolesPatch,
   serverLabels,
-  suggestRoles,
+  suggestAddedRoles,
   type Role,
 } from "./local-model"
 import { webChoices, webNoteLocked } from "@/components/settings-v2/local-model"
@@ -139,10 +139,13 @@ export function DialogLocalSetup(props: { reader?: LocalStatusReader; onDone?: (
     }
     setState("adding", false)
     if (added.length === 0) return say("No server was added.")
-    const usable = added.every((item) => item.server.class === "this-computer")
-      ? state.recommendation?.hardware.usable
-      : undefined
-    const roles = unlocked(suggestRoles(added, usable))
+    // This computer's memory is read here too when Find servers found servers, which reads none.
+    const roles = unlocked(
+      await suggestAddedRoles(added, async () => {
+        await recommend()
+        return state.recommendation?.hardware.usable
+      }),
+    )
     setState({ added, roles, checks: checksFor(roles), web: status()?.policy.web ?? "ask" })
     setStep(1)
   }

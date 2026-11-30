@@ -53,6 +53,7 @@ import {
   rolesPatch,
   serverLabels,
   sourceName,
+  suggestAddedRoles,
   suggestRoles,
 } from "./local-model"
 
@@ -595,6 +596,19 @@ describe("roles and the setup wizard", () => {
   test("titles and summaries take a smaller model only when both fit in this computer's memory", () => {
     expect(suggestRoles([added], 20e9).small).toBe("ollama/llama3.2:1b")
     expect(suggestRoles([added], 10e9).small).toBe("ollama/qwen3:30b")
+  })
+
+  test("the wizard reads this computer's memory for servers found on it, and none for a server elsewhere", async () => {
+    const reads = { count: 0 }
+    const memory = async () => {
+      reads.count++
+      return 20e9
+    }
+    expect((await suggestAddedRoles([added], memory)).small).toBe("ollama/llama3.2:1b")
+    expect(reads.count).toBe(1)
+    const elsewhere = { ...added, server: { ...added.server, class: "your-network" as const } }
+    expect((await suggestAddedRoles([added, elsewhere], memory)).small).toBe("ollama/qwen3:30b")
+    expect(reads.count).toBe(1)
   })
 
   test("roles write to the config keys the agents read, and read back the same", () => {

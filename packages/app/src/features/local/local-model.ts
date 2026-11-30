@@ -769,6 +769,15 @@ export function suggestRoles(added: readonly LocalAddedServer[], usable?: number
 }
 
 /**
+ * The roles the setup wizard pre-fills once servers are added. When every one is on this computer, its memory decides
+ * whether titles and summaries take a smaller model (`suggestRoles`), so `usable` reads it then, and only then.
+ */
+export async function suggestAddedRoles(added: readonly LocalAddedServer[], usable: () => Promise<number | undefined>) {
+  const here = added.every((item) => item.server.class === "this-computer")
+  return suggestRoles(added, here ? await usable() : undefined)
+}
+
+/**
  * Each model a role list names, once for every role it fills, for Check models: the engine measures each role's needs
  * on its own (its agent's prompt and tools), so a model that works as the agent may still be too small for another.
  */
