@@ -93,6 +93,26 @@ html {
   background: var(--vx-canvas);
 }
 
+/* Settings > Accessibility > High contrast mode (context/settings.tsx stamps the attribute). It raises text to at
+ * least 7:1 and borders to at least 3:1 on every dark surface (high-contrast.test.ts), and leaves the surfaces as they
+ * are. Unlayered and on html, so it wins over the :root ramp above and the theme's own :root tokens. */
+html[data-vector-high-contrast="true"] {
+  --vx-line: rgba(240, 232, 246, 0.46);
+  --vx-line-strong: rgba(240, 232, 246, 0.62);
+  --vx-text: #ffffff;
+  --vx-text-subtle: #e9e4ed;
+  --vx-text-muted: #d2cbd8;
+  --vx-workspace-text-primary: #ffffff;
+  --vx-workspace-text-secondary: #e4e4e4;
+  --vx-workspace-text-tertiary: #d0d0d0;
+  --text-strong: #ffffff;
+  --text-base: #f4f1f6;
+  --text-weak: #e0dae5;
+  --text-weaker: #d0c9d6;
+  --border-base: rgba(240, 232, 246, 0.62);
+  --border-weak-base: rgba(240, 232, 246, 0.46);
+}
+
 /* A progress bar for work of unknown length: one segment sweeping across. */
 @keyframes vx-indeterminate {
   from {
