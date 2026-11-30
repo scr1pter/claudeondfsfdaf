@@ -303,6 +303,11 @@ export function grant(source: string, options: { readonly once: boolean } = { on
   state.grants.set(source, options.once ? left + 1 : Number.POSITIVE_INFINITY)
 }
 
+/** Whether a grant is waiting to answer `source`'s next ask. */
+export function granted(source: string) {
+  return (state.grants.get(source) ?? 0) > 0
+}
+
 /** Takes back what `grant` let through for `source`, so its next ask asks again. */
 export function revoke(source: string) {
   state.grants.delete(source)

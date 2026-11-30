@@ -15,6 +15,7 @@ import { NonNegativeInt } from "@vectordevai/core/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { LspEvent } from "@vectordevai/schema/lsp-event"
 import { TaskPlace } from "@/task/place"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 
 export const Event = LspEvent
 
@@ -190,6 +191,11 @@ interface State {
   clients: LSPClient.Info[]
   servers: Record<string, LSPServer.Info>
   broken: Set<string>
+  /**
+   * Servers that did not start while Vector Local was on, by the policy then: Vector Local may have kept their install
+   * from running, so each is tried again once that policy changes or the user allows a language server install once.
+   */
+  held: Map<string, string>
   spawning: Map<string, Promise<LSPClient.Info | undefined>>
 }
 
@@ -281,6 +287,7 @@ const layer = Layer.effect(
           clients: [],
           servers,
           broken: new Set(),
+          held: new Map(),
           spawning: new Map(),
         }
 
@@ -304,14 +311,14 @@ const layer = Layer.effect(
         let updated = 0
 
         async function schedule(server: LSPServer.Info, root: string, key: string) {
-          const handle = await server
-            .spawn(root, ctx, flags)
+          // An install and its downloads are one download, so one Allow once lets all of it through.
+          const handle = await Egress.downloading("lsp-install", () => server.spawn(root, ctx, flags))
             .then((value) => {
-              if (!value) s.broken.add(key)
+              if (!value) failed(s, key)
               return value
             })
             .catch(() => {
-              s.broken.add(key)
+              failed(s, key)
               return undefined
             })
 
@@ -345,7 +352,7 @@ const layer = Layer.effect(
 
           const root = await server.root(file, ctx)
           if (!root) continue
-          if (s.broken.has(root + server.id)) continue
+          if (s.broken.has(root + server.id) || held(s, root + server.id)) continue
 
           const match = s.clients.find((x) => x.root === root && x.serverID === server.id)
           if (match) {
@@ -423,7 +430,7 @@ const layer = Layer.effect(
           if (server.extensions.length && !server.extensions.includes(extension)) continue
           const root = await server.root(file, ctx)
           if (!root) continue
-          if (s.broken.has(root + server.id)) continue
+          if (s.broken.has(root + server.id) || held(s, root + server.id)) continue
           return true
         }
         return false
@@ -615,6 +622,25 @@ const layer = Layer.effect(
     })
   }),
 )
+
+// A server that did not start is not tried again in this instance, unless Vector Local was on: Vector Local may have
+// kept its install from running, so it is held until the policy changes or the user allows an install once.
+function failed(s: State, key: string) {
+  const policy = Egress.policy()
+  if (!policy.enabled) {
+    s.broken.add(key)
+    return
+  }
+  s.held.set(key, JSON.stringify(policy))
+}
+
+function held(s: State, key: string) {
+  const policy = s.held.get(key)
+  if (policy === undefined) return false
+  if (policy === JSON.stringify(Egress.policy()) && !Egress.granted("lsp-install")) return true
+  s.held.delete(key)
+  return false
+}
 
 export * as Diagnostic from "./diagnostic"
 

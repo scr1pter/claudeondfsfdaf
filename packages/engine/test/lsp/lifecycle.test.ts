@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import path from "path"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { Effect } from "effect"
 import { LSP } from "@/lsp/lsp"
 import * as LSPServer from "@/lsp/server"
@@ -118,6 +120,47 @@ describe("LSP service lifecycle", () => {
         expect(Array.isArray(result)).toBe(true)
       }),
     ),
+  )
+
+  it.instance(
+    "tries a server again once Vector Local lets its install through, and keeps one down that failed with it off",
+    () =>
+      LSP.Service.use((lsp) =>
+        Effect.gen(function* () {
+          // No real installer runs: Gopls is the only server for .go files, and here it never starts.
+          const gopls = spyOn(LSPServer.Gopls, "spawn").mockResolvedValue(undefined)
+          const file = path.join((yield* TestInstance).directory, "main.go")
+          yield* Effect.gen(function* () {
+            Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+            yield* lsp.touchFile(file)
+            yield* lsp.touchFile(file)
+            expect(gopls).toHaveBeenCalledTimes(1)
+            expect(yield* lsp.hasClients(file)).toBe(false)
+            // Allow once, as POST /local/grant does: it is tried again.
+            Egress.grant("lsp-install", { once: true })
+            expect(yield* lsp.hasClients(file)).toBe(true)
+            yield* lsp.touchFile(file)
+            expect(gopls).toHaveBeenCalledTimes(2)
+            Egress.revoke("lsp-install")
+            yield* lsp.touchFile(file)
+            expect(gopls).toHaveBeenCalledTimes(2)
+            // Vector Local off is a new policy, so it is tried again; failing with Vector Local off keeps it down.
+            Egress.configure(LocalPolicy.OFF)
+            yield* lsp.touchFile(file)
+            yield* lsp.touchFile(file)
+            expect(gopls).toHaveBeenCalledTimes(3)
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                gopls.mockRestore()
+                Egress.revoke("lsp-install")
+                Egress.configure(LocalPolicy.OFF)
+              }),
+            ),
+          )
+        }),
+      ),
+    { trusted: true, config: { lsp: true } },
   )
 
   it.instance("multiple init() calls are idempotent", () =>
