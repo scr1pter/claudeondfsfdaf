@@ -522,9 +522,10 @@ nonWindowsIt(
   }),
 )
 
-// A recorded entry whose folder became a file cannot be checked, and that keeps the entry rather than failing the track.
+// A recorded entry whose folder became a file is gone: the track still writes its tree rather than failing, and undo
+// deletes a file of that name that the step then created.
 it.live(
-  "a track that could not stage still writes its tree when a recorded file's folder became a file",
+  "a track that could not stage drops a recorded file whose folder became a file",
   Effect.gen(function* () {
     const dir = yield* scopedGitTmpdir()
     const config = yield* failingAddConfig(yield* scopedGitTmpdir())
@@ -536,8 +537,14 @@ it.live(
       yield* rm(`${dir}/data`)
       yield* write(`${dir}/data`, "now a file")
       yield* write(`${dir}/temp.fail`, "a temp file")
-      expect(yield* withGitConfigGlobal(config, snapshot.track())).toBeTruthy()
+      const opening = yield* withGitConfigGlobal(config, snapshot.track())
+      expect(opening).toBe(before)
+      yield* rm(`${dir}/temp.fail`)
+      yield* rm(`${dir}/data`)
+      yield* write(`${dir}/data/app.db`, "a small file the step created")
+      yield* snapshot.revert([yield* snapshot.patch(opening!)])
     }).pipe(provideInstance(dir))
+    expect(yield* exists(`${dir}/data/app.db`)).toBe(false)
   }),
 )
 

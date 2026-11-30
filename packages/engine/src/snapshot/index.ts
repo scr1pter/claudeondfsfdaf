@@ -417,8 +417,9 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
         // nothing, so it writes the tree an earlier add left in the index: a large file of that tree that has since
         // shrunk is no longer listed as large, and dropping it made undo delete the file. Such a track keeps every entry
         // still on disk, and only those: one deleted since protects nothing, and kept, it covered a new file of that name
-        // that the step created, so undo kept it. "On disk" is lstat's answer, so a link whose target is gone stays, and
-        // a check that cannot answer (a folder that became a file, no permission) keeps the entry too.
+        // that the step created, so undo kept it. "On disk" is lstat's answer, so a link whose target is gone stays. A
+        // folder on the path that became a file (ENOTDIR) means the entry is gone too, and a check that cannot answer
+        // (no permission, a link loop) keeps it, the safe side.
         const remember = Effect.fnUntraced(function* (hash: string, files: string[], staged: boolean) {
           if (!/^[0-9a-f]+$/.test(hash)) return
           const file = oversized(hash)
@@ -431,7 +432,11 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
                 Effect.try({
                   try: () => lstatSync(path.join(state.worktree, item), { throwIfNoEntry: false }) !== undefined,
                   catch: (error) => error,
-                }).pipe(Effect.catch(() => Effect.succeed(true))),
+                }).pipe(
+                  Effect.catch((error) =>
+                    Effect.succeed(!(error instanceof Error && "code" in error && error.code === "ENOTDIR")),
+                  ),
+                ),
               )
           const kept = Array.from(new Set([...others, ...files])).sort()
           const text = kept.length ? encodeNulTerminatedPaths(kept) : ""
