@@ -206,7 +206,7 @@ export const WebFetchTool = Tool.define(
  * An address with a user name or password in it asks unless the person typed or pasted it whole. The browser tool
  * applies this rule to the addresses it opens only: a page it reaches by a click, typing or a form asks by origin
  * alone (browser_interact). Where such a navigation may go is the desktop's to decide, by Web access rather than by
- * this rule (Vector Local in the desktop, phase L7, not built yet).
+ * this rule: its dispatcher decides each agent-browser request (desktop egress-filter.ts).
  */
 export const newAddress = Effect.fn("WebFetchTool.newAddress")(function* (
   address: string,
