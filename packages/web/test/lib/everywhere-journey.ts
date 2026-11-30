@@ -8,7 +8,13 @@ import { createRemotePorts } from "../../../../api/_lib/everywhere/adapters/remo
 import { drainAfter } from "../../../../api/_lib/everywhere/after"
 import type { EverywhereConfig, OfferKey } from "../../../../api/_lib/everywhere/config"
 import { createJobEvents } from "../../../../api/_lib/everywhere/events"
-import { readJob, readJobBody, type JobRecord, type JobsContext } from "../../../../api/_lib/everywhere/jobs"
+import {
+  readJob,
+  readJobBody,
+  type JobRecord,
+  type JobsContext,
+  type RunPullRequest,
+} from "../../../../api/_lib/everywhere/jobs"
 import { DEVICE_HEADER, createJobsApi } from "../../../../api/_lib/everywhere/jobs-api"
 import { everywhereKeys } from "../../../../api/_lib/everywhere/keys"
 import { offerPublicKey } from "../../../../api/_lib/everywhere/offer"
@@ -247,6 +253,8 @@ export function mountJourney(
     readonly now: () => number
     readonly platforms: Platforms
     readonly routes: Parameters<RouteHarness["mount"]>[0]
+    /** EV-25: the cron's pull request reader; without one the sweep has nothing to look for. */
+    readonly pullRequest?: RunPullRequest
   },
 ) {
   const claims = { count: 0 }
@@ -265,6 +273,7 @@ export function mountJourney(
     context: input.context,
     platforms: () => input.platforms,
     stopped: async () => (await readEverywhereSwitch(input.config, codiumSwitches(journey.fetcher))) === "stop",
+    pullRequest: input.pullRequest ?? (async () => undefined),
   })
   journey.harness.mount({
     ...input.routes,
