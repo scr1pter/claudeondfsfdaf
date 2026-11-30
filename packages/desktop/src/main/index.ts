@@ -15,7 +15,7 @@ import contextMenu from "electron-context-menu"
 import type { ServerReadyData } from "../preload/types"
 import { checkAppExists, resolveAppPath } from "./apps"
 import { CHANNEL } from "./constants"
-import { createDeepLinkQueue, launchDeepLinks } from "./deep-link-queue"
+import { createDeepLinkQueue, launchDeepLinks, relaunchOptions } from "./deep-link-queue"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand } from "./ipc"
 import { forwardInitializationFailure, sidecarHealthy } from "./initialization"
 import { exportDebugLogs, initCrashReporter, initLogging, startNetLog, write as writeLog } from "./logging"
@@ -254,11 +254,11 @@ const main = Effect.gen(function* () {
     void stopSidecars().finally(() => {
       // An AppImage runs from a temporary mount that is removed when this process exits, so relaunch the AppImage
       // file instead. APPIMAGE alone can be inherited from another AppImage (e.g. a dev run from its terminal), so
-      // only trust it when this executable is inside APPDIR. Electron drops the original arguments whenever execPath
-      // is given, so pass them on.
+      // only trust it when this executable is inside APPDIR. The new instance never gets the vector:// links this
+      // launch was given: they were routed at startup and would open again.
       const appDir = process.env.APPDIR
       const appImage = appDir && process.execPath.startsWith(`${appDir}/`) ? process.env.APPIMAGE : undefined
-      app.relaunch(appImage ? { execPath: appImage, args: process.argv.slice(1) } : undefined)
+      app.relaunch(relaunchOptions(process.argv, appImage))
       app.exit(0)
     })
   }

@@ -15,6 +15,7 @@ import { createUnresponsiveSampler } from "./unresponsive"
 import { createWindowRegistry } from "./window-registry"
 import { allowsRendererPermission, allowsRendererPermissionRequest } from "./renderer-permissions"
 import { isComputerOverlay, shouldEmitWindowAllClosed } from "./computer-overlay-registry"
+import { relaunchOptions } from "./deep-link-queue"
 
 const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
@@ -42,7 +43,7 @@ protocol.registerSchemesAsPrivileged([
 let backgroundColor: string | undefined
 let relaunchHandler = () => {
   setAppQuitting()
-  app.relaunch()
+  app.relaunch(relaunchOptions(process.argv))
   app.exit(0)
 }
 const titlebarThemes = new WeakMap<BrowserWindow, Partial<TitlebarTheme>>()

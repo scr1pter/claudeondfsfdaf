@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { createDeepLinkQueue, launchDeepLinks } from "./deep-link-queue"
+import { createDeepLinkQueue, launchDeepLinks, relaunchOptions } from "./deep-link-queue"
 
 // A window and its page: the webContents id, and the events Electron 42 emits for its navigations, crash and end.
 // Measured there: a navigation will-navigate cancels emits did-start-navigation and nothing that commits; a reload
@@ -101,5 +101,24 @@ describe("deep link queue", () => {
     ])
     expect(launchDeepLinks(["/Applications/Vector.app/Contents/MacOS/Vector"], "linux")).toEqual([])
     expect(launchDeepLinks(["/Applications/Vector.app/Contents/MacOS/Vector", "vector://x"], "darwin")).toEqual([])
+  })
+
+  test("a relaunch keeps the launch's arguments but not the links it already routed", () => {
+    const launched = ["/opt/Vector/vector-desktop", "--no-sandbox", "vector://new-session?directory=/work&prompt=hi"]
+    expect(relaunchOptions(launched)).toEqual({ args: ["--no-sandbox"] })
+    // An AppImage relaunches its file, with the same arguments and still without the link.
+    expect(relaunchOptions(launched, "/home/me/Vector.AppImage")).toEqual({
+      execPath: "/home/me/Vector.AppImage",
+      args: ["--no-sandbox"],
+    })
+    expect(relaunchOptions(["C:\\Vector\\Vector.exe", "--", "vector://open-project?directory=C:%5Cwork"])).toEqual({
+      args: ["--"],
+    })
+    // With no link to drop, Electron's default (the same command line) stays.
+    expect(relaunchOptions(["/opt/Vector/vector-desktop", "--no-sandbox"])).toBeUndefined()
+    expect(relaunchOptions(["/opt/Vector/vector-desktop"], "/home/me/Vector.AppImage")).toEqual({
+      execPath: "/home/me/Vector.AppImage",
+      args: [],
+    })
   })
 })

@@ -57,3 +57,16 @@ export function launchDeepLinks(argv: readonly string[], platform: NodeJS.Platfo
   if (platform === "darwin") return []
   return argv.filter((arg) => arg.startsWith("vector://"))
 }
+
+/**
+ * app.relaunch's options for a restart that keeps this launch's arguments but not its links, which this process already
+ * routed: by default Electron starts the new instance with the same arguments, so it would open them again. Electron
+ * drops every argument once `args` or `execPath` is given, so the others are passed on. `execPath` is an AppImage's
+ * file, which runs from a mount that goes away with this process.
+ */
+export function relaunchOptions(argv: readonly string[], execPath?: string) {
+  const args = argv.slice(1).filter((arg) => !arg.startsWith("vector://"))
+  if (execPath) return { execPath, args }
+  if (args.length < argv.length - 1) return { args }
+  return undefined
+}
