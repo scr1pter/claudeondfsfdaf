@@ -903,6 +903,15 @@ const layer: Layer.Layer<
           message: "The registered task worktree no longer checks out its reserved branch.",
         })
 
+      // Clones of one repository share a project, so a second clone or a worktree the user made shows up as a
+      // workspace too. Only a checkout Vector made, in its worktree folder or on a vector/ branch, is deleted; any
+      // other is only dropped from the list, with its files and branch left as they are.
+      const owned =
+        expectedBranch !== undefined ||
+        pathSvc.dirname(directory) === (yield* canonical(pathSvc.join(Global.Path.data, "worktree", ctx.project.id))) ||
+        entry?.branch?.startsWith("refs/heads/vector/") === true
+      if (!owned) return true
+
       if (!entry?.path) {
         const directoryExists = yield* fs.exists(directory).pipe(Effect.orDie)
         if (directoryExists) {
@@ -935,15 +944,19 @@ const layer: Layer.Layer<
       yield* cleanDirectory(entry.path)
 
       const branch = expectedBranch ?? entry.branch?.replace(/^refs\/heads\//, "")
-      if (branch) {
-        const deleted = yield* removeGit(["branch", "-D", branch], { cwd: ctx.worktree })
-        if (deleted.code !== 0) {
-          return yield* new RemoveFailedError({
-            message: deleted.stderr || deleted.text || "Failed to delete worktree branch",
-          })
-        }
-      }
-
+      if (!branch) return true
+      // A workspace's commits live only on its branch, and the delete dialog can only see uncommitted files. -d keeps a
+      // branch whose commits are not merged, so they can still be found. A task's branch is discarded on purpose.
+      const deleted = yield* removeGit(["branch", expectedBranch ? "-D" : "-d", branch], { cwd: ctx.worktree })
+      if (deleted.code === 0) return true
+      if (expectedBranch)
+        return yield* new RemoveFailedError({
+          message: deleted.stderr || deleted.text || "Failed to delete worktree branch",
+        })
+      yield* Effect.logInfo("kept a workspace branch with commits that are not merged", {
+        branch,
+        stderr: deleted.stderr,
+      })
       return true
     })
     const removeForTask = Effect.fn("Worktree.removeForTask")(function* (info: Info & { branch: string }) {

@@ -52,8 +52,110 @@ const branchExists = (root: string, branch: string) =>
   Effect.promise(() => $`git show-ref --verify --quiet refs/heads/${branch}`.cwd(root).quiet().nothrow()).pipe(
     Effect.map((result) => result.exitCode === 0),
   )
+const present = (file: string) =>
+  Effect.promise(() =>
+    fs.stat(file).then(
+      () => true,
+      () => false,
+    ),
+  )
+
+/** A folder beside the test project that the test removes itself, worktree registration included. */
+const sibling = (root: string, name: string) =>
+  Effect.acquireRelease(Effect.succeed(path.join(path.dirname(root), `${path.basename(root)}-${name}`)), (dir) =>
+    Effect.promise(async () => {
+      await $`git worktree remove --force ${dir}`.cwd(root).quiet().nothrow()
+      await fs.rm(dir, { recursive: true, force: true })
+    }),
+  )
 
 describe("Worktree.remove", () => {
+  // A workspace's commits live only on its branch. Force-deleting the branch after a clean-status check dropped
+  // commits the user had made there, though the delete dialog said nothing would be lost.
+  it.instance(
+    "a workspace branch with commits that are not merged is kept",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const svc = yield* Worktree.Service
+        const ctx = yield* InstanceState.context
+        const name = `ws-${randomUUID().slice(0, 8)}`
+        const branch = `vector/${name}`
+        const directory = path.join(Global.Path.data, "worktree", ctx.project.id, name)
+        yield* Effect.promise(() => fs.mkdir(path.dirname(directory), { recursive: true }))
+        yield* Effect.promise(() => $`git worktree add -b ${branch} ${directory}`.cwd(root).quiet())
+        yield* Effect.promise(() => Bun.write(path.join(directory, "feature.txt"), "work\n"))
+        yield* Effect.promise(() => $`git add feature.txt`.cwd(directory).quiet())
+        yield* Effect.promise(() => $`git commit -m feature`.cwd(directory).quiet())
+        const commit = (yield* Effect.promise(() => $`git rev-parse HEAD`.cwd(directory).quiet().text())).trim()
+
+        expect(yield* svc.remove({ directory })).toBe(true)
+        expect(yield* present(directory)).toBe(false)
+        expect(yield* listed(root)).not.toContain(name)
+        expect(yield* branchExists(root, branch)).toBe(true)
+        expect((yield* Effect.promise(() => $`git rev-parse ${branch}`.cwd(root).quiet().text())).trim()).toBe(commit)
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "a merged workspace branch is deleted with its checkout",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const svc = yield* Worktree.Service
+        const ctx = yield* InstanceState.context
+        const name = `ws-${randomUUID().slice(0, 8)}`
+        const branch = `vector/${name}`
+        const directory = path.join(Global.Path.data, "worktree", ctx.project.id, name)
+        yield* Effect.promise(() => fs.mkdir(path.dirname(directory), { recursive: true }))
+        yield* Effect.promise(() => $`git worktree add -b ${branch} ${directory}`.cwd(root).quiet())
+
+        expect(yield* svc.remove({ directory })).toBe(true)
+        expect(yield* present(directory)).toBe(false)
+        expect(yield* branchExists(root, branch)).toBe(false)
+      }),
+    { git: true },
+  )
+
+  // Clones of one repository share a project, so a second clone the user opened shows up as a workspace. It is not a
+  // registered worktree, and removing it fell through to a recursive delete of the whole clone.
+  it.instance(
+    "a clone Vector did not create is left on disk",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const svc = yield* Worktree.Service
+        const clone = yield* sibling(root, "clone")
+        yield* Effect.promise(() => $`git clone --quiet ${root} ${clone}`.quiet())
+        yield* Effect.promise(() => Bun.write(path.join(clone, "precious.txt"), "unpushed work\n"))
+
+        expect(yield* svc.remove({ directory: clone })).toBe(true)
+        expect(yield* present(path.join(clone, ".git"))).toBe(true)
+        expect(yield* Effect.promise(() => Bun.file(path.join(clone, "precious.txt")).text())).toBe("unpushed work\n")
+      }),
+    { git: true },
+  )
+
+  it.instance(
+    "a worktree the user made is not force-removed and its branch is kept",
+    () =>
+      Effect.gen(function* () {
+        const root = (yield* TestInstance).directory
+        const svc = yield* Worktree.Service
+        const directory = yield* sibling(root, "hand-made")
+        const branch = `feature-${randomUUID().slice(0, 8)}`
+        yield* Effect.promise(() => $`git worktree add -b ${branch} ${directory}`.cwd(root).quiet())
+        yield* Effect.promise(() => Bun.write(path.join(directory, "draft.txt"), "uncommitted\n"))
+
+        expect(yield* svc.remove({ directory })).toBe(true)
+        expect(yield* Effect.promise(() => Bun.file(path.join(directory, "draft.txt")).text())).toBe("uncommitted\n")
+        expect(yield* listed(root)).toContain(path.basename(directory))
+        expect(yield* branchExists(root, branch)).toBe(true)
+      }),
+    { git: true },
+  )
+
   it.instance(
     "a task checkout that is gone is removed with its branch when the data folder is reached through a link",
     () =>
