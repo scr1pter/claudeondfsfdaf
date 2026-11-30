@@ -5,10 +5,8 @@ import { onCodiumChange } from "@/vector-account"
 import { Card, Page, SelectRow, ToggleRow } from "./parts/page"
 import {
   DEFAULT_QUIET_HOURS,
-  PHONE_ALERT_CONTENT,
   PHONE_ALERT_EVENTS,
-  PHONE_ALERT_WHEN,
-  PHONE_APP_ADDRESS,
+  PHONE_ALERTS_DESCRIPTION,
   QUIET_TIMES,
   phoneAlertsOffered,
   timeLabel,
@@ -57,11 +55,7 @@ export const SettingsNotificationsV2: Component = () => {
             />
           </Card>
           <Show when={phoneAlertsOffered(codiumPlan())}>
-            <Card
-              icon="share"
-              title="Phone alerts"
-              description={`On your phone, open ${PHONE_APP_ADDRESS}, add it to your Home Screen (needed on iPhone), sign in with this account and turn on alerts. ${PHONE_ALERT_CONTENT} ${PHONE_ALERT_WHEN}`}
-            >
+            <Card icon="share" title="Phone alerts" description={PHONE_ALERTS_DESCRIPTION}>
               <Show when={platform.phoneAlerts}>
                 <For each={PHONE_ALERT_EVENTS}>
                   {(item) => (

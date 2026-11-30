@@ -22,6 +22,9 @@ export const PHONE_ALERT_CONTENT =
  */
 export const PHONE_ALERT_WHEN = "This computer sends them only while a Vector window is open."
 
+/** What the Phone alerts card in Settings says: how to set the phone up, what an alert holds, and when one goes. */
+export const PHONE_ALERTS_DESCRIPTION = `On your phone, open ${PHONE_APP_ADDRESS}, add it to your Home Screen (needed on iPhone), sign in with this account and turn on alerts. ${PHONE_ALERT_CONTENT} ${PHONE_ALERT_WHEN}`
+
 export const PHONE_ALERT_EVENTS: readonly { event: PhoneAlertEvent; title: string; description: string }[] = [
   { event: "finished", title: "An agent finished", description: "When a task you started on this computer finishes." },
   { event: "needsYou", title: "An agent needs you", description: "When an agent waits for an answer or a permission." },

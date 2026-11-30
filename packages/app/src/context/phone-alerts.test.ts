@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
-import { PHONE_ALERT_CONTENT, PHONE_ALERT_WHEN } from "@/components/settings-v2/notifications-model"
+import {
+  PHONE_ALERT_CONTENT,
+  PHONE_ALERT_WHEN,
+  PHONE_ALERTS_DESCRIPTION,
+} from "@/components/settings-v2/notifications-model"
 import type { Platform } from "./platform"
 import { alertTitle, resetPhoneAlerts, sendPhoneAlert, type PhoneAlert } from "./phone-alerts"
 
@@ -119,15 +123,24 @@ test("what Settings and the phone say an alert holds is what alertTitle sends", 
       readFile(path.resolve(import.meta.dir, file), "utf8"),
     ),
   )
-  for (const text of [PHONE_ALERT_CONTENT, ...sources].map((item) => item.replace(/\s+/g, " ")))
-    expect(text).not.toMatch(/never (include )?your (code|prompts?)|(code|prompts?) never (show|leave)/i)
-  expect(sources[0]).toContain("PHONE_ALERT_CONTENT")
+  for (const text of [PHONE_ALERT_CONTENT, PHONE_ALERTS_DESCRIPTION, ...sources])
+    expect(text.replace(/\s+/g, " ")).not.toMatch(
+      /never (include )?your (code|prompts?)|(code|prompts?) never (show|leave)/i,
+    )
+  expect(PHONE_ALERTS_DESCRIPTION).toContain(PHONE_ALERT_CONTENT)
+  expect(settingsCard(sources[0])).toBe("{PHONE_ALERTS_DESCRIPTION}")
 })
 
 test("Settings says alerts go only while a Vector window is open", async () => {
   // Every alert is decided in a window (notification.tsx, ask-notifications.ts), so with every window closed none goes,
   // even while Vector keeps running in the background.
   expect(PHONE_ALERT_WHEN).toContain("only while a Vector window is open")
+  expect(PHONE_ALERTS_DESCRIPTION).toContain(PHONE_ALERT_WHEN)
   const settings = await readFile(path.resolve(import.meta.dir, "../components/settings-v2/notifications.tsx"), "utf8")
-  expect(settings).toContain("PHONE_ALERT_WHEN")
+  expect(settingsCard(settings)).toBe("{PHONE_ALERTS_DESCRIPTION}")
 })
+
+// The description the Phone alerts card in Settings shows, as its source writes it.
+function settingsCard(source: string) {
+  return source.replace(/\s+/g, " ").match(/<Card [^>]*title="Phone alerts" description=(\{[^}]*\})/)?.[1]
+}
