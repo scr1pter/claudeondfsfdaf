@@ -95,6 +95,8 @@ describe("GlobTool path boundary", () => {
           yield* withTool(active.path, (registry) => executeTool(registry, call(outside.path)))
           expect(assertions.map((assertion) => assertion.action)).toEqual(["external_directory", "glob"])
           expect(searches.map((search) => search.cwd)).toEqual([yield* Effect.promise(() => fs.realpath(outside.path))])
+          // Hidden folders such as .github are searched, as grep searches them.
+          expect(searches.map((search) => search.hidden)).toEqual([true])
         })
       },
       ([active, outside]) =>

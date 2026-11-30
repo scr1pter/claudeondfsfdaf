@@ -92,6 +92,8 @@ const layer = Layer.effectDiscard(
                   cwd: target.canonical,
                   pattern: input.pattern,
                   limit: input.limit ?? Number.MAX_SAFE_INTEGER,
+                  // Hidden folders such as .github are searched, as grep searches them; .git is always left out.
+                  hidden: true,
                 })
                 .pipe(
                   Effect.map((result) =>
