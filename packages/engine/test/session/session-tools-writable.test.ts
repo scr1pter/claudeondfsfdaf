@@ -4,6 +4,7 @@ import path from "node:path"
 import { Cause, Effect, Exit, Schema } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Brain } from "@vectordevai/core/brain/brain"
+import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -315,6 +316,102 @@ describe("SessionTools writable context", () => {
         expect(yield* Effect.promise(() => fs.readFile(setup.notes, "utf8"))).toBe("two\n")
       }),
     options,
+  )
+
+  it.instance(
+    "an unattended session's file tools do not change Git's own files, and an attended session's still do",
+    () =>
+      Effect.gen(function* () {
+        const instance = yield* InstanceState.context
+        const sessions = yield* Session.Service
+        const marks = {
+          [UNATTENDED_KEY]: { by: "everywhere", jid: "vej_fixture", platform: "slack" },
+          [UNATTENDED_SHELL_KEY]: UNATTENDED_SHELL_OFFLINE,
+        }
+        const job = yield* sessions.create({ title: "Unattended job", metadata: marks })
+        const below = yield* sessions.create({ parentID: job.id })
+        const attended = yield* sessions.create({ title: "Attended chat" })
+        const config = path.join(instance.worktree, ".git", "config")
+        // A linked checkout's marker is a .git file; an alias that leads into the .git folder lands there too.
+        const marker = path.join(instance.directory, "nested", ".git")
+        const hook = path.join(instance.directory, "alias", "hooks", "post-checkout")
+        const notes = path.join(instance.directory, "notes.txt")
+        yield* Effect.promise(() => fs.mkdir(path.dirname(marker), { recursive: true }))
+        yield* Effect.promise(() => fs.writeFile(marker, "gitdir: ../.git/worktrees/nested\n"))
+        yield* Effect.promise(() => fs.writeFile(notes, "a\n"))
+        yield* Effect.promise(() =>
+          fs.symlink(path.join(instance.worktree, ".git"), path.join(instance.directory, "alias")),
+        )
+        const before = yield* Effect.promise(() => fs.readFile(config, "utf8"))
+        for (const session of [job, below, attended])
+          for (const file of [config, marker, notes]) FileState.record(session.id, file, yield* FileState.stamp(file))
+
+        const unattended = yield* resolved(() => Effect.succeed({ title: "", output: "", metadata: {} }), {
+          session: job,
+          allow: true,
+        })
+        const refusals = [
+          yield* call(unattended.tools, "write", { filePath: config, content: "[core]\n" }),
+          yield* call(unattended.tools, "write", { filePath: hook, content: "#!/bin/sh\n" }),
+          yield* call(unattended.tools, "edit", { filePath: marker, oldString: "nested", newString: "other" }),
+          yield* call(unattended.tools, "apply_patch", {
+            patchText: "*** Begin Patch\n*** Delete File: nested/.git\n*** End Patch",
+          }),
+          yield* call(unattended.tools, "apply_patch", {
+            patchText:
+              "*** Begin Patch\n*** Update File: notes.txt\n*** Move to: nested/.git\n@@\n-a\n+b\n*** End Patch",
+          }),
+        ]
+        for (const text of refusals) expect(text).toContain("is one of Git's own files")
+        // A session below the job is refused at the same checks: before an edit ask, and inside the file lock.
+        const child = yield* resolved(
+          (_args, ctx) =>
+            Effect.gen(function* () {
+              const asked = yield* Effect.exit(
+                ctx.ask({ permission: "edit", patterns: [".git/config"], always: [], metadata: {} }),
+              )
+              const locked = yield* Effect.exit(ctx.assertWritable!({ files: [marker] }))
+              return {
+                title: "",
+                output: [asked, locked]
+                  .map((exit) => (Exit.isFailure(exit) ? Cause.pretty(exit.cause) : ""))
+                  .join("\n"),
+                metadata: {},
+              }
+            }),
+          { session: below, allow: true },
+        )
+        const probed = yield* Effect.promise(async () =>
+          child.tools.probe.execute!(
+            {},
+            { toolCallId: "probe", messages: [], abortSignal: new AbortController().signal },
+          ),
+        )
+        const lines = String((probed as { output: string }).output).split("\n")
+        expect(lines.filter((line) => line.includes("is one of Git's own files"))).toHaveLength(2)
+        expect(yield* Effect.promise(() => fs.readFile(config, "utf8"))).toBe(before)
+        expect(yield* Effect.promise(() => fs.readFile(marker, "utf8"))).toBe("gitdir: ../.git/worktrees/nested\n")
+        expect(yield* Effect.promise(() => fs.readFile(notes, "utf8"))).toBe("a\n")
+        expect(
+          yield* Effect.promise(() =>
+            fs.access(hook).then(
+              () => true,
+              () => false,
+            ),
+          ),
+        ).toBe(false)
+
+        // Outside an unattended lineage the file tools work as before.
+        const attendedTools = yield* resolved(() => Effect.succeed({ title: "", output: "", metadata: {} }), {
+          session: attended,
+          allow: true,
+        })
+        expect(
+          yield* call(attendedTools.tools, "edit", { filePath: marker, oldString: "nested", newString: "other" }),
+        ).toBe("")
+        expect(yield* Effect.promise(() => fs.readFile(marker, "utf8"))).toBe("gitdir: ../.git/worktrees/other\n")
+      }),
+    { ...options, git: true },
   )
 
   it.instance(
