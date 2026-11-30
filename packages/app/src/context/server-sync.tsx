@@ -48,7 +48,7 @@ import { ServerConnection, useServer } from "./server"
 import { retry } from "@vectordevai/core/util/retry"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
-import { toggleMcp } from "./global-sync/mcp"
+import { addMcp, toggleMcp } from "./global-sync/mcp"
 import { createServerSession } from "./server-session"
 import {
   NO_CAPABILITIES,
@@ -444,6 +444,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       loadLsp: () => {
         void queryClient.fetchQuery(queryOptionsApi.lsp(key))
       },
+      // Invalidating reads the status again only where a view has the MCP query on, and cancels a read that started
+      // before the server changed.
+      loadMcp: () => {
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcp(key).queryKey })
+        void queryClient.invalidateQueries({ queryKey: queryOptionsApi.mcpResources(key).queryKey })
+      },
       // fetchLatest: a reload after the engine changed cancels a references fetch in flight, and this would otherwise
       // join that fetch and reject with nothing to catch it.
       loadReferences: () => {
@@ -553,17 +559,17 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         secrets?: Record<string, string>,
       ) => {
         const key = directoryKey(directory)
-        const sdk = sdkFor(key)
-        await sdk.mcp.add({ name, config, secrets })
-        await queryClient.refetchQueries(queryOptionsApi.mcp(key))
-        await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
-        await sdk.mcp.connect({ name }).catch(() => undefined)
-        await queryClient.refetchQueries(queryOptionsApi.mcp(key))
-        await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
-        // Return the post-connect status so callers can tell whether the server actually
-        // came up — connect() can fail (bad command, missing npx/Chrome, timeout) and we
-        // must not report success for a server that never started.
-        return children.child(key, { bootstrap: false })[0].mcp[name]
+        return addMcp({
+          mcp: sdkFor(key).mcp,
+          name,
+          config,
+          secrets,
+          refresh: async () => {
+            await queryClient.refetchQueries(queryOptionsApi.mcp(key))
+            await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
+          },
+          status: () => children.child(key, { bootstrap: false })[0].mcp[name],
+        })
       },
       remove: async (directory: string, name: string) => {
         const key = directoryKey(directory)

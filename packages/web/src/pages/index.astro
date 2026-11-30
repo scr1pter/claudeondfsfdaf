@@ -10,5 +10,38 @@ export const prerender = true
   title="Vector — the self-evolving, low-cost AI agentic harness"
   description={`The self-evolving, low-cost AI agentic harness for your code. Vector Brain is ${brainRelease.kicker}. Free with a Vector account, free models included.`}
 >
+  <p class="account-deleted" data-account-deleted role="status" hidden>Your Vector account was deleted.</p>
+  <script is:inline data-account-deleted-script>
+    // The account page signs out and comes here with ?deleted=1 once it has deleted the account. This page is
+    // prerendered, so it shows the notice itself, and drops the marker so a reload or a shared link does not repeat it.
+    if (new URLSearchParams(location.search).get("deleted") === "1") {
+      document.querySelector("[data-account-deleted]")?.removeAttribute("hidden")
+      history.replaceState(null, "", location.pathname + location.hash)
+    }
+  </script>
   <Lander />
 </MarketingLayout>
+
+<style>
+  .account-deleted {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    z-index: 20;
+    max-width: calc(100% - 32px);
+    margin: 0;
+    padding: 10px 16px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: var(--surface-soft);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.4;
+    transform: translateX(-50%);
+    backdrop-filter: blur(12px);
+  }
+
+  .account-deleted[hidden] {
+    display: none;
+  }
+</style>

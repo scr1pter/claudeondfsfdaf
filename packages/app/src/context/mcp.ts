@@ -15,7 +15,7 @@ export function useMcpAdd() {
   const language = useLanguage()
 
   return useMutation(() => ({
-    mutationFn: (input: AddMcpInput) => sync().mcp.add(input.name, input.config),
+    mutationFn: (input: AddMcpInput) => sync().mcp.add(input.name, input.config, input.secrets),
     // The add succeeds as a request even when the server fails to start, so report the
     // real post-connect status: only claim "connected" when the tools are actually live,
     // otherwise the agent silently has no browser/tool access despite a success toast.

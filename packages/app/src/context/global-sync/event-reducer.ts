@@ -114,6 +114,7 @@ export function applyDirectoryEvent(input: {
   push: (directory: string) => void
   directory: string
   loadLsp: () => void
+  loadMcp?: () => void
   loadReferences?: () => void
   vcsCache?: VcsCache
   setSessionTodo?: (sessionID: string, todos: Todo[] | undefined) => void
@@ -426,6 +427,12 @@ export function applyDirectoryEvent(input: {
     }
     case "lsp.updated": {
       input.loadLsp()
+      break
+    }
+    // A server's connection closed, it stopped answering, or its tools changed: the status shown and the switch's next
+    // action come from the MCP query, which nothing else reads again.
+    case "mcp.tools.changed": {
+      input.loadMcp?.()
       break
     }
     case "reference.updated": {

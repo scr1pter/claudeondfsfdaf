@@ -996,11 +996,13 @@ function registerMcpServers(
 
   return Effect.all(
     servers
-      .map((server) => ({ server, config: mcpConfig(server) }))
+      .map((server) => {
+        const entry = mcpConfig(server)
+        return { server, ...entry, key: mcpRegistrationKey(server.name, entry) }
+      })
       .filter((entry) => {
-        const key = mcpRegistrationKey(entry.server.name, entry.config)
-        if (current.has(key) || pending.has(key)) return false
-        pending.add(key)
+        if (current.has(entry.key) || pending.has(entry.key)) return false
+        pending.add(entry.key)
         return true
       })
       .map((entry) =>
@@ -1011,13 +1013,26 @@ function registerMcpServers(
                 directory,
                 name: entry.server.name,
                 config: entry.config,
+                secrets: entry.secrets,
               },
               { throwOnError: true },
             ),
           "mcp",
         ).pipe(
-          Effect.tap(() => Effect.sync(() => current.add(mcpRegistrationKey(entry.server.name, entry.config)))),
-          Effect.ignore,
+          // The engine answers a server it refused or could not start with a failed status, not an error. Say so in
+          // the log, and leave it unregistered so the next load or resume tries it again.
+          Effect.flatMap((statuses) => {
+            const status = statuses[entry.server.name]
+            if (status?.status === "failed")
+              return Effect.logWarning("editor MCP server did not start", {
+                server: entry.server.name,
+                error: status.error,
+              })
+            return Effect.sync(() => current.add(entry.key))
+          }),
+          Effect.catch((error) =>
+            Effect.logWarning("could not add editor MCP server", { server: entry.server.name, error: String(error) }),
+          ),
         ),
       ),
     { concurrency: "unbounded" },
@@ -1033,22 +1048,28 @@ function registerMcpServers(
   )
 }
 
-function mcpRegistrationKey(name: string, config: ReturnType<typeof mcpConfig>) {
-  return `${name}:${stableStringify(config)}`
+function mcpRegistrationKey(name: string, entry: ReturnType<typeof mcpConfig>) {
+  return `${name}:${stableStringify(entry)}`
 }
 
+// The engine refuses a raw credential in an MCP header and saves an added server's config in the project's
+// integration store, so every header and environment value the editor sends travels as an encrypted vault credential
+// that the config only refers to. An empty value has nothing to protect and the vault refuses it, so it stays as is.
 function mcpConfig(server: McpServer) {
+  const values = "type" in server ? server.headers : server.env
+  const prefix = "type" in server ? "HEADER" : "ENV"
+  const fields = Object.fromEntries(
+    values.map((item, index) => [item.name, item.value ? `{vault:${prefix}_${index}}` : item.value]),
+  )
+  const secrets = Object.fromEntries(
+    values.flatMap((item, index) => (item.value ? [[`${prefix}_${index}`, item.value]] : [])),
+  )
   if ("type" in server) {
-    return {
-      type: "remote" as const,
-      url: server.url,
-      headers: Object.fromEntries(server.headers.map((header) => [header.name, header.value])),
-    }
+    return { config: { type: "remote" as const, url: server.url, headers: fields }, secrets }
   }
   return {
-    type: "local" as const,
-    command: [server.command, ...server.args],
-    environment: Object.fromEntries(server.env.map((entry) => [entry.name, entry.value])),
+    config: { type: "local" as const, command: [server.command, ...server.args], environment: fields },
+    secrets,
   }
 }
 

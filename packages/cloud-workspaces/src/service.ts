@@ -31,6 +31,21 @@ export type WorkspaceServiceOptions = {
   publish?: typeof publishWorkspaceChanges
 }
 
+// What each publication failure tells the person. These are fixed strings with no account data, and the gateway shows
+// them as they are (api/_lib/cloud-workspaces.ts), so a token that cannot push is not reported as a failure to confirm.
+const PUBLISH_FAILURES: Record<WorkspacePublishError["code"], string> = {
+  repository_access_denied:
+    "GitHub refused this token. Use a token that can push a branch and open a pull request in this repository.",
+  base_branch_changed:
+    "The base branch changed on GitHub after this workspace started. Vector does not publish over a changed base branch.",
+  publication_conflict:
+    "GitHub reported a conflict with an existing branch or pull request. Review the changes again before retrying; Vector will not force-push or merge them.",
+  no_changes: "There are no changes to publish.",
+  invalid_publication: "The reviewed changes could not be published. Review them again before retrying.",
+  github_unavailable:
+    "GitHub publication could not be confirmed. Review the changes again before retrying; Vector will not force-push or merge them.",
+}
+
 export function createWorkspaceService(options: WorkspaceServiceOptions) {
   const now = options.now ?? Date.now
   const fetcher = options.fetch ?? fetch
@@ -692,16 +707,7 @@ export function createWorkspaceService(options: WorkspaceServiceOptions) {
             409,
           )
         if (error instanceof WorkspacePublishError)
-          return response(
-            {
-              error: {
-                code: "GITHUB_PUBLICATION_FAILED",
-                message:
-                  "GitHub publication could not be confirmed. Review the changes again before retrying; Vector will not force-push or merge them.",
-              },
-            },
-            409,
-          )
+          return response({ error: { code: "GITHUB_PUBLICATION_FAILED", message: PUBLISH_FAILURES[error.code] } }, 409)
         return response(
           {
             error: {
