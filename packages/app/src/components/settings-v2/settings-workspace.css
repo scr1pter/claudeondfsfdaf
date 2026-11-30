@@ -32,6 +32,15 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* High contrast mode (vector-premium.css) raises Settings' own text and lines with Vector's. */
+html[data-vector-high-contrast="true"] .settings-v2-workspace {
+  --settings-line: var(--vx-line);
+  --settings-line-strong: var(--vx-line-strong);
+  --settings-text: var(--vx-text);
+  --settings-muted: var(--vx-text-subtle);
+  --settings-faint: var(--vx-text-muted);
+}
+
 [data-component="dialog-v2"][data-variant="settings"]:has([data-slot="dialog-content"].settings-v2-dialog)
   [data-slot="dialog-container"] {
   width: 100vw;

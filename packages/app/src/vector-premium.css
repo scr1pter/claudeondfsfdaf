@@ -19,6 +19,9 @@
   --vx-control-hover: #332e3a;
   --vx-line: rgba(226, 213, 237, 0.09);
   --vx-line-strong: rgba(226, 213, 237, 0.16);
+  /* A faint fill under what is drawn on it: a progress bar's track, a badge. It looks like --vx-line, but High
+   * contrast mode leaves it as it is, so the bar or the text on it keeps its contrast. */
+  --vx-track: rgba(226, 213, 237, 0.09);
   --vx-text: #ebe7ee;
   --vx-text-subtle: #b9b2bf;
   --vx-text-muted: #837c8a;
@@ -93,9 +96,13 @@ html {
   background: var(--vx-canvas);
 }
 
-/* Settings > Accessibility > High contrast mode (context/settings.tsx stamps the attribute). It raises text to at
- * least 7:1 and borders to at least 3:1 on every dark surface (high-contrast.test.ts), and leaves the surfaces as they
- * are. Unlayered and on html, so it wins over the :root ramp above and the theme's own :root tokens. */
+/* Settings > Accessibility > High contrast mode (context/settings.tsx stamps the attribute). It raises Vector's text
+ * tokens to at least 7:1, its line tokens to at least 3:1 and its focus tokens to at least 4.5:1 on Vector's dark
+ * surfaces, and leaves the surfaces as they are (high-contrast.test.ts). The tokens are Vector's own (--vx-*), the
+ * theme's (--text-*, --border-*) and the v2 components' (--v2-text-*, --v2-border-*); Settings' own follow in
+ * settings-workspace.css. Unlayered and on html, so it wins over the :root ramp above, the layered tokens in
+ * index.css and the :root style the theme provider writes. Fixed colours in markup are not tokens: only the white
+ * text utilities below are raised, and any other fixed colour keeps its value. */
 html[data-vector-high-contrast="true"] {
   --vx-line: rgba(240, 232, 246, 0.46);
   --vx-line-strong: rgba(240, 232, 246, 0.62);
@@ -111,6 +118,65 @@ html[data-vector-high-contrast="true"] {
   --text-weaker: #d0c9d6;
   --border-base: rgba(240, 232, 246, 0.62);
   --border-weak-base: rgba(240, 232, 246, 0.46);
+  --border-focus: #a2bcff;
+  --border-interactive-focus: #a2bcff;
+  --v2-text-text-base: #ffffff;
+  --v2-text-text-muted: #e4e4e4;
+  --v2-text-text-faint: #d0d0d0;
+  --v2-border-border-muted: rgba(255, 255, 255, 0.46);
+  --v2-border-border-base: rgba(255, 255, 255, 0.46);
+  --v2-border-border-strong: rgba(255, 255, 255, 0.62);
+  --v2-border-border-focus: #a2bcff;
+}
+
+/* The app's markup also writes text as white at a fixed opacity (Tailwind's text-white/NN). Each one too faint for
+ * 7:1 on Vector's surfaces is raised here: under half to --vx-text-muted, the rest to --vx-text-subtle.
+ * high-contrast.test.ts fails when markup uses one that is missing. An element's own hover colour still shows while
+ * it is hovered. */
+html[data-vector-high-contrast="true"] .text-white\/15:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/18:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/24:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/25:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/28:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/30:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/32:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/34:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/35:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/36:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/38:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/40:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/42:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/43:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/44:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/45:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/46:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/48:not([class*="hover:text-"]:hover) {
+  color: var(--vx-text-muted);
+}
+
+html[data-vector-high-contrast="true"] .text-white\/50:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/52:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/55:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/58:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/60:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/62:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/64:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/65:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/68:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/70:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .text-white\/72:not([class*="hover:text-"]:hover),
+html[data-vector-high-contrast="true"] .hover\:text-white\/68:hover,
+html[data-vector-high-contrast="true"] .hover\:text-white\/72:hover,
+html[data-vector-high-contrast="true"] .focus-within\:text-white\/65:focus-within {
+  color: var(--vx-text-subtle);
+}
+
+html[data-vector-high-contrast="true"] .placeholder\:text-white\/28::placeholder,
+html[data-vector-high-contrast="true"] .placeholder\:text-white\/30::placeholder,
+html[data-vector-high-contrast="true"] .placeholder\:text-white\/35::placeholder,
+html[data-vector-high-contrast="true"] .placeholder\:text-white\/40::placeholder,
+html[data-vector-high-contrast="true"] .placeholder\:text-white\/45::placeholder {
+  color: var(--vx-text-muted);
 }
 
 /* A progress bar for work of unknown length: one segment sweeping across. */
