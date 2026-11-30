@@ -20,8 +20,8 @@ import { assertWorkflowOwner, parseWorkflowInputs, readWorkflowSource, requireWo
 // Handles three modes:
 //   1. Non-interactive (default): sends a single prompt, streams events to
 //      stdout, and exits when the session goes idle.
-//   2. Interactive local (`vector --mini`): boots the split-footer direct mode
-//      with an in-process server (no external HTTP).
+//   2. Interactive local (`vector --mini` or `vector run --interactive`): boots
+//      the split-footer direct mode with an in-process server (no external HTTP).
 //   3. Interactive attach (`vector --mini --attach`): connects to a running
 //      vector server and runs interactive mode against it.
 //
@@ -474,7 +474,9 @@ export const RunCommand = effectCmd({
     yield* Effect.promise(async () => {
       const rawMessage = [...args.message, ...(args["--"] || [])].join(" ")
       validateWorkflowRunOptions(args, rawMessage)
-      const interactive = args.mini
+      const interactive = args.mini || args.interactive
+      // How the user asked for the split-footer interface, for the messages that refuse what it cannot do.
+      const mode = args.mini ? "--mini" : "--interactive"
       const auto = args.auto || args.yolo || args["dangerously-skip-permissions"]
       const thinking = interactive ? (args.thinking ?? true) : (args.thinking ?? false)
       const die = (message: string): never => {
@@ -498,11 +500,20 @@ export const RunCommand = effectCmd({
         : rawMessage
 
       if (interactive && args.command) {
-        die("--mini cannot be used with --command")
+        die(`${mode} cannot be used with --command`)
       }
 
-      if (interactive && args._?.[0] !== "mini") {
+      if (args.mini && args._?.[0] !== "mini") {
         die("--mini must be used without the run subcommand")
+      }
+
+      // The split-footer interface asks for each permission and stops only the turn on Ctrl+C.
+      if (interactive && auto) {
+        die(`--auto cannot be used with ${mode}`)
+      }
+
+      if (interactive && args["stop-helpers"]) {
+        die(`--stop-helpers cannot be used with ${mode}`)
       }
 
       if (args.demo && !interactive) {
@@ -510,7 +521,7 @@ export const RunCommand = effectCmd({
       }
 
       if (interactive && args.format === "json") {
-        die("--mini cannot be used with --format json")
+        die(`${mode} cannot be used with --format json`)
       }
 
       if (args["replay-limit"] !== undefined && !interactive) {
@@ -535,7 +546,7 @@ export const RunCommand = effectCmd({
       if (!args.research && (args.depth || args.search || args.scope || args.report))
         die("--depth, --search, --scope and --report need --research")
       if (retired.search) UI.println(`--search ${retired.search} is ignored: ${RETIRED_SEARCH_NOTICE}`)
-      if (args.research && (interactive || args.command)) die("--research cannot be used with --mini or --command")
+      if (args.research && (interactive || args.command)) die(`--research cannot be used with ${mode} or --command`)
       if (args.research && args.agent && args.agent !== "research")
         die("--research runs the research agent, so it cannot be used with --agent")
       if (args.research && args.depth && args.size) die("--depth and --size cannot be used together")
@@ -550,7 +561,7 @@ export const RunCommand = effectCmd({
       const agentName = args.research ? "research" : args.agent
 
       if (interactive && !process.stdout.isTTY) {
-        die("--mini requires a TTY stdout")
+        die(`${mode} requires a TTY stdout`)
       }
 
       if (interactive) {
@@ -1749,6 +1760,7 @@ type MiniCommandInput = {
   replay?: boolean
   replayLimit?: number
   demo?: boolean
+  auto?: boolean
 }
 
 /**
@@ -1816,7 +1828,7 @@ export async function runMini(input: MiniCommandInput) {
     replay: input.replay ?? true,
     "replay-limit": input.replayLimit,
     replayLimit: input.replayLimit,
-    auto: false,
+    auto: input.auto ?? false,
     yolo: false,
     "dangerously-skip-permissions": false,
     dangerouslySkipPermissions: false,
