@@ -281,6 +281,49 @@ it.live(
   }),
 )
 
+// A tree is the same with or without a large untracked file on disk. The record of what a tree left out only grew, so
+// once the large file was deleted, a small file of that name a later step created survived undo.
+it.instance(
+  "revert deletes a file the step created where a large file of that name was deleted before the step",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    yield* write(`${tmp.path}/data.csv`, "x".repeat(3 * 1024 * 1024))
+    const earlier = yield* snapshot.track()
+    yield* rm(`${tmp.path}/data.csv`)
+    const before = yield* snapshot.track()
+    expect(before).toBe(earlier)
+    yield* write(`${tmp.path}/data.csv`, "a small file the step made")
+    const patch = yield* snapshot.patch(before!)
+    expect(patch.files).toEqual([fwd(tmp.path, "data.csv")])
+    yield* snapshot.revert([patch])
+    expect(yield* exists(`${tmp.path}/data.csv`)).toBe(false)
+    expect(yield* readText(`${tmp.path}/a.txt`)).toBe(tmp.extra.aContent)
+  }),
+  { git: true },
+)
+
+it.instance(
+  "batched revert deletes a file the step created where a large file of that name was deleted before the step",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    yield* write(`${tmp.path}/data.csv`, "x".repeat(3 * 1024 * 1024))
+    const earlier = yield* snapshot.track()
+    yield* rm(`${tmp.path}/data.csv`)
+    const before = yield* snapshot.track()
+    expect(before).toBe(earlier)
+    yield* write(`${tmp.path}/data.csv`, "a small file the step made")
+    yield* write(`${tmp.path}/b.txt`, "MODIFIED")
+    const patch = yield* snapshot.patch(before!)
+    expect([...patch.files].sort()).toEqual([fwd(tmp.path, "b.txt"), fwd(tmp.path, "data.csv")].sort())
+    yield* snapshot.revert([patch])
+    expect(yield* exists(`${tmp.path}/data.csv`)).toBe(false)
+    expect(yield* readText(`${tmp.path}/b.txt`)).toBe(tmp.extra.bContent)
+  }),
+  { git: true },
+)
+
 it.instance(
   "nested directory revert",
   withTrackedSnapshot(({ tmp, snapshot, before }) =>

@@ -404,17 +404,18 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           if (!/^[0-9a-f]+$/.test(hash)) return new Set<string>()
           return new Set((yield* read(oversized(hash))).split("\0").filter(Boolean))
         })
+        // A tree is the same whether or not such a file is on disk, so each track() replaces the record with what it
+        // left out. Adding to it instead kept a large file that was deleted since, and undo then kept a new file of that
+        // name that a later step created from the same tree.
         const remember = Effect.fnUntraced(function* (hash: string, files: string[]) {
-          if (!hash || !files.length) return
-          const known = yield* leftOut(hash)
-          if (files.every((file) => known.has(file))) return
-          yield* fs
-            .writeWithDirs(oversized(hash), encodeNulTerminatedPaths(Array.from(new Set([...known, ...files]))))
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("failed to record files left out of snapshot", { hash, error }),
-              ),
-            )
+          if (!/^[0-9a-f]+$/.test(hash)) return
+          const file = oversized(hash)
+          const text = files.length ? encodeNulTerminatedPaths(files) : ""
+          if ((yield* read(file)) === text) return
+          const failed = (error: unknown) =>
+            Effect.logWarning("failed to record files left out of snapshot", { hash, error })
+          if (!text) return yield* fs.remove(file).pipe(Effect.catch(failed))
+          yield* fs.writeWithDirs(file, text).pipe(Effect.catch(failed))
         })
 
         const track = Effect.fnUntraced(function* () {
