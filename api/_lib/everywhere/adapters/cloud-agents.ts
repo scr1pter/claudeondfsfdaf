@@ -4,6 +4,7 @@ import {
   ACTIONS_JOB_PROMPT,
   JOB_ID_PATTERN,
   PLATFORMS,
+  TIMING,
   isRepositoryName,
   type PlatformId,
 } from "../../../../packages/schema/src/everywhere.js"
@@ -15,7 +16,7 @@ import type { GithubIdentity, GithubOidcPurpose } from "../../github-oidc.js"
 import { ApiError } from "../../http.js"
 import { persistentStore } from "../../persistent-store.js"
 import type { GithubHandoffBinding, GithubHandoffIdentity } from "../github/adapter.js"
-import type { ActionsOutcome, ActionsRunEnd, JobRecord, JobsContext } from "../jobs.js"
+import type { ActionsOutcome, ActionsRunEnd, JobRecord, JobsContext, RunPullRequest } from "../jobs.js"
 import { everywhereKeys } from "../keys.js"
 import type { Ports, PreparedDispatch } from "../ports.js"
 import { getValue, type Store } from "../store.js"
@@ -65,6 +66,8 @@ export type CloudPortsDeps = {
   readonly liveMode?: (binding: RepoBinding) => Promise<WorkflowMode | undefined>
   /** Default: ENABLED_SOURCES, which reserves slack, linear and jira until the owner says yes (R-C8/R-A8). */
   readonly sources?: ReadonlySet<RunSource>
+  /** The clock a Jira run's limit counts down on (EV-30). Default: Date.now. */
+  readonly now?: () => number
 }
 
 export function createCloudPorts(
@@ -72,9 +75,8 @@ export function createCloudPorts(
 ): Pick<Ports, "cloudSource" | "binding" | "visibility" | "prepareCloud"> {
   const sources = deps.sources ?? ENABLED_SOURCES
   const liveMode = deps.liveMode
-  // Jira has no Actions route whatever the sources say (EV-30): a Jira job must end before 50 minutes from intake
-  // (4.4), and an Actions run takes @vector's plan limit, up to 120 minutes.
-  const cloudSource = (platform: PlatformId) => platform !== "github" && platform !== "jira" && sources.has(platform)
+  // A Jira job must end before 50 minutes from intake (4.4), so its run carries a limit on its ticket (EV-30).
+  const cloudSource = (platform: PlatformId) => platform !== "github" && sources.has(platform)
   const ports = {
     cloudSource,
     binding: async (repositoryId: number) => {
@@ -103,6 +105,9 @@ export function createCloudPorts(
         !ACCOUNT_ID_PATTERN.test(input.sponsor)
       )
         return undefined
+      // Checked before any read: a Jira job with too little time left never takes the Actions route.
+      const limit = runLimit(input.source, input.receivedAt, (deps.now ?? Date.now)())
+      if (limit === "too-late") return undefined
       const binding = await currentBinding(input.repositoryId, deps.store)
       if (!binding || binding.workflowMode !== "codium" || binding.account !== input.sponsor.toLowerCase())
         return undefined
@@ -120,6 +125,7 @@ export function createCloudPorts(
           prompt: `${ACTIONS_JOB_PROMPT}${input.jid}`,
           purpose: "task",
           jobId: input.jid,
+          ...(limit === undefined ? {} : { maxRunSeconds: limit }),
         },
         { store: deps.store ?? persistentStore },
       ).catch(() => undefined)
@@ -137,6 +143,20 @@ export function createCloudPorts(
       } satisfies PreparedDispatch
     },
   }
+}
+
+/**
+ * A run's limit in seconds (EV-30), or none for a platform that keeps the plan's longest run. A Jira job ends 50 minutes
+ * after intake (4.4). Its run may mint as late as the ticket's 900 s after this call, and its publish job may take 15
+ * minutes after the run's limit, so the limit is what is left of the 50 minutes after both, and never more than a
+ * laptop's 35 minutes. With less than 5 minutes left there is no Actions route.
+ */
+function runLimit(source: PlatformId, receivedAt: number, now: number) {
+  if (source !== "jira") return undefined
+  const left = receivedAt + TIMING.jiraEndMs - TIMING.dispatchStartMs - TIMING.actionsPublishMs - now
+  const limit = Math.min(left, TIMING.jiraRunMs)
+  if (!Number.isSafeInteger(receivedAt) || !(limit >= TIMING.jiraActionsMinRunMs)) return "too-late" as const
+  return Math.floor(limit / 1000)
 }
 
 /** Read live visibility using the same active GitHub App binding as the run's verified token. */
@@ -334,8 +354,9 @@ export type RunHooksDeps = { readonly store: Store; readonly load: () => Promise
  *   `startDispatched` moves the job to `running` and links the run (`run:<rid>`, `run:<rid>:settle`).
  * - settle: the settle index names the job, so every other @vector settle costs one GET. A fresh settle is posted
  *   while the budget lasts; otherwise the transition's reply outbox and the cron's `postPending` post it once. The
- *   reported pull request is dropped (E6, E17): it comes from the model-driven agent phase, and no check confirms
- *   that its head branch is this run's yet.
+ *   reported pull request is dropped (E6, E17): it comes from the model-driven agent phase. Instead, a run that may
+ *   have opened one (`changes`, or `draft`, which kept its work as a draft) settles with its result branch (EV-25), and
+ *   the cron finds the pull request on that branch itself (`createActionsPullRequest`), with no GitHub read here.
  */
 export function createRunHooks(deps: RunHooksDeps) {
   return {
@@ -353,7 +374,12 @@ export function createRunHooks(deps: RunHooksDeps) {
       const jobs = await deps.load()
       if ((await jobs.switch()) === "stop" || signal.aborted) return
       const { settleDispatched } = await import("../jobs.js")
-      const settled = await settleDispatched(jobs.context(), jid, { rid, outcome: ACTIONS_OUTCOME[end.outcome] })
+      const opened = end.branch !== undefined && (end.outcome === "changes" || end.outcome === "draft")
+      const settled = await settleDispatched(jobs.context(), jid, {
+        rid,
+        outcome: ACTIONS_OUTCOME[end.outcome],
+        ...(opened ? { branch: end.branch } : {}),
+      })
       if (settled.ok && settled.fresh && !signal.aborted) await jobs.settled(settled.job)
     },
   } satisfies { readonly start: RunStartListener; readonly settle: RunSettleListener }
@@ -375,6 +401,35 @@ export function createActionsRunEnd(
     const { readCloudRunOutcome } = await import("../../cloud-agents-runs.js")
     const outcome = await readCloudRunOutcome(account, rid, deps.store)
     return outcome && ACTIONS_OUTCOME[outcome]
+  }
+}
+
+/**
+ * EV-25: the cron's reader of the pull request a settled Actions job's run opened on its result branch: through the
+ * repository's active binding, with the App's check (github-app.ts runPullRequest), which refuses a fork, another
+ * branch, another base, any author but the publish job's and a body without the run's marker. A job with no run, or a
+ * binding that is missing, suspended, or now another account's or repository's, answers none, with no GitHub read.
+ */
+export function createActionsPullRequest(
+  deps: {
+    readonly store?: typeof persistentStore
+    readonly app?: {
+      readonly runPullRequest: (
+        binding: RepoBinding,
+        input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
+      ) => Promise<string | undefined>
+    }
+  } = {},
+): RunPullRequest {
+  return async (job, branch) => {
+    if (!job.rid) return undefined
+    const binding = await currentBinding(job.repository.id, deps.store)
+    if (!binding?.installationId || binding.account !== job.sponsor.toLowerCase()) return undefined
+    return (deps.app ?? defaultPullRequests).runPullRequest(binding, {
+      repositoryId: binding.repositoryId,
+      rid: job.rid,
+      branch,
+    })
   }
 }
 
@@ -418,6 +473,16 @@ const defaultApp: NonNullable<CloudPortsDeps["app"]> = {
   attachmentRepository: async (binding, options) => {
     const { githubApp } = await import("../../github-app.js")
     return githubApp.attachmentRepository(binding, options)
+  },
+}
+
+const defaultPullRequests = {
+  runPullRequest: async (
+    binding: RepoBinding,
+    input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
+  ) => {
+    const { githubApp } = await import("../../github-app.js")
+    return githubApp.runPullRequest(binding, input)
   },
 }
 

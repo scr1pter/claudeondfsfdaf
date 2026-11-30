@@ -58,7 +58,14 @@ export const OAUTH_CODE_PATTERN = /^[\x21-\x7e]{1,1024}$/
 export const JOBS_LIMIT = 100
 export const AUDIT_LIMIT = 100
 /** How a job ended without a result (everywhere-policy.ts `ENDINGS`). */
-export const JOB_ENDINGS = ["lost", "expired", "not-started", "jira-running", "jira-waiting"] as const
+export const JOB_ENDINGS = [
+  "lost",
+  "expired",
+  "not-started",
+  "jira-running",
+  "jira-waiting",
+  "jira-actions-running",
+] as const
 /** The audit log's events (audit.ts `AUDIT_EVENTS`). */
 export const EVERYWHERE_AUDIT_EVENTS = [
   "install",
