@@ -415,6 +415,38 @@ describe("SessionTools writable context", () => {
   )
 
   it.instance(
+    "a session whose lineage cannot be read counts as unattended for Git's own files, and its other files still change",
+    () =>
+      Effect.gen(function* () {
+        const instance = yield* InstanceState.context
+        const sessions = yield* Session.Service
+        const chat = yield* sessions.create({ title: "Attended chat" })
+        const config = path.join(instance.worktree, ".git", "config")
+        const notes = path.join(instance.directory, "notes.txt")
+        yield* Effect.promise(() => fs.writeFile(notes, "a\n"))
+        const before = yield* Effect.promise(() => fs.readFile(config, "utf8"))
+        for (const file of [config, notes]) FileState.record(chat.id, file, yield* FileState.stamp(file))
+        // The session's own read fails as a failed database read does: Session.get dies.
+        const unreadable: Session.Interface = {
+          ...sessions,
+          get: (id) => (id === chat.id ? Effect.die(new Error("database is locked")) : sessions.get(id)),
+        }
+        const resolvedChat = yield* resolved(() => Effect.succeed({ title: "", output: "", metadata: {} }), {
+          session: chat,
+          allow: true,
+        }).pipe(Effect.provideService(Session.Service, unreadable))
+
+        expect(yield* call(resolvedChat.tools, "write", { filePath: config, content: "[core]\n" })).toContain(
+          "is one of Git's own files",
+        )
+        expect(yield* Effect.promise(() => fs.readFile(config, "utf8"))).toBe(before)
+        expect(yield* call(resolvedChat.tools, "edit", { filePath: notes, oldString: "a", newString: "b" })).toBe("")
+        expect(yield* Effect.promise(() => fs.readFile(notes, "utf8"))).toBe("b\n")
+      }),
+    { ...options, git: true },
+  )
+
+  it.instance(
     "a family that cannot be read names no other conversation, even to the owner's own",
     () =>
       Effect.gen(function* () {
