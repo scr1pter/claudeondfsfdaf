@@ -51,6 +51,7 @@ import {
 import { parseReviewConfig, REVIEW_CONFIG_PATH } from "@vectordevai/core/review/config"
 import { setNavigate } from "@/utils/notification-click"
 import { useAskNotificationAlerts } from "./layout/ask-notifications"
+import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { useProviders } from "@/hooks/use-providers"
 import { useModels } from "@/context/models"
@@ -1163,6 +1164,23 @@ export default function NewLayout(props: ParentProps) {
     sessionID: currentSessionID,
     navigate,
   })
+  // Every route renders inside this layout, so it opens the vector:// links the desktop sends this window; the legacy
+  // shell leaves them to it. The /:dir/session route turns each into a draft of its project, as a project switch does.
+  onMount(() =>
+    onCleanup(
+      takeDeepLinks(window, {
+        platform,
+        server,
+        open(urls) {
+          for (const link of deepLinkSessions(urls)) {
+            layout.projects.open(link.directory)
+            server.projects.touch(link.directory)
+            navigate(link.href)
+          }
+        },
+      }),
+    ),
+  )
   const parallelWorkspaceIDFromRoute = () => {
     return parallelWorkspaceIDFromPath(location.pathname)
   }

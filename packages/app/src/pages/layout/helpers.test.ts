@@ -2,9 +2,12 @@ import { describe, expect, test } from "bun:test"
 import {
   collectNewSessionDeepLinks,
   collectOpenProjectDeepLinks,
+  deepLinkEvent,
+  deepLinkSessions,
   drainPendingDeepLinks,
   parseDeepLink,
   parseNewSessionDeepLink,
+  takeDeepLinks,
 } from "./deep-links"
 import { type Session } from "@vectordevai/sdk/v2/client"
 import {
@@ -110,6 +113,85 @@ describe("layout deep links", () => {
 
     expect(drainPendingDeepLinks(target)).toEqual(["vector://open-project?directory=/a"])
     expect(drainPendingDeepLinks(target)).toEqual([])
+  })
+
+  // A desktop window: the renderer queues every link it gets in __VECTOR__.deepLinks, and announces a live one too.
+  const desktopWindow = (queued: string[]) =>
+    Object.assign(new EventTarget(), { __VECTOR__: { deepLinks: queued } }) as unknown as Window & {
+      __VECTOR__: { deepLinks: string[] }
+    }
+  const send = (target: ReturnType<typeof desktopWindow>, urls: string[]) => {
+    target.__VECTOR__.deepLinks = [...target.__VECTOR__.deepLinks, ...urls]
+    target.dispatchEvent(new CustomEvent(deepLinkEvent, { detail: { urls } }))
+  }
+
+  test("a layout opens each queued or live link once and reports it handled", () => {
+    const launch = "vector://new-session?directory=/work&prompt=ship%20it"
+    const live = "vector://open-project?directory=/other"
+    const later = "vector://open-project?directory=/later"
+    const target = desktopWindow([launch])
+    const handled: string[][] = []
+    const opened: string[][] = []
+    const take = () =>
+      takeDeepLinks(target, {
+        platform: { deepLinksHandled: (urls) => handled.push(urls) },
+        server: { isLocal: () => true },
+        open: (urls) => opened.push(urls),
+      })
+
+    const first = take()
+    expect(opened).toEqual([[launch]])
+    send(target, [live])
+    expect(opened).toEqual([[launch], [live]])
+    expect(handled).toEqual(opened)
+
+    // A server switch remounts the layout: the remounted one opens only the link that came while none listened.
+    first()
+    send(target, [later])
+    expect(opened).toHaveLength(2)
+    const second = take()
+    expect(opened).toEqual([[launch], [live], [later]])
+    expect(handled).toEqual(opened)
+    second()
+  })
+
+  test("a remote server's links are reported handled but not opened", () => {
+    const link = "vector://open-project?directory=/work"
+    const handled: string[][] = []
+    const opened: string[][] = []
+    takeDeepLinks(desktopWindow([link]), {
+      platform: { deepLinksHandled: (urls) => handled.push(urls) },
+      server: { isLocal: () => false },
+      open: (urls) => opened.push(urls),
+    })()
+    expect(handled).toEqual([[link]])
+    expect(opened).toEqual([])
+  })
+
+  test("the new layout opens each link in a new session of its project, in the order the links came", () => {
+    expect(
+      deepLinkSessions([
+        "vector://new-session?directory=/work&prompt=ship%20it",
+        "vector://settings",
+        "vector://open-project?directory=/other",
+      ]),
+    ).toEqual([
+      { directory: "/work", href: "/L3dvcms/session?prompt=ship%20it" },
+      { directory: "/other", href: "/L290aGVy/session" },
+    ])
+  })
+
+  // The new layout is always on and every route renders inside it, while the legacy shell mounts only to redirect an
+  // old /:dir URL. So the new layout has to take the links, and the legacy shell must not take them as well.
+  test("the new layout takes the desktop's links and the legacy shell leaves them to it", async () => {
+    const [current, legacy] = await Promise.all(
+      ["../layout-new.tsx", "../layout.tsx"].map((file) => Bun.file(new URL(file, import.meta.url)).text()),
+    )
+    expect(current).toMatch(/onMount\(\(\) =>\s*onCleanup\(\s*takeDeepLinks\(window, \{\s*platform,\s*server,/)
+    expect(legacy).toMatch(
+      /if \(settings\.general\.newLayoutDesigns\(\)\) return\s*onCleanup\(takeDeepLinks\(window, \{ platform, server,/,
+    )
+    expect(legacy).not.toContain("drainPendingDeepLinks(")
   })
 })
 

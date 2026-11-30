@@ -156,4 +156,21 @@ describe("deep link queue", () => {
     queue.handled(["vector://open-project?directory=/a", "vector://open-project?directory=/z"])
     expect(queue.unhandled()).toEqual(["vector://open-project?directory=/b"])
   })
+
+  // Each of these lines is all that carries a page's report to the queue, or the queue's answer to a relaunch; without
+  // one, a relaunch opens a handled link again, or drops one no page opened, and nothing else fails.
+  test("a page's report of handled links reaches the queue, and a relaunch asks it which links to keep", async () => {
+    const [main, ipc, preload, renderer] = await Promise.all(
+      ["./index.ts", "./ipc.ts", "../preload/index.ts", "../renderer/index.tsx"].map((file) =>
+        Bun.file(new URL(file, import.meta.url)).text(),
+      ),
+    )
+    expect(renderer).toContain("deepLinksHandled: (urls) => window.api.deepLinksHandled(urls)")
+    expect(preload).toContain('deepLinksHandled: (urls) => ipcRenderer.send("deep-links-handled", urls)')
+    // Registered through the wrapper that checks the sender is the trusted renderer.
+    expect(ipc).toMatch(/\n {2}on\("deep-links-handled",[^}]*deps\.deepLinksHandled\(/)
+    expect(ipc).not.toMatch(/ipcMain\.on\(\s*"deep-links-handled"/)
+    expect(main).toContain("deepLinksHandled: (urls) => deepLinks.handled(urls)")
+    expect(main).toContain("app.relaunch(relaunchOptions(process.argv, deepLinks.unhandled(), appImage))")
+  })
 })
