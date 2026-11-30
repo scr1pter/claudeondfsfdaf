@@ -26,6 +26,8 @@ const sessionID = SessionV2.ID.make("ses_webfetch_test")
 const requests: Array<{ readonly url: string; readonly headers: Record<string, string> }> = []
 const assertions: PermissionV2.AssertInput[] = []
 const denied = new Set<string>()
+// How long the person takes to answer each ask; none answers at once.
+let answer: Duration.Duration | undefined
 let respond = (_request: HttpClientRequest.HttpClientRequest) =>
   Effect.succeed(new Response("hello", { headers: { "content-type": "text/plain" } }))
 
@@ -42,6 +44,7 @@ const permission = Layer.succeed(
     deniedResources: () => Effect.succeed([]),
     assert: (input) =>
       Effect.sync(() => assertions.push(input)).pipe(
+        Effect.andThen(answer ? Effect.sleep(answer) : Effect.void),
         Effect.andThen(denied.has(input.action) ? Effect.fail(new PermissionV2.RejectedError()) : Effect.void),
       ),
     ask: () => Effect.die("unused"),
@@ -63,6 +66,7 @@ const reset = () => {
   requests.length = 0
   assertions.length = 0
   denied.clear()
+  answer = undefined
   respond = () => Effect.succeed(new Response("hello", { headers: { "content-type": "text/plain" } }))
 }
 
@@ -386,6 +390,39 @@ describe("WebFetchTool registration", () => {
       expect(requests).toHaveLength(2)
       expect(requests[0]?.headers["user-agent"]).toMatch(/^Mozilla\/.* Vector\//)
       expect(requests[1]?.headers["user-agent"]).toMatch(/^Vector\//)
+    }),
+  )
+
+  it.effect("does not count the time a person takes to answer against the time limit", () =>
+    Effect.gen(function* () {
+      reset()
+      answer = Duration.seconds(2)
+      const registry = yield* ToolRegistry.Service
+      const url = "http://localhost:3000/health"
+      const fiber = yield* executeTool(registry, call({ url, format: "text", timeout: 1 })).pipe(Effect.forkChild)
+      // Both asks, the site's and the private network's, take 2 s each against a 1 s limit.
+      yield* TestClock.adjust(Duration.seconds(2))
+      yield* TestClock.adjust(Duration.seconds(2))
+
+      expect(yield* Fiber.join(fiber)).toEqual({ type: "text", value: page(url, "hello") })
+      expect(assertions.map((assertion) => assertion.action)).toEqual(["webfetch", "private_network"])
+    }),
+  )
+
+  it.effect("times out a stalled request after the person answers", () =>
+    Effect.gen(function* () {
+      reset()
+      answer = Duration.seconds(2)
+      respond = () => Effect.never
+      const registry = yield* ToolRegistry.Service
+      const fiber = yield* executeTool(
+        registry,
+        call({ url: "https://1.1.1.1/slow", format: "text", timeout: 1 }),
+      ).pipe(Effect.forkChild)
+      yield* TestClock.adjust(Duration.seconds(2))
+      yield* TestClock.adjust(Duration.seconds(1))
+
+      expect(yield* Fiber.join(fiber)).toEqual({ type: "error", value: "Unable to fetch https://1.1.1.1/slow" })
     }),
   )
 
