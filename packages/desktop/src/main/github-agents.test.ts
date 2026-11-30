@@ -4,7 +4,7 @@ import { GithubAgents } from "@vectordevai/core/github-agents"
 import { buildAgentsWorkflow, readWorkflowOptions, type AgentsWorkflowOptions } from "@vectordevai/core/review/workflow"
 import { createGithubAgents } from "./github-agents"
 
-function fixture(mode: "codium" | "own-key" = "codium", brain = false) {
+function fixture(mode: "codium" | "own-key" = "codium", brain = false, version = GithubAgents.MIN_AGENTS_CLI) {
   const options: AgentsWorkflowOptions = {
     mode,
     provider: mode === "codium" ? "vector" : "anthropic",
@@ -125,7 +125,7 @@ function fixture(mode: "codium" | "own-key" = "codium", brain = false) {
     },
   })
   const controller = createGithubAgents({
-    version: GithubAgents.MIN_AGENTS_CLI,
+    version,
     token: async () => state.vectorToken,
     authorityRevision: () => state.revision,
     access: async () => {
@@ -210,6 +210,22 @@ function fixture(mode: "codium" | "own-key" = "codium", brain = false) {
     },
   }
 }
+
+// The desktop passes its own version as the CLI the workflow installs, and the builder refuses one below the floor. A
+// build below it says so in its status, so the setup card can say setup is not available yet instead of letting
+// Preview fail with advice to check GitHub access.
+test("status says whether this build can write the workflow", async () => {
+  {
+    using f = fixture("own-key", false, "1.99.120")
+    f.state.content = undefined
+    expect(await f.controller.status("/fixture")).toMatchObject({ workflow: "missing", setupAvailable: false })
+    await expect(
+      f.controller.preview({ cwd: "/fixture", mode: "own-key", model: "anthropic/claude-example", autoReview: false }),
+    ).rejects.toThrow(`GitHub agents require CLI ${GithubAgents.MIN_AGENTS_CLI} or newer`)
+  }
+  using f = fixture("own-key")
+  expect((await f.controller.status("/fixture")).setupAvailable).toBe(true)
+})
 
 test("workflow status separates missing, old, current and an old actual CLI pin", async () => {
   using f = fixture()

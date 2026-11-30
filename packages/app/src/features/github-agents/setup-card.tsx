@@ -104,6 +104,7 @@ export function GithubAgentsSetup(props: {
       !!status.state.status.authorityId &&
       !!status.state.status.canDispatch &&
       view().kind !== "update-cli" &&
+      view().setup &&
       (state.mode === "own-key" || view().codium) &&
       (state.mode !== "own-key" ||
         (!!state.model.trim() &&
@@ -261,6 +262,9 @@ export function GithubAgentsSetup(props: {
           <Show when={view().kind === "update-cli"}>
             <p>Update Vector and its CLI before changing or running this workflow.</p>
           </Show>
+          <Show when={status.state.status && !view().setup}>
+            <p>Workflow setup is not available in this version of Vector yet.</p>
+          </Show>
           <Show when={status.state.status?.signedIn && !status.state.status.canDispatch}>
             <p>Setting up and starting runs requires write access to this repository.</p>
           </Show>
@@ -333,7 +337,7 @@ export function GithubAgentsSetup(props: {
           <Show when={status.state.status}>
             <fieldset
               class="github-agents-grid"
-              disabled={state.busy || !status.state.status?.signedIn || view().kind === "update-cli"}
+              disabled={state.busy || !status.state.status?.signedIn || view().kind === "update-cli" || !view().setup}
             >
               <legend>Workflow setup</legend>
               <Show when={view().codium}>

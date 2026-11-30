@@ -44,6 +44,11 @@ export type AgentsStatus = {
   binding?: AgentBinding
   timeoutMinutes?: number
   url?: string
+  /**
+   * False when this build cannot write the workflow yet: the desktop pins its own version as the CLI the workflow
+   * installs, and the workflow builder refuses one below GithubAgents.MIN_AGENTS_CLI. Absent from older desktops.
+   */
+  setupAvailable?: boolean
 }
 export type AgentSetupInput = {
   cwd: string
@@ -132,13 +137,15 @@ export function agentListing(value?: Partial<AgentListing>): AgentListing {
 
 /** Own-key setup stays available independently of Codium's listing or the person's plan. */
 export function agentsView(status: AgentsStatus | undefined) {
-  if (!status) return { kind: "loading" as const, ownKey: true, codium: false, scheduled: false, noSecret: false }
+  if (!status)
+    return { kind: "loading" as const, ownKey: true, codium: false, scheduled: false, noSecret: false, setup: true }
   const listed = agentListing(status.listed)
   const availability = {
     ownKey: true,
     codium: listed.agents,
     scheduled: status.options?.mode === "own-key" || listed.scheduled,
     noSecret: listed.noSecret,
+    setup: status.setupAvailable !== false,
   }
   if (!status.signedIn) return { ...availability, kind: "sign-in" as const }
   if (status.workflow === "cli-too-old") return { ...availability, kind: "update-cli" as const }
