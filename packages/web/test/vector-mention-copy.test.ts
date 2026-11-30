@@ -127,6 +127,8 @@ test("the command rules say when a mention in the middle of a sentence starts a 
   expect(parseReviewCommand("don't ask /vector to do this", DEFAULT_MENTIONS).kind).toBe("task")
   expect(parseReviewCommand("thanks\n/vector review\nalso /vector fix", DEFAULT_MENTIONS).kind).toBe("review")
   expect(parseReviewCommand("/vector pause\nhey /vector fix it", DEFAULT_MENTIONS).kind).toBe("pause")
+  // A mid-sentence mention above the line that starts with one starts nothing either.
+  expect(parseReviewCommand("hey /vector fix it\n/vector review", DEFAULT_MENTIONS).kind).toBe("review")
   expect(parseReviewCommand("> /vector fix\n`/vector fix`", DEFAULT_MENTIONS).kind).toBe("none")
   expect(copy).not.toContain("Only the first line that starts with a mention is read.")
   expect(copy).not.toContain("starts a task too")

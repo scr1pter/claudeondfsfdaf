@@ -24,6 +24,9 @@ mock.module("solid-js/store", () => store)
 
 let Setup: typeof DialogLocalSetup
 const cleanups: (() => void)[] = []
+// The stand-in button's handlers by data-action, so a test can call one past a disabled button, as a click that lands
+// before the button re-renders would.
+const handlers = new Map<string, () => void>()
 
 beforeAll(async () => {
   Bun.plugin({
@@ -62,6 +65,7 @@ beforeAll(async () => {
     ButtonV2: (props: { children?: JSX.Element; disabled?: boolean; onClick?: () => void; "data-action"?: string }) => {
       const button = document.createElement("button")
       if (props["data-action"]) button.dataset.action = props["data-action"]
+      if (props["data-action"]) handlers.set(props["data-action"], () => props.onClick?.())
       button.addEventListener("click", () => props.onClick?.())
       solid.createRenderEffect(() => (button.disabled = props.disabled === true))
       web.insert(button, () => props.children)
@@ -141,7 +145,10 @@ test("Add stays busy while this computer's memory is read, so a second click add
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(button()?.disabled).toBe(true)
   expect(button()?.textContent).toBe("Adding…")
-  button()!.click()
+  // A disabled button takes no click, so its handler is called directly: add() itself must refuse while it is busy.
+  handlers.get("local-setup-add")!()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(adds).toEqual([server.baseURL])
 
   memory.resolve({
     data: {

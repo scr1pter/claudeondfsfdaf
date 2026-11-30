@@ -1,6 +1,8 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
+import { existsSync } from "fs"
 import path from "path"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { Global } from "@vectordevai/core/global"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { Effect } from "effect"
@@ -13,6 +15,15 @@ const it = testEffect(LayerNode.compile(LSP.node))
 
 describe("LSP service lifecycle", () => {
   let spawnSpy: ReturnType<typeof spyOn>
+
+  // The first config load in a process seeds a global vector.jsonc, and the config watcher then re-applies the test
+  // config about 50 ms later, which turns Vector Local off in the middle of the Vector Local tests below. Seeding it
+  // first, as that load would, keeps them from depending on which test runs first.
+  beforeAll(async () => {
+    const files = ["vector.jsonc", "vector.json", "config.json"].map((file) => path.join(Global.Path.config, file))
+    if (files.some((file) => existsSync(file))) return
+    await Bun.write(files[0], JSON.stringify({ $schema: "https://vectordev.ai/config.json" }, null, 2))
+  })
 
   beforeEach(() => {
     spawnSpy = spyOn(LSPServer.Typescript, "spawn").mockResolvedValue(undefined)
@@ -174,7 +185,9 @@ describe("LSP service lifecycle", () => {
           const installed = Promise.withResolvers<void>()
           // No real installer runs. Each install gate decides lsp-install as server.ts's do, and gopls's install is
           // still running when rubocop's asks.
+          // Both installs decide with Vector Local still on, or an "allow" would mean nothing about the grant.
           const gopls = spyOn(LSPServer.Gopls, "spawn").mockImplementation(async () => {
+            expect(Egress.policy().enabled).toBe(true)
             asked.gopls = Egress.decide({ source: "lsp-install", url: "https://proxy.golang.org/" }).decision
             goplsAsked.resolve()
             await installed.promise
@@ -182,6 +195,7 @@ describe("LSP service lifecycle", () => {
           })
           const rubocop = spyOn(LSPServer.Rubocop, "spawn").mockImplementation(async () => {
             await goplsAsked.promise
+            expect(Egress.policy().enabled).toBe(true)
             asked.rubocop = Egress.decide({ source: "lsp-install", url: "https://rubygems.org/" }).decision
             installed.resolve()
             return undefined
