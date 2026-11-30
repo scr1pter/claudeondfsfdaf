@@ -215,6 +215,12 @@ export type Proposal = {
    * never are: a subagent's quote comes from the task its launching agent wrote.
    */
   readonly learner?: boolean
+  /**
+   * The owner chose these words themselves, as a box they ticked on a plan card says, rather than Vector reading them
+   * in what they typed. Words close to what they put away do not stop such a write: "as a report" is a new choice, not
+   * "as a table" said again. The same words they took back still do.
+   */
+  readonly chosen?: boolean
   readonly sessionID?: string
   /** Entries this session's current request message may still make active, counted by the caller. */
   readonly since?: number
@@ -258,7 +264,8 @@ export type Change = {
   readonly facet?: BrainSchema.Facet
   /**
    * Another learned entry in use, of the same kind and scope, takes this one's place, as a newer choice replaces an
-   * older one. Unlike archive, nothing is put away, so Vector may learn these words again.
+   * older one. Unlike archive, nothing is put away, so Vector may learn these words again. Only an entry in use is
+   * replaced, and never with an action as well.
    */
   readonly supersededBy?: string
   /** undo: the user takes back what Vector learned. It is put away as theirs to bring back, and not learned again. */
@@ -1915,8 +1922,9 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       return outcome(toEntry({ ...exact, ...next }))
     }
 
-    // Nor does the agent learn again a close rewording of what the user undid, put away or forgot.
-    if (agent && (yield* reworded(repository, peers, { body: text, terms: words })))
+    // Nor does the agent learn again a close rewording of what the user undid, put away or forgot, unless the user
+    // chose these words themselves.
+    if (agent && !proposal.chosen && (yield* reworded(repository, peers, { body: text, terms: words })))
       return refuse("forgotten", "The user took out a memory that says this, so it was not saved again.")
 
     // Another wording of a known entry. Similar words are not the same fact ("Run the web tests from packages/web" and
@@ -2234,6 +2242,12 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     // The agent changes only what it learned itself; what the user wrote or a file says is theirs to change.
     if (actor === "agent" && row.origin !== "agent")
       return refuse("user-entry", `${row.id} is the user's own; ask them to change it in Settings > Memory.`)
+    // A replacement retires only an entry in use, and on its own: archived or undone as well, it would be put away after
+    // all.
+    if (change.supersededBy !== undefined && row.status !== "active")
+      return refuse("not-found", `${row.id} is not in use, so nothing replaces it.`)
+    if (change.supersededBy !== undefined && change.action !== undefined)
+      return refuse("not-found", `Replace ${row.id} or ${change.action} it, not both.`)
     const now = Date.now()
     if (change.text !== undefined) {
       if (!learned)
@@ -2324,7 +2338,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       )
     // A replacement retires the entry as one written for it would: it points to its replacement, and what the user put
     // away (archived) is not, so it never stops Vector learning the same or similar words again.
-    if (change.supersededBy !== undefined && row.status === "active") {
+    if (change.supersededBy !== undefined) {
       const by = yield* find(place, change.supersededBy, true)
       if (
         !by ||

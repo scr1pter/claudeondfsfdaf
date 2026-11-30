@@ -405,6 +405,44 @@ it.instance(
 )
 
 it.instance(
+  "after the user undoes a format the plan card's Always box kept, ticking Always for another format puts it in use, though most of its words are the same",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const card = (format: Research.Format) =>
+        `vector-plan:${JSON.stringify({ action: "start", plan: { format }, always: ["format"] })}`
+      yield* answer([card("table"), card("report")])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      const place = yield* instruction.place()
+      const research = Effect.gen(function* () {
+        const session = yield* sessions.create({ title: "Research" })
+        yield* test.llm.tool("research_plan", plan())
+        yield* test.llm.text("Done.")
+        yield* send({ sessionID: session.id, agent: "research", text: "Research how much heat pumps save." })
+      })
+      const inUse = Effect.gen(function* () {
+        return (yield* brain.list(place, { scope: "personal" }))
+          .filter((entry) => entry.status === "active" && Research.keptFormat(entry.text) !== undefined)
+          .map((entry) => entry.text)
+      })
+      yield* research
+      const table = (yield* brain.list(place, { scope: "personal" })).find(
+        (entry) => entry.text === Research.keepFormat("table"),
+      )
+      if (!table) throw new Error("the Always box kept no format")
+      // Undo on the Learned line the Always box announced: what the app sends to PATCH /memory/:id, as the user.
+      yield* brain.update(place, table.id, { action: "undo" }, "user")
+      expect(yield* inUse).toEqual([])
+
+      yield* research
+      expect(yield* inUse).toEqual([Research.keepFormat("report")])
+    }),
+  90_000,
+)
+
+it.instance(
   "what the user ticks Always for on the plan card is kept as their preference in use, carried by the next plan, and a later choice adds to it",
   () =>
     Effect.gen(function* () {

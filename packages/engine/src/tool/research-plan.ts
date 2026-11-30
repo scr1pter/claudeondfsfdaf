@@ -461,6 +461,8 @@ export const ResearchPlanTool = Tool.define<
             origin: "agent",
             evidence: { type: "message", quote: text, verified: true },
             learner: true,
+            // What the user ticked is their own choice: putting away one format or site list does not stop another.
+            chosen: true,
             sessionID: input.sessionID,
             ...(previous ? { supersedes: previous.id } : {}),
           })
