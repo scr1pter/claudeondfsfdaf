@@ -214,6 +214,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
   })
   const pathFormatter = usePathFormatter()
   const computer = createMemo(() => computerPermissionDetails(props.request))
+  const terminalAlways = createMemo(() => terminalPermissionDetails(props.request)?.always)
   const canAlways = createMemo(
     () =>
       (computer()?.canAlways ??
@@ -245,6 +246,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
           body={
             <Switch>
               <Match when={computer()}>{(details) => <TextBody title={details().alwaysDescription} />}</Match>
+              <Match when={terminalAlways()}>{(description) => <TextBody title={description()} />}</Match>
               <Match when={props.request.always.length === 1 && props.request.always[0] === "*"}>
                 <TextBody title={"This will allow " + props.request.permission + " until Vector is restarted."} />
               </Match>

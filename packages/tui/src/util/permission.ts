@@ -182,6 +182,10 @@ const TERMINAL_SIGNALS = new Map([
  * new title included), and the text and keys exactly as they would be sent, so Allow is never given for input the user
  * has not seen. With the shell sandbox on, an ask to run outside it shows the command and the engine's reason, not the
  * bare platform its pattern holds. Every string from the metadata passes sanitizeTerminalText, line by line.
+ *
+ * `always` is what the Always step says an "always" would approve, where the pattern alone does not say it: one for a
+ * terminal the agent did not open covers every action on that terminal, and one for a command outside the sandbox
+ * covers every later command, since its pattern is the platform alone.
  */
 export function terminalPermissionDetails(request: { permission: string; metadata: Record<string, unknown> }) {
   const text = (key: string) => {
@@ -197,6 +201,10 @@ export function terminalPermissionDetails(request: { permission: string; metadat
           ? "Run a command outside the shell sandbox"
           : "Open a terminal outside the shell sandbox",
       lines: [...(command !== undefined ? [`$ ${command}`] : []), ...(reason ? [reason] : [])],
+      always:
+        request.permission === "unsandboxed_shell"
+          ? "This will let every later command that cannot be sandboxed run outside the shell sandbox without asking, until Vector is restarted."
+          : undefined,
     }
   }
   if (request.permission !== PermissionPolicy.TERMINAL && request.permission !== PermissionPolicy.TERMINAL_INPUT) return
@@ -212,6 +220,7 @@ export function terminalPermissionDetails(request: { permission: string; metadat
     return {
       title: terminal ? `Use terminal ${terminal}` : "Use a terminal the agent did not open",
       lines: line ? [line] : [],
+      always: `This will let the agent read, wait on, resize, rename or close ${terminal ? `terminal ${terminal}` : "this terminal"}, and stop the program in it, without asking, until Vector is restarted.`,
     }
   }
   const typed = text("text")

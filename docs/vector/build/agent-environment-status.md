@@ -110,9 +110,11 @@ Every other point read holds; each is listed under its angle with what was read 
   The permission's text (`permission-policy.ts:124-128`, app `i18n/en.ts:1312`) names reading, waiting, resizing and
   closing. An "always" given for reading a terminal also covers interrupting, terminating or killing its program.
   Closing is under the same permission already, so no new power. Proposal: name signal and rename in both texts.
-- Fixed on branch `audit-app-fixes`: the ask's metadata now carries the signal and the new title, the app's prompt
-  shows them (interrupt, terminate or kill; the new name), and the permission's text in the schema, the app and the
-  TUI names signal and rename and says that one "always" covers them all.
+- Fixed on branch `audit-app-fixes`: the ask's metadata now carries the signal and the new title, and the app's
+  prompt and the TUI's show them (interrupt, terminate or kill; the new name). The permission's text in the schema and
+  the app names signal and rename and says that one "always" covers them all for that terminal. The TUI has no text
+  for the permission; its Always step says the same for the terminal asked about, in place of the bare `other:<id>`
+  pattern.
 
 ### S6. Guarded typing on a failed focus check (low, proposal)
 
