@@ -3,6 +3,8 @@ import { PromptTrust } from "@/config/prompt-trust"
 import { Flag } from "@vectordevai/core/flag/flag"
 import { Provider } from "@/provider/provider"
 import * as InstanceState from "@/effect/instance-state"
+import { InstanceRef } from "@/effect/instance-ref"
+import { InstanceStore } from "@/project/instance-store"
 import { Redaction } from "@vectordevai/core/redaction"
 import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { RequestOwner } from "@vectordevai/server/request-owner"
@@ -73,7 +75,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect, once no
     // work runs there. Settings changed since the status was last read are not approved and nothing reloads: the reply
     // says untrusted, for the settings as they are now, which the next approval covers. Changed settings approved before
-    // reload as an approval does.
+    // reload as an approval does, and so does every other loaded folder the approval covers.
     const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* () {
       if (Flag.VECTOR_PURE) return yield* new HttpApiError.BadRequest({})
       const approved = yield* configSvc
@@ -83,6 +85,25 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       if (!approved) return status
       const ctx = yield* InstanceState.context
       yield* markInstanceForDisposal(ctx, { idle: true })
+      // Other folders of the workspace, such as a session in a subfolder of the repository, share the approval but loaded
+      // their settings untrusted too. They reload as this one does: each now reports trusted, so no client offers them
+      // the approval that would.
+      const store = yield* InstanceStore.Service
+      yield* Effect.forEach(
+        (yield* store.loaded()).filter((other) => other.directory !== ctx.directory),
+        (other) =>
+          configSvc.trust().pipe(
+            Effect.provideService(InstanceRef, other),
+            // A folder whose status cannot be read keeps what it loaded, rather than failing the approval just recorded.
+            Effect.catchDefect(() => Effect.succeed(undefined)),
+            Effect.flatMap((covered) =>
+              covered?.workspace === status.workspace && covered.trusted && covered.ignored
+                ? markInstanceForDisposal(other, { idle: true })
+                : Effect.void,
+            ),
+          ),
+        { discard: true },
+      )
       // The reply goes out before the reload. An idle folder reloads with the trusted settings right after it; a busy one
       // keeps ignoring them until its work ends, which the reply says.
       if (yield* GlobalLifecycle.working(ctx)) return status

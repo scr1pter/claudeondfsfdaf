@@ -1,4 +1,5 @@
 import { afterEach, describe, expect } from "bun:test"
+import fs from "fs/promises"
 import path from "path"
 import { Server } from "../../src/server/server"
 import { Effect, Fiber } from "effect"
@@ -198,6 +199,40 @@ describe("config HttpApi", () => {
       yield* Fiber.join(disposed)
       expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
       expect((yield* request("/config")).body.model).toBe("test/project-model")
+    }),
+  )
+
+  // A session in a subfolder shares its repository's approval but loads its own instance. Approving from the repository
+  // reloaded only the repository's, so the subfolder said trusted but ignored with no reload coming and no client
+  // offering the approval that would have reloaded it.
+  it.live(
+    "approving trust reloads the other loaded folders of the same repository",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({
+        git: true,
+        config: { model: "test/project-model", formatter: false },
+        trusted: false,
+        init: (dir) => fs.mkdir(path.join(dir, "sub")),
+      })
+      const request = requestIn(tmp.path)
+      const sub = requestIn(path.join(tmp.path, "sub"))
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* sub("/config/trust")).body).toMatchObject({ workspace: tmp.path, trusted: false, ignored: true })
+      expect((yield* sub("/config")).body.model).not.toBe("test/project-model")
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      const subDisposed = yield* waitDisposed(path.join(tmp.path, "sub")).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      expect(yield* request("/config/trust", { method: "POST" })).toMatchObject({
+        status: 200,
+        body: { trusted: true, ignored: false },
+      })
+      yield* Fiber.join(disposed)
+      yield* Fiber.join(subDisposed)
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      expect((yield* sub("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* sub("/config")).body.model).toBe("test/project-model")
     }),
   )
 

@@ -14,8 +14,9 @@ type MarkedInstance = {
 
 // Disposal is requested by an endpoint handler, but must run from the outer
 // server middleware after the response has been produced. The original Request
-// object is the stable handoff key between those two phases.
-const disposeAfterResponse = new WeakMap<object, MarkedInstance>()
+// object is the stable handoff key between those two phases. A handler may mark
+// more than one folder, such as every folder a trust approval covers.
+const disposeAfterResponse = new WeakMap<object, MarkedInstance[]>()
 
 const mark = (ctx: InstanceContext, idle = false) =>
   Effect.gen(function* () {
@@ -33,7 +34,7 @@ export const markInstanceForDisposal = (ctx: InstanceContext, options?: { idle?:
     return yield* HttpEffect.appendPreResponseHandler((request, response) =>
       Effect.sync(() => {
         // The response is sent before disposeMiddleware performs the teardown.
-        disposeAfterResponse.set(request.source, marked)
+        disposeAfterResponse.set(request.source, [...(disposeAfterResponse.get(request.source) ?? []), marked])
         return response
       }),
     )
@@ -54,10 +55,15 @@ export const disposeMiddleware: HttpMiddleware.HttpMiddleware = (effect) =>
     const marked = disposeAfterResponse.get(request.source)
     if (!marked) return response
     disposeAfterResponse.delete(request.source)
-    yield* Effect.uninterruptible(
-      marked.bridge.run(
-        marked.idle ? GlobalLifecycle.disposeWhenIdle(marked.store, marked.ctx) : marked.store.dispose(marked.ctx),
-      ),
-    ).pipe(Effect.catchCause((cause) => Effect.logWarning("instance disposal failed", { cause })))
+    yield* Effect.forEach(
+      marked,
+      (item) =>
+        Effect.uninterruptible(
+          item.bridge.run(
+            item.idle ? GlobalLifecycle.disposeWhenIdle(item.store, item.ctx) : item.store.dispose(item.ctx),
+          ),
+        ).pipe(Effect.catchCause((cause) => Effect.logWarning("instance disposal failed", { cause }))),
+      { discard: true },
+    )
     return response
   })
