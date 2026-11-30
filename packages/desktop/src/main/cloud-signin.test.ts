@@ -51,6 +51,7 @@ mock.module("./store", () => ({
 }))
 
 const {
+  cancelCloudProviderConnect,
   connectCloudProvider,
   disconnectCloudProvider,
   getSupabaseManagementToken,
@@ -252,6 +253,26 @@ describe("one-click sign-in through Vector's broker", () => {
     expect(vault).not.toContain(MANAGEMENT_TOKEN)
     expect(vault).not.toContain("fixture-refresh-token")
     expect(vault).not.toContain(REGISTRATION.VECTOR_SUPABASE_CLIENT_SECRET)
+  })
+
+  test("cancels a sign-in left waiting in the browser, and a late answer then connects nothing", async () => {
+    const pending = connectCloudProvider("supabase")
+    const authorize = await openedPage()
+    challenge = authorize.searchParams.get("code_challenge") ?? ""
+    cancelCloudProviderConnect("supabase")
+    await expect(pending).rejects.toThrow("Supabase sign-in was cancelled.")
+
+    // The browser comes back after all: no sign-in waits for it, so nothing is saved.
+    const callback = new URL(authorize.searchParams.get("redirect_uri")!)
+    callback.search = new URLSearchParams({
+      code: "supabase-fixture-code",
+      state: authorize.searchParams.get("state")!,
+    }).toString()
+    expect(await handleCloudOAuthDeepLinks([await callbackDeepLink(callback)], desktopRequest)).toEqual([])
+    expect(tokenRequests).toEqual([])
+    expect(await getSupabaseManagementToken(desktopRequest)).toBeUndefined()
+    // With nothing waiting, cancelling changes nothing.
+    cancelCloudProviderConnect("supabase")
   })
 
   test("signs in to Vercel on the installed team, encrypted to this desktop, and uninstalls on disconnect", async () => {

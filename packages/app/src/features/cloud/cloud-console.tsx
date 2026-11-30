@@ -339,6 +339,9 @@ export function CloudConsole(props: {
   const [providerLinks, setProviderLinks] = createSignal<CloudProviderProjectLink[]>([])
   const [providerSelections, setProviderSelections] = createSignal<Partial<Record<CloudProviderId, string>>>({})
   const [providerBusy, setProviderBusy] = createSignal<CloudProviderId | "">("")
+  // A browser sign-in waiting for its answer, and one the person cancelled while it waited.
+  const [signingIn, setSigningIn] = createSignal<CloudProviderId | "">("")
+  const [cancelledSignIn, setCancelledSignIn] = createSignal<CloudProviderId | "">("")
   const [manualTokenProvider, setManualTokenProvider] = createSignal<CloudProviderId | "">("")
   const [manualToken, setManualToken] = createSignal("")
   const [manualTokenError, setManualTokenError] = createSignal("")
@@ -659,6 +662,7 @@ export function CloudConsole(props: {
   const connectProvider = async (provider: CloudProviderId) => {
     if (!api) return
     setProviderBusy(provider)
+    setSigningIn(provider)
     try {
       const connection = await api.connections.connect(provider)
       setConnections((items) => [connection, ...items.filter((item) => item.provider !== provider)])
@@ -671,13 +675,25 @@ export function CloudConsole(props: {
         text: `${providerLabel(provider)} connected${connection.account ? ` as ${connection.account}` : ""}.`,
       })
     } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : `Could not connect ${providerLabel(provider)}.`,
-      })
+      setNotice(
+        cancelledSignIn() === provider
+          ? { tone: "info", text: `${providerLabel(provider)} sign-in cancelled.` }
+          : {
+              tone: "error",
+              text: error instanceof Error ? error.message : `Could not connect ${providerLabel(provider)}.`,
+            },
+      )
     } finally {
       setProviderBusy("")
+      setSigningIn("")
+      setCancelledSignIn("")
     }
+  }
+
+  const cancelSignIn = (provider: CloudProviderId) => {
+    if (!api || signingIn() !== provider) return
+    setCancelledSignIn(provider)
+    void api.connections.cancel(provider)
   }
 
   const openManualToken = (provider: CloudProviderId) => {
@@ -1056,7 +1072,7 @@ export function CloudConsole(props: {
                                   class="cloud-button"
                                   data-variant="primary"
                                   type="submit"
-                                  disabled={!manualToken().trim() || providerBusy() === provider}
+                                  disabled={!manualToken().trim() || providerBusy() !== ""}
                                 >
                                   {providerBusy() === provider ? "Validating…" : "Save and connect"}
                                 </button>
@@ -1126,14 +1142,23 @@ export function CloudConsole(props: {
                                     ? "Waiting for sign-in…"
                                     : `Connect ${providerLabel(provider)}`}
                                 </button>
-                                <Show when={manualTokenProvider() !== provider}>
-                                  <button
-                                    class="cloud-button"
-                                    type="button"
-                                    disabled={providerBusy() === provider}
-                                    onClick={() => openManualToken(provider)}
-                                  >
-                                    Use access token
+                                <Show
+                                  when={signingIn() === provider}
+                                  fallback={
+                                    <Show when={manualTokenProvider() !== provider}>
+                                      <button
+                                        class="cloud-button"
+                                        type="button"
+                                        disabled={providerBusy() === provider}
+                                        onClick={() => openManualToken(provider)}
+                                      >
+                                        Use access token
+                                      </button>
+                                    </Show>
+                                  }
+                                >
+                                  <button class="cloud-button" type="button" onClick={() => cancelSignIn(provider)}>
+                                    Cancel
                                   </button>
                                 </Show>
                               </Show>

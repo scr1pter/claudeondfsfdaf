@@ -1105,6 +1105,8 @@ export type ElectronAPI = {
     connections: {
       list: () => Promise<CloudProviderConnection[]>
       connect: (provider: CloudProviderId) => Promise<CloudProviderConnection>
+      /** Ends a browser sign-in `connect` is waiting on; `connect` then rejects. */
+      cancel: (provider: CloudProviderId) => Promise<void>
       connectWithToken: (provider: CloudProviderId, token: string) => Promise<CloudProviderConnection>
       disconnect: (provider: CloudProviderId) => Promise<{ revoked: boolean; detail: string }>
     }

@@ -269,6 +269,11 @@ export async function connectCloudProvider(provider: CloudProviderId): Promise<C
   return pending
 }
 
+/** Ends a browser sign-in the person gave up on, so Connections is free again; a late answer then connects nothing. */
+export function cancelCloudProviderConnect(provider: CloudProviderId): void {
+  cancelFlow(provider, new Error(`${connectionLabel(provider)} sign-in was cancelled.`))
+}
+
 export async function connectCloudProviderWithToken(
   provider: CloudProviderId,
   value: string,
