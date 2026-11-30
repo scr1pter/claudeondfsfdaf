@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
-import { PHONE_ALERT_CONTENT } from "@/components/settings-v2/notifications-model"
+import { PHONE_ALERT_CONTENT, PHONE_ALERT_WHEN } from "@/components/settings-v2/notifications-model"
 import type { Platform } from "./platform"
 import { alertTitle, resetPhoneAlerts, sendPhoneAlert, type PhoneAlert } from "./phone-alerts"
 
@@ -122,4 +122,12 @@ test("what Settings and the phone say an alert holds is what alertTitle sends", 
   for (const text of [PHONE_ALERT_CONTENT, ...sources].map((item) => item.replace(/\s+/g, " ")))
     expect(text).not.toMatch(/never (include )?your (code|prompts?)|(code|prompts?) never (show|leave)/i)
   expect(sources[0]).toContain("PHONE_ALERT_CONTENT")
+})
+
+test("Settings says alerts go only while a Vector window is open", async () => {
+  // Every alert is decided in a window (notification.tsx, ask-notifications.ts), so with every window closed none goes,
+  // even while Vector keeps running in the background.
+  expect(PHONE_ALERT_WHEN).toContain("only while a Vector window is open")
+  const settings = await readFile(path.resolve(import.meta.dir, "../components/settings-v2/notifications.tsx"), "utf8")
+  expect(settings).toContain("PHONE_ALERT_WHEN")
 })

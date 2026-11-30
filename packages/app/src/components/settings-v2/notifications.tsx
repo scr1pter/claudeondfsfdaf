@@ -7,6 +7,7 @@ import {
   DEFAULT_QUIET_HOURS,
   PHONE_ALERT_CONTENT,
   PHONE_ALERT_EVENTS,
+  PHONE_ALERT_WHEN,
   PHONE_APP_ADDRESS,
   QUIET_TIMES,
   phoneAlertsOffered,
@@ -59,7 +60,7 @@ export const SettingsNotificationsV2: Component = () => {
             <Card
               icon="share"
               title="Phone alerts"
-              description={`On your phone, open ${PHONE_APP_ADDRESS}, add it to your Home Screen (needed on iPhone), sign in with this account and turn on alerts. ${PHONE_ALERT_CONTENT}`}
+              description={`On your phone, open ${PHONE_APP_ADDRESS}, add it to your Home Screen (needed on iPhone), sign in with this account and turn on alerts. ${PHONE_ALERT_CONTENT} ${PHONE_ALERT_WHEN}`}
             >
               <Show when={platform.phoneAlerts}>
                 <For each={PHONE_ALERT_EVENTS}>
