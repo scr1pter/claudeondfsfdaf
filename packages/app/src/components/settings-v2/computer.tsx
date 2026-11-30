@@ -766,15 +766,15 @@ export function SettingsComputerV2(props: { computer: Computer.ComputerPlatform 
               </div>
             </div>
 
-            <div data-slot="computer-actions">
-              <ButtonV2
-                size="small"
-                variant="ghost"
-                onClick={() => platform.openLink(`https://vectordev.ai/docs/${Hands.DOCS}`)}
-              >
-                {t("computer.settings.docs")}
-              </ButtonV2>
-            </div>
+            <Show when={ComputerSettings.DOCS_URL}>
+              {(url) => (
+                <div data-slot="computer-actions">
+                  <ButtonV2 size="small" variant="ghost" onClick={() => platform.openLink(url())}>
+                    {t("computer.settings.docs")}
+                  </ButtonV2>
+                </div>
+              )}
+            </Show>
           </>
         )}
       </Show>

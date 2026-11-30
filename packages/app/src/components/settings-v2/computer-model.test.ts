@@ -280,6 +280,13 @@ describe("screenshot retention", () => {
   })
 })
 
+test("Settings links to How Hands works only once vectordev.ai publishes the page", async () => {
+  // The page lives in the web package; until Hands ships it is an unrouted draft, so a link would open a 404.
+  const page = new URL(`../../../../web/src/pages/docs/${Hands.DOCS}.astro`, import.meta.url)
+  const published = await Bun.file(page).exists()
+  expect(ComputerSettings.DOCS_URL).toBe(published ? `https://vectordev.ai/docs/${Hands.DOCS}` : undefined)
+})
+
 describe("app lists", () => {
   test("always-allowed rows are cleaned and dated only when the date is real", () => {
     expect(

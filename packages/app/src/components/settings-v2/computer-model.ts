@@ -2,6 +2,7 @@ export * as ComputerSettings from "./computer-model"
 
 import { Computer } from "@vectordevai/schema/computer"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
+import { Hands } from "@vectordevai/schema/hands"
 import { ComputerOnboarding } from "@/features/computer/onboarding-model"
 import type { dict } from "@/i18n/en"
 
@@ -81,6 +82,9 @@ export function status(view: View, supported: boolean): Pill | undefined {
     return { key: "computer.status.preview", kind: "preview" }
   return { key: "computer.status.ready", kind: "ready" }
 }
+
+/** How Hands works on vectordev.ai, once that page is published; until then a link would open a missing page. */
+export const DOCS_URL = Hands.DOCS_PUBLISHED ? `https://vectordev.ai/docs/${Hands.DOCS}` : undefined
 
 export function platformOf(backend: Computer.ComputerState["backend"] | undefined): Platform {
   return backend === "local-windows" ? "windows" : "macos"
