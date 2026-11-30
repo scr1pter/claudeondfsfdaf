@@ -9,6 +9,7 @@ import {
   WEB_ACCESS,
   allowHosts,
   hostOf,
+  ignoredEntry,
   list,
   sourceName,
 } from "@/features/local/local-model"
@@ -148,11 +149,13 @@ const BY: Record<Policy["allow"][number]["added_by"], string> = {
 
 /**
  * The services the user or the company allowed, each with what it sends, where it may go, the reason, who and when.
- * An entry with no hosts covers every host its source reaches, which `hosts` says.
+ * An entry with no hosts covers every host its source reaches, which `hosts` says. An entry for a source no entry opens
+ * (one for update checks saved by an earlier version) says it has no effect (`ignored`), and can still be removed.
  */
 export function allowedRows(status: Pick<LocalStatus, "policy" | "locked" | "sources">) {
   return status.policy.allow.map((entry) => {
     const source = status.sources.find((item) => item.id === entry.source)
+    const ignored = ignoredEntry(source)
     return {
       source: entry.source,
       name: sourceName(entry.source, status.sources),
@@ -162,6 +165,7 @@ export function allowedRows(status: Pick<LocalStatus, "policy" | "locked" | "sou
       by: BY[entry.added_by],
       when: entry.added_at ? new Date(entry.added_at).toLocaleDateString("en-US", { dateStyle: "medium" }) : "",
       removable: entry.added_by !== "managed",
+      ...(ignored ? { ignored } : {}),
     }
   })
 }

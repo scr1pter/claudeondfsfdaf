@@ -157,9 +157,11 @@ const KEPT_OFF: Record<string, string> = {
 const RESTRICTED = new Set<LocalSource["local"]>(["blocked", "ask-once", "allow-with-reason", "not-allowable"])
 // Downloads the engine makes itself, which POST /local/grant answers once.
 const ONCE = new Set<LocalSource["purpose"]>(["model-download", "tool-download", "plugin", "lsp-install"])
-// What no allow entry opens: with Vector Local on, automatic update checks stay off, a check you start asks each time,
-// and a company mirror is allowed.
-const NO_ENTRY = new Set<LocalSource["purpose"]>(["updates"])
+// What no allow entry opens, and what an entry saved for it before says: with Vector Local on, automatic update checks
+// stay off, a check you start asks each time, and a company mirror is allowed.
+const NO_ENTRY: Partial<Record<LocalSource["purpose"], string>> = {
+  updates: "This entry has no effect: Vector Local does not use allow entries for update checks.",
+}
 
 export const SERVER_KINDS: Record<string, string> = {
   ollama: "Ollama",
@@ -310,9 +312,7 @@ export function offInLocal(status: LocalStatus, options: { everywhere?: boolean 
     .filter((source) => source.id !== "everywhere" || options.everywhere === true)
     .map((source) => {
       // An entry saved for what no entry opens says nothing.
-      const allowed = NO_ENTRY.has(source.purpose)
-        ? undefined
-        : status.policy.allow.find((entry) => entry.source === source.id)
+      const allowed = ignoredEntry(source) ? undefined : status.policy.allow.find((entry) => entry.source === source.id)
       return {
         source,
         name: sourceName(source.id),
@@ -360,8 +360,13 @@ export function offWhy(source: LocalSource) {
 
 /** Whether the user may allow a source under Vector Local: Allow… is offered only for these. */
 export function allowable(source: LocalSource) {
-  if (source.id in KEPT_OFF || source.purpose === "unknown" || NO_ENTRY.has(source.purpose)) return false
+  if (source.id in KEPT_OFF || source.purpose === "unknown" || ignoredEntry(source)) return false
   return source.local === "blocked" || source.local === "allow-with-reason" || source.local === "ask-once"
+}
+
+/** Why an allow entry saved for `source` lets nothing through, for a source no entry opens; undefined otherwise. */
+export function ignoredEntry(source: Pick<LocalSource, "purpose"> | undefined) {
+  return source ? NO_ENTRY[source.purpose] : undefined
 }
 
 export type AllowChoices = {

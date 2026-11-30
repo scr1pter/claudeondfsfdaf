@@ -249,6 +249,20 @@ describe("allowed services", () => {
       by: "Set by your company",
       removable: false,
     })
+    expect(rows.map((row) => row.ignored)).toEqual([undefined, undefined])
+  })
+
+  test("an entry for update checks an earlier version saved says it has no effect, and can be removed", () => {
+    const rows = allowedRows(
+      status({ policy: { allow: [{ source: "updates", reason: "Stay current", added_at: 1, added_by: "app" }] } }),
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      name: "Updates",
+      reason: "Stay current",
+      ignored: "This entry has no effect: Vector Local does not use allow entries for update checks.",
+      removable: true,
+    })
   })
 })
 

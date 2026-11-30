@@ -760,6 +760,11 @@ function AllowedCard(props: {
                   {row.by}
                   {row.when ? `, ${row.when}` : ""}
                 </span>
+                <Show when={row.ignored}>
+                  <span data-slot="local-sub" data-ignored="">
+                    {row.ignored}
+                  </span>
+                </Show>
               </div>
               <Show when={row.removable}>
                 <ButtonV2
