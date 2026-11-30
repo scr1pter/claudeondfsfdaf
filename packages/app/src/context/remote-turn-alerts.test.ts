@@ -47,7 +47,12 @@ function fixture(isPhoneTurn: (ids: string[]) => Promise<boolean>, viewing?: str
   const platform = {
     platform: "desktop",
     vectorAccount: { codium: async () => listed },
-    phoneAlerts: { send: async (alert: PhoneAlert) => void sent.push(alert) },
+    phoneAlerts: {
+      send: async (alert: PhoneAlert) => {
+        sent.push(alert)
+        return { sent: true }
+      },
+    },
   } as unknown as Platform
   const choices = { event: () => true, quietHours: () => null }
   const autoAccept = { [directoryAcceptKey(DIRECTORY)]: true }

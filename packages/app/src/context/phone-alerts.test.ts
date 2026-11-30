@@ -29,7 +29,16 @@ function platform(status: ModelPlanStatus.Status | undefined, sends = true) {
         return status
       },
     },
-    ...(sends ? { phoneAlerts: { send: async (alert: PhoneAlert) => void sent.push(alert) } } : {}),
+    ...(sends
+      ? {
+          phoneAlerts: {
+            send: async (alert: PhoneAlert) => {
+              sent.push(alert)
+              return { sent: true }
+            },
+          },
+        }
+      : {}),
   } as unknown as Platform
   return { value, sent, reads }
 }
@@ -60,6 +69,17 @@ describe("sendPhoneAlert", () => {
     expect(one.sent).toEqual([])
     const web = platform(listed, false)
     expect(await sendPhoneAlert(web.value, choices(), finished, noon)).toBe(false)
+  })
+
+  test("resolves false when the computer answers that the alert did not go", async () => {
+    // As the desktop's main process answers a send it could not make (remote-notify.ts): it resolves, never rejects.
+    for (const reason of ["failed", "not-paired", "signed-out", "limited", "duplicate"]) {
+      const value = {
+        ...platform(listed).value,
+        phoneAlerts: { send: async () => ({ sent: false, reason }) },
+      } as unknown as Platform
+      expect({ reason, went: await sendPhoneAlert(value, choices(), finished, noon) }).toEqual({ reason, went: false })
+    }
   })
 
   test("sends nothing while vectordev.ai does not list phone alerts for the plan (H1), or the plan cannot be read", async () => {
