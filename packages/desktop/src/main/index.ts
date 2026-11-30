@@ -17,7 +17,7 @@ import { checkAppExists, resolveAppPath } from "./apps"
 import { CHANNEL } from "./constants"
 import { createDeepLinkQueue, launchDeepLinks } from "./deep-link-queue"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand } from "./ipc"
-import { forwardInitializationFailure } from "./initialization"
+import { forwardInitializationFailure, sidecarHealthy } from "./initialization"
 import { exportDebugLogs, initCrashReporter, initLogging, startNetLog, write as writeLog } from "./logging"
 import { parseMarkdown } from "./markdown"
 import { createMenu } from "./menu"
@@ -587,17 +587,13 @@ const main = Effect.gen(function* () {
       password,
     })
 
-    const healthy = yield* Effect.promise(() => health.wait).pipe(
-      Effect.timeout("30 seconds"),
-      Effect.as(true),
-      Effect.catch((e) =>
-        Effect.sync(() => {
-          logger.error("sidecar health check failed", e.toString())
-          hands?.engineExit()
-          if (hands) void computerLifecycle.retire(hands)
-          return false
-        }),
-      ),
+    const healthy = yield* sidecarHealthy(
+      () => health.wait,
+      (error) => {
+        logger.error("sidecar health check failed", String(error))
+        hands?.engineExit()
+        if (hands) void computerLifecycle.retire(hands)
+      },
     )
     if (sidecarsStopping) return yield* Effect.interrupt
 
