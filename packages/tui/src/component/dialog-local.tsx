@@ -267,14 +267,26 @@ export function identityLine(origin: string, changed: readonly string[]) {
   return `${new URL(origin).host} now answers as a different server (${changed.join(", ")} changed since it was added). Check it before sending prompts.`
 }
 
+/** What the check says when it got no report: the engine's reason, or that the engine did not answer. */
+export function checkFailure(error: unknown) {
+  const data = typeof error === "object" && error !== null && "data" in error ? error.data : undefined
+  const message =
+    typeof data === "object" && data !== null && "message" in data && typeof data.message === "string"
+      ? data.message
+      : undefined
+  return message ? `The check did not run. ${message}` : "The check did not run: the engine did not answer."
+}
+
 export function DialogLocalCheck() {
   const sdk = useSDK()
   const dialog = useDialog()
   const { theme } = useTheme()
   const [report, setReport] = createSignal<LocalCheckResult | undefined>()
+  const [failed, setFailed] = createSignal<string | undefined>()
   onMount(async () => {
-    const result = await sdk.client.local.check().catch(() => undefined)
-    setReport(result?.data)
+    const result = await sdk.client.local.check().catch((cause: unknown) => ({ error: cause, data: undefined }))
+    if (result.data) return setReport(result.data)
+    setFailed(checkFailure(result.error))
   })
   const mark = (status: string) =>
     status === "pass"
@@ -292,7 +304,14 @@ export function DialogLocalCheck() {
           esc
         </text>
       </box>
-      <Show when={report()} fallback={<text fg={theme.textMuted}>Checking…</text>}>
+      <Show
+        when={report()}
+        fallback={
+          <text fg={failed() ? theme.error : theme.textMuted} wrapMode="word">
+            {failed() ?? "Checking…"}
+          </text>
+        }
+      >
         {(current) => (
           <box>
             <For each={current().rows}>
