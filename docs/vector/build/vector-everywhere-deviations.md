@@ -263,7 +263,7 @@ These are current source changes, not passing evidence. Fresh focused runtime/ty
 
 The first candidate's independent re-review identified additional concrete repairs before any qualification: resolution now uses one exact mapping snapshot (including initial absence); fixed Lua programs and command batches check every declared Redis key type before their first mutation, because Redis errors do not roll back earlier writes; superseded link-code pointer CAS is enforced; native client guards run after cooldown and refresh waits immediately before platform requests; and Jira hides legacy name-only choices with remapping guidance. The owner installation GET now includes bounded `status: closing` and `nextAction: retry-disconnect` fields for its own interrupted cleanup. GET has no mutation; the existing authenticated DELETE retries using the exact authorized closing snapshot. Automated closing retries remain a scheduled/P4 integration gate rather than an asserted recovery behavior. These changes and their new poststate/race regressions are still unqualified until fresh root runtime/type checks and independent re-review.
 
-The final native review also found that two cleanup callers could let one finish/reconnect while the other's revoker was delayed. Native revocation now records a durable pending phase; only its initiating closer invokes the captured transport, with a final exact-closing `beforeRequest` proof. Another cleanup may erase local contents and credentials but retains an uncertain closing barrier, so reconnect remains refused until the original operation is confirmed or a later qualified native reconciliation resolves it. Only explicit confirmed responses permit final deletion. Unknown/failed outcomes expose `review-native-revocation`; owner retries do not blindly reissue a request or assert a confirmation from an HTTP body. Account deletion can purge local private data without an active-account adapter while retaining minimal native closure metadata. This is not a guarantee about out-of-band native reinstalls or cancellation of provider work already delivered. Process-death and uncertain native reconciliation remain P4/live gates, explicitly unimplemented rather than silently reopening authority.
+The final native review also found that two cleanup callers could let one finish/reconnect while the other's revoker was delayed. Native revocation now records a durable pending phase; only its initiating closer invokes the captured transport, with a final exact-closing `beforeRequest` proof. Another cleanup may erase local contents and credentials but retains an uncertain closing barrier, so reconnect remains refused until the original operation is confirmed or a later qualified native reconciliation resolves it. Only explicit confirmed responses permit final deletion. Unknown/failed outcomes expose `review-native-revocation`; owner retries do not blindly reissue a request or assert a confirmation from an HTTP body. Account deletion can purge local private data without an active-account adapter while retaining minimal native closure metadata. This is not a guarantee about out-of-band native reinstalls or cancellation of provider work already delivered. Process-death and uncertain native reconciliation remain P4/live gates, explicitly unimplemented rather than silently reopening authority. *2026-11-27 (EV-native-reconciliation):* process-death reconciliation of pending and interrupted closings is now built (`sweepClosing`, run by the sweep cron). One choice goes beyond the plan. Uncertain markers, and entries the pass cannot settle, move to the back of the closing index (`ZADD XX` at the sweep's time), because they stay indexed for good and would otherwise fill every 25-entry page and starve later closings. `XX` keeps an entry that its closer finished during the pass from coming back. As the plan asks, the closing pass runs after the due jobs and before the reply outbox and fails closed, so an unreadable or wrong-typed closing index answers 503 and also stops that minute's outbox posts, as a failing due-jobs pass already does; queued posts stay queued and go out once the index reads again, while their job records last. The sweep never sends a native revoke and never finalizes an uncertain marker; resolving one remains a lead/owner P4 live gate.
 
 
 ### Final local repair qualification
@@ -4139,6 +4139,7 @@ Spec §8 VE-30; §3.4 (the job states, the sweep); §3.6 "Correlation"; §3.7; �
   - **The service gate (critique, taken).** While the cloud-agents service is off (`cloudAgentsEnabled()` false) the reader answers undefined without a read, as cloud-agents-run-registration.ts does for every run reader, and the job fails at its due time (C2, C5, M24). The gate is a lazy import of model-plan-config.js, which is now in the workflow paths and the lane test's `helpers`.
   - **Account sweeps (trade-off, recorded; critique).** The jobs API, the intake and Jira's GetTask sweep an account lazily: they read no @vector record and leave an overdue run to the cron for 10 minutes, which avoids racing the cron from 30-second laptop calls. Past the grace they fail it unread (A5). So if the cron has been down for 10 minutes, a run that ended with changes is posted "failed", although it may have opened a PR. Letting sweepAccount read too (it has the sponsor) would close that, but adds a @vector read to the desktop's frequent calls for a case that needs the cron to be down; it is not built, and A5 pins today's behaviour. A job whose authority ended is the exception: no sweep reads its record, so there is nothing to wait for, and an account's sweep retires it at its due time, as the cron does and as every sweep did before EV-30 (A9; review round one).
 - **(j) Jira (critique, taken: kept off).** A Jira job must end before 50 minutes from intake, queue included (§4.4), and the laptop path caps a run at 35 minutes. An Actions run takes @vector's plan limit, up to 120 minutes, and this package's overdue rule is 135 minutes plus the grace for every platform, so a Jira Actions run could settle long after its A2A task can take a reply (the task completes at 50 minutes with "Still running on your computer", which is also wrong for Actions). The adapter's `cloudSource` therefore refuses Jira whatever the sources say (P13, M27), so lifting R-C8/R-A8 for Jira opens no Jira Actions route until a Jira run limit exists (Left open). The four guides say so.
+  *2026-11-27 (jira-actions-limit):* closed. Jira takes the Actions route once it leaves RESERVED, with a run limit on its ticket that ends the job before 50 minutes and Actions wording at 50 minutes. See "2026-11-27, jira-actions-limit".
 - **(k) Lost correlation (critique, taken: recorded and pinned).** Reconciliation is not built:
   - EV-28 settles `failed` within about 6 s of a missing link, so at 900 s `liveRun` no longer sees the run, and the run record holds no ticket hash, so the reconciliation EV-25 asked for cannot find it then.
   - **A lost start event** (the start listener failed or was frozen, or the concurrent-mint interleaving of EV-25 (d)) leaves the job `dispatched`; its run gets 404 on the body and settles `failed`, but the settle listener finds no `run:<rid>:settle`, reads that one key and moves nothing. At 900 s the job ends `not-started` and the post says "GitHub Actions did not start; check the workflow uses Codium.", which is misleading: the run did start (L7 pins it).
@@ -4436,7 +4437,9 @@ Not changed, with reasons:
 - **The review comment's App check** ((d)): equal to verifyRun's review branch (open, same-repository head and base, merge SHA, unchanged workflow blob), with the PR-number check. A lead and @vector decision.
 - **The desktop's GitHub calls are not wired** (critique): everywhere-wiring.ts passes no `githubThread` and sets `privateRepository: async () => false` and `openPr: async () => undefined`. So every production GitHub job declines `trigger-changed` after its claim, and none could push or open a PR. readEverywhereGithubThread and openEverywherePr exist and are tested (VE-10, D1), but nothing calls them. **This blocks live laptop-first.** The VE-31 acceptance rows are therefore met module by module (S1, R1, J1, D1, D2), with production wiring pending. "With no GitHub login" also cannot hold end to end: the laptop needs the login to read the thread, so with no login it declines.
 - **No GitHub platform adapter in production:** productionPlatforms (runtime.ts configuredPlatforms) has no `github` entry, so a GitHub job's settled result has no adapter and its outbox entry is re-queued each minute until the record expires. This is needed before laptop-first.
+  *2026-11-27 annotation (EV-31-RC5-status-port):* closed. configuredPlatforms has a `github` entry when the flag is on and GitHub is listed. See "2026-11-27, EV-31-RC5-status-port".
 - **The R-C5 status port:** without it github/status.ts posts nothing, so the branch-naming text in J1 reaches no GitHub thread.
+  *2026-11-27 annotation (EV-31-RC5-status-port):* closed for status comments (github/app-status.ts over A48's `status` token); server-opened draft PRs are still not built. See "2026-11-27, EV-31-RC5-status-port".
 - **The rate limit** ((h)): before R-A6 makes the route live, add githubProof's `ipLimit` and `enforceRateLimit` (cloud-agents-api.ts) after the 404 check and before `deps.verify`. Today nothing is unbounded (failed tokens never reach the store, and the per-run SET NX lasts a day, KEEP_MS.handoff), but once the route job calls it, every unauthenticated POST costs a header parse and an RS256 verify with nothing in front.
 - **App-live parity** ((d)): for the lead before R-A6.
 - **The Codium switch comes too late** (review round one): the route reads @vector's binding (a persistentStore EVAL) and writes the `handoff:<repository>:<run>` dedupe key before routeFacts reads the `everywhere` switch. Spec §3.2 step 3 puts the switches first; the flag and the platform list do answer 404 before any read, but Codium's `everywhere` switch, on this branch since EV-07 (R-C6), is read only in routeFacts. The order is VE-10's; this package makes it reachable with the flag on and `github` listed. It does not fail open (no job is created on `stop` or `no-new`), but such a handoff costs one binding read and uses up the run's dedupe key. To tighten, in a later lane package: read `ports.switch("everywhere")` before `deps.binding` and `useOnce`, and hand back on `stop` or `no-new`.
@@ -4482,6 +4485,7 @@ The change is test-only. No file under api/, packages/schema or any runtime pack
 ### Decisions
 
 - **(a) Jira has no Actions route (EV-30 (j)).** `cloudSource` refuses Jira whatever the sources say, so the Jira journey (J1) puts `jira` in the injected sources and shows that routing never looks at Actions: no binding, visibility, mode or prepare read, no ticket, presence only; the job waits Jira's 10 minutes (`TIMING.jiraQueueMs`) and ends with Jira's own text, TASK_STATE_FAILED with `renderEnd("jira-waiting", "jira")`. The brief's Jira steps 4 to 7 cannot be built until a Jira run limit exists (Left open).
+  *2026-11-27 (jira-actions-limit):* superseded. J1 now runs a Jira assignment in GitHub Actions with a run limit and ends it at 50 minutes with `jira-actions-running`. See "2026-11-27, jira-actions-limit".
 - **(b) The result has no PR link and no "checks did not run" line (EV-30 (f)).** Every reported `prUrl` is dropped, and renderResult's Actions form adds the checks line only with a link or a branch. So step 6 sends @vector's real settle a same-repository PR URL, a second, recording listener shows that @vector's notify passed it on (`{outcome, runUrl, prUrl}`), and step 7 pins the post as the outcome line alone, "Done in GitHub Actions.", with neither PR_URL nor CHECKS in any native call. The brief's checks assertion is Left open, tied to the head-branch check (the lead's).
 - **(c) No `public-repository` answer (EV-29 (e), still the lead's).** `decideRoute` never answers `public-repository`. A repository stored private and read public live is refused `no-place` when the queue is blocked too. P1 uses a computer that was never seen, so the posted text, the computer line alone, is true. P1 pins the refusal, the read counts and the absence of any ticket, never the missing "not private" sentence. The `why` itself is not observable in a journey (below, (d)): only the facts'-read row has `why.actions: "public"`; in the other two the facts read private and the refusal comes from routeJob's fallback, whose `why` is `{computer: "not-seen", actions: "none"}`. EV-29's R2 pins the facts'-read `why` directly. A fourth row makes the facts' read fail (`stubApp` throws): `liveVisibility` turns the failure into no visibility, which the policy counts as public (everywhere-policy.ts, "absent (a failed read) counts as public"), and the outcome is the facts'-read row's exactly. That is E11's other half end to end; EV-29's P6 and R3 hold it at the adapter.
 - **(d) An addition to EV-29 (e), not a new finding.** EV-29 (e) already records that `refuseJob` keeps only the code and that the posted no-place line is the generic one. The journey adds the pre-job path: intake.ts calls `adapter.refuse(trigger, decision.code)` without `why`, and the Slack, Linear and Jira adapters' `refuse` pass none to `renderRefusal`, so a refusal at intake (P1's first row) drops `why` too. The lead's question in EV-29 (e), whether to carry `why` to the reply, covers both paths.
@@ -4965,3 +4969,274 @@ the unrouted drafts.
 - **What lands.** `Sandbox.unattended` mounts a tmpfs over the canonical home folder, binds the job's checkout back writable and then makes the home read-only. HOME is an empty `/tmp/vector-unattended-home`, and PATH keeps only folders outside the home folder or inside the checkout. A linked checkout's own gitdir and its repository's shared `objects`, `refs`, `packed-refs`, `reftable`, `logs/refs`, `config`, `HEAD`, `shallow` and `info` come back read-only (`linkedGit`). They are found from the files git writes, without running git on the host, and anything unexpected binds nothing. The shell keeps the name it is known by, in its folder's canonical path (its own canonical path where that folder is hidden), and a shell the sandbox would hide either way is refused. A PATH folder reached through /run (NixOS, Guix) also comes back by that name. The checkout's `.git` marker file is bound from a copy of the bytes checked, never by its own path, so swapping it for a link after the checks binds nothing of the home; a checkout without a marker is refused. Plain `Sandbox.offline` (Web access None) and the shell tool's own sandbox are unchanged. Notes: v2-p0/cx-document-sandbox-writes.md.
 - **What stays readable inside.** The owner's repository's whole Git store: its other branches, other jobs' branches, the stash (which holds any ignored file `git stash --all` saved) and the shared config. Before this, the whole home folder was readable. Only a separate object store per job would narrow it. Object alternates (`objects/info/alternates`), submodule and LFS metadata are not bound, so git inside fails for a repository that borrows objects from another one in the home.
 - **Tests** (offline-shell.test.ts, Linux with bubblewrap; the hosted "Vector everywhere tests" job runs them): "the home plan rejects broader checkout grants and excludes inherited aliases into the host home"; "masks the canonical host home before restoring only the job checkout and keeps selected system tools"; "the private home hides sibling project files while the nested job checkout and system tools still work"; "runs the shell by its canonical path where the sandbox empties the folder it is known by, and refuses one it hides"; "binds back only a linked checkout's own gitdir and the shared Git entries it reads, and nothing for a crafted one"; "a PATH folder reached through /run also comes back by that name, as NixOS and Guix need" (root only); "git reads a linked job checkout whose repository sits in the masked home, and its metadata stays read-only".
+
+## 2026-11-27, EV-12: the 7-day sweep
+
+- **What was missing.** A job's checkout under `<data>/everywhere-worktree/<project id>/` was never removed. A failed
+  reservation left an empty folder, a failed reset or HEAD check left git's registration and the job's branch with no
+  sandbox, and a checkout the adapter's trust check refused, or a finished one, stayed with its branch and sandbox.
+  `Worktree.remove` refuses all of them since #137, so nothing could clear them.
+- **Change.** `Worktree.sweepUnattended(now)` in packages/engine/src/worktree/index.ts. Under the same `FileLock.forTree`
+  lock `createUnattended` takes, it lists the project's job folders and checks each against `git worktree list
+  --porcelain` and `git for-each-ref refs/heads/vector/ve-*`. A folder is kept while its own mtime, or any session in it
+  or in a folder below it (an instance opened in `<checkout>/sub`), changed in the last 7 days, or while it has a session other than the job's root session (no parent, a
+  `vector.unattended` mark naming this jid) and the sessions below that one. A fork copies the mark, so a copy of the
+  job's session is another session and keeps the folder. The rest goes: `worktree remove --force`, then, only if git
+  refused, the folder by hand and `worktree prune`; then `branch -D` for the job's branch in either `branchFor` form, and
+  `project.removeSandbox`. Every git call is `unattendedGit` (hooks, fsmonitor and transport off, no inherited
+  environment), run in the project's own checkout, never in the job's. A folder name that is not a jid is left alone. A
+  link, or a folder whose real path is not directly under the project's real folder for jobs, is refused, and so is a
+  project folder (or the folder for jobs) that is a link or lands outside the data folder. An instance of a job's own
+  checkout sweeps nothing.
+- **Trigger: an engine instance hook, not a desktop call.** The plan left this open. `SWEEP_HOOK`
+  (`everywhere-worktree-sweep`) is registered by the Worktree layer, as task recovery registers its own: at every
+  instance boot, with a 10-second boot wait (so a sandbox it removes is gone before the app lists them; the pass carries
+  on past it), then every 6 hours. It runs only while the user's own config has an `everywhere` block, on or off, so a
+  computer that never set up Vector everywhere does nothing. The lead may move it to the desktop wiring instead.
+- **No runner ledger check.** The plan keeps a checkout while the runner ledger lists its job as running. The ledger is
+  the desktop's private file (userData/everywhere/runner.json, outside the engine's reach), so the engine does not read
+  it. A job runs at most `COMPUTER_CAPS.minutes.max` (120 minutes), and its session changes as it runs, so a job still
+  running is always inside the 7-day window. The residual: a ledger entry a crash left behind could outlive its folder.
+  The runner's `recover()` settles such an entry as interrupted and releases it on its next start.
+- **Residuals.** Prune drops every registration whose folder is gone, not only the job's, so it runs only on the
+  by-hand path. The sweep never touches the job's reservation receipt (#153, `everywhere-worktree-reservations/<jid>.json`
+  in the state folder), so a swept jid stays refused as reserved. A checkout whose branch was switched by hand keeps that branch; only the job's own branch is
+  deleted. `branch -D` also deletes a job's branch whose commits were never pushed (the push path is still stand-ins),
+  so after 7 idle days that work has no named ref left; its objects stay until git's gc. The lead may want the sweep to
+  check the push first. `FileLock.forTree` is process-local, so two engines (the desktop's and a CLI's) sweeping at the
+  same moment can both pick the same folder: the second `worktree remove` then fails because the first already removed
+  the registration, and the second runs the repository-wide prune anyway. Prune drops only registrations whose folder
+  is gone and that are not locked, as `git gc` does later; a deterministic test needs a second process, so it is left.
+- **Tests.** packages/engine/test/worktree/unattended-sweep.test.ts (12 cases, real git, a fresh repository and data
+  folder per case): the empty reserved folder; registration plus branch with no sandbox; a made checkout no session was
+  ever opened in (as a refused trust check leaves it); the same checkout's receipt, kept, so `createUnattended` refuses
+  the swept jid (added after merging #153); an 8-day-old finished checkout with a child and a grandchild session (removed); folders and sessions changed
+  2 days ago and a folder reserved just now (kept); an owner session continued in the folder, and a fork of the job's
+  session (kept); an owner session in a subfolder of an 8-day-old checkout, fresh or old and below no job session
+  (kept; the review found these were swept, red before the fix); a job folder and a project folder that are links out of the data folder (refused, nothing outside
+  touched); hooks the repository and the job planted in `.husky` (no marker, after a positive control shows plain git
+  fires them); and the boot hook with and without an `everywhere` block. Against main's worktree/index.ts 9 of 10 fail
+  (`sweepUnattended` is not a function); the case without a block passes trivially there. Mutations, each failing one
+  case: dropping the folder mtime check, the session time check, the other-session check, the walk below the root
+  session, or the config gate; running `branch -D` through plain git; and dropping the job folder's containment (lstat
+  and real path) or the project folder's (link, name and data folder). Each containment layer alone is covered by the
+  others, so those two were mutated as a whole.
+- **Not run here.** The Windows and macOS engine shards (canonical path case, the remove lock) and the
+  vector-everywhere lane run in CI only.
+
+## 2026-11-27, jira-actions-limit: a run limit for Jira's Actions route (EV-30 (j))
+
+Closes EV-30 (j) and EV-32 (a). A Jira job must end 50 minutes after intake (§4.4). Before this, an Actions run took
+@vector's plan limit (up to 120 minutes), so `cloudSource` refused Jira whatever the sources said. Production is
+unchanged: `RESERVED` still keeps Jira out of ENABLED_SOURCES (R-C8/R-A8 is the owner's), and production still has no
+`prepareCloud` (D1, S1, P1 and P12 are unchanged).
+
+### Taken in code
+
+- **The ticket's run limit.** `CloudRunTrigger` and the ticket gain an optional `maxRunSeconds` (a whole number from
+  1). The mint passes it from the peeked ticket to `reserveBoundRun`, and RESERVE holds and charges
+  `min(longestRunMin × 60, maxRunSeconds)`. A ticket without it, and a renewal, behave as before. RESERVE's ticket
+  check admits the new field only as a whole number from 1; any other value is `corrupt` (503).
+- **The Jira limit.** `cloudSource` no longer refuses Jira. For a Jira job, `prepareCloud` (which now receives the
+  job's `receivedAt`) passes `maxRunSeconds = floor((receivedAt + jiraEndMs − dispatchStartMs − actionsPublishMs −
+  now) / 1000)`, capped at `jiraRunMs`. With less than `jiraActionsMinRunMs` (5 minutes) left, or a bad `receivedAt`,
+  it answers no Actions route before any read. At intake this gives 20 minutes. Other platforms' tickets carry no
+  limit.
+- **The due time and the ending.** `dueOf` makes a Jira Actions run due at `min(startedAt + 135 min, receivedAt + 50
+  min)`. Then the sweep settles it with @vector's recorded outcome if the cron read one; otherwise it ends `expired`
+  with the new ending `jira-actions-running`, with no grace, whichever sweep runs. `not-started` is unchanged.
+- **The text.** `ENDINGS` gains `jira-actions-running`: "Still running in GitHub Actions; the draft pull request will
+  appear on GitHub." vectordev.ai's `JOB_ENDINGS` mirrors it. The A2A route's 50-minute fallback picks it for a running
+  Actions job and for a job the sweep already ended with it. The Jira task reads COMPLETED for that ending, as the
+  fallback writes it, not FAILED.
+
+### Deviations from the plan
+
+- **The publish margin is 15 minutes,** `TIMING.actionsPublishMs`, the workflow's publish job timeout
+  (`GithubAgents.TIMEOUT_MIN.publish`; P13 pins the two equal). The limit counts from `prepareCloud`, not from the start
+  hook, so the ticket's 900 s window stays subtracted.
+- **The ending's state is `expired` (outcome `expired`),** not `failed`: the run may still open its draft pull
+  request. The plan named no state.
+- **Two small changes the plan did not list:** `jiraJobState` maps the new ending to COMPLETED (jira/render.ts), and
+  the A2A fallback also reads an ended job's ending. Without them the cron's post read FAILED, and a poll after the
+  sweep but before the post said "Your computer did not pick this up in time".
+- **The four owner guides' sentence** "Jira stays out of Actions even then…" now says Jira's Actions run has a limit
+  once Jira is allowed.
+
+### Tests
+
+- schema: everywhere.test.ts (the ticket window, the shortest run and the publish job fit in 50 minutes);
+  everywhere-policy.test.ts (the new text, which differs from the laptop texts).
+- cloud-agents-start.test.ts: the ticket keeps the limit; the mint's deadline and reservation follow it; a longer limit
+  or none keeps the plan's 45 minutes; bad values are refused 400; RESERVE refuses a limit rewritten after the peek.
+- cloud-agents-ledger.test.ts: the reserve holds and charges the smaller cap; bad limits are 400.
+- everywhere-cloud-adapter.test.ts: P13 flipped (Jira routes with a limit inside 50 minutes, time spent counts, at
+  most 35 minutes, other platforms carry none); P14 refuses with less than 5 minutes left and reads nothing.
+- everywhere-jobs.test.ts: A10 (due at 50 minutes, `jira-actions-running` with no grace, a read outcome still
+  settles, Slack unchanged); A11 (an account's own sweep ends it at its due time).
+- everywhere-jira-a2a.test.ts: the 50-minute text for an Actions job, also after the sweep ended it.
+- everywhere-journey-actions.test.ts J1: the Jira journey through the Actions route to the 50-minute end.
+- Each new case is red on origin/main's code. Mutations: dropping RESERVE's limit check, the 5-minute refusal or the
+  COMPLETED mapping each fails its test.
+
+### Left open
+
+- **The wording** "Still running in GitHub Actions; the draft pull request will appear on GitHub." should get a lead
+  glance.
+- **R-C8/R-A8** for Jira stays the owner's.
+
+### Review round one (2026-11-27)
+
+- **The Jira task's text before and during the run (wrong, taken).** A dispatched Jira Actions job maps to SUBMITTED,
+  so `jiraTask` said "Received your request. Waiting for your computer." until the start hook, up to 900 s, and
+  "Reading the code" once it ran, since an Actions run reports no milestone. `jiraTask` now answers an Actions job
+  with no milestone, SUBMITTED or WORKING, with the existing step text `renderMilestone("actions")`, "Running in
+  GitHub Actions", as Slack and Linear post. J1 checks the polled text after the dispatch, after the start and just
+  before 50 minutes; it was red without the fix.
+- **Jira's help (minor, taken).** `renderHelp("jira")` now says "It runs on your computer (or in GitHub Actions) and
+  opens a draft pull request.", as Slack's and Linear's do (everywhere-policy.test.ts pins all three). That wording
+  promises a route that is still off, so the Jira guide gains the same go-live gate as Slack's and Linear's, the docs
+  tripwire covers Jira too, and the handoff's wording item names Jira. Part of the lead's wording glance.
+- **RESERVE caps by the ticket itself (minor, taken as hardening).** RESERVE took the limit only from the mint's
+  peek. It now also caps a fresh reservation at the stored ticket's `maxRunSeconds`. Only the server writes a ticket
+  and SET NX keeps it, so this changes nothing today. A cloud-agents-start case rewrites the ticket to a shorter limit
+  after the peek and sees the shorter deadline; it was red without the cap.
+- **Publish queue time (recorded).** The 15-minute publish margin is the publish job's `timeout-minutes`, which does
+  not count the runner's queue time, so a result can arrive after 50 minutes. The Jira job still ends at 50 minutes,
+  because the sweep ends it then whatever the run does.
+
+## 2026-11-27, EV-25: the cron finds a settled Actions run's pull request itself
+
+Base: origin/main `6cb6020a5`. Branch `pr-settle-link`. Closes "No pull request reaches the settle listener in
+production" (EV-25's Left open) and EV-30's "head-branch check" by the handoff's second option: the server finds the
+pull request itself. The publish job still holds no run token, and the engine's reported `prUrl` is still dropped at
+the settle and never posted unchecked. Everything stays dark while VECTOR_EVERYWHERE_ENABLED is off: the sweep answers
+`enabled: false` first, and no listener is registered.
+
+### Taken in code
+
+- **One branch rule.** `GithubAgents.resultBranch` (packages/core/src/github-agents.ts) is the publish job's own rule,
+  now called by github.publish.ts. `notifyRunSettle` adds `branch` to `RunEnd` for a `workflow_dispatch` record only,
+  from the record's run id and attempt.
+- **The settle keeps a window.** The settle listener passes the branch for a `changes` or `draft` run only (a draft run
+  keeps its work as a draft pull request). `settleDispatched` then writes `run:<rid>:pr` (the branch, 30 minutes) and
+  the job's place in `jobs:prs`, before its fenced transition. The job's end does not erase them; account erase does.
+  The settle's own result and post are unchanged.
+- **The read.** `runPullRequest(binding, { repositoryId, branch })` in github-app.ts checks the installation, mints a
+  `pull_requests: read` token, reads the repository's default branch (it must still be the binding's), lists
+  `pulls?head=<owner>:<branch>&state=all`, revokes the token, and answers only `runPullRequestOf`'s match. Any failed
+  read answers none. `createActionsPullRequest` reaches it only through the sponsor's own installed binding.
+- **The attach.** `attachPullRequest` writes `result.prUrl` only on that run's settled Actions job of the link's
+  repository, once, while `run:<rid>:pr` lasts, and queues the job on the reply outbox in the same script
+  (`ATTACH_PR_SCRIPT`). It waits while a post of the job holds its post lock, and `events.ts` now renders the record it
+  reads under that lock, so a link that lands between a settle and its post is posted, not lost.
+- **The sweep.** The per-minute cron runs `sweepPullRequests` after the due jobs and after the reply outbox, so a slow
+  GitHub never holds back a reply (not under `stop`). It starts no ask once 20 s (PR_SWEEP_MS) have passed since the
+  sweep began, and asks about at most 20 jobs. `jobs:prs` is scored by when a job was settled or last asked about, so
+  the longest waiting go first and each job asked moves behind the rest: old windows that keep answering none never
+  starve a newer settle, and the jobs a short sweep left are first the next minute. A job whose window ended, that has
+  a link, or that ended another way leaves the index; one not asked about for a whole window leaves it unread. A link
+  found is posted by a second pass of the outbox in the same run. The extra GitHub reads are in the cron, never in the
+  5 s settle listener.
+- **The follow-up post** goes through each adapter's existing result rendering (`renderResult` with `prUrl`). Slack edits
+  the thread's result message to add the link and does not resend the private copy. Linear adds the link to the
+  session's external links and posts the result with the link as its own activity (`pullRequestActivityId`), since an
+  activity id cannot be posted twice. GitHub and Jira jobs never take the Actions route, so they are unchanged.
+
+### Disagreements and choices
+
+- **The author rule.** The handoff plan said the pull request's author must be "the App's own login". On a ticket
+  dispatch the publish job never uses App credentials (`!dispatchedByBot` in github.publish.ts), so the author is
+  `github-actions[bot]`. A check for the App's bot alone would never match. `runPullRequestOf` accepts the two logins
+  the publish job writes as, `github-actions[bot]` and `<slug>[bot]`, with type `Bot`. GitHub keeps `[bot]` logins for
+  apps, so no person can hold one. After review, the pull request's body must also carry the run's own
+  `<!-- vector:rid <rid> -->` marker, which github.publish.ts writes when VECTOR_RUN_ID is set (always, for a Codium
+  dispatch). That is Ship Desk's existing rule for a `github-actions[bot]` pull request (ops.ts, ship-desk.ts), and it
+  only narrows what matches. Another GITHUB_TOKEN workflow of the same repository could still copy the branch name and
+  the rid, both visible in the Actions UI; that needs write access to the repository, and the link still points into
+  it. **Needs the lead's sign-off before merge:** accepting `github-actions[bot]` at all, against the plan's "the App's
+  own login".
+- **Exactly one match.** Two pull requests that both pass the check answer none rather than a guess.
+- **Not built (optional in the plan):** the App's `pull_request.opened` webhook path, and using the reported `prUrl`
+  as a hint. The sweep alone covers the window.
+- **Not covered:** a run the cron settles from @vector's record after its longest run (EV-30) gets no window, and a
+  re-run whose publish attempt differs from the run's attempt names another branch; both post no link, which fails
+  closed.
+- **For the lead, copy:** a `draft` run maps to the Actions outcome `failed` (ACTIONS_OUTCOME, unchanged), and it now
+  gets a window. Its follow-up reads "The run in GitHub Actions failed." then "[Draft pull request](...)", and Linear
+  posts it as an `error` activity, although the run kept its work as a draft pull request. Kept as built: a clearer
+  line needs a new outcome in everywhere-policy.ts, which is copy.
+
+### Tests (all fakes; red on the old source)
+
+- `github-app.test.ts`: `runPullRequest` over the App fixture finds the publish job's pull request with one revoked
+  read token and the exact query; it refuses a fork, another branch, a person, a person named like the bot, another
+  bot, another base, a base in another repository, a non-numeric number, a body with no marker, no body, another run's
+  marker and two markers; two matches, a failed read, a moved default branch (also for a pull request into the new
+  one), another repository, a suspended binding and a missing installation answer none; another App's, a suspended or
+  another account's installation answers none with no token minted.
+- `everywhere-jobs.test.ts` P1 to P7 and one Valkey case: the window, the fenced and idempotent attach that leaves
+  laptop jobs alone (one carrying the run's rid included), the lock wait, the sweep's index and its unread trim, the
+  rotation (21 watched jobs: the 21st is asked the next minute), the time bound, and account erase.
+- `everywhere-sweep.test.ts`: under `stop` the reader is never called; with a reader that takes 15 s an ask, every
+  queued reply posts before GitHub is first asked and the third ask never starts.
+- `everywhere-cloud-adapter.test.ts` K1 to K5: only `changes` and `draft` keep a window; the cron finds the pull request
+  and posts once; nothing is posted for a wrong pull request or after the window; the reader asks only through the
+  sponsor's installed binding; a post that read the job before its link landed posts the link.
+- `everywhere-journey-actions.test.ts`: the Slack and Linear journeys (and their Valkey runs) now expect no post when
+  GitHub lists a pull request on another branch, then one follow-up with the link after the publish fake opens the
+  run's own. Jira never takes the Actions route (EV-30 (j)), so its journey is unchanged.
+- `cloud-agents-start.test.ts` expects the new `branch` on a dispatch run's settle; `github-agents.test.ts` pins
+  `resultBranch`.
+- Mutations, each caught: the post's re-read, the Linear activity kind, the sweep call, the bot check, the listener's
+  outcome gate, the script's lock check and the settle's branch pattern. After review, also each of the installation's
+  app id, account and suspension checks, the moved-default check, the attach's route check, the marker check, the
+  reader's rid gate, the sweep's `stop` gate, its outbox order, its time bound, its second outbox pass, the index
+  rotation and the index trim.
+
+## 2026-11-27, EV-31-RC5-status-port: the App's GitHub status comments (R-C5, status half)
+
+### What changed
+
+- **api/_lib/github-app-server.ts (Codium-owned, A48).** A fourth token kind, `status`: `issues: write` and `metadata: read`. Its client's `write` takes only `POST /issues/{n}/comments` and `PATCH /issues/comments/{id}` (STATUS_WRITES, anchored, with the method checked), and it sends no GraphQL, because an `issues: write` token could otherwise mutate through GraphQL past the path list. `revert` writes exactly as before; `check` and `ship` still cannot write. The header comment lists four kinds.
+- **api/_lib/everywhere/github/app-status.ts (new).** `createAppStatusPort({ fetcher?, configuration?, now? })` returns a `GithubStatusPort`. Each call runs `withRepositoryToken` with purpose `status` and reason `everywhere-status`, so the token is minted for the one repository, revoked when the call ends and recorded in the sponsor's App audit log. `comment` and `editComment` write with the audit `{ kind: "status-comment", number }`. `findOwnComment` pages `GET /issues/{n}/comments?per_page=100` for at most 10 pages and returns the first comment whose `performed_via_github_app.id` is this App's id, whose `user.type` is `Bot` and whose body ends with the exact marker. A person's comment quoting the marker, through the App or not, another App's bot, or the App's comment for another job never matches.
+- **api/_lib/everywhere/github/status.ts.** The port's calls take a target, `{ account, repositoryId, repository, installationId?, issue }`, built from the job: the sponsor (the audit's account), the repository's id and full name, the installation from `github:<id>`, and the issue or pull request number. A `not-installed` or `refused` failure skips a progress post quietly (the lock is released, no throttle is set); a terminal post still throws, so the outbox retries it.
+- **api/_lib/everywhere/runtime.ts.** `productionHandoffDeps` adds `status` only when the App is switched on for this server (review round one: `VECTOR_GITHUB_APP_ENABLED` is `true` and `VERCEL_ENV` is production or unset, githubAppConfiguration's first check), inside the existing flag-off early return, and is typed as the handoff's deps. `configuredPlatforms` gains `github: createGithubAdapter({ context, status })` when the flag is on and GitHub is listed; `productionPlatforms` passes the same App port. The port is built only inside that branch, so with the flag off the App settings are not read.
+- **.github/workflows/vector-everywhere.yml.** github-app-server.ts joins the lane's paths, as everywhere-lane.test.ts requires for every file the everywhere code imports.
+- **Tests.** test/github-app-status.test.ts (4 cases; test/ops-fixture.ts's fake GitHub gained issue comments and an `issues` permission check): the token asks for exactly the status permissions, creates and edits one comment and is revoked and audited; 16 other writes and both GraphQL forms are refused before they are sent; it reads its issue's comments; `revert` still writes elsewhere and `check` and `ship` cannot write a comment. packages/web/test/everywhere-github-app-status.test.ts (11 cases, a fake fetch for GitHub and the audit store): only the App's own marker comment is found, across pages and within the page bound; a progress post creates the App's comment beside a person's copy of the marker, then edits it in place no more than every 30 s through githubStatus; a lost id is found again by the App's marker; a terminal post throws while GitHub is unavailable and on a missing or refusing App, while a progress post is quiet for those two; the runtime cases (flag off: `{}`, no App read, no platforms; flag on: `status` only with the App; GitHub listed: a `github` adapter built with the port). The two older fakes in everywhere-github.test.ts and everywhere-github-live.test.ts take the target argument.
+
+### Decisions
+
+- **No draft-PR half.** The plan keeps `pull_requests` only if server-opened draft PRs are built. They are not (the desktop opens them with the user's login, and nothing calls a server-side open yet), so the token has Issues and Metadata only and STATUS_WRITES has no `POST /pulls`.
+- **The job's account and installation are passed, not looked up.** The plan preferred passing the job's account and full name; the installation id from the job's `github:<id>` is passed too, which saves the lookup by name. A malformed installation falls back to the lookup by full name.
+- **The quiet progress skip is in status.ts, not the port.** A port that skipped quietly would still have to return a comment id; status.ts can return before it records any id or throttle. Only GithubServerError's `not-installed` and `refused` are quiet, and only for progress.
+- **The edit is not preceded by an ownership read.** The edited id is the one status.ts stored after its own post, or the one findOwnComment matched by App id, bot and marker.
+- **Beyond the brief:** STATUS_WRITES' GraphQL refusal and the lane path, both needed to keep the allowlist strict and the lane test green.
+
+### Mutations
+
+19, all red: dropping the App-id, bot or marker check (or `endsWith` to `includes`); one page past the bound; dropping the quiet skip, making it terminal too, or not quiet for `refused`; unwiring the `github` adapter or the handoff's `status`; reading the App settings before the flag check; dropping the method check, either path's start anchor or the POST path's end anchor; allowing status GraphQL; letting `status` write anywhere; adding `pull_requests`; taking `revert`'s writes away; and not passing the installation id.
+
+### Safe by default
+
+- Flag off: productionHandoffDeps is `{}` and configuredPlatforms builds no `github` adapter, so nothing reads the App settings and nothing is posted, as before.
+- Flag on without the App switched on for this server: no port; the `github` adapter's terminal post fails with GITHUB_STATUS_UNAVAILABLE and the outbox retries it, as a GitHub job's result did with no adapter. With the App switched on but a setting missing or malformed, the port's first call fails `not-installed`: quiet for progress, retried by the outbox for a result.
+- Production laptop-first is still off: every @vector binding says `laptopFirst: false` until R-A6 and Q13, so no production job reaches these posts.
+
+### Left open
+
+- Server-opened draft PRs (R-C5's other half), with `pull_requests: write` and a `POST /pulls` with `draft: true` in STATUS_WRITES, if a desktop with no GitHub login should still get a PR.
+- The desktop's GitHub calls (EV-31-desktop-github-calls).
+- Codium's owners should be told that github-app-server.ts has a fourth token kind, audited in its own log (review round one, below), and may rule on whether status tokens should share `ops:audit:<account>` instead.
+- An issue deleted or transferred after its job started: the new comment's POST fails too, so the result is retried until the job record expires, as with any other refusal of a terminal post.
+
+### Review round one (2026-11-27)
+
+- **A deleted status comment blocked the result.** status.ts edited the stored (or found) id, and a 404 surfaced as `missing`, which nothing caught, so every outbox retry failed. Now a `missing` edit counts as no comment: status.ts posts a new one and keeps its id. Test: everywhere-github-app-status.test.ts "a status comment deleted after its post is posted again" (red without the fix: `GitHub missing (404)`).
+- **Status tokens crowded the App audit log.** Each port call mints a token and each token writes two entries; a job writes about 10 to 14, so a busy sponsor would push Release Guard's and Ship Desk's entries out of `ops:audit:<account>` (200 entries) within a day. Of the reviewer's three options, status tokens now have their own log, `githubStatusAuditKey` (`ops:status-audit:<account>`, the same 200 entries and 90 days), chosen over fewer tokens per post because even one token per post fills a shared log on a long job. `readGithubAudit` takes the key as an optional fourth argument; eraseAccountOpsRecords (ops-incidents.ts, Codium-owned) deletes the new key in both modes. hosted-ops.md's audit paragraph and codium-a48-release-guard-notes.md have the note. Test: test/github-app-status.test.ts "status tokens are audited apart" (a check token's entry survives 100 status tokens, the status log holds them, erasure removes it; red without the fix: the check entry was pushed out, and red with the erasure line removed).
+- **Cold start.** runtime.ts loaded github-app.js (with github-oidc.js, jose, effect and packages/core) on every everywhere route. app-status.ts now imports github-app-server.js and github-app.js on its first call, status.ts imports it only once a post has failed, and runtime.ts's gate is a static settings check. Test: test/api-module-loading.test.ts "Vector everywhere routes load the GitHub App modules only on first use" (every route under api/everywhere, api/slack, api/linear and api/jira; red before: 12 routes reached all three modules). The body route is left out: it reached github-app.ts through its run token (codium-perks.ts) before this package, as on main.
+- **The post lock's bound.** events.ts said platform requests are bounded below its 60 s lock. A GitHub App post is not when GitHub is slow, so the comment now says so. The cost of one post: each token is two store EVALs (the audit), one RS256 signature and three GitHub requests (mint, the scope check, revoke), plus the call's own requests, each up to 8 s. A first post is two tokens (find, then comment) and 8 to 17 GitHub requests; a later edit is one token and 4. Its own 120 s status lock keeps a second post out, and a comment posted but not recorded is found again by its marker. postPending's batch of up to 200 jobs pays this per GitHub job. Not bounded further here: fewer pages would miss a lost comment on a busy thread, and one token per post needs a port change.
+
+### Deferred verification
+
+vector-everywhere.yml, typecheck.yml, test.yml (root test/, including release-guard and ship-desk) and vector-codium.yml (github-app-server.ts is Codium-owned) on the pull request branch. Locally each touched test file passed on its own, and the API (`bun typecheck --project ../../tsconfig.json` from packages/engine) and packages/web typechecks passed.

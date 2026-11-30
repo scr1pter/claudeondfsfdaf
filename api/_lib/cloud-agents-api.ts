@@ -416,6 +416,7 @@ export function createCloudAgentsApi(
         now: reservedAt,
         ...(trigger ? { trigger } : {}),
         ...(ticket ? { consumeKey: ticket.key } : {}),
+        ...(ticket?.maxRunSeconds === undefined ? {} : { maxRunSeconds: ticket.maxRunSeconds }),
         ...(renewal ? { renewalJti: renewal.jti } : {}),
       },
       store,

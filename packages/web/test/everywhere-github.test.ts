@@ -141,9 +141,9 @@ function statusPort() {
   const comments = new Map<number, string>()
   let edits = 0
   const port: GithubStatusPort = {
-    findOwnComment: async (_repository, _issue, marker) => [...comments].find(([, body]) => body.includes(marker)) ? { id: 700 } : undefined,
-    comment: async (_repository, _issue, body) => { comments.set(700, body); return { id: 700 } },
-    editComment: async (_repository, id, body) => { edits++; comments.set(id, body) },
+    findOwnComment: async (_target, marker) => [...comments].find(([, body]) => body.includes(marker)) ? { id: 700 } : undefined,
+    comment: async (_target, body) => { comments.set(700, body); return { id: 700 } },
+    editComment: async (_target, id, body) => { edits++; comments.set(id, body) },
   }
   return { port, comments, edits: () => edits }
 }
