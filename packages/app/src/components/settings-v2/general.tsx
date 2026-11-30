@@ -155,8 +155,9 @@ export const SettingsGeneralV2: Component<{
             />
           </Card>
         </Show>
-        {/* No "Clear application cache": this browser keeps no cache Vector could clear. The theme preload drops the
-            cached theme styles on every launch (public/vector-theme-preload.js). */}
+        {/* No "Clear application cache": the only cache Vector kept in this browser, a theme's styles, is dropped on
+            every launch (public/vector-theme-preload.js). The dictation model's files are an install that Settings >
+            Vector Local shows, not a cache. */}
         <Card
           icon="reset"
           title="Local data"
