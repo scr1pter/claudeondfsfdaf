@@ -546,6 +546,7 @@ describe.skipIf(!process.env.VECTOR_TEST_REDIS_URL)("closing sweep against a rea
       }
     }
   })
+})
 
 /** EV-25: a job of `f` dispatched as an Actions run that settled with its result branch, so the sweep watches it. */
 async function watchedRun(f: ReturnType<typeof routerFixture>) {
