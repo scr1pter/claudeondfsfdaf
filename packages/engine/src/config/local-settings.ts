@@ -434,7 +434,13 @@ export async function check(input: {
       enabled: false,
       result: "off",
       rows: [
-        { layer: "switch", status: "warn", title: "Vector Local is off", detail: "Turn it on with vector local on." },
+        // Shared by the terminal, the TUI and the app, so it names no one place to turn it on.
+        {
+          layer: "switch",
+          status: "warn",
+          title: "Vector Local is off",
+          detail: "Nothing is enforced while it is off.",
+        },
       ],
     }
   const held = Config.localPending()

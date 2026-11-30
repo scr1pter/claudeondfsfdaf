@@ -179,7 +179,7 @@ export const CHECK_STATUS: Record<LocalCheckResult["rows"][number]["status"], st
 
 /** The check's verdict line. */
 export function checkVerdict(report: Pick<LocalCheckResult, "result" | "rows">) {
-  if (report.result === "off") return "Vector Local is off, so nothing is enforced. The rows say what would apply."
+  if (report.result === "off") return "Vector Local is off, so nothing is enforced. Turn it on to check each layer."
   const failed = report.rows.filter((row) => row.status === "fail").length
   const warned = report.rows.filter((row) => row.status === "warn").length
   if (failed) return `${failed} ${failed === 1 ? "layer failed" : "layers failed"}.`

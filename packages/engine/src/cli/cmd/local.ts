@@ -244,6 +244,7 @@ export const LocalCheckCommand = effectCmd({
       UI.println(`${MARKS[row.status]} ${row.title}`)
       if (row.detail) UI.println(`  ${UI.Style.TEXT_DIM}${row.detail}${UI.Style.TEXT_NORMAL}`)
     })
+    if (report.result === "off") UI.println("Turn it on with vector local on.")
     if (model)
       UI.println(
         `${model.result === "works" ? MARKS.pass : model.result === "ask" ? MARKS.warn : MARKS.fail} ${model.model}: ${model.result}${model.message ? `. ${model.message}` : ""}`,

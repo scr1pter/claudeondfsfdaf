@@ -743,6 +743,8 @@ describe("the Local API", () => {
       result: "off",
       rows: [{ layer: "switch", title: "Vector Local is off" }],
     })
+    // The app and the TUI show this row too, where the terminal's command is not how to turn it on.
+    expect(report.rows[0]?.detail).toBe("Nothing is enforced while it is off.")
   })
 
   test("Check models runs a listed model with the role's tools and records the result in the user's config", async () => {
