@@ -18,12 +18,17 @@ import { MANAGEMENT_TOKEN, startSupabaseFake } from "../../test/supabase-fake"
 const userDataPath = join(tmpdir(), "vector-cloud-signin-test")
 const stores = new Map<string, Map<string, unknown>>()
 const opened: string[] = []
+// Steps a test holds until it lets them go on: a broker route by its path, or "browser" for opening the sign-in page.
+const held = new Map<string, Promise<void>>()
+// The broker routes asked so far.
+const asked: string[] = []
 // Bun keeps a module mock for the rest of the run, so it carries every export a later test file's imports bind.
 const electron = {
   app: { getPath: () => userDataPath },
   shell: {
     openExternal: async (url: string) => {
       opened.push(url)
+      await held.get("browser")
     },
   },
   safeStorage: {
@@ -117,6 +122,8 @@ async function desktopRequest(input: string | URL | Request, init?: RequestInit)
 beforeEach(async () => {
   stores.clear()
   opened.length = 0
+  held.clear()
+  asked.length = 0
   tokenRequests.length = 0
   challenge = ""
   vercel = fakeVercel()
@@ -126,6 +133,8 @@ beforeEach(async () => {
     port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname
+      asked.push(path)
+      await held.get(path)
       if (path === "/api/cloud/oauth/status") return status.GET(request)
       if (path === "/api/cloud/oauth/start") return start.POST(request)
       if (path === "/api/cloud/oauth/callback-supabase") return createOAuthCallbackResponse("supabase", request.url)
@@ -162,6 +171,11 @@ afterEach(async () => {
   await supabase.stop()
   await rm(userDataPath, { recursive: true, force: true })
 })
+
+async function until(check: () => boolean) {
+  for (let attempt = 0; attempt < 200 && !check(); attempt += 1) await Bun.sleep(5)
+  if (!check()) throw new Error("The sign-in did not reach the step the test waits for.")
+}
 
 async function openedPage() {
   for (let attempt = 0; attempt < 200 && !opened.length; attempt += 1) await Bun.sleep(5)
@@ -273,6 +287,57 @@ describe("one-click sign-in through Vector's broker", () => {
     expect(await getSupabaseManagementToken(desktopRequest)).toBeUndefined()
     // With nothing waiting, cancelling changes nothing.
     cancelCloudProviderConnect("supabase")
+  })
+
+  test("a cancel while the sign-in starts opens no sign-in page", async () => {
+    const start = Promise.withResolvers<void>()
+    held.set("/api/cloud/oauth/start", start.promise)
+    const pending = connectCloudProvider("vercel")
+    await until(() => asked.includes("/api/cloud/oauth/start"))
+    cancelCloudProviderConnect("vercel")
+    start.resolve()
+    await expect(pending).rejects.toThrow("Vercel sign-in was cancelled.")
+    expect(opened).toEqual([])
+  })
+
+  test("a cancel while the sign-in page opens ends the sign-in", async () => {
+    const browser = Promise.withResolvers<void>()
+    held.set("browser", browser.promise)
+    const pending = connectCloudProvider("supabase")
+    await openedPage()
+    cancelCloudProviderConnect("supabase")
+    // The rejection waits for the page to open; Bun fails this test if it goes unhandled meanwhile.
+    await Bun.sleep(20)
+    browser.resolve()
+    await expect(pending).rejects.toThrow("Supabase sign-in was cancelled.")
+  })
+
+  test("a cancel while the browser's answer is checked keeps nothing, and a sign-in started again keeps waiting", async () => {
+    const pending = connectCloudProvider("supabase")
+    const authorize = await openedPage()
+    challenge = authorize.searchParams.get("code_challenge") ?? ""
+    const callback = new URL(authorize.searchParams.get("redirect_uri")!)
+    callback.search = new URLSearchParams({
+      code: "supabase-fixture-code",
+      state: authorize.searchParams.get("state")!,
+    }).toString()
+    const link = await callbackDeepLink(callback)
+    const exchange = Promise.withResolvers<void>()
+    held.set("/api/cloud/oauth/exchange", exchange.promise)
+    const answered = handleCloudOAuthDeepLinks([link], desktopRequest)
+    await until(() => asked.includes("/api/cloud/oauth/exchange"))
+    cancelCloudProviderConnect("supabase")
+    await expect(pending).rejects.toThrow("Supabase sign-in was cancelled.")
+
+    // Started again before the first answer is through: that answer neither connects nor ends the new sign-in.
+    const again = connectCloudProvider("supabase")
+    await openedPage()
+    exchange.resolve()
+    expect(await answered).toEqual([])
+    expect(tokenRequests.map((item) => item.url)).toEqual(["https://api.supabase.com/v1/oauth/token"])
+    expect(await getSupabaseManagementToken(desktopRequest)).toBeUndefined()
+    cancelCloudProviderConnect("supabase")
+    await expect(again).rejects.toThrow("Supabase sign-in was cancelled.")
   })
 
   test("signs in to Vercel on the installed team, encrypted to this desktop, and uninstalls on disconnect", async () => {
