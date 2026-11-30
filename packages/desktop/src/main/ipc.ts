@@ -14,7 +14,7 @@ import { execFile } from "node:child_process"
 import { realpath, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, shell, systemPreferences } from "electron"
-import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
+import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 
@@ -239,7 +239,7 @@ type Deps = {
   everywherePreferences: () => SidecarListener["everywherePreferences"] | undefined
   relaunch: () => void
   awaitInitialization: () => Promise<ServerReadyData>
-  consumeInitialDeepLinks: () => Promise<string[]> | string[]
+  consumeInitialDeepLinks: (contents: WebContents) => Promise<string[]> | string[]
   getDefaultServerUrl: () => Promise<string | null> | string | null
   setDefaultServerUrl: (url: string | null) => Promise<void> | void
   getDisplayBackend: () => Promise<string | null>
@@ -396,7 +396,7 @@ export function registerIpcHandlers(deps: Deps) {
 
   handle("kill-sidecar", () => deps.killSidecar())
   handle("await-initialization", () => deps.awaitInitialization())
-  handle("consume-initial-deep-links", () => deps.consumeInitialDeepLinks())
+  handle("consume-initial-deep-links", (event: IpcMainInvokeEvent) => deps.consumeInitialDeepLinks(event.sender))
   handle("get-default-server-url", () => deps.getDefaultServerUrl())
   handle("set-default-server-url", (_event: IpcMainInvokeEvent, url: string | null) => deps.setDefaultServerUrl(url))
   handle("get-display-backend", () => deps.getDisplayBackend())
