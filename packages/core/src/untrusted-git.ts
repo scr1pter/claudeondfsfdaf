@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { untrustedChildEnvironment } from "./child-environment"
 import { ProcessIsolation } from "./process-isolation"
-import { outsideRepository } from "./util/which"
+import { outsideRepository } from "./util/outside-repository"
 
 // Read-only git in a working tree Vector may not trust. A repository's own .git/config can name programs that git runs
 // on reads: core.fsmonitor on anything that looks at the index, gpg.*.program when log.showSignature is on, hooks, a
