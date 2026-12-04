@@ -231,7 +231,7 @@ test("the limits line shows the engine's limits, and nothing without them", asyn
 })
 
 // CN-12: a connected run is a background task, so the pane's empty state never shows beside one, and comes back once
-// none is listed. The helpers mirror connected-tools.spec.ts's, which another change holds.
+// none is listed. The helpers mirror connected-tools.spec.ts's.
 function reply(route: Route, body: unknown, status = 200) {
   const headers = {
     "access-control-allow-origin": "*",
