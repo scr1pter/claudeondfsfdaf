@@ -51,6 +51,12 @@ wrapper, one test file at a time from package directories with `--no-env-file --
 | CI            | `.github/workflows/vector-codium.yml` adds a `relay` typecheck and a `relay` job: `bun run dry-run` (`wrangler deploy --dry-run`), then `bun run smoke` (`e2e/relay-smoke.ts` under `wrangler dev --local` with throwaway keys). The test picker already runs `packages/relay/test/*.test.ts` and the new root test.                                                                                                                                                                                                                                                                                                                     |
 | Docs          | `docs/vector/MODEL-PLANS.md` (relay bullet, Worker settings). `docs/vector/owner-actions/remote.md` (new: KV, keys, secrets, deploy, kill flag, rotation, fair use).                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
+**3 Dec 2026, annotation to the Internal API row (EV-05, EV-06; nothing above is rewritten):** `job-offer` no longer
+answers 501. Since EV-06 it sends the API's signed offer to the account's live computers, never to a phone, and
+delivers nothing while the kill flag is set or cannot be read, or the account is suspended. Since EV-05 `presence`
+answers `online: false` with an optional `reason` (`killed` or `suspended`) in those cases. See
+`vector-everywhere-deviations.md`, "2026-11-15, EV-05" and "2026-11-15, EV-06".
+
 Edits to `api/_lib/model-plan-*.ts`: none.
 
 ## Interfaces for later packages
@@ -87,6 +93,12 @@ Edits to `api/_lib/model-plan-*.ts`: none.
 | root    | `test/no-topups.test.ts` (unchanged; the new docs)                                                                                        | 4 pass  |
 | cloud   | `src/workflow-compliance.test.ts` (unchanged; the edited lane)                                                                            | 22 pass |
 
+**3 Dec 2026, annotation to the `internal.test.ts` and `relay.test.ts` rows (EV-06):** they record A39 as built.
+Since EV-06 `internal.test.ts` covers the signed `job-offer` forwarding in place of the 501. In `relay.test.ts` the
+reserved `job.offer` is a client's frame: a client that sends it gets a notice and nothing is passed on, while the
+API's signed `job-offer` call is what sends an offer to computers. See `vector-everywhere-deviations.md`,
+"2026-11-15, EV-06".
+
 Also run here:
 
 - `wrangler deploy --dry-run` once, with metrics off and no Cloudflare account. It produced a 46.37 KiB bundle with the `AccountRelay` and `REMOTE_FLAGS` bindings and no Bun or Node import. Wrangler checked npm for a newer version of itself ("update available") and uploaded nothing.
@@ -95,6 +107,11 @@ Also run here:
 Typecheck: `packages/relay` `tsgo --noEmit` is clean. No other package's source changed, and the root tests sit outside every typecheck config.
 
 **CI only:** `e2e/relay-smoke.ts` under `wrangler dev --local`. It checks the handshake answers `vector.v1`, the runtime answers `ping`, ciphertext of 4 KiB and 64 KiB passes byte for byte, revoke and kill close sockets and refuse tickets issued before them, the kill flag turns the relay off and on, erase leaves no device, and `job-offer` answers 501. The rules forbid `wrangler dev` on this Mac. It also covers what the fakes cannot: workerd's hibernation, its `getWebSocketAutoResponseTimestamp`, SQLite after `deleteAll`, and plain-class Durable Objects.
+
+**3 Dec 2026, annotation (EV-05, EV-06):** the smoke no longer expects `job-offer` to answer 501. Since EV-06 it
+checks that a signed offer reaches the computer and never the phone, and that while the kill flag is set `presence`
+answers `reason: "killed"` and no offer is delivered, with an idle computer still connected. See
+`vector-everywhere-deviations.md`, "2026-11-15, EV-06".
 
 ## Owner steps this needs
 

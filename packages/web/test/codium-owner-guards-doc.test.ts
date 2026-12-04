@@ -30,3 +30,18 @@ test("a switch that takes no-new and stop says what each one does in its row", (
     expect([name, row?.[2]]).toEqual([name, expect.stringContaining("`stop`")])
   }
 })
+
+// codium-doc-annotations, A39 part (2026-12-03, after open PR #160 merged and freed the file): the relay notes record
+// A39 as built, so every block that still says `job-offer` answers 501 keeps its words and is followed by a dated
+// annotation naming EV-06, which made the relay forward signed offers (vector-everywhere-deviations.md).
+test("the A39 relay notes follow each block that says job-offer answers 501 with a dated EV-06 annotation", async () => {
+  const notes = await Bun.file(path.join(root, "docs/vector/build/codium-a39-remote-relay-notes.md")).text()
+  const blocks = notes.split(/\n\s*\n/)
+  const stale = blocks.flatMap((block, index) => (/job-offer`?\s+(?:answers\s+)?501/.test(block) ? [index] : []))
+  expect(stale.length).toBeGreaterThan(0)
+  const unannotated = stale.filter((index) => {
+    const next = blocks[index + 1] ?? ""
+    return !(/^\*\*\d{1,2} \w+ \d{4}, annotation/.test(next) && next.includes("EV-06"))
+  })
+  expect(unannotated.map((index) => blocks[index]!.slice(0, 60))).toEqual([])
+})
