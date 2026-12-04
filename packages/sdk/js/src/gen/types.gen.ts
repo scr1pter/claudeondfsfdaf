@@ -19910,6 +19910,74 @@ export type PermissionReplyResponses = {
 
 export type PermissionReplyResponse = PermissionReplyResponses[keyof PermissionReplyResponses]
 
+export type PermissionApprovedListData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/permission/approved"
+}
+
+export type PermissionApprovedListErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type PermissionApprovedListError = PermissionApprovedListErrors[keyof PermissionApprovedListErrors]
+
+export type PermissionApprovedListResponses = {
+  /**
+   * This folder's Allow always answers
+   */
+  200: Array<PermissionRule>
+}
+
+export type PermissionApprovedListResponse = PermissionApprovedListResponses[keyof PermissionApprovedListResponses]
+
+export type PermissionApprovedForgetData = {
+  body?: {
+    permission: string
+    pattern: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/permission/approved/forget"
+}
+
+export type PermissionApprovedForgetErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * Forbidden | ForbiddenError
+   */
+  403: EffectHttpApiErrorForbidden | ForbiddenError
+}
+
+export type PermissionApprovedForgetError = PermissionApprovedForgetErrors[keyof PermissionApprovedForgetErrors]
+
+export type PermissionApprovedForgetResponses = {
+  /**
+   * Whether the folder had that answer
+   */
+  200: boolean
+}
+
+export type PermissionApprovedForgetResponse =
+  PermissionApprovedForgetResponses[keyof PermissionApprovedForgetResponses]
+
 export type ProviderListData = {
   body?: never
   path?: never

@@ -383,6 +383,10 @@ import type {
   PartUpdateResponses,
   PathGetErrors,
   PathGetResponses,
+  PermissionApprovedForgetErrors,
+  PermissionApprovedForgetResponses,
+  PermissionApprovedListErrors,
+  PermissionApprovedListResponses,
   PermissionListErrors,
   PermissionListResponses,
   PermissionReplyErrors,
@@ -8759,6 +8763,85 @@ export class ReviewMemory extends HeyApiClient {
   }
 }
 
+export class Approved extends HeyApiClient {
+  /**
+   * List Allow always answers
+   *
+   * The allow rules Allow always answers added for this folder since Vector started. A guest sees none.
+   */
+  public list<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      PermissionApprovedListResponses,
+      PermissionApprovedListErrors,
+      ThrowOnError
+    >({
+      url: "/permission/approved",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Forget an Allow always answer
+   *
+   * Forget this folder's Allow always answer for one permission and pattern, so it asks again.
+   */
+  public forget<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      permission?: string
+      pattern?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "permission" },
+            { in: "body", key: "pattern" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      PermissionApprovedForgetResponses,
+      PermissionApprovedForgetErrors,
+      ThrowOnError
+    >({
+      url: "/permission/approved/forget",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+}
+
 export class Permission extends HeyApiClient {
   /**
    * List pending permissions
@@ -8874,6 +8957,11 @@ export class Permission extends HeyApiClient {
         ...params.headers,
       },
     })
+  }
+
+  private _approved?: Approved
+  get approved(): Approved {
+    return (this._approved ??= new Approved({ client: this.client }))
   }
 }
 

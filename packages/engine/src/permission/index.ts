@@ -38,6 +38,8 @@ export interface Interface {
    * reply is never among them.
    */
   readonly approved: () => Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
+  /** Forgets this folder's "always" answer for one permission and pattern, so it asks again. Returns whether it held. */
+  readonly forget: (rule: { permission: string; pattern: string }) => Effect.Effect<boolean>
 }
 
 interface PendingEntry {
@@ -268,7 +270,16 @@ const layer = Layer.effect(
       return [...(yield* InstanceState.get(state)).approved]
     })
 
-    return Service.of({ ask, reply, expire, list, canAllow, approved: approvedRules })
+    const forget = Effect.fn("Permission.forget")(function* (rule: { permission: string; pattern: string }) {
+      const approved = (yield* InstanceState.get(state)).approved
+      const kept = approved.filter((item) => item.permission !== rule.permission || item.pattern !== rule.pattern)
+      if (kept.length === approved.length) return false
+      // The array is the folder's entry in `approvals`, so it is changed in place.
+      approved.splice(0, approved.length, ...kept)
+      return true
+    })
+
+    return Service.of({ ask, reply, expire, list, canAllow, approved: approvedRules, forget })
   }),
 )
 

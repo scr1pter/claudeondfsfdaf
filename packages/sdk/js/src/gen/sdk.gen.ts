@@ -513,6 +513,12 @@ import type {
   PathGetData,
   PathGetErrors,
   PathGetResponses,
+  PermissionApprovedForgetData,
+  PermissionApprovedForgetErrors,
+  PermissionApprovedForgetResponses,
+  PermissionApprovedListData,
+  PermissionApprovedListErrors,
+  PermissionApprovedListResponses,
   PermissionListData,
   PermissionListErrors,
   PermissionListResponses,
@@ -4460,6 +4466,41 @@ export class ReviewMemory extends HeyApiClient {
   }
 }
 
+export class Approved extends HeyApiClient {
+  /**
+   * List Allow always answers
+   *
+   * The allow rules Allow always answers added for this folder since Vector started. A guest sees none.
+   */
+  public list<ThrowOnError extends boolean = false>(options?: Options<PermissionApprovedListData, ThrowOnError>) {
+    return (options?.client ?? this.client).get<
+      PermissionApprovedListResponses,
+      PermissionApprovedListErrors,
+      ThrowOnError
+    >({ url: "/permission/approved", ...options })
+  }
+
+  /**
+   * Forget an Allow always answer
+   *
+   * Forget this folder's Allow always answer for one permission and pattern, so it asks again.
+   */
+  public forget<ThrowOnError extends boolean = false>(options?: Options<PermissionApprovedForgetData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<
+      PermissionApprovedForgetResponses,
+      PermissionApprovedForgetErrors,
+      ThrowOnError
+    >({
+      url: "/permission/approved/forget",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+}
+
 export class Permission extends HeyApiClient {
   /**
    * List pending permissions
@@ -4487,6 +4528,11 @@ export class Permission extends HeyApiClient {
         ...options.headers,
       },
     })
+  }
+
+  private _approved?: Approved
+  get approved(): Approved {
+    return (this._approved ??= new Approved({ client: this.client }))
   }
 }
 

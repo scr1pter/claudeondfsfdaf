@@ -754,6 +754,14 @@ test("guests cannot run host commands or answer permission requests", async () =
       expect(legacy.status).toBe(403)
     }
     expect((await pending(owner)).length).toBe(2)
+    // The folder's Allow always answers are the owner's too: a guest neither lists nor forgets them.
+    expect(await (await call(at("/permission/approved"), { headers: guest })).json()).toEqual([])
+    const forget = await call(at("/permission/approved/forget"), {
+      method: "POST",
+      headers: guest,
+      body: JSON.stringify({ permission: "external_directory", pattern: "*" }),
+    })
+    expect(forget.status).toBe(403)
     for (const item of all) {
       const reply = await call(at(`/permission/${item.id}/reply`), {
         method: "POST",

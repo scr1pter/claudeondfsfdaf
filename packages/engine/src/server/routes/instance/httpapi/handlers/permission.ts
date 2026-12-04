@@ -3,7 +3,7 @@ import { Permission } from "@/permission"
 import { Session } from "@/session/session"
 import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { Effect } from "effect"
-import { HttpApiBuilder } from "effect/unstable/httpapi"
+import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
 import { ConflictError, PermissionNotFoundError } from "../errors"
 import { allowsSessionID } from "./session-access"
@@ -46,6 +46,20 @@ export const permissionHandlers = HttpApiBuilder.group(InstanceHttpApi, "permiss
       return true
     })
 
-    return handlers.handle("list", list).handle("reply", reply)
+    // Allow always answers are the owner's: they cover every session in the folder. A guest neither sees nor forgets
+    // them.
+    const approved = Effect.fn("PermissionHttpApi.approved")(function* () {
+      if ((yield* RequestPrincipal).kind !== "owner") return []
+      return yield* svc.approved()
+    })
+
+    const forget = Effect.fn("PermissionHttpApi.forget")(function* (ctx: {
+      payload: { permission: string; pattern: string }
+    }) {
+      if ((yield* RequestPrincipal).kind !== "owner") return yield* new HttpApiError.Forbidden({})
+      return yield* svc.forget(ctx.payload)
+    })
+
+    return handlers.handle("list", list).handle("reply", reply).handle("approved", approved).handle("forget", forget)
   }),
 )
