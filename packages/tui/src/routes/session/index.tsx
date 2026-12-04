@@ -57,6 +57,7 @@ import { DialogForkFromTimeline } from "./dialog-fork-from-timeline"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
 import { Sidebar } from "./sidebar"
 import { SubagentFooter } from "./subagent-footer.tsx"
+import { LearnedLine } from "./learned"
 import { DialogTasks } from "./dialog-tasks"
 import { DialogConnect } from "./dialog-connect"
 import { DialogWorkflow } from "./dialog-workflow"
@@ -1364,6 +1365,13 @@ export function Session() {
                 </Show>
                 <Show when={session()?.parentID}>
                   <SubagentFooter />
+                </Show>
+                <Show when={!session()?.parentID}>
+                  <LearnedLine
+                    messages={messages()}
+                    learned={sync.data.session_learned[route.sessionID]}
+                    idle={(sync.data.session_status?.[route.sessionID]?.type ?? "idle") === "idle"}
+                  />
                 </Show>
                 <Show when={visible()}>
                   <pluginRuntime.Slot
