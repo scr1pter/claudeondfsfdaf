@@ -17,11 +17,8 @@ import {
 } from "./settings-v2/codium-usage-model"
 import type { DisplayUsageSummary } from "@/utils/usage-summary"
 import { sendPhoneAlert } from "@/context/phone-alerts"
-import { sendUsageAlert } from "./codium-usage-alert"
+import { sendUsageAlert, usageAlertsSent } from "./codium-usage-alert"
 import "./settings-v2/settings-account.css"
-
-// Reopening Settings does not repeat a notification for this account and billing period (`sendUsageAlert`).
-const usageAlerts = { periods: new Set<string>(), phone: new Set<string>() }
 
 /**
  * Plan status is read by the desktop main process; account tokens never reach this component. `summary` is this
@@ -70,7 +67,7 @@ export function SettingsVectorCodium(props: { summary?: DisplayUsageSummary }) {
       desktop: settings.codium.alert80(),
       // The paired phones' own switch (Settings → Notifications, WP A41), apart from this computer's.
       phone: settings.notifications.event("usage"),
-      sent: usageAlerts,
+      sent: usageAlertsSent,
       platform,
       sendPhone: (alert) => sendPhoneAlert(platform, settings.notifications, alert),
     })
