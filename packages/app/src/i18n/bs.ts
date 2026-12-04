@@ -645,6 +645,19 @@ export const dict = {
 
   "settings.general.row.releaseNotes.title": "Bilješke o izdanju",
   "settings.general.row.releaseNotes.description": 'Prikaži iskačuće prozore "Šta je novo" nakon ažuriranja',
+  "settings.general.background.title": "Pozadina",
+  "settings.general.background.description": "Šta Vector radi kada zatvorite njegov posljednji prozor.",
+  "settings.general.background.row.title": "Nastavi raditi u pozadini",
+  "settings.general.background.option.auto": "Automatski",
+  "settings.general.background.option.always": "Uvijek nastavi raditi",
+  "settings.general.background.option.never": "Nikad",
+  "settings.general.background.auto.description":
+    "Vector nastavlja raditi u traci sistema dok postoji zakazani zadatak ili je pokretanje u toku, a zatim se zatvara. Na macOS-u ostaje otvoren, kao druge Mac aplikacije.",
+  "settings.general.background.always.description":
+    "Vector nastavlja raditi u traci sistema nakon što zatvorite posljednji prozor. Zatvorite ga iz trake sistema.",
+  "settings.general.background.never.description":
+    "Vector se zatvara kada zatvorite njegov posljednji prozor, čak i sa zakazanim zadacima. Oni se izvršavaju samo dok je Vector otvoren. Pokretanje koje je već u toku prvo se završi.",
+  "settings.general.background.saveFailed": "Postavka pozadine nije sačuvana.",
 
   "settings.updates.row.startup.title": "Provjeri ažuriranja pri pokretanju",
   "settings.updates.row.startup.description": "Automatski provjerava ažuriranja kada se Vector pokrene",

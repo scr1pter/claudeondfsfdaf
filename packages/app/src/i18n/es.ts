@@ -648,6 +648,19 @@ export const dict = {
   "settings.general.row.releaseNotes.title": "Notas de la versión",
   "settings.general.row.releaseNotes.description":
     'Mostrar ventanas emergentes de "Novedades" después de las actualizaciones',
+  "settings.general.background.title": "Segundo plano",
+  "settings.general.background.description": "Qué hace Vector cuando cierras su última ventana.",
+  "settings.general.background.row.title": "Seguir ejecutándose en segundo plano",
+  "settings.general.background.option.auto": "Automático",
+  "settings.general.background.option.always": "Seguir siempre en ejecución",
+  "settings.general.background.option.never": "Nunca",
+  "settings.general.background.auto.description":
+    "Vector sigue ejecutándose en la bandeja mientras haya una tarea programada o una ejecución en curso, y después se cierra. En macOS permanece abierto, como otras apps de Mac.",
+  "settings.general.background.always.description":
+    "Vector sigue ejecutándose en la bandeja después de cerrar su última ventana. Ciérralo desde la bandeja.",
+  "settings.general.background.never.description":
+    "Vector se cierra al cerrar su última ventana, aunque haya tareas programadas. Solo se ejecutan mientras Vector está abierto. Una ejecución en curso termina primero.",
+  "settings.general.background.saveFailed": "No se pudo guardar el ajuste de segundo plano.",
 
   "settings.updates.row.startup.title": "Buscar actualizaciones al iniciar",
   "settings.updates.row.startup.description": "Buscar actualizaciones automáticamente cuando se inicia Vector",

@@ -591,6 +591,19 @@ export const dict = {
     "Afficher les parties des outils edit, write et patch développées par défaut dans la chronologie",
   "settings.general.row.releaseNotes.title": "Notes de version",
   "settings.general.row.releaseNotes.description": 'Afficher des pop-ups "Quoi de neuf" après les mises à jour',
+  "settings.general.background.title": "Arrière-plan",
+  "settings.general.background.description": "Ce que fait Vector quand vous fermez sa dernière fenêtre.",
+  "settings.general.background.row.title": "Continuer en arrière-plan",
+  "settings.general.background.option.auto": "Automatique",
+  "settings.general.background.option.always": "Toujours continuer",
+  "settings.general.background.option.never": "Jamais",
+  "settings.general.background.auto.description":
+    "Vector reste actif dans la zone de notification tant qu'une tâche planifiée est prévue ou qu'une exécution est en cours, puis se ferme. Sur macOS, il reste ouvert, comme les autres apps Mac.",
+  "settings.general.background.always.description":
+    "Vector reste actif dans la zone de notification après la fermeture de sa dernière fenêtre. Quittez-le depuis la zone de notification.",
+  "settings.general.background.never.description":
+    "Vector se ferme quand vous fermez sa dernière fenêtre, même si des tâches planifiées sont prévues. Elles ne s'exécutent que lorsque Vector est ouvert. Une exécution déjà en cours se termine d'abord.",
+  "settings.general.background.saveFailed": "Impossible d'enregistrer le réglage d'arrière-plan.",
   "settings.updates.row.startup.title": "Vérifier les mises à jour au démarrage",
   "settings.updates.row.startup.description": "Vérifier automatiquement les mises à jour au lancement d'Vector",
   "settings.updates.row.check.title": "Vérifier les mises à jour",

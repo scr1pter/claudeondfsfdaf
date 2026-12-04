@@ -630,6 +630,18 @@ export const dict = {
 
   "settings.general.row.releaseNotes.title": "發行說明",
   "settings.general.row.releaseNotes.description": "更新後顯示「新功能」彈出視窗",
+  "settings.general.background.title": "背景",
+  "settings.general.background.description": "關閉最後一個視窗時 Vector 的行為。",
+  "settings.general.background.row.title": "在背景繼續執行",
+  "settings.general.background.option.auto": "自動",
+  "settings.general.background.option.always": "一律保持執行",
+  "settings.general.background.option.never": "永不",
+  "settings.general.background.auto.description":
+    "只要有已設定的排程工作或正在進行的執行，Vector 就會在系統匣中繼續執行，之後結束。在 macOS 上，它會像其他 Mac 應用程式一樣保持開啟。",
+  "settings.general.background.always.description": "關閉最後一個視窗後，Vector 會在系統匣中繼續執行。請從系統匣結束。",
+  "settings.general.background.never.description":
+    "即使設有排程工作，關閉最後一個視窗時 Vector 也會結束。排程工作只在 Vector 開啟時執行。正在進行的執行會先完成。",
+  "settings.general.background.saveFailed": "無法儲存背景設定。",
 
   "settings.updates.row.startup.title": "啟動時檢查更新",
   "settings.updates.row.startup.description": "在 Vector 啟動時自動檢查更新",

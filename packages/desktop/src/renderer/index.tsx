@@ -334,6 +334,10 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
 
     setUsageSharing: (enabled) => window.api.setUsageSharing(enabled),
 
+    getBackgroundMode: () => window.api.getBackgroundMode(),
+
+    setBackgroundMode: (mode) => window.api.setBackgroundMode(mode),
+
     setPinchZoomEnabled,
 
     runDesktopMenuAction,

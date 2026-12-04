@@ -650,6 +650,18 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.description": "默认在时间线中展开 edit、write 和 patch 工具部分",
   "settings.general.row.releaseNotes.title": "发行说明",
   "settings.general.row.releaseNotes.description": "更新后显示“新功能”弹窗",
+  "settings.general.background.title": "后台",
+  "settings.general.background.description": "关闭最后一个窗口时 Vector 的行为。",
+  "settings.general.background.row.title": "在后台继续运行",
+  "settings.general.background.option.auto": "自动",
+  "settings.general.background.option.always": "始终保持运行",
+  "settings.general.background.option.never": "从不",
+  "settings.general.background.auto.description":
+    "只要有已设定的计划任务或正在进行的运行，Vector 就会在托盘中继续运行，之后退出。在 macOS 上，它会像其他 Mac 应用一样保持打开。",
+  "settings.general.background.always.description": "关闭最后一个窗口后，Vector 会在托盘中继续运行。请从托盘退出。",
+  "settings.general.background.never.description":
+    "即使设有计划任务，关闭最后一个窗口时 Vector 也会退出。计划任务只在 Vector 打开时运行。正在进行的运行会先完成。",
+  "settings.general.background.saveFailed": "无法保存后台设置。",
 
   "settings.updates.row.startup.title": "启动时检查更新",
   "settings.updates.row.startup.description": "在 Vector 启动时自动检查更新",

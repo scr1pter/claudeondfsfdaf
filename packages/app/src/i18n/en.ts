@@ -1163,6 +1163,19 @@ export const dict = {
 
   "settings.general.row.releaseNotes.title": "Release notes",
   "settings.general.row.releaseNotes.description": "Show What's New popups after updates",
+  "settings.general.background.title": "Background",
+  "settings.general.background.description": "What Vector does when you close its last window.",
+  "settings.general.background.row.title": "Keep running in the background",
+  "settings.general.background.option.auto": "Auto",
+  "settings.general.background.option.always": "Always stay running",
+  "settings.general.background.option.never": "Never",
+  "settings.general.background.auto.description":
+    "Vector stays running in the tray while a scheduled task is set or a run is in progress, then quits. On macOS it stays open, like other Mac apps.",
+  "settings.general.background.always.description":
+    "Vector stays running in the tray after you close its last window. Quit it from the tray.",
+  "settings.general.background.never.description":
+    "Vector quits when you close its last window, even with scheduled tasks set. They run only while Vector is open. A run already in progress finishes first.",
+  "settings.general.background.saveFailed": "Could not save the background setting.",
 
   "settings.updates.row.startup.title": "Check for updates on startup",
   "settings.updates.row.startup.description": "Automatically check for updates when Vector launches",

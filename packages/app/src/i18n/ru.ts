@@ -645,6 +645,19 @@ export const dict = {
 
   "settings.general.row.releaseNotes.title": "Примечания к выпуску",
   "settings.general.row.releaseNotes.description": 'Показывать всплывающие окна "Что нового" после обновлений',
+  "settings.general.background.title": "Фоновый режим",
+  "settings.general.background.description": "Что делает Vector, когда вы закрываете его последнее окно.",
+  "settings.general.background.row.title": "Продолжать работу в фоне",
+  "settings.general.background.option.auto": "Авто",
+  "settings.general.background.option.always": "Всегда работать",
+  "settings.general.background.option.never": "Никогда",
+  "settings.general.background.auto.description":
+    "Vector продолжает работать в трее, пока есть запланированная задача или идёт запуск, а затем закрывается. В macOS он остаётся открытым, как другие приложения Mac.",
+  "settings.general.background.always.description":
+    "Vector продолжает работать в трее после закрытия последнего окна. Закройте его из трея.",
+  "settings.general.background.never.description":
+    "Vector закрывается, когда вы закрываете его последнее окно, даже если есть запланированные задачи. Они выполняются, только пока Vector открыт. Уже идущий запуск сначала завершится.",
+  "settings.general.background.saveFailed": "Не удалось сохранить настройку фонового режима.",
 
   "settings.updates.row.startup.title": "Проверять обновления при запуске",
   "settings.updates.row.startup.description": "Автоматически проверять обновления при запуске Vector",

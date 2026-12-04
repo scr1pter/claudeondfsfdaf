@@ -574,6 +574,19 @@ export const dict = {
     "إظهار أجزاء أدوات edit و write و patch موسعة بشكل افتراضي في الشريط الزمني",
   "settings.general.row.releaseNotes.title": "ملاحظات الإصدار",
   "settings.general.row.releaseNotes.description": 'عرض نوافذ "ما الجديد" المنبثقة بعد التحديثات',
+  "settings.general.background.title": "الخلفية",
+  "settings.general.background.description": "ما يفعله Vector عند إغلاق آخر نافذة له.",
+  "settings.general.background.row.title": "مواصلة التشغيل في الخلفية",
+  "settings.general.background.option.auto": "تلقائي",
+  "settings.general.background.option.always": "مواصلة التشغيل دائمًا",
+  "settings.general.background.option.never": "أبدًا",
+  "settings.general.background.auto.description":
+    "يواصل Vector العمل في علبة النظام ما دامت هناك مهمة مجدولة أو عملية تشغيل جارية، ثم يُغلق. على macOS يبقى مفتوحًا مثل تطبيقات Mac الأخرى.",
+  "settings.general.background.always.description":
+    "يواصل Vector العمل في علبة النظام بعد إغلاق آخر نافذة. أغلقه من علبة النظام.",
+  "settings.general.background.never.description":
+    "يُغلق Vector عند إغلاق آخر نافذة له، حتى مع وجود مهام مجدولة. لا تعمل إلا ما دام Vector مفتوحًا. تنتهي أي عملية تشغيل جارية أولًا.",
+  "settings.general.background.saveFailed": "تعذر حفظ إعداد الخلفية.",
   "settings.updates.row.startup.title": "التحقق من التحديثات عند بدء التشغيل",
   "settings.updates.row.startup.description": "التحقق تلقائيًا من التحديثات عند تشغيل Vector",
   "settings.updates.row.check.title": "التحقق من التحديثات",

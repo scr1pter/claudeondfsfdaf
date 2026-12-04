@@ -78,6 +78,11 @@ import {
 } from "./windows"
 import { assertTrustedRenderer } from "./ipc-security"
 import {
+  getBackgroundModePreference,
+  parseBackgroundModePreference,
+  setBackgroundModePreference,
+} from "./background-mode"
+import {
   openPathApplicationCommand,
   openPathArguments,
   openPathCommand,
@@ -254,6 +259,7 @@ type Deps = {
   recordFatalRendererError: (error: FatalRendererError) => Promise<void> | void
   getUsageSharing: () => boolean
   setUsageSharing: (enabled: boolean) => void
+  backgroundModeChanged: () => void
 }
 
 // A research browser's key: its run and its agent's session, as the bridge validated them.
@@ -1168,6 +1174,13 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("get-usage-sharing", () => deps.getUsageSharing())
   handle("set-usage-sharing", (_event: IpcMainInvokeEvent, enabled: boolean) => deps.setUsageSharing(enabled === true))
+  handle("get-background-mode", () => getBackgroundModePreference())
+  handle("set-background-mode", async (_event: IpcMainInvokeEvent, value: unknown) => {
+    const preference = parseBackgroundModePreference(value)
+    if (!preference) throw new Error("Vector rejected an unknown background mode.")
+    await setBackgroundModePreference(preference)
+    deps.backgroundModeChanged()
+  })
   handle("get-pinch-zoom-enabled", () => getPinchZoomEnabled())
   handle("set-pinch-zoom-enabled", (_event: IpcMainInvokeEvent, enabled: boolean) => {
     setPinchZoomEnabled(enabled)

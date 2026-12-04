@@ -651,6 +651,19 @@ export const dict = {
 
   "settings.general.row.releaseNotes.title": "Sürüm notları",
   "settings.general.row.releaseNotes.description": "Güncellemelerden sonra Yenilikler bildirimlerini göster",
+  "settings.general.background.title": "Arka plan",
+  "settings.general.background.description": "Son penceresini kapattığınızda Vector'ın ne yapacağı.",
+  "settings.general.background.row.title": "Arka planda çalışmaya devam et",
+  "settings.general.background.option.auto": "Otomatik",
+  "settings.general.background.option.always": "Her zaman çalışmaya devam et",
+  "settings.general.background.option.never": "Asla",
+  "settings.general.background.auto.description":
+    "Zamanlanmış bir görev ayarlı olduğu veya bir çalıştırma sürdüğü sürece Vector sistem tepsisinde çalışmaya devam eder, sonra kapanır. macOS'ta diğer Mac uygulamaları gibi açık kalır.",
+  "settings.general.background.always.description":
+    "Son penceresini kapattıktan sonra Vector sistem tepsisinde çalışmaya devam eder. Sistem tepsisinden kapatın.",
+  "settings.general.background.never.description":
+    "Zamanlanmış görevler olsa bile son penceresini kapattığınızda Vector kapanır. Görevler yalnızca Vector açıkken çalışır. Süren bir çalıştırma önce tamamlanır.",
+  "settings.general.background.saveFailed": "Arka plan ayarı kaydedilemedi.",
 
   "settings.updates.row.startup.title": "Başlangıçta güncellemeleri kontrol et",
   "settings.updates.row.startup.description": "Vector başladığında otomatik güncelleme kontrolü yap",

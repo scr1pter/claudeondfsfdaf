@@ -579,6 +579,19 @@ export const dict = {
     "타임라인에서 기본적으로 edit, write, patch 도구 파트를 펼친 상태로 표시합니다",
   "settings.general.row.releaseNotes.title": "릴리스 노트",
   "settings.general.row.releaseNotes.description": "업데이트 후 '새 소식' 팝업 표시",
+  "settings.general.background.title": "백그라운드",
+  "settings.general.background.description": "마지막 창을 닫을 때 Vector가 하는 일입니다.",
+  "settings.general.background.row.title": "백그라운드에서 계속 실행",
+  "settings.general.background.option.auto": "자동",
+  "settings.general.background.option.always": "항상 계속 실행",
+  "settings.general.background.option.never": "안 함",
+  "settings.general.background.auto.description":
+    "예약된 작업이 있거나 실행 중인 작업이 있는 동안 Vector는 트레이에서 계속 실행되고, 그 후 종료됩니다. macOS에서는 다른 Mac 앱처럼 열린 상태로 유지됩니다.",
+  "settings.general.background.always.description":
+    "마지막 창을 닫은 후에도 Vector는 트레이에서 계속 실행됩니다. 트레이에서 종료하세요.",
+  "settings.general.background.never.description":
+    "예약된 작업이 있어도 마지막 창을 닫으면 Vector가 종료됩니다. 예약된 작업은 Vector가 열려 있는 동안에만 실행됩니다. 이미 진행 중인 실행은 먼저 끝납니다.",
+  "settings.general.background.saveFailed": "백그라운드 설정을 저장하지 못했습니다.",
   "settings.updates.row.startup.title": "시작 시 업데이트 확인",
   "settings.updates.row.startup.description": "Vector를 실행할 때 업데이트를 자동으로 확인합니다",
   "settings.updates.row.check.title": "업데이트 확인",

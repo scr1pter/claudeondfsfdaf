@@ -204,3 +204,67 @@ describe("Settings → Accessibility", () => {
     expect(page.row(PINCH)).toBeUndefined()
   })
 })
+
+const BACKGROUND = "settings.general.background.row.title"
+
+describe("Settings → General: what Vector does when its last window closes", () => {
+  function desktop(read: Promise<string>, save: (mode: string) => Promise<void>) {
+    return { platform: "desktop", os: "windows", getBackgroundMode: () => read, setBackgroundMode: save }
+  }
+  const select = (page: ReturnType<typeof mount>) => page.row(BACKGROUND)?.querySelector("select") ?? undefined
+  const choose = (page: ReturnType<typeof mount>, mode: string) => {
+    select(page)!.value = mode
+    select(page)!.dispatchEvent(new Event("change"))
+  }
+
+  test("the desktop shows the saved choice with what it does, and choosing Never saves it and says so", async () => {
+    const saved: string[] = []
+    const read = Promise.resolve("always")
+    const page = mount(
+      desktop(read, async (mode) => {
+        saved.push(mode)
+      }),
+      "general",
+    )
+    await until(() => Boolean(select(page)))
+    await read
+    expect(page.host.textContent).toContain("settings.general.background.title")
+    expect([...select(page)!.options].map((option) => option.textContent)).toEqual([
+      "settings.general.background.option.auto",
+      "settings.general.background.option.always",
+      "settings.general.background.option.never",
+    ])
+    await until(() => select(page)?.value === "always")
+    expect(page.row(BACKGROUND)?.textContent).toContain("settings.general.background.always.description")
+    choose(page, "never")
+    await until(() => saved.length === 1)
+    expect(saved).toEqual(["never"])
+    expect(select(page)?.value).toBe("never")
+    expect(page.row(BACKGROUND)?.textContent).toContain("settings.general.background.never.description")
+  })
+
+  test("a choice the desktop could not save goes back and says why", async () => {
+    const read = Promise.resolve("auto")
+    const page = mount(
+      desktop(read, async () => {
+        throw new Error("store is read-only")
+      }),
+      "general",
+    )
+    await until(() => Boolean(select(page)))
+    await read
+    choose(page, "always")
+    await until(
+      () => page.host.querySelector('[role="status"]')?.textContent === "settings.general.background.saveFailed",
+    )
+    expect(select(page)?.value).toBe("auto")
+    expect(page.row(BACKGROUND)?.textContent).toContain("settings.general.background.auto.description")
+  })
+
+  test("the web app, which has no window to keep running, has no Background card", async () => {
+    const page = mount({ platform: "web" }, "general")
+    await until(() => page.host.textContent?.includes("Terminal") === true)
+    expect(page.row(BACKGROUND)).toBeUndefined()
+    expect(page.host.textContent).not.toContain("settings.general.background.title")
+  })
+})

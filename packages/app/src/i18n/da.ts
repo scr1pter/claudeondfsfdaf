@@ -638,6 +638,19 @@ export const dict = {
 
   "settings.general.row.releaseNotes.title": "Udgivelsesnoter",
   "settings.general.row.releaseNotes.description": 'Vis "Hvad er nyt"-popups efter opdateringer',
+  "settings.general.background.title": "Baggrund",
+  "settings.general.background.description": "Hvad Vector gør, når du lukker dets sidste vindue.",
+  "settings.general.background.row.title": "Fortsæt i baggrunden",
+  "settings.general.background.option.auto": "Automatisk",
+  "settings.general.background.option.always": "Kør altid videre",
+  "settings.general.background.option.never": "Aldrig",
+  "settings.general.background.auto.description":
+    "Vector kører videre i systembakken, så længe en planlagt opgave er sat op eller en kørsel er i gang, og lukker derefter. På macOS forbliver det åbent som andre Mac-apps.",
+  "settings.general.background.always.description":
+    "Vector kører videre i systembakken, efter du har lukket det sidste vindue. Afslut det fra systembakken.",
+  "settings.general.background.never.description":
+    "Vector lukker, når du lukker dets sidste vindue, også med planlagte opgaver. De kører kun, mens Vector er åbent. En kørsel, der allerede er i gang, gøres færdig først.",
+  "settings.general.background.saveFailed": "Baggrundsindstillingen kunne ikke gemmes.",
 
   "settings.updates.row.startup.title": "Tjek for opdateringer ved opstart",
   "settings.updates.row.startup.description": "Tjek automatisk for opdateringer, når Vector starter",

@@ -594,6 +594,19 @@ export const dict = {
     "Edit-, Write- und Patch-Tool-Abschnitte standardmäßig in der Timeline ausgeklappt anzeigen",
   "settings.general.row.releaseNotes.title": "Versionshinweise",
   "settings.general.row.releaseNotes.description": '"Neuigkeiten"-Pop-ups nach Updates anzeigen',
+  "settings.general.background.title": "Hintergrund",
+  "settings.general.background.description": "Was Vector tut, wenn Sie das letzte Fenster schließen.",
+  "settings.general.background.row.title": "Im Hintergrund weiterlaufen",
+  "settings.general.background.option.auto": "Automatisch",
+  "settings.general.background.option.always": "Immer weiterlaufen",
+  "settings.general.background.option.never": "Nie",
+  "settings.general.background.auto.description":
+    "Vector läuft im Infobereich weiter, solange eine geplante Aufgabe eingerichtet ist oder ein Lauf läuft, und beendet sich dann. Unter macOS bleibt es geöffnet, wie andere Mac-Apps.",
+  "settings.general.background.always.description":
+    "Vector läuft im Infobereich weiter, nachdem Sie das letzte Fenster geschlossen haben. Beenden Sie es über den Infobereich.",
+  "settings.general.background.never.description":
+    "Vector wird beendet, wenn Sie das letzte Fenster schließen, auch wenn geplante Aufgaben eingerichtet sind. Sie laufen nur, solange Vector geöffnet ist. Ein bereits laufender Lauf wird zuerst abgeschlossen.",
+  "settings.general.background.saveFailed": "Die Hintergrund-Einstellung konnte nicht gespeichert werden.",
   "settings.updates.row.startup.title": "Beim Start nach Updates suchen",
   "settings.updates.row.startup.description": "Beim Start von Vector automatisch nach Updates suchen",
   "settings.updates.row.check.title": "Nach Updates suchen",

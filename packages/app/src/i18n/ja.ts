@@ -582,6 +582,19 @@ export const dict = {
     "タイムラインで edit、write、patch ツールパーツをデフォルトで展開して表示します",
   "settings.general.row.releaseNotes.title": "リリースノート",
   "settings.general.row.releaseNotes.description": "アップデート後に「新機能」ポップアップを表示",
+  "settings.general.background.title": "バックグラウンド",
+  "settings.general.background.description": "最後のウィンドウを閉じたときの Vector の動作。",
+  "settings.general.background.row.title": "バックグラウンドで実行を続ける",
+  "settings.general.background.option.auto": "自動",
+  "settings.general.background.option.always": "常に実行を続ける",
+  "settings.general.background.option.never": "しない",
+  "settings.general.background.auto.description":
+    "予定されたタスクがあるか実行中の処理がある間、Vector はトレイで実行を続け、その後終了します。macOS では他の Mac アプリと同じく開いたままになります。",
+  "settings.general.background.always.description":
+    "最後のウィンドウを閉じた後も Vector はトレイで実行を続けます。終了するにはトレイから終了してください。",
+  "settings.general.background.never.description":
+    "予定されたタスクがあっても、最後のウィンドウを閉じると Vector は終了します。タスクは Vector が開いている間だけ実行されます。実行中の処理は先に完了します。",
+  "settings.general.background.saveFailed": "バックグラウンドの設定を保存できませんでした。",
   "settings.updates.row.startup.title": "起動時にアップデートを確認",
   "settings.updates.row.startup.description": "Vector の起動時に自動でアップデートを確認します",
   "settings.updates.row.check.title": "アップデートを確認",

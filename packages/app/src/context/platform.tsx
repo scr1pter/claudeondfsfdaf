@@ -333,6 +333,12 @@ type PlatformBase = {
   /** Turn the daily usage counts check-in on or off (desktop only) */
   setUsageSharing?(enabled: boolean): Promise<void>
 
+  /** What Vector does when its last window closes (desktop only): see BackgroundMode */
+  getBackgroundMode?(): Promise<BackgroundMode>
+
+  /** Save what Vector does when its last window closes (desktop only) */
+  setBackgroundMode?(mode: BackgroundMode): Promise<void>
+
   /** Run a desktop-only menu action from the app chrome */
   runDesktopMenuAction?(action: DesktopMenuAction): Promise<void> | void
 
@@ -358,6 +364,12 @@ export type Platform = PlatformBase &
         openDirectoryPickerDialog(opts?: OpenDirectoryPickerOptions): Promise<PickerPaths>
       }
   )
+
+/**
+ * Whether Vector keeps running in the tray once its last window closes: "auto" while a scheduled task is set or a run is
+ * in progress (and always on macOS), "always", or "never" (a run already in progress still finishes first).
+ */
+export type BackgroundMode = "auto" | "always" | "never"
 
 export const { use: usePlatform, provider: PlatformProvider } = createSimpleContext({
   name: "Platform",

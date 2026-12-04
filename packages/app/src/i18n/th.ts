@@ -636,6 +636,19 @@ export const dict = {
 
   "settings.general.row.releaseNotes.title": "บันทึกการอัปเดต",
   "settings.general.row.releaseNotes.description": "แสดงป๊อปอัพ What's New หลังจากอัปเดต",
+  "settings.general.background.title": "เบื้องหลัง",
+  "settings.general.background.description": "สิ่งที่ Vector ทำเมื่อคุณปิดหน้าต่างสุดท้าย",
+  "settings.general.background.row.title": "ทำงานต่อในเบื้องหลัง",
+  "settings.general.background.option.auto": "อัตโนมัติ",
+  "settings.general.background.option.always": "ทำงานต่อเสมอ",
+  "settings.general.background.option.never": "ไม่เลย",
+  "settings.general.background.auto.description":
+    "Vector ทำงานต่อในถาดระบบตราบใดที่มีงานที่ตั้งเวลาไว้หรือมีการรันที่กำลังดำเนินอยู่ แล้วจึงปิด บน macOS จะเปิดค้างไว้เหมือนแอป Mac อื่น ๆ",
+  "settings.general.background.always.description":
+    "Vector ทำงานต่อในถาดระบบหลังจากคุณปิดหน้าต่างสุดท้าย ปิดได้จากถาดระบบ",
+  "settings.general.background.never.description":
+    "Vector จะปิดเมื่อคุณปิดหน้าต่างสุดท้าย แม้มีงานที่ตั้งเวลาไว้ งานเหล่านั้นจะทำงานเฉพาะขณะที่ Vector เปิดอยู่ การรันที่กำลังดำเนินอยู่จะเสร็จก่อน",
+  "settings.general.background.saveFailed": "บันทึกการตั้งค่าเบื้องหลังไม่ได้",
 
   "settings.updates.row.startup.title": "ตรวจสอบการอัปเดตเมื่อเริ่มต้น",
   "settings.updates.row.startup.description": "ตรวจสอบการอัปเดตโดยอัตโนมัติเมื่อ Vector เปิดใช้งาน",

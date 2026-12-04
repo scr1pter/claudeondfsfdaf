@@ -357,6 +357,16 @@ const main = Effect.gen(function* () {
     void stopSidecars()
   })
 
+  // With no window open, background mode decides whether Vector stays running.
+  const settleWithoutWindows = () =>
+    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then(
+      (status) => {
+        logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
+        void updateTray()
+        if (!status.keepAlive) app.quit()
+      },
+    )
+
   app.on("window-all-closed", () => {
     logger.warn("all windows closed; waiting for explicit activation")
     // Without a tray there is no way back to a window and no way to quit, so a
@@ -366,13 +376,7 @@ const main = Effect.gen(function* () {
       if (process.platform !== "darwin") app.quit()
       return
     }
-    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then(
-      (status) => {
-        logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
-        void updateTray()
-        if (!status.keepAlive) app.quit()
-      },
-    )
+    settleWithoutWindows()
   })
 
   app.on("activate", () => {
@@ -493,6 +497,8 @@ const main = Effect.gen(function* () {
     recordFatalRendererError: (error) => writeLog("renderer", "fatal renderer error", { ...error }, "error"),
     getUsageSharing: usageSharing,
     setUsageSharing: (enabled) => getStore(USAGE_STORE).set("enabled", enabled),
+    // The tray's status line says what the choice means now.
+    backgroundModeChanged: () => void updateTray(),
   })
   registerWslIpcHandlers(wslServers)
   // Automatic checks wait for the first run's answer; Vector Local's own rules apply inside the updater.
@@ -774,6 +780,9 @@ const main = Effect.gen(function* () {
   onScheduledAgentRunFinished((record) => {
     notifyScheduledRunFinished(record)
     void updateTray()
+    // A run in progress kept Vector running after its last window closed; once it is done, background mode decides
+    // again, so "Never" (or "Auto" with nothing else scheduled) quits rather than staying on.
+    if (trayReady && getMainWindows().length === 0) settleWithoutWindows()
   })
 
   const windows = restoreMainWindows()

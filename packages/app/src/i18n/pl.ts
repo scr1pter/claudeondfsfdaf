@@ -582,6 +582,19 @@ export const dict = {
     "Domyślnie pokazuj rozwinięte elementy narzędzi edit, write i patch na osi czasu",
   "settings.general.row.releaseNotes.title": "Informacje o wydaniu",
   "settings.general.row.releaseNotes.description": 'Pokazuj wyskakujące okna "Co nowego" po aktualizacjach',
+  "settings.general.background.title": "Tło",
+  "settings.general.background.description": "Co robi Vector, gdy zamkniesz jego ostatnie okno.",
+  "settings.general.background.row.title": "Działaj dalej w tle",
+  "settings.general.background.option.auto": "Automatycznie",
+  "settings.general.background.option.always": "Zawsze działaj",
+  "settings.general.background.option.never": "Nigdy",
+  "settings.general.background.auto.description":
+    "Vector działa dalej w zasobniku, dopóki jest zaplanowane zadanie lub trwa uruchomienie, a potem się zamyka. W macOS pozostaje otwarty, jak inne aplikacje Mac.",
+  "settings.general.background.always.description":
+    "Vector działa dalej w zasobniku po zamknięciu ostatniego okna. Zamknij go z zasobnika.",
+  "settings.general.background.never.description":
+    "Vector zamyka się po zamknięciu ostatniego okna, nawet gdy są zaplanowane zadania. Działają one tylko wtedy, gdy Vector jest otwarty. Trwające uruchomienie najpierw się zakończy.",
+  "settings.general.background.saveFailed": "Nie udało się zapisać ustawienia pracy w tle.",
   "settings.updates.row.startup.title": "Sprawdzaj aktualizacje przy uruchomieniu",
   "settings.updates.row.startup.description": "Automatycznie sprawdzaj aktualizacje podczas uruchamiania Vector",
   "settings.updates.row.check.title": "Sprawdź aktualizacje",

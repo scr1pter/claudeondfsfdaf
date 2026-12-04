@@ -1020,6 +1020,8 @@ export type ElectronAPI = {
   setZoomFactor: (factor: number) => Promise<void>
   getUsageSharing: () => Promise<boolean>
   setUsageSharing: (enabled: boolean) => Promise<void>
+  getBackgroundMode: () => Promise<import("../main/background-mode").BackgroundModePreference>
+  setBackgroundMode: (mode: import("../main/background-mode").BackgroundModePreference) => Promise<void>
   getPinchZoomEnabled: () => Promise<boolean>
   setPinchZoomEnabled: (enabled: boolean) => Promise<void>
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
