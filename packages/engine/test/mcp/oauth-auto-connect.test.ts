@@ -26,6 +26,8 @@ let serverCapabilities: { tools?: object; resources?: object } = { tools: {} }
 let listToolsCalls = 0
 let finishAuthFails = false
 let finishAuthStoresCredentials = false
+// Clients that connected and have not been closed yet
+const openClients = new Set<object>()
 
 // Mock the transport constructors to simulate OAuth auto-auth on 401
 void mock.module("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
@@ -107,6 +109,7 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
 
     async connect(transport: { start: () => Promise<void> }) {
       await transport.start()
+      openClients.add(this)
     }
 
     setNotificationHandler() {}
@@ -126,7 +129,9 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
       return { resources: [{ name: "docs", uri: "docs://readme" }] }
     }
 
-    async close() {}
+    async close() {
+      openClients.delete(this)
+    }
   },
 }))
 
@@ -146,6 +151,7 @@ beforeEach(() => {
   listToolsCalls = 0
   finishAuthFails = false
   finishAuthStoresCredentials = false
+  openClients.clear()
 })
 
 // Import modules after mocking
@@ -343,6 +349,33 @@ mcpTest.instance(
       }),
     ),
   { trusted: true, config: config("test-oauth-connect") },
+)
+
+// An app on another computer starts the sign-in, and connects the server itself when no page is needed.
+mcpTest.instance(
+  "startAuth() closes the client it connected when the saved sign-in still works, and leaves no sign-in waiting",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* MCP.Service
+      const auth = yield* McpAuth.Service
+      const name = "test-oauth-start-connected"
+      const added = yield* mcp.add(name, { type: "remote", url: "https://example.com/mcp" })
+      expect((added.status as Record<string, { status: string }>)[name]?.status).toBe("needs_auth")
+
+      simulateAuthFlow = false
+      connectSucceedsImmediately = true
+
+      expect((yield* mcp.startAuth(name)).authorizationUrl).toBe("")
+      expect(openClients.size).toBe(0)
+      expect(yield* auth.getOAuthState(name)).toBeUndefined()
+      expect(McpOAuthCallback.isRunning()).toBe(false)
+      expect(yield* mcp.clients()).toEqual({})
+
+      yield* mcp.connect(name)
+      expect((yield* mcp.status())[name]?.status).toBe("connected")
+      expect(openClients.size).toBe(1)
+    }),
+  { trusted: true, config: config("test-oauth-start-connected") },
 )
 
 mcpTest.instance(

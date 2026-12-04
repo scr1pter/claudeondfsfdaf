@@ -58,7 +58,8 @@ export async function signInMcp(input: {
 }) {
   const started = (await input.mcp.auth.start({ name: input.name })).data
   if (!started?.authorizationUrl) {
-    // The server already accepts the sign-in this engine saved.
+    // The server already accepts the sign-in this engine saved. The engine closed the client that found that out, so
+    // the server starts only here.
     await input.mcp.connect({ name: input.name })
     await input.refresh()
     return

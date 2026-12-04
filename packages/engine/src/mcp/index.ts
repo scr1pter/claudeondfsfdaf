@@ -230,6 +230,7 @@ interface CreateResult {
 interface AuthResult {
   authorizationUrl: string
   oauthState: string
+  redirectUri?: string
   client?: MCPClient
 }
 
@@ -1241,7 +1242,9 @@ const layer = Layer.effect(
       return mcpConfig
     })
 
-    const startAuth = Effect.fn("MCP.startAuth")(function* (mcpName: string) {
+    // The sign-in page to open, or, when the server already accepts the sign-in this engine saved, the client that
+    // connected with it. Nothing here listens for the browser to come back: only authenticate waits for that.
+    const beginAuth = Effect.fnUntraced(function* (mcpName: string) {
       const mcpConfig = yield* requireMcpConfig(mcpName)
       // authenticate stores the client this connects without going through create, so refuse before any transport.
       const reserved = McpComputerPolicy.reservedName(mcpName)
@@ -1260,9 +1263,6 @@ const layer = Layer.effect(
       const effectiveRedirectUri =
         oauthConfig?.redirectUri ??
         (oauthConfig?.callbackPort ? `http://127.0.0.1:${oauthConfig.callbackPort}${OAUTH_CALLBACK_PATH}` : undefined)
-
-      // Start the callback server with custom redirectUri if configured
-      yield* Effect.promise(() => McpOAuthCallback.ensureRunning(effectiveRedirectUri))
 
       const oauthState = Array.from(crypto.getRandomValues(new Uint8Array(32)))
         .map((b) => b.toString(16).padStart(2, "0"))
@@ -1308,7 +1308,7 @@ const layer = Layer.effect(
           const client = sdk.createClient(directory)
           return client.connect(transport).then(async () => {
             await authProvider.commit()
-            return { authorizationUrl: "", oauthState, client } satisfies AuthResult
+            return { authorizationUrl: "", oauthState, redirectUri: effectiveRedirectUri, client } satisfies AuthResult
           })
         },
         catch: (error) => error,
@@ -1316,18 +1316,34 @@ const layer = Layer.effect(
         Effect.catch((error) => {
           if (error instanceof sdk.UnauthorizedError && capturedUrl) {
             pendingOAuthTransports.set(mcpName, { transport, provider: authProvider })
-            return Effect.succeed({ authorizationUrl: capturedUrl.toString(), oauthState } satisfies AuthResult)
+            return Effect.succeed({
+              authorizationUrl: capturedUrl.toString(),
+              oauthState,
+              redirectUri: effectiveRedirectUri,
+            } satisfies AuthResult)
           }
           return Effect.die(error)
         }),
       )
     })
 
+    // A sign-in whose caller opens the page and sends back the code itself (finishAuth), as an app on another computer
+    // does: nothing waits for the browser on this computer. When no page is needed the caller connects the server
+    // itself, so the client that found that out is closed rather than left open, and no sign-in is left pending.
+    const startAuth = Effect.fn("MCP.startAuth")(function* (mcpName: string) {
+      const result = yield* beginAuth(mcpName)
+      if ("client" in result) {
+        yield* Effect.tryPromise(() => result.client.close()).pipe(Effect.ignore)
+        yield* auth.clearOAuthState(mcpName)
+      }
+      return { authorizationUrl: result.authorizationUrl, oauthState: result.oauthState }
+    })
+
     const authenticate = Effect.fn("MCP.authenticate")(function* (
       mcpName: string,
       onAuthorization?: (authorizationUrl: string) => void,
     ) {
-      const result = yield* startAuth(mcpName)
+      const result = yield* beginAuth(mcpName)
       if (!result.authorizationUrl) {
         const client = "client" in result ? result.client : undefined
         const mcpConfig = yield* requireMcpConfig(mcpName).pipe(
@@ -1349,6 +1365,8 @@ const layer = Layer.effect(
         return yield* storeClient(s, mcpName, client, listed, client.getInstructions()?.trim(), mcpConfig.timeout)
       }
 
+      // Start the callback server with custom redirectUri if configured
+      yield* Effect.promise(() => McpOAuthCallback.ensureRunning(result.redirectUri))
       const callbackPromise = McpOAuthCallback.waitForCallback(result.oauthState, mcpName)
       onAuthorization?.(result.authorizationUrl)
 
