@@ -192,6 +192,24 @@ function dated(days: number) {
   return path.join(logDirectory, `egress-${new Date(Date.now() - days * DAY).toISOString().slice(0, 10)}.jsonl`)
 }
 
+// For a start after the copies of the confirmed block changed while no Vector ran: state and data folders of its own
+// in `directory`, the environment it runs with, and where it reads the copies, the state folder's first. The shared
+// copies cannot stand for that: AppRuntime, which an earlier test file in this process may have built and the preload
+// disposes only after the last one, runs a Config layer that watches them and, as a running Vector does, writes one
+// that is removed or garbled back at once.
+function unwatchedCopies(directory: string) {
+  const [state, data] = Config.localConfirmedFiles()
+  const files = [
+    path.join(directory, "state", path.relative(process.env.XDG_STATE_HOME!, state)),
+    path.join(directory, "data", path.relative(process.env.XDG_DATA_HOME!, data)),
+  ]
+  files.forEach((file) => mkdirSync(path.dirname(file), { recursive: true }))
+  return {
+    env: { ...process.env, XDG_STATE_HOME: path.join(directory, "state"), XDG_DATA_HOME: path.join(directory, "data") },
+    files,
+  }
+}
+
 describe("resolved at start", () => {
   test("the policy is resolved before the first catalog fetch", async () => {
     await using dir = await tmpdir()
@@ -855,16 +873,19 @@ describe("loosening edits wait for the owner", () => {
     const saved = readFileSync(copy, "utf8")
     expect(readFileSync(second, "utf8")).toBe(saved)
     // One copy deleted, garbled, or rewritten to list what the config adds: the other still holds the edit.
-    for (const file of [copy, second])
+    for (const changed of [0, 1])
       for (const text of [
         undefined,
         "garbage",
         JSON.stringify({ local: { enabled: true, endpoints: [SERVER, GPU_BOX], allow: [CATALOG] } }),
       ]) {
-        rmSync(file, { force: true })
-        if (text) writeFileSync(file, text)
-        expect((await start(process.env)).pending).toEqual(held)
-        writeFileSync(file, saved)
+        await using dir = await tmpdir()
+        const copies = unwatchedCopies(dir.path)
+        copies.files.forEach((file, index) => {
+          const value = index === changed ? text : saved
+          if (value) writeFileSync(file, value)
+        })
+        expect((await start(copies.env)).pending).toEqual(held)
       }
   }, 60_000)
 
@@ -878,11 +899,10 @@ describe("loosening edits wait for the owner", () => {
     ])
     // As on a first start, with Vector Local on through the user's config or the environment.
     for (const text of [undefined, "garbage", JSON.stringify({ local: { enabled: "yes" } })]) {
-      Config.localConfirmedFiles().forEach((file) => {
-        rmSync(file, { force: true })
-        if (text) writeFileSync(file, text)
-      })
-      const next = await start({ ...process.env, VECTOR_LOCAL: "1" })
+      await using dir = await tmpdir()
+      const copies = unwatchedCopies(dir.path)
+      if (text) copies.files.forEach((file) => writeFileSync(file, text))
+      const next = await start({ ...copies.env, VECTOR_LOCAL: "1" })
       expect(next.policy).toMatchObject({
         enabled: true,
         endpoints: [
@@ -900,17 +920,19 @@ describe("loosening edits wait for the owner", () => {
     Config.refreshLocal()
     // What a command could do where no sandbox keeps it from the state folder: remove the copy there and turn Vector
     // Local off in the user's config, while Vector is closed.
-    rmSync(Config.localConfirmedFile())
+    await using dir = await tmpdir()
+    const copies = unwatchedCopies(dir.path)
+    writeFileSync(copies.files[1], readFileSync(Config.localConfirmedFiles()[1], "utf8"))
     writeGlobal({ enabled: false })
-    const next = await start(process.env)
+    const next = await start(copies.env)
     expect(next.policy).toMatchObject({ enabled: true, web: "network" })
     expect(next.pending).toEqual(["turns Vector Local off"])
     // That start wrote the deleted copy again, so the start after it holds the edit too.
-    expect(JSON.parse(readFileSync(Config.localConfirmedFile(), "utf8")).local).toMatchObject({
+    expect(JSON.parse(readFileSync(copies.files[0], "utf8")).local).toMatchObject({
       enabled: true,
       web: "network",
     })
-    expect((await start(process.env)).pending).toEqual(["turns Vector Local off"])
+    expect((await start(copies.env)).pending).toEqual(["turns Vector Local off"])
   }, 60_000)
 
   test("a copy deleted while Vector runs is written again at once", async () => {
