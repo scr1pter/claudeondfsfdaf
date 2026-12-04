@@ -20,7 +20,12 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "retain-on-failure",
-    launchOptions: { executablePath: chromiumPath() },
+    launchOptions: {
+      executablePath: chromiumPath(),
+      // Loopback only, as for the engine: anything else goes to a closed port and fails at once, whatever proxy the
+      // shell running the suite names.
+      proxy: { server: "http://127.0.0.1:9", bypass: "127.0.0.1,localhost" },
+    },
   },
   projects: [{ name: "acceptance", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
 })

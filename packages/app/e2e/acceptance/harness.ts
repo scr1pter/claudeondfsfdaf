@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 
@@ -35,17 +36,25 @@ export function harness(): Harness {
 
 /**
  * A fresh git repository with one commit holding README.md, at ~/projects/<name> in the run's temporary HOME, where the
- * app's folder picker reaches it by a `~/` path as a user's would.
+ * app's folder picker reaches it by a `~/` path as a user's would. A name an earlier test took (a repeat, a retry) gets
+ * the first free `<name>-2`, `<name>-3` and so on instead: a folder of the test's own, which the engine has never opened
+ * and which holds nothing an earlier test wrote.
  */
 export async function createProject(root: string, name: string) {
-  const dir = path.join(root, "home", "projects", name)
+  const dir = freeFolder(path.join(root, "home", "projects"), name)
   await mkdir(dir, { recursive: true })
   await writeFile(path.join(dir, "README.md"), README)
-  // The run's own HOME, so no git config from the computer running the suite applies.
+  // The run's own HOME, so no git config from the computer running the suite applies. Git's error output goes into
+  // the error a failed command throws.
   const env = { PATH: process.env.PATH ?? "", HOME: path.join(root, "home"), GIT_CONFIG_NOSYSTEM: "1" }
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, stdio: "ignore" })
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env, stdio: ["ignore", "ignore", "pipe"] })
   git("init", "-q", "-b", "main")
   git("add", ".")
   git("-c", "user.name=Acceptance", "-c", "user.email=acceptance@example.invalid", "commit", "-qm", "Initial commit")
   return dir
+}
+
+function freeFolder(parent: string, name: string, count = 1): string {
+  const dir = path.join(parent, count === 1 ? name : `${name}-${count}`)
+  return existsSync(dir) ? freeFolder(parent, name, count + 1) : dir
 }

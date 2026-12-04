@@ -1,7 +1,8 @@
 // A scripted OpenAI-compatible model server for acceptance runs. The engine talks to it as an `lmstudio`-style provider;
 // specs program its replies and read back every request under /control. Nothing here reaches a real provider.
 //
-//   bun e2e/acceptance/model-server.ts [port]    prints {"port":<n>} once it listens on 127.0.0.1
+//   bun e2e/acceptance/model-server.ts [port]    prints {"port":<n>} once it listens on 127.0.0.1 (port 0, the default,
+//                                                lets the system pick one)
 
 export type ToolCall = { name: string; input: unknown }
 
@@ -25,13 +26,19 @@ export type Hit = {
    * take queued replies; helpers get the helper reply, titles the title text.
    */
   kind: "title" | "helper" | "chat"
-  /** Where the answer came from: the queue, the default reply when nothing queued matched, or the helper or title text. */
-  source: "title" | "helper" | "queue" | "default"
+  /**
+   * Where the answer came from: the queue, the default reply when nothing queued matched, or the helper or title text.
+   * `stale` is a turn of a session an earlier test drove (one seen before the last reset), answered with a 400 the
+   * engine does not retry, so it never takes a reply queued for the test now running.
+   */
+  source: "title" | "helper" | "queue" | "default" | "stale"
   /** The session the request is for, from its X-Session-Id header. */
   session?: string
   /** For a subagent's session, the session that started it. */
   parent?: string
   body: Record<string, unknown>
+  /** What the model answered. */
+  reply: Reply
   at: number
 }
 
@@ -49,14 +56,27 @@ export function startModelServer(port = 0) {
   let calls = 0
   // Replies still streaming. Not reset with the rest: a stream outlives the test that started it.
   let open = 0
+  // Every session seen before the last reset: an earlier test's. Kept across resets.
+  const retired = new Set<string>()
 
   const complete = (request: Request, body: Record<string, unknown>) => {
-    const answer = pick(body)
     const session = request.headers.get("x-session-id") ?? undefined
     const parent = request.headers.get("x-parent-session-id") ?? undefined
-    state.hits.push({ kind: answer.kind, source: answer.source, session, parent, body, at: Date.now() })
-    // One line per request in model.log, for reading a failed run.
-    console.log(JSON.stringify({ kind: answer.kind, source: answer.source, session, parent, at: Date.now() }))
+    const answer = pick(body, session)
+    const at = Date.now()
+    state.hits.push({ kind: answer.kind, source: answer.source, session, parent, body, reply: answer.reply, at })
+    // One line per request in model.log, for reading a failed run: what the engine asked and what it got.
+    console.log(
+      JSON.stringify({
+        at: new Date(at).toISOString(),
+        kind: answer.kind,
+        source: answer.source,
+        session,
+        parent,
+        prompt: lastUserText(body).slice(0, 200),
+        reply: answer.reply,
+      }),
+    )
     if (answer.reply.error)
       return Response.json(answer.reply.error.body ?? { error: { message: "Scripted model error" } }, {
         status: answer.reply.error.status,
@@ -65,12 +85,21 @@ export function startModelServer(port = 0) {
   }
 
   // Only a turn takes a queued reply, so a title or helper request the engine sends once a test is over never takes
-  // the next test's.
-  const pick = (body: Record<string, unknown>): { kind: Hit["kind"]; source: Hit["source"]; reply: Reply } => {
+  // the next test's; nor does a turn of an earlier test's session, such as the engine's retry of a failed request.
+  const pick = (
+    body: Record<string, unknown>,
+    session: string | undefined,
+  ): { kind: Hit["kind"]; source: Hit["source"]; reply: Reply } => {
     if (JSON.stringify(body.messages ?? "").includes("Generate a title for this conversation"))
       return { kind: "title", source: "title", reply: { text: state.title } }
     if (!Array.isArray(body.tools) || body.tools.length === 0)
       return { kind: "helper", source: "helper", reply: state.helper }
+    if (session && retired.has(session))
+      return {
+        kind: "chat",
+        source: "stale",
+        reply: { error: { status: 400, body: { error: { message: "Scripted model: a session of an earlier test" } } } },
+      }
     const prompt = lastUserText(body)
     const index = state.queue.findIndex((reply) => !reply.match || prompt.includes(reply.match))
     if (index === -1) return { kind: "chat", source: "default", reply: state.fallback }
@@ -145,7 +174,14 @@ export function startModelServer(port = 0) {
       return Response.json({ ok: true })
     }
     if (request.method === "POST" && route === "reset") {
+      state.hits
+        .flatMap((hit) => [hit.session, hit.parent])
+        .filter((session) => session !== undefined)
+        .forEach((session) => retired.add(session))
       Object.assign(state, initial())
+      // Where each test starts in model.log.
+      const text = await request.text()
+      console.log(JSON.stringify({ at: new Date().toISOString(), reset: text ? JSON.parse(text).test : "" }))
       return Response.json({ ok: true })
     }
     return new Response("unknown control route", { status: 404 })
