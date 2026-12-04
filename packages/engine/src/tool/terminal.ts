@@ -156,6 +156,9 @@ export const POLLING_ACTIONS: ReadonlySet<string> = new Set(["list", "read", "wa
 
 const OFFLINE =
   "Vector did not use the terminal. With Web access None in Vector Local, commands run only inside Vector's sandbox, and a terminal cannot run there. Use the shell tool, or change Web access in Vector Local."
+// Why a terminal the agent opened before a sandbox was required asks to keep running outside it (askOutside).
+const OPENED_BEFORE =
+  "This terminal was opened before the shell sandbox was required, and its commands still run outside it."
 
 /** The most running terminals the agents of one conversation keep open in one place, as background commands are capped. */
 export const LIMIT = 8
@@ -265,6 +268,9 @@ export const TerminalTool = Tool.define<
     const pending = new Map<PtyID, Line>()
     // Terminals whose shell the agent gave a hook (HOOKS): every line it types there after asks every time.
     const tainted = new Set<PtyID>()
+    // Terminals the agent opened that the user let run outside the sandbox: asked as they opened while one was
+    // required, or since (askOutside).
+    const outside = new Set<PtyID>()
     // One input at a time per terminal, from reading its pending line to the last keystroke: two calls of one message
     // run at once, and each must scan the line the other left, not the one before it.
     const locks = new Map<PtyID, Semaphore.Semaphore>()
@@ -276,6 +282,7 @@ export const TerminalTool = Tool.define<
     const forget = (id: PtyID) => {
       pending.delete(id)
       tainted.delete(id)
+      outside.delete(id)
       locks.delete(id)
     }
 
@@ -283,6 +290,17 @@ export const TerminalTool = Tool.define<
     // Host locally agent runs in, and other sessions') are neither listed nor used: what the agent reads there would
     // reach the transcript the guest sees, and Full access would approve the asks for them on its own.
     const guested = (ctx: Tool.Context) => guests.marked(ctx.sessionID)
+
+    // A terminal the agent opened before a sandbox was required (VECTOR_SHELL_SANDBOX set, or Vector Local turned on
+    // where this computer has one) still runs outside it. So the first line, key or signal sent to it since asks what
+    // opening it then would have, once, as the shell tool's commands now run in the sandbox. The user's terminals and
+    // other sessions' are asked of the user every time anyway.
+    const askOutside = Effect.fn("TerminalTool.askOutside")(function* (ctx: Tool.Context, info: Pty.Info) {
+      if (!own(info, ctx) || outside.has(info.id)) return
+      if (!Sandbox.sandboxEnabled() && !Sandbox.localSandbox()) return
+      yield* ctx.ask(unsandboxed(Shell.commandLine(info.command, info.args), OPENED_BEFORE))
+      outside.add(info.id)
+    })
 
     // Reading, waiting on, resizing, renaming, signalling or closing a terminal the agent did not open asks first,
     // under other:<id>. The ask names the signal and the new title, so Allow is not given for one the user has not seen.
@@ -361,11 +379,12 @@ export const TerminalTool = Tool.define<
         )
       // A terminal runs outside the shell sandbox: with it on, or with Vector Local on where there is one, that is asked
       // after the refusals, before the shell asks.
+      const sandboxed = Sandbox.sandboxEnabled() || Sandbox.localSandbox()
       const scan = yield* permission.ask(ctx, {
         command: line,
         cwd,
         shell,
-        ...(Sandbox.sandboxEnabled() || Sandbox.localSandbox() ? { first: unsandboxed(line || shell) } : {}),
+        ...(sandboxed ? { first: unsandboxed(line || shell) } : {}),
       })
       const extra = yield* plugin.trigger(
         "shell.env",
@@ -388,6 +407,7 @@ export const TerminalTool = Tool.define<
         { kind: "agent", sessionID: ctx.sessionID },
         permission.beforeRun([scan]),
       )
+      if (sandboxed) outside.add(created.id)
       // The terminal keeps its location alive while it runs, and its watch sends the notes notify asked for.
       const send =
         params.notify && Option.isSome(notifier) && ops
@@ -458,6 +478,7 @@ export const TerminalTool = Tool.define<
           metadata: metadata(params, info),
           output: `${describe(info, ctx)}. Nothing was typed.`,
         }
+      yield* askOutside(ctx, info)
       const pattern = `${own(info, ctx) ? PermissionPolicy.TERMINAL_OWN : PermissionPolicy.TERMINAL_OTHER}${info.id}`
       yield* ctx.ask({
         permission: PermissionPolicy.TERMINAL_INPUT,
@@ -654,6 +675,7 @@ export const TerminalTool = Tool.define<
       yield* askOther(params, ctx, info)
       if (info.status === "exited")
         return { title: info.title, metadata: metadata(params, info), output: `${describe(info, ctx)}. Nothing was signalled.` }
+      yield* askOutside(ctx, info)
       const sent =
         params.signal === "interrupt"
           ? yield* pty.write(info.id, "\x03").pipe(Effect.as(true))
@@ -877,12 +899,12 @@ function size(cols: number, rows: number) {
 // with the sandbox on asks under a permission of its own: never the shell tool's unsandboxed_shell (whose "always" and
 // auto-accept would then start every terminal, and every command whose sandbox failed, without a word), never answered
 // by auto-accept or Full access, and with no "always" (PermissionPolicy.canAutoApprove).
-function unsandboxed(command: string) {
+function unsandboxed(command: string, reason = "Terminals run outside the shell sandbox.") {
   return {
     permission: PermissionPolicy.TERMINAL_UNSANDBOXED,
     patterns: [process.platform],
     always: [],
-    metadata: { command, platform: process.platform, reason: "Terminals run outside the shell sandbox." },
+    metadata: { command, platform: process.platform, reason },
   }
 }
 
