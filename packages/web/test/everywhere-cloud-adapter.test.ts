@@ -5,6 +5,7 @@ import { notifyRunSettle, notifyRunStart } from "../../../api/_lib/cloud-agents-
 import { cloudAgentsEnabled } from "../../../api/_lib/model-plan-config"
 import {
   ACTIONS_OUTCOME,
+  createActionsPullRequest,
   createActionsRunEnd,
   createCloudPorts,
   createRunHooks,
@@ -23,8 +24,10 @@ import {
   offerJob,
   readJob,
   recordSeen,
+  settleDispatched,
   startDispatched,
   sweepDue,
+  attachPullRequest,
 } from "../../../api/_lib/everywhere/jobs"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { routeJob } from "../../../api/_lib/everywhere/router"
@@ -36,7 +39,8 @@ import { getValue, type Store } from "../../../api/_lib/everywhere/store"
 import { createSweep } from "../../../api/_lib/everywhere/sweep"
 import { ENABLED_SOURCES, type RunSource } from "../../../packages/schema/src/codium-run-trigger"
 import { ACTIONS_JOB_PROMPT, TIMING, createJobId, jobOfActionsPrompt } from "../../../packages/schema/src/everywhere"
-import type { SwitchState } from "../../../packages/schema/src/everywhere-policy"
+import { renderResult, type SwitchState } from "../../../packages/schema/src/everywhere-policy"
+import { runPullRequestOf } from "../../../api/_lib/github-app"
 import { githubAppFixture } from "./github-app-fixture"
 import { everywhereEnv, RouteHarness, secret } from "./lib/everywhere-account"
 import {
@@ -96,6 +100,7 @@ function world(
     requestedBy: { platform: "slack", userId: "U0ALICE01" },
     repositoryId: 123,
     bodyReference: jid,
+    receivedAt: Date.now(),
   }
   return { account, jid, store, app, prep, mode, ports, input }
 }
@@ -121,17 +126,72 @@ describe("prepareCloud", () => {
     ])
   })
 
-  test("P13 (EV-30): Jira has no Actions route even as an enabled source, until a run limit ends it before 50 minutes", async () => {
-    const w = world({ sources: sources("jira") })
-    expect(w.ports.prepareCloud).toBeUndefined()
-    expect(w.ports.cloudSource!("jira")).toBe(false)
-    const both = world({ sources: sources("slack", "jira") })
-    expect(await both.ports.prepareCloud!({ ...both.input, source: "jira" })).toBeUndefined()
-    expect({ store: both.store.commands.length, prepare: both.prep.state.triggers.length }).toEqual({
-      store: 0,
-      prepare: 0,
+  test("P13 (EV-30): Jira takes the Actions route as an enabled source, with a run limit that ends it before 50 minutes", async () => {
+    const at = Date.now()
+    const jira = (w: ReturnType<typeof world>, receivedAt = at) => ({
+      ...w.input,
+      source: "jira" as const,
+      requestedBy: { platform: "jira", userId: "5b10a2844c20165700ede21g" },
+      receivedAt,
     })
-    expect(both.ports.cloudSource!("slack")).toBe(true)
+    const w = world({ sources: sources("jira"), now: () => at })
+    expect(w.ports.cloudSource!("jira")).toBe(true)
+    const prepared = await w.ports.prepareCloud!(jira(w))
+    expect(prepared?.ticketHash).toBe(w.prep.state.ticketHash)
+    expect(w.prep.state.triggers).toEqual([
+      expect.objectContaining({ source: "jira", jobId: w.jid, maxRunSeconds: 20 * 60 }),
+    ])
+    // The run mints within the ticket's 900 s, runs at most its limit, and publishes within its job's 15 minutes.
+    expect(GithubAgents.TICKET_SECONDS * 1000).toBe(TIMING.dispatchStartMs)
+    expect(TIMING.actionsPublishMs).toBe(GithubAgents.TIMEOUT_MIN.publish * 60_000)
+    const limit = w.prep.state.triggers[0]!.maxRunSeconds! * 1000
+    expect(at + TIMING.dispatchStartMs + limit + TIMING.actionsPublishMs).toBeLessThanOrEqual(at + TIMING.jiraEndMs)
+    expect(limit).toBeLessThanOrEqual(TIMING.jiraRunMs)
+
+    // Time spent before the route counts against the limit.
+    const later = world({ sources: sources("jira"), now: () => at + 10 * 60_000 + 999 })
+    expect(await later.ports.prepareCloud!(jira(later))).toBeDefined()
+    expect(later.prep.state.triggers[0]!.maxRunSeconds).toBe(9 * 60 + 59)
+    // A receive time ahead of the clock never gives more than a laptop's 35 minutes.
+    const ahead = world({ sources: sources("jira"), now: () => at })
+    expect(await ahead.ports.prepareCloud!(jira(ahead, at + 60 * 60_000))).toBeDefined()
+    expect(ahead.prep.state.triggers[0]!.maxRunSeconds).toBe(TIMING.jiraRunMs / 1000)
+
+    // Other platforms keep the plan's longest run: their ticket carries no limit.
+    const slack = world({ sources: sources("slack", "jira"), now: () => at })
+    expect(await slack.ports.prepareCloud!(slack.input)).toBeDefined()
+    expect(slack.prep.state.triggers[0]).not.toHaveProperty("maxRunSeconds")
+  })
+
+  test("P14 (EV-30): a Jira job with less than 5 minutes of run left takes no Actions route and reads nothing", async () => {
+    const at = Date.now()
+    // 50 minutes, less the ticket's 15, the publish job's 15 and the shortest run's 5.
+    const last = at + TIMING.jiraEndMs - TIMING.dispatchStartMs - TIMING.actionsPublishMs - TIMING.jiraActionsMinRunMs
+    for (const [now, receivedAt, routed] of [
+      [last, at, true],
+      [last + 1, at, false],
+      [at, Number.NaN, false],
+      [at, at + 0.5, false],
+    ] as const) {
+      const w = world({ sources: sources("jira"), now: () => now })
+      const input = { ...w.input, source: "jira" as const, receivedAt }
+      expect({ now: now - at, receivedAt, routed: (await w.ports.prepareCloud!(input)) !== undefined }).toEqual({
+        now: now - at,
+        receivedAt,
+        routed,
+      })
+      if (routed) expect(w.prep.state.triggers[0]!.maxRunSeconds).toBe(TIMING.jiraActionsMinRunMs / 1000)
+      if (!routed)
+        expect({
+          store: w.store.commands.length,
+          app: w.app.calls.length,
+          prepare: w.prep.state.triggers.length,
+        }).toEqual({
+          store: 0,
+          app: 0,
+          prepare: 0,
+        })
+    }
   })
 
   test("P2: without the live mode read there is no prepareCloud", () => {
@@ -347,6 +407,7 @@ describe("prepareCloud", () => {
       requestedBy: { platform: "linear", userId: "linear-user" },
       repositoryId: 123,
       bodyReference: jid,
+      receivedAt: Date.now(),
     }
     expect(await ports.prepareCloud!(input)).toBeUndefined()
     // Only the adapter's binding read reached the store: prepareCloudRun said source-unavailable before its ticket.
@@ -1199,20 +1260,20 @@ describe("the cron's run read (VE-30b)", () => {
   test("C3: past its longest run the cron settles a run @vector recorded as ended, and posts it once", async () => {
     const o = await overdue("changes")
     o.f.fake.clock.advance(ACTIONS_OVERDUE_MS - 1)
-    expect(await o.sweep()).toEqual({ ended: 0, posted: 0 })
+    expect(await o.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
     expect(o.vector.commands).toEqual([])
     o.f.fake.clock.advance(1)
-    expect(await o.sweep()).toEqual({ ended: 1, posted: 1 })
+    expect(await o.sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
     expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "settled", outcome: "changes" })
     expect(o.finishes()).toEqual([{ kind: "finish", value: { text: "Done in GitHub Actions." } }])
-    expect(await o.sweep()).toEqual({ ended: 0, posted: 0 })
+    expect(await o.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
     expect(o.vector.commands).toEqual([["EVAL", expect.any(String), "1", `${VECTOR_RUN_KEY}${o.rid}`]])
   })
 
   test.each(["open", "missing"])("C4: an Actions run fails at the deadline when it is %s", async (kind) => {
     const o = await overdue(undefined, kind === "missing" ? { records: () => [] } : {})
     o.f.fake.clock.advance(ACTIONS_OVERDUE_MS)
-    expect(await o.sweep()).toEqual({ ended: 1, posted: 1 })
+    expect(await o.sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
     expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "failed", outcome: "failed" })
     expect(o.finishes()).toEqual([{ kind: "finish", value: { text: "The run in GitHub Actions failed." } }])
   })
@@ -1221,7 +1282,7 @@ describe("the cron's run read (VE-30b)", () => {
     expect(cloudAgentsEnabled()).toBe(false)
     const o = await overdue("changes", { runEnd: "default" })
     o.f.fake.clock.advance(ACTIONS_OVERDUE_MS)
-    expect(await o.sweep()).toEqual({ ended: 1, posted: 1 })
+    expect(await o.sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
     expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "failed", outcome: "failed" })
     expect(guard.violations).toEqual([])
   })
@@ -1234,7 +1295,7 @@ describe("the cron's run read (VE-30b)", () => {
       ],
     })
     o.f.fake.clock.advance(ACTIONS_OVERDUE_MS)
-    expect(await o.sweep()).toEqual({ ended: 1, posted: 1 })
+    expect(await o.sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
     expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "settled", outcome: "changes" })
     expect(o.vector.commands).toEqual([["EVAL", expect.any(String), "1", `${VECTOR_RUN_KEY}${o.rid}`]])
   })
@@ -1247,11 +1308,11 @@ describe("the cron's run read (VE-30b)", () => {
           kind === "damaged" ? [vectorRun({ account, rid, with: { outcome: "changes" } })] : "down",
       })
       o.f.fake.clock.advance(ACTIONS_OVERDUE_MS)
-      expect(await o.sweep()).toEqual({ ended: 0, posted: 0 })
+      expect(await o.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
       o.f.fake.clock.advance(ACTIONS_CRON_GRACE_MS - 1)
-      expect(await o.sweep()).toEqual({ ended: 0, posted: 0 })
+      expect(await o.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
       o.f.fake.clock.advance(1)
-      expect(await o.sweep()).toEqual({ ended: 1, posted: 1 })
+      expect(await o.sweep()).toEqual({ ended: 1, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
       expect(await readJob(o.f.store, o.job.jid)).toMatchObject({ state: "failed", outcome: "failed" })
       expect(
         errors.mock.calls.filter((call) => (call[1] as { step?: string } | undefined)?.step === "run-end"),
@@ -1259,5 +1320,204 @@ describe("the cron's run read (VE-30b)", () => {
     } finally {
       errors.mockRestore()
     }
+  })
+})
+
+/*
+ * EV-25: the pull request of a settled Actions run. The settle listener keeps a `changes` or `draft` dispatch run's
+ * result branch; the cron asks GitHub, through the repository's binding and the App's check, for the pull request on
+ * that branch, and posts the result once more with its link. The GitHub listing is a stand-in, checked by the App's
+ * real runPullRequestOf.
+ */
+describe("the run's pull request (EV-25)", () => {
+  const harness = new RouteHarness()
+  beforeAll(() => harness.start())
+  afterAll(() => harness.stop())
+  const PR = "https://github.com/acme/app/pull/7"
+
+  /** `hooked()`'s job settled with `outcome`, and the cron with a GitHub listing `pulls` behind the binding. */
+  async function linked(h: Awaited<ReturnType<typeof hooked>>, outcome: GithubAgents.Outcome = "changes") {
+    await notifyRunStart(h.ticket, h.rid, h.job.jid)
+    await notifyRunSettle(h.rid, { outcome }, h.vector.store)
+    const branch = GithubAgents.resultBranch({ kind: "dispatch", runId: h.rid.split("-")[2]!, attempt: "1" })
+    const github = { pulls: [] as unknown[], asked: [] as { repositoryId: string; rid: string; branch: string }[] }
+    const binding = bindingStore(() => bindingFields({ repositoryId: "101", account: h.f.account }))
+    const pullRequest = createActionsPullRequest({
+      store: binding.store,
+      app: {
+        runPullRequest: async (_binding, input) => {
+          github.asked.push(input)
+          return runPullRequestOf(github.pulls, {
+            ...input,
+            repository: "acme/app",
+            defaultBranch: "main",
+            bots: ["vector-fixture[bot]", "github-actions[bot]"],
+          })
+        },
+      },
+    })
+    const cronSecret = secret()
+    harness.mount({
+      "/sweep": createSweep({
+        config: () => ({ ...h.f.config, cronSecret }),
+        context: h.f.context,
+        platforms: () => ({ slack: h.f.adapter }),
+        stopped: async () => false,
+        pullRequest,
+      }),
+    })
+    const sweep = async () => (await harness.call("GET", "/sweep", { token: cronSecret })).body
+    const pull = (change: Record<string, unknown> = {}) => ({
+      number: 7,
+      user: { login: "github-actions[bot]", type: "Bot" },
+      head: { ref: branch, repo: { id: 101 } },
+      base: { ref: "main", repo: { id: 101 } },
+      body: `<!-- vector:rid ${h.rid} -->`,
+      ...change,
+    })
+    return { branch, github, sweep, pull }
+  }
+
+  test("K1: a changes or draft dispatch run keeps its result branch; other outcomes keep none", async () => {
+    for (const [outcome, kept] of [
+      ["changes", true],
+      ["draft", true],
+      ["no-changes", false],
+      ["failed", false],
+      ["refused", false],
+      ["cancelled", false],
+    ] as const)
+      await withHooks(async (h) => {
+        await notifyRunStart(h.ticket, h.rid, h.job.jid)
+        await notifyRunSettle(h.rid, { outcome }, h.vector.store)
+        const branch = await getValue(h.f.store, everywhereKeys.runPr(h.rid))
+        expect({ outcome, branch }).toEqual({
+          outcome,
+          branch: kept
+            ? GithubAgents.resultBranch({ kind: "dispatch", runId: h.rid.split("-")[2]!, attempt: "1" })
+            : undefined,
+        })
+        expect(h.f.fake.sorted(everywhereKeys.jobsPrs())).toEqual(kept ? [h.job.jid] : [])
+      })
+  })
+
+  test("K2: the sweep finds the pull request on the run's branch and posts it once, after the result", () =>
+    withHooks(async (h) => {
+      const l = await linked(h)
+      expect(h.finishes()).toEqual([{ kind: "finish", value: { text: "Done in GitHub Actions." } }])
+      // Not opened yet: GitHub is asked, nothing is posted, and the cron asks again a minute later.
+      expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
+      expect(l.github.asked).toEqual([{ repositoryId: "101", rid: h.rid, branch: l.branch }])
+      h.f.fake.clock.advance(60_000)
+      l.github.pulls = [l.pull()]
+      expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 1 })
+      expect(await readJob(h.f.store, h.job.jid)).toMatchObject({ state: "settled", result: { prUrl: PR } })
+      expect(h.finishes()).toEqual([
+        { kind: "finish", value: { text: "Done in GitHub Actions." } },
+        {
+          kind: "finish",
+          value: renderResult({
+            platform: "slack",
+            route: "actions",
+            outcome: "changes",
+            shared: false,
+            repository: "acme/app",
+            prUrl: PR,
+          }),
+        },
+      ])
+      // Once linked, the job leaves the watch: no more reads, no more posts.
+      h.f.fake.clock.advance(60_000)
+      expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
+      expect(l.github.asked).toHaveLength(2)
+      expect(h.finishes()).toHaveLength(2)
+    }))
+
+  test("K3: a pull request on another branch, from a fork or from a person is never posted; none at all after the window", () =>
+    withHooks(async (h) => {
+      const l = await linked(h)
+      l.github.pulls = [
+        l.pull({ head: { ref: "vector/dispatch-1-1", repo: { id: 101 } } }),
+        l.pull({ head: { ref: l.branch, repo: { id: 999 } } }),
+        l.pull({ user: { login: "fixture-person", type: "User" } }),
+      ]
+      for (let minute = 0; minute < 30; minute++) {
+        expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
+        h.f.fake.clock.advance(60_000)
+      }
+      expect(l.github.asked).toHaveLength(30)
+      // Past the window the right pull request comes too late: nothing is read or posted.
+      l.github.pulls = [l.pull()]
+      expect(await l.sweep()).toEqual({ ended: 0, closing: { finished: 0, scrubbed: 0, uncertain: 0 }, posted: 0 })
+      expect(l.github.asked).toHaveLength(30)
+      expect((await readJob(h.f.store, h.job.jid))?.result).toBeUndefined()
+      expect(h.finishes()).toHaveLength(1)
+      expect(JSON.stringify(h.f.calls)).not.toContain("/pull/")
+    }))
+
+  test("K5: a post that read the job before its link landed posts the record as it is under the post lock", async () => {
+    const f = routerFixture()
+    const job = await f.create()
+    const ticket = randomBytes(32).toString("hex")
+    const rid = runId()
+    expect((await dispatchJob(f.context(), job.jid, { ticketHash: ticket })).ok).toBe(true)
+    expect((await startDispatched(f.context(), ticket, rid, job.jid)).ok).toBe(true)
+    const settled = await settleDispatched(f.context(), job.jid, {
+      rid,
+      outcome: "changes",
+      branch: "vector/dispatch-1-1",
+    })
+    if (!settled.ok) throw new Error("settle refused")
+    // The sweep links the job between the settle and the settle listener's post, which still holds the settled record.
+    expect(await attachPullRequest(f.context(), job.jid, { rid, prUrl: PR })).toMatchObject({ ok: true, fresh: true })
+    await createJobEvents(f.context, { slack: f.adapter }).settled!(settled.job)
+    expect(f.calls.filter((call) => call.kind === "finish")).toEqual([
+      {
+        kind: "finish",
+        value: renderResult({
+          platform: "slack",
+          route: "actions",
+          outcome: "changes",
+          shared: false,
+          repository: "acme/app",
+          prUrl: PR,
+        }),
+      },
+    ])
+    expect(f.fake.sorted(everywhereKeys.jobsPosts())).toEqual([])
+  })
+
+  test("K4: the reader asks GitHub only through the sponsor's own installed binding", async () => {
+    const asked: string[] = []
+    const app = {
+      runPullRequest: async (_binding: unknown, input: { readonly branch: string }) => {
+        asked.push(input.branch)
+        return PR
+      },
+    }
+    const job = {
+      repository: { id: 101, fullName: "acme/app", shared: false },
+      sponsor: ACCOUNT,
+      rid: runId(),
+    } as Parameters<ReturnType<typeof createActionsPullRequest>>[0]
+    for (const fields of [
+      undefined,
+      bindingFields({ repositoryId: "101", account: randomUUID() }),
+      bindingFields({ repositoryId: "101", account: ACCOUNT, drop: ["installationId"] }),
+      bindingFields({ repositoryId: "101", account: ACCOUNT, with: { suspended: "1" } }),
+    ]) {
+      const read = createActionsPullRequest({ store: bindingStore(() => fields).store, app })
+      expect(await read(job, "vector/dispatch-1-1")).toBeUndefined()
+    }
+    expect(asked).toEqual([])
+    const read = createActionsPullRequest({
+      store: bindingStore(() => bindingFields({ repositoryId: "101", account: ACCOUNT })).store,
+      app,
+    })
+    // A job with no run has no marker to check.
+    expect(await read({ ...job, rid: undefined }, "vector/dispatch-1-1")).toBeUndefined()
+    expect(asked).toEqual([])
+    expect(await read(job, "vector/dispatch-1-1")).toBe(PR)
+    expect(asked).toEqual(["vector/dispatch-1-1"])
   })
 })

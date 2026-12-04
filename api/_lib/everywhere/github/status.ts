@@ -1,17 +1,30 @@
 import { randomUUID } from "node:crypto"
 import { renderMilestone } from "../../../../packages/schema/src/everywhere-policy.js"
 import { TERMINAL_STATES, type Milestone } from "../../../../packages/schema/src/everywhere.js"
+import type { GithubFailureKind } from "../../github-app-server.js"
 import { ApiError } from "../../http.js"
 import { openReply, readJob, updateJobReply, type JobsContext } from "../jobs.js"
 import { everywhereKeys } from "../keys.js"
 import type { JobView } from "../platform.js"
 import { getValue, setValue, swapValue } from "../store.js"
 
+/**
+ * Where a job's status comment goes: the job's sponsor (whose App audit log records the write), its repository, the App
+ * installation its handoff came through when known, and the issue or pull request number.
+ */
+export type GithubStatusTarget = {
+  readonly account: string
+  readonly repositoryId: number
+  readonly repository: string
+  readonly installationId?: number
+  readonly issue: number
+}
+
 /** R-C5's configured App port must find only the App's own exact job marker, never another user's comment. */
 export type GithubStatusPort = {
-  findOwnComment(repositoryId: number, issue: number, marker: string): Promise<{ id: number } | undefined>
-  comment(repositoryId: number, issue: number, body: string): Promise<{ id: number }>
-  editComment(repositoryId: number, id: number, body: string): Promise<void>
+  findOwnComment(target: GithubStatusTarget, marker: string): Promise<{ id: number } | undefined>
+  comment(target: GithubStatusTarget, body: string): Promise<{ id: number }>
+  editComment(target: GithubStatusTarget, id: number, body: string): Promise<void>
 }
 
 export function githubStatus(input: { readonly context: () => JobsContext; readonly port?: GithubStatusPort }) {
@@ -42,17 +55,29 @@ export function githubStatus(input: { readonly context: () => JobsContext; reado
       const marker = `<!-- vector:job ${job.jid} -->`
       const body = `${text}\n\n${marker}`
       const reply = openReply(ctx, job)
+      const installation = /^github:([1-9]\d{0,15})$/.exec(job.installation)?.[1]
+      const target: GithubStatusTarget = { account: job.sponsor, repositoryId: job.repository.id, repository: job.repository.fullName,
+        issue: job.github.number, ...(installation ? { installationId: Number(installation) } : {}) }
       const existing = typeof reply?.statusCommentId === "number" && Number.isSafeInteger(reply.statusCommentId) && reply.statusCommentId > 0
-        ? { id: reply.statusCommentId } : await port.findOwnComment(job.repository.id, job.github.number, marker)
+        ? { id: reply.statusCommentId } : await port.findOwnComment(target, marker)
       if (existing && (!Number.isSafeInteger(existing.id) || existing.id < 1)) throw new Error("Invalid Github status reference")
-      if (existing) await port.editComment(job.repository.id, existing.id, body)
-      const comment = existing ?? await port.comment(job.repository.id, job.github.number, body)
+      // A comment someone deleted is posted again; editing it would fail on every outbox retry.
+      const kept = existing && await port.editComment(target, existing.id, body).then(() => existing, async (error: unknown) => {
+        if (await failed(error, ["missing"])) return undefined
+        throw error
+      })
+      const comment = kept ?? await port.comment(target, body)
       const retained = () => new Error("Github status reference was not retained")
       if (!Number.isSafeInteger(comment.id) || comment.id < 1) throw retained()
       // Set once Github holds the post and before the reference write, so a lost reference write cannot buy a
       // second edit within 30 s. A failed platform write sets none.
       if (!terminal) await setValue(ctx.store, edited, "1", { ttlMs: 30_000 })
       if (!await updateJobReply(input.context(), job.jid, { statusCommentId: comment.id })) throw retained()
+    } catch (error) {
+      // R-C5: the App missing from the repository, or GitHub refusing it, skips a progress post. A terminal post throws,
+      // so the outbox retries it.
+      if (!terminal && await failed(error, ["not-installed", "refused"])) return
+      throw error
     } finally {
       await swapValue(ctx.store, lock, token, undefined)
     }
@@ -61,4 +86,10 @@ export function githubStatus(input: { readonly context: () => JobsContext; reado
     progress: (view: JobView, step: Milestone | "laptop") => post(view, step === "laptop" ? "Working on your computer" : `Working on your computer: ${renderMilestone(step, { platform: "github", files: view.job?.files })}`, false),
     finish: (view: JobView, text: string) => post(view, text, true),
   }
+}
+
+/** A GitHub App failure of one of these kinds. github-app-server.js is loaded only once a post has failed. */
+async function failed(error: unknown, kinds: readonly GithubFailureKind[]) {
+  const { githubServerError } = await import("../../github-app-server.js")
+  return githubServerError(error) && kinds.includes(error.kind)
 }
