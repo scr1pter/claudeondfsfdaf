@@ -59,12 +59,23 @@ describe("vector trust", () => {
     expect(formatApproved([])).toContain("No prompt files were waiting.")
   })
 
-  test("a revoke says a running Vector keeps the settings until it restarts", () => {
-    expect(formatRevoked({ workspace: "/canonical/workspace", fingerprint: "abc123", trusted: false })).toBe(
+  test("a revoke says a running Vector may keep the settings until it restarts", () => {
+    expect(formatRevoked({ workspace: "/canonical/workspace", fingerprint: "abc123", trusted: false }, true)).toBe(
       [
         "Workspace: /canonical/workspace",
         "Status: untrusted",
-        "Trust revoked. Vector ignores this repository's settings from now on. A Vector that is already running keeps them until it restarts.",
+        "Trust revoked. Vector ignores this repository's settings from now on. A Vector that is already running may keep them until it restarts.",
+      ].join("\n"),
+    )
+  })
+
+  // A repository that was never trusted has nothing to revoke, and no running Vector loaded its settings.
+  test("a revoke with no approval to withdraw says nothing changed", () => {
+    expect(formatRevoked({ workspace: "/canonical/workspace", fingerprint: "abc123", trusted: false }, false)).toBe(
+      [
+        "Workspace: /canonical/workspace",
+        "Status: untrusted",
+        "This repository was not trusted, so nothing changed.",
       ].join("\n"),
     )
   })

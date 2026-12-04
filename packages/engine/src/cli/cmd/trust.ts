@@ -28,14 +28,16 @@ export function formatTrustStatus(status: WorkspaceTrust.Status, approved: boole
 }
 
 /**
- * What `vector trust revoke` prints. A Vector already running loaded the settings when they were trusted, and keeps
- * them until it loads the folder again.
+ * What `vector trust revoke` prints, after withdrawing an approval or finding none to withdraw. A Vector already running
+ * loaded the settings when they were trusted, and keeps them until it loads the folder again.
  */
-export function formatRevoked(status: WorkspaceTrust.Status) {
+export function formatRevoked(status: WorkspaceTrust.Status, revoked: boolean) {
   return [
     `Workspace: ${status.workspace}`,
     `Status: ${status.trusted ? "trusted" : "untrusted"}`,
-    "Trust revoked. Vector ignores this repository's settings from now on. A Vector that is already running keeps them until it restarts.",
+    revoked
+      ? "Trust revoked. Vector ignores this repository's settings from now on. A Vector that is already running may keep them until it restarts."
+      : "This repository was not trusted, so nothing changed.",
   ].join("\n")
 }
 
@@ -88,8 +90,8 @@ const revoke = Effect.fn("Cli.trust.revoke")(function* () {
   yield* CliOwnerGate.refuse("revoke workspace trust")
   const { Config } = yield* Effect.promise(() => import("@/config/config"))
   const config = yield* Config.Service
-  yield* config.revoke()
-  UI.println(formatRevoked(yield* config.trust()))
+  const revoked = yield* config.revoke()
+  UI.println(formatRevoked(yield* config.trust(), revoked))
 })
 
 // Lists the prompt files outside the repository Vector holds, or approves them as they are now (section 8.3).
