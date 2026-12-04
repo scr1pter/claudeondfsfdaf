@@ -78,10 +78,12 @@ export const Info = Schema.Struct({
     description: "Managed only: a company mirror for updates",
   }),
   models_dir: Schema.optional(Schema.String).annotate({
-    description: "Managed only: a folder holding the memory-search and dictation model files",
+    description:
+      "Managed only, not read yet: a folder holding the memory-search and dictation model files. Vector accepts it and ignores it",
   }),
   catalog_path: Schema.optional(Schema.String).annotate({
-    description: "Managed only: a model catalog file to use instead of downloading one",
+    description:
+      "Managed only: a model catalog file to read instead of downloading one, relative to the folder of the file that names it",
   }),
   recommend: Schema.optional(Schema.NullOr(Schema.Json)).annotate({
     description: "Managed only: replaces the bundled model recommendations",

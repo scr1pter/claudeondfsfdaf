@@ -1777,9 +1777,9 @@ type MiniCommandInput = {
  * decides it as it does a server the user lists: a company lock may refuse it, and a Vector the agent started adds
  * none.
  *
- * It writes no file, so the next run is as the user's config says: neither the user's config nor Vector's copy of the
- * block the owner let apply (Config.localConfirmedFile), which any start of Vector keeps up to date as it reads the
- * config, and which the floor does not change.
+ * It writes no file, so the next run is as the user's config says: neither the user's config nor Vector's copies of
+ * the block the owner let apply (Config.localConfirmedFiles), which any start of Vector keeps up to date as it reads
+ * the config, and which the floor does not change.
  */
 export async function runLocal(attach?: string) {
   process.env.VECTOR_LOCAL = "1"

@@ -145,8 +145,8 @@ Narrowing after a registry audit is owner item O5. The public docs page says not
 
 ## Owner items (not built here)
 
-- O1: programs the agent starts (shell commands, stdio MCP servers, language servers) are not covered by the guard.
-- O2: Windows has no network sandbox for shell commands.
+- O1: programs the agent starts (shell commands, stdio MCP servers, language servers) are not covered by the guard. Decided 2026-12 (cover child programs): with Web access None, stdio MCP servers (`mcp/index.ts`) and language servers (`lsp/launch.ts`) start in the same offline sandbox as shell commands (`Sandbox.offlineProgram`), and where there is none they do not start; an MCP server's status and the LSP tool say why. A server already running when Web access becomes None keeps running until it restarts. Other Web access levels are unchanged and keep the disclosure.
+- O2: Windows has no network sandbox for shell commands. Decided 2026-12 (fail closed): with Web access None, Vector refuses the agent's shell commands on Windows, as on Linux without bubblewrap (`Sandbox.offline`, `offlineRefusal`).
 - O3: the server adapters and error patterns were written from vendor docs, not from recordings of real servers.
 - O4: packet-capture gate L2 stays pending (`docs/vector/local-packet-capture.md`).
 - O5 (from VL-1): narrowing host-less allow entries to each service's own hosts, after an audit makes the registry's hosts complete (redirect, mirror and installer hosts included).

@@ -124,7 +124,7 @@ describe("plugin.trigger", () => {
           Effect.sync(() => {
             rmSync(file, { force: true })
             apply()
-            rmSync(Config.localConfirmedFile(), { force: true })
+            Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
           }),
         ),
       )

@@ -49,7 +49,7 @@ const local = (block: ConfigLocalV1.Info | undefined) =>
   })
 const off = Effect.fnUntraced(function* () {
   yield* local(undefined)
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
 })
 
 it.instance(

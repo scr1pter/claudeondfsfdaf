@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs"
 import path from "path"
 import { Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/unstable/http"
@@ -12,6 +12,7 @@ import { Global } from "@vectordevai/core/global"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { ModelCatalog } from "@vectordevai/core/model-catalog"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { Config } from "@/config/config"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
@@ -88,7 +89,7 @@ afterEach(() => {
     else process.env[key] = saved[key]
   })
   rmSync(globalFile, { force: true })
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   rmSync(managedDirectory, { recursive: true, force: true })
   // Removing a test's config can loosen Vector Local, which waits for the owner; the owner here says yes.
   Config.refreshLocal()
@@ -844,7 +845,30 @@ describe("loosening edits wait for the owner", () => {
     ])
   }, 30_000)
 
-  test("at start, a missing or unreadable copy counts as the user's block at start, so starting without it applies a held edit", async () => {
+  test("at start, one copy missing, garbled or changed on its own still holds the edit", async () => {
+    writeGlobal({ enabled: true, endpoints: [SERVER] })
+    Config.refreshLocal()
+    writeGlobal({ enabled: true, endpoints: [SERVER, GPU_BOX], allow: [CATALOG] })
+    const held = [`adds the model server ${GPU_BOX}`, "allows catalog for any host"]
+    expect((await start(process.env)).pending).toEqual(held)
+    const [copy, second] = Config.localConfirmedFiles()
+    const saved = readFileSync(copy, "utf8")
+    expect(readFileSync(second, "utf8")).toBe(saved)
+    // One copy deleted, garbled, or rewritten to list what the config adds: the other still holds the edit.
+    for (const file of [copy, second])
+      for (const text of [
+        undefined,
+        "garbage",
+        JSON.stringify({ local: { enabled: true, endpoints: [SERVER, GPU_BOX], allow: [CATALOG] } }),
+      ]) {
+        rmSync(file, { force: true })
+        if (text) writeFileSync(file, text)
+        expect((await start(process.env)).pending).toEqual(held)
+        writeFileSync(file, saved)
+      }
+  }, 60_000)
+
+  test("at start, with neither copy readable the user's block is the one in effect", async () => {
     writeGlobal({ enabled: true, endpoints: [SERVER] })
     Config.refreshLocal()
     writeGlobal({ enabled: true, endpoints: [SERVER, GPU_BOX], allow: [CATALOG] })
@@ -852,10 +876,12 @@ describe("loosening edits wait for the owner", () => {
       `adds the model server ${GPU_BOX}`,
       "allows catalog for any host",
     ])
-    // What the held change tells the owner to do, with Vector Local on through the user's config or the environment.
-    for (const copy of [undefined, "garbage", JSON.stringify({ local: { enabled: "yes" } })]) {
-      rmSync(Config.localConfirmedFile(), { force: true })
-      if (copy) writeFileSync(Config.localConfirmedFile(), copy)
+    // As on a first start, with Vector Local on through the user's config or the environment.
+    for (const text of [undefined, "garbage", JSON.stringify({ local: { enabled: "yes" } })]) {
+      Config.localConfirmedFiles().forEach((file) => {
+        rmSync(file, { force: true })
+        if (text) writeFileSync(file, text)
+      })
       const next = await start({ ...process.env, VECTOR_LOCAL: "1" })
       expect(next.policy).toMatchObject({
         enabled: true,
@@ -868,6 +894,66 @@ describe("loosening edits wait for the owner", () => {
       expect(next.pending).toBe(null)
     }
   }, 60_000)
+
+  test("a deleted copy plus enabled:false stays held", async () => {
+    writeGlobal({ enabled: true, web: "network", endpoints: [SERVER] })
+    Config.refreshLocal()
+    // What a command could do where no sandbox keeps it from the state folder: remove the copy there and turn Vector
+    // Local off in the user's config, while Vector is closed.
+    rmSync(Config.localConfirmedFile())
+    writeGlobal({ enabled: false })
+    const next = await start(process.env)
+    expect(next.policy).toMatchObject({ enabled: true, web: "network" })
+    expect(next.pending).toEqual(["turns Vector Local off"])
+    // That start wrote the deleted copy again, so the start after it holds the edit too.
+    expect(JSON.parse(readFileSync(Config.localConfirmedFile(), "utf8")).local).toMatchObject({
+      enabled: true,
+      web: "network",
+    })
+    expect((await start(process.env)).pending).toEqual(["turns Vector Local off"])
+  }, 60_000)
+
+  test("a copy deleted while Vector runs is written again at once", async () => {
+    writeGlobal({ enabled: true, web: "network", endpoints: [SERVER] })
+    Config.refreshLocal()
+    const stop = Config.watchLocal()
+    try {
+      for (const file of Config.localConfirmedFiles()) {
+        const saved = readFileSync(file, "utf8")
+        rmSync(file)
+        const deadline = Date.now() + 5_000
+        while (!existsSync(file) && Date.now() < deadline) await Bun.sleep(25)
+        expect(readFileSync(file, "utf8")).toBe(saved)
+      }
+    } finally {
+      stop()
+    }
+  })
+
+  test("after one copy could not be written, later changes still reach the copy that could", () => {
+    writeGlobal({ enabled: true, web: "network", endpoints: [SERVER] })
+    Config.refreshLocal()
+    const [copy, second] = Config.localConfirmedFiles()
+    // A folder where the data folder's copy belongs: it cannot be replaced, and it reads as no copy.
+    rmSync(second, { force: true })
+    mkdirSync(second)
+    try {
+      // Two tightenings, which apply at once: the state folder's copy follows both, not only the first.
+      writeGlobal({ enabled: true, web: "none", endpoints: [SERVER] })
+      expect(Config.refreshLocal()).toMatchObject({ enabled: true, web: "none" })
+      expect(JSON.parse(readFileSync(copy, "utf8")).local).toMatchObject({ web: "none" })
+      writeGlobal({ enabled: true, web: "none", endpoints: [SERVER], web_domains: { deny: ["ads.example.com"] } })
+      Config.refreshLocal()
+      expect(JSON.parse(readFileSync(copy, "utf8")).local).toMatchObject({
+        web: "none",
+        web_domains: { deny: ["ads.example.com"] },
+      })
+      // A failed write leaves no temporary file behind.
+      expect(readdirSync(path.dirname(second)).filter((name) => name.endsWith(".tmp"))).toEqual([])
+    } finally {
+      rmSync(second, { recursive: true, force: true })
+    }
+  })
 
   test("under the agent marker the copy is never read, so the user's config only tightens the floor", async () => {
     writeGlobal({ endpoints: [GPU_BOX], allow: [CATALOG] })
@@ -910,6 +996,11 @@ describe("loosening edits wait for the owner", () => {
     writeGlobal({ enabled: false })
     expect(Config.refreshLocal()).toMatchObject({ enabled: true, web: "network" })
     expect(Config.localPending()?.changes).toEqual(["turns Vector Local off"])
+    // The deleted copy is written again, with Vector Local still on.
+    expect(JSON.parse(readFileSync(Config.localConfirmedFile(), "utf8")).local).toMatchObject({
+      enabled: true,
+      web: "network",
+    })
     writeFileSync(Config.localConfirmedFile(), "garbage")
     // The held edit took the server off the list, which applied, so listing it again waits too.
     writeGlobal({ enabled: true, web: "ask", endpoints: [SERVER], allow: [GITHUB] })
@@ -1498,6 +1589,52 @@ describe("cloud AI services the model catalog lists", () => {
     )
     expect(next.pending).toBe(null)
   }, 30_000)
+})
+
+describe("the model catalog file the company's policy names", () => {
+  test("is read from the policy's folder in place of downloading one, and only the company's policy names it", () => {
+    writeFileSync(path.join(managedDirectory, "..", "user-catalog.json"), "{}")
+    // The user's own config cannot name one: catalog_path is the company's.
+    writeGlobal({ catalog_path: path.join(managedDirectory, "..", "user-catalog.json") })
+    expect(Config.refreshLocal().warnings.join(" ")).toContain("catalog_path")
+    expect(ModelCatalog.managedCatalog()).toBeUndefined()
+    writeManaged({ local: { catalog_path: "models.json" } })
+    writeFileSync(path.join(managedDirectory, "models.json"), "{}")
+    // Naming a catalog does not turn Vector Local on.
+    expect(Config.refreshLocal().enabled).toBe(false)
+    expect(ModelCatalog.managedCatalog()).toBe(path.join(managedDirectory, "models.json"))
+    const absolute = path.join(managedDirectory, "elsewhere", "catalog.json")
+    writeManaged({ local: { catalog_path: absolute } })
+    // A file Vector cannot read leaves the catalog this build carries, and says so; nothing is downloaded instead.
+    expect(Config.refreshLocal().warnings).toContain(
+      `Vector could not read the model catalog your company's policy names at ${absolute}, so it uses the catalog this build carries.`,
+    )
+    expect(ModelCatalog.managedCatalog()).toBe(absolute)
+    rmSync(path.join(managedDirectory, "vector.json"))
+    Config.refreshLocal()
+    expect(ModelCatalog.managedCatalog()).toBeUndefined()
+    rmSync(path.join(managedDirectory, "..", "user-catalog.json"), { force: true })
+  })
+
+  test("a file that is there but is not a catalog Vector can read is named in the warnings too", () => {
+    const file = path.join(managedDirectory, "models.json")
+    writeManaged({ local: { catalog_path: "models.json" } })
+    const warning = `Vector could not read the model catalog your company's policy names at ${file}, so it uses the catalog this build carries.`
+    // Not JSON, JSON that is not a catalog, and a folder in its place: each falls back to the catalog this build
+    // carries when the catalog loads, so each says so.
+    for (const text of ["not json", JSON.stringify({ lmstudio: { id: "other" } }), JSON.stringify([1])]) {
+      writeFileSync(file, text)
+      expect(Config.refreshLocal().warnings).toContain(warning)
+    }
+    rmSync(file)
+    mkdirSync(file)
+    expect(Config.refreshLocal().warnings).toContain(warning)
+    rmSync(file, { recursive: true })
+    // An empty catalog is one a company may mean: no catalog models at all.
+    writeFileSync(file, "{}")
+    expect(Config.refreshLocal().warnings).not.toContain(warning)
+    rmSync(file)
+  })
 })
 
 describe("what counts as loosening", () => {

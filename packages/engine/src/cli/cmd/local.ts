@@ -18,13 +18,13 @@ const WEB = ["ask", "network", "none"] as const
 const WEB_NAMES: Record<LocalMode.Web, string> = { ask: "Ask", network: "Your network only", none: "None" }
 const NEEDS_TERMINAL =
   "This change would loosen Vector Local, so it needs your answer at a terminal. Run it yourself in a terminal, or use /local in the terminal UI."
-// What a confirmation in this process does for a Vector that runs on its own: `vector local confirm` writes the copy
+// What a confirmation in this process does for a Vector that runs on its own: `vector local confirm` writes the copies
 // of the block the owner let apply that the terminal's Vector reads when it starts, never the desktop app's.
 const ELSEWHERE =
   "A Vector that is already running keeps holding it until it next starts, or until you confirm it with /local in its terminal UI. The desktop app keeps a record of its own, so it still holds the change."
 /**
  * Which Vector these settings are for. A terminal's Vector and the desktop app read different config folders and keep
- * separate confirmed copies (Config.localConfirmedFile), so `vector local on` never turns it on in the app; only the
+ * separate confirmed copies (Config.localConfirmedFiles), so `vector local on` never turns it on in the app; only the
  * company's policy and VECTOR_LOCAL reach both.
  */
 export const SURFACE =
@@ -52,6 +52,7 @@ export const LocalCommand = cmd({
       .command(LocalCheckCommand)
       .command(LocalLogCommand)
       .command(LocalAllowCommand)
+      .command(LocalSiteCommand)
       .command(LocalConfirmCommand)
       .demandCommand(),
   async handler() {},
@@ -310,6 +311,41 @@ export const LocalAllowCommand = effectCmd({
   }),
 })
 
+export const LocalSiteCommand = effectCmd({
+  command: "site <pattern>",
+  describe:
+    "let web pages reach a site with Vector Local on (asks first), block one with --deny, or take one off either list with --remove",
+  instance: false,
+  builder: (yargs) =>
+    yargs
+      .positional("pattern", {
+        describe: "the site, such as docs.example.com, or *.example.com for every site under it",
+        type: "string",
+        demandOption: true,
+      })
+      .option("deny", { describe: "block the site instead", type: "boolean", default: false })
+      .option("remove", {
+        describe: "take the site off either list, or with --deny off the blocked list only",
+        type: "boolean",
+        default: false,
+      }),
+  handler: Effect.fn("Cli.local.site")(function* (args) {
+    describe(yield* change(siteChange(args.pattern, args)))
+  }),
+})
+
+/**
+ * The change `vector local site` asks for: a site web pages may reach, or with `deny` one they may not, added. With
+ * `remove` the site comes off whichever list has it, or with `deny` too off the blocked list only, so unblocking a site
+ * never quietly changes nothing. A new site to reach and an unblocked site loosen Vector Local, so those ask first.
+ */
+export function siteChange(pattern: string, options: { readonly deny?: boolean; readonly remove?: boolean }) {
+  const site = pattern.trim()
+  if (options.remove && !options.deny) return { web_domains: { allow: { remove: [site] }, deny: { remove: [site] } } }
+  const list = options.remove ? { remove: [site] } : { add: [site] }
+  return { web_domains: options.deny ? { deny: list } : { allow: list } }
+}
+
 export const LocalConfirmCommand = effectCmd({
   command: "confirm",
   describe: "apply a change to your config that would loosen Vector Local and waits for you (asks first)",
@@ -368,6 +404,9 @@ function describe(status: {
   )
   if (policy.allow.length > 0)
     UI.println(`Allowed services: ${policy.allow.map((item) => `${item.source} (${item.reason})`).join(", ")}`)
+  if (policy.web_domains.allow.length > 0)
+    UI.println(`Sites web pages may reach: ${policy.web_domains.allow.join(", ")}`)
+  if (policy.web_domains.deny.length > 0) UI.println(`Blocked sites: ${policy.web_domains.deny.join(", ")}`)
   if (status.held)
     UI.println(
       `${UI.Style.TEXT_WARNING}A change to your config would loosen Vector Local: it ${status.held.changes.join(", ")}. It waits for you: run vector local confirm. A Vector that is already running applies that when it next starts, except the desktop app, which keeps a record of its own.${UI.Style.TEXT_NORMAL}`,

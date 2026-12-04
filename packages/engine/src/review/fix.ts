@@ -998,8 +998,6 @@ export const make = Effect.gen(function* () {
       writes: "workspace",
       platform: input.platform,
     })
-    if (offline.type === "unfiltered")
-      return yield* refuse("sandbox", "Checks not run: this platform has no sandbox to run them without network.")
     if (offline.type === "refused")
       return yield* refuse(
         "sandbox",

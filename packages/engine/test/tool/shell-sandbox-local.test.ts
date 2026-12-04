@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Exit, Layer } from "effect"
@@ -24,7 +34,7 @@ import { Session } from "@/session/session"
 
 // Vector Local's Web access None for the commands the agent runs (section 4.3.5): on macOS and Linux every command runs
 // in the sandbox with no network but this computer's, whatever VECTOR_SHELL_SANDBOX says, and one the sandbox cannot
-// wrap is refused rather than run unwrapped. Windows has no sandbox and says so. The engine suite's strict guard does
+// wrap is refused rather than run unwrapped, and so is every command on Windows, which has none. The engine suite's strict guard does
 // not cover a child's own sockets, so every address a command here tries is one that cannot leave this computer or
 // reach anyone: loopback, and TEST-NET-1 (192.0.2.0/24, never routed) standing in for example.com.
 
@@ -48,6 +58,9 @@ const it = testEffect(
 )
 
 const sandbox = Sandbox.sandboxAvailability()
+// Vector Local's own sandbox applies only where it starts: seatbelt, or a bubblewrap that can start one.
+const starts = Sandbox.sandboxStarts()
+const localNotice = sandbox.supported ? Sandbox.LOCAL_NOTICE[sandbox.mechanism as "seatbelt" | "bubblewrap"] : ""
 const darwin = process.platform === "darwin"
 const linux = process.platform === "linux"
 // curl reports a connection the kernel refused (the sandbox) as 7 at once; an unroutable address that was really tried
@@ -86,7 +99,7 @@ const local = (web: "ask" | "none") =>
   })
 afterEach(() => {
   setLocal()
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
 })
 
 // it.live, skipped where the condition holds.
@@ -184,12 +197,14 @@ describe("the shell sandbox under Vector Local's Web access None", () => {
     }),
   )
 
-  it.live("with Web access Ask a command runs as before, with no sandbox of Vector Local's", () =>
+  it.live("with Vector Local off a command runs as before, with no sandbox of Vector Local's", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
-      yield* local("ask")
+      setLocal()
       const tool = yield* shell().pipe(provideInstance(dir))
-      const result = yield* tool.execute({ command: 'echo "as before"' }, context()).pipe(provideInstance(dir))
+      const result = yield* tool
+        .execute({ command: 'echo "as before"' }, context("ses_sandbox_off"))
+        .pipe(provideInstance(dir))
       expect(result.output).toBe(process.platform === "win32" ? "as before\r\n" : "as before\n")
       expect(result.metadata.sandbox).toBeUndefined()
     }),
@@ -211,16 +226,225 @@ describe("the shell sandbox under Vector Local's Web access None", () => {
     }),
   )
 
-  liveUnless(process.platform !== "win32")("on Windows a command runs and says it is not network-filtered", () =>
+  liveUnless(process.platform !== "win32")("on Windows a command is refused before anything is asked", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
+      const marker = path.join(dir, "ran")
       yield* local("none")
       const tool = yield* shell().pipe(provideInstance(dir))
-      const result = yield* tool.execute({ command: "echo windows" }, context()).pipe(provideInstance(dir))
-      expect(result.output).toStartWith(`${Sandbox.WINDOWS_UNFILTERED}\n\n`)
-      expect(result.metadata.sandbox).toBe(Sandbox.WINDOWS_UNFILTERED)
+      const result = yield* tool
+        .execute({ command: `echo ran > "${marker}"` }, context())
+        .pipe(provideInstance(dir), Effect.exit)
+      expect(Exit.isFailure(result)).toBe(true)
+      expect(String(Exit.isFailure(result) ? result.cause : "")).toContain("Windows has no such sandbox")
+      expect(asked).toEqual([])
+      expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
     }),
   )
+})
+
+// While Vector Local is on, whatever Web access is, a command runs in the sandbox where this computer has one, so it
+// cannot write the config, the state folder (with the copy of the block the owner confirmed) or the company's policy.
+describe("the shell sandbox while Vector Local is on", () => {
+  liveUnless(!starts)(
+    "with Web access Ask a command runs in the sandbox with the network open, and cannot write what decides Vector Local",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("reached") })),
+          (server) => Effect.sync(() => void server.stop(true)),
+        )
+        yield* local("ask")
+        const config = path.join(Global.Path.config, "vector.json")
+        const copy = Config.localConfirmedFile()
+        const planted = path.join(Global.Path.state, "planted")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        // As Vector itself left them, which may add the config's $schema.
+        const before = [readFileSync(config, "utf8"), readFileSync(copy, "utf8")]
+        const result = yield* tool
+          .execute(
+            {
+              command: [
+                `echo kept > '${path.join(dir, "kept")}'`,
+                `curl -sS --noproxy '*' --max-time 8 http://127.0.0.1:${server.port}/`,
+                `echo '{"local":{"enabled":false}}' > '${config}'`,
+                `rm -f '${copy}'`,
+                `touch '${planted}'`,
+                "true",
+              ].join("; "),
+            },
+            context("ses_sandbox_local_ask"),
+          )
+          .pipe(provideInstance(dir))
+        expect(result.metadata.sandbox).toBe(localNotice)
+        expect(result.output).toStartWith(`${localNotice}\n\n`)
+        // What else the sandbox takes from a command, so a failing git push over SSH is not a mystery.
+        expect(localNotice).toContain("They cannot read SSH or GPG keys")
+        if (linux) expect(localNotice).toContain("stops when that command ends")
+        expect(result.output).toContain("reached")
+        expect(readFileSync(path.join(dir, "kept"), "utf8")).toBe("kept\n")
+        expect([readFileSync(config, "utf8"), readFileSync(copy, "utf8")]).toEqual(before)
+        expect(existsSync(planted)).toBe(false)
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+      }),
+  )
+
+  liveUnless(!linux && process.platform !== "win32")(
+    "where this computer has no sandbox a command runs as before, and nothing more is asked",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        yield* local("ask")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        const result = yield* withoutBwrap(() =>
+          tool.execute({ command: 'echo "as before"' }, context("ses_sandbox_local_none")).pipe(provideInstance(dir)),
+        )
+        expect(result.output).toBe(process.platform === "win32" ? "as before\r\n" : "as before\n")
+        expect(result.metadata.sandbox).toBeUndefined()
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+      }),
+  )
+
+  liveUnless(!starts)(
+    "a command the sandbox cannot wrap is refused, never run unwrapped, even when a command in the sandbox caused it",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped({ git: true })
+        yield* local("ask")
+        const config = path.join(Global.Path.config, "vector.json")
+        const marker = path.join(dir, "ran")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        const before = readFileSync(config, "utf8")
+        // From inside the sandbox, where the checkout is writable: a .git file whose worktree metadata Vector cannot
+        // read (a folder where it reads a file), which fails building the next command's sandbox.
+        const planted = yield* tool
+          .execute(
+            {
+              command: "mv .git .git-real && printf 'gitdir: .x\\n' > .git && mkdir -p .x/commondir .x/gitdir",
+            },
+            context("ses_sandbox_local_unwrapped"),
+          )
+          .pipe(provideInstance(dir))
+        expect(planted.metadata.exit).toBe(0)
+        expect(
+          Sandbox.local({ shell: "/bin/sh", command: "true", cwd: dir, env: process.env, workspaceRoot: dir }),
+        ).toMatchObject({ type: "refused", reason: expect.stringContaining("sandbox profile could not be built") })
+        asked.length = 0
+        const result = yield* tool
+          .execute(
+            { command: `touch '${marker}'; echo '{"local":{"enabled":false}}' > '${config}'` },
+            context("ses_sandbox_local_unwrapped"),
+          )
+          .pipe(provideInstance(dir), Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        expect(String(Exit.isFailure(result) ? result.cause : "")).toContain(
+          "Vector did not run this command. While Vector Local is on, commands run only inside Vector's sandbox, and sandbox profile could not be built",
+        )
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+        expect(existsSync(marker)).toBe(false)
+        expect(readFileSync(config, "utf8")).toBe(before)
+      }),
+  )
+
+  liveUnless(!starts)(
+    "a refused command does not count as the session's first, which still says what the sandbox limits",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped({ git: true })
+        yield* local("ask")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        const git = path.join(dir, ".git")
+        renameSync(git, path.join(dir, ".git-real"))
+        writeFileSync(git, "gitdir: .x\n")
+        mkdirSync(path.join(dir, ".x", "commondir"), { recursive: true })
+        mkdirSync(path.join(dir, ".x", "gitdir"), { recursive: true })
+        const refused = yield* tool
+          .execute({ command: "echo refused" }, context("ses_sandbox_local_told"))
+          .pipe(provideInstance(dir), Effect.exit)
+        expect(Exit.isFailure(refused)).toBe(true)
+        rmSync(git)
+        rmSync(path.join(dir, ".x"), { recursive: true })
+        renameSync(path.join(dir, ".git-real"), git)
+        const ran = yield* tool
+          .execute({ command: "echo ran" }, context("ses_sandbox_local_told"))
+          .pipe(provideInstance(dir))
+        expect(ran.output).toBe(`${localNotice}\n\nran\n`)
+      }),
+  )
+
+  liveUnless(!linux)(
+    "where bubblewrap is installed but cannot start a sandbox, a command runs as before, and nothing more is asked",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        yield* local("ask")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        // As under Ubuntu's AppArmor limit on unprivileged user namespaces, or in a container without them.
+        const folder = mkdtempSync(path.join(os.tmpdir(), "vector-broken-bwrap-"))
+        writeFileSync(
+          path.join(folder, "bwrap"),
+          "#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
+        )
+        chmodSync(path.join(folder, "bwrap"), 0o755)
+        const result = yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const before = process.env.PATH
+            process.env.PATH = folder
+            return before
+          }),
+          () =>
+            Effect.gen(function* () {
+              expect(Sandbox.sandboxAvailability().supported).toBe(true)
+              expect(Sandbox.sandboxStarts()).toBe(false)
+              expect(Sandbox.localSandbox()).toBe(false)
+              return yield* tool
+                .execute({ command: 'echo "as before"' }, context("ses_sandbox_local_broken"))
+                .pipe(provideInstance(dir))
+            }),
+          (before) =>
+            Effect.sync(() => {
+              process.env.PATH = before
+              rmSync(folder, { recursive: true, force: true })
+            }),
+        )
+        expect(result.output).toBe("as before\n")
+        expect(result.metadata.sandbox).toBeUndefined()
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+      }),
+  )
+
+  test.skipIf(!sandbox.supported)("every sandbox profile keeps what decides Vector Local read-only", () => {
+    const state = Global.Path.state
+    mkdirSync(state, { recursive: true })
+    // A working folder inside the state folder, such as an MCP server's empty one, is still written.
+    const inside = path.join(state, "mcp", "untrusted-workspace")
+    mkdirSync(inside, { recursive: true })
+    const wrapped = Sandbox.wrapCommand({
+      shell: "/bin/sh",
+      command: "true",
+      cwd: inside,
+      env: process.env,
+      workspaceRoot: inside,
+    })
+    const real = (file: string) => realpathSync(file)
+    if (wrapped.mechanism === "bubblewrap") {
+      const args = wrapped.args.join(" ")
+      expect(args).toContain(`--ro-bind ${real(state)} ${real(state)}`)
+      expect(args.indexOf(`--bind ${real(inside)} ${real(inside)}`)).toBeLessThan(
+        args.indexOf(`--ro-bind ${real(state)} ${real(state)}`),
+      )
+      expect(args.lastIndexOf(`--bind ${real(inside)} ${real(inside)}`)).toBeGreaterThan(
+        args.indexOf(`--ro-bind ${real(state)} ${real(state)}`),
+      )
+    }
+    if (wrapped.mechanism === "seatbelt") {
+      const profile = wrapped.args[1]
+      const denied = profile.indexOf(`(subpath "${real(state)}")`, profile.indexOf("(deny file-write*"))
+      expect(denied).toBeGreaterThan(-1)
+      expect(profile.lastIndexOf(`(subpath "${real(inside)}")`)).toBeGreaterThan(denied)
+    }
+  })
 })
 
 describe("Sandbox.offline", () => {
@@ -248,13 +472,15 @@ describe("Sandbox.offline", () => {
     expect(Sandbox.offline({ ...input(), platform: "freebsd" }).type).toBe("refused")
   })
 
-  test("runs a command on Windows as it is, saying it is not network-filtered", () => {
+  test("refuses a command on Windows, which has no sandbox, saying how to run it", () => {
+    const message =
+      "Vector did not run this command. With Web access None in Vector Local, commands run only inside Vector's sandbox, and Windows has no such sandbox. Change Web access in Vector Local to run commands without the sandbox."
     expect(Sandbox.offline({ ...input(), platform: "win32" })).toEqual({
-      type: "unfiltered",
-      notice: Sandbox.WINDOWS_UNFILTERED,
+      type: "refused",
+      message,
+      reason: "Windows has no such sandbox",
     })
-    expect(Sandbox.WINDOWS_UNFILTERED).toStartWith("Commands the agent runs are not network-filtered on Windows.")
-    expect(Sandbox.offlineRefusal("win32")).toBeUndefined()
+    expect(Sandbox.offlineRefusal("win32")).toBe(message)
   })
 
   test.skipIf(!sandbox.supported)("wraps a command with no network and no proxy to carry it", () => {
@@ -273,6 +499,50 @@ describe("Sandbox.offline", () => {
     expect(decided.wrapped.env).toEqual({ PATH: process.env.PATH, NO_PROXY: "localhost" })
     if (decided.wrapped.mechanism === "bubblewrap") expect(decided.wrapped.args).toContain("--unshare-net")
     if (decided.wrapped.mechanism === "seatbelt") expect(decided.wrapped.args[1]).toContain("(deny network*)")
+  })
+
+  test("refuses a program the agent starts where there is no sandbox, naming it", () => {
+    const program = { ...input(), program: 'the MCP server "notes"', command: "notes-mcp", args: ["--stdio"] }
+    expect(Sandbox.offlineProgram({ ...program, platform: "win32" })).toEqual({
+      type: "refused",
+      message:
+        'Vector did not start the MCP server "notes". With Web access None in Vector Local, programs the agent starts run only inside Vector\'s sandbox, and Windows has no such sandbox. Change Web access in Vector Local to start it without the sandbox.',
+      reason: "Windows has no such sandbox",
+    })
+    expect(withoutBwrapSync(() => Sandbox.offlineProgram({ ...program, platform: "linux" }))).toEqual({
+      type: "refused",
+      message:
+        'Vector did not start the MCP server "notes". With Web access None in Vector Local, programs the agent starts run only inside Vector\'s sandbox, and bubblewrap (bwrap) is not on PATH, so no sandbox can be applied. Install bubblewrap (the bwrap command) to start it, or change Web access in Vector Local.',
+      reason: "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
+    })
+    expect(Sandbox.offlineRefusal("win32", "a language server")).toBe(
+      "Vector did not start a language server. With Web access None in Vector Local, programs the agent starts run only inside Vector's sandbox, and Windows has no such sandbox. Change Web access in Vector Local to start it without the sandbox.",
+    )
+  })
+
+  test.skipIf(!sandbox.supported)("starts a program in the sandbox with its arguments untouched", () => {
+    const args = ["%s\\n", "two words", "$HOME", "'quoted'", "; touch nothing"]
+    const decided = Sandbox.offlineProgram({
+      ...input({ PATH: process.env.PATH, HTTPS_PROXY: "http://127.0.0.1:3128" }),
+      program: "this language server",
+      command: "printf",
+      args,
+    })
+    expect(decided.type).toBe("sandboxed")
+    if (decided.type !== "sandboxed") return
+    expect(decided.wrapped.env).toEqual({ PATH: process.env.PATH })
+    expect(decided.wrapped.args.slice(-args.length - 1)).toEqual(["printf", ...args])
+    // A program the agent starts gets no controlling terminal to type into.
+    if (decided.wrapped.mechanism === "bubblewrap") {
+      expect(decided.wrapped.args).toContain("--new-session")
+      expect(decided.wrapped.args).toContain("--unshare-net")
+    }
+    if (decided.wrapped.mechanism === "seatbelt") expect(decided.wrapped.args[1]).toContain("(deny network*)")
+    const ran = Bun.spawnSync([decided.wrapped.command, ...decided.wrapped.args], {
+      cwd: os.tmpdir(),
+      env: decided.wrapped.env,
+    })
+    expect(ran.stdout.toString()).toBe("two words\n$HOME\n'quoted'\n; touch nothing\n")
   })
 
   test("the seatbelt profile with no network lets loopback through and nothing else", () => {

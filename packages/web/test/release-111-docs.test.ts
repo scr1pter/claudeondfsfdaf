@@ -141,12 +141,13 @@ test("the Vector Local page lists what it does not cover in the app's words", as
   for (const [title, body] of covered) {
     expect(local).toContain(`<strong>${title}</strong><span>${body}</span>`)
   }
-  // Only the agent's shell tool runs in the sandbox: MCP servers and language servers do not, on any platform.
+  // With Web access None the agent's shell commands, stdio MCP servers and language servers all run in the sandbox.
   const engine = await read("packages/engine/src/tool/shell.ts")
   expect(engine).toContain("Sandbox.offline(input)")
-  expect(await read("packages/engine/src/mcp/index.ts")).not.toContain("Sandbox")
-  expect(local).toContain("MCP servers and language servers run outside it")
-  expect(LocalSources.get("agent-programs")?.note).toContain("run outside the sandbox")
+  expect(await read("packages/engine/src/mcp/index.ts")).toContain("Sandbox.offlineProgram(")
+  expect(await read("packages/engine/src/lsp/launch.ts")).toContain("Sandbox.offlineProgram(")
+  expect(local).toContain("they run in the shell sandbox on macOS and Linux")
+  expect(LocalSources.get("agent-programs")?.note).toContain("language servers run in the shell sandbox")
   for (const name of ["NOT_ENCRYPTED", "SHARED_MACHINE", "LOOSENING"])
     expect(text(local).toLowerCase()).toContain(
       constant(app, name)

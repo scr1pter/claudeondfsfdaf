@@ -31,6 +31,7 @@ import { TaskNotify } from "../../src/task/notify"
 import { TaskPlace } from "../../src/task/place"
 import * as TerminalModule from "../../src/tool/terminal"
 import { TerminalTool } from "../../src/tool/terminal"
+import { Sandbox } from "../../src/tool/shell/sandbox"
 import type { Tool } from "../../src/tool/tool"
 import { provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -1135,6 +1136,8 @@ describe("tool.terminal permissions", () => {
           .pipe(Effect.exit)
         expect(failure(network)).toContain("rejected network_command")
         expect(asked.map((ask) => [ask.permission, ask.patterns])).toEqual([
+          // With Vector Local on, a terminal runs outside the sandbox where this computer has one, which is asked first.
+          ...(Sandbox.sandboxStarts() ? [["unsandboxed_terminal", [process.platform]]] : []),
           ["bash", ["curl https://example.com"]],
           ["network_command", ["curl https://example.com"]],
         ])
@@ -1205,6 +1208,28 @@ describe("tool.terminal permissions", () => {
         expect(asked.map((ask) => ask.permission)).toEqual(["terminal_input", "external_directory", "bash"])
       }),
     ),
+  )
+
+  // While Vector Local is on the shell tool runs every command in the sandbox where there is one, so a terminal, which
+  // runs outside it, asks first, as with the user's own shell sandbox on.
+  ;(Sandbox.sandboxStarts() ? ptyTest : it.live.skip)(
+    "with Vector Local on and a sandbox on this computer, open asks to run unsandboxed",
+    () =>
+      project(() =>
+        Effect.gen(function* () {
+          const tool = yield* init()
+          yield* Effect.acquireRelease(
+            Effect.sync(() => Egress.configure(LocalPolicy.resolve({ global: { enabled: true, web: "ask" } }))),
+            () => Effect.sync(() => Egress.configure(LocalPolicy.OFF)),
+          )
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "open", ...bun(IDLE) }, context(asked))
+          expect(asked[0]).toMatchObject({
+            permission: "unsandboxed_terminal",
+            metadata: { reason: "Terminals run outside the shell sandbox." },
+          })
+        }),
+      ),
   )
 
   ptyTest("with Web access None, open, type and keys refuse before anything is asked", () =>

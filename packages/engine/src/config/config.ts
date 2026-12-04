@@ -15,7 +15,7 @@ import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
 import { applyEdits, findNodeAtLocation, modify, parse, parseTree } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
-import { existsSync, readFileSync, renameSync, watch, writeFileSync } from "fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
 import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
@@ -712,32 +712,37 @@ function writableGlobal(info: Info) {
 // sites and the backstop guard ask, gets each policy as it takes effect.
 //
 // A change that would loosen it waits for the owner: an edit to the user's config, and a change to an override, whose
-// files are read at start and may only tighten what was in effect after it. The parts of a change that tighten apply
-// at once: the policy in effect is the stricter of what the owner last let apply and the change, setting by setting
-// (stricterLocal). The baseline is what is in effect while this process runs and, at start, the copy of the user's
-// block the last process saved in Vector's state folder, so an edit made while Vector was closed is held too. A missing
-// or unreadable copy counts as the user's block at start. While Vector Local is off only a change to the identity pin
-// of a server on the list is held, so turning it on holds the services, the internet model servers and the sites the
-// user's block lets through until the owner confirms them; a change to an identity pin waits like a new server, on or
-// off. Model servers on this computer and the user's network apply when Vector Local turns on, as `vector run --local`
-// and the VECTOR_LOCAL floor need them to, and requests to one whose identity changed are held until the owner
-// confirms it (LocalProbe.verify).
+// files are read at start and may only tighten what was in effect after it. The parts of a change that tighten apply at
+// once: the policy in effect is the stricter of what the owner last let apply and the change, setting by setting
+// (stricterLocal). The baseline is what is in effect while this process runs and, at start, the copies of the user's
+// block the last process saved in Vector's state and data folders (localConfirmedFiles), so an edit made while Vector
+// was closed is held too. Start reads the stricter of the copies it can read, so one deleted, garbled or loosened on
+// its own changes nothing, and Vector writes it again; only with neither copy readable, as on a first start, does the
+// user's block count as what was in effect. While Vector Local is off only a change to the identity pin of a server on
+// the list is held, so turning it on holds the services, the internet model servers and the sites the user's block lets
+// through until the owner confirms them; a change to an identity pin waits like a new server, on or off. Model servers
+// on this computer and the user's network apply when Vector Local turns on, as `vector run --local` and the
+// VECTOR_LOCAL floor need them to, and requests to one whose identity changed are held until the owner confirms it
+// (LocalProbe.verify).
 //
-// The copy is the user's to change, like the config itself, so it is a check and not a boundary: whatever can write
-// the state folder can rewrite or delete it, and what stops the agent there is the ask on its own writes to these
-// files. What the copy does stop is a nested vector laundering an edit. A process under the agent marker, which every
-// untrusted child of Vector carries (a program the agent started, or Vector's own terminal), never reads or writes it,
-// cannot confirm, and adds no model server from VECTOR_LOCAL_POLICY, so the user's config can only tighten the floor it
-// inherited. And an edit the environment or the company's policy hides, such as turning the user's own block off while
-// VECTOR_LOCAL keeps Local on, is held as well, so it never becomes the block a later start compares with. The floor and
-// the marker live in the environment, so a program that clears it (env -i) drops them: they are advisory, and the
-// network asks and the sandbox are the boundary.
+// The copies are the user's to change, like the config itself, so they are a check and not a boundary: whatever can
+// write both folders can rewrite or delete them, and what stops the agent there is the ask on its own writes to these
+// files and, while Vector Local is on, the shell sandbox, which keeps the commands the agent runs from writing Vector's
+// config, state and policy folders (Sandbox.localSandbox). What the copies do stop is a nested vector laundering an
+// edit. A process under the agent marker, which every untrusted child of Vector carries (a program the agent started,
+// or Vector's own terminal), never reads or writes them, cannot confirm, and adds no model server from
+// VECTOR_LOCAL_POLICY, so the user's config can only tighten the floor it inherited. And an edit the environment or the
+// company's policy hides, such as turning the user's own block off while VECTOR_LOCAL keeps Local on, is held as well,
+// so it never becomes the block a later start compares with. The floor and the marker live in the environment, so a
+// program that clears it (env -i) drops them: they are advisory, and the network asks and the sandbox are the boundary.
 //
-// Known gap, until a later phase closes it: a shell command that removes the copy and turns Vector Local off in the
-// user's config reaches no network, so Vector Local asks nothing, and it is off at the next start. An ask on edits to
-// the global config path closes it. Until this module is evaluated, Egress holds everything but this computer whenever
-// anything Vector Local reads at start may turn it on (LocalStartup, read by the backstop), and the desktop's main
-// process resolves its own policy from the desktop's folders.
+// What remains where no sandbox exists (Windows, or Linux without a bubblewrap that starts): a command that rewrites
+// both copies, or removes both while no Vector runs, and turns Vector Local off in the user's config turns it off at
+// the next start. Where the sandbox exists, a command it cannot wrap is refused (Sandbox.local). A Vector that runs
+// writes a removed or garbled copy again at once, but a copy that decodes reads as another Vector's confirmation and
+// stands. Until this module is evaluated, Egress holds everything but this computer whenever anything Vector Local
+// reads at start may turn it on (LocalStartup, read by the backstop), and the desktop's main process resolves its own
+// policy from the desktop's folders.
 
 export type LocalChange =
   | { readonly type: "updated"; readonly policy: LocalMode.Policy }
@@ -797,10 +802,10 @@ const localState: {
    */
   confirming: LocalInputs | undefined
   /**
-   * The copy of the user's block in the state folder, as this process last read or wrote it: written only when the
-   * block changes, and never over a copy another Vector wrote since.
+   * The copies of the user's block (localConfirmedFiles), as this process last read or wrote them: a copy that says
+   * one of these is this process's to write over, and one that says anything else another Vector wrote since.
    */
-  saved: string | undefined
+  saved: readonly string[]
   pending: LocalPending | undefined
   /** The held change a repository's config load last announced, so each one is announced there once. */
   announced: string | undefined
@@ -822,7 +827,7 @@ const localState: {
   policy: LocalPolicy.PENDING,
   confirmed: undefined,
   confirming: undefined,
-  saved: undefined,
+  saved: [],
   pending: undefined,
   announced: undefined,
   log: undefined,
@@ -913,6 +918,16 @@ export function localConfirmedFile() {
 }
 
 /**
+ * Both copies of the user's block the owner last let apply: the one in the state folder and a second one, of the same
+ * name, in Vector's data folder. Vector writes both, restores one that is deleted or garbled while it runs, and at
+ * start reads the stricter of the two, so a copy deleted or changed on its own never reads as Vector Local off.
+ */
+export function localConfirmedFiles() {
+  const file = localConfirmedFile()
+  return [file, path.join(Global.Path.data, path.basename(file))]
+}
+
+/**
  * Reads Vector Local's sources again and applies them, except the part of a change that would loosen it: that keeps
  * the stricter setting in effect until `confirmLocal`. The watcher calls this, and so should anything that has just
  * written the user's config.
@@ -935,6 +950,9 @@ export function refreshLocal() {
   localState.pending = next.pending
   localState.confirmed = next.confirmed
   localState.recommend = next.recommend
+  // The model catalog loads once, so a catalog file the company's policy names or stops naming applies at the next
+  // start.
+  ModelCatalog.useManagedCatalog(next.catalog)
   saveLocalConfirmed(next.confirmed.user)
   // Children inherit the floor of the policy in effect, and the agent marker: every untrusted child of this process
   // may be the agent or a program it started.
@@ -1215,22 +1233,31 @@ function evaluateLocal() {
     retainDays: retention(sources.managed, (sources.failed ? confirmed : effect).user),
     // Only the company's policy sets it (LocalPolicy strips it from the user's block); it changes no decision.
     recommend: sources.managed?.recommend,
+    catalog: sources.catalog,
   }
 }
 
-// What the last process let apply, read once, at start: the saved copy of the user's block, or the user's block as it
-// is now where there is no copy Vector can read. The overrides are read at start too. Under the agent marker the copy
-// is neither trusted nor read and the user's block counts for nothing, so the user's config (wherever XDG_CONFIG_HOME
-// points) can only tighten what this process inherited.
+// What the last process let apply, read once, at start: the saved copies of the user's block, the stricter of the two
+// where they differ, so one deleted, garbled or changed on its own never loosens Vector Local. Only where Vector can
+// read neither, as at a first start, does the user's block as it is now count. The overrides are read at start too.
+// Under the agent marker the copies are neither trusted nor read and the user's block counts for nothing, so the
+// user's config (wherever XDG_CONFIG_HOME points) can only tighten what this process inherited.
 function startConfirmed(sources: ReturnType<typeof readLocalSources>) {
   if (agentMarked()) return { user: undefined, overrides: sources.overrides }
-  const text = readLocalText(localConfirmedFile())
-  const saved = text
-    ? Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(LocalConfirmed))(text))
-    : undefined
-  localState.saved = text ?? undefined
-  if (saved) return { user: saved.local ?? undefined, overrides: sources.overrides }
-  return { user: sources.readable ? sources.user : undefined, overrides: sources.overrides }
+  const texts = localConfirmedFiles()
+    .map(readLocalText)
+    .filter((text) => typeof text === "string")
+  const saved = [...new Set(texts)].flatMap((text) => Option.toArray(decodeLocalConfirmed(text)))
+  localState.saved = texts
+  if (saved.length === 0) return { user: sources.readable ? sources.user : undefined, overrides: sources.overrides }
+  return {
+    user: saved.map((item) => item.local ?? undefined).reduce((before, after) => stricterLocal(before, after)),
+    overrides: sources.overrides,
+  }
+}
+
+function decodeLocalConfirmed(text: string) {
+  return Schema.decodeUnknownOption(Schema.fromJsonString(LocalConfirmed))(text)
 }
 
 /**
@@ -1380,8 +1407,20 @@ function readLocalSources() {
     undecodable(managedBlocks) || managedUnread.length > 0 ? LOCAL_FAIL_CLOSED : mergeLocalBlocks(managedBlocks)
   // A recommendation table Vector cannot use falls back to the bundled one, never silently.
   const recommend = LocalRecommend.problem(company?.recommend)
+  // The model catalog file the company's policy names, which the last policy to name one decides. A relative path is
+  // read from the folder of the file that names it (the managed folder for the macOS profile and the Windows policy
+  // key), as local.ca.files is.
+  const named = company === LOCAL_FAIL_CLOSED ? undefined : managedBlocks.findLast((item) => item.block?.catalog_path)
+  const catalog =
+    named?.block?.catalog_path === undefined
+      ? undefined
+      : path.resolve(
+          managed.files.includes(named.source) ? path.dirname(named.source) : ConfigManaged.directories()[0]!,
+          named.block.catalog_path,
+        )
   return {
     managed: company,
+    catalog,
     user: undecodable(userBlocks) ? LOCAL_FAIL_CLOSED : mergeLocalBlocks(userBlocks),
     failed: undecodable(userBlocks),
     // While a user file cannot be read, the block in effect stays the one to compare with.
@@ -1421,6 +1460,13 @@ function readLocalSources() {
       ...(recommend
         ? [
             `Ignored local.recommend in your company's policy: ${recommend}. Vector suggests models from its own examples.`,
+          ]
+        : []),
+      // A file that is missing, cannot be read or is not a catalog Vector can decode, as the catalog's first load
+      // would find it.
+      ...(catalog && !ModelCatalog.readable(catalog)
+        ? [
+            `Vector could not read the model catalog your company's policy names at ${catalog}, so it uses the catalog this build carries.`,
           ]
         : []),
     ],
@@ -1668,27 +1714,46 @@ function endpointKey(item: LocalMode.Endpoint) {
 
 function saveLocalConfirmed(block: ConfigLocalV1.Info | undefined) {
   const text = JSON.stringify({ local: block ?? null }, null, 2)
-  // A process under the agent marker never writes the copy a later start trusts: it never read it, and the user's
+  // A process under the agent marker never writes the copies a later start trusts: it never read them, and the user's
   // config it read may be the agent's.
-  if (agentMarked() || text === localState.saved) return
-  const file = localConfirmedFile()
-  // Another Vector of the user's wrote the copy since this one last read or wrote it, such as `vector local confirm` in
-  // a terminal: what it recorded stands, and is what the next start compares with. A copy that already says what
+  if (agentMarked()) return
+  const files = localConfirmedFiles()
+  const current = files.map(readLocalText)
+  // Another Vector of the user's wrote a copy since this one last read or wrote them, such as `vector local confirm`
+  // in a terminal: what it recorded stands, and is what the next start compares with. A copy that already says what
   // this one would write (a thread of this process that resolved Vector Local too) is this one's as well.
-  const current = readLocalText(file)
-  if (current === text) {
-    localState.saved = text
+  if (
+    current.some(
+      (value) =>
+        typeof value === "string" &&
+        value !== text &&
+        !localState.saved.includes(value) &&
+        Option.isSome(decodeLocalConfirmed(value)),
+    )
+  )
     return
-  }
-  if (current && current !== localState.saved) return
+  // Every other copy that does not say `text` is written: one this process wrote before, and one deleted or garbled
+  // since, which is restored. Best effort: a copy that cannot be written only means the next start reads the other.
+  const written = files.map((file, index) => current[index] === text || writeLocalConfirmed(file, text))
+  // What the copies now say that this process wrote: `text` where it was written, and where it was not, what that copy
+  // said before if that was this process's too. So a copy written while the other failed never reads as another
+  // Vector's at the next change, which would leave both as they are from then on.
+  localState.saved = current.flatMap((value, index) =>
+    written[index] ? [text] : typeof value === "string" && localState.saved.includes(value) ? [value] : [],
+  )
+}
+
+function writeLocalConfirmed(file: string, text: string) {
   const temporary = `${file}.${process.pid}.${Date.now()}.tmp`
-  // Best effort: a copy that cannot be written only means the next start compares with an older block, or with none.
   try {
+    mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(temporary, text, { mode: 0o600 })
     renameSync(temporary, file)
-    localState.saved = text
+    return true
   } catch {
-    return
+    // A copy that cannot be replaced (a folder in its place) leaves no temporary file behind at each change.
+    rmSync(temporary, { force: true })
+    return false
   }
 }
 
@@ -1700,8 +1765,21 @@ function startLocalWatchers() {
     timer.current.unref?.()
   }
   const user = localFiles().user
-  const targets = [...new Set([...user.map((file) => path.dirname(file)), ...ConfigManaged.directories()])]
-  const names = new Set([...user.map((file) => path.basename(file)), "vector.json", "vector.jsonc"])
+  // The copies of the confirmed block too, so one deleted or garbled while Vector runs is written again at once.
+  const copies = localConfirmedFiles()
+  const targets = [
+    ...new Set([
+      ...user.map((file) => path.dirname(file)),
+      ...ConfigManaged.directories(),
+      ...copies.map((file) => path.dirname(file)),
+    ]),
+  ]
+  const names = new Set([
+    ...user.map((file) => path.basename(file)),
+    "vector.json",
+    "vector.jsonc",
+    ...copies.map((file) => path.basename(file)),
+  ])
   const watchers = targets.flatMap((directory) => {
     if (!existsSync(directory)) return []
     // A folder that cannot be watched (removed, or out of watches) still applies at the next start.

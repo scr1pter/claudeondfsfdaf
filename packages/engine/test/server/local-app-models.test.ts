@@ -25,7 +25,7 @@ afterEach(async () => {
   await disposeAllInstances()
   await resetDatabase()
   globalFiles.forEach((file) => rmSync(file, { force: true }))
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   Config.refreshLocal()
   Config.confirmLocal()
   expect(guard.outside()).toEqual([])

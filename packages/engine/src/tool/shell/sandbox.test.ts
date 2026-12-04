@@ -5,7 +5,9 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 
+import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { legacyName } from "@vectordevai/core/flag/legacy"
+import { Global } from "@vectordevai/core/global"
 import {
   credentialStorePaths,
   linkedWorktreeNotice,
@@ -758,6 +760,12 @@ test.skipIf(!bubblewrap)("without workspace writes the shell tool's argv is the 
   const tmp = fs.realpathSync(os.tmpdir())
   try {
     const input = { shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root, home, data }
+    // Vector Local's own folders (its config, state and company policy folders) are read-only in every profile since,
+    // each that exists bound after the writable ones.
+    const protect = [Global.Path.config, Global.Path.state, ...ConfigManaged.directories()]
+      .filter((folder) => fs.existsSync(folder))
+      .map((folder) => fs.realpathSync(folder))
+      .flatMap((folder) => ["--ro-bind", folder, folder])
     // Printed by wrapCommand at 1f5d62ad (before SF-08) for these inputs, with an empty home and data folder; only
     // the paths are variables, and the resolver mask depends on the host as it always has.
     const before = (network: string[], resolver: string[]) => [
@@ -785,6 +793,7 @@ test.skipIf(!bubblewrap)("without workspace writes the shell tool's argv is the 
       "--bind",
       tmp,
       tmp,
+      ...protect,
       "--chdir",
       root,
       "/bin/sh",

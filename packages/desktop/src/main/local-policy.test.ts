@@ -79,4 +79,19 @@ describe("desktop main's Vector Local policy", () => {
       await rm(home, { recursive: true, force: true })
     }
   })
+
+  test("keeps Vector Local on while the engine's second copy of the block the owner last let apply turns it on", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "vector-desktop-local-"))
+    try {
+      // The user's config turns it off, and the copy in the engine's state folder is gone; the one in its data folder
+      // is left.
+      write(path.join(home, "user-data", "xdg-config", "vector", "vector.json"), { local: { enabled: false } })
+      write(path.join(home, "user-data", "xdg-data", "vector", "local-confirmed-0123456789abcdef.json"), {
+        local: { enabled: true },
+      })
+      expect(await start(home)).toEqual({ started: false, pending: false, enabled: true, account: "vector-service" })
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
 })
