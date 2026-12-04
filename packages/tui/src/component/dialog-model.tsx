@@ -28,6 +28,7 @@ import fuzzysort from "fuzzysort"
 import { useConnected } from "./use-connected"
 import { useSync } from "../context/sync"
 import { isHiddenProvider } from "../util/model"
+import { notZdrModels, notZdrTitle, useVectorLocal, zdrRefusal } from "../context/vector-local"
 
 export function DialogModel(props: { providerID?: string }) {
   const local = useLocal()
@@ -35,9 +36,13 @@ export function DialogModel(props: { providerID?: string }) {
   const dialog = useDialog()
   const sdk = useSDK()
   const toast = useToast()
+  const vectorLocal = useVectorLocal()
   const [query, setQuery] = createSignal("")
   // Account models can arrive after startup, as when vectordev.ai answers a first Codium catalog read slowly.
-  onMount(() => void sync.refreshProviders().catch(() => undefined))
+  onMount(() => {
+    void sync.refreshProviders().catch(() => undefined)
+    void vectorLocal.refreshZdr()
+  })
 
   const connected = useConnected()
   const providers = createDialogProviderOptions()
@@ -158,14 +163,30 @@ export function DialogModel(props: { providerID?: string }) {
         )
       : []
 
+    // While zero data retention is on, the server keeps the models it does not allow out of the list above. They are
+    // listed last, each with why, and choosing one says why, in the server's words, instead of switching to it.
+    const notZdr = notZdrModels(vectorLocal.zdr()).filter(
+      (model) => props.providerID === undefined || model.providerID === props.providerID,
+    )
+    const notZdrOptions = notZdr.map((model) => ({
+      value: { providerID: model.providerID, modelID: model.modelID },
+      title: model.name,
+      description: model.short,
+      category: notZdrTitle(notZdr.length),
+      onSelect() {
+        toast.show({ variant: "warning", title: "Zero data retention is on", message: zdrRefusal(model) })
+      },
+    }))
+
     if (needle) {
       return [
         ...searchModelOptions(needle, providerOptions),
+        ...fuzzysort.go(needle, notZdrOptions, { keys: ["title"] }).map((x) => x.obj),
         ...fuzzysort.go(needle, popularProviders, { keys: ["title"] }).map((x) => x.obj),
       ]
     }
 
-    return [...favoriteOptions, ...recentOptions, ...providerOptions, ...popularProviders]
+    return [...favoriteOptions, ...recentOptions, ...providerOptions, ...notZdrOptions, ...popularProviders]
   })
 
   const provider = createMemo(() =>

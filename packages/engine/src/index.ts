@@ -44,6 +44,7 @@ import { MemoryCommand } from "./cli/cmd/memory"
 import { VaultCommand } from "./cli/cmd/vault"
 import { ShipCommand } from "./cli/cmd/ship"
 import { LocalCommand } from "./cli/cmd/local"
+import { ZdrCommand } from "./cli/cmd/zdr"
 import { Heap } from "./cli/heap"
 import { disposeRuntimes } from "./effect/runtime-cleanup"
 import { assertSecurityEnvironment } from "@vectordevai/core/flag/security"
@@ -78,7 +79,8 @@ function show(out: string) {
 }
 
 // Commands that must stay reachable without an account. `vector local` sets Vector Local up on a computer that may
-// reach no vectordev.ai at all, so every `vector local` command is open; `vector run --local` is not.
+// reach no vectordev.ai at all, so every `vector local` command is open; `vector run --local` is not. `vector zdr`
+// changes only the user's own config, so zero data retention can be turned on before anyone signs in.
 // `vector ship` runs in a GitHub Actions job that holds only a Ship Desk capture ticket, never an account.
 const openCommands = new Set([
   "login",
@@ -89,6 +91,7 @@ const openCommands = new Set([
   "uninstall",
   "upgrade",
   "local",
+  "zdr",
   "ship",
 ])
 
@@ -202,6 +205,7 @@ const cli = yargs(args)
   .command(VaultCommand)
   .command(ShipCommand)
   .command(LocalCommand)
+  .command(ZdrCommand)
   .fail((msg, err) => {
     if (msg) UI.error(msg)
     if (

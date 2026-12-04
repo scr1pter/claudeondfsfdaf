@@ -307,8 +307,12 @@ function readText(file: string) {
   }
 }
 
-// Every untrusted child of a process that runs agents carries the marker, whatever its value.
-function agentMarked() {
+/**
+ * Whether this process runs under the agent marker, which every untrusted child of a process that runs agents carries,
+ * whatever its value: it cannot loosen zero data retention (`change`, `confirm`), and `vector zdr` refuses before
+ * asking.
+ */
+export function agentMarked() {
   return process.env[ChildEnvironment.AGENT_MARKER] !== undefined
 }
 

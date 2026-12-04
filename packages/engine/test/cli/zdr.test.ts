@@ -1,0 +1,191 @@
+import { beforeEach, describe, expect } from "bun:test"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import path from "node:path"
+import { Effect } from "effect"
+import { parse } from "jsonc-parser"
+import { ChildEnvironment } from "@vectordevai/core/child-environment"
+import { HELD, NEEDS_TERMINAL, NOT_COVERED } from "../../src/cli/cmd/zdr"
+import { AGENT_REFUSAL } from "../../src/zdr/state"
+import { cliIt } from "../lib/cli-process"
+
+// `vector zdr` as a person runs it: the real CLI in a home folder of its own, with no model called. With no `zdr` key
+// and nothing confirmed it is off and writes nothing. What makes it stricter applies at once; what would loosen it is
+// refused under the agent marker with ZdrState's own words, and without a terminal, and the config stays as it was. A
+// hand edit that loosens it waits for `vector zdr confirm`, and `vector zdr discard` writes the setting back.
+
+const AGENT = { VECTOR_AGENT_SESSION: "ses_agent" }
+
+// The CLI runs as the owner runs it in their own terminal: without the agent marker, which every child of a process
+// that resolved Vector Local otherwise inherits. The agent's own runs pass it themselves.
+beforeEach(() => {
+  ChildEnvironment.inherit({ agent: false })
+})
+
+const configFile = (home: string) => path.join(home, ".config", "vector", "vector.json")
+const writeConfig = (home: string, text: string) => {
+  mkdirSync(path.dirname(configFile(home)), { recursive: true })
+  writeFileSync(configFile(home), text)
+}
+// The user's config as Vector writes it: into the first of these that exists, or a new vector.jsonc.
+const readConfig = (home: string) => {
+  const file = ["vector.jsonc", "vector.json", "config.json"]
+    .map((name) => path.join(home, ".config", "vector", name))
+    .find((item) => existsSync(item))
+  return file ? (parse(readFileSync(file, "utf8")) as Record<string, any>) : {}
+}
+// The confirmed copies zero data retention keeps in Vector's state folder.
+const confirmed = (home: string) => {
+  const folder = path.join(home, ".local", "state", "vector")
+  return existsSync(folder) ? readdirSync(folder).filter((name) => name.startsWith("zdr-confirmed-")) : []
+}
+
+describe("vector zdr", () => {
+  cliIt.live(
+    "is off with no zdr key and nothing confirmed, writes nothing, and an unreadable config keeps it off",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        const json = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(json, 0)
+        expect(JSON.parse(json.stdout)).toMatchObject({
+          policy: { enabled: false, web: false, attested: [] },
+          held: [],
+          unreadable: [],
+          forced: false,
+          locked: false,
+        })
+        const text = yield* vector.spawn(["zdr", "status"])
+        vector.expectExit(text, 0)
+        expect(text.stderr).toContain("Zero data retention is off. Turn it on with vector zdr on.")
+        expect(confirmed(home)).toEqual([])
+        expect(readConfig(home).zdr).toBeUndefined()
+
+        // Zero data retention was never on here, so a config Vector cannot parse keeps it off.
+        writeConfig(home, "{ not json")
+        const unreadable = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(unreadable, 0)
+        expect(JSON.parse(unreadable.stdout)).toMatchObject({
+          policy: { enabled: false },
+          unreadable: [configFile(home)],
+        })
+        expect(confirmed(home)).toEqual([])
+      }),
+    60_000,
+  )
+
+  cliIt.live(
+    "turns on at once, refuses to turn off or let the web in under the agent marker or without a terminal, and an unreadable config keeps it on",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        const on = yield* vector.spawn(["zdr", "on"])
+        vector.expectExit(on, 0)
+        expect(on.stderr).toContain("Zero data retention is on.")
+        expect(on.stderr).toContain(NOT_COVERED)
+        expect(readConfig(home).zdr).toEqual({ enabled: true, web: false, attested: [] })
+        expect(confirmed(home)).toHaveLength(1)
+
+        const off = yield* vector.spawn(["zdr", "off"], { env: AGENT })
+        vector.expectExit(off, 1)
+        expect(off.stderr).toContain(AGENT_REFUSAL)
+        const web = yield* vector.spawn(["zdr", "web", "on"], { env: AGENT })
+        vector.expectExit(web, 1)
+        expect(web.stderr).toContain(AGENT_REFUSAL)
+        const asked = yield* vector.spawn(["zdr", "off"])
+        vector.expectExit(asked, 1)
+        expect(asked.stderr).toContain(`${NEEDS_TERMINAL} The change: Turn off zero data retention.`)
+        expect(readConfig(home).zdr).toEqual({ enabled: true, web: false, attested: [] })
+
+        // Once zero data retention was confirmed on, a config Vector cannot parse keeps it on, and nothing is written.
+        writeConfig(home, "{ not json")
+        const unreadable = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(unreadable, 0)
+        expect(JSON.parse(unreadable.stdout)).toMatchObject({
+          policy: { enabled: true },
+          unreadable: [configFile(home)],
+        })
+        const blocked = yield* vector.spawn(["zdr", "off"])
+        vector.expectExit(blocked, 1)
+        expect(blocked.stderr).toContain(`Vector can't read ${configFile(home)}.`)
+        expect(readFileSync(configFile(home), "utf8")).toBe("{ not json")
+      }),
+    60_000,
+  )
+
+  cliIt.live(
+    "holds a hand edit that turns it off until confirmed, refuses the agent's confirm, and discards it",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        writeConfig(home, JSON.stringify({ zdr: { enabled: true } }))
+        const on = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(on, 0)
+        expect(JSON.parse(on.stdout).policy.enabled).toBe(true)
+
+        writeConfig(home, JSON.stringify({ zdr: { enabled: false } }))
+        const held = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(held, 0)
+        expect(JSON.parse(held.stdout)).toMatchObject({
+          policy: { enabled: true },
+          held: ["Turn off zero data retention"],
+        })
+        const text = yield* vector.spawn(["zdr", "status"])
+        vector.expectExit(text, 0)
+        expect(text.stderr).toContain(`${HELD} Waiting: Turn off zero data retention.`)
+
+        const agent = yield* vector.spawn(["zdr", "confirm"], { env: AGENT })
+        vector.expectExit(agent, 1)
+        expect(agent.stderr).toContain(AGENT_REFUSAL)
+        const asked = yield* vector.spawn(["zdr", "confirm"])
+        vector.expectExit(asked, 1)
+        expect(asked.stderr).toContain(`${NEEDS_TERMINAL} The change: Turn off zero data retention.`)
+        expect(readConfig(home).zdr).toEqual({ enabled: false })
+
+        const discard = yield* vector.spawn(["zdr", "discard"])
+        vector.expectExit(discard, 0)
+        expect(readConfig(home).zdr).toEqual({ enabled: true, web: false, attested: [] })
+        const after = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(after, 0)
+        expect(JSON.parse(after.stdout)).toMatchObject({ policy: { enabled: true }, held: [] })
+      }),
+    60_000,
+  )
+
+  cliIt.live(
+    "records an agreement only with a yes at a terminal, refuses one that is incomplete, and removes one at once",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        const vertex = yield* vector.spawn(["zdr", "attest", "google-vertex", "--operator", "Google Cloud"])
+        vector.expectExit(vertex, 1)
+        expect(vertex.stderr).toContain('The agreement with google-vertex has no "project"')
+        expect(vertex.stderr).toContain("so nothing was added.")
+        const unnamed = yield* vector.spawn(["zdr", "attest", "anthropic"])
+        vector.expectExit(unnamed, 1)
+        expect(unnamed.stderr).toContain("Say who processes the data with --operator")
+
+        const agent = yield* vector.spawn(["zdr", "attest", "anthropic", "--operator", "Anthropic"], { env: AGENT })
+        vector.expectExit(agent, 1)
+        expect(agent.stderr).toContain(AGENT_REFUSAL)
+        const asked = yield* vector.spawn(["zdr", "attest", "anthropic", "--operator", "Anthropic"])
+        vector.expectExit(asked, 1)
+        expect(asked.stderr).toContain(`${NEEDS_TERMINAL} The change: Add agreement with Anthropic`)
+        expect(readConfig(home).zdr).toBeUndefined()
+
+        // An agreement added to the config by hand waits for the owner; taking it back is stricter, so it applies at
+        // once, also under the agent marker.
+        writeConfig(
+          home,
+          JSON.stringify({
+            zdr: { enabled: true, attested: [{ id: "anthropic", operator: "Anthropic", attestedAt: "2026-12-01" }] },
+          }),
+        )
+        const waiting = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(waiting, 0)
+        expect(JSON.parse(waiting.stdout)).toMatchObject({ policy: { attested: [] }, held: [expect.any(String)] })
+        const removed = yield* vector.spawn(["zdr", "attest", "Anthropic", "--remove"], { env: AGENT })
+        vector.expectExit(removed, 0)
+        expect(readConfig(home).zdr).toEqual({ enabled: true, web: false, attested: [] })
+        const after = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(after, 0)
+        expect(JSON.parse(after.stdout)).toMatchObject({ policy: { enabled: true, attested: [] }, held: [] })
+      }),
+    60_000,
+  )
+})
