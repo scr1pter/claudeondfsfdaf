@@ -10,6 +10,9 @@ import { Config } from "@/config/config"
 import { Sandbox } from "@/tool/shell/sandbox"
 import { LSPLaunch, spawn } from "../../src/lsp/launch"
 import { tmpdir } from "../fixture/fixture"
+import { Effect } from "effect"
+import { RuntimeFlags } from "@/effect/runtime-flags"
+import { JDTLS } from "@/lsp/server"
 
 const PROBE = path.join(import.meta.dir, "../fixture/offline-probe.ts")
 const sandbox = Sandbox.sandboxAvailability()
@@ -91,6 +94,60 @@ describe("language servers under Vector Local's Web access None", () => {
     } finally {
       process.env.PATH = before
       rmSync(empty, { recursive: true, force: true })
+    }
+  })
+})
+
+// Equinox locks and writes its configuration area on every start. JDTLS is installed in Vector's cache folder, which
+// the sandbox keeps read-only, so a `java` that writes where it is told shows whether the server could start there.
+describe("JDTLS under Vector Local's Web access None", () => {
+  test.skipIf(!sandbox.supported)("writes its configuration area outside the read-only install", async () => {
+    await using tmp = await tmpdir()
+    const install = path.join(Global.Path.bin, "jdtls")
+    const shared = path.join(install, darwin ? "config_mac" : "config_linux")
+    await fs.mkdir(path.join(install, "plugins"), { recursive: true })
+    await fs.mkdir(shared, { recursive: true })
+    await Bun.write(path.join(install, "plugins", "org.eclipse.equinox.launcher_1.0.0.jar"), "")
+    const tools = path.join(tmp.path, "tools")
+    await fs.mkdir(tools)
+    await Bun.write(
+      path.join(tools, "java"),
+      [
+        "#!/bin/sh",
+        `if [ "$1" = -version ]; then echo 'openjdk version "21.0.1" 2023-10-17' >&2; exit 0; fi`,
+        'while [ "$#" -gt 0 ]; do',
+        '  case "$1" in',
+        '    -Dosgi.sharedConfiguration.area=*) echo "shared ${1#*=}" ;;',
+        '    -configuration) touch "$2/.lock" 2>/dev/null && echo "writable $2" || echo "read-only $2" ;;',
+        '    -data) echo "data $2" ;;',
+        "  esac",
+        "  shift",
+        "done",
+        "",
+      ].join("\n"),
+    )
+    await fs.chmod(path.join(tools, "java"), 0o755)
+    const flags = await Effect.runPromise(RuntimeFlags.Service.pipe(Effect.provide(RuntimeFlags.layer())))
+    const before = process.env.PATH
+    process.env.PATH = [tools, before].join(path.delimiter)
+    setLocal({ enabled: true, web: "none" })
+    try {
+      const started = await JDTLS.spawn(tmp.path, {} as never, flags)
+      expect(started).toBeDefined()
+      if (!started) return
+      const lines = (await text(started.process.stdout)).trim().split("\n")
+      const written = lines.find((line) => line.startsWith("writable ") || line.startsWith("read-only "))
+      await Promise.all(
+        lines
+          .filter((line) => line.startsWith("writable ") || line.startsWith("data "))
+          .map((line) => fs.rm(line.slice(line.indexOf(" ") + 1), { recursive: true, force: true })),
+      )
+      expect(lines).toContain(`shared ${shared}`)
+      expect(written).toStartWith("writable ")
+      expect(written?.slice("writable ".length).startsWith(Global.Path.cache)).toBe(false)
+    } finally {
+      process.env.PATH = before
+      await fs.rm(install, { recursive: true, force: true })
     }
   })
 })
