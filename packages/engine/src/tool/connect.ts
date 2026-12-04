@@ -16,6 +16,7 @@ import type { TaskSizeContext } from "./escalate"
 import { TaskTool, type TaskPromptOps } from "./task"
 import { TaskStructured } from "./task-structured"
 import { Tool } from "./tool"
+import { ZdrState } from "@/zdr/state"
 import DESCRIPTION from "./connect.txt"
 import { ConfigConnectV1 } from "@vectordevai/core/v1/config/connect"
 
@@ -368,6 +369,8 @@ export const ConnectTool = Tool.define(
         Effect.gen(function* () {
           if (!flags.experimentalConnect) return refused(params.action, "not-allowed", "Connected tools off", OFF)
           if (ctx.agent !== "build") return refused(params.action, "not-allowed", "Not allowed", NOT_BUILD)
+          // Not offered while zero data retention keeps the web off; a step that began before it was set hands nothing off.
+          if (ZdrState.webOff()) throw new Error(ZdrState.WEB_OFF)
           const session = yield* sessions.get(ctx.sessionID).pipe(Effect.orElseSucceed(() => undefined))
           // A subagent or one of Vector's hidden helpers never hands work off (no chains, I9).
           if (!session || ctx.parentID !== undefined || session.parentID !== undefined || session.internal)

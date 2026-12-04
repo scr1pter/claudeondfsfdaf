@@ -19,6 +19,7 @@ import { Session } from "@/session/session"
 import { ToolRegistry } from "@/tool/registry"
 import { BrowserTool } from "@/tool/browser"
 import type { Tool } from "@/tool/tool"
+import { VectorCloudTool } from "@/tool/vector-cloud"
 import { WebFetchTool } from "@/tool/webfetch"
 import { Truncate } from "@/tool/truncate"
 import { MessageID, SessionID } from "@/session/schema"
@@ -146,6 +147,7 @@ toolIt.instance("with web off, a web tool a step already holds reaches nothing",
     // The tools as a step that began before web was turned off would still hold them.
     const fetch = yield* (yield* WebFetchTool).init()
     const browser = yield* (yield* BrowserTool).init()
+    const cloud = yield* (yield* VectorCloudTool).init()
     const ctx: Tool.Context = {
       sessionID: SessionID.make("ses_zdr_web"),
       messageID: MessageID.ascending(),
@@ -160,6 +162,9 @@ toolIt.instance("with web off, a web tool a step already holds reaches nothing",
     expect(Exit.isFailure(fetched) && String(Cause.squash(fetched.cause))).toContain(ZdrState.WEB_OFF)
     const opened = yield* browser.execute({ action: "open_url", url: `${mcpServer.url.origin}/page` }, ctx)
     expect(opened.output).toBe(ZdrState.WEB_OFF)
+    // Vector Cloud would send the project to Vercel and Supabase.
+    const sent = yield* cloud.execute({ action: "status" }, ctx).pipe(Effect.exit)
+    expect(Exit.isFailure(sent) && String(Cause.squash(sent.cause))).toContain(ZdrState.WEB_OFF)
     expect(mcpHits).toEqual([])
     expect(guard.outside()).toEqual([])
   }),
