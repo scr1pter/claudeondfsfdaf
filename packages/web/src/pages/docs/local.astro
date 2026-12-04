@@ -78,16 +78,16 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
           </p>
           <p>
             While Vector Local is on, the agent's shell commands run in Vector's sandbox on macOS, and on Linux where
-            bubblewrap can start one, so they cannot change Vector's config, its record of what you confirmed, or company
-            policy. Vector does not run a command the sandbox cannot wrap. It keeps two copies of that record and writes
-            back one that is removed, so a removed copy never turns Vector Local off. On Windows, and on Linux without a
-            bubblewrap that works, shell commands run without the sandbox as before, except with Web access None, where
-            Vector does not run them.
+            bubblewrap can start one, so they cannot change Vector's config, its record of what you confirmed, or
+            company policy. Vector does not run a command the sandbox cannot wrap. It keeps two copies of that record
+            and writes back one that is removed, so a removed copy never turns Vector Local off. On Windows, and on
+            Linux without a bubblewrap that works, shell commands run without the sandbox as before, except with Web
+            access None, where Vector does not run them.
           </p>
           <p>
-            In the sandbox, commands cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and cloud
-            command-line tools, so <code>git push</code> over SSH or <code>gh pr create</code> fails there. On Linux, a
-            program a command leaves running in the background stops when that command ends.
+            In the sandbox, commands cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and
+            cloud command-line tools, so <code>git push</code> over SSH or <code>gh pr create</code> fails there. On
+            Linux, a program a command leaves running in the background stops when that command ends.
           </p>
 
           <h2 id="servers">Model servers</h2>

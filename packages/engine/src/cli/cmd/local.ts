@@ -18,13 +18,13 @@ const WEB = ["ask", "network", "none"] as const
 const WEB_NAMES: Record<LocalMode.Web, string> = { ask: "Ask", network: "Your network only", none: "None" }
 const NEEDS_TERMINAL =
   "This change would loosen Vector Local, so it needs your answer at a terminal. Run it yourself in a terminal, or use /local in the terminal UI."
-// What a confirmation in this process does for a Vector that runs on its own: `vector local confirm` writes the copy
+// What a confirmation in this process does for a Vector that runs on its own: `vector local confirm` writes the copies
 // of the block the owner let apply that the terminal's Vector reads when it starts, never the desktop app's.
 const ELSEWHERE =
   "A Vector that is already running keeps holding it until it next starts, or until you confirm it with /local in its terminal UI. The desktop app keeps a record of its own, so it still holds the change."
 /**
  * Which Vector these settings are for. A terminal's Vector and the desktop app read different config folders and keep
- * separate confirmed copies (Config.localConfirmedFile), so `vector local on` never turns it on in the app; only the
+ * separate confirmed copies (Config.localConfirmedFiles), so `vector local on` never turns it on in the app; only the
  * company's policy and VECTOR_LOCAL reach both.
  */
 export const SURFACE =

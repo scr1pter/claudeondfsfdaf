@@ -958,8 +958,8 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
         // Run as root (a container), bwrap would keep its capabilities, and a command could remount the root writable.
         // No --new-session here: bwrap's namespace init must stay in the caller's process group, whose one SIGKILL then
         // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). Review checks and the shell
-        // tool (for its own sandbox, Vector Local's, Web access None and unattended commands) start bwrap detached, in a
-        // session of its own with no controlling terminal, so the command shares no terminal anyway. The MCP servers
+        // tool (for its own sandbox, Vector Local's, Web access None and unattended commands) start bwrap detached, in
+        // a session of its own with no controlling terminal, so the command shares no terminal anyway. The MCP servers
         // and language servers offlineProgram wraps start attached, so it puts --new-session in front itself.
         ...(workspace ? ["--cap-drop", "ALL"] : []),
         "--unshare-ipc",
