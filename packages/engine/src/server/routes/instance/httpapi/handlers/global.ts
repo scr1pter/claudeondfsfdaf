@@ -137,6 +137,14 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       ),
       (stop) => Effect.sync(stop),
     )
+    // A change that only waits for the owner (a hand or agent edit that would loosen it) leaves the policy in effect
+    // as it was, so no drain stops; the reload's events tell the app's settings and the terminal UI's badge to read it.
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        ZdrState.subscribeHeld(() => bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))),
+      ),
+      (stop) => Effect.sync(stop),
+    )
 
     const health = Effect.fn("GlobalHttpApi.health")(function* () {
       return { healthy: true as const, version: InstallationVersion }

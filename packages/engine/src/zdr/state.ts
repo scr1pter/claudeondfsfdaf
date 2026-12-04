@@ -71,7 +71,10 @@ const state: {
   saved: string | undefined
   /** The policy in effect as listeners last heard it, as JSON. */
   heard: string | undefined
+  /** What waits for the owner and the files Vector could not read, as held listeners last heard them, as JSON. */
+  heardHeld: string | undefined
   readonly listeners: Set<(policy: ZdrPolicy.Info) => void>
+  readonly heldListeners: Set<() => void>
 } = {
   confirmed: undefined,
   file: ZdrPolicy.OFF,
@@ -79,7 +82,9 @@ const state: {
   unreadable: [],
   saved: undefined,
   heard: undefined,
+  heardHeld: undefined,
   listeners: new Set(),
+  heldListeners: new Set(),
 }
 
 /** The zero data retention policy in effect for this process. Nothing else may be read for its settings. */
@@ -117,7 +122,15 @@ export function refresh() {
   const heard = JSON.stringify(policy)
   const changed = state.heard !== undefined && heard !== state.heard
   state.heard = heard
+  // A loosening edit leaves the policy in effect as it was and only adds to what is held, so it is heard apart.
+  const heardHeld = JSON.stringify({
+    held: ZdrPolicy.loosening(state.confirmed, state.file),
+    unreadable: read.unreadable,
+  })
+  const heldChanged = state.heardHeld !== undefined && heardHeld !== state.heardHeld
+  state.heardHeld = heardHeld
   if (changed) state.listeners.forEach((listener) => listener(policy))
+  if (heldChanged && !changed) state.heldListeners.forEach((listener) => listener())
   return policy
 }
 
@@ -202,6 +215,17 @@ export function subscribe(listener: (policy: ZdrPolicy.Info) => void) {
   state.listeners.add(listener)
   return () => {
     state.listeners.delete(listener)
+  }
+}
+
+/**
+ * Hears each change to what waits for the owner (`status().held`) or to the files Vector could not read, when the
+ * policy in effect stays as it was: nothing applies, but the app's settings and the terminal UI's badge show it.
+ */
+export function subscribeHeld(listener: () => void) {
+  state.heldListeners.add(listener)
+  return () => {
+    state.heldListeners.delete(listener)
   }
 }
 

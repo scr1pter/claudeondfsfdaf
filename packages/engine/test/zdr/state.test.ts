@@ -171,6 +171,27 @@ describe("ZdrState in a running Vector", () => {
       stop()
     }
   })
+
+  test("a held change is heard apart, though the policy in effect stays as it was", () => {
+    const heard: string[] = []
+    const stopPolicy = ZdrState.subscribe(() => heard.push("policy"))
+    const stopHeld = ZdrState.subscribeHeld(() => heard.push("held"))
+    try {
+      turnOn()
+      // An agent turns it off by hand: nothing applies, but the settings tab and the badge must learn of it.
+      write({ zdr: { enabled: false } })
+      expect(ZdrState.refresh()).toEqual(ON)
+      expect(heard).toEqual(["policy", "held"])
+      // Reading the same files again changes nothing, so nothing is heard.
+      ZdrState.refresh()
+      expect(heard).toEqual(["policy", "held"])
+      expect(ZdrState.discard()).toEqual({ policy: ON })
+      expect(heard).toEqual(["policy", "held", "held"])
+    } finally {
+      stopPolicy()
+      stopHeld()
+    }
+  })
 })
 
 describe("ZdrState at the start of a Vector", () => {
