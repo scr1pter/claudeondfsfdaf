@@ -215,6 +215,12 @@ export type Proposal = {
    * never are: a subagent's quote comes from the task its launching agent wrote.
    */
   readonly learner?: boolean
+  /**
+   * The owner chose these words themselves, as a box they ticked on a plan card says, rather than Vector reading them
+   * in what they typed. Words close to what they put away do not stop such a write: "as a report" is a new choice, not
+   * "as a table" said again. The same words they took back still do.
+   */
+  readonly chosen?: boolean
   readonly sessionID?: string
   /** Entries this session's current request message may still make active, counted by the caller. */
   readonly since?: number
@@ -256,6 +262,12 @@ export type Change = {
   readonly pinned?: boolean
   /** Files a preference or a term under another facet. */
   readonly facet?: BrainSchema.Facet
+  /**
+   * Another learned entry in use, of the same kind and scope, takes this one's place, as a newer choice replaces an
+   * older one. Unlike archive, nothing is put away, so Vector may learn these words again. Only an entry in use is
+   * replaced, and never with an action as well.
+   */
+  readonly supersededBy?: string
   /** undo: the user takes back what Vector learned. It is put away as theirs to bring back, and not learned again. */
   readonly action?: "approve" | "reject" | "archive" | "restore" | "undo"
 }
@@ -1910,8 +1922,9 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       return outcome(toEntry({ ...exact, ...next }))
     }
 
-    // Nor does the agent learn again a close rewording of what the user undid, put away or forgot.
-    if (agent && (yield* reworded(repository, peers, { body: text, terms: words })))
+    // Nor does the agent learn again a close rewording of what the user undid, put away or forgot, unless the user
+    // chose these words themselves.
+    if (agent && !proposal.chosen && (yield* reworded(repository, peers, { body: text, terms: words })))
       return refuse("forgotten", "The user took out a memory that says this, so it was not saved again.")
 
     // Another wording of a known entry. Similar words are not the same fact ("Run the web tests from packages/web" and
@@ -2229,6 +2242,12 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     // The agent changes only what it learned itself; what the user wrote or a file says is theirs to change.
     if (actor === "agent" && row.origin !== "agent")
       return refuse("user-entry", `${row.id} is the user's own; ask them to change it in Settings > Memory.`)
+    // A replacement retires only an entry in use, and on its own: archived or undone as well, it would be put away after
+    // all.
+    if (change.supersededBy !== undefined && row.status !== "active")
+      return refuse("not-found", `${row.id} is not in use, so nothing replaces it.`)
+    if (change.supersededBy !== undefined && change.action !== undefined)
+      return refuse("not-found", `Replace ${row.id} or ${change.action} it, not both.`)
     const now = Date.now()
     if (change.text !== undefined) {
       if (!learned)
@@ -2306,11 +2325,38 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       yield* forgetRow(row)
       return { type: "merged" as const, entry: toEntry({ ...row, status: "archived" }) }
     }
-    if ((change.action === "archive" || change.action === "restore" || change.action === "undo") && !learned)
+    if (
+      (change.action === "archive" ||
+        change.action === "restore" ||
+        change.action === "undo" ||
+        change.supersededBy !== undefined) &&
+      !learned
+    )
       return refuse(
         "file-entry",
         `${row.id} comes from ${row.source_file ? path.basename(row.source_file) : "a file"}; edit that file.`,
       )
+    // A replacement retires the entry as one written for it would: it points to its replacement, and what the user put
+    // away (archived) is not, so it never stops Vector learning the same or similar words again.
+    if (change.supersededBy !== undefined) {
+      const by = yield* find(place, change.supersededBy, true)
+      if (
+        !by ||
+        by.id === row.id ||
+        by.status !== "active" ||
+        by.kind !== row.kind ||
+        by.repository_id !== row.repository_id ||
+        !LEARNED.includes(by.origin)
+      )
+        return refuse("not-found", `No other memory ${change.supersededBy} like ${row.id} is in use to replace it.`)
+      yield* db
+        .update(BrainEntryTable)
+        .set({ status: "superseded", superseded_by: by.id, updated_at: now })
+        .where(eq(BrainEntryTable.id, id))
+        .run()
+        .pipe(Effect.orDie)
+      yield* event(row, "replaced", actor, { by: by.id })
+    }
     if (change.action === "archive" && row.status === "active") {
       yield* db
         .update(BrainEntryTable)

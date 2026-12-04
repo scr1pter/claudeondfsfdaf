@@ -11,6 +11,7 @@ import {
   type SupabaseContext,
 } from "./cloud-supabase-api"
 import { arrayField, vercelLinkContext, vercelPages, vercelRequest, type VercelLinkContext } from "./cloud-vercel-api"
+import { cloudFetch } from "./cloud-fetch"
 
 // Supabase Auth for the linked project: where sign-in may redirect, which
 // sign-in methods are on, and the users themselves. Provider client secrets go
@@ -140,7 +141,7 @@ function requireRedirect(value: string) {
 // A preview URL is <project>-<9-character hash>-<scope>.vercel.app
 // (https://vercel.com/docs/deployments/generated-urls), which is where the
 // team slug comes from.
-export async function vercelRedirectSuggestions(projectPath: string, request: CloudFetch = fetch) {
+export async function vercelRedirectSuggestions(projectPath: string, request: CloudFetch = cloudFetch) {
   const link = getCloudProviderProjectLink(projectPath, undefined, "vercel")
   if (!link) return { redirectUrls: [], detail: "Link a Vercel project in Vector Cloud > Connections first." }
   // Without a working Vercel connection the linked address and Vector's own

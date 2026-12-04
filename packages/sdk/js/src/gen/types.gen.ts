@@ -16505,6 +16505,7 @@ export type MemoryUpdateData = {
     text?: string
     pinned?: boolean
     facet?: "format" | "workflow" | "vocabulary" | "tooling" | "sources" | "style"
+    supersededBy?: string
     action?: "approve" | "reject" | "archive" | "restore" | "undo"
   }
   path: {
@@ -21395,6 +21396,10 @@ export type PartDeleteErrors = {
    * NotFoundError
    */
   404: NotFoundError
+  /**
+   * SessionBusyError
+   */
+  409: SessionBusyError
 }
 
 export type PartDeleteError = PartDeleteErrors[keyof PartDeleteErrors]

@@ -34,7 +34,7 @@ page or moment, or only misleads; **info** is a note with no defect.
 | P2 | Ownership | After an engine crash, a terminal program that ignores the hangup outlives it | low | core `pty.ts`, later branch |
 | P3 | Ownership | A browser command already running when its call ended runs to its end | low | later, needs S6 first |
 | S4 | Security | `read_html` sends a page's hidden input values (CSRF tokens) to the model | low | proposal only |
-| S5 | Security | Signal and rename on another's terminal ask under `terminal`, whose description omits them | info | app and schema text |
+| S5 | Security | Signal and rename on another's terminal ask under `terminal`, whose description omits them | info | fixed on `audit-app-fixes` |
 | S6 | Security | Guarded typing takes a failed focus check for "not moved" and then writes the rest | low | proposal only |
 
 Every other point read holds; each is listed under its angle with what was read and why it holds.
@@ -110,6 +110,11 @@ Every other point read holds; each is listed under its angle with what was read 
   The permission's text (`permission-policy.ts:124-128`, app `i18n/en.ts:1312`) names reading, waiting, resizing and
   closing. An "always" given for reading a terminal also covers interrupting, terminating or killing its program.
   Closing is under the same permission already, so no new power. Proposal: name signal and rename in both texts.
+- Fixed on branch `audit-app-fixes`: the ask's metadata now carries the signal and the new title, and the app's
+  prompt and the TUI's show them (interrupt, terminate or kill; the new name). The permission's text in the schema and
+  the app names signal and rename and says that one "always" covers them all for that terminal. The TUI has no text
+  for the permission; its Always step says the same for the terminal asked about, in place of the bare `other:<id>`
+  pattern.
 
 ### S6. Guarded typing on a failed focus check (low, proposal)
 

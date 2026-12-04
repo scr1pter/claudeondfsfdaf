@@ -298,3 +298,18 @@ test("the app pictures show a sample repository, not the owner's folder", () => 
   expect(named("ShotTasksPanel.astro")).toContain("the currently staged patch in ~/code/myapp on branch")
   expect(named("ShotSidebar.astro")).toContain('<span class="sb-project-name">myapp</span>')
 })
+
+// The plugins card's number is the size of the catalog the app ships (packages/app/src/components/plugins/catalog.tsx).
+// Each entry of PLUGIN_CATALOG opens with a `{` alone on a line indented two spaces; the PluginDef type's own `id:` and
+// `category:` fields sit above the array, so counting those lines over the whole file finds one too many.
+test("the plugins card and the plugins docs count the app's plugin catalog", async () => {
+  const catalog = await Bun.file(path.join(repo, "packages/app/src/components/plugins/catalog.tsx")).text()
+  const entries = catalog
+    .split("export const PLUGIN_CATALOG")[1]!
+    .split(/\n\]/)[0]!
+    .match(/^ {2}\{$/gm)?.length
+  expect(entries).toBeGreaterThan(100)
+  expect(lander).toContain(`const pluginCount = ${entries}`)
+  expect(lander).toContain("lead: `${pluginCount} plugins, one click each.`")
+  expect(await read("src/pages/docs/mcp-and-plugins.astro")).toContain(`lists ${entries} connectors`)
+})

@@ -1,11 +1,32 @@
 import { beforeAll, describe, expect, mock, test } from "bun:test"
+import { resolveTemplate } from "@solid-primitives/i18n"
+import type { DirectorySDK } from "./sdk"
+import { dict } from "@/i18n/en"
 import { ServerScope } from "@/utils/server-scope"
+
+// The workspace session's store and the persisted tabs need Solid's reactive build, not the server one Bun picks.
+const browserSolid = "solid-js/dist/solid.js"
+const solid: typeof import("solid-js") = await import(browserSolid)
+mock.module("solid-js", () => solid)
+const browserStore = "solid-js/store/dist/store.js"
+const store: typeof import("solid-js/store") = await import(browserStore)
+mock.module("solid-js/store", () => store)
 
 let getWorkspaceTerminalCacheKey: typeof import("./terminal").getWorkspaceTerminalCacheKey
 let getLegacyTerminalStorageKeys: (dir: string, legacySessionID?: string) => string[]
 let migrateTerminalState: (value: unknown) => unknown
+let createWorkspaceTerminalSession: typeof import("./terminal").createWorkspaceTerminalSession
+const toasts: unknown[] = []
 
 beforeAll(async () => {
+  mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+  mock.module("@/context/language", () => ({
+    useLanguage: () => ({
+      t: (key: keyof typeof dict, params?: Record<string, string | number | boolean>) =>
+        resolveTemplate(dict[key] ?? key, params),
+    }),
+  }))
+  mock.module("@/utils/toast", () => ({ showToast: (toast: unknown) => toasts.push(toast) }))
   mock.module("@solidjs/router", () => ({
     useNavigate: () => () => undefined,
     useParams: () => ({}),
@@ -22,6 +43,7 @@ beforeAll(async () => {
   getWorkspaceTerminalCacheKey = mod.getWorkspaceTerminalCacheKey
   getLegacyTerminalStorageKeys = mod.getLegacyTerminalStorageKeys
   migrateTerminalState = mod.migrateTerminalState
+  createWorkspaceTerminalSession = mod.createWorkspaceTerminalSession
 })
 
 describe("getWorkspaceTerminalCacheKey", () => {
@@ -109,5 +131,33 @@ describe("migrateTerminalState", () => {
         { id: "four", title: "logs", titleNumber: 4 },
       ],
     })
+  })
+})
+
+describe("a new terminal", () => {
+  // A directory client whose server cannot start a terminal, as when node-pty has no build for this platform.
+  const broken = {
+    directory: "/repo",
+    client: {
+      pty: {
+        create: () => Promise.reject(new Error("node-pty could not load its platform package")),
+        list: () => Promise.resolve({ data: [] }),
+      },
+    },
+    event: { on: () => () => undefined },
+  } as unknown as DirectorySDK
+
+  test("that the server cannot start is reported to the user, not only logged", async () => {
+    toasts.length = 0
+    const session = solid.createRoot(() => createWorkspaceTerminalSession(broken, "/repo-broken", ServerScope.local))
+    expect(await session.new()).toBeUndefined()
+    expect(session.all()).toEqual([])
+    expect(toasts).toEqual([
+      {
+        variant: "error",
+        title: "Could not open a terminal",
+        description: "node-pty could not load its platform package",
+      },
+    ])
   })
 })

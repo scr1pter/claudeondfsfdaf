@@ -115,12 +115,14 @@ export const DialogSelectPlugins: Component = () => {
       const prepared = securePluginConfig(plugin, values)
       if (!prepared) return
       assertPluginInstallable(prepared.config)
-      await add.mutateAsync({
+      const status = await add.mutateAsync({
         name: serverName(plugin),
         config: await withResolvedRuntime(prepared.config),
         secrets: prepared.secrets,
       })
       await sync().mcp.refresh()
+      // useMcpAdd shows why the plugin failed to connect; keep the form so a mistyped token can be corrected.
+      if (status?.status === "failed") return
       // Only clear the form belonging to this plugin — an install started
       // from another card must not wipe a half-typed token elsewhere.
       if (openForm() === plugin.id) {

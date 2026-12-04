@@ -63,6 +63,8 @@ export function parseBrowserAgentInput(value: unknown): BrowserAgentInput {
     button: optionalButton(input.button),
     expectOrigin: optionalString(input.expectOrigin, "expectOrigin", 2048),
     expectLabel: optionalString(input.expectLabel, "expectLabel", 300),
+    expectNames: optionalNames(input.expectNames),
+    expectCookieBanner: optionalBoolean(input.expectCookieBanner, "expectCookieBanner"),
     settle: optionalBoolean(input.settle, "settle"),
   }
 }
@@ -205,6 +207,16 @@ function optionalValues(value: unknown) {
   if (!Array.isArray(value) || value.length > 32) throw new Error("Invalid browser values.")
   return value.map((item) => {
     if (typeof item !== "string" || item.length > 1024) throw new Error("Invalid browser values.")
+    return item
+  })
+}
+
+// The names apart of what a click presses, as inspectDom gave them: split from a label of at most 300 characters.
+function optionalNames(value: unknown) {
+  if (value === undefined) return
+  if (!Array.isArray(value) || value.length > 300) throw new Error("Invalid browser expectNames.")
+  return value.map((item) => {
+    if (typeof item !== "string" || item.length > 300) throw new Error("Invalid browser expectNames.")
     return item
   })
 }

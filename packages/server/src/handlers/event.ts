@@ -2,12 +2,12 @@ import { ComputerPrivacy } from "../computer-privacy"
 import { Database } from "@vectordevai/core/database/database"
 import { SessionAccountingOutput } from "@vectordevai/core/session/accounting-output"
 import { EventV2 } from "@vectordevai/core/event"
-import { VectorEvent } from "@vectordevai/protocol/groups/event"
-import { Effect, Schema, Stream } from "effect"
+import { Effect, Option, Schema, Stream } from "effect"
 import { HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { Sse } from "effect/unstable/encoding"
 import { Api } from "../api"
+import { EventSchema } from "../event-schema"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "../request-owner"
 import { SessionAudienceHttp } from "../session-audience"
@@ -24,7 +24,7 @@ function eventData(data: unknown): Sse.Event {
     _tag: "Event",
     event: "message",
     id: undefined,
-    data: JSON.stringify(Schema.encodeUnknownSync(VectorEvent)(data)),
+    data: JSON.stringify(data),
   }
 }
 
@@ -34,6 +34,9 @@ export const EventHandler = HttpApiBuilder.group(Api, "server.event", (handlers)
     // Read when the routes are built, so a host serving them has nothing more to provide per request.
     const audience = yield* SessionAudience.Service
     const database = yield* Database.Service
+    // An event the union cannot encode is skipped: failing on it would end the stream for every event after it.
+    const schema = yield* EventSchema
+    const encode = Schema.encodeUnknownOption(schema)
     return handlers.handleRaw("event.subscribe", () =>
       Effect.gen(function* () {
         const principal = yield* RequestPrincipal
@@ -70,7 +73,9 @@ export const EventHandler = HttpApiBuilder.group(Api, "server.event", (handlers)
           }),
         ).pipe(
           Stream.mapEffect((event) => (owner ? Effect.succeed(event) : project(event))),
-          Stream.map(eventData),
+          Stream.map((event) => encode(event)),
+          Stream.filter(Option.isSome),
+          Stream.map((encoded) => eventData(encoded.value)),
           Stream.pipeThroughChannel(Sse.encode()),
         )
         const heartbeat = Stream.tick("15 seconds").pipe(Stream.map(() => ": heartbeat\n\n"))

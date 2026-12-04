@@ -1,9 +1,9 @@
 // The instruction block that turned "LLM-as-a-judge" on before Vector ran the judge itself.
 //
 // A current engine runs the judge after a large task that changed files (the composer sends the setting as `judge` on
-// the prompt), so its model is never asked to launch one, and it drops this block before the model sees it. Two places
-// still need it: an engine from before that change, which runs the judge only when its model is told to, and parallel
-// workspaces, which run on the V2 session engine that has no judge of its own yet.
+// the prompt), so its model is never asked to launch one, and it drops this block before the model sees it. An engine
+// from before that change still needs it: it runs the judge only when its model is told to. Parallel workspaces do not
+// get it: they run on the V2 session engine, which has no judge and no subagents to launch one.
 export const VERIFIED_COMPLETION_POLICY = [
   "<vector_verified_completion>",
   "LLM-as-a-judge is enabled. Completion is a verified state here, not a confident summary — you may not end your turn claiming the work is done until a judge has passed it.",

@@ -75,7 +75,9 @@ export function createAskNotificationController(input: {
       // running helper's ask reaches them from createHelperPhoneAlerts instead, titled with its conversation (B09).
       if (!helperOwnsAskPhoneAlert(session)) void input.phoneAlert?.(session)
       if (kind === "permission" && preferences.permissionSound) void input.sound()
-      if (notifies && (kind === "permission" ? preferences.permissions : preferences.agent))
+      // Settings' one switch, Enable notifications (agent), covers every ask. The older permissions preference has no
+      // control in Settings any more; turned off earlier, it still keeps permission asks quiet.
+      if (notifies && preferences.agent && (kind !== "permission" || preferences.permissions))
         void input.notify(copy.title, copy.description, href)
       if (input.viewed(session, event.name)) return
       // Replacing a toast must not clear the cooldown just established for this new alert.

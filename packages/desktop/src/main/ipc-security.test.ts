@@ -44,9 +44,8 @@ describe("trusted renderer IPC", () => {
       expect(preload).toContain('ipcRenderer.invoke("github-agents-' + name + '"')
     }
     expect(main).toContain("assertTrustedRenderer(event)")
-    expect(main).toMatch(
-      /registerGithubAgentsReturnedIpc\(\s*\(channel, listener\) => ipcMain\.handle\(channel, listener\),\s*assertTrustedRenderer,\s*githubAgents,?\s*\)/,
-    )
+    // The returned-artifact channels go through the trusted-renderer wrapper, and their adapter checks the sender too.
+    expect(main).toMatch(/registerGithubAgentsReturnedIpc\(\s*handle,\s*assertTrustedRenderer,\s*githubAgents,?\s*\)/)
     expect(preload).toContain("...returnedBrainPreloadApi(ipcRenderer)")
     expect(preload).toContain('contextBridge.exposeInMainWorld("api", api)')
     for (const name of ["returned-artifacts", "returned-preview", "returned-import"]) {

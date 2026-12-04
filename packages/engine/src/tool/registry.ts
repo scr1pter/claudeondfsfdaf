@@ -512,6 +512,13 @@ const layer = Layer.effect(
       const computerUnavailable = yield* computerAvailability.unavailable()
       const computerDenied = Permission.disabled([ComputerTool.id], input.agent.permission).has(ComputerTool.id)
       const connectSetting = settings.connect
+      // Language servers start only with `lsp` set, outside an isolated task workspace (unless its setting allows them)
+      // and in a trusted project (lsp/lsp.ts), so the lsp tool, whose flag the desktop app always sets, is offered only
+      // then: elsewhere every call would fail.
+      const lspOn =
+        flags.experimentalLspTool && settings.lsp && !LSP.offInTaskWorkspace(settings, yield* InstanceState.context)
+          ? (yield* config.trust()).trusted
+          : false
       // A research agent is offered its own tools and nothing else, whatever a session's or the user's rules allow:
       // no edit, shell, plugin or custom tool reaches Deep research (RC1).
       const own = Agent.researchTools(input.agent.name)
@@ -531,6 +538,8 @@ const layer = Layer.effect(
         // Connected tools on: the built-in to build alone, and a custom or plugin tool named connect to nobody.
         if (tool.id === ConnectTool.id && flags.experimentalConnect)
           return input.agent.name === "build" && !builtin.custom.includes(tool)
+        // The built-in alone: a custom or plugin tool named lsp is the project's own and stays offered.
+        if (tool.id === LspTool.id && !builtin.custom.includes(tool)) return lspOn
 
         const usePatch =
           input.modelID.includes("gpt-") && !input.modelID.includes("oss") && !input.modelID.includes("gpt-4")

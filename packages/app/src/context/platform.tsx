@@ -27,9 +27,13 @@ type SaveFilePickerOptions = { title?: string; defaultPath?: string }
 type PlatformName = "web" | "desktop"
 type DesktopOS = "macos" | "windows" | "linux"
 
-/** What a computer sends its phones (WP A41 implements it; the phone app opens it, packages/app/src/phone/alerts.ts). */
+/**
+ * What a computer sends its phones (WP A41 implements it; the phone app opens it, packages/app/src/phone/alerts.ts).
+ * `send` resolves whether the alert went: the desktop answers a send it could not make with `sent: false` rather than
+ * rejecting.
+ */
 export type PhoneAlertsPlatform = {
-  send(alert: { event: PhoneAlertEvent; title: string; route?: "sessions" | "approvals" }): Promise<void>
+  send(alert: { event: PhoneAlertEvent; title: string; route?: "sessions" | "approvals" }): Promise<{ sent: boolean }>
 }
 
 /** Vector Remote on this computer, as the desktop's main process reports it (WP A41; Settings → Remote is A42). */
@@ -220,6 +224,9 @@ type PlatformBase = {
 
   /** Restart the app  */
   restart(): Promise<void>
+
+  /** This page handled these deep links, so a restart no longer opens the launch's copies again (desktop only) */
+  deepLinksHandled?(urls: string[]): void
 
   /** Navigate back in history */
   back(): void

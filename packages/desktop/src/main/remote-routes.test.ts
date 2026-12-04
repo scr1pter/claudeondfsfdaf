@@ -208,6 +208,33 @@ describe("route allowlist", () => {
     expect([...projectDirectories(PROJECTS)]).toEqual(["/repo", "/repo-sandbox"])
   })
 
+  test("lists the projects opened most recently first, since the phone reads only the first few", async () => {
+    // As the engine answers: rows in the order each was first saved, each with when it was last opened.
+    const projects = [
+      { id: "prj_old", worktree: "/old", sandboxes: [], time: { created: 1, updated: 10 } },
+      { id: "prj_new", worktree: "/new", sandboxes: [], time: { created: 2, updated: 30 } },
+      { id: "prj_none", worktree: "/none", sandboxes: [] },
+      { id: "prj_mid", worktree: "/mid", sandboxes: [], time: { created: 3, updated: 20 } },
+    ]
+    const routes = createRemoteRoutes({
+      engine: async () => ({ status: 200, body: projects }),
+      directories: async () => projectDirectories(projects),
+      approvals: createPasskeyApprovals({ origin: ORIGIN }),
+      credential: () => undefined,
+      saveCredential: async () => {},
+      turns: createRemoteTurns(),
+    })
+    const answer = await routes.handle(PHONE, { method: "GET", path: "/project" })
+    expect((answer.body as { id: string }[]).map((project) => project.id)).toEqual([
+      "prj_new",
+      "prj_mid",
+      "prj_old",
+      "prj_none",
+    ])
+    // Still only ids, names and folders.
+    expect((answer.body as object[])[0]).toEqual({ id: "prj_new", worktree: "/new", sandboxes: [] })
+  })
+
   test("a phone's turn carries only its text", async () => {
     const { ask, calls } = await setup()
     const answer = await ask({

@@ -549,6 +549,24 @@ it.effect("updates global config and omits empty shell key in jsonc", () =>
   ),
 )
 
+it.effect("updates global jsonc config with an unset field under a key the file does not have yet", () =>
+  withGlobalConfig({ config: { model: "test/model" }, name: "vector.jsonc" }, ({ dir }) =>
+    Effect.gen(function* () {
+      // A Check models result from a server that reports no version, as LM Studio's, leaves server_version unset.
+      yield* Config.use.updateGlobal({
+        local: { checked: { "lmstudio/qwen": { server_version: undefined, checked_at: 1, result: "no-tools" } } },
+      })
+
+      const file = path.join(dir, "vector.jsonc")
+      const writtenConfig = yield* FSUtil.use.readFileString(file)
+      const parsed = ConfigParse.schema(ConfigV1.Info, ConfigParse.jsonc(writtenConfig, file), file)
+      expect(parsed.local?.checked?.["lmstudio/qwen"]).toEqual({ checked_at: 1, result: "no-tools" })
+      expect(writtenConfig).not.toContain("server_version")
+      expect(parsed.model).toBe("test/model")
+    }),
+  ),
+)
+
 it.instance(
   "loads formatter boolean config",
   Effect.gen(function* () {

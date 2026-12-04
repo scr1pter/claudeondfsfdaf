@@ -17,7 +17,7 @@ const CodespaceWorkbench = lazy(() =>
   import("@/pages/session/session-side-panel").then((module) => ({ default: module.CodespaceWorkbench })),
 )
 const PreviewPanel = lazy(() =>
-  import("@/pages/session/session-side-panel").then((module) => ({ default: module.PreviewPanel })),
+  import("@/pages/session/preview-panel").then((module) => ({ default: module.PreviewPanel })),
 )
 
 export function ExternalAgentWorkspace(props: {

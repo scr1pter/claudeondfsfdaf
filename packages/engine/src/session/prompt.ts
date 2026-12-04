@@ -19,6 +19,7 @@ import path from "path"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import os from "os"
 import { SessionID, MessageID, PartID } from "./schema"
+import { Identifier } from "@/id/id"
 import { MessageV2 } from "./message-v2"
 import { SessionRevert } from "./revert"
 import { Session } from "./session"
@@ -168,6 +169,45 @@ export class ReviewContextUnavailable extends Error {
     this.name = "ReviewContextUnavailable"
   }
 }
+/**
+ * Why a prompt, command or shell command was refused before anything was saved: an unknown agent or command, a
+ * may-train free model for a sender who cannot accept its notice, or a message ID the session could never answer. The
+ * HTTP routes answer with its message.
+ */
+export type Refusal = InstanceType<typeof NamedError.Unknown>
+// A client's message ID at most this far ahead of the server's clock waits for it; one further ahead is refused.
+const MESSAGE_CLOCK_SKEW_MS = 5_000
+
+/**
+ * A run takes its user message as answered once a reply sorts after it (MessageV2.latest), and every reply gets the
+ * server's own ascending ID. A message stored under an ID that sorts after the server's would be answered again on
+ * every step until the clock caught up, or forever. A client's ID a moment ahead waits for the clock before anything is
+ * saved; any other ID that sorts after the server's is refused, with what the sender can do about it.
+ */
+const awaitMessageClock = Effect.fn("SessionPrompt.awaitMessageClock")(function* (messageID: MessageID | undefined) {
+  if (!messageID || messageID <= MessageID.ascending()) return
+  if (!/^msg_[0-9a-f]{12}/.test(messageID))
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `Message ID ${messageID} was not made from a time like the server's IDs and sorts after them, so the message was not sent. Leave messageID out.`,
+      }),
+    )
+  const ahead = Identifier.timestamp(messageID) - Date.now()
+  // An ID made before the time field last wrapped (Identifier.timestamp) reads as past yet sorts after newer ones.
+  if (ahead < 0)
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `Message ID ${messageID} has an earlier date than the server's clock but sorts after the IDs the server makes now, so the message was not sent. Check this device's date and time, then send again.`,
+      }),
+    )
+  if (ahead > MESSAGE_CLOCK_SKEW_MS)
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `This device's clock is more than ${MESSAGE_CLOCK_SKEW_MS / 1000} seconds ahead of the server's, so the message was not sent. Check the date and time on this device and on the server, then send again.`,
+      }),
+    )
+  yield* Effect.sleep(ahead + 1)
+})
 // The kinds of the owner's own entries that say how they work (section 6.4a): their rules, preferences, decisions,
 // lessons and terms.
 const HOW_YOU_WORK = new Set<string>([...Brain.HABIT_KINDS, "rule", "term"])
@@ -331,14 +371,17 @@ export interface Interface {
   readonly cancel: (sessionID: SessionID) => Effect.Effect<void>
   /** The owner-authenticated create handler records eligible jobs in this engine process. */
   readonly recordScreenedRecallJob?: (session: Session.Info) => Effect.Effect<void>
-  readonly prompt: (input: PromptInput, options?: PromptOptions) => Effect.Effect<SessionV1.WithParts, Image.Error>
+  readonly prompt: (
+    input: PromptInput,
+    options?: PromptOptions,
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
   readonly loop: (input: LoopInput) => Effect.Effect<SessionV1.WithParts>
   readonly resumeFreeModels: (
     input: ResumeFreeModelsInput,
     options?: Pick<PromptOptions, "refuseTrainingFreeModels">,
   ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | FreeModelsResumeError>
-  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError>
-  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error>
+  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError | Refusal>
+  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
   readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
   /**
    * Whether the session may run now. An isolated task, or a descendant of one whose work was retired, runs only
@@ -1774,7 +1817,7 @@ const layer = Layer.effect(
         const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
         const error = new NamedError.Unknown({ message: `Agent not found: "${agentName}".${hint}` })
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-        throw error
+        return yield* Effect.fail(error)
       }
 
       const model = input.model ?? (yield* currentModel(input.sessionID, ag.model))
@@ -1795,9 +1838,11 @@ const layer = Layer.effect(
         if (chosen.some((item) => item && freeModelMayTrain(item))) {
           const error = new NamedError.Unknown({ message: FREE_MODEL_TRAINING_OWNER_ONLY })
           yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-          throw error
+          return yield* Effect.fail(error)
         }
       }
+      // Past every refusal; reading the parts may still wait, on a file part's permission request.
+      if (options?.accepted) yield* options.accepted
       const same = ag.model && model.providerID === ag.model.providerID && model.modelID === ag.model.modelID
       const full =
         !input.variant && ag.variant && same
@@ -1883,7 +1928,17 @@ const layer = Layer.effect(
             const exit = yield* mcp.readResource(clientName, uri).pipe(Effect.exit)
             if (Exit.isSuccess(exit)) {
               const content = exit.value
-              if (!content) throw new Error(`Resource not found: ${clientName}/${uri}`)
+              // A read that returns nothing is reported like one that fails, so the message is still saved and sent.
+              if (!content) {
+                pieces.push({
+                  messageID: info.id,
+                  sessionID: input.sessionID,
+                  type: "text",
+                  synthetic: true,
+                  text: `Failed to read MCP resource ${part.filename}: Resource not found: ${clientName}/${uri}`,
+                })
+                return pieces
+              }
               const items = Array.isArray(content.contents) ? content.contents : [content.contents]
               for (const c of items) {
                 if (!c || typeof c !== "object") continue
@@ -2328,6 +2383,7 @@ const layer = Layer.effect(
 
     const prompt: Interface["prompt"] = (input, options) => executing(input.sessionID, promptHere(input, options))
     const promptHere = Effect.fn("SessionPrompt.prompt")(function* (input: PromptInput, options?: PromptOptions) {
+      yield* awaitMessageClock(input.messageID)
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
       // Read before the message exists: a prompt sent while a run is going joins that run.
       const joined = (yield* status.get(input.sessionID)).type !== "idle"
@@ -4622,12 +4678,16 @@ const layer = Layer.effect(
 
     const shell: Interface["shell"] = (input) => executing(input.sessionID, shellHere(input))
     const shellHere = Effect.fn("SessionPrompt.shell")(function* (input: ShellInput) {
+      // Before the command runs, which a refused message ID must not.
+      yield* awaitMessageClock(input.messageID)
       const ready = yield* Latch.make()
       return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input, ready), ready)
     })
 
     const command: Interface["command"] = (input) => executing(input.sessionID, commandHere(input))
     const commandHere = Effect.fn("SessionPrompt.command")(function* (input: CommandInput) {
+      // Before the template's shell snippets run, which a refused message ID must not.
+      yield* awaitMessageClock(input.messageID)
       yield* Effect.logInfo("command", {
         "session.id": input.sessionID,
         command: input.command,
@@ -4640,7 +4700,7 @@ const layer = Layer.effect(
         const hint = available.length ? ` Available commands: ${available.join(", ")}` : ""
         const error = new NamedError.Unknown({ message: `Command not found: "${input.command}".${hint}` })
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-        throw error
+        return yield* Effect.fail(error)
       }
       const agentName = cmd.agent ?? input.agent
       const agent = !agentName
@@ -4656,7 +4716,7 @@ const layer = Layer.effect(
         const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
         const error = new NamedError.Unknown({ message: `Agent not found: "${agentName}".${hint}` })
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-        throw error
+        return yield* Effect.fail(error)
       }
       const messageID = input.messageID ?? MessageID.ascending()
 
@@ -5431,6 +5491,12 @@ export type PromptOptions = {
    * so no search goes to a paid service on the owner's key, or past the scope the owner chose, because a guest said so.
    */
   readonly dropResearchOptions?: boolean
+  /**
+   * Runs once the prompt has passed the checks that refuse one before it is saved (a Refusal), before its parts are
+   * read, which can wait on a permission request. prompt_async answers its request then, so a refused prompt, such as
+   * one for an agent that does not exist, fails the request instead of being reported only as an event.
+   */
+  readonly accepted?: Effect.Effect<unknown>
 }
 
 export class LoopInput extends Schema.Class<LoopInput>("SessionPrompt.LoopInput")({

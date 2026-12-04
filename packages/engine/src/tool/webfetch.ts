@@ -91,6 +91,8 @@ export const WebFetchTool = Tool.define(
           // as private context, as it does a page research_read read there.
           const reached = { private: false }
           const marked = (): Metadata => (reached.private ? { private: true } : {})
+          // The time limit is the site's: it stands still while the person answers an ask.
+          const clock = WebFetchRequest.timer(timeout)
 
           const { response, body } = yield* Effect.gen(function* () {
             const response = yield* WebFetchRequest.execute(http, request, {
@@ -98,28 +100,32 @@ export const WebFetchTool = Tool.define(
               authorize: (url) => {
                 const after = strict.first
                 strict.first = false
-                return ctx.ask({
-                  permission: "webfetch",
-                  patterns: [after ? `${PermissionPolicy.AFTER_WEB}${url}` : url],
-                  always: after ? [] : siteAlways(url),
-                  metadata: {
-                    url,
-                    format: params.format,
-                    timeout: params.timeout,
-                    ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}),
-                  },
-                })
+                return clock.pause(
+                  ctx.ask({
+                    permission: "webfetch",
+                    patterns: [after ? `${PermissionPolicy.AFTER_WEB}${url}` : url],
+                    always: after ? [] : siteAlways(url),
+                    metadata: {
+                      url,
+                      format: params.format,
+                      timeout: params.timeout,
+                      ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}),
+                    },
+                  }),
+                )
               },
               // A dev server, an intranet page or a cloud metadata address is reached only with its own approval,
               // since a model reading a hostile page could otherwise be steered into the user's network.
               authorizePrivate: (url) =>
-                ctx
-                  .ask({
-                    permission: "private_network",
-                    patterns: [new URL(url).origin],
-                    always: [new URL(url).origin],
-                    metadata: { url },
-                  })
+                clock
+                  .pause(
+                    ctx.ask({
+                      permission: "private_network",
+                      patterns: [new URL(url).origin],
+                      always: [new URL(url).origin],
+                      metadata: { url },
+                    }),
+                  )
                   .pipe(Effect.tap(() => Effect.sync(() => (reached.private = true)))),
             })
             const body = yield* collectBoundedResponseBody(
@@ -130,7 +136,7 @@ export const WebFetchTool = Tool.define(
             return { response, body }
           }).pipe(
             Effect.scoped,
-            Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.die(new Error("Request timed out")) }),
+            clock.limit(() => Effect.die(new Error("Request timed out"))),
             EgressHttpClient.labelled("webfetch"),
           )
 
@@ -206,7 +212,7 @@ export const WebFetchTool = Tool.define(
  * An address with a user name or password in it asks unless the person typed or pasted it whole. The browser tool
  * applies this rule to the addresses it opens only: a page it reaches by a click, typing or a form asks by origin
  * alone (browser_interact). Where such a navigation may go is the desktop's to decide, by Web access rather than by
- * this rule (Vector Local in the desktop, phase L7, not built yet).
+ * this rule: its dispatcher decides each agent-browser request (desktop egress-filter.ts).
  */
 export const newAddress = Effect.fn("WebFetchTool.newAddress")(function* (
   address: string,

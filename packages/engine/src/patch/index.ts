@@ -115,8 +115,8 @@ function parseUpdateFileChunks(lines: string[], startIdx: number): { chunks: Upd
       const newLines: string[] = []
       let isEndOfFile = false
 
-      // Parse change lines
-      while (i < lines.length && !lines[i].startsWith("@@") && !lines[i].startsWith("***")) {
+      // Parse change lines. The end-of-file marker is checked before any other "***" line ends the chunk.
+      while (i < lines.length && !lines[i].startsWith("@@")) {
         const changeLine = lines[i]
 
         if (changeLine === "*** End of File") {
@@ -124,6 +124,7 @@ function parseUpdateFileChunks(lines: string[], startIdx: number): { chunks: Upd
           i++
           break
         }
+        if (changeLine.startsWith("***")) break
 
         if (changeLine.startsWith(" ")) {
           // Keep line - appears in both old and new

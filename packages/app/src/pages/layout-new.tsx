@@ -51,6 +51,7 @@ import {
 import { parseReviewConfig, REVIEW_CONFIG_PATH } from "@vectordevai/core/review/config"
 import { setNavigate } from "@/utils/notification-click"
 import { useAskNotificationAlerts } from "./layout/ask-notifications"
+import { deepLinkSessions, takeDeepLinks } from "./layout/deep-links"
 import { setV2Toast, showToast, ToastRegion } from "@/utils/toast"
 import { useProviders } from "@/hooks/use-providers"
 import { useModels } from "@/context/models"
@@ -93,6 +94,7 @@ import {
 } from "@/features/agents/external-runtime-models"
 import { PullRequests } from "@/features/pull-requests/pull-requests"
 import { localFixesMounted } from "@/features/vectorscope/local-fix-slot"
+import { localReviewOpensChanges } from "@/features/vectorscope/local-review-route"
 import {
   isInternalProjectPath,
   isManagedAgentWorkspacePath,
@@ -1162,6 +1164,23 @@ export default function NewLayout(props: ParentProps) {
     sessionID: currentSessionID,
     navigate,
   })
+  // Every route renders inside this layout, so it opens the vector:// links the desktop sends this window; the legacy
+  // shell leaves them to it. The /:dir/session route turns each into a draft of its project, as a project switch does.
+  onMount(() =>
+    onCleanup(
+      takeDeepLinks(window, {
+        platform,
+        server,
+        open(urls) {
+          for (const link of deepLinkSessions(urls)) {
+            layout.projects.open(link.directory)
+            server.projects.touch(link.directory)
+            navigate(link.href)
+          }
+        },
+      }),
+    ),
+  )
   const parallelWorkspaceIDFromRoute = () => {
     return parallelWorkspaceIDFromPath(location.pathname)
   }
@@ -2188,8 +2207,8 @@ export default function NewLayout(props: ParentProps) {
           // runtime), and on its CLI's default until one is.
           runtimeModel: isExternalRuntime(runtime) ? launchRuntimeModel(runtimeModels.picks[runtime]) : undefined,
           teamId: team?.id,
-          // The verified-completion setting is global, so an isolated agent runs
-          // under the same policy as a prompt typed into the composer.
+          // Parallel workspaces are not judged, so a workspace launched with the
+          // setting on says so in its activity instead of leaving it unclear.
           llmJudge: settings.general.llmJudge(),
           // The first member provisions a new team's tree. Later launches join
           // its existing checkout even when its members belong to another task.
@@ -6935,7 +6954,10 @@ export default function NewLayout(props: ParentProps) {
         open={pullRequestsOpen()}
         projectPath={activeWorkspaceScope().sourcePath}
         onClose={() => setPullRequestsOpen(false)}
-        factoryLocal={serverSync().globalConfig()?.experimental?.vectorscope === true}
+        factoryLocal={localReviewOpensChanges({
+          vectorscope: serverSync().globalConfig()?.experimental?.vectorscope,
+          runs: serverSync().capabilities().vectorscopeRuns,
+        })}
         localReview={
           serverSync().capabilities().vectorscopeRuns ||
           (serverSync().capabilities().vectorscopeReviewMemoryControls &&

@@ -16,7 +16,14 @@ import { ToastProvider } from "../../../src/ui/toast"
 import { DialogProvider } from "../../../src/ui/dialog"
 import { VectorKeymapProvider, registerVectorKeymap } from "../../../src/keymap"
 import { VectorLocalProvider, badge, remoteHost } from "../../../src/context/vector-local"
-import { DialogLocal, allowedLine, identityLine, summaryLines } from "../../../src/component/dialog-local"
+import {
+  DialogLocal,
+  DialogLocalCheck,
+  allowedLine,
+  checkFailure,
+  identityLine,
+  summaryLines,
+} from "../../../src/component/dialog-local"
 
 // /local in the terminal UI against a fake engine: the switch reads the server's policy, and turning Vector Local off,
 // which loosens it, is sent with `confirm` only after the owner confirms the dialog that lists what it loosens.
@@ -142,6 +149,68 @@ describe("/local", () => {
       }
     },
   )
+})
+
+describe("/local > Run a check", () => {
+  test("says the check did not run when the engine refuses it, instead of checking forever", async () => {
+    await using tmp = await tmpdir()
+    await mkdir(path.join(tmp.path, "state"), { recursive: true })
+    await Bun.write(path.join(tmp.path, "state/kv.json"), "{}")
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request): Response {
+        if (new URL(request.url).pathname !== "/local/check") return Response.json({})
+        return Response.json({ name: "UnknownError", data: { message: "The engine stopped." } }, { status: 500 })
+      },
+    })
+    function Harness() {
+      const renderer = useRenderer()
+      const keymap = createDefaultOpenTuiKeymap(renderer)
+      const config = createTuiResolvedConfig({})
+      onCleanup(registerVectorKeymap(keymap, renderer, config))
+      return (
+        <TestTuiContexts
+          directory={tmp.path}
+          paths={{ home: tmp.path, state: path.join(tmp.path, "state"), worktree: tmp.path }}
+        >
+          <VectorKeymapProvider keymap={keymap}>
+            <TuiConfigProvider config={config}>
+              <KVProvider>
+                <ThemeProvider mode="dark">
+                  <ToastProvider>
+                    <SDKProvider url={server.url.origin} events={{ subscribe: async () => () => undefined }}>
+                      <DialogProvider>
+                        <DialogLocalCheck />
+                      </DialogProvider>
+                    </SDKProvider>
+                  </ToastProvider>
+                </ThemeProvider>
+              </KVProvider>
+            </TuiConfigProvider>
+          </VectorKeymapProvider>
+        </TestTuiContexts>
+      )
+    }
+    const app = await testRender(() => <Harness />, { kittyKeyboard: true, width: 120, height: 40 })
+    try {
+      const start = Date.now()
+      while (Date.now() - start < 4000 && !app.captureCharFrame().includes("The check did not run")) {
+        await app.renderOnce()
+        await Bun.sleep(10)
+      }
+      expect(app.captureCharFrame()).toContain("The check did not run. The engine stopped.")
+      expect(app.captureCharFrame()).not.toContain("Checking…")
+    } finally {
+      app.renderer.destroy()
+      server.stop(true)
+    }
+  })
+
+  test("says the engine did not answer when no reason came back", () => {
+    expect(checkFailure(new TypeError("fetch failed"))).toBe("The check did not run: the engine did not answer.")
+    expect(checkFailure(undefined)).toBe("The check did not run: the engine did not answer.")
+  })
 })
 
 describe("the Local badge", () => {

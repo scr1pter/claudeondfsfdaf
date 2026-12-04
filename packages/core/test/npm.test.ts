@@ -262,6 +262,30 @@ describe("Npm.addAs under Vector Local", () => {
     }
   })
 
+  test("one Allow once answers both places a package from another host comes from, for that install only", async () => {
+    await using tmp = await tmpdir()
+    const cache = path.join(tmp.path, "cache")
+    // Addresses on the internet that never resolve: the registry and the host the package's tarball is on. npm installs
+    // offline here, so the install that starts reaches nothing.
+    const spec = "acme@https://tarballs.example.invalid/acme.tgz"
+    await npmrc(cache, spec, "registry=https://registry.example.invalid/\noffline=true\n")
+    local()
+    Egress.grant("npm-plugins", { once: true })
+    const exit = await addAs(cache, spec)
+    // The installer started, and failed only for want of a copy it could reach.
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(refusal(exit)).not.toContain("Vector Local did not install")
+    expect(refusal(exit)).toContain("https://tarballs.example.invalid/acme.tgz")
+    expect(Egress.events().map((event) => [event.origin, event.decision])).toEqual([
+      ["https://registry.example.invalid", "allow"],
+      ["https://tarballs.example.invalid", "allow"],
+    ])
+    // The grant answered that install only.
+    expect(refusal(await addAs(cache, spec))).toBe(
+      `Vector Local did not install ${spec}. Vector asks before it downloads this, once.`,
+    )
+  })
+
   test("decides a registry package against the registry the npm config names, and Web access None first", async () => {
     await using tmp = await tmpdir()
     const cache = path.join(tmp.path, "cache")

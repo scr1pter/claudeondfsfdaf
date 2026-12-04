@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { DEFAULT_MENTIONS, parseReviewCommand } from "@vectordevai/core/review/command"
 
 const root = new URL("../../../", import.meta.url)
 const page = () => Bun.file(new URL("packages/web/src/pages/docs/vectorscope.astro", root)).text()
@@ -114,4 +115,25 @@ test("fixed public run refusals name GitHub's runners without Vector capacity pr
   const api = await Bun.file(new URL("api/_lib/cloud-agents-api.ts", root)).text()
   expect(api).toContain('new ApiError(403, "RUNNER_NOT_SUPPORTED", "Use one of GitHub’s runners.")')
   expect(api).not.toContain("GitHub-hosted runner")
+})
+
+// The parser reads a verb only from the first line that starts with a mention, and once a line starts with one, that
+// line alone decides. Only when none does, a mention anywhere else on a line that counts, written as a word of its own,
+// starts a task. Docs that said only that first line is read told people a sentence such as "don't ask /vector to do
+// this" would be ignored, and it starts a run; docs that said such a mention starts a task "too" told people a later
+// "also /vector fix the typo" under "/vector review" would start one, and only the review runs.
+test("the command rules say when a mention in the middle of a sentence starts a task, as the parser does", async () => {
+  const copy = (await page()).split('<h3 id="reading-the-command">')[1]!.split("<h3")[0]!.replace(/\s+/g, " ")
+  expect(parseReviewCommand("don't ask /vector to do this", DEFAULT_MENTIONS).kind).toBe("task")
+  expect(parseReviewCommand("thanks\n/vector review\nalso /vector fix", DEFAULT_MENTIONS).kind).toBe("review")
+  expect(parseReviewCommand("/vector pause\nhey /vector fix it", DEFAULT_MENTIONS).kind).toBe("pause")
+  // A mid-sentence mention above the line that starts with one starts nothing either.
+  expect(parseReviewCommand("hey /vector fix it\n/vector review", DEFAULT_MENTIONS).kind).toBe("review")
+  expect(parseReviewCommand("> /vector fix\n`/vector fix`", DEFAULT_MENTIONS).kind).toBe("none")
+  expect(copy).not.toContain("Only the first line that starts with a mention is read.")
+  expect(copy).not.toContain("starts a task too")
+  expect(copy).toContain("Only the first line that starts with a mention can name a verb, and that line alone decides")
+  expect(copy).toContain(
+    "When no line starts with a mention, a mention anywhere else on a line, written as a word of its own, starts a task",
+  )
 })

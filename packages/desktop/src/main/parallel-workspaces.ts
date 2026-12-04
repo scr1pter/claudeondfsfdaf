@@ -1,11 +1,10 @@
 import { Billing } from "@vectordevai/schema/billing"
 import { execFile } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { cp, lstat, mkdir, readFile, readdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises"
+import { cp, lstat, mkdir, readFile, readdir, rename, rm, rmdir, stat, statfs, writeFile } from "node:fs/promises"
 import { availableParallelism } from "node:os"
-import { basename, dirname, join, relative } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import { app } from "electron"
-import { VERIFIED_COMPLETION_POLICY } from "@vectordevai/app/judge"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { TaskMailbox } from "@vectordevai/core/task-mailbox"
 import { taskBoardChanged } from "./task-board-events"
@@ -152,9 +151,6 @@ export type ParallelWorkspaceRecord = {
   swarmRunId?: string
   swarmTaskId?: string
   swarmRole?: "coordinator" | "worker"
-  // Whether this workspace's agent runs under the verified-completion policy.
-  // Captured per workspace so a run keeps the behaviour it was launched with.
-  llmJudge?: boolean
   teamId?: string
   status: ParallelWorkspaceStatus
   progress: number
@@ -315,6 +311,7 @@ export type CreateParallelWorkspaceInput = {
   swarmRole?: "coordinator" | "worker"
   teamId?: string
   sharedPath?: string
+  // Whether LLM-as-a-judge was on at launch, so the workspace can say it is not judged.
   llmJudge?: boolean
 }
 
@@ -738,10 +735,8 @@ function parallelAgentPrompt(record: ParallelWorkspaceRecord) {
     // external CLI reads its own instruction files and never sees that one, so
     // the prompt is the only place the rules reliably reach every runtime.
     formatRulesForPrompt(repoRulesForPrompt(record.sourcePath, record.changedFiles)),
-    // Same policy the composer injects, so turning the setting on covers
-    // isolated agents too rather than only the session you are typing in.
-    record.llmJudge ? "" : undefined,
-    record.llmJudge ? VERIFIED_COMPLETION_POLICY : undefined,
+    // No verified-completion policy: it tells the agent to hand its work to a
+    // judge subagent, and the V2 engine this agent runs on has none.
     "",
     contextPack,
     "",
@@ -1076,6 +1071,62 @@ export async function drainTeamOutbox(record: ParallelWorkspaceRecord) {
 }
 
 const outboxDrains = new Map<string, Promise<void>>()
+
+async function writeTeamMarker(record: Pick<ParallelWorkspaceRecord, "id" | "name" | "isolatedPath" | "teamId">) {
+  await mkdir(join(record.isolatedPath, ".vector"), { recursive: true }).catch(() => undefined)
+  await writeFile(
+    join(record.isolatedPath, ".vector", "team.json"),
+    JSON.stringify({ teamId: record.teamId, workspaceId: record.id, name: record.name }, null, 2),
+    "utf8",
+  ).catch(() => undefined)
+}
+
+// A team tree outside Vector's own workspace folder is a folder the user opened
+// ("Directly on main"), not one Vector made for the team. Placed by location: the
+// record's source is the git top level, which a project opened at a subfolder of
+// its repository never equals.
+function inUserFolder(path: string) {
+  const inside = relative(workspaceRoot(), path)
+  return inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)
+}
+
+// The members running in each user folder, which hold its marker there. Joining
+// and leaving are synchronous, so of members that settle together exactly one
+// finds the folder empty. A folder's file work runs in order, so a member that
+// starts as the last one leaves writes its marker after that removal.
+const userFolderTeams = new Map<string, { members: Set<string>; files: Promise<void> }>()
+
+function userFolderTeam(path: string) {
+  const existing = userFolderTeams.get(path)
+  if (existing) return existing
+  const created = { members: new Set<string>(), files: Promise.resolve() }
+  userFolderTeams.set(path, created)
+  return created
+}
+
+async function holdSharedTeamMarker(record: ParallelWorkspaceRecord) {
+  const folder = userFolderTeam(record.isolatedPath)
+  folder.members.add(record.id)
+  folder.files = folder.files.then(() => writeTeamMarker(record))
+  await folder.files
+}
+
+// The last member to leave a user folder takes the marker and the drained
+// outbox with it. Left behind, they offered every later session in that folder
+// a teammate tool whose messages nobody would read.
+async function releaseSharedTeamMarker(record: ParallelWorkspaceRecord) {
+  if (!record.teamId || !inUserFolder(record.isolatedPath)) return
+  const folder = userFolderTeam(record.isolatedPath)
+  folder.members.delete(record.id)
+  if (folder.members.size) return
+  folder.files = folder.files.then(async () => {
+    await rm(join(record.isolatedPath, ".vector", "team.json"), { force: true }).catch(() => undefined)
+    // rmdir refuses a folder that still holds anything, so a message the drain
+    // could not route stays for the next run to deliver.
+    await rmdir(join(record.isolatedPath, ".vector", "team-outbox")).catch(() => undefined)
+  })
+  await folder.files
+}
 
 async function readDirectoryIfExists(directory: string) {
   return readdir(directory).catch((error: NodeJS.ErrnoException) => {
@@ -1494,6 +1545,16 @@ export function listParallelWorkspaces(scope?: { sourcePath?: string; parentSess
   next
     .filter((record) => record.cleanupPending && !finishingMerges.has(record.id))
     .forEach((record) => void finishInterruptedMerge(record))
+  // Quitting or a crash skips a run's own cleanup, so a member interrupted in
+  // the user's folder routes what it wrote and lets go of the marker here.
+  next
+    .filter((record, index) => record !== records[index] && record.teamId && inUserFolder(record.isolatedPath))
+    .forEach(
+      (record) =>
+        void drainTeamOutbox(record)
+          .catch(() => undefined)
+          .then(() => releaseSharedTeamMarker(record)),
+    )
   if (!scope) return next.map(workspaceBilling)
   return next
     .filter((record) => {
@@ -1578,6 +1639,10 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
   let gitBranch: string | undefined
   let baseCommit: string | undefined
   const logs: string[] = []
+  // The V2 engine a Vector-runtime workspace runs on has no judge and no subagents, and the user's own agent is never
+  // judged, so the setting cannot apply here. Saying so beats leaving the result looking judged.
+  if (input.llmJudge)
+    logs.push("LLM-as-a-judge does not check parallel workspaces. Only the repository checks run here.")
   // Working and queued agents compete for the CPU (a comparison creates every
   // record before it runs any of them); results waiting for review don't.
   // activeInScope still names the new agent above.
@@ -1636,14 +1701,10 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
   //
   // The engine-side tool checks for this marker before offering to message a
   // teammate, so an agent working alone is never told a message was queued.
-  if (input.teamId) {
-    await mkdir(join(isolatedPath, ".vector"), { recursive: true }).catch(() => undefined)
-    await writeFile(
-      join(isolatedPath, ".vector", "team.json"),
-      JSON.stringify({ teamId: input.teamId, workspaceId: id, name }, null, 2),
-      "utf8",
-    ).catch(() => undefined)
-  }
+  // A shared-main team works in the user's own folder, so there the marker is
+  // written only while a member runs (see executeParallelWorkspace).
+  if (input.teamId && !inUserFolder(isolatedPath))
+    await writeTeamMarker({ id, name, isolatedPath, teamId: input.teamId })
 
   // Copy workspaces have no commit to serve as their immutable comparison
   // base. Persist the copied tree's hashes before publishing the record so a
@@ -1720,7 +1781,6 @@ export async function createParallelWorkspace(input: CreateParallelWorkspaceInpu
     swarmTaskId: input.swarmTaskId,
     swarmRole: input.swarmRole,
     teamId: input.teamId,
-    llmJudge: input.llmJudge === true,
     status: "queued",
     runOwnerID: PROCESS_ID,
     stopReason: undefined,
@@ -1756,6 +1816,14 @@ async function ensureParallelWorkspaceIsolation(record: ParallelWorkspaceRecord)
   if (!source?.isDirectory()) {
     throw new Error(
       "The repository folder no longer exists. Open the repository again before rerunning this workspace.",
+    )
+  }
+  // Rebuilding removes the tree's parent folder, so it is done only for a tree Vector made inside its own workspace
+  // folder. A shared team works in the user's own folder (its parent can be a folder of the user's repository), and a
+  // record read from disk can name any path.
+  if (!relative(workspaceRoot(), dirname(record.isolatedPath)) || inUserFolder(dirname(record.isolatedPath))) {
+    throw new Error(
+      `The workspace folder ${record.isolatedPath} no longer exists. Vector rebuilds only folders it made, so open the repository again and start a new workspace.`,
     )
   }
 
@@ -2202,6 +2270,9 @@ async function executeParallelWorkspace(id: string, engine: ParallelWorkspaceEng
     }
     const initial = await ensureParallelWorkspaceIsolation(persisted)
     controller.signal.throwIfAborted()
+    // A shared-main team works in the user's own folder, so its marker is
+    // there only while a member runs; the finally below takes it away.
+    if (initial.teamId && inUserFolder(initial.isolatedPath)) await holdSharedTeamMarker(initial)
     // Started before either runtime branch: every member of a team has to be
     // swept while the others are still working, which is the only window in
     // which a queued message can reach anybody.
@@ -2493,6 +2564,7 @@ async function executeParallelWorkspace(id: string, engine: ParallelWorkspaceEng
     if (settled) {
       await drainTeamOutbox(settled).catch(() => undefined)
       stopTeamSweep(settled)
+      await releaseSharedTeamMarker(settled)
     }
     activeRuns.delete(id)
     drainParallelRunQueue()

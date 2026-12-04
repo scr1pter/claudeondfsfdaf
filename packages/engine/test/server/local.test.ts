@@ -266,6 +266,8 @@ describe("the Local API", () => {
     await turnOn()
     const cases: (readonly [unknown, string])[] = [
       [{ allow: { add: [{ source: "cloud-inference", reason: "Faster" }] } }, "keeps it off"],
+      // No entry turns automatic update checks on, so none is saved for them.
+      [{ allow: { add: [{ source: "updates", reason: "Stay current" }] } }, "keeps automatic update checks off"],
       [{ allow: { add: [{ source: "no-such-source", reason: "Why not" }] } }, "no service called no-such-source"],
       [{ allow: { add: [{ source: "github", reason: "  " }] } }, "Say why you allow github"],
       [{ endpoints: { add: ["http://user:secret@127.0.0.1:8000"] } }, "no user name or password"],
@@ -617,7 +619,10 @@ describe("the Local API", () => {
         asked.status,
         JSON.stringify({
           body: refusal,
-          studioPaths: studio.hits().slice(-12).map((hit) => hit.path.split("?")[0]!.slice(0, 128)),
+          studioPaths: studio
+            .hits()
+            .slice(-12)
+            .map((hit) => hit.path.split("?")[0]!.slice(0, 128)),
           local: { enabled: policy.enabled, endpoints: policy.endpoints.slice(0, 8).map((item) => item.origin) },
         }),
       ).toBe(409)
@@ -738,6 +743,8 @@ describe("the Local API", () => {
       result: "off",
       rows: [{ layer: "switch", title: "Vector Local is off" }],
     })
+    // The app and the TUI show this row too, where the terminal's command is not how to turn it on.
+    expect(report.rows[0]?.detail).toBe("Nothing is enforced while it is off.")
   })
 
   test("Check models runs a listed model with the role's tools and records the result in the user's config", async () => {
@@ -810,6 +817,44 @@ describe("the Local API", () => {
 
       const unknown = await send("POST", "/local/check", { model: "nowhere/model" })
       expect([unknown.status, (await json<Refusal>(unknown)).data.code]).toEqual([400, "invalid"])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  test("Check models records the result in the default vector.jsonc for a server that does not report its version", async () => {
+    // LM Studio's API does not report its version, so the recorded check has none: the first check of a model writes
+    // an entry the config file does not have yet.
+    const fake = await LocalServers.serve("lmstudio", { routes: { "POST /v1/chat/completions": LocalServers.chat() } })
+    try {
+      const read = await json<Read>(await send("POST", "/local/probe", { url: fake.origin }))
+      expect(read.server).toMatchObject({ kind: "lmstudio" })
+      expect(read.server?.version ?? null).toBeNull()
+      await providers({
+        "lmstudio-test": {
+          npm: "@ai-sdk/openai-compatible",
+          name: "LM Studio (test)",
+          options: { baseURL: `${fake.origin}/v1` },
+          models: { "qwen2.5-coder-7b-instruct": { name: "qwen2.5-coder-7b-instruct", tool_call: true } },
+        },
+      })
+      expect(GLOBAL_FILES.filter((file) => existsSync(file)).map((file) => path.basename(file))).toEqual([
+        "vector.jsonc",
+      ])
+      await turnOn({ endpoints: { add: [fake.origin] }, pins: { [fake.origin]: read.server!.pin } })
+      const response = await send("POST", "/local/check", {
+        model: "lmstudio-test/qwen2.5-coder-7b-instruct",
+        confirmed: true,
+      })
+      expect(response.status).toBe(200)
+      const checked = (await json<Report>(response)).model
+      expect(checked?.model).toBe("qwen2.5-coder-7b-instruct")
+      expect(checked?.server_version ?? null).toBeNull()
+      const recorded = (written()?.checked as Record<string, Record<string, unknown>> | undefined)?.[
+        "lmstudio-test/qwen2.5-coder-7b-instruct"
+      ]
+      expect(recorded).toMatchObject({ result: checked?.result })
+      expect(recorded).not.toHaveProperty("server_version")
     } finally {
       await fake.close()
     }

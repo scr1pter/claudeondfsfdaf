@@ -10,6 +10,9 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import { defaultTitle, titleNumber } from "./terminal-title"
 import { Persist, persisted, removePersisted } from "@/utils/persist"
 import { ScopedKey, ServerScope, type ServerScope as ServerScopeValue } from "@/utils/server-scope"
+import { formatServerError } from "@/utils/server-errors"
+import { showToast } from "@/utils/toast"
+import { useLanguage } from "./language"
 
 export type LocalPTY = {
   id: string
@@ -178,6 +181,7 @@ export function createWorkspaceTerminalSession(
   legacySessionID?: string,
 ) {
   const legacy = scope === ServerScope.local ? getLegacyTerminalStorageKeys(dir, legacySessionID) : []
+  const language = useLanguage()
 
   const [store, setStore, _, ready] = persisted(
     {
@@ -378,14 +382,16 @@ export function createWorkspaceTerminalSession(
         setStore("all", [])
       })
     },
+    /** Opens a new tab and makes it the active one. A terminal the server cannot start is reported, not only logged:
+        the panel would otherwise stay empty with no word of why. Resolves to the new tab's id. */
     new() {
       const nextNumber = pickNextTerminalNumber()
 
-      sdk.client.pty
+      return sdk.client.pty
         .create({ title: defaultTitle(nextNumber) })
         .then((pty: { data?: { id?: string; title?: string } }) => {
           const id = pty.data?.id
-          if (!id) return
+          if (!id) throw new Error("The server did not return the new terminal.")
           const newTerminal = {
             id,
             title: pty.data?.title ?? defaultTitle(nextNumber),
@@ -393,9 +399,16 @@ export function createWorkspaceTerminalSession(
           }
           setStore("all", store.all.length, newTerminal)
           setStore("active", id)
+          return id
         })
         .catch((error: unknown) => {
           console.error("Failed to create terminal", error)
+          showToast({
+            variant: "error",
+            title: language.t("terminal.createFailed.title"),
+            description: formatServerError(error, language.t),
+          })
+          return undefined
         })
     },
     /** Opens a prepared command (an install, a sign-in or an agent's own screen, from desktop) as a new tab and makes

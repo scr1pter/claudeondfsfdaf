@@ -1,10 +1,12 @@
 export * as UnattendedShell from "./unattended-shell"
 
+import path from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { Effect, Exit, Option, Schema } from "effect"
 import { ChildProcess } from "effect/unstable/process"
 import type { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
 import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
+import { FileLock } from "@/tool/file-lock"
 import { Sandbox } from "@/tool/shell/sandbox"
 import { UnattendedSeccomp } from "@/tool/shell/unattended-seccomp"
 import type { Session } from "./session"
@@ -32,6 +34,19 @@ export const USER_SHELL =
 export const TERMINAL =
   "Vector did not use the terminal. This session's commands run only in Vector's offline sandbox, and a terminal does not run there. Use the shell tool."
 export const LINEAGE = "The conversation ancestry of this command could not be verified."
+export const GIT_FILES = "is one of Git's own files, which the file tools do not change in an unattended session."
+
+/**
+ * Whether a file tool's change lands on Git's own files: a `.git` file or folder, or anything in one, by the path as
+ * given or where it really lands. An unattended session's file tools never change them: every sandbox pins the
+ * checkout's `.git` marker, and one deleted or replaced from the host could be swapped for a link before the next
+ * sandbox starts, which bubblewrap would then follow.
+ */
+export function gitFile(file: string) {
+  return [path.resolve(file), FileLock.key(file)].some((target) =>
+    target.split(path.sep).some((part) => part.toLowerCase() === ".git"),
+  )
+}
 
 /**
  * A lineage that could not be read to its end: a session read failed (Session.get dies on a failed database read), or

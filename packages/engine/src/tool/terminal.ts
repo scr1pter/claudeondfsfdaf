@@ -284,15 +284,23 @@ export const TerminalTool = Tool.define<
     // reach the transcript the guest sees, and Full access would approve the asks for them on its own.
     const guested = (ctx: Tool.Context) => guests.marked(ctx.sessionID)
 
-    // Reading, waiting on, resizing or closing a terminal the agent did not open asks first, under other:<id>.
+    // Reading, waiting on, resizing, renaming, signalling or closing a terminal the agent did not open asks first,
+    // under other:<id>. The ask names the signal and the new title, so Allow is not given for one the user has not seen.
     const askOther = Effect.fn("TerminalTool.askOther")(function* (params: Params, ctx: Tool.Context, info: Pty.Info) {
       if (own(info, ctx)) return
       const pattern = `${PermissionPolicy.TERMINAL_OTHER}${info.id}`
+      const rename = params.action === "rename" ? params.title?.trim() : undefined
       yield* ctx.ask({
         permission: PermissionPolicy.TERMINAL,
         patterns: [pattern],
         always: [pattern],
-        metadata: { action: params.action, id: info.id, title: info.title },
+        metadata: {
+          action: params.action,
+          id: info.id,
+          title: info.title,
+          ...(params.action === "signal" && params.signal ? { signal: params.signal } : {}),
+          ...(rename ? { rename } : {}),
+        },
       })
     })
 

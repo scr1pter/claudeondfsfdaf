@@ -11,6 +11,7 @@ import { useLanguage } from "@/context/language"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { DialogConnectProvider } from "../dialog-connect-provider"
+import { disconnectProvider } from "../provider-disconnect"
 import { DialogSelectProvider } from "../dialog-select-provider"
 import { DialogCustomProvider } from "../dialog-custom-provider"
 import { SettingsListV2 } from "./parts/list"
@@ -117,7 +118,9 @@ export const SettingsProvidersV2: Component = () => {
       })
   }
 
-  const disconnect = async (providerID: string, name: string) => {
+  const disconnect = async (item: ProviderItem) => {
+    const providerID = item.id
+    const name = providerDisplayName(item.id, item.name)
     if (isConfigCustom(providerID)) {
       await serverSdk()
         .client.auth.remove({ providerID })
@@ -125,17 +128,15 @@ export const SettingsProvidersV2: Component = () => {
       await disableProvider(providerID, name)
       return
     }
-    await serverSdk()
-      .client.auth.remove({ providerID })
-      .then(async () => {
-        await serverSdk().client.global.dispose()
-        showToast({
-          variant: "success",
-          icon: "circle-check",
-          title: language.t("provider.disconnect.toast.disconnected.title", { provider: name }),
-          description: language.t("provider.disconnect.toast.disconnected.description", { provider: name }),
-        })
-      })
+    await disconnectProvider({
+      client: serverSdk().client,
+      providerID,
+      name,
+      configured: source(item) === "config",
+      env: item.env,
+      t: language.t,
+    })
+      .then((notice) => showToast({ ...notice, icon: notice.variant ? "circle-check" : undefined }))
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
         showToast({ title: language.t("common.requestFailed"), description: message })
@@ -189,11 +190,7 @@ export const SettingsProvidersV2: Component = () => {
                         </span>
                       }
                     >
-                      <ButtonV2
-                        size="normal"
-                        variant="ghost-muted"
-                        onClick={() => void disconnect(item.id, providerDisplayName(item.id, item.name))}
-                      >
+                      <ButtonV2 size="normal" variant="ghost-muted" onClick={() => void disconnect(item)}>
                         {language.t("common.disconnect")}
                       </ButtonV2>
                     </Show>

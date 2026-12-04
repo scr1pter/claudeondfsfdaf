@@ -2,6 +2,7 @@ import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressAttribution } from "@vectordevai/core/local-mode/attribution"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { ResearchSearch } from "@vectordevai/core/research/search"
 import type { CallbackResponse, OnBeforeRequestListenerDetails, Session, WebContents } from "electron"
 
 // Vector Local in Chromium (plan section 4.3.6). The backstop guard sees the desktop's own Node requests, but not what
@@ -245,6 +246,11 @@ export function createEgressFilter(deps: {
           url: details.url,
           method: details.method,
           ...(WEB_KINDS.has(kind) ? { resource: fresh ? ("page" as const) : ("subresource" as const) } : {}),
+          // A results page in a research browser is only ever research_search's (research-navigation), counted as a
+          // search rather than a page read.
+          ...(kind === "research-browser" && fresh && ResearchSearch.engineOf(details.url)
+            ? { tool: Egress.SEARCH_TOOL }
+            : {}),
         },
         decided,
       ),

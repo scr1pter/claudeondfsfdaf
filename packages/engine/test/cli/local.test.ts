@@ -160,6 +160,7 @@ describe("vector local", () => {
         const off = yield* vector.spawn(["local", "check"])
         vector.expectExit(off, 2)
         expect(off.stderr).toContain("Vector Local is off")
+        expect(off.stderr).toContain("Turn it on with vector local on.")
 
         const server = yield* ollama()
         listed(home, server.fake.origin, server.pin)

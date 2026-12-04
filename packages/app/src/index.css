@@ -259,12 +259,6 @@
     border-radius: 10px !important;
   }
 
-  html[data-vector-high-contrast="true"] {
-    --vector-workspace-bg: #1d1d1f;
-    --vector-sidebar-bg: #1d1d1f;
-    --vector-chat-bg: #1d1d1f;
-  }
-
   html[data-vector-larger-targets="true"] :is(button, [role="button"], input, textarea, select) {
     min-height: 42px;
   }

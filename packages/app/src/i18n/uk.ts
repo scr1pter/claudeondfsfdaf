@@ -188,6 +188,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} відключено",
   "provider.disconnect.toast.disconnected.description": "Моделі {{provider}} більше недоступні.",
+  "provider.disconnect.toast.keyRemoved.title": "Збережений ключ {{provider}} видалено",
+  "provider.disconnect.toast.configured.title": "{{provider}} налаштовано у вашому файлі конфігурації",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}} або задано змінну середовища, яку він читає, наприклад {{env}}.",
 
   "model.tag.latest": "Остання",
   "model.provider.anthropic": "Anthropic",
@@ -606,6 +612,7 @@ export const dict = {
   "terminal.title": "Термінал",
   "terminal.title.numbered": "Термінал {{number}}",
   "terminal.close": "Закрити термінал",
+  "terminal.createFailed.title": "Не вдалося відкрити термінал",
   "terminal.agent": "Відкрито агентом",
   "terminal.exited": "завершено {{code}}",
   "terminal.ended": "завершено",
@@ -904,7 +911,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.description":
     "Виявлення повторюваних викликів інструментів з однаковими вхідними даними",
   "settings.permissions.tool.terminal.description":
-    "Читання, очікування, зміна розміру або закриття термінала, який агент не відкривав: вашого або іншої сесії",
+    "Читання, очікування, зміна розміру, перейменування або закриття термінала, який агент не відкривав, вашого або іншої сесії, або зупинка програми в ньому. «Дозволяти завжди» поширюється на все це для цього термінала",
   "settings.permissions.tool.terminal_input.description":
     "Введення тексту або натискання клавіш у терміналі. Кожен надісланий рядок також перевіряється як команда оболонки",
   "session.permission.terminal.name": "Термінал",
@@ -912,9 +919,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Дочекатися виводу",
   "session.permission.terminal.action.resize": "Змінити розмір",
   "session.permission.terminal.action.close": "Закрити й завершити процес",
+  "session.permission.terminal.action.rename": "Перейменувати",
+  "session.permission.terminal.action.signal": "Надіслати сигнал його програмі",
+  "session.permission.terminal.rename": "Перейменувати на «{{title}}»",
+  "session.permission.terminal.signal.interrupt": "Перервати його програму, як Ctrl+C",
+  "session.permission.terminal.signal.terminate": "Завершити його програму",
+  "session.permission.terminal.signal.kill": "Негайно вбити його програму",
   "session.permission.terminal.text": "Текст для введення",
   "session.permission.terminal.enter": "Потім натискає Enter",
   "session.permission.terminal.keys": "Клавіші для натискання",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Виконати команду оболонки поза пісочницею оболонки. «Дозволяти завжди» дозволяє кожній наступній команді, яку не можна запустити в пісочниці, виконуватися поза нею без запиту",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Відкрити термінал поза пісочницею оболонки. Запитує щоразу",
+  "session.permission.unsandboxed.command": "Команда",
 
   "session.delete.failed.title": "Не вдалося видалити сесію",
   "session.delete.title": "Видалити сесію",

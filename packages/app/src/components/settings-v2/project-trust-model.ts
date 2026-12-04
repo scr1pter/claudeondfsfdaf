@@ -1,4 +1,5 @@
 import type { ProjectTrustStatus } from "@vectordevai/sdk/v2/client"
+import { projectTrustJobCheckout } from "@/context/project-trust-policy"
 
 export type ProjectTrustSummary = {
   state: "unknown" | "trusted" | "untrusted" | "pure" | "none"
@@ -16,6 +17,16 @@ export function projectTrustSummary(status: ProjectTrustStatus | undefined, name
       description: `Vector could not read whether it trusts ${name}. Check that the repository folder is still there, then open this page again.`,
       canTrust: false,
     }
+  // Trusted while work runs in it: the engine loads what was trusted once that work ends, and ignores it until then.
+  if (status.trusted && status.ignored)
+    return {
+      state: "trusted",
+      title: "Trusted",
+      description: status.settings
+        ? `Vector loads ${name}'s own settings once the work running in it ends. If they change, Vector ignores them until you trust the repository again.`
+        : `${name} has no Vector settings of its own. Your language servers, formatters and MCP servers start in it once the work running in it ends.`,
+      canTrust: false,
+    }
   if (status.trusted)
     return {
       state: "trusted",
@@ -23,6 +34,16 @@ export function projectTrustSummary(status: ProjectTrustStatus | undefined, name
       description: status.settings
         ? `Vector loads ${name}'s own settings as they were when you trusted it. If they change, Vector ignores them until you trust the repository again.`
         : `${name} has no Vector settings of its own, and your language servers, formatters and MCP servers run in it.`,
+      canTrust: false,
+    }
+  // A Vector everywhere job wrote what is in its checkout, so the engine trusts none, whoever asks.
+  if (projectTrustJobCheckout(status))
+    return {
+      state: "untrusted",
+      title: "Not trusted",
+      description: `${name} is a Vector everywhere job's checkout, which Vector never trusts because the job could change any file in it. ${
+        status.settings ? "Its own Vector settings, your" : "Your"
+      } language servers and formatters stay off in it, and your MCP servers start outside it.`,
       canTrust: false,
     }
   // An invited guest reads the host's status, but the server refuses a guest's approval.
@@ -58,6 +79,17 @@ export function projectTrustSummary(status: ProjectTrustStatus | undefined, name
     description: `${name} has no Vector settings of its own, so Vector has nothing to hold back.`,
     canTrust: false,
   }
+}
+
+/**
+ * Why trusting a repository did not take, from the status the engine answered with. An untrusted answer is a refusal:
+ * the settings changed after the engine read them, so it approved nothing and now reports the changed ones, which
+ * trusting again covers. No answer means the approval could not be saved.
+ */
+export function projectTrustRefusal(status: ProjectTrustStatus | undefined, name: string) {
+  if (status)
+    return `${name}'s Vector settings changed after Vector read them, so nothing was trusted. Check what changed, then trust it again.`
+  return "Vector could not save the approval. Try again in a moment."
 }
 
 export type ProjectTrustFolder = { path: string; kind: "session" | "repository" }

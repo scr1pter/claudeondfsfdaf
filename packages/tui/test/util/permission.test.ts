@@ -5,6 +5,7 @@ import {
   canAutoApprovePermission,
   cloudPermissionDetails,
   computerPermissionDetails,
+  terminalPermissionDetails,
   workflowAsk,
   workflowPlanLines,
 } from "../../src/util/permission"
@@ -395,4 +396,90 @@ test("a workflow plan's model-written strings are sanitized and a malformed plan
   )
   expect(lines.join("\n")).not.toMatch(/[\u001b\u0007\u202e]/)
   expect(workflowAsk({ permission: "workflow", patterns: ["run"], metadata: { title: "x" } })?.plan).toBeUndefined()
+})
+
+test("a terminal ask names the terminal and what would be done to it, signal and new title included", () => {
+  const ask = (metadata: Record<string, unknown>) =>
+    terminalPermissionDetails({ permission: "terminal", metadata: { id: "pty_1", title: "zsh", ...metadata } })
+  // One "always" for a terminal the agent did not open covers every action on it, and the Always step says so.
+  expect(ask({ action: "read" })).toEqual({
+    title: "Use terminal zsh (pty_1)",
+    lines: ["Read its output"],
+    always:
+      "This will let the agent read, wait on, resize, rename or close terminal zsh (pty_1), and stop the program in it, without asking, until Vector is restarted.",
+  })
+  expect(ask({ action: "close" })?.lines).toEqual(["Close it and end its process"])
+  expect(ask({ action: "signal", signal: "kill" })?.lines).toEqual(["Kill its program at once"])
+  expect(ask({ action: "signal", signal: "interrupt" })?.lines).toEqual(["Interrupt its program, as Ctrl+C does"])
+  expect(ask({ action: "signal", signal: "hup" })?.lines).toEqual(["Send a signal to its program"])
+  expect(ask({ action: "rename", rename: "dev server" })?.lines).toEqual(["Rename it to “dev server”"])
+  expect(ask({ action: "constructor" })?.lines).toEqual([])
+  expect(terminalPermissionDetails({ permission: "terminal", metadata: { action: "read" } })).toEqual({
+    title: "Use a terminal the agent did not open",
+    lines: ["Read its output"],
+    always:
+      "This will let the agent read, wait on, resize, rename or close this terminal, and stop the program in it, without asking, until Vector is restarted.",
+  })
+})
+
+test("a terminal input ask shows the text and keys exactly as they would be sent", () => {
+  expect(
+    terminalPermissionDetails({
+      permission: "terminal_input",
+      metadata: { id: "pty_2", title: "claude", text: "git push --force\nrm -rf build", enter: true },
+    }),
+  ).toEqual({
+    title: "Type in terminal claude (pty_2)",
+    lines: ["Text to type:", "git push --force\nrm -rf build", "Then presses Enter"],
+  })
+  expect(
+    terminalPermissionDetails({
+      permission: "terminal_input",
+      metadata: { id: "pty_2", keys: ["ctrl-c", "enter", 3] },
+    }),
+  ).toEqual({ title: "Type in terminal pty_2", lines: ["Keys to press: ctrl-c enter"] })
+  // Typing keeps the Always step's pattern list: its "always" is for typing in that one terminal.
+  expect(
+    terminalPermissionDetails({ permission: "terminal_input", metadata: { id: "pty_2", text: "ls" } })?.always,
+  ).toBeUndefined()
+  // An empty line is still shown, so Enter alone is never approved blind.
+  expect(
+    terminalPermissionDetails({ permission: "terminal_input", metadata: { id: "pty_2", text: "", enter: true } })
+      ?.lines,
+  ).toEqual(["Text to type: (an empty line)", "Then presses Enter"])
+  // A title or text a model wrote cannot move the cursor or recolour the screen.
+  const sanitized = terminalPermissionDetails({
+    permission: "terminal_input",
+    metadata: { id: "pty_2", title: "x\u001b[2Jy", text: "ls\u001b]52;c;eA==\u0007\nrm" },
+  })
+  expect(JSON.stringify(sanitized)).not.toMatch(/\\u001b|\\u0007/)
+  expect(sanitized?.lines[1]).toBe("ls\nrm")
+})
+
+test("an ask to run outside the shell sandbox shows the command and the reason", () => {
+  expect(
+    terminalPermissionDetails({
+      permission: "unsandboxed_shell",
+      metadata: { command: "npm test", platform: "linux", reason: "bwrap is not installed." },
+    }),
+  ).toEqual({
+    title: "Run a command outside the shell sandbox",
+    lines: ["$ npm test", "bwrap is not installed."],
+    // Its always pattern is the platform alone, so the Always step says it covers every later command, not this one.
+    always:
+      "This will let every later command that cannot be sandboxed run outside the shell sandbox without asking, until Vector is restarted.",
+  })
+  expect(
+    terminalPermissionDetails({
+      permission: "unsandboxed_terminal",
+      metadata: { command: "zsh", platform: "darwin", reason: "Terminals run outside the shell sandbox." },
+    }),
+  ).toEqual({
+    title: "Open a terminal outside the shell sandbox",
+    lines: ["$ zsh", "Terminals run outside the shell sandbox."],
+  })
+  expect(
+    terminalPermissionDetails({ permission: "unsandboxed_terminal", metadata: { command: "zsh" } })?.always,
+  ).toBeUndefined()
+  expect(terminalPermissionDetails({ permission: "bash", metadata: { command: "ls" } })).toBeUndefined()
 })

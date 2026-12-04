@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import { getDatabase, redactCloudLog } from "./cloud-console"
 import { getSupabaseManagementToken } from "./cloud-connections"
+import { cloudFetch } from "./cloud-fetch"
 
 // Schema belongs in the repository, not in a dashboard the agent cannot reach:
 // "add likes to posts" should be a migration file plus this action, not a trip
@@ -359,7 +360,7 @@ export async function applyMigrationFiles(input: {
 export function supabaseSqlRunner(
   projectRef: string,
   token: string,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
   options: { readOnly?: boolean } = {},
 ): SupabaseSqlRunner {
   const url = `https://api.supabase.com/v1/projects/${encodeURIComponent(projectRef)}/database/query`
@@ -390,7 +391,7 @@ export function supabaseSqlRunner(
 
 export async function applyCloudMigrations(
   input: CloudMigrationsInput,
-  request: CloudFetch = fetch,
+  request: CloudFetch = cloudFetch,
 ): Promise<CloudMigrationReport> {
   const dryRun = input.dryRun === true || input.prepare === true
   const discovery = await discoverMigrations(input.directory ?? input.projectPath)

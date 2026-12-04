@@ -253,6 +253,16 @@ describe("the private network", () => {
     expect(web.hits().length).toBe(before)
   })
 
+  test("does not count the time the person takes to answer against the read's time limit", async () => {
+    const page = await read(
+      web.direct("inside", "/"),
+      { timeout: "500 millis", authorizePrivate: () => Effect.sleep("400 millis") },
+      { typed: true },
+    )
+    expect(page.status).toBe("read")
+    expect(page.private).toBe(true)
+  })
+
   test("asks for an address the user typed and each private hop after it, and marks the page private", async () => {
     const ask = asking()
     const page = await read(web.direct("inside", "/"), { authorizePrivate: ask.authorizePrivate }, { typed: true })

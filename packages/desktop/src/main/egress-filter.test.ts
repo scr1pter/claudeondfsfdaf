@@ -414,6 +414,31 @@ describe("the Chromium dispatcher", () => {
     )
   })
 
+  test("logs a search engine's results page in a research browser as research_search's search", async () => {
+    Egress.configure(ASK)
+    const filter = createEgressFilter({
+      policy: Egress.policy,
+      record: (request, verdict) => void Egress.record(request, verdict),
+    })
+    const research = fakeSession()
+    filter.prepare(research, "research-browser")
+    filter.attribute(32, { sessionID: "ses_searcher", rootID: "ses_searches" })
+    const at = { webContentsId: 32 }
+    await send(research, details("https://html.duckduckgo.com/html/?q=refresh+tokens", "mainFrame", at))
+    await send(research, details("https://html.duckduckgo.com/assets/logo.png", "image", at))
+    await send(research, details("https://journal.example.org/abstract", "mainFrame", at))
+    // A search engine's own page that is not a results page is a page like any other.
+    await send(research, details("https://html.duckduckgo.com/about", "mainFrame", at))
+    expect(Egress.summary("ses_searches")).toMatchObject({ pages: 2, searches: 1, hosts: 0 })
+    expect(
+      Egress.events({ session: "ses_searches" }).map((event) => [event.origin, event.resource, event.tool ?? ""]),
+    ).toEqual([
+      ["https://html.duckduckgo.com", "page", "research_search"],
+      ["https://journal.example.org", "page", ""],
+      ["https://html.duckduckgo.com", "page", ""],
+    ])
+  })
+
   test("lets a session reach an origin only while a check the user asked for runs", async () => {
     const { filter } = filterWith(() => ASK)
     const session = fakeSession()

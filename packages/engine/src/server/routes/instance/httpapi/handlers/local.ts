@@ -179,7 +179,8 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
       }
     })
 
-    // A grant answers one ask (rule 7): it lets the next request of that kind through, never every one after it.
+    // A grant answers one ask (rule 7): it lets the next download of that kind through, with every request and redirect
+    // that download makes (Egress.download), never every one after it.
     const grant = Effect.fn("LocalHttpApi.grant")(function* (ctx: { payload: { source: string } }) {
       const source = LocalSources.get(ctx.payload.source)
       if (!source) return yield* failure("not-found", `Vector has no service called ${ctx.payload.source}.`)

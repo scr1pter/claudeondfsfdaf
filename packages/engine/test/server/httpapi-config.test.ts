@@ -1,11 +1,17 @@
 import { afterEach, describe, expect } from "bun:test"
+import fs from "fs/promises"
 import path from "path"
 import { Server } from "../../src/server/server"
 import { Effect, Fiber } from "effect"
 import { resetDatabase } from "../fixture/db"
-import { disposeAllInstances, tmpdir } from "../fixture/fixture"
-import { it } from "../lib/effect"
+import { disposeAllInstances, resetPromptTrust, tmpdir } from "../fixture/fixture"
+import { it, pollWithTimeout } from "../lib/effect"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
+import { AppRuntime, type AppServices } from "@/effect/app-runtime"
+import { Permission } from "@/permission"
+import { InstanceStore } from "@/project/instance-store"
+import { SessionID } from "@/session/schema"
+import { SessionStatus } from "@/session/status"
 import { waitGlobalBusEvent } from "./global-bus"
 
 function app() {
@@ -19,10 +25,68 @@ function waitDisposed(directory: string) {
   })
 }
 
+/** Runs in the server's own instance of `directory`, the one its routes use. */
+const inFolder = <A, E>(directory: string, effect: Effect.Effect<A, E, AppServices>) =>
+  Effect.promise(() =>
+    AppRuntime.runPromiseExit(InstanceStore.Service.use((store) => store.provide({ directory }, effect))),
+  )
+
 const tmpdirEffect = (options: Parameters<typeof tmpdir>[0]) =>
   Effect.acquireRelease(
     Effect.promise(() => tmpdir(options)),
     (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+  )
+
+const requestIn =
+  (directory: string) =>
+  (route: string, init: RequestInit = {}) =>
+    Effect.promise(async () => {
+      const response = await app().request(route, {
+        ...init,
+        headers: { "content-type": "application/json", "x-vector-directory": directory },
+      })
+      return { status: response.status, body: await response.json() }
+    })
+
+/** A busy session in the folder with an ask waiting for an answer, as a running turn has; `idle` ends its work. */
+const busyWithAsk = Effect.fnUntraced(function* (directory: string, request: ReturnType<typeof requestIn>) {
+  const session = SessionID.make("ses_trust_while_busy")
+  yield* inFolder(
+    directory,
+    SessionStatus.Service.use((statuses) => statuses.set(session, { type: "busy" })),
+  )
+  const asked = yield* inFolder(
+    directory,
+    Permission.Service.use((permission) =>
+      permission.ask({
+        sessionID: session,
+        permission: "bash",
+        patterns: ["ls"],
+        always: ["ls"],
+        metadata: {},
+        ruleset: [],
+      }),
+    ),
+  ).pipe(Effect.forkScoped({ startImmediately: true }))
+  yield* pollWithTimeout(
+    request("/permission").pipe(Effect.map((listed) => (listed.body.length === 1 ? true : undefined))),
+    "the ask never reached the folder",
+  )
+  return {
+    asked,
+    idle: inFolder(
+      directory,
+      SessionStatus.Service.use((statuses) => statuses.set(session, { type: "idle" })),
+    ),
+  }
+})
+
+const edit = (directory: string, model = "test/edited-model") =>
+  Effect.promise(() =>
+    Bun.write(
+      path.join(directory, "vector.json"),
+      JSON.stringify({ $schema: "https://vectordev.ai/config.json", model, formatter: false }),
+    ),
   )
 
 afterEach(async () => {
@@ -60,6 +124,176 @@ describe("config HttpApi", () => {
       expect(approved).toMatchObject({ status: 200, body: { trusted: true, ignored: false } })
       yield* Fiber.join(disposed)
       expect((yield* request("/config")).body.model).toBe("test/project-model")
+    }),
+  )
+
+  // Approving reloads the folder so the trusted settings apply. Reloading under a running session stopped its turn and
+  // failed its pending ask as if the user had rejected it. While the reload waits, the status said nothing was ignored.
+  it.live(
+    "approving trust while a session works keeps its pending ask and reloads once the session is idle",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({ config: { model: "test/project-model", formatter: false }, trusted: false })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      const work = yield* busyWithAsk(tmp.path, request)
+
+      const approved = yield* request("/config/trust", { method: "POST" })
+      // Trusted, but the settings the folder loaded stay ignored until it reloads.
+      expect(approved).toMatchObject({ status: 200, body: { trusted: true, ignored: true } })
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: true })
+      // The same instance still holds the session's ask: nothing was torn down under it.
+      expect((yield* request("/permission")).body).toHaveLength(1)
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* work.idle
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      yield* Fiber.join(work.asked)
+    }),
+  )
+
+  // Approval covers what the folder reported. When vector.json changed since, the reply said trusted while the reload
+  // read the new file, found it unapproved and ignored it again.
+  it.live(
+    "does not report trust for settings that changed after the folder loaded them",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({ config: { model: "test/project-model", formatter: false }, trusted: false })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      yield* edit(tmp.path)
+
+      const refused = yield* request("/config/trust", { method: "POST" })
+      expect(refused).toMatchObject({ status: 200, body: { trusted: false, ignored: true } })
+      // Nothing was approved, so the folder keeps ignoring its settings, edited or not.
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* request("/config")).body.model).not.toBe("test/edited-model")
+
+      // The refusal reported the edited settings, so the next approval covers them.
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      const approved = yield* request("/config/trust", { method: "POST" })
+      expect(approved).toMatchObject({ status: 200, body: { trusted: true, ignored: false } })
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config")).body.model).toBe("test/edited-model")
+    }),
+  )
+
+  // The folder loaded settings nobody approved, then the disk went back to settings approved earlier, as when switching
+  // back to a trusted branch. The approval was refused for the change, but its reply said trusted and nothing reloaded
+  // the folder, so the approved settings stayed ignored while every client stopped offering the approval.
+  it.live(
+    "reloads the folder when the settings on disk changed back to approved ones",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({ config: { model: "test/project-model", formatter: false }, trusted: true })
+      const request = requestIn(tmp.path)
+      const file = Bun.file(path.join(tmp.path, "vector.json"))
+      const approved = yield* Effect.promise(() => file.bytes())
+      yield* edit(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* request("/config")).body.model).not.toBe("test/edited-model")
+      yield* Effect.promise(() => Bun.write(file, approved))
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      const reply = yield* request("/config/trust", { method: "POST" })
+      expect(reply).toMatchObject({ status: 200, body: { trusted: true, ignored: false } })
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+    }),
+  )
+
+  // A session in a subfolder shares its repository's approval but loads its own instance. Approving from the repository
+  // reloaded only the repository's, so the subfolder said trusted but ignored with no reload coming and no client
+  // offering the approval that would have reloaded it.
+  it.live(
+    "approving trust reloads the other loaded folders of the same repository",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({
+        git: true,
+        config: { model: "test/project-model", formatter: false },
+        trusted: false,
+        init: (dir) => fs.mkdir(path.join(dir, "sub")),
+      })
+      const request = requestIn(tmp.path)
+      const sub = requestIn(path.join(tmp.path, "sub"))
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* sub("/config/trust")).body).toMatchObject({ workspace: tmp.path, trusted: false, ignored: true })
+      expect((yield* sub("/config")).body.model).not.toBe("test/project-model")
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      const subDisposed = yield* waitDisposed(path.join(tmp.path, "sub")).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      expect(yield* request("/config/trust", { method: "POST" })).toMatchObject({
+        status: 200,
+        body: { trusted: true, ignored: false },
+      })
+      yield* Fiber.join(disposed)
+      yield* Fiber.join(subDisposed)
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      expect((yield* sub("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* sub("/config")).body.model).toBe("test/project-model")
+    }),
+  )
+
+  // A refused approval reloaded the folder only once its work ended, and every approval until then compared the disk
+  // with what the folder had loaded, so each retry was refused again while a session ran.
+  it.live(
+    "approving settings that changed while a session works succeeds on the next try",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({ config: { model: "test/project-model", formatter: false }, trusted: false })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      const work = yield* busyWithAsk(tmp.path, request)
+      yield* edit(tmp.path)
+
+      const refused = yield* request("/config/trust", { method: "POST" })
+      expect(refused).toMatchObject({ status: 200, body: { trusted: false, ignored: true } })
+      const approved = yield* request("/config/trust", { method: "POST" })
+      expect(approved).toMatchObject({ status: 200, body: { trusted: true, ignored: true } })
+      expect((yield* request("/permission")).body).toHaveLength(1)
+
+      // Edited again after it was reported: refused again, and the reload already waiting is left as it is.
+      yield* edit(tmp.path, "test/edited-again-model")
+      expect(yield* request("/config/trust", { method: "POST" })).toMatchObject({
+        status: 200,
+        body: { trusted: false, ignored: true },
+      })
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      expect(yield* request("/config/trust", { method: "POST" })).toMatchObject({
+        status: 200,
+        body: { trusted: true, ignored: true },
+      })
+
+      yield* work.idle
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* request("/config")).body.model).toBe("test/edited-again-model")
+      yield* Fiber.join(work.asked)
+    }),
+  )
+
+  // Approving held prompt files reloads the folder too, with the same wait for the work running there.
+  it.live(
+    "approving held prompt files while a session works keeps its pending ask and reloads once the session is idle",
+    Effect.gen(function* () {
+      resetPromptTrust()
+      const tmp = yield* tmpdirEffect({ config: { formatter: false }, trusted: true })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/prompt-trust")).body).toEqual({ held: [], files: [] })
+      const work = yield* busyWithAsk(tmp.path, request)
+
+      const approved = yield* request("/config/prompt-trust/approve", {
+        method: "POST",
+        body: JSON.stringify({ files: [] }),
+      })
+      expect(approved).toMatchObject({ status: 200, body: { approved: 0 } })
+      expect((yield* request("/permission")).body).toHaveLength(1)
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* work.idle
+      yield* Fiber.join(disposed)
+      yield* Fiber.join(work.asked)
     }),
   )
 

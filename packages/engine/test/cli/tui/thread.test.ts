@@ -92,4 +92,16 @@ describe("tui thread", () => {
       expect(result.stderr).toContain("--port cannot be used with --mini")
     }),
   )
+
+  // The mini interface asks for each permission, so it says so rather than ignore a request to approve them.
+  cliIt.live("rejects auto-approve options in mini mode", ({ vector }) =>
+    Effect.gen(function* () {
+      for (const option of ["--auto", "--yolo", "--dangerously-skip-permissions"]) {
+        const result = yield* vector.spawn(["--mini", option])
+
+        vector.expectExit(result, 1)
+        expect(result.stderr).toContain("--auto cannot be used with --mini")
+      }
+    }),
+  )
 })

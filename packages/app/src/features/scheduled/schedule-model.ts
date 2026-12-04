@@ -58,12 +58,6 @@ export function describeRecurrence(recurrence: Recurrence): string {
   return `${WEEKDAY_NAMES[recurrence.weekday] ?? "Sunday"}s at ${formatTime(recurrence.time)}`
 }
 
-function atTime(base: Date, time: { hours: number; minutes: number }) {
-  const next = new Date(base)
-  next.setHours(time.hours, time.minutes, 0, 0)
-  return next
-}
-
 const isWeekday = (date: Date) => date.getDay() >= 1 && date.getDay() <= 5
 
 // The next moment this task should run, or undefined when it never will again
@@ -79,24 +73,16 @@ export function nextRun(recurrence: Recurrence, from: Date): Date | undefined {
   const time = parseTime(recurrence.time)
   if (!time) return undefined
 
-  if (recurrence.kind === "daily") {
-    const today = atTime(from, time)
-    return today > from ? today : atTime(new Date(from.getTime() + 86_400_000), time)
-  }
-
-  if (recurrence.kind === "weekdays") {
-    for (let offset = 0; offset <= 7; offset += 1) {
-      const candidate = atTime(new Date(from.getTime() + offset * 86_400_000), time)
-      if (candidate > from && isWeekday(candidate)) return candidate
-    }
-    return undefined
-  }
-
-  for (let offset = 0; offset <= 7; offset += 1) {
-    const candidate = atTime(new Date(from.getTime() + offset * 86_400_000), time)
-    if (candidate > from && candidate.getDay() === recurrence.weekday) return candidate
-  }
-  return undefined
+  // Today and the next seven days at the task's time, counted on the calendar
+  // rather than in 24-hour steps: a day across a clock change lasts 23 or 25
+  // hours, so a fixed step lands on the wrong date near midnight.
+  const candidates = Array.from(
+    { length: 8 },
+    (_, offset) => new Date(from.getFullYear(), from.getMonth(), from.getDate() + offset, time.hours, time.minutes),
+  ).filter((candidate) => candidate > from)
+  if (recurrence.kind === "daily") return candidates[0]
+  if (recurrence.kind === "weekdays") return candidates.find(isWeekday)
+  return candidates.find((candidate) => candidate.getDay() === recurrence.weekday)
 }
 
 // "Next run in 6 days" / "Next run in 2 hours". Deliberately coarse: a live
