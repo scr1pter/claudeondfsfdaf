@@ -104,7 +104,7 @@ export const COPY: Record<RouteRefusal, { why: string; fix: string; short: strin
   },
   "extended-cache-unattested": {
     why: "OpenAI keeps this model's prompt cache for up to 24 hours, and your agreement doesn't say it covers that.",
-    fix: `If it does, say so in ${SETTINGS}, or pick a model marked Ready.`,
+    fix: `If it does, remove your OpenAI agreement in ${SETTINGS} and add it again with the 24-hour prompt cache box ticked, or pick a model marked Ready.`,
     short: "24-hour prompt cache",
   },
   "grounding-tool": {

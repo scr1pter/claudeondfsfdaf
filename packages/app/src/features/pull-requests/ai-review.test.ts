@@ -1464,7 +1464,7 @@ describe("review privacy and holdback on the desktop (VS-23d)", () => {
     // A read that fails may be what holds the review to zero data retention, so the review does not start.
     const failed = fakeClient({ files, global: { review: {} }, zdr: "fail" })
     await expect(run(failed.client)).rejects.toThrow(
-      "Vector could not read your zero data retention settings, so it did not start the review.",
+      "Vector could not read your zero data retention settings, so it did not start the review. Open Settings › Zero data retention to check them, then try again.",
     )
     expect(failed.calls.create).toEqual([])
   })

@@ -1873,7 +1873,9 @@ async function userReviewSettings(client: ReviewClient) {
   if (zdr.response?.status === 404) return result.data.review
   const review = "data" in zdr ? zdr.data?.review : undefined
   if (!review || (review.privacy !== "zdr" && review.privacy !== "standard") || !Array.isArray(review.attested))
-    throw new Error("Vector could not read your zero data retention settings, so it did not start the review.")
+    throw new Error(
+      "Vector could not read your zero data retention settings, so it did not start the review. Open Settings › Zero data retention to check them, then try again.",
+    )
   // Only a raise is taken: the block's own privacy, malformed or not, is still read as mergeReviewConfig reads it.
   if (review.privacy === "standard") return result.data.review
   return { ...result.data.review, privacy: "zdr", zdrAttested: review.attested }

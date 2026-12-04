@@ -71,7 +71,8 @@ export type ReviewPrivacy = NonNullable<ReviewConfig["privacy"]>
 // - "account-unpinned" and "account-mismatch": an agreement that names no project where requests are checked against
 //   one, or a request that goes to another project;
 // - "web-access-off": a provider-side web search or fetch while the owner has not let the agent use the web, given
-//   only where a caller passes `web: false`, which none does yet.
+//   only where a caller passes `web: false`: the transport does for every request zero data retention holds while
+//   the web is off (ReviewRoutes.sendBody passes the hold's `web`).
 export const ROUTE_REFUSALS = [
   "free-model",
   "router-or-preset",
