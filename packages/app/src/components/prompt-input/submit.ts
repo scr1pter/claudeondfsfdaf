@@ -718,8 +718,9 @@ export type ZdrChoice = { providerID: string; modelID: string; name: string }
  * in its place and Settings. The engine refuses every request it holds before anything is sent, whatever this says.
  */
 export type ZdrSend = {
-  refusal: (model: { providerID: string; modelID: string }) => string | undefined
-  ready: (model: { providerID: string; modelID: string }) => readonly ZdrChoice[]
+  /** With no model, the composer's own selection: a saved choice the Ready list can't resolve, or none. */
+  refusal: (model?: { providerID: string; modelID: string }) => string | undefined
+  ready: (model?: { providerID: string; modelID: string }) => readonly ZdrChoice[]
   use: (model: ZdrChoice) => void
   settings?: () => void
 }
@@ -742,7 +743,7 @@ export function zdrRefusal(err: unknown) {
  */
 export function showZdrRefusal(message: string, zdr?: ZdrSend, model?: { providerID: string; modelID: string }) {
   const use = zdr?.use
-  const ready = use && model ? (zdr?.ready(model) ?? []).slice(0, 3) : []
+  const ready = use ? (zdr?.ready(model) ?? []).slice(0, 3) : []
   return showToast({
     title: "Zero data retention is on",
     description: message,
@@ -1084,6 +1085,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
     const selectedVariant = local.model.variant.current()
+    // Under zero data retention the picker lists only Ready models, so a choice none of them resolves (an old
+    // conversation's free model, or nothing Ready yet) gets the composer's reason, not the connect flow.
+    const unresolved = currentModel || mode === "shell" ? undefined : input.zdr?.()
+    const unresolvedHeld = unresolved?.refusal()
+    if (unresolved && unresolvedHeld) {
+      showZdrRefusal(unresolvedHeld, unresolved)
+      return
+    }
     // With no connected provider the model picker is empty, so asking the user
     // to choose a model is a dead end. Send them to the connect flow instead and
     // leave the prompt in the editor so they can send it once a model exists.

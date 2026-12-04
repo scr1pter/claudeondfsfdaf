@@ -117,14 +117,21 @@ export type ModelKey = { providerID: string; modelID: string }
 /**
  * Why the selected model cannot be sent to under zero data retention, as the composer's banner says it, or undefined
  * when it can, when zero data retention does not apply, or when the engine has not decided it (the engine still holds
- * every request).
+ * every request). With no model selected it is held too: the picker lists only Ready models while it is on, so the
+ * connect flow and the "choose a model" prompt can't help.
  */
 export function refusalOf(
   status: Pick<ZdrStatus, "enabled" | "models"> | undefined,
   sticky: boolean,
   model: ModelKey | undefined,
 ) {
-  if (!status || !model || !active(status, sticky)) return undefined
+  if (!status || !active(status, sticky)) return undefined
+  if (!model)
+    return `Not sent: zero data retention is on, and no model marked Ready is selected. Nothing left this computer. ${
+      readyNow(status).length > 0
+        ? "Pick a model marked Ready."
+        : "No models are ready yet. Add an agreement in Settings › Zero data retention, or run a model on this computer."
+    }`
   const found = status.models.find((item) => item.providerID === model.providerID && item.modelID === model.modelID)
   if (!found || found.status === "ready") return undefined
   return message(found)

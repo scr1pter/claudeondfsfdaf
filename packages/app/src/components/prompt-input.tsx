@@ -698,14 +698,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // stays under it (its `vector.zdr` metadata) after it is turned off.
   const zdr = useZdrStatus({ directory: () => sdk().directory })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
+  // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
+  // the saved choice stands in, so the banner names it.
   const selectedKey = () => {
     const current = props.controls.model.selection.current()
-    return current ? { providerID: current.provider.id, modelID: current.id } : undefined
+    return current
+      ? { providerID: current.provider.id, modelID: current.id }
+      : props.controls.model.selection.selected()
   }
-  // Why the selected model cannot be sent to under zero data retention: Send is off and the banner says why.
-  const zdrHeld = createMemo(() =>
-    store.mode === "shell" ? undefined : refusalOf(zdr.status(), zdrSticky(), selectedKey()),
-  )
+  // Why the selected model cannot be sent to under zero data retention: Send is off and the banner says why. No model
+  // resolves until the provider list loads, so an empty choice holds Send only after that.
+  const zdrHeld = createMemo(() => {
+    if (store.mode === "shell") return undefined
+    const key = selectedKey()
+    if (!key && !sync().data.provider_loaded) return undefined
+    return refusalOf(zdr.status(), zdrSticky(), key)
+  })
   const openZdrSettings = async () => {
     const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
     void dialog.show(() => <DialogSettings section="zdr" />)
@@ -1745,8 +1753,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         const status = zdr.status()
         if (!status) return undefined
         return {
-          refusal: (model) => refusalOf(status, zdrSticky(), model),
-          ready: (model) => readyNow(status, model),
+          refusal: (model) => refusalOf(status, zdrSticky(), model ?? selectedKey()),
+          ready: (model) => readyNow(status, model ?? selectedKey()),
           use: useZdrModel,
           settings: () => void openZdrSettings(),
         }

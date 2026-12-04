@@ -150,6 +150,17 @@ describe("zero data retention in the composer", () => {
     expect(STICKY.title).toBe("This conversation started under zero data retention and stays under it.")
   })
 
+  test("with no model selected, Send is held and the fix depends on whether any model is Ready", () => {
+    expect(refusalOf(status(), false, undefined)).toBe(
+      "Not sent: zero data retention is on, and no model marked Ready is selected. Nothing left this computer. Pick a model marked Ready.",
+    )
+    expect(refusalOf(status({ models: [] }), false, undefined)).toBe(
+      "Not sent: zero data retention is on, and no model marked Ready is selected. Nothing left this computer. No models are ready yet. Add an agreement in Settings › Zero data retention, or run a model on this computer.",
+    )
+    expect(refusalOf(status({ enabled: false }), false, undefined)).toBeUndefined()
+    expect(refusalOf(status({ enabled: false }), true, undefined)).toStartWith("Not sent:")
+  })
+
   test("Ready now offers up to three Ready models, never the selected one", () => {
     const many = status({ models: [1, 2, 3, 4].map((n) => ready("ollama", `m${n}`)) })
     expect(readyNow(many).map((model) => model.modelID)).toEqual(["m1", "m2", "m3"])

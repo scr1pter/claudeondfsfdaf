@@ -359,6 +359,11 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const model = {
       ready: models.ready,
       current,
+      /**
+       * The saved choice even when the connected list can't resolve it, such as a free model zero data retention
+       * hides, so the composer can say why it is held.
+       */
+      selected: currentSelection,
       /** The model server the engine says the current model's requests go to, when someone hosts it. */
       hosted: () => {
         const item = current()

@@ -2933,6 +2933,25 @@ describe("zero data retention refusals", () => {
     expect(opened).toEqual(["settings"])
   })
 
+  test("a choice the Ready list can't resolve gets the banner, not the connect flow or the model toast", async () => {
+    // Zero data retention lists only Ready models, so an old conversation's free model resolves to nothing.
+    currentModel = undefined
+    availableModels = []
+    await submitWith(MESSAGE).handleSubmit(event())
+    await settle()
+    expect(sentPrompts).toHaveLength(0)
+    expect(promptResetCount).toBe(0)
+    expect(banner()).toHaveLength(1)
+    expect(banner()[0]!.actions?.map((action) => action.label)).toEqual([
+      "Use Llama",
+      "Use Qwen",
+      "Use Mistral",
+      "Settings",
+    ])
+    expect(toasts.some((toast) => toast.title === "prompt.toast.providerRequired.title")).toBe(false)
+    expect(toasts.some((toast) => toast.title === "prompt.toast.modelAgentRequired.title")).toBe(false)
+  })
+
   test("a shell command is not a model request, so it is not held", async () => {
     const shell = createPromptSubmit({
       prompt,
