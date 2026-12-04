@@ -123,6 +123,11 @@ export type Held =
       readonly attestations?: readonly ZdrAttestation[]
       readonly hosts?: readonly string[]
       readonly site?: "global"
+      /**
+       * Whether the owner lets the agent use the web, under zero data retention for this computer (`site` "global"):
+       * false refuses a request that asks the provider to search or fetch the web (sendBody).
+       */
+      readonly web?: boolean
     }
 
 // What the session runtime does with a model call (turn): refuse it, or send it on the AI SDK runtime, whose fetch is
@@ -522,7 +527,12 @@ export function hold(input: HoldInput): Held | undefined {
   const attestations = decided.attestations?.filter((item) =>
     review.attestations?.some((other) => JSON.stringify(other) === JSON.stringify(item)),
   )
-  return { kind: decided.kind, ...(attestations?.length ? { attestations } : {}), site: "global" }
+  return {
+    kind: decided.kind,
+    ...(attestations?.length ? { attestations } : {}),
+    site: "global",
+    ...(decided.web === undefined ? {} : { web: decided.web }),
+  }
 }
 
 // Whether the call's header names a session that has sent under zero data retention (stick). The header is read only
@@ -575,6 +585,7 @@ function globalHold(input: HoldInput, policy: ZdrPolicy.Info): Held {
     kind: decision.kind,
     ...(decision.attestations ? { attestations: decision.attestations } : {}),
     site: "global",
+    web: policy.web,
   }
 }
 
@@ -652,7 +663,9 @@ function reviewHold(input: HoldInput): Held | undefined {
  *   when it gives none);
  * - an attested route to Google Vertex or Azure must go to the project one of its agreements names
  *   (ZdrBody.accountRefusal: "account-unpinned" or "account-mismatch");
- * - an Anthropic Messages request: zdrFeatureRefusal with its URL, which checks the path too;
+ * - an Anthropic Messages request: zdrFeatureRefusal with its URL, which checks the path too, and with `web`, so that
+ *   while zero data retention is on and the owner has not let the agent use the web, a request that asks Anthropic to
+ *   search or fetch the web is "web-access-off";
  * - any other: the Batch and Files paths (zdrPathRefusal) and body (zdrBatchBodyRefusal), runner-wiring R1, and a Google
  *   request's tools, cache, file references and API path (zdrFeatureRefusal);
  * - a request in a ZdrBody format (Mistral, Groq, xAI, Cohere, Bedrock Converse, OpenAI-compatible) off this computer:
@@ -669,6 +682,7 @@ export function sendBody(input: {
   readonly modelID: string
   readonly attestations?: readonly ZdrAttestation[]
   readonly hosts?: readonly string[]
+  readonly web?: boolean
 }): { readonly body: string } | { readonly refusal: RouteRefusal } {
   if (input.request || typeof input.body !== "string") return { refusal: "unreadable-body" }
   // A body that is not JSON reads as undefined, which every check below refuses as "unreadable-body".
@@ -683,7 +697,7 @@ export function sendBody(input: {
     return { body: JSON.stringify(sent) }
   }
   const refusal = ANTHROPIC_FORMAT.includes(input.npm)
-    ? zdrFeatureRefusal({ format: "anthropic", body: parsed, path: input.url })
+    ? zdrFeatureRefusal({ format: "anthropic", body: parsed, path: input.url, web: input.web })
     : (zdrPathRefusal(input.url) ??
       zdrBatchBodyRefusal(parsed) ??
       (GOOGLE_FORMAT.includes(input.npm)

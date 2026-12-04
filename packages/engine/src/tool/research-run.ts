@@ -33,6 +33,7 @@ import { InstanceState } from "@/effect/instance-state"
 import { MCP } from "@/mcp"
 import { Session } from "@/session/session"
 import { TaskLimits } from "@/task/limits"
+import { ZdrState } from "@/zdr/state"
 import { Instruction } from "../session/instruction"
 import { SessionMemory } from "../session/memory"
 import { SessionID } from "../session/schema"
@@ -102,9 +103,12 @@ export const NETWORK_TOOLS: readonly string[] = ResearchPlan.NETWORK_TOOLS
  */
 export const offline = ResearchPlan.offline
 
-/** Whether a research tool is kept from research agents now: a network tool while Web access is None. */
+/**
+ * Whether a research tool is kept from research agents now: a network tool while Web access is None, or while zero data
+ * retention is on and the owner has not let the agent use the web.
+ */
 export function withheld(tool: string) {
-  return NETWORK_TOOLS.includes(tool) && offline()
+  return NETWORK_TOOLS.includes(tool) && (offline() || ZdrState.webOff())
 }
 
 // How long a run keeps its own rate limiter after its last read, and how many runs keep one.

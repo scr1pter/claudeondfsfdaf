@@ -38,9 +38,11 @@ import type { ReviewMcpSnapshot } from "@/review/mcp-snapshot"
 import { ReviewMcp } from "@/review/mcp"
 import { McpComputerPolicy } from "./computer-policy"
 import { McpEvent } from "@vectordevai/schema/mcp-event"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { TaskPlace } from "@/task/place"
 import { localTransport } from "./stdio"
+import { ZdrState } from "@/zdr/state"
 
 const DEFAULT_TIMEOUT = 30_000
 // Longest single stderr chunk that is written to the log.
@@ -209,9 +211,13 @@ function declaredMcp(mcp: ConfigMCPV1.Info, configured: unknown, onDisk: Record<
 }
 
 // A remote MCP server's requests, labelled so Vector Local decides and logs each one (mcp-remote). With Vector Local
-// off they go out as they are.
-function remoteFetch(input: string | URL, init?: RequestInit) {
-  return Egress.fetch("mcp-remote", input, init)
+// off they go out as they are. While zero data retention is on with the web off, none goes out: each is checked here
+// too, for a server connected before that changed.
+function remoteFetch(name: string) {
+  return (input: string | URL, init?: RequestInit) => {
+    if (ZdrState.webOff()) return Promise.reject(new Error(ZdrCopy.remoteMcp(name)))
+    return Egress.fetch("mcp-remote", input, init)
+  }
 }
 
 function remoteURL(value: string) {
@@ -377,6 +383,13 @@ const layer = Layer.effect(
           status: { status: "failed" as const, error: `Invalid MCP URL for "${key}"` },
         }
       }
+      // A remote MCP server sees every tool call made to it and is not a model provider, so while zero data retention is
+      // on it starts only once the owner has let the agent use the web.
+      if (ZdrState.webOff())
+        return {
+          client: undefined as MCPClient | undefined,
+          status: { status: "failed" as const, error: ZdrCopy.remoteMcp(key) },
+        }
       // Vector Local decides a remote MCP server by its host before connecting: one on this computer or on the list,
       // or a source the user allowed. Its requests, sign-in included, then go through the labelled fetch below.
       const decided = Egress.decide({ source: "mcp-remote", url })
@@ -413,7 +426,7 @@ const layer = Layer.effect(
           transport: new sdk.StreamableHTTPClientTransport(url, {
             authProvider,
             requestInit: headers ? { headers } : undefined,
-            fetch: remoteFetch,
+            fetch: remoteFetch(key),
           }),
         },
         {
@@ -421,7 +434,7 @@ const layer = Layer.effect(
           transport: new sdk.SSEClientTransport(url, {
             authProvider,
             requestInit: headers ? { headers } : undefined,
-            fetch: remoteFetch,
+            fetch: remoteFetch(key),
           }),
         },
       ]
@@ -1250,6 +1263,7 @@ const layer = Layer.effect(
       if (mcpConfig.oauth === false) throw new Error(`MCP server ${mcpName} has OAuth explicitly disabled`)
       const url = remoteURL(mcpConfig.url)
       if (!url) throw new Error(`Invalid MCP URL for "${mcpName}"`)
+      if (ZdrState.webOff()) throw new Error(ZdrCopy.remoteMcp(mcpName))
       const decided = Egress.decide({ source: "mcp-remote", url })
       if (decided.decision !== "allow") throw new Error(`MCP server ${mcpName}: off in Vector Local. ${decided.reason}`)
 
@@ -1299,7 +1313,7 @@ const layer = Layer.effect(
         requestInit: mcpConfig.headers
           ? { headers: resolveMcpHeaders(mcpConfig.headers, process.env, secrets) }
           : undefined,
-        fetch: remoteFetch,
+        fetch: remoteFetch(mcpName),
       })
       const directory = yield* InstanceState.directory
 

@@ -84,6 +84,16 @@ export function current(): ZdrPolicy.Info {
 }
 
 /**
+ * Whether zero data retention is on and the owner has not let the agent use the web: the agent is then offered no tool
+ * that reaches the web or a service that is not a model (tool/registry.ts, ResearchRun.withheld), and no remote MCP
+ * server starts (mcp/index.ts).
+ */
+export function webOff() {
+  const policy = current()
+  return policy.enabled && !policy.web
+}
+
+/**
  * Reads the user's config files again and applies them, except what would loosen the policy: that waits for
  * `confirm`. The config watcher calls this, and so should anything that has just written the user's config.
  */

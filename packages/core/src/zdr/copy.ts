@@ -193,6 +193,14 @@ export function withheld(refusal: RouteRefusal, context: Context = {}) {
 export const SHARE =
   "This conversation is under zero data retention, so it can't be shared. Sharing stores it on Vector's servers."
 
+/**
+ * Why a remote MCP server is not started, or signed in to, while zero data retention is on and the agent may not use
+ * the web: the server would see every tool call the agent makes to it, and it is not a model provider.
+ */
+export function remoteMcp(name: string) {
+  return `Remote MCP server ${oneLine(name) ?? "this server"} is off: zero data retention is on and web access is off. Turn on “Let the agent use the web” in ${SETTINGS}.`
+}
+
 /** A word or two for a model picker row or a provider row, such as "Free model" or "Needs your agreement". */
 export function short(refusal: RouteRefusal) {
   return COPY[refusal].short

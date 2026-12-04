@@ -74,6 +74,7 @@ import { Agent } from "../agent/agent"
 import { Skill } from "../skill"
 import { LearnedSkill } from "../skill/learned"
 import { ReviewMcp } from "@/review/mcp"
+import { ZdrState } from "@/zdr/state"
 import { Permission } from "@/permission"
 import { BackgroundJob } from "@/background/job"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -113,6 +114,9 @@ const RESEARCH_TOOLS: Record<string, readonly string[]> = {
   [ResearchRun.RESEARCHER]: ["research_search", "research_read", "research_browser", "research_note"],
 }
 const RESEARCH_TOOL_IDS = new Set(Object.values(RESEARCH_TOOLS).flat())
+// The tools that reach the web or a service that is not a model, offered to no agent while zero data retention is on
+// and the owner has not let the agent use the web (ZdrState.webOff). Research's own go by ResearchRun.withheld.
+const WEB_TOOL_IDS: readonly string[] = [WebFetchTool.id, BrowserTool.id, ConnectTool.id]
 
 type TaskDef = Tool.InferDef<typeof TaskTool>
 type ReadDef = Tool.InferDef<typeof ReadTool>
@@ -522,6 +526,7 @@ const layer = Layer.effect(
       // A research agent is offered its own tools and nothing else, whatever a session's or the user's rules allow:
       // no edit, shell, plugin or custom tool reaches Deep research (RC1).
       const own = Agent.researchTools(input.agent.name)
+      const webOff = ZdrState.webOff()
       const filtered = listed(builtin, restricted).filter((tool) => {
         if (
           tool.id === ComputerTool.id &&
@@ -529,6 +534,7 @@ const layer = Layer.effect(
         )
           return false
         if (own && tool.id !== InvalidTool.id && !own.includes(tool.id)) return false
+        if (webOff && WEB_TOOL_IDS.includes(tool.id)) return false
         // With Vector Local's Web access None, research is offered no tool that reaches the web (section 5.9).
         if (ResearchRun.withheld(tool.id)) return false
         if (RESEARCH_TOOL_IDS.has(tool.id)) return RESEARCH_TOOLS[input.agent.name]?.includes(tool.id) ?? false

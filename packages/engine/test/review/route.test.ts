@@ -1283,10 +1283,12 @@ describe("ReviewRoutes under zero data retention for this computer", () => {
       destinations: () => ["https://api.anthropic.com/v1/messages"],
       origins: () => ({ sent: "https://api.anthropic.com/v1", own: ["https://api.anthropic.com"] }),
     })
+  // Allowed while web access is off, which it is until the owner turns it on, so sendBody refuses a web search.
   const ALLOWED: ReviewRoutes.Held = {
     kind: "attested-provider",
     attestations: [ANTHROPIC],
     site: "global",
+    web: false,
   }
 
   test("a call with no header, and one of a session nothing registered, is held while it is on", () => {
@@ -1345,7 +1347,7 @@ describe("ReviewRoutes under zero data retention for this computer", () => {
       })
       // Both allow it: sent on the computer's route, resting only on the agreements both have.
       setZdr({ enabled: true, attested: [ANTHROPIC] })
-      expect(hold(attested)).toEqual({ kind: "attested-provider", site: "global" })
+      expect(hold(attested)).toEqual({ kind: "attested-provider", site: "global", web: false })
     }),
   )
 
