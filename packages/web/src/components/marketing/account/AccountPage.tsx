@@ -1,8 +1,14 @@
 /** @jsxImportSource react */
 import { LoaderCircle } from "lucide-react"
-import { useEffect, useState } from "react"
+import { type SubmitEventHandler, useEffect, useState } from "react"
 import vectorMark from "../../../assets/vector-mark.webp"
-import { readAccountApiResponse, takeAccountReturnPath, vectorAccountClient } from "../../../lib/account-client"
+import {
+  exchangeAccountCode,
+  readAccountApiResponse,
+  setAccountPassword,
+  takeAccountReturnPath,
+  vectorAccountClient,
+} from "../../../lib/account-client"
 import { cloudWorkspacesClient } from "../../../lib/cloud-workspaces-client"
 import { FreeDownload } from "../download/FreeDownload"
 import { CliLaunchPanel } from "./CliLaunchPanel"
@@ -22,8 +28,10 @@ type AccountState = {
  * /account — the signed-in page. One column, flat sections, no marketing.
  * Download, CLI, account.
  */
-export function AccountPage(props: { preview?: AccountState; previewWorkspaces?: boolean }) {
+export function AccountPage(props: { preview?: AccountState; previewWorkspaces?: boolean; previewRecovery?: boolean }) {
   const [token, setToken] = useState("")
+  // Set only when /account finished a password reset link: the page then asks for the new password first.
+  const [recovery, setRecovery] = useState(props.previewRecovery === true)
   const [account, setAccount] = useState<AccountState | undefined>(props.preview)
   // Cloud workspaces are a closed pilot, off by default: their section and deletion copy appear only once the gateway
   // answers `enabled` for this account. The gateway and the host authorize every workspace request on their own.
@@ -57,11 +65,12 @@ export function AccountPage(props: { preview?: AccountState; previewWorkspaces?:
         const parameters = new URLSearchParams(location.search)
         const code = parameters.get("code")
         if (code) {
-          const exchange = await client.auth.exchangeCodeForSession(code)
-          if (exchange.error) throw exchange.error
+          const reset = await exchangeAccountCode(client.auth, code)
           const returnTo = takeAccountReturnPath()
           history.replaceState({}, "", "/account")
-          if (returnTo !== "/account") {
+          // A reset link stays here until the new password is set.
+          setRecovery(reset)
+          if (!reset && returnTo !== "/account") {
             location.replace(returnTo)
             return
           }
@@ -161,6 +170,8 @@ export function AccountPage(props: { preview?: AccountState; previewWorkspaces?:
         <p className="acct-meta">{account?.user.email}</p>
 
         {error && <p className="account-error">{error}</p>}
+
+        {recovery && <NewPassword />}
 
         <ModelPlans accessToken={token} preview={props.preview ? true : undefined} />
         <GithubAgents accessToken={token} preview={props.preview ? { config: { enabled: false }, bindings: [] } : undefined} />
@@ -275,6 +286,66 @@ export function AccountPage(props: { preview?: AccountState; previewWorkspaces?:
         </section>
       </div>
     </main>
+  )
+}
+
+/** The form a password reset link opens on /account, once its sign-in has finished. */
+function NewPassword() {
+  const [password, setPassword] = useState("")
+  const [state, setState] = useState<"editing" | "saving" | "saved">("editing")
+  const [error, setError] = useState("")
+
+  const save: SubmitEventHandler<HTMLFormElement> = (event) => {
+    event.preventDefault()
+    setError("")
+    setState("saving")
+    void vectorAccountClient()
+      .then((client) => setAccountPassword(client.auth, password))
+      .then(() => {
+        setPassword("")
+        setState("saved")
+      })
+      .catch((cause) => {
+        setError(cause instanceof Error ? cause.message : "Vector could not set your new password.")
+        setState("editing")
+      })
+  }
+
+  if (state === "saved")
+    return (
+      <section className="acct-section" aria-labelledby="acct-new-password">
+        <h2 id="acct-new-password">Password updated</h2>
+        <p>Use your new password the next time you log in.</p>
+      </section>
+    )
+
+  return (
+    <section className="acct-section" aria-labelledby="acct-new-password">
+      <h2 id="acct-new-password">Set a new password</h2>
+      <p>You opened a password reset link. Choose a new password for this account.</p>
+      <form className="acct-new-password" onSubmit={save} aria-busy={state === "saving"}>
+        <label className="acct-input-label" htmlFor="acct-new-password-input">
+          New password
+        </label>
+        <input
+          id="acct-new-password-input"
+          className="acct-input"
+          type="password"
+          autoComplete="new-password"
+          minLength={8}
+          placeholder="At least 8 characters"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          required
+        />
+        {error && <p className="account-error">{error}</p>}
+        <div className="acct-actions">
+          <button className="acct-button" disabled={state === "saving" || password.length < 8}>
+            {state === "saving" ? "Saving…" : "Save new password"}
+          </button>
+        </div>
+      </form>
+    </section>
   )
 }
 
