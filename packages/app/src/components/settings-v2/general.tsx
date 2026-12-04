@@ -38,6 +38,27 @@ const TerminalCard: Component = () => {
   )
 }
 
+// Its own component so only the Accessibility page asks the desktop for this setting. Off by default (windows.ts).
+const PinchZoomRow: Component = () => {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const [enabled, { mutate }] = createResource(
+    () => Promise.resolve(platform.getPinchZoomEnabled?.() ?? false).catch(() => false),
+    { initialValue: false },
+  )
+  return (
+    <ToggleRow
+      title={language.t("settings.general.row.pinchZoom.title")}
+      description={language.t("settings.general.row.pinchZoom.description")}
+      checked={enabled.latest}
+      onChange={(checked) => {
+        mutate(checked)
+        void Promise.resolve(platform.setPinchZoomEnabled?.(checked)).catch(() => mutate(!checked))
+      }}
+    />
+  )
+}
+
 export const SettingsGeneralV2: Component<{
   sessionID?: string
   section?: SettingsSection
@@ -243,6 +264,9 @@ export const SettingsGeneralV2: Component<{
             format={(value) => `${Math.round(value * 100)}%`}
             onInput={settings.accessibility.setUIScale}
           />
+          <Show when={platform.platform === "desktop" && platform.getPinchZoomEnabled && platform.setPinchZoomEnabled}>
+            <PinchZoomRow />
+          </Show>
           <ToggleRow
             title="High contrast mode"
             checked={settings.accessibility.highContrast()}
