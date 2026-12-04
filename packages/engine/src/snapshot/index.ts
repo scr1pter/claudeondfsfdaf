@@ -43,6 +43,10 @@ const prune = "7.days"
 // part is not written yet, always has a pin far younger than that.
 const repin = 60 * 60 * 1000
 const grace = 24 * 60 * 60
+// The rows a sweep reads per query, and how long it waits after a session is deleted for further deletions to sweep
+// them together.
+const slice = 256
+const settle = 1000
 const limit = 2 * 1024 * 1024
 const core = ["-c", "core.longpaths=true", "-c", "core.symlinks=true"]
 const cfg = ["-c", "core.autocrlf=false", ...core]
@@ -112,29 +116,69 @@ const layer: Layer.Layer<
     // written straight under refs/vector/snapshot/ before this prefix existed name no database and are never swept.
     const pins = `refs/vector/snapshot/db-${Hash.fast(Database.path())}/`
 
+    // When each shadow repo was last swept. Finding what sessions name reads every step record in the database, so a
+    // repo is swept at most once a day, across reloads of its folders, unless a session of its project is deleted.
+    const swept = new Map<string, number>()
+    // Sweeps of several folders share one read: a read that ended after a sweep asked, with no session deleted since
+    // it began, names everything that sweep's own read would.
+    const reads = {
+      deleted: 0,
+      last: undefined as { deleted: number; done: number; kept: Set<string> | undefined } | undefined,
+    }
+    const reading = Semaphore.makeUnsafe(1)
+
     // Every snapshot this database's sessions still name: their steps' snapshots and patches, a pending undo's
     // snapshot and the newer message records' snapshots. Any match in these fields keeps a snapshot, whatever the
     // record's type. A failed read names nothing, and the sweep then drops nothing.
-    const named = () =>
-      database.db
-        .all<{ hash: unknown }>(
-          sql`SELECT json_extract(data, '$.snapshot') AS hash FROM part
-              WHERE instr(data, '"snapshot"') AND json_valid(data)
-            UNION SELECT json_extract(data, '$.hash') FROM part WHERE instr(data, '"hash"') AND json_valid(data)
-            UNION SELECT json_extract(revert, '$.snapshot') FROM session WHERE json_valid(revert)
-            UNION SELECT json_extract(data, '$.snapshot.start') FROM session_message
-              WHERE instr(data, '"snapshot"') AND json_valid(data)
-            UNION SELECT json_extract(data, '$.snapshot.end') FROM session_message
-              WHERE instr(data, '"snapshot"') AND json_valid(data)`,
-        )
-        .pipe(
-          Effect.map((rows) => new Set(rows.flatMap((row) => (typeof row.hash === "string" ? [row.hash] : [])))),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("failed to read the snapshots sessions name", { cause: Cause.pretty(cause) }).pipe(
-              Effect.as(undefined),
+    const named = Effect.fnUntraced(function* () {
+      const asked = Date.now()
+      return yield* reading.withPermits(1)(
+        Effect.gen(function* () {
+          const last = reads.last
+          if (last && last.deleted === reads.deleted && last.done >= asked) return last.kept
+          const deleted = reads.deleted
+          const kept = yield* collect().pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("failed to read the snapshots sessions name", { cause: Cause.pretty(cause) }).pipe(
+                Effect.as(undefined),
+              ),
             ),
-          ),
-        )
+          )
+          reads.last = { deleted, done: Date.now(), kept }
+          return kept
+        }),
+      )
+    })
+
+    // bun:sqlite runs each query on the server's own thread and these read every record in full, tool output included,
+    // so they go a slice of rows at a time and let other work run in between.
+    const collect = Effect.fnUntraced(function* () {
+      const kept = new Set<string>()
+      const queries = [
+        (after: number) => sql`SELECT rowid AS id,
+            CASE WHEN instr(data, '"snapshot"') AND json_valid(data) THEN json_extract(data, '$.snapshot') END AS a,
+            CASE WHEN instr(data, '"hash"') AND json_valid(data) THEN json_extract(data, '$.hash') END AS b
+          FROM part WHERE rowid > ${after} ORDER BY rowid LIMIT ${slice}`,
+        (after: number) => sql`SELECT rowid AS id,
+            CASE WHEN json_valid(revert) THEN json_extract(revert, '$.snapshot') END AS a, NULL AS b
+          FROM session WHERE rowid > ${after} ORDER BY rowid LIMIT ${slice}`,
+        (after: number) => sql`SELECT rowid AS id,
+            CASE WHEN instr(data, '"snapshot"') AND json_valid(data) THEN json_extract(data, '$.snapshot.start') END AS a,
+            CASE WHEN instr(data, '"snapshot"') AND json_valid(data) THEN json_extract(data, '$.snapshot.end') END AS b
+          FROM session_message WHERE rowid > ${after} ORDER BY rowid LIMIT ${slice}`,
+      ]
+      for (const query of queries) {
+        let after = 0
+        while (true) {
+          const rows = yield* database.db.all<{ id: number; a: unknown; b: unknown }>(query(after))
+          for (const hash of rows.flatMap((row) => [row.a, row.b])) if (typeof hash === "string") kept.add(hash)
+          if (rows.length < slice) break
+          after = rows[rows.length - 1].id
+          yield* Effect.yieldNow
+        }
+      }
+      return kept
+    })
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Snapshot.state")(function* (ctx) {
@@ -248,8 +292,14 @@ const layer: Layer.Layer<
           return (yield* config.get()).snapshot !== false
         })
 
-        // anchored: when this instance last pinned each tree.
-        const cache = { exclude: undefined as string | undefined, anchored: new Map<string, number>(), sweep: false }
+        // anchored: when this instance last pinned each tree. sweep: a sweep after a deletion is waiting to run, until
+        // no session was deleted for `settle` after `deleted`.
+        const cache = {
+          exclude: undefined as string | undefined,
+          anchored: new Map<string, number>(),
+          sweep: false,
+          deleted: 0,
+        }
 
         // Where the source repository keeps its exclude file does not change while the instance lives, so git is asked
         // once; the file itself is still checked and read on every sync, since its content can change.
@@ -388,9 +438,42 @@ const layer: Layer.Layer<
         })
 
         // Drops this database's pins that are a day old and that no session names, so `git gc` can collect their
-        // trees. A pin a step may still record is younger than that (see `repin`), and each deletion names the commit
-        // it read, so a pin another process rewrote meanwhile stays. Runs under the shadow repo's lock.
+        // trees. A pin a step may still record is younger than that (see `repin`). Finding what sessions name runs
+        // outside the shadow repo's lock, so snapshots go on meanwhile: the deletion then skips any pin rewritten since it
+        // was listed, and names the commit it read, so a pin another process rewrites at that moment stays too.
         const release = Effect.fnUntraced(function* () {
+          const last = swept.get(state.gitdir)
+          if (last !== undefined && Date.now() - last < grace * 1000) return
+          swept.set(state.gitdir, Date.now())
+          const old = yield* locked(aged())
+          if (!old.length) return
+          const kept = yield* named()
+          if (!kept) return
+          const unnamed = old.filter((item) => !kept.has(item[2].slice(pins.length)))
+          if (!unnamed.length) return
+          yield* locked(
+            Effect.gen(function* () {
+              const listed = new Set((yield* aged()).map((item) => item.join(" ")))
+              const stale = unnamed.filter((item) => listed.has(item.join(" ")))
+              if (!stale.length) return
+              const result = yield* git(["--git-dir", state.gitdir, "update-ref", "--stdin"], {
+                stdin: stale.map((item) => `delete ${item[2]} ${item[0]}\n`).join(""),
+              })
+              if (result.code !== 0) {
+                yield* Effect.logWarning("failed to drop snapshot pins", {
+                  exitCode: result.code,
+                  stderr: result.stderr,
+                })
+                return
+              }
+              for (const item of stale) cache.anchored.delete(item[2].slice(pins.length))
+              yield* Effect.logInfo("dropped snapshot pins", { count: stale.length })
+            }),
+          )
+        })
+
+        // This database's pins a day old, each as its commit, committer date and ref.
+        const aged = Effect.fnUntraced(function* () {
           const listed = yield* git([
             "--git-dir",
             state.gitdir,
@@ -398,35 +481,21 @@ const layer: Layer.Layer<
             "--format=%(objectname) %(committerdate:unix) %(refname)",
             pins,
           ])
-          if (listed.code !== 0) return
+          if (listed.code !== 0) return []
           const cutoff = Date.now() / 1000 - grace
-          const old = listed.text
+          return listed.text
             .split("\n")
             .filter(Boolean)
             .map((line) => line.split(" "))
             .filter((item) => item.length === 3 && Number(item[1]) < cutoff)
-          if (!old.length) return
-          const kept = yield* named()
-          if (!kept) return
-          const stale = old.filter((item) => !kept.has(item[2].slice(pins.length)))
-          if (!stale.length) return
-          const result = yield* git(["--git-dir", state.gitdir, "update-ref", "--stdin"], {
-            stdin: stale.map((item) => `delete ${item[2]} ${item[0]}\n`).join(""),
-          })
-          if (result.code !== 0) {
-            yield* Effect.logWarning("failed to drop snapshot pins", { exitCode: result.code, stderr: result.stderr })
-            return
-          }
-          for (const item of stale) cache.anchored.delete(item[2].slice(pins.length))
-          yield* Effect.logInfo("dropped snapshot pins", { count: stale.length })
         })
 
         const cleanup = Effect.fnUntraced(function* () {
+          if (!(yield* enabled())) return
+          if (!(yield* exists(state.gitdir))) return
+          yield* release()
           return yield* locked(
             Effect.gen(function* () {
-              if (!(yield* enabled())) return
-              if (!(yield* exists(state.gitdir))) return
-              yield* release()
               const result = yield* git(args(["gc", `--prune=${prune}`]), { cwd: state.directory })
               if (result.code !== 0) {
                 yield* Effect.logWarning("cleanup failed", {
@@ -1038,25 +1107,35 @@ const layer: Layer.Layer<
             Effect.forkScoped,
           )
 
-        // Deleting one of this project's sessions sweeps its pins at once rather than at the next hourly cleanup. A
-        // sweep already waiting for the lock covers deletions that arrive meanwhile.
+        // Deleting one of this project's sessions sweeps its pins once deletions stop arriving, rather than at the next
+        // day's sweep, so deleting many sessions reads the database once. Other folders of the project sweep at the same
+        // time and share that read.
         const scope = yield* Scope.Scope
         const unsubscribe = yield* events.listen((event) => {
-          if (isolated || cache.sweep || event.type !== SessionV1.Event.Deleted.type) return Effect.void
+          if (isolated || event.type !== SessionV1.Event.Deleted.type) return Effect.void
           const data = event.data
           if (typeof data !== "object" || data === null || !("info" in data)) return Effect.void
           const info = data.info
           if (typeof info !== "object" || info === null || !("projectID" in info)) return Effect.void
           if (info.projectID !== ctx.project.id) return Effect.void
+          reads.deleted += 1
+          swept.delete(state.gitdir)
+          cache.deleted = Date.now()
+          if (cache.sweep) return Effect.void
           cache.sweep = true
-          return locked(
-            Effect.gen(function* () {
-              cache.sweep = false
-              if (!(yield* enabled())) return
-              if (!(yield* exists(state.gitdir))) return
-              yield* release()
-            }),
-          ).pipe(
+          const settled: Effect.Effect<void> = Effect.suspend(() => {
+            const left = cache.deleted + settle - Date.now()
+            return left > 0 ? Effect.sleep(Duration.millis(left)).pipe(Effect.andThen(settled)) : Effect.void
+          })
+          return settled.pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                cache.sweep = false
+                if (!(yield* enabled())) return
+                if (!(yield* exists(state.gitdir))) return
+                yield* release()
+              }),
+            ),
             Effect.catchCause((cause) => Effect.logWarning("snapshot sweep failed", { cause: Cause.pretty(cause) })),
             Effect.forkIn(scope),
             Effect.asVoid,

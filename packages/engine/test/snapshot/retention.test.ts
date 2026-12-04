@@ -6,9 +6,12 @@ import { Global } from "@vectordevai/core/global"
 import { Hash } from "@vectordevai/core/util/hash"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
+import { EventV2 } from "@vectordevai/core/event"
+import { SessionEvent } from "@vectordevai/schema/session-event"
+import { SessionMessage } from "@vectordevai/schema/session-message"
 import fs from "fs/promises"
 import path from "path"
-import { Effect } from "effect"
+import { DateTime, Effect } from "effect"
 import { Session } from "@/session/session"
 import { BackgroundJob } from "@/background/job"
 import { SessionRevert } from "../../src/session/revert"
@@ -27,6 +30,7 @@ const it = testEffect(
       SessionRevert.node,
       Snapshot.node,
       SessionProjector.node,
+      EventV2.node,
       CrossSpawnSpawner.node,
       BackgroundJob.node,
     ]),
@@ -190,6 +194,17 @@ const turn = Effect.fn("test.turn")(function* (sessionID: SessionID, dir: string
   return { user: user.id, before, after }
 })
 
+// A snapshot no session records, as when a step is cancelled before its part is written. Its pin shows a sweep ran.
+const stray = Effect.fn("test.stray")(function* (dir: string) {
+  const snapshot = yield* Snapshot.Service
+  const file = path.join(dir, `stray-${crypto.randomUUID()}.txt`)
+  yield* write(file, "stray")
+  const hash = yield* snapshot.track()
+  if (!hash) throw new Error("expected snapshot")
+  yield* remove(file)
+  return hash
+})
+
 describe("snapshot retention", () => {
   it.live(
     "a sweep unpins old snapshots no session names, and undo still works for the session",
@@ -298,6 +313,181 @@ describe("snapshot retention", () => {
           yield* revert.revert({ sessionID: second.id, messageID: two.user })
           expect(yield* read(path.join(dir, "b.txt"))).toBe("b0")
           expect(yield* read(path.join(dir, "a.txt"))).toBe("a1")
+        }),
+      { git: true },
+    ),
+  )
+  // Undo saves the files as they are when it runs, edits made after the last step included, and redo restores them. No
+  // step names that snapshot: only the session's pending undo does.
+  it.live(
+    "a pending undo keeps the snapshot redo restores",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const revert = yield* SessionRevert.Service
+          const snapshot = yield* Snapshot.Service
+          const file = path.join(dir, "undo.txt")
+          const original = `original ${crypto.randomUUID()}`
+          yield* write(file, original)
+
+          const info = yield* session.create({})
+          const step = yield* turn(info.id, dir, "undo.txt", `step ${crypto.randomUUID()}`)
+          const edited = `edited ${crypto.randomUUID()}`
+          yield* write(file, edited)
+          yield* revert.revert({ sessionID: info.id, messageID: step.user })
+          expect(yield* read(file)).toBe(original)
+          const saved = (yield* session.get(info.id)).revert?.snapshot
+          if (!saved) throw new Error("expected the undo to save the files")
+          expect([step.before, step.after]).not.toContain(saved)
+
+          const unnamed = yield* stray(dir)
+          const gitdir = yield* shadowGitdir(dir)
+          yield* age(gitdir)
+          yield* snapshot.cleanup()
+          const pins = yield* pinned(gitdir)
+          expect(pins.has(unnamed)).toBe(false)
+          expect(pins.has(saved)).toBe(true)
+
+          expect((yield* git(gitdir, ["gc", "--prune=now"])).code).toBe(0)
+          yield* revert.unrevert({ sessionID: info.id })
+          expect(yield* read(file)).toBe(edited)
+        }),
+      { git: true },
+    ),
+  )
+
+  // The newer message records keep a step's snapshots in the message itself, not in parts.
+  it.live(
+    "snapshots only the newer message records name keep their pins",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const snapshot = yield* Snapshot.Service
+          const events = yield* EventV2.Service
+          const file = path.join(dir, "message.txt")
+          yield* write(file, `start ${crypto.randomUUID()}`)
+          const start = yield* snapshot.track()
+          yield* write(file, `end ${crypto.randomUUID()}`)
+          const end = yield* snapshot.track()
+          if (!start || !end) throw new Error("expected snapshots")
+
+          const info = yield* session.create({})
+          const assistantMessageID = SessionMessage.ID.make("msg_retention_step")
+          const model = { id: ModelV2.ID.make("gpt-4"), providerID: ProviderV2.ID.make("openai") }
+          yield* events.publish(SessionEvent.Prompted, {
+            sessionID: info.id,
+            timestamp: DateTime.makeUnsafe(Date.now()),
+            messageID: SessionMessage.ID.make("msg_retention_prompt"),
+            prompt: { text: "edit message.txt" },
+            delivery: "steer",
+          })
+          yield* events.publish(SessionEvent.Step.Started, {
+            sessionID: info.id,
+            timestamp: DateTime.makeUnsafe(Date.now()),
+            assistantMessageID,
+            agent: "build",
+            model,
+            snapshot: start,
+          })
+          yield* events.publish(SessionEvent.Step.Ended, {
+            sessionID: info.id,
+            timestamp: DateTime.makeUnsafe(Date.now() + 5),
+            assistantMessageID,
+            finish: "stop",
+            cost: 0,
+            tokens,
+            snapshot: end,
+          })
+
+          const unnamed = yield* stray(dir)
+          const gitdir = yield* shadowGitdir(dir)
+          yield* age(gitdir)
+          yield* snapshot.cleanup()
+          const pins = yield* pinned(gitdir)
+          expect(pins.has(unnamed)).toBe(false)
+          expect(pins.has(start)).toBe(true)
+          expect(pins.has(end)).toBe(true)
+
+          expect((yield* git(gitdir, ["gc", "--prune=now"])).code).toBe(0)
+          expect((yield* git(gitdir, ["cat-file", "-e", `${start}^{tree}`])).code).toBe(0)
+          expect((yield* git(gitdir, ["cat-file", "-e", `${end}^{tree}`])).code).toBe(0)
+        }),
+      { git: true },
+    ),
+  )
+
+  // A sweep reads the database a few hundred records at a time, so a step recorded after many others is still found.
+  it.live(
+    "a step recorded after more parts than one read takes keeps its pins",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const snapshot = yield* Snapshot.Service
+          yield* write(path.join(dir, "late.txt"), `late ${crypto.randomUUID()}`)
+
+          const info = yield* session.create({})
+          const user = yield* session.updateMessage({
+            id: MessageID.ascending(),
+            role: "user" as const,
+            sessionID: info.id,
+            agent: "default",
+            model: { providerID: ProviderV2.ID.make("openai"), modelID: ModelV2.ID.make("gpt-4") },
+            time: { created: Date.now() },
+          })
+          yield* Effect.forEach(
+            Array.from({ length: 300 }, (_, index) => index),
+            (index) =>
+              session.updatePart({
+                id: PartID.ascending(),
+                messageID: user.id,
+                sessionID: info.id,
+                type: "text" as const,
+                text: `filler ${index}`,
+              }),
+          )
+          const step = yield* turn(info.id, dir, "late.txt", `later ${crypto.randomUUID()}`)
+
+          const unnamed = yield* stray(dir)
+          const gitdir = yield* shadowGitdir(dir)
+          yield* age(gitdir)
+          yield* snapshot.cleanup()
+          const pins = yield* pinned(gitdir)
+          expect(pins.has(unnamed)).toBe(false)
+          expect(pins.has(step.before)).toBe(true)
+          expect(pins.has(step.after)).toBe(true)
+        }),
+      { git: true },
+    ),
+  )
+
+  // Finding what sessions name reads every step record, so the hourly cleanup sweeps a shadow repo once a day. Deleting
+  // a session sweeps it again at once.
+  it.live(
+    "a shadow repo is swept once a day unless a session of its project is deleted",
+    provideTmpdirInstance(
+      (dir) =>
+        Effect.gen(function* () {
+          const session = yield* Session.Service
+          const snapshot = yield* Snapshot.Service
+          yield* write(path.join(dir, "daily.txt"), `daily ${crypto.randomUUID()}`)
+
+          const first = yield* stray(dir)
+          const gitdir = yield* shadowGitdir(dir)
+          yield* age(gitdir)
+          yield* snapshot.cleanup()
+          expect((yield* pinned(gitdir)).has(first)).toBe(false)
+
+          const second = yield* stray(dir)
+          yield* age(gitdir)
+          yield* snapshot.cleanup()
+          expect((yield* pinned(gitdir)).has(second)).toBe(true)
+
+          const info = yield* session.create({})
+          yield* session.remove(info.id)
+          expect(yield* until(pinned(gitdir).pipe(Effect.map((pins) => !pins.has(second))))).toBe(true)
         }),
       { git: true },
     ),
