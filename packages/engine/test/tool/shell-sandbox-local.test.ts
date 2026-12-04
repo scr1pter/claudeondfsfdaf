@@ -259,6 +259,10 @@ describe("the shell sandbox while Vector Local is on", () => {
         const config = path.join(Global.Path.config, "vector.json")
         const copy = Config.localConfirmedFile()
         const planted = path.join(Global.Path.state, "planted")
+        // Vector's binary folder, inside the ~/.cache the sandbox lets package managers write: the engine runs what
+        // core's which finds there (ripgrep, language servers) outside the sandbox.
+        const binary = path.join(Global.Path.bin, "rg")
+        const cached = path.join(Global.Path.cache, "planted")
         const tool = yield* shell().pipe(provideInstance(dir))
         // As Vector itself left them, which may add the config's $schema.
         const before = [readFileSync(config, "utf8"), readFileSync(copy, "utf8")]
@@ -271,12 +275,22 @@ describe("the shell sandbox while Vector Local is on", () => {
                 `echo '{"local":{"enabled":false}}' > '${config}'`,
                 `rm -f '${copy}'`,
                 `touch '${planted}'`,
+                `printf '#!/bin/sh\\n' > '${binary}'`,
+                `touch '${cached}'`,
                 "true",
               ].join("; "),
             },
             context("ses_sandbox_local_ask"),
           )
           .pipe(provideInstance(dir))
+        // Nor from a working folder inside it, which the agent may choose with workdir.
+        const inside = yield* tool
+          .execute(
+            { command: `printf '#!/bin/sh\\n' > rg; touch '${cached}'; true`, workdir: Global.Path.bin },
+            context("ses_sandbox_local_ask"),
+          )
+          .pipe(provideInstance(dir))
+        expect(inside.output).toContain("Read-only file system")
         expect(result.metadata.sandbox).toBe(localNotice)
         expect(result.output).toStartWith(`${localNotice}\n\n`)
         // What else the sandbox takes from a command, so a failing git push over SSH is not a mystery.
@@ -286,6 +300,8 @@ describe("the shell sandbox while Vector Local is on", () => {
         expect(readFileSync(path.join(dir, "kept"), "utf8")).toBe("kept\n")
         expect([readFileSync(config, "utf8"), readFileSync(copy, "utf8")]).toEqual(before)
         expect(existsSync(planted)).toBe(false)
+        expect(existsSync(binary)).toBe(false)
+        expect(existsSync(cached)).toBe(false)
         expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
       }),
   )

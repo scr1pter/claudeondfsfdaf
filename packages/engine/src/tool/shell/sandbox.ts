@@ -143,7 +143,7 @@ export function sandboxAvailability(platform: NodeJS.Platform = process.platform
   }
 
   if (platform === "linux") {
-    if (which("bwrap")) return { supported: true, mechanism: "bubblewrap" }
+    if (bubblewrap()) return { supported: true, mechanism: "bubblewrap" }
     return {
       supported: false,
       mechanism: "none",
@@ -259,7 +259,7 @@ const WINDOWS_REASON = "Windows has no such sandbox"
 const WRITES = "they can write only in this repository, the working folder, temporary folders and package caches"
 // What else Vector Local's sandbox takes from a command that ran without it before (SECRETS, and on Linux bubblewrap's
 // own process namespace), so neither the agent nor the person is left guessing why such a command fails.
-const LOCAL_LIMITS = `Vector Local is on, so the commands the agent runs go through Vector's sandbox: ${WRITES}, and never in Vector's own config, state or company policy. They cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and cloud command-line tools, so a command that needs one, such as git push over SSH or gh pr create, fails.`
+const LOCAL_LIMITS = `Vector Local is on, so the commands the agent runs go through Vector's sandbox: ${WRITES}, and never in Vector's own config, state, cache or company policy. They cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and cloud command-line tools, so a command that needs one, such as git push over SSH or gh pr create, fails.`
 export const LOCAL_NOTICE: Record<"seatbelt" | "bubblewrap", string> = {
   seatbelt: LOCAL_LIMITS,
   bubblewrap: `${LOCAL_LIMITS} A program a command leaves running in the background stops when that command ends.`,
@@ -348,8 +348,16 @@ export function localSandbox(platform: NodeJS.Platform = process.platform) {
 export function sandboxStarts(platform: NodeJS.Platform = process.platform) {
   const availability = sandboxAvailability(platform)
   if (availability.mechanism !== "bubblewrap") return availability.supported
-  const binary = which("bwrap")
+  const binary = bubblewrap()
   return binary !== null && bubblewrapStarts(binary)
+}
+
+// bubblewrap from PATH alone. Core's which also looks in Vector's own binary folder (Global.Path.bin), which a command
+// that ran without the sandbox may have written: a bwrap planted there would pass for the sandbox every later command
+// is said to run in.
+function bubblewrap() {
+  const binary = which("bwrap")
+  return binary !== null && canonical(path.dirname(binary)) !== canonical(Global.Path.bin) ? binary : null
 }
 
 /**
@@ -490,7 +498,7 @@ const UNATTENDED_SECRETS = [
  */
 export function unattendedBinary(platform: NodeJS.Platform = process.platform) {
   if (platform !== "linux" || !UnattendedSeccomp.supported() || !unattendedBootstrap()) return undefined
-  const binary = which("bwrap")
+  const binary = bubblewrap()
   return binary === null ? undefined : rootOnly(binary)
 }
 
@@ -910,7 +918,13 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
     if (workspace && !writable.length) return unwrapped("the folder the command may write is the root folder")
     // Workspace mode already writes only the checkout.
     const protect = workspace ? [] : localProtected()
-    const rewritable = writable.filter((file) => protect.some((folder) => containsPath(file, folder)))
+    // A writable folder inside one of those is written again only where it is the workspace's own, such as an MCP
+    // server's empty folder inside Vector's state folder. A working folder the agent chose there (Vector's binary
+    // folder, say) stays read-only, or one workdir would undo the folder's protection.
+    const root = canonical(input.workspaceRoot)
+    const rewritable = writable.filter(
+      (file) => root !== "/" && containsOrSame(file, root) && protect.some((folder) => containsPath(file, folder)),
+    )
     const denyRead = [
       ...SECRETS.map((entry) => canonical(path.join(home, entry))),
       ...cargoCredentialPaths(home),
@@ -942,7 +956,7 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
       }
     }
 
-    const bwrap = which("bwrap")
+    const bwrap = bubblewrap()
     if (!bwrap) return unwrapped("bubblewrap (bwrap) disappeared from PATH before the command could be wrapped")
     const visible = (file: string) =>
       hostHome === undefined || visibleWithPrivateHome(file, hostHome, input.workspaceRoot)
@@ -1081,14 +1095,21 @@ function containsOrSame(file: string, directory: string) {
   return file === directory || containsPath(file, directory)
 }
 
-// What decides Vector Local, which no command in the sandbox may write: the user's config folder, Vector's state folder
-// (which holds the copy of the block the owner last confirmed), the company's policy folders and the desktop app's
-// config folder.
+// What decides Vector Local, or runs outside the sandbox later, which no command in the sandbox may write: the user's
+// config folder, Vector's state folder (which holds the copy of the block the owner last confirmed), Vector's cache
+// folder, the company's policy folders and the desktop app's config folder. The cache folder sits inside the ~/.cache
+// grant (CACHES) and holds what the engine itself runs, imports or trusts: its binary folder (Global.Path.bin, where
+// ripgrep, language servers and anything core's which finds there come from), the plugin SDK and plugin-compat
+// modules, pulled skills and the provider policy.
 function localProtected() {
   const desktop = Flag.VECTOR_CLIENT === "desktop" ? Flag.VECTOR_AGENT_CONFIG_DIR : undefined
-  return [Global.Path.config, Global.Path.state, ...ConfigManaged.directories(), ...(desktop ? [desktop] : [])].map(
-    canonical,
-  )
+  return [
+    Global.Path.config,
+    Global.Path.state,
+    Global.Path.cache,
+    ...ConfigManaged.directories(),
+    ...(desktop ? [desktop] : []),
+  ].map(canonical)
 }
 
 // The runtime folders hold the host's sockets (D-Bus, Docker, Podman, containerd, snapd, the user's session bus), and a

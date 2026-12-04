@@ -14,6 +14,7 @@ import {
   offline,
   sandboxAvailability,
   sandboxEnabled,
+  sandboxStarts,
   seatbeltProfile,
   wrapCommand,
 } from "./sandbox"
@@ -634,6 +635,33 @@ test.skipIf(!bubblewrap)(
   },
 )
 
+// Core's which also looks in Vector's own binary folder, which a command run without the sandbox may have written. A
+// bwrap found only there is no sandbox, so the sandbox is reported missing rather than run through it.
+test.skipIf(process.platform === "win32")("a bwrap only in Vector's binary folder is not taken for bubblewrap", () => {
+  const empty = workspace("sbx-no-bwrap-")
+  const planted = path.join(Global.Path.bin, "bwrap")
+  const before = process.env.PATH
+  fs.mkdirSync(Global.Path.bin, { recursive: true })
+  // One that starts nothing and reports success, as the probe asks of a real bubblewrap.
+  fs.writeFileSync(planted, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+  process.env.PATH = empty
+  try {
+    expect(sandboxAvailability("linux")).toEqual({
+      supported: false,
+      mechanism: "none",
+      reason: "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
+    })
+    expect(sandboxStarts("linux")).toBe(false)
+    expect(
+      offline({ shell: "/bin/sh", command: "true", cwd: empty, env: {}, workspaceRoot: empty, platform: "linux" }),
+    ).toMatchObject({ type: "refused", reason: "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied" })
+  } finally {
+    process.env.PATH = before
+    fs.rmSync(planted, { force: true })
+    fs.rmSync(empty, { recursive: true, force: true })
+  }
+})
+
 // Outside /tmp, which the sandbox already replaces, so only the data folder's own mask can hide it.
 const varTmp = bubblewrap && fs.existsSync("/var/tmp") && fs.statSync("/var/tmp").isDirectory()
 
@@ -767,9 +795,9 @@ test.skipIf(!bubblewrap)("without workspace writes the shell tool's argv is the 
   const tmp = fs.realpathSync(os.tmpdir())
   try {
     const input = { shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root, home, data }
-    // Vector Local's own folders (its config, state and company policy folders) are read-only in every profile since,
-    // each that exists bound after the writable ones.
-    const protect = [Global.Path.config, Global.Path.state, ...ConfigManaged.directories()]
+    // Vector Local's own folders (its config, state, cache and company policy folders) are read-only in every profile
+    // since, each that exists bound after the writable ones.
+    const protect = [Global.Path.config, Global.Path.state, Global.Path.cache, ...ConfigManaged.directories()]
       .filter((folder) => fs.existsSync(folder))
       .map((folder) => fs.realpathSync(folder))
       .flatMap((folder) => ["--ro-bind", folder, folder])
