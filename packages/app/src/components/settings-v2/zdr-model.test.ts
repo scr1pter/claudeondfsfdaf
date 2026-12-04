@@ -1,0 +1,203 @@
+import { describe, expect, test } from "bun:test"
+import type { ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
+import { FREE_MODELS_DATA_POLICY } from "@vectordevai/core/free-model-choice"
+import {
+  STICKY,
+  agreementEntry,
+  agreementForm,
+  legacyText,
+  pickerGroupLabel,
+  pickerRows,
+  preview,
+  providerRows,
+  readyNow,
+  refusalOf,
+} from "./zdr-model"
+
+const ready = (providerID: string, modelID: string): ZdrModel => ({
+  providerID,
+  modelID,
+  name: modelID,
+  status: "ready",
+})
+const free: ZdrModel = {
+  providerID: "vector",
+  modelID: "free-1",
+  name: "Free one",
+  status: "not-available",
+  refusal: "free-model",
+  short: "Free model",
+  why: "free models may keep or train on what they are sent.",
+  fix: "Pick a model marked Ready.",
+}
+const claude: ZdrModel = {
+  providerID: "anthropic",
+  modelID: "claude",
+  name: "Claude",
+  status: "needs-agreement",
+  refusal: "unattested-provider",
+  short: "Needs your agreement",
+  why: "Vector has no record that your agreement with Anthropic covers zero data retention.",
+  fix: "Add it in Settings › Zero data retention, or pick a model marked Ready.",
+}
+
+function status(input: Partial<ZdrStatus> = {}): ZdrStatus {
+  return {
+    enabled: true,
+    web: false,
+    attested: [],
+    forced: false,
+    locked: false,
+    held: [],
+    problems: [],
+    unreadable: [],
+    legacy: [],
+    review: { privacy: "zdr", attested: [] },
+    models: [ready("ollama", "llama"), ready("ollama", "qwen"), free, claude],
+    ...input,
+  }
+}
+
+describe("zero data retention settings", () => {
+  test("the preview counts the models it keeps, and says what to do when it keeps none", () => {
+    expect(preview(status())).toBe("Keeps 2 of 4 models. The rest are hidden from the model picker while this is on.")
+    expect(preview(status({ models: [free, claude] }))).toBe(
+      "No models are ready yet. Add an agreement below, or run a model on this computer.",
+    )
+  })
+
+  test("one row per provider, Ready first, with Add agreement only where an agreement could admit it", () => {
+    const rows = providerRows(status(), (id) => ({ ollama: "Ollama", vector: "Vector", anthropic: "Anthropic" })[id]!)
+    expect(rows.map((row) => [row.id, row.tag, row.reason, row.agreement])).toEqual([
+      ["ollama", "ready", "Runs on this computer.", false],
+      ["anthropic", "needs-agreement", "Needs your agreement", true],
+      ["vector", "not-available", "Free model", false],
+    ])
+    const attested = providerRows(
+      status({
+        models: [ready("anthropic", "claude")],
+        attested: [{ id: "anthropic", operator: "Anthropic", attestedAt: "2026-12-04" }],
+      }),
+      () => "Anthropic",
+    )
+    expect(attested[0]).toMatchObject({ tag: "ready", reason: "Your agreement, added 2026-12-04.", agreement: false })
+    expect(attested[0]!.attested?.id).toBe("anthropic")
+  })
+
+  test("the legacy card counts the review agreements it would copy", () => {
+    expect(legacyText(status())).toBeUndefined()
+    expect(legacyText(status({ legacy: [{ id: "anthropic", operator: "Anthropic" }] }))).toBe(
+      "Your review settings list 1 zero data retention agreement. Copy them here so they also cover conversations?",
+    )
+    expect(
+      legacyText(
+        status({
+          legacy: [
+            { id: "anthropic", operator: "Anthropic" },
+            { id: "openai", operator: "OpenAI" },
+          ],
+        }),
+      ),
+    ).toContain("list 2 zero data retention agreements.")
+  })
+})
+
+describe("zero data retention in the composer", () => {
+  test("a selected model that is not Ready is refused with the engine's why and fix", () => {
+    expect(refusalOf(status(), false, { providerID: "vector", modelID: "free-1" })).toBe(
+      "Not sent: zero data retention is on, and free models may keep or train on what they are sent. Nothing left this computer. Pick a model marked Ready.",
+    )
+    expect(refusalOf(status(), false, { providerID: "ollama", modelID: "llama" })).toBeUndefined()
+    // A model the engine did not decide is left to the engine, which still holds the request.
+    expect(refusalOf(status(), false, { providerID: "other", modelID: "x" })).toBeUndefined()
+  })
+
+  test("off, nothing is refused unless the conversation started under zero data retention", () => {
+    const off = status({ enabled: false })
+    expect(refusalOf(off, false, { providerID: "vector", modelID: "free-1" })).toBeUndefined()
+    expect(refusalOf(off, true, { providerID: "vector", modelID: "free-1" })).toStartWith("Not sent:")
+    expect(refusalOf(undefined, true, { providerID: "vector", modelID: "free-1" })).toBeUndefined()
+    expect(STICKY.title).toBe("This conversation started under zero data retention and stays under it.")
+  })
+
+  test("Ready now offers up to three Ready models, never the selected one", () => {
+    const many = status({ models: [1, 2, 3, 4].map((n) => ready("ollama", `m${n}`)) })
+    expect(readyNow(many).map((model) => model.modelID)).toEqual(["m1", "m2", "m3"])
+    expect(readyNow(many, { providerID: "ollama", modelID: "m1" }).map((model) => model.modelID)).toEqual([
+      "m2",
+      "m3",
+      "m4",
+    ])
+    expect(readyNow(undefined)).toEqual([])
+  })
+})
+
+describe("the model picker's Not zero data retention group", () => {
+  test("holds every model not Ready while on, with its reason, and the free rows carry the data policy verbatim", () => {
+    const rows = pickerRows(status())
+    expect(pickerGroupLabel(rows.length)).toBe("Not zero data retention (2)")
+    expect(rows.map((row) => [row.key, row.short, row.agreement])).toEqual([
+      ["vector/free-1", "Free model", false],
+      ["anthropic/claude", "Needs your agreement", true],
+    ])
+    expect(rows[0]!.caption).toBe(FREE_MODELS_DATA_POLICY)
+    expect(rows[1]!.caption).toBeUndefined()
+    expect(pickerRows(status({ enabled: false }))).toEqual([])
+    expect(pickerRows(undefined)).toEqual([])
+  })
+})
+
+describe("the agreement dialog", () => {
+  test("says what to check for each provider and pre-fills who processes the data", () => {
+    const anthropic = agreementForm("anthropic", "Anthropic")
+    expect(anthropic.title).toBe("Add your agreement with Anthropic")
+    expect(anthropic.check).toBe(
+      "Anthropic has signed a zero data retention addendum for the organization this API key belongs to.",
+    )
+    expect(anthropic.body).toBe(
+      "Only add this if Anthropic has confirmed zero data retention for your account. Vector can't check this for you; you're telling Vector it's true.",
+    )
+    expect(anthropic.project).toBeUndefined()
+    expect(anthropic.extendedCache).toBe(false)
+    expect(agreementForm("openai", "OpenAI").extendedCache).toBe(true)
+    expect(agreementForm("google-vertex", "Vertex")).toMatchObject({
+      operator: "Google Cloud",
+      project: { label: "Google Cloud project ID", required: true },
+    })
+    expect(agreementForm("azure", "Azure").project).toEqual({ label: "Azure resource name", required: true })
+    expect(agreementForm("amazon-bedrock", "Bedrock").project).toEqual({
+      label: "AWS account ID (recorded, not checked on each request)",
+      required: false,
+    })
+    expect(agreementForm("mistral", "Mistral").check).toBe(
+      "Mistral has confirmed in writing that it doesn't keep prompts or outputs from this account.",
+    )
+  })
+
+  test("records today's date, and asks for the project where the provider needs one", () => {
+    const today = new Date("2026-12-04T10:00:00Z")
+    const vertex = agreementForm("google-vertex", "Vertex")
+    expect(
+      agreementEntry("google-vertex", vertex, { operator: "Google Cloud", project: " ", extendedCache: false }, today),
+    ).toEqual({
+      problem: "Enter the Google Cloud project ID.",
+    })
+    expect(
+      agreementEntry(
+        "google-vertex",
+        vertex,
+        { operator: "Google Cloud", project: "acme-prod", extendedCache: true },
+        today,
+      ),
+    ).toEqual({
+      entry: { id: "google-vertex", operator: "Google Cloud", project: "acme-prod", attestedAt: "2026-12-04" },
+    })
+    const openai = agreementForm("openai", "OpenAI")
+    expect(agreementEntry("openai", openai, { operator: "OpenAI", project: "", extendedCache: true }, today)).toEqual({
+      entry: { id: "openai", operator: "OpenAI", extendedCache: true, attestedAt: "2026-12-04" },
+    })
+    expect(agreementEntry("openai", openai, { operator: " ", project: "", extendedCache: false }, today)).toEqual({
+      problem: "Say who processes the data.",
+    })
+  })
+})

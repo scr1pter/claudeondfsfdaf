@@ -2867,6 +2867,129 @@ describe("follow-ups while Vector works", () => {
   })
 })
 
+describe("zero data retention refusals", () => {
+  const event = () => ({ preventDefault: () => undefined }) as unknown as Event
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+  const MESSAGE =
+    "Not sent: zero data retention is on, and free models may keep or train on what they are sent. Nothing left this computer. Pick a model marked Ready."
+  const used: unknown[] = []
+  const opened: string[] = []
+  const ready = ["Llama", "Qwen", "Mistral", "Gemma"].map((name) => ({
+    providerID: "ollama",
+    modelID: name.toLowerCase(),
+    name,
+  }))
+  const submitWith = (refusal: string | undefined) =>
+    createPromptSubmit({
+      prompt,
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => selected,
+      onNewSessionWorktreeReset: () => undefined,
+      onSubmit: () => undefined,
+      zdr: () => ({
+        refusal: () => refusal,
+        ready: () => ready.slice(0, 3),
+        use: (model) => used.push(model),
+        settings: () => opened.push("settings"),
+      }),
+    })
+  const banner = () => toasts.filter((toast) => toast.description === MESSAGE)
+
+  beforeEach(() => {
+    used.length = 0
+    opened.length = 0
+  })
+
+  test("a selected model that is not Ready sends nothing and offers Ready models and Settings", async () => {
+    const sessions = createdSessions.length
+    await submitWith(MESSAGE).handleSubmit(event())
+    await settle()
+    expect(createdSessions).toHaveLength(sessions)
+    expect(sentPrompts).toHaveLength(0)
+    expect(promptResetCount).toBe(0)
+    expect(banner()).toHaveLength(1)
+    expect(banner()[0]!.variant).toBe("error")
+    expect(banner()[0]!.actions?.map((action) => action.label)).toEqual([
+      "Use Llama",
+      "Use Qwen",
+      "Use Mistral",
+      "Settings",
+    ])
+    ;(banner()[0]!.actions![1]!.onClick as () => void)()
+    ;(banner()[0]!.actions![3]!.onClick as () => void)()
+    expect(used).toEqual([{ providerID: "ollama", modelID: "qwen", name: "Qwen" }])
+    expect(opened).toEqual(["settings"])
+  })
+
+  test("a shell command is not a model request, so it is not held", async () => {
+    const shell = createPromptSubmit({
+      prompt,
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "shell",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => selected,
+      onNewSessionWorktreeReset: () => undefined,
+      onSubmit: () => undefined,
+      zdr: () => ({ refusal: () => MESSAGE, ready: () => [], use: () => undefined }),
+    })
+    await shell.handleSubmit(event())
+    expect(sentShell).toHaveLength(1)
+    expect(banner()).toEqual([])
+  })
+
+  test("the engine's ZeroDataRetention refusal shows the same banner instead of a send failure", async () => {
+    promptError = new Error(MESSAGE, {
+      cause: {
+        body: { _tag: "InvalidRequestError", message: MESSAGE, kind: "ZeroDataRetention", field: "model" },
+        status: 400,
+      },
+    })
+    await submitWith(undefined).handleSubmit(event())
+    await settle()
+    expect(sentPrompts).toHaveLength(0)
+    expect(banner()).toHaveLength(1)
+    expect(banner()[0]!.actions?.map((action) => action.label)).toEqual([
+      "Use Llama",
+      "Use Qwen",
+      "Use Mistral",
+      "Settings",
+    ])
+    expect(toasts.some((toast) => toast.title === "prompt.toast.promptSendFailed.title")).toBe(false)
+  })
+
+  test("any other refusal still reads as a send failure", async () => {
+    promptError = new Error("The engine refused the message", {
+      cause: { body: { _tag: "InvalidRequestError", message: "nope", kind: "Other" }, status: 400 },
+    })
+    await submitWith(undefined).handleSubmit(event())
+    await settle()
+    expect(banner()).toEqual([])
+    expect(toasts.some((toast) => toast.title === "prompt.toast.promptSendFailed.title")).toBe(true)
+  })
+})
+
 describe("the abort scope", () => {
   const helpers = { count: 2, taskIDs: ["ses_a", "ses_b"], sessionIDs: ["ses_a", "ses_b"], untracked: [] }
   const none = { count: 0, taskIDs: [], sessionIDs: [], untracked: [] }
@@ -2887,6 +3010,7 @@ describe("the abort scope", () => {
     vectorscopeLocalFixes: false,
     codeReviewAfterTask: false,
     connections: false,
+    zeroDataRetention: false,
   })
   const stopper = (input: {
     scope: "turn" | "all"

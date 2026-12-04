@@ -386,6 +386,18 @@ export interface ReviewClient {
   // The user config, for its hidden review block (VS-23d): the engine's GET /global/config. A client without it reads
   // none, as before.
   global?: { config: { get(): Result<{ review?: Partial<Record<SourcedReviewKey, unknown>> }> } }
+  // Zero data retention's review policy: the engine's GET /zdr, whose `review` raises reviews to "zdr" with the user's
+  // agreements added while it is on. A client without it, or an engine from before it (404), reads the review block alone.
+  zdr?: {
+    get(
+      input?: undefined,
+      options?: { throwOnError: false },
+    ): Promise<{
+      data?: { review?: { privacy?: unknown; attested?: unknown } }
+      error?: unknown
+      response?: { status: number }
+    }>
+  }
   session: {
     create(input: {
       directory?: string
@@ -1842,13 +1854,29 @@ function evidenceNotes(context: {
   ]
 }
 
-// The user config's hidden review block (VS-23d), from the engine's global config route. A read that fails or returns
-// nothing rejects the review: the block may be what holds it to zero data retention.
+// The user config's hidden review block (VS-23d), from the engine's global config route, with the privacy and
+// agreements zero data retention gives reviews (GET /zdr's `review`, which only ever raises the block's own). A read that
+// fails or returns nothing rejects the review: either may be what holds it to zero data retention. Only an engine from
+// before GET /zdr (404, or an HTML page in front of an older one) reads the block alone.
 async function userReviewSettings(client: ReviewClient) {
   if (!client.global) return undefined
   const result = await client.global.config.get()
   if (!result.data) throw new Error("Vector could not read your review settings, so it did not start the review.")
-  return result.data.review
+  if (!client.zdr) return result.data.review
+  const zdr = await client.zdr
+    .get(undefined, { throwOnError: false })
+    .catch((error: unknown) =>
+      error instanceof Error && /Server responded with text\/html/.test(error.message)
+        ? { response: { status: 404 } }
+        : { error },
+    )
+  if (zdr.response?.status === 404) return result.data.review
+  const review = "data" in zdr ? zdr.data?.review : undefined
+  if (!review || (review.privacy !== "zdr" && review.privacy !== "standard") || !Array.isArray(review.attested))
+    throw new Error("Vector could not read your zero data retention settings, so it did not start the review.")
+  // Only a raise is taken: the block's own privacy, malformed or not, is still read as mergeReviewConfig reads it.
+  if (review.privacy === "standard") return result.data.review
+  return { ...result.data.review, privacy: "zdr", zdrAttested: review.attested }
 }
 
 // VS-23d (SF-15): what the base's review.json may say when a pull request changes it, as texts for mergeReviewConfig's

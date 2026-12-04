@@ -710,6 +710,50 @@ export function showComputerRefusal(
       : {}),
   })
 }
+/** A Ready model the zero data retention banner offers as "Use {name}". */
+export type ZdrChoice = { providerID: string; modelID: string; name: string }
+
+/**
+ * Zero data retention for this composer (features/zdr/use-zdr.ts): why it refuses a model, the Ready models to offer
+ * in its place and Settings. The engine refuses every request it holds before anything is sent, whatever this says.
+ */
+export type ZdrSend = {
+  refusal: (model: { providerID: string; modelID: string }) => string | undefined
+  ready: (model: { providerID: string; modelID: string }) => readonly ZdrChoice[]
+  use: (model: ZdrChoice) => void
+  settings?: () => void
+}
+
+/**
+ * The engine's refusal of a prompt under zero data retention (400 with kind "ZeroDataRetention"), as the SDK threw it
+ * (packages/sdk/js/src/error-interceptor.ts keeps the body under `cause`) or as a result's error.
+ */
+export function zdrRefusal(err: unknown) {
+  const body =
+    err instanceof Error && err.cause && typeof err.cause === "object" && "body" in err.cause ? err.cause.body : err
+  if (!body || typeof body !== "object") return undefined
+  const refusal = body as { kind?: unknown; message?: unknown }
+  return refusal.kind === "ZeroDataRetention" && typeof refusal.message === "string" ? refusal.message : undefined
+}
+
+/**
+ * The banner a zero data retention refusal shows: the refusal, then "Use {model}" for up to three Ready models and
+ * Settings. The draft stays in the composer.
+ */
+export function showZdrRefusal(message: string, zdr?: ZdrSend, model?: { providerID: string; modelID: string }) {
+  const use = zdr?.use
+  const ready = use && model ? (zdr?.ready(model) ?? []).slice(0, 3) : []
+  return showToast({
+    title: "Zero data retention is on",
+    description: message,
+    variant: "error",
+    actions: [
+      ...ready.map((choice) => ({ label: `Use ${choice.name}`, onClick: () => use?.(choice) })),
+      ...(zdr?.settings ? [{ label: "Settings", onClick: zdr.settings }] : []),
+    ],
+  })
+}
+
 /**
  * Foreground subagents holding the open session's turn (5.I.1): a steer joins the run only when they finish their step,
  * so the composer says so. `promote` is Move to background for them, when the engine can move them.
@@ -767,6 +811,8 @@ type PromptSubmitInput = {
   openComputerSetup?: () => void
   /** Opens the model picker from the may-train refusal; the draft stays in the composer. */
   switchModel?: () => void
+  /** Zero data retention: a model it refuses keeps the draft in the composer, with Ready models to switch to. */
+  zdr?: () => ZdrSend | undefined
 }
 
 export function createPromptSubmit(input: PromptSubmitInput) {
@@ -1150,6 +1196,14 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     const researchSize = agent === RESEARCH ? sizeOf(input.researchDepth?.() ?? "auto") : undefined
     const researchScope = agent === RESEARCH ? input.researchScope?.() : undefined
 
+    // A shell command asks no model. Anything else to a model zero data retention refuses stays in the composer.
+    const zdr = mode === "shell" ? undefined : input.zdr?.()
+    const held = zdr?.refusal(model)
+    if (held) {
+      showZdrRefusal(held, zdr, model)
+      return
+    }
+
     // Section 1.4: Hands never sends the screen to a model that may train on prompts, and the engine withholds its tool
     // there, so the pill would do nothing. Routing picks such a model only when it is the one selected.
     if (marked && freeModelMayTrain(routed.model)) {
@@ -1518,7 +1572,10 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         if (sessionDirectory === projectDirectory && !steering) {
           sync().set("session_status", session.id, { type: "idle" })
         }
+        const refused = zdrRefusal(err)
         if (err instanceof ComputerSendGate.Refusal) showComputerRefusal(err, language.t, input.openComputerSetup)
+        // Zero data retention refused it before anything was saved or sent.
+        else if (refused) showZdrRefusal(refused, input.zdr?.(), model)
         // A prompt the engine refused is also the session's error, which the notifications show.
         else if (showSessionErrorOnce("reply", session.id, errorMessage(err)))
           showToast({

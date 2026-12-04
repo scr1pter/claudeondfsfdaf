@@ -22,6 +22,7 @@ export type SettingsTab =
   | "everywhere"
   | "shortcuts"
   | "github"
+  | "zdr"
 
 export type SettingsItem = {
   value: SettingsTab
@@ -254,6 +255,13 @@ export const settingsGroups: readonly SettingsGroup[] = [
         label: "Providers & keys",
         icon: "providers",
         keywords: ["api", "byok", "anthropic", "openai", "credentials"],
+      },
+      // Shown only when the engine reports zeroDataRetention (dialog-settings-v2.tsx).
+      {
+        value: "zdr",
+        label: "Zero data retention",
+        icon: "shield",
+        keywords: ["zero data retention", "zdr", "retention", "agreements", "addendum", "attestation"],
       },
       { value: "models", label: "Default models", icon: "models", keywords: ["llm", "model picker", "routing"] },
       {

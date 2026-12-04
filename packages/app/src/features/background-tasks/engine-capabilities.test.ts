@@ -80,6 +80,14 @@ describe("engine capabilities", () => {
     expect(NO_CAPABILITIES.codeReviewAfterTask).toBe(false)
   })
 
+  test("reads zero data retention as offered only for true, so an older engine hides its settings tab", () => {
+    expect(parseCapabilities({ zeroDataRetention: true }).zeroDataRetention).toBe(true)
+    for (const value of [undefined, null, false, 1, "true", {}, []])
+      expect(parseCapabilities({ zeroDataRetention: value }).zeroDataRetention).toBe(false)
+    expect(FLAGS).toContain("zeroDataRetention")
+    expect(NO_CAPABILITIES.zeroDataRetention).toBe(false)
+  })
+
   test("HTML, text, arrays and garbage read as every flag off", () => {
     for (const data of ["<!doctype html><html></html>", "ok", 42, null, undefined, [true], true])
       expect(parseCapabilities(data)).toEqual(NO_CAPABILITIES)

@@ -133,6 +133,10 @@ import type { Research } from "@vectordevai/schema/research"
 import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { useLocalStatus } from "@/features/local/use-local"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
+import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
+import { readyNow, refusalOf } from "@/components/settings-v2/zdr-model"
+import { ZDR_STICKY_METADATA } from "@vectordevai/core/review/session-admission"
 import "@/features/research/research.css"
 
 export type PromptInputState = ReturnType<typeof usePrompt>
@@ -690,6 +694,24 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const modeKey = () => props.controls.session.id ?? `new:${sdk().directory}`
   // Vector Local as the engine holds it, for the pill, the Mode menu and the image check on send.
   const localMode = useLocalStatus()
+  // Zero data retention as the engine holds it, for the chip, the banner and Send. A conversation that started under it
+  // stays under it (its `vector.zdr` metadata) after it is turned off.
+  const zdr = useZdrStatus({ directory: () => sdk().directory })
+  const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
+  const selectedKey = () => {
+    const current = props.controls.model.selection.current()
+    return current ? { providerID: current.provider.id, modelID: current.id } : undefined
+  }
+  // Why the selected model cannot be sent to under zero data retention: Send is off and the banner says why.
+  const zdrHeld = createMemo(() =>
+    store.mode === "shell" ? undefined : refusalOf(zdr.status(), zdrSticky(), selectedKey()),
+  )
+  const openZdrSettings = async () => {
+    const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+    void dialog.show(() => <DialogSettings section="zdr" />)
+  }
+  const useZdrModel = (model: { providerID: string; modelID: string }) =>
+    props.controls.model.selection.set({ providerID: model.providerID, modelID: model.modelID })
   // Where the engine says the selected model's requests go: on a server someone hosts (this computer, the user's network
   // or the Vector Local list) Fast is hidden, and a research cap is a step count only when the engine counts the
   // model's steps as having no per-token price.
@@ -1719,6 +1741,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       localMode: () => localMode.status()?.policy.enabled === true,
       openComputerSetup: setupComputer,
       switchModel: () => command.trigger("model.choose"),
+      zdr: () => {
+        const status = zdr.status()
+        if (!status) return undefined
+        return {
+          refusal: (model) => refusalOf(status, zdrSticky(), model),
+          ready: (model) => readyNow(status, model),
+          use: useZdrModel,
+          settings: () => void openZdrSettings(),
+        }
+      },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
         return freeModelTrainingGate({
@@ -2420,6 +2452,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       sessionID={props.controls.session.id}
                       sessionTitle={sessionTitle}
                     />
+                    <ZdrChip
+                      on={zdr.status()?.enabled === true}
+                      sticky={zdrSticky()}
+                      onOpen={() => void openZdrSettings()}
+                    />
                   </Show>
                 </div>
                 <Show when={micAvailable() && !listening() && !transcribing()}>
@@ -2480,7 +2517,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   <IconButton
                     data-action="prompt-submit"
                     type="submit"
-                    disabled={!working() && blank()}
+                    disabled={(!working() && blank()) || (!stopping() && !!zdrHeld())}
                     tabIndex={store.mode === "normal" ? undefined : -1}
                     icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                     variant="primary"
@@ -2689,7 +2726,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={!working() && blank()}
+                      disabled={(!working() && blank()) || (!stopping() && !!zdrHeld())}
                       tabIndex={store.mode === "normal" ? undefined : -1}
                       icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                       variant="primary"
@@ -2845,6 +2882,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                           sessionID={props.controls.session.id}
                           sessionTitle={sessionTitle}
                         />
+                        <ZdrChip
+                          on={zdr.status()?.enabled === true}
+                          sticky={zdrSticky()}
+                          onOpen={() => void openZdrSettings()}
+                        />
                       </Show>
                     </Show>
                   </div>
@@ -2854,6 +2896,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </Show>
         </Match>
       </Switch>
+      <Show when={zdrHeld()}>
+        {(message) => (
+          <ZdrBanner
+            message={message()}
+            ready={readyNow(zdr.status(), selectedKey())}
+            onUse={useZdrModel}
+            onSettings={() => void openZdrSettings()}
+          />
+        )}
+      </Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
         {(label) => (
           <div data-component="free-model-training-notice" class="px-3 pt-2 text-12-regular" role="note">

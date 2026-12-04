@@ -27,6 +27,9 @@ import { Dialog as DialogV2, DialogBody, DialogTitle } from "@vectordevai/ui/v2/
 import { useLanguage } from "@/context/language"
 import { decode64 } from "@/utils/base64"
 import { offInLocalProviders, type OffModel } from "@/features/local/local-model"
+import { pickerGroupLabel, pickerRows, type PickerRow } from "@/components/settings-v2/zdr-model"
+import { DialogZdrAgreement } from "@/features/zdr/attest-dialog"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useCodiumPurchase } from "@/components/codium-purchase"
 import { createPickerCurrent } from "./model-picker-state"
 import {
@@ -329,6 +332,74 @@ function OffInLocalGroup(props: { items: readonly (OffModel & { name: string })[
   )
 }
 
+/** The models zero data retention keeps out of the picker while it is on, each with why; none of them can be picked. */
+function useNotZdr(directory?: () => string | undefined) {
+  const reader = useZdrStatus({ directory })
+  const serverSync = useServerSync()
+  const dialog = useDialog()
+  return {
+    rows: createMemo(() => pickerRows(reader.status())),
+    /** "Needs your agreement" rows open the agreement dialog for their provider. */
+    agreement: (row: PickerRow, before?: () => void) => {
+      const client = reader.client()
+      if (!client) return
+      before?.()
+      const name = brandProviderName(row.providerID, serverSync().data.provider.all.get(row.providerID)?.name)
+      void dialog.show(() => (
+        <DialogZdrAgreement providerID={row.providerID} name={name} client={client} onDone={reader.set} />
+      ))
+    },
+  }
+}
+
+/** The collapsed "Not zero data retention (n)" group under the models, as the "Off in Vector Local" group is built. */
+function NotZdrGroup(props: { rows: readonly PickerRow[]; onAgreement: (row: PickerRow) => void }) {
+  const [open, setOpen] = createSignal(false)
+  return (
+    <Show when={props.rows.length > 0}>
+      <div data-model-section="not-zdr" data-component="model-not-zdr" class="flex flex-col">
+        <button
+          type="button"
+          data-slot="menu-v2-group-label"
+          data-action="model-not-zdr-toggle"
+          aria-expanded={open()}
+          class="flex w-full items-center gap-1.5 text-left"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span class="flex shrink-0 transition-transform" classList={{ "-rotate-90": !open() }} aria-hidden="true">
+            <Icon name="chevron-down" size="small" />
+          </span>
+          <span data-slot="model-section-name">{pickerGroupLabel(props.rows.length)}</span>
+        </button>
+        <Show when={open()}>
+          <For each={props.rows}>
+            {(row) => (
+              <button
+                type="button"
+                data-slot="model-not-zdr-row"
+                data-agreement={row.agreement ? "" : undefined}
+                aria-disabled={!row.agreement}
+                class="flex w-full flex-col gap-0.5 py-1.5 pr-3 pl-[34px] text-left"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => row.agreement && props.onAgreement(row)}
+              >
+                <span class="flex items-center gap-2 text-sm leading-5 text-v2-text-text-muted">
+                  <span class="truncate">{row.name}</span>
+                  <span data-slot="model-row-region">{row.short}</span>
+                </span>
+                <Show when={row.caption}>
+                  {(caption) => <span class="text-[11px] leading-4 text-v2-text-text-faint">{caption()}</span>}
+                </Show>
+              </button>
+            )}
+          </For>
+        </Show>
+      </div>
+    </Show>
+  )
+}
+
 function PickerEmpty(props: { term: string }) {
   const language = useLanguage()
   return (
@@ -387,6 +458,7 @@ export function ModelSelectorPopoverV2(props: {
   })
   const sections = picker.sections
   const offInLocal = useOffInLocal()
+  const notZdr = useNotZdr()
   const keys = () => picker.navigation().keys
   const uid = createUniqueId()
   // An unset or stale highlight (the list changed under it, or its section closed) falls back to the current model's
@@ -579,6 +651,12 @@ export function ModelSelectorPopoverV2(props: {
               </Show>
               <Show when={!store.search.trim()}>
                 <OffInLocalGroup items={offInLocal()} />
+                <Show when={!props.fixedCatalog}>
+                  <NotZdrGroup
+                    rows={notZdr.rows()}
+                    onAgreement={(row) => notZdr.agreement(row, () => setOpen(false))}
+                  />
+                </Show>
               </Show>
             </div>
           </ScrollView>
@@ -627,6 +705,7 @@ export const DialogSelectModelV2: Component<{ provider?: string; model?: ModelSt
   const picker = createModelSections({ model, provider: () => props.provider, search, now: () => now })
   const sections = picker.sections
   const offInLocal = useOffInLocal(directory)
+  const notZdr = useNotZdr(directory)
   // Navigation order is render order, as in the popover: every visible header and row, then Connect provider.
   const keys = () => picker.navigation().keys
   const uid = createUniqueId()
@@ -776,6 +855,7 @@ export const DialogSelectModelV2: Component<{ provider?: string; model?: ModelSt
             </Show>
             <Show when={!search().trim()}>
               <OffInLocalGroup items={offInLocal()} />
+              <NotZdrGroup rows={notZdr.rows()} onAgreement={(row) => notZdr.agreement(row)} />
             </Show>
           </div>
         </ScrollView>

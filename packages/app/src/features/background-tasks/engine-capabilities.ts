@@ -25,6 +25,8 @@ export const FLAGS = [
   "vectorscopeLocalFixes",
   "codeReviewAfterTask",
   "connections",
+  // Settings › Zero data retention and the GET /zdr the composer and the model picker read.
+  "zeroDataRetention",
 ] as const
 
 export type EngineFlag = (typeof FLAGS)[number]

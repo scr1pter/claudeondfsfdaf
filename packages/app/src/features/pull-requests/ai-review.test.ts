@@ -170,6 +170,8 @@ function fakeClient(
     uncommitted?: string // the engine's raw diff of the working tree
     // The engine's global config, for its review block: what GET /global/config returns, or a read that fails.
     global?: Record<string, unknown> | "fail" | "empty"
+    // GET /zdr: its answer, an engine from before it (404), or a read that fails.
+    zdr?: { review: Record<string, unknown> } | 404 | "fail"
   } = {},
 ) {
   const calls = {
@@ -227,6 +229,17 @@ function fakeClient(
                 if (options.global === "fail") throw new Error("The engine is not answering.")
                 return options.global === "empty" ? {} : { data: options.global as Record<string, unknown> }
               },
+            },
+          },
+        }
+      : {}),
+    ...(options.zdr
+      ? {
+          zdr: {
+            get: async () => {
+              if (options.zdr === "fail") return { error: new Error("The engine is not answering.") }
+              if (options.zdr === 404) return { error: "Not Found", response: { status: 404 } }
+              return { data: options.zdr as { review: Record<string, unknown> }, response: { status: 200 } }
             },
           },
         }
@@ -1435,6 +1448,25 @@ describe("review privacy and holdback on the desktop (VS-23d)", () => {
     expect(calls.create.map((call) => call.internal)).toEqual(["vectorscope.review"])
     expect(calls.prompt.length).toBeGreaterThan(0)
     for (const call of calls.prompt) expect(scopeOf(call)).toMatchObject({ privacy: "zdr" })
+  })
+
+  test("zero data retention's review policy (GET /zdr) raises every session to zdr; an older engine falls back", async () => {
+    const files = { "src/list.ts": HEAD, ".vector/review.json": '{"verify":"off"}' }
+    const raised = fakeClient({ files, global: { review: {} }, zdr: { review: { privacy: "zdr", attested: [] } } })
+    await run(raised.client)
+    expect(raised.calls.prompt.length).toBeGreaterThan(0)
+    for (const call of raised.calls.prompt) expect(scopeOf(call)).toMatchObject({ privacy: "zdr" })
+
+    const older = fakeClient({ files, global: { review: {} }, zdr: 404 })
+    await run(older.client)
+    expect(scopeOf(older.calls.prompt[0]!)?.privacy).toBeUndefined()
+
+    // A read that fails may be what holds the review to zero data retention, so the review does not start.
+    const failed = fakeClient({ files, global: { review: {} }, zdr: "fail" })
+    await expect(run(failed.client)).rejects.toThrow(
+      "Vector could not read your zero data retention settings, so it did not start the review.",
+    )
+    expect(failed.calls.create).toEqual([])
   })
 
   test("review.json's zdr alone asks for it too, and a model its names refuse is refused before any session", async () => {

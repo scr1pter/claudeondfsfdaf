@@ -4,7 +4,7 @@ import { filterSettingsGroups, isSettingsTab, settingsGroups, settingsItemCount 
 
 describe("settings registry", () => {
   test("keeps every settings page reachable", () => {
-    expect(settingsItemCount(settingsGroups)).toBe(21)
+    expect(settingsItemCount(settingsGroups)).toBe(22)
     expect(settingsGroups.flatMap((group) => group.items.map((item) => item.value))).toEqual([
       "account",
       "roadmap",
@@ -20,6 +20,7 @@ describe("settings registry", () => {
       "subagents",
       "computer",
       "providers",
+      "zdr",
       "models",
       "servers",
       "trust",
@@ -142,6 +143,16 @@ describe("settings registry", () => {
     for (const query of ["Vector Local", "ollama", "models you host", "network log", "what Vector sent", "web access"])
       expect(filterSettingsGroups(query).flatMap((group) => group.items.map((item) => item.value))).toEqual(["local"])
     expect(isSettingsTab("local")).toBe(true)
+  })
+
+  test("puts Zero data retention right after Providers, with a shield, found by what people call it", () => {
+    const agents = settingsGroups.find((group) => group.title === "Agents & environment")!.items
+    const index = agents.findIndex((item) => item.value === "zdr")
+    expect(agents[index - 1]?.value).toBe("providers")
+    expect(agents[index]).toMatchObject({ label: "Zero data retention", icon: "shield" })
+    for (const query of ["zero data retention", "ZDR", "retention", "agreements", "addendum"])
+      expect(filterSettingsGroups(query).flatMap((group) => group.items.map((item) => item.value))).toEqual(["zdr"])
+    expect(isSettingsTab("zdr")).toBe(true)
   })
 
   test("finds spend limits by budget vocabulary", () => {
