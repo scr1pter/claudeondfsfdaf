@@ -79,10 +79,13 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
           <p>
             While Vector Local is on, the agent's shell commands run in Vector's sandbox on macOS, and on Linux where
             bubblewrap can start one, so they cannot change Vector's config, its record of what you confirmed, the
-            programs and files Vector keeps in its cache folder, or company policy. Vector does not run a command the
+            programs and files Vector keeps in its cache folder, or company policy. Nor can they add a program to a
+            folder on your PATH inside a package cache, such as <code>~/.cargo/bin</code> or <code>~/.bun/bin</code>,
+            so <code>cargo install</code> or <code>bun add -g</code> fails there. Vector does not run a command the
             sandbox cannot wrap. It keeps two copies of that record and writes back one that is removed, so a removed
-            copy never turns Vector Local off. On Windows, and on Linux without a bubblewrap that works, shell commands
-            run without the sandbox as before, except with Web access None, where Vector does not run them.
+            copy never turns Vector Local off. On Linux, Vector uses only a bubblewrap that root owns, outside package
+            caches and temporary folders. On Windows, and on Linux without a bubblewrap that works, shell commands run
+            without the sandbox as before, except with Web access None, where Vector does not run them.
           </p>
           <p>
             In the sandbox, commands cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and

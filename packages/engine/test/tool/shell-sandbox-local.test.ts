@@ -419,8 +419,13 @@ describe("the shell sandbox while Vector Local is on", () => {
         const dir = yield* tmpdirScoped()
         yield* local("ask")
         const tool = yield* shell().pipe(provideInstance(dir))
-        // As under Ubuntu's AppArmor limit on unprivileged user namespaces, or in a container without them.
-        const folder = mkdtempSync(path.join(os.tmpdir(), "vector-broken-bwrap-"))
+        // As under Ubuntu's AppArmor limit on unprivileged user namespaces, or in a container without them. Only root's
+        // own bubblewrap outside the temporary folder counts as installed, so where the tests run as root it goes in
+        // /var/tmp. Elsewhere it is one a command could have put there, which is never taken for bubblewrap.
+        const temporary = realpathSync(os.tmpdir())
+        const base = process.getuid?.() === 0 && existsSync("/var/tmp") ? realpathSync("/var/tmp") : temporary
+        const installed = base !== temporary
+        const folder = mkdtempSync(path.join(base, "vector-broken-bwrap-"))
         writeFileSync(
           path.join(folder, "bwrap"),
           "#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
@@ -434,7 +439,7 @@ describe("the shell sandbox while Vector Local is on", () => {
           }),
           () =>
             Effect.gen(function* () {
-              expect(Sandbox.sandboxAvailability().supported).toBe(true)
+              expect(Sandbox.sandboxAvailability().supported).toBe(installed)
               expect(Sandbox.sandboxStarts()).toBe(false)
               expect(Sandbox.localSandbox()).toBe(false)
               return yield* tool
