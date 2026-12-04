@@ -7,7 +7,7 @@ import { Installation } from "@/installation"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Redaction } from "@vectordevai/core/redaction"
-import { Effect, Queue, Schema } from "effect"
+import { Effect, Option, Queue, Schema } from "effect"
 import { omit } from "remeda"
 import * as Stream from "effect/Stream"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
@@ -21,6 +21,7 @@ import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "@vectordevai/server/request-owner"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
 import { ZdrState } from "@/zdr/state"
+import { SessionV2 } from "@vectordevai/core/session"
 
 function eventData(data: unknown): Sse.Event {
   return {
@@ -116,11 +117,23 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const config = yield* Config.Service
     const installation = yield* Installation.Service
     const bridge = yield* EffectBridge.make()
+    // The server's routes give the V2 sessions; a host of these routes alone runs none.
+    const sessions = yield* Effect.serviceOption(SessionV2.Service)
     // A change to zero data retention, made here or by hand, reloads the idle instances, as a config update does, so
-    // their providers, models and tools are built under the policy now in effect.
+    // their providers, models and tools are built under the policy now in effect. A V2 session's drain sends through
+    // @vectordevai/llm, which zero data retention cannot hold yet (F1), and a reload waits for it to finish, so while it
+    // is on every drain already running is stopped first, before its next provider turn.
     yield* Effect.acquireRelease(
       Effect.sync(() =>
-        ZdrState.subscribe(() => bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))),
+        ZdrState.subscribe((policy) =>
+          bridge.fork(
+            Effect.gen(function* () {
+              if (policy.enabled && Option.isSome(sessions))
+                yield* Effect.forEach(yield* sessions.value.active, sessions.value.interrupt, { discard: true })
+              yield* disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true })
+            }),
+          ),
+        ),
       ),
       (stop) => Effect.sync(stop),
     )

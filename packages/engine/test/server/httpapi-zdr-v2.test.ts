@@ -29,7 +29,7 @@ import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, provideInstanceEffect, tmpdirScoped } from "../fixture/fixture"
 import { TestLLMServer } from "../lib/llm-server"
 import { testProviderConfig } from "../lib/test-provider"
-import { testEffect } from "../lib/effect"
+import { pollWithTimeout, testEffect } from "../lib/effect"
 import { setZdr } from "../lib/zdr"
 import { httpApiLayer, request } from "./httpapi-layer"
 
@@ -203,6 +203,37 @@ describe("the V2 session API under zero data retention", () => {
       expect(yield* desktop.llm.calls).toBe(0)
     }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
   )
+
+  it.live("turning it on stops a drain already running", () =>
+    Effect.gen(function* () {
+      const desktop = yield* project
+      const plain = yield* desktop.create()
+      yield* desktop.llm.hang
+      expect((yield* send(desktop.at(`/api/session/${plain}/prompt`), { prompt: { text: "hello" } })).status).toBe(200)
+      yield* pollWithTimeout(
+        desktop.llm.calls.pipe(Effect.map((calls) => (calls > 0 ? calls : undefined))),
+        "The drain never reached the model.",
+      )
+      // A free-models resume answers that the session is busy while its drain runs. Each try sends a new request.
+      const resume = Effect.suspend(() =>
+        send(desktop.at(`/api/session/${plain}/free-models/resume`), { messageID: "msg_zdr", modelID: "test-model" }),
+      ).pipe(Effect.flatMap((response) => response.json))
+      const busy = {
+        _tag: "InvalidRequestError",
+        message: "This session is busy. Wait for the current turn to finish.",
+      }
+      expect(yield* resume).toMatchObject(busy)
+
+      setZdr({ enabled: true })
+      // Turned off again at once, so the resume is admitted and can say whether the drain still runs.
+      setZdr({ enabled: false })
+      yield* pollWithTimeout(
+        resume.pipe(Effect.map((json) => (JSON.stringify(json).includes(busy.message) ? undefined : json))),
+        "The drain kept running after zero data retention was turned on.",
+      )
+      expect(yield* desktop.llm.calls).toBe(1)
+    }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
+  )
 })
 
 describe("sharing under zero data retention", () => {
@@ -244,6 +275,13 @@ describe("sharing under zero data retention", () => {
       const held = yield* desktop.create()
       yield* desktop.mark(held)
       yield* refusesSharing(desktop.at, held)
+      // A review session's own policy leaves sharing as it was, but not once it has sent under zero data retention.
+      const review = yield* desktop.create({
+        title: "Vectorscope review · #7 · review",
+        internal: "vectorscope.review",
+      })
+      yield* desktop.mark(review)
+      yield* refusesSharing(desktop.at, review)
     }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
   )
 

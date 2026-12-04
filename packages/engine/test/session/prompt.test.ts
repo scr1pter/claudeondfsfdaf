@@ -6372,3 +6372,37 @@ it.instance(
     }),
   { trusted: true },
 )
+
+it.instance(
+  "a child made before its parent sent under zero data retention is held when it runs again",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(zdrConfig)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const parts = [{ type: "text" as const, text: "hello" }]
+      const parent = yield* sessions.create({ title: "Parent" })
+      const child = yield* sessions.create({ parentID: parent.id, title: "Child" })
+      yield* prompt.prompt({ sessionID: child.id, model: ref, noReply: true, parts })
+      yield* zdrOn
+      yield* prompt.prompt({ sessionID: parent.id, model: ref, noReply: true, parts })
+      setZdr({ enabled: false })
+      expect(ReviewRoutes.held(parent.id)).toBe(true)
+      expect(ZdrState.sticky((yield* sessions.get(child.id)).metadata)).toBe(false)
+
+      // The parent's task tool resumes the child with what the parent holds: a model zero data retention refuses is
+      // refused before anything is saved.
+      expect(
+        zdrRefusal(yield* prompt.prompt({ sessionID: child.id, model: acme, noReply: true, parts }).pipe(Effect.exit)),
+      ).toBeDefined()
+      expect(yield* sessions.messages({ sessionID: child.id })).toHaveLength(1)
+
+      // Its run is held and marks it, so the transport decides each of its calls.
+      yield* llm.text("ok")
+      const answer = yield* prompt.loop({ sessionID: child.id })
+      expect(answer.info.role === "assistant" && answer.info.error).toBeFalsy()
+      expect(ReviewRoutes.held(child.id)).toBe(true)
+      expect(ZdrState.sticky((yield* sessions.get(child.id)).metadata)).toBe(true)
+    }),
+  { trusted: true },
+)

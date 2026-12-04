@@ -99,6 +99,7 @@ export function refresh() {
   state.unreadable = read.unreadable
   const policy = current()
   ChildEnvironment.inheritZdr(policy.enabled)
+  ReviewSessionAdmission.holdEverySession(policy.enabled)
   const heard = JSON.stringify(policy)
   const changed = state.heard !== undefined && heard !== state.heard
   state.heard = heard

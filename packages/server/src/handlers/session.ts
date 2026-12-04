@@ -31,6 +31,8 @@ import { AbsolutePath } from "@vectordevai/core/schema"
 import { isHelperName } from "@vectordevai/core/session/helper"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import { Database } from "@vectordevai/core/database/database"
+import { PublicSessionShare } from "@vectordevai/core/public-session-share"
 import {
   allowsSession,
   guestWorkspaceDirectory,
@@ -58,6 +60,7 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
     const session = yield* SessionV2.Service
     const guard = yield* SpendGuard.Service
     const audience = yield* SessionAudience.Service
+    const database = yield* Database.Service
     // The per-request audience checks use the instance these routes were built with, so a host serving them (the CLI
     // server, the embedded SDK) has nothing more to provide per request.
     const withAudience = Effect.provideService(SessionAudience.Service, audience)
@@ -105,10 +108,12 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       if (refusal) return yield* new ForbiddenError({ message: refusal.message })
     })
     // A share link stores the conversation on Vector's servers, so a session zero data retention holds is not shared.
-    // A review session's own policy leaves sharing as it was.
+    // A review session's own policy leaves sharing as it was, but a review that has sent under zero data retention
+    // carries its mark, which holds it like any other session (PublicSessionShare.zdrHeld).
     const refuseHeldShare = Effect.fn("SessionHttpApi.refuseHeldShare")(function* (sessionID: SessionV2.ID) {
       const refusal = yield* heldRefusal(sessionID)
-      if (refusal && !refusal.review) return yield* new ForbiddenError({ message: ZdrCopy.SHARE })
+      if ((refusal && !refusal.review) || (yield* PublicSessionShare.zdrHeld(database.db, sessionID)))
+        return yield* new ForbiddenError({ message: ZdrCopy.SHARE })
     })
 
     // Whether the principal may open a session by its ID; a session that cannot be read is never allowed.

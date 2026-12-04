@@ -29,6 +29,8 @@ import { testEffect } from "./lib/effect"
 import { tmpdir } from "./fixture/tmpdir"
 import { adjust } from "effect/testing/TestClock"
 import { ComputerScreenshots } from "../src/util/computer-screenshots"
+import { ReviewSessionAdmission } from "../src/review/session-admission"
+import { ZdrCopy } from "../src/zdr/copy"
 
 const token = `vct_${Buffer.from(JSON.stringify({ sub: "synthetic-owner" })).toString("base64url")}.synthetic`
 const source: PublicSession.Archive = {
@@ -1872,6 +1874,61 @@ it.effect("automatic publication requires account consent for future updates", (
     yield* service.unshare(session.sessionID)
     yield* service.publish({ ...publish(session.sessionID), remember: true })
     expect((yield* service.auto(next))?.url).toMatch(/^https:\/\/vectordev.ai\/s\//)
+  }),
+)
+
+it.effect("zero data retention keeps a held conversation off Vector's servers, live updates included", () =>
+  Effect.gen(function* () {
+    const shares = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const { db } = yield* Database.Service
+    // Background work runs on real promises once the test clock moves; this gives an upload time to start.
+    const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    const session = yield* setup
+    yield* shares.publish({ ...publish(session.sessionID), remember: true })
+    const sent = remote.requests.length
+
+    // While it is on for this computer, a live update uploads nothing, nor does a flush or an automatic share.
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => ReviewSessionAdmission.holdEverySession(true)),
+      () =>
+        Effect.gen(function* () {
+          yield* edit(session.sessionID, "Question while held")
+          yield* adjust("1 second")
+          yield* settle
+          expect(remote.requests).toHaveLength(sent)
+          expect(yield* shares.flush(session.sessionID).pipe(Effect.flip)).toMatchObject({
+            code: "INVALID",
+            message: ZdrCopy.SHARE,
+          })
+          expect(yield* shares.auto(yield* setup)).toBeUndefined()
+          expect(remote.requests).toHaveLength(sent)
+        }),
+      () => Effect.sync(() => ReviewSessionAdmission.holdEverySession(false)),
+    )
+    // Once it is off, the share's live updates go on.
+    yield* edit(session.sessionID)
+    yield* adjust("1 second")
+    yield* until(Effect.sync(() => remote.requests.length > sent))
+
+    // A session that has sent under it carries its mark, which holds it after it is turned off.
+    yield* db
+      .update(SessionTable)
+      .set({ metadata: { [ReviewSessionAdmission.ZDR_STICKY_METADATA]: { since: 1 } } })
+      .where(eq(SessionTable.id, session.sessionID))
+      .run()
+      .pipe(Effect.orDie)
+    const updated = remote.requests.length
+    yield* edit(session.sessionID, "Question after it sent under it")
+    yield* adjust("1 second")
+    yield* settle
+    expect(remote.requests).toHaveLength(updated)
+    expect(yield* shares.flush(session.sessionID).pipe(Effect.flip)).toMatchObject({ message: ZdrCopy.SHARE })
+    expect(yield* shares.publish(publish(session.sessionID)).pipe(Effect.flip)).toMatchObject({
+      message: ZdrCopy.SHARE,
+    })
+    expect(remote.requests).toHaveLength(updated)
+    expect(JSON.stringify([...remote.snapshots.values()])).not.toContain("Question after it sent under it")
   }),
 )
 

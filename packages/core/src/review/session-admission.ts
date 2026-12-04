@@ -5,6 +5,7 @@
 // `vectorscope.*` session while its review policy is "zdr". The engine answers through this port. A host without it
 // cannot read the review policy, so it refuses review sessions only: it has no zero data retention of its own.
 import { Context, Effect } from "effect"
+import { ZdrPolicy } from "../zdr/policy"
 
 export interface Interface {
   /**
@@ -38,6 +39,20 @@ export const GLOBAL_REFUSAL =
 /** The V2 session API's refusal of a session that has sent under zero data retention, after it was turned off. */
 export const STICKY_REFUSAL =
   "This conversation ran under zero data retention, and this session API can't hold to it yet. Nothing was sent. Continue it in the Vector app or terminal."
+
+// Zero data retention for this computer as the engine last applied it (engine zdr/state.ts), for core code that cannot
+// reach this port, such as a share link's live updates, which store the conversation on Vector's servers.
+const computer = { held: false }
+
+/** The engine sets whether zero data retention is on for this computer, each time the policy in effect changes. */
+export function holdEverySession(enabled: boolean) {
+  computer.held = enabled
+}
+
+/** Whether zero data retention is on for this computer: as the engine last set it, or as VECTOR_ZDR raises it. */
+export function everySessionHeld() {
+  return computer.held || ZdrPolicy.effective(undefined, ZdrPolicy.OFF, process.env).enabled
+}
 
 export function isReviewSession(internal: string | undefined) {
   return internal?.startsWith("vectorscope.") === true

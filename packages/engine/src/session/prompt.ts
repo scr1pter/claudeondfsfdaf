@@ -1821,6 +1821,17 @@ const layer = Layer.effect(
         .pipe(Effect.orDie)
     })
 
+    // Whether zero data retention holds a session: it is on, or the session or one above it has sent under it. A child
+    // made before its parent first sent under it has no mark of its own (Session.create copies the parent's), and the
+    // parent's task tool may resume it with what the parent holds, so the sessions above it are read too.
+    const zdrHeld = (info: Session.Info): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata)) return true
+        if (!info.parentID) return false
+        const parent = yield* sessions.get(info.parentID).pipe(Effect.option)
+        return Option.isSome(parent) && (yield* zdrHeld(parent.value))
+      })
+
     const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (
       input: PromptInput,
       options?: PromptOptions,
@@ -1867,11 +1878,11 @@ const layer = Layer.effect(
           return yield* Effect.fail(error)
         }
       }
-      // Before anything is saved: while zero data retention is on, or once this session has sent under it (sticky),
-      // every named model must be on a route the route rules allow under the agreements in effect, decided as the
+      // Before anything is saved: while zero data retention is on, or once this session or one above it has sent under
+      // it, every named model must be on a route the route rules allow under the agreements in effect, decided as the
       // transport decides each call (ReviewRoutes.hold), or the prompt is refused. The first prompt it lets through
       // marks the session, which then stays held.
-      if (ReviewRoutes.held(input.sessionID) || ZdrState.sticky(current.metadata)) {
+      if (yield* zdrHeld(current)) {
         const policy = { privacy: "zdr" as const, attested: ZdrState.current().attested }
         const decided = yield* Effect.forEach(named, (item) =>
           ReviewRoutes.decide(provider, { providerID: item.providerID, modelID: item.modelID }, policy).pipe(
@@ -2778,8 +2789,8 @@ const layer = Layer.effect(
           throw new ReviewContextUnavailable("Compaction would discard the provided review context.")
         // Zero data retention holds every call of this run while it is on, and of a session that has sent under it even
         // once it is off: registered on every step, so the hold follows the session's mark, and a session that first
-        // sends now is marked.
-        if (ReviewRoutes.held(sessionID) || ZdrState.sticky(session.metadata)) yield* stick(sessionID)
+        // sends now, or whose parent has sent under it, is marked.
+        if (yield* zdrHeld(session)) yield* stick(sessionID)
         // VS-23d (SF-15): a recorded review hold still requires a live ZDR policy after cache eviction or restart.
         // The desktop's HTTP prompt can adopt the policy. A command or summary cannot.
         const recordedHold = session.metadata?.[ReviewSessionAdmission.ZDR_METADATA] === true
