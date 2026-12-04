@@ -85,6 +85,8 @@ interface Setup {
   projectVectorscope?: { model?: string; variant?: string }
   globalModel?: string
   globalReview?: { inversion?: string; alternateModel?: string }
+  /** The review agent in the global config alone, as Settings > Vector Local writes its role. */
+  globalAgent?: { model?: string }
   projectModel?: string
   /** Provider options by provider ID, as getProvider gives them (VS-23b reads the base URL there). */
   options?: Record<string, Record<string, unknown>>
@@ -162,7 +164,14 @@ const services = (setup: Setup) =>
         Effect.succeed({
           ...(setup.globalModel ? { model: setup.globalModel } : {}),
           ...(setup.globalReview ? { review: setup.globalReview } : {}),
-          ...(setup.vectorscope ? { agent: { vectorscope: setup.vectorscope } } : {}),
+          ...(setup.vectorscope || setup.globalAgent
+            ? {
+                agent: {
+                  ...(setup.vectorscope ? { vectorscope: setup.vectorscope } : {}),
+                  ...(setup.globalAgent ? { review: setup.globalAgent } : {}),
+                },
+              }
+            : {}),
         }),
     }),
     // The catalog lists acme and anthropic, whose key is not set in these tests; "retired" is in no catalog.
@@ -854,6 +863,12 @@ localAuthors.live(
         },
       )
       expect(changedPrimary.inversion).toBeUndefined()
+      // A review role cleared in Settings is saved as "", which leaves the review to the owner's model, as unset does.
+      const cleared = yield* resolve(
+        { ...normal, author: proof },
+        { ...setup, agent: { model: "" }, globalAgent: { model: "" } },
+      )
+      expect(cleared).toMatchObject({ providerID: "openai", modelID: "gpt", inversion: { privacy: "zdr" } })
       expect(yield* resolve(normal, setup)).toEqual(yield* resolve(normal, {}))
       expect(
         yield* resolve({ ...normal, author: proof }, { ...setup, globalReview: { alternateModel: "openai/gpt" } }),

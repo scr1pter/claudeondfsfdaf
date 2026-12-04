@@ -674,29 +674,39 @@ export function roleLocked(role: Role, policy: Pick<Policy, "lock" | "locked_key
   return policy.lock && policy.locked_keys.includes(ROLE_KEYS[role])
 }
 
-/** Each role's model in a config, as provider/model, or undefined when the config leaves it to the session's model. */
+/**
+ * Each role's model in a config, as provider/model, or undefined when the config leaves it to the session's model. A
+ * cleared role is saved as "", which the engine reads as unset too.
+ */
 export function configRoles(config: Pick<Config, "model" | "small_model" | "agent"> | undefined) {
   return Object.fromEntries(
     ROLES.map((role) => {
-      if (role.id === "agent") return [role.id, config?.model]
-      if (role.id === "small") return [role.id, config?.small_model]
-      return [role.id, config?.agent?.[ROLE_AGENTS[role.id]!]?.model]
+      if (role.id === "agent") return [role.id, config?.model || undefined]
+      if (role.id === "small") return [role.id, config?.small_model || undefined]
+      return [role.id, config?.agent?.[ROLE_AGENTS[role.id]!]?.model || undefined]
     }),
   ) as Partial<Record<Role, string>>
 }
 
-/** The global config change that gives each role its model. A role left out is not changed. */
-export function rolesPatch(roles: Partial<Record<Role, string>>): Config {
+/**
+ * The global config change that gives each role its model. A role left out or blank is not changed, so the setup
+ * wizard's blank roles keep what Settings chose; null clears it. The engine merges a change into the file and a request
+ * cannot carry undefined, so a clear is written as "", which the engine reads as unset.
+ */
+export function rolesPatch(roles: Partial<Record<Role, string | null>>): Config {
+  const value = (role: Role) => (roles[role] === null ? "" : roles[role] || undefined)
   const agents = Object.fromEntries(
     ROLES.flatMap((role) => {
-      const model = roles[role.id]
+      const model = value(role.id)
       const agent = ROLE_AGENTS[role.id]
-      return model && agent ? [[agent, { model }]] : []
+      return model !== undefined && agent ? [[agent, { model }]] : []
     }),
   )
+  const model = value("agent")
+  const small = value("small")
   return {
-    ...(roles.agent ? { model: roles.agent } : {}),
-    ...(roles.small ? { small_model: roles.small } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(small !== undefined ? { small_model: small } : {}),
     ...(Object.keys(agents).length ? { agent: agents } : {}),
   }
 }
