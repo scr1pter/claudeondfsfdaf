@@ -13,7 +13,7 @@ export type Harness = {
   root: string
   /** The temporary git project made for the run. */
   project: string
-  /** Engine, app and model server logs, kept after the run. */
+  /** Engine, app and model server logs, kept until the next run starts. */
   logs: string
 }
 

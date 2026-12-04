@@ -1,7 +1,7 @@
 import path from "node:path"
-import { test as base, expect, type Locator, type Page } from "@playwright/test"
+import { test as base, expect, type Locator, type Page, type Request } from "@playwright/test"
 import { createProject, harness, type EngineChange } from "./harness"
-import type { Hit, Reply } from "./model-server"
+import { lastUserText, type Hit, type Reply } from "./model-server"
 
 export { expect }
 export { harness, README } from "./harness"
@@ -13,7 +13,14 @@ type Fixtures = {
   /** `show` keeps the first-run checklist; `dismiss` (the default) closes it whenever it covers the app. */
   firstRun: "show" | "dismiss"
   /**
-   * Uncaught errors the page threw. The test fails if any are left at its end; a spec that expects one removes it.
+   * Entries of `pageErrors` a spec expects, each pattern under the reason it is not a failure:
+   * `test.use({ allowedErrors: { "why": /pattern/ } })`. A record, as Playwright would read an array of two as a
+   * value and its fixture options.
+   */
+  allowedErrors: Record<string, RegExp>
+  /**
+   * What went wrong in the page: uncaught errors, console errors, and engine responses with status 400 or more. The
+   * test fails if any that `allowedErrors` does not match are left at its end; a spec that expects one removes it.
    */
   pageErrors: string[]
   /** Closes the first-run checklist whenever it covers the app, unless `firstRun` is `show`. */
@@ -23,20 +30,47 @@ type Fixtures = {
 export const test = base.extend<Fixtures>({
   baseURL: async ({}, use) => use(harness().app),
   firstRun: ["dismiss", { option: true }],
-  model: [
-    async ({}, use) => {
-      const model = modelServer()
-      await model.reset()
-      await use(model)
+  allowedErrors: [{}, { option: true }],
+  // Set up before `model`, so it is torn down after it: an error while the model fixture waits for the engine to go
+  // quiet still fails the test.
+  pageErrors: [
+    async ({ page, allowedErrors }, use) => {
+      const errors: string[] = []
+      const engine = harness().engine
+      page.on("pageerror", (error) => errors.push(`page error: ${error.stack ?? error.message}`))
+      page.on("console", (message) => {
+        if (message.type() !== "error") return
+        const at = message.location().url
+        errors.push(`console error: ${message.text()}${at ? ` (${at})` : ""}`)
+      })
+      page.on("response", (response) => {
+        if (response.status() < 400 || !response.url().startsWith(engine)) return
+        errors.push(
+          `engine ${response.status()}: ${response.request().method()} ${response.url().slice(engine.length)}`,
+        )
+      })
+      await use(errors)
+      expect(
+        errors.filter((error) => !Object.values(allowedErrors).some((pattern) => pattern.test(error))),
+        "errors in the page, or engine responses with an error status",
+      ).toEqual([])
     },
     { auto: true },
   ],
-  pageErrors: [
+  model: [
+    // Takes `page` only to be torn down before it, so its teardown starts as soon as the test body ends.
     async ({ page }, use) => {
-      const errors: string[] = []
-      page.on("pageerror", (error) => errors.push(error.stack ?? error.message))
-      await use(errors)
-      expect(errors, "uncaught errors in the page").toEqual([])
+      const model = modelServer()
+      await model.reset()
+      await use(model)
+      const ended = Date.now()
+      await model.settle()
+      // A turn after the test is the engine still working on it, and would take a reply the next test queues.
+      const late = (await model.hits()).filter((hit) => hit.kind === "chat" && hit.at >= ended)
+      expect(
+        late.map((hit) => `${hit.source} reply to: ${lastUserText(hit.body).slice(0, 120)}`),
+        `chat requests that reached the model after the test ended, on ${page.url()}`,
+      ).toEqual([])
     },
     { auto: true },
   ],
@@ -66,22 +100,39 @@ export function modelServer(url = harness().model) {
     return response.json()
   }
   const hits = (): Promise<Hit[]> => control("hits")
+  const state = (): Promise<{ pending: number; hits: number; open: number }> => control("state")
+  // Quiet once no reply is streaming and no request has arrived for a second.
+  const settle = async (deadline: number, count = -1, since = Date.now()): Promise<void> => {
+    const now = await state()
+    const busy = now.open > 0 || now.hits !== count
+    if (!busy && Date.now() - since >= 1_000) return
+    if (Date.now() > deadline)
+      throw new Error(
+        `The engine was still talking to the model after the test: ${now.open} replies streaming, ${now.hits} requests`,
+      )
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    return settle(deadline, now.hits, busy ? Date.now() : since)
+  }
   return {
-    /** Replies the model gives, in order, to the requests that match them (title requests never take one). */
+    /** Replies the model gives, in order, to the turns that match them. Title and helper requests never take one. */
     queue: (...replies: Reply[]) => control("queue", "POST", replies),
     text: (text: string) => control("queue", "POST", [{ text }]),
     /** A reply that calls one tool, then the text the model answers once the engine sends the tool's result. */
     tool: (name: string, input: unknown, then = "Done.") =>
       control("queue", "POST", [{ tools: [{ name, input }] }, { text: then }]),
     error: (status: number, body?: unknown) => control("queue", "POST", [{ error: { status, body } }]),
-    /** What every request nothing queued matches gets, until the next reset. */
+    /** What every turn nothing queued matches gets, until the next reset. */
     setDefault: (reply: Reply) => control("default", "PUT", reply),
+    /** What every helper request (one that offers no tools) gets, until the next reset. Empty text by default. */
+    setHelper: (reply: Reply) => control("helper", "PUT", reply),
     setTitle: (text: string) => control("title", "PUT", { text }),
-    /** Every request the engine sent, title requests included, oldest first. */
+    /** Every request the engine sent, title and helper requests and subagent turns included, oldest first. */
     hits,
-    /** The conversation requests alone, oldest first. */
-    chats: async () => (await hits()).filter((hit) => hit.kind === "chat"),
-    pending: async (): Promise<number> => (await control("state")).pending,
+    /** The turns of the sessions a spec drives, oldest first: no title or helper request, no subagent's turn. */
+    chats: async () => (await hits()).filter((hit) => hit.kind === "chat" && !hit.parent),
+    pending: async () => (await state()).pending,
+    /** Waits until no reply is streaming and no request has arrived for a second; fails after 15 seconds. */
+    settle: () => settle(Date.now() + 15_000),
     reset: () => control("reset", "POST"),
   }
 }
@@ -160,6 +211,38 @@ export async function answerPermission(page: Page, answer: "once" | "always" | "
   const label = { once: "Allow once", always: "Allow always", deny: "Deny" }[answer]
   await dock.getByRole("button", { name: label, exact: true }).click()
   await expect(dock).toBeHidden()
+}
+
+/**
+ * Follows the page's requests to the engine from now on. `settled()` waits until none has been in flight for half a
+ * second, so whatever their answers show is on screen. Event streams, which stay open, do not count.
+ */
+export function engineRequests(page: Page) {
+  const engine = harness().engine
+  const open = new Set<Request>()
+  const changed = { at: Date.now() }
+  const done = (request: Request) => {
+    if (open.delete(request)) changed.at = Date.now()
+  }
+  page.on("request", (request) => {
+    if (!request.url().startsWith(engine)) return
+    open.add(request)
+    changed.at = Date.now()
+  })
+  page.on("response", (response) => {
+    if (response.headers()["content-type"]?.startsWith("text/event-stream")) done(response.request())
+  })
+  page.on("requestfinished", done)
+  page.on("requestfailed", done)
+  return {
+    settled: () =>
+      expect
+        .poll(() => open.size === 0 && Date.now() - changed.at >= 500, {
+          message: "engine requests still in flight",
+          intervals: [100],
+        })
+        .toBe(true),
+  }
 }
 
 /** Opens Settings from the page's Settings button, then `tab` when given; returns the Settings dialog. */

@@ -19,10 +19,18 @@ export type Reply = {
 }
 
 export type Hit = {
-  /** Title requests are answered with the title text and never take a queued reply. */
-  kind: "title" | "chat"
-  /** Where the answer came from: the queue, or the default reply when nothing queued matched. */
-  source: "title" | "queue" | "default"
+  /**
+   * `chat` is a turn of a session: the request offers the agent's tools. `helper` is a request the engine makes on a
+   * session's behalf that offers none (memory, skill drafts, compaction), `title` the title helper's. Only chat turns
+   * take queued replies; helpers get the helper reply, titles the title text.
+   */
+  kind: "title" | "helper" | "chat"
+  /** Where the answer came from: the queue, the default reply when nothing queued matched, or the helper or title text. */
+  source: "title" | "helper" | "queue" | "default"
+  /** The session the request is for, from its X-Session-Id header. */
+  session?: string
+  /** For a subagent's session, the session that started it. */
+  parent?: string
   body: Record<string, unknown>
   at: number
 }
@@ -30,6 +38,8 @@ export type Hit = {
 const initial = () => ({
   queue: [] as Reply[],
   fallback: { text: "Scripted default reply." } as Reply,
+  // Empty: a memory or skill helper finds nothing to keep in it.
+  helper: { text: "" } as Reply,
   title: "Acceptance session",
   hits: [] as Hit[],
 })
@@ -37,21 +47,34 @@ const initial = () => ({
 export function startModelServer(port = 0) {
   const state = initial()
   let calls = 0
+  // Replies still streaming. Not reset with the rest: a stream outlives the test that started it.
+  let open = 0
 
-  const complete = (body: Record<string, unknown>) => {
-    if (JSON.stringify(body.messages ?? "").includes("Generate a title for this conversation")) {
-      state.hits.push({ kind: "title", source: "title", body, at: Date.now() })
-      return stream({ text: state.title })
-    }
+  const complete = (request: Request, body: Record<string, unknown>) => {
+    const answer = pick(body)
+    const session = request.headers.get("x-session-id") ?? undefined
+    const parent = request.headers.get("x-parent-session-id") ?? undefined
+    state.hits.push({ kind: answer.kind, source: answer.source, session, parent, body, at: Date.now() })
+    // One line per request in model.log, for reading a failed run.
+    console.log(JSON.stringify({ kind: answer.kind, source: answer.source, session, parent, at: Date.now() }))
+    if (answer.reply.error)
+      return Response.json(answer.reply.error.body ?? { error: { message: "Scripted model error" } }, {
+        status: answer.reply.error.status,
+      })
+    return stream(answer.reply)
+  }
+
+  // Only a turn takes a queued reply, so a title or helper request the engine sends once a test is over never takes
+  // the next test's.
+  const pick = (body: Record<string, unknown>): { kind: Hit["kind"]; source: Hit["source"]; reply: Reply } => {
+    if (JSON.stringify(body.messages ?? "").includes("Generate a title for this conversation"))
+      return { kind: "title", source: "title", reply: { text: state.title } }
+    if (!Array.isArray(body.tools) || body.tools.length === 0)
+      return { kind: "helper", source: "helper", reply: state.helper }
     const prompt = lastUserText(body)
     const index = state.queue.findIndex((reply) => !reply.match || prompt.includes(reply.match))
-    const reply = index === -1 ? state.fallback : state.queue.splice(index, 1)[0]
-    state.hits.push({ kind: "chat", source: index === -1 ? "default" : "queue", body, at: Date.now() })
-    if (reply.error)
-      return Response.json(reply.error.body ?? { error: { message: "Scripted model error" } }, {
-        status: reply.error.status,
-      })
-    return stream(reply)
+    if (index === -1) return { kind: "chat", source: "default", reply: state.fallback }
+    return { kind: "chat", source: "queue", reply: state.queue.splice(index, 1)[0] }
   }
 
   const stream = (reply: Reply) => {
@@ -75,18 +98,25 @@ export function startModelServer(port = 0) {
     const tail = chunk({}, tools.length ? "tool_calls" : "stop")
     const encoder = new TextEncoder()
     // A stopped run aborts the request mid-hold; nothing may be written to the cancelled stream after that.
-    let open = true
+    let live = true
+    const finish = () => {
+      if (!live) return false
+      live = false
+      open -= 1
+      return true
+    }
+    open += 1
     return new Response(
       new ReadableStream({
         async start(controller) {
           head.forEach((line) => controller.enqueue(encoder.encode(sse(line))))
           if (reply.hold) await Bun.sleep(reply.hold)
-          if (!open) return
+          if (!finish()) return
           controller.enqueue(encoder.encode(sse(tail) + "data: [DONE]\n\n"))
           controller.close()
         },
         cancel() {
-          open = false
+          finish()
         },
       }),
       { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } },
@@ -96,7 +126,7 @@ export function startModelServer(port = 0) {
   const control = async (request: Request, route: string) => {
     if (request.method === "GET" && route === "hits") return Response.json(state.hits)
     if (request.method === "GET" && route === "state")
-      return Response.json({ pending: state.queue.length, hits: state.hits.length })
+      return Response.json({ pending: state.queue.length, hits: state.hits.length, open })
     if (request.method === "POST" && route === "queue") {
       const body = await request.json()
       state.queue.push(...(Array.isArray(body) ? body : [body]))
@@ -104,6 +134,10 @@ export function startModelServer(port = 0) {
     }
     if (request.method === "PUT" && route === "default") {
       state.fallback = await request.json()
+      return Response.json({ ok: true })
+    }
+    if (request.method === "PUT" && route === "helper") {
+      state.helper = await request.json()
       return Response.json({ ok: true })
     }
     if (request.method === "PUT" && route === "title") {
@@ -127,7 +161,8 @@ export function startModelServer(port = 0) {
       if (url.pathname.startsWith("/control/")) return control(request, url.pathname.slice("/control/".length))
       if (request.method === "GET" && url.pathname === "/v1/models")
         return Response.json({ object: "list", data: [{ id: "test-model", object: "model", owned_by: "acceptance" }] })
-      if (request.method === "POST" && url.pathname === "/v1/chat/completions") return complete(await request.json())
+      if (request.method === "POST" && url.pathname === "/v1/chat/completions")
+        return complete(request, await request.json())
       return new Response("not found", { status: 404 })
     },
   })
