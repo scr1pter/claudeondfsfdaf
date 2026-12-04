@@ -350,10 +350,10 @@ export function parseReviewConfig(
  * (your own branch can hold other people's commits), review.json at the base on "github" (a pull request can edit the
  * workflow and its environment). Neither has an environment variable, and a value from any other source is ignored with
  * a warning. `zdrAttested`'s entries are text or VS-33's attestation objects (`{ id, operator, project?, region?,
- * extendedCache?, verify? }`, read by privacy.ts's readZdrAttestation); an entry that is neither, or an object that
- * cannot be read, is dropped with a warning. `runtime` is "off" or "ask", and "ask" warns that it is not applied yet
- * (UNAPPLIED_REVIEW_KEYS); whether a review may run checks at all (consent, `--pr`, CI) stays the VS-30 executor's
- * decision. No sourced key is set when it has its default, so with all of them unset the result is
+ * extendedCache?, verify?, attestedAt? }`, read by privacy.ts's readZdrAttestation); an entry that is neither, or an
+ * object that cannot be read, is dropped with a warning. `runtime` is "off" or "ask", and "ask" warns that it is not
+ * applied yet (UNAPPLIED_REVIEW_KEYS); whether a review may run checks at all (consent, `--pr`, CI) stays the VS-30
+ * executor's decision. No sourced key is set when it has its default, so with all of them unset the result is
  * parseReviewConfig's.
  */
 export function mergeReviewConfig(input: {

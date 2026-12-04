@@ -122,6 +122,16 @@ describe("the refusal vocabulary", () => {
       // VS-23b admission's own: an allowed route that lists an attestation with `verify: "api"`, which nothing can
       // check yet (Q20).
       "attestation-unverified",
+      // Zero data retention for everything: where a request would go, who sends it, the account it reaches, and web
+      // access. Nothing gives them yet.
+      "destination-unresolved",
+      "forwarding-provider",
+      "subscription-sign-in",
+      "gateway",
+      "unchecked-request",
+      "account-unpinned",
+      "account-mismatch",
+      "web-access-off",
     ])
   })
 })
@@ -851,6 +861,105 @@ describe("readZdrAttestation", () => {
     expect(readZdrAttestation({ id: "https://api.openai.com", operator: "openai" })).toStrictEqual({
       problem: notAName,
     })
+  })
+
+  test("reads attestedAt, the day the owner added the agreement, as an ISO date", () => {
+    expect(readZdrAttestation({ id: "anthropic", operator: "Anthropic", attestedAt: " 2026-12-04 " })).toStrictEqual({
+      attestation: { id: "anthropic", operator: "Anthropic", attestedAt: "2026-12-04" },
+    })
+    expect(readZdrAttestation({ id: "anthropic", operator: "Anthropic", attestedAt: "2028-02-29" })).toStrictEqual({
+      attestation: { id: "anthropic", operator: "Anthropic", attestedAt: "2028-02-29" },
+    })
+    // Unset is fine: the review list's entries have none.
+    expect(readZdrAttestation({ id: "anthropic", operator: "Anthropic", attestedAt: undefined })).toStrictEqual({
+      attestation: { id: "anthropic", operator: "Anthropic" },
+    })
+    const notADate = 'has an "attestedAt" that is not a date such as "2026-12-04"'
+    for (const attestedAt of [
+      "",
+      " ",
+      "2026-12-4",
+      "26-12-04",
+      "04/12/2026",
+      "2026/12/04",
+      "2026-13-01",
+      "2026-00-10",
+      "2026-02-30",
+      "2027-02-29",
+      "2026-12-04T10:00:00Z",
+      "2026-12-04\n",
+      "٢٠٢٦-12-04",
+      20261204,
+      null,
+      true,
+      { date: "2026-12-04" },
+    ])
+      expect(readZdrAttestation({ id: "anthropic", operator: "Anthropic", attestedAt })).toStrictEqual({
+        problem: notADate,
+        id: "anthropic",
+      })
+    // A misspelling is an unknown key, so it never reads as no date.
+    expect(readZdrAttestation({ id: "anthropic", operator: "Anthropic", attested_at: "2026-12-04" })).toStrictEqual({
+      problem: 'has the unknown key "attested_at"',
+      id: "anthropic",
+    })
+  })
+
+  test("needs a project for Google Vertex and Azure, whose requests are checked against it", () => {
+    const vertex = 'has no "project", the Google Cloud project ID it covers'
+    const azure = 'has no "project", the Azure resource name it covers'
+    const cases: [string, string][] = [
+      ["google-vertex", vertex],
+      ["google-vertex-anthropic", vertex],
+      [" Google-Vertex ", vertex],
+      ["azure", azure],
+      ["azure-cognitive-services", azure],
+      ["AZURE", azure],
+    ]
+    for (const [id, problem] of cases) {
+      expect(readZdrAttestation({ id, operator: "Google Cloud" })).toStrictEqual({ problem, id: id.trim() })
+      expect(readZdrAttestation({ id, operator: "Google Cloud", project: undefined })).toStrictEqual({
+        problem,
+        id: id.trim(),
+      })
+    }
+    // A project that is not text is said as before.
+    expect(readZdrAttestation({ id: "azure", operator: "Microsoft", project: " " })).toStrictEqual({
+      problem: 'has a "project" that is not text',
+      id: "azure",
+    })
+    expect(
+      readZdrAttestation({
+        id: "google-vertex",
+        operator: "Google Cloud",
+        project: " acme-prod ",
+        attestedAt: "2026-12-04",
+      }),
+    ).toStrictEqual({
+      attestation: { id: "google-vertex", operator: "Google Cloud", project: "acme-prod", attestedAt: "2026-12-04" },
+    })
+    expect(readZdrAttestation({ id: "azure", operator: "Microsoft", project: "acme-openai" })).toStrictEqual({
+      attestation: { id: "azure", operator: "Microsoft", project: "acme-openai" },
+    })
+    // Other providers may name a project, and need not.
+    expect(readZdrAttestation({ id: "amazon-bedrock", operator: "AWS" })).toStrictEqual({
+      attestation: { id: "amazon-bedrock", operator: "AWS" },
+    })
+    expect(readZdrAttestation({ id: "constructor", operator: "me" })).toStrictEqual({
+      attestation: { id: "constructor", operator: "me" },
+    })
+    // An agreement without one attests nothing, so the route stays refused. Text entries are read as before.
+    const model: RouteModel = {
+      providerID: "google-vertex",
+      modelID: "gemini-2.5-pro",
+      destinations: ["https://us-central1-aiplatform.googleapis.com/v1"],
+      defaultOrigins: ["https://us-central1-aiplatform.googleapis.com"],
+    }
+    expect(verdict(model, [{ id: "google-vertex", operator: "Google Cloud" }])).toBe("unattested-provider")
+    expect(verdict(model, [{ id: "google-vertex", operator: "Google Cloud", project: "acme-prod" }])).toBe(
+      "attested-provider",
+    )
+    expect(verdict(model, ["google-vertex"])).toBe("attested-provider")
   })
 })
 

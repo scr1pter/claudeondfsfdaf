@@ -58,6 +58,14 @@ const Refusals = [
   "durable-cache",
   "anthropic-non-zdr-feature",
   "attestation-unverified",
+  "destination-unresolved",
+  "forwarding-provider",
+  "subscription-sign-in",
+  "gateway",
+  "unchecked-request",
+  "account-unpinned",
+  "account-mismatch",
+  "web-access-off",
 ] as const satisfies readonly RouteRefusal[]
 const Route = Schema.Struct({
   requestID: ID,
