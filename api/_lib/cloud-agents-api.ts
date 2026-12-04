@@ -27,7 +27,7 @@ import { consumeGithubOidc, verifyGithubOidc, type GithubIdentity } from "./gith
 import { ApiError, json, readJson, requireMethod, type ApiRequest, type ApiResponse } from "./http.js"
 import { cloudAgentsEnabled, modelPlansEnabled } from "./model-plan-config.js"
 import { persistentStore } from "./persistent-store.js"
-import { requireUnrevokedAccount } from "./revocation.js"
+import { requireUnrevokedAccount, requireUnrevokedCliToken } from "./revocation.js"
 import { cloudRunArtifactKey } from "./cloud-agents-artifact.js"
 
 const Decimal = Schema.String.check(
@@ -86,7 +86,13 @@ export async function requireCloudAgentsUser(
 ): Promise<AccountUser> {
   const authorization = request.headers.authorization
   const token = typeof authorization === "string" ? /^Bearer\s+(.+)$/i.exec(authorization.trim())?.[1] : undefined
-  const user = token?.startsWith("vct_") ? verifyDesktopToken(token, now) : await requireAccountUser(request, fetcher)
+  if (token?.startsWith("vct_")) {
+    const user = verifyDesktopToken(token, now)
+    // The account's deletion mark, and "Sign out all terminals and apps" after the desktop's token was made.
+    await requireUnrevokedCliToken(token, fetcher, now)
+    return user
+  }
+  const user = await requireAccountUser(request, fetcher)
   await requireUnrevokedAccount(user.id, fetcher)
   return user
 }
