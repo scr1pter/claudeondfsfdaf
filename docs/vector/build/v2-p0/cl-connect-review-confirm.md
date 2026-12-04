@@ -1,13 +1,15 @@
-# cl-connect-review-confirm: CN-10 explicit retry confirm, CN-12 empty state, finished-task copy
+# cl-connect-review-confirm: CN-10 explicit retry confirm, CN-12 empty state
 
-Branch `cl-connect-review-confirm`, cut from origin/main `c89a69bd1` (2026-11-25). It covers three Vector v2 leftover
-items: P1-9 CN-10-savedAt (the explicit-confirm remainder on top of Codex's merged #92), CN-12-tasks-pane and
-tasks-pane-continue-copy. No flag changes: `VECTOR_EXPERIMENTAL_CONNECT` stays off, so P1-9 and CN-12 change nothing a
-person sees by default. tasks-pane-continue-copy is plain app copy in the Background tasks pane.
+Branch `cl-connect-review-confirm`, cut from origin/main `c89a69bd1` (2026-11-25). It covers two Vector v2 leftover
+items: P1-9 CN-10-savedAt (the explicit-confirm remainder on top of Codex's merged #92) and CN-12-tasks-pane. No flag
+changes: `VECTOR_EXPERIMENTAL_CONNECT` stays off, so neither changes anything a person sees by default. A third item,
+tasks-pane-continue-copy, was built here on 2026-11-25 and dropped on 2026-12-03 because main's #146 covers it (see its
+section below).
 
 The drafts wrote these sections under an older entry name, `v2-p0/connect-app.md`, which never reached main. They are
-folded in here; that name is left out. `connected-workspace-deviations.md` is held by open PRs #162, #163, #167 and
-#170, so the pointers it should get are listed under "Lane pointers to fold back" at the end.
+folded in here; that name is left out. The pointers that `connected-workspace-deviations.md` and
+`connected-workspace-handoff.md` should get were held back while open PRs held those files; they were folded in on
+2026-12-03 (see "Lane pointers" at the end).
 
 ## 2026-11-25: P1-9 CN-10, an explicit confirm before a retry that may start a new review
 
@@ -72,7 +74,7 @@ are untouched.
   retirement case), and so do five reservation cases (the four stale ones and the clock case). (2) The controller's
   `retry && !confirmed && stale()` branch removed: five controller cases go red (the three stale ones, the
   retirement case and the throwing-hook case).
-- Runs: recorded 2026-11-25 in "2026-11-25: verified" below.
+- Runs: recorded in "2026-11-25: verified" and again in "2026-12-03: re-verified" below.
 - e2e (CI only): test.yml's `e2e` job runs `directory-review.spec.ts` on the PR, and `connect-app-validation.yml`
   runs it again on main after merge. With `directory-review.tsx` and `directory-review-controller.ts` from
   origin/main, the changed case fails while it waits for "Retry anyway".
@@ -106,8 +108,9 @@ listing are accepted omissions, to revisit with Connect's Q1.
 - `e2e/regression/background-tasks-details.spec.ts`: "the Tasks pane hides its empty state while a connected run is
   listed, and shows it again when none is". With one connect run and no subagents the pane lists the run and does not
   say "No background tasks"; after an event whose owner read returns no runs, the section is gone and the empty state
-  shows. The draft put this case in `connected-tools.spec.ts`, which open PR #128 holds, so it moved here with local
-  copies of that spec's `reply`, `vectorscopeMember` and `rootRun` helpers. This spec is in `e2e/tsconfig.json` and
+  shows. The draft put this case in `connected-tools.spec.ts`, which open PR #128 held on 2026-11-25 (merged
+  2026-11-29), so it moved here with local copies of that spec's `reply`, `vectorscopeMember` and `rootRun` helpers.
+  It stays here: the copies still match that spec's helpers at `2fb72ad6a`. This spec is in `e2e/tsconfig.json` and
   runs in test.yml's app e2e job. The app has no rendering test for the pane, so a unit test would not reach the
   fallback.
 - Red before: restore `background-tasks-pane.tsx` from origin/main (restoring `task-rows-section.tsx` alone also turns
@@ -126,45 +129,35 @@ listing are accepted omissions, to revisit with Connect's Q1.
   need an always-on read per event, and Connect is off by default (Q1). Revisit with Q1.
 - Child sessions. `features/connect/task-rows.ts:36` keeps only runs whose requester is the root conversation. A
   subagent cannot hand work to VectorScope: the connect tool refuses a subagent (engine `tool/connect.ts` `SUBAGENT`,
-  :101 and :371) and the hub refuses one again ("A subagent cannot hand work to another member.", `connect/hub.ts:955`),
+  :101 and :374 at `2fb72ad6a`) and the hub refuses one again ("A subagent cannot hand work to another member.",
+  `connect/hub.ts:959`),
   so a child-session hand-off run cannot exist, and the filter fails closed.
 
-## 2026-11-21: tasks-pane-continue-copy, a finished task no longer sends people to a session that refuses prompts
+## tasks-pane-continue-copy: Dropped 2026-12-03, covered by #146
 
-Files: `packages/app/src/features/background-tasks/background-tasks-pane.tsx` and two new files beside it,
-`task-continue-copy.ts` and `task-continue-copy.test.ts` (no open PR and no other cl- branch names them). Not behind a
-flag: this is the one change on this branch a person sees with Connect off.
+**Problem (2026-11-21).** Under a task that takes no messages and cannot be continued from the pane, the message box
+said "This task has finished. Open its session to continue; your draft is kept." The child session page refuses
+prompts ("Subagent sessions cannot be prompted." and "This is a subagent. Talk to it from Background tasks." in
+`i18n/en.ts`), so the advice looped back to the pane.
 
-**Problem.** Under a finished task that cannot be continued from the pane, the message box said "This task has
-finished. Open its session to continue; your draft is kept." The child session page refuses prompts
-(`i18n/en.ts:261` "Subagent sessions cannot be prompted.", and `:263` "This is a subagent. Talk to it from Background
-tasks."), so the advice looped back to the pane.
+**What happened.** This branch built it on 2026-11-25 as `4f88ce103` (a pick of draft `1b0186b68`): a pure module
+`task-continue-copy.ts` whose finished note read "This task has finished and takes no more messages. Ask in your
+conversation to continue its work; your draft is kept.", with `task-continue-copy.test.ts`. Codex's #146 (merged
+2026-11-26 as `74afa6b02`; the change is its commit `ef2c28d2b`) replaced the same sentence on main with "Messaging is
+unavailable for this task. Your draft is kept." and pins it in `background-tasks-details.spec.ts` ("stopping a running
+subagent keeps its unsent draft"). Main's sentence no longer sends anyone to the session, and it is also accurate for a
+task that is still live but stopping, which this branch's "finished" sentence was not (that was this item's own Held
+note). Keeping this branch's copy would have broken main's e2e case.
 
-**Change.** The note comes from a new pure module, `task-continue-copy.ts`: `taskMessageNote(editable)` returns
-`TASK_DELIVERED_COPY` ("Delivered at the next safe step. Your conversation stays open.", byte for byte the old running
-branch) or `TASK_FINISHED_COPY` ("This task has finished and takes no more messages. Ask in your conversation to
-continue its work; your draft is kept."). The pane renders `taskMessageNote(editable())` in place of the inline
-strings. Hard-coded English, as the pane's other task copy; no i18n key is added, and no other locale has the old
-string. `background-tasks.ts` is not touched (no cl- branch edits it); the "Delivered at the next safe step" branch
-and the resumable and ask-to-continue branches are unchanged.
-
-**Tests (must fail without the fix).**
-
-- `task-continue-copy.test.ts`: "a finished task that takes no more messages points to the conversation, never to its
-  session", "a running task's note is unchanged", and "the pane shows this note and no longer sends people to the
-  task's session" (reads `background-tasks-pane.tsx` and checks it renders `taskMessageNote(editable())` and no longer
-  contains "Open its session"; the app has no rendering test for the pane).
-- Mutation: put the old sentence back in `TASK_FINISHED_COPY`. The first case goes red.
-- Runs: recorded 2026-11-25 in "2026-11-25: verified" below.
-
-**Held.** The fallback also shows for a task that is still live but whose engine says it takes no messages
-(`controls.message` false, not continuable because it is live). Both the old and the new copy then say "finished".
-That predates this item and is left for the pane's owner.
+**Removed (2026-12-03).** The merge of origin/main `2fb72ad6a` kept main's sentence in the conflict, and a new commit
+deleted `task-continue-copy.ts`, `task-continue-copy.test.ts` and the pane's import. The branch no longer touches
+`background-tasks-pane.tsx` beyond CN-12.
 
 ## Other connect-app draft items
 
-- 28 CN-15 wording on the unpinned surfaces (draft `ceb691956`): waits for #162/#163/#167/#170, which hold core
-  `frame.ts` and engine `tool/connect.ts`. Not on this branch.
+- 28 CN-15 wording on the unpinned surfaces (draft `ceb691956`): not on this branch. Its holders (#162, #163, #167,
+  #170) merged on 2026-11-29, and the run-place wording landed on main through #186 (`df73bc665`, `task-rows.ts` and
+  core `frame.ts`).
 - 29 B4, the Connected tools card's repair option (draft `8d2dca94c`): Dropped 2026-11-25: covered by #90.
 - The drafted CN-10-savedAt reservation and view hunks (draft `93e2121d0`): Dropped 2026-11-25: superseded by #92's
   marker and warning. Only the controller's `begin(retry, confirmed)` shape was reused, in a new commit.
@@ -186,6 +179,8 @@ That predates this item and is left for the pane's owner.
 - Owed at assembly: the unit runs, the typechecks and `test/no-personal-paths.test.ts`, all now recorded in
   "2026-11-25: verified" below. Still owed: the e2e cases in CI (test.yml's `e2e` job;
   `connect-app-validation.yml` runs `directory-review.spec.ts` on main after merge), then push and PR.
+- 2026-12-03: `4f88ce103` (tasks-pane-continue-copy) was removed again, covered by #146. See "2026-12-03:
+  re-verified" below.
 
 ## 2026-11-25: verified
 
@@ -225,17 +220,58 @@ That predates this item and is left for the pane's owner.
   commit that was never pushed, to drop git's "# Conflicts" comment lines after the trailer. No change was lost. It
   is recorded here because it rewrote a local commit the way an amend would.
 
-## Lane pointers to fold back
+## 2026-12-03: re-verified
 
-`connected-workspace-deviations.md` is held by open PRs #162, #163, #167 and #170, so nothing below is written there
-yet. Line numbers are at `c89a69bd1`.
+- Merged origin/main `2fb72ad6a` (#188 and the 435 commits before it since `c2396f1c0`) into the branch with a merge
+  commit. Main had touched two of this branch's files. `background-tasks-details.spec.ts` merged cleanly (main added
+  "stopping a running subagent keeps its unsent draft"). `background-tasks-pane.tsx` conflicted on the finished-task
+  note: #146 had replaced it with "Messaging is unavailable for this task. Your draft is kept.", and the resolution kept
+  main's sentence. No `directory-review*` or `task-rows-section.tsx` file changed on main.
+- Coverage re-checked against main and the live open PRs (2: #68, the held draft, and #180, which touches only
+  `packages/engine/script/verify-windows-holder-bundle.ts`). Neither touches a file on this branch. Main has no "Retry
+  anyway", `retryStale` or `confirmRetry`, and its pane has no `connectRows`, so CN-10's confirm and CN-12's empty
+  state are still uncovered and stay. tasks-pane-continue-copy is covered by #146 and was removed in a new commit (see
+  its section). `bun install --ignore-scripts` changed nothing tracked.
+- Runs, one Bun process at a time from `packages/app` with `bun test <file> --timeout 30000`. Each red-before restored
+  only the fix's source file with `git checkout origin/main -- <file>`; each mutation changed one line; after every
+  run `git checkout HEAD -- <file>` restored it and `git status` was clean.
+- `src/features/connect/directory-review-controller.test.ts`: green 33/33. Red-before (`directory-review-controller.ts`
+  from origin/main): 5 fail, 28 pass. The three stale cases fail at `expect(posts).toEqual([])` (line 694 for the
+  unknown-age case) with main's POST of the saved `requestKey` in the received value, so main still sends a stale
+  request at once. "retirement drops …" and "a stale check that throws …" fail at `toBe(true)` because `confirmRetry`
+  is never set. Mutation (2), `if (retry && !confirmed && stale())` changed to `if (false)`: the same 5 fail, 28 pass.
+  Mutation (1), `retryStale()` returning `false`: 4 fail (the three stale cases and the retirement case), 29 pass.
+- `src/features/connect/directory-review-reservation.test.ts`: green 23/23. Red-before
+  (`directory-review-reservation.ts` from origin/main): the 7 new cases fail with "retryStale is not a function" and 16
+  pass. Mutation (1): 5 fail (legacy 3-key, future `savedAt`, 25 hours, exactly 24 hours, and the clock case), 18 pass.
+- CN-12: e2e only. `background-tasks-details.spec.ts` runs in test.yml's `e2e` job (linux and windows, the whole
+  `e2e/` folder through `playwright test`), CI only; its red-before and the `&& connectRows() === 0` mutation stay owed
+  to that job. The spec's comment no longer says another change holds `connected-tools.spec.ts`, since #128 merged.
+- Adjacent existing file: `src/features/connect/task-rows.test.ts` green 16/16 (main's #186 added one case). No unit
+  test imports `background-tasks-pane.tsx`, `task-rows-section.tsx` or `directory-review.tsx`.
+- Typecheck in `packages/app` (the only package touched): `bun typecheck` (tsgo -b) clean and `bun run typecheck:e2e`
+  clean. A deliberate type error appended to `background-tasks-details.spec.ts` was reported by `typecheck:e2e`, so
+  that config does check the spec; the file was then restored.
+- `test/no-personal-paths.test.ts` (run from `test/`, after these docs edits): green 1/1.
+- After restore, each source file's sha256 equals its HEAD blob (first 16 hex): `directory-review-controller.ts`
+  fd66e0004ad06ab2, `directory-review-reservation.ts` 80d053d21d6e03f2, `background-tasks-pane.tsx` 21b142f35abf5aa5,
+  `task-rows-section.tsx` d2890829c7d6b7f6.
+- Still owed: the e2e cases in CI (test.yml's `e2e` job; `connect-app-validation.yml` runs `directory-review.spec.ts`
+  on main after merge), then push and PR. Owner items: none.
 
-- CN-10 entry, Held, first bullet ("*CN-09's replay-window request is not built.*", :1242): now built. #92 added the
-  marker's `savedAt` and the warning; this branch adds the explicit "Retry anyway" confirm before a retry of a marker
-  of unknown age, with a future timestamp, or at least 24 hours old. See "P1-9 CN-10" above.
-- CN-12 entry, Held, first bullet ("The empty-state copy … can show above connect rows, and the launcher badge does
-  not count connect runs", :1396): the empty state is fixed here; the badge and the child-session runs (third bullet)
-  are accepted omissions by lead ruling, with the reasons in "CN-12" above.
-- `connected-workspace-handoff.md:60` says "C6 is not fully closed in the app. CN-09 asked that a key older than the
-  replay window be treated as possibly new, and CN-10 does not build that". After merge, point it to this entry.
-- Codium polish (triage item 21): tasks-pane-continue-copy was built here. See its section above.
+## Lane pointers
+
+On 2026-11-25 `connected-workspace-deviations.md` was held by open PRs #162, #163, #167 and #170, so these pointers
+waited. All four merged on 2026-11-29, and on 2026-12-03 no open PR and no other unmerged branch touched either lane
+doc, so each pointer was folded in as a dated note at the end of its bullet. Line numbers are at `2fb72ad6a`.
+
+- `connected-workspace-deviations.md:1243`, CN-10 entry, Held, first bullet ("*CN-09's replay-window request is not
+  built.*"): "(Update, 2026-12-03: built. …)", naming #92's `savedAt` and warning and this branch's "Retry anyway"
+  confirm.
+- `connected-workspace-deviations.md:1398`, CN-12 entry, Held, first bullet ("The empty-state copy … can show above
+  connect rows, and the launcher badge does not count connect runs"): "(Update, 2026-12-03: the empty state is fixed
+  …)", with the badge and the child-session runs (third bullet) as accepted omissions by lead ruling.
+- `connected-workspace-handoff.md:60`, the C6 bullet ("C6 is not fully closed in the app. …"): a "3 Dec 2026 (branch
+  `cl-connect-review-confirm`)" note that the replay-window part is built, in the style of that bullet's 21 Nov note.
+- Codium polish (triage item 21): tasks-pane-continue-copy was built here and then dropped, covered by #146. See its
+  section above.
