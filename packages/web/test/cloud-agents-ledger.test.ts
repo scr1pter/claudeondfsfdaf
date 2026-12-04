@@ -328,6 +328,21 @@ function integrationTests() {
       expect(await exists(scheduledKey(account, "2026-10-26"))).toBe(0)
     })
 
+    test("EV-30: a run limit shorter than the plan's longest run is what the reserve holds and charges; a longer one is not", async () => {
+      for (const [limit, seconds] of [
+        [1200, 1200],
+        [45 * 60, 45 * 60],
+        [4 * 3600, 45 * 60],
+        [undefined, 45 * 60],
+      ] as const) {
+        const account = randomUUID()
+        const input = mint(account, allowance("max"), T, limit === undefined ? {} : { maxRunSeconds: limit })
+        expect(reserved(await reserveRun(input))).toMatchObject({ startedAt: T, deadline: T + seconds * SECOND })
+        expect((await stored(account, input.rid))?.deadline).toBe(T + seconds * SECOND)
+        expect(await used(account)).toBe(String(seconds))
+      }
+    })
+
     test("agent time whose period has already ended is kept for 40 days from now, never deleted", async () => {
       const account = randomUUID()
       await reserve(mint(account, allowance("plus", { periodEnd: T - 3 * DAY }), T))
@@ -1498,6 +1513,9 @@ function integrationTests() {
         { ...valid, allowance: { ...granted, limits: { ...granted.limits, atOnce: 1.5 } } },
         { ...valid, allowance: { ...granted, limits: { ...granted.limits, longestRunMin: 0 } } },
         { ...valid, allowance: { ...granted, limits: { ...granted.limits, scheduledPerDay: -1 } } },
+        { ...valid, maxRunSeconds: 0 },
+        { ...valid, maxRunSeconds: 1.5 },
+        { ...valid, maxRunSeconds: Number.NaN },
         { ...valid, consumeKey: "" },
         { ...valid, consumeKey: `${PREFIX}binding:123` },
         { ...valid, consumeKey: `${PREFIX}ticket:${"A".repeat(64)}` },

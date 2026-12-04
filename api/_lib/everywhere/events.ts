@@ -13,15 +13,21 @@ export function jobView(ctx: JobsContext, job: JobRecord): JobView {
 /** A summary is erased only after its adapter confirms the post, never after a failed delivery. */
 export function createJobEvents(context: () => JobsContext, platforms: Platforms | (() => Platforms)): JobEvents {
   const adapters = () => typeof platforms === "function" ? platforms() : platforms
-  const finish = async (job: JobRecord, ending?: EndedJob["ending"]) => {
-    const adapter = adapters()[job.platform]
+  const finish = async (read: JobRecord, ending?: EndedJob["ending"]) => {
+    const adapter = adapters()[read.platform]
     if (!adapter) return
     const ctx = context()
-    await checkJobAuthority(ctx, job)
-    const queued = await ctx.store(["ZSCORE", everywhereKeys.jobsPosts(), job.jid])
+    await checkJobAuthority(ctx, read)
+    const queued = await ctx.store(["ZSCORE", everywhereKeys.jobsPosts(), read.jid])
     if (queued === null || queued === undefined) return
-    // Platform requests are bounded below this lock's lifetime. Adapters edit their job-marked result on retries.
-    if (!await setValue(ctx.store, everywhereKeys.jobPostLock(job.jid), "1", { ttlMs: 60_000, onlyNew: true })) return
+    // Slack's, Linear's and Jira's requests are bounded below this lock's lifetime. A GitHub App post is not when GitHub
+    // is slow: a first post mints two tokens and reads up to 10 comment pages, up to 17 requests of up to 8 s each
+    // (github/app-status.ts, github-app-server.ts). Its own 120 s status lock keeps a second post out meanwhile, and a
+    // comment posted but not recorded is found again by its job marker. Adapters edit their job-marked result on retries.
+    if (!await setValue(ctx.store, everywhereKeys.jobPostLock(read.jid), "1", { ttlMs: 60_000, onlyNew: true })) return
+    // EV-25: the record as it is under the lock, which attachPullRequest does not write past, so a pull request link put
+    // on the job just before this post is in it rather than lost when the post leaves the outbox.
+    const job = await readJob(ctx.store, read.jid) ?? read
     const view = jobView(ctx, job)
     try {
       if (ending) await adapter.finish(view, { text: renderEnd(ending, job.platform) })

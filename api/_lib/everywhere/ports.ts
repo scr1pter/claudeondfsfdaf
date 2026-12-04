@@ -46,6 +46,8 @@ export type Ports = {
     readonly requestedBy: { readonly platform: string; readonly userId: string }
     readonly repositoryId: number
     readonly bodyReference: string
+    /** When the job was received: a Jira run's limit counts down from it to the Jira deadline (EV-30). */
+    readonly receivedAt: number
   }) => Promise<PreparedDispatch | undefined>
   readonly github?: {
     comment(repositoryId: number, issue: number, body: string): Promise<{ id: number }>

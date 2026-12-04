@@ -52,6 +52,7 @@ import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 import { EgressHttpClient } from "@vectordevai/core/local-mode/http-client"
 import { EgressLogStore } from "@vectordevai/core/local-mode/log-store"
+import { LocalRecommend } from "@vectordevai/core/local-mode/recommend"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { ModelCatalog } from "@vectordevai/core/model-catalog"
 import { ConfigLocalV1 } from "@vectordevai/core/v1/config/local"
@@ -546,6 +547,31 @@ export type TrustStatus = WorkspaceTrust.Status & {
   settings: boolean
 }
 
+/** What a refused approval of a Vector everywhere job's checkout says. */
+export const JOB_CHECKOUT_REFUSAL = "A Vector everywhere job's checkout is never trusted."
+
+/**
+ * Whether this instance is in a Vector everywhere job's checkout, under <data>/everywhere-worktree where
+ * Worktree.createUnattended puts one. The job's tools write anything in that folder, so trusting it would load what the
+ * job wrote as the owner's own config: Config.approve refuses it, and GET /config/trust offers no approval there.
+ * Folders compare as Worktree compares them: real paths (so macOS's /var and /private/var agree), case folded on
+ * Windows, and the resolved path where there is no real path.
+ */
+export const jobCheckout = Effect.fnUntraced(function* () {
+  const ctx = yield* InstanceState.context
+  const root = yield* canonicalFolder(path.join(Global.Path.data, "everywhere-worktree"))
+  const folders = yield* Effect.forEach([ctx.directory, ctx.worktree], canonicalFolder)
+  return folders.some((folder) => FSUtil.contains(root, folder))
+})
+
+// The same comparison as Worktree's canonical (worktree/index.ts, canonicalPath and folded) and instruction.ts's
+// jobBase; keep them alike. Not imported, because Worktree brings git, the database and the project store into config.
+const canonicalFolder = (input: string) =>
+  Effect.try({ try: () => FSUtil.realpath(input), catch: () => undefined }).pipe(
+    Effect.orElseSucceed(() => path.resolve(input)),
+    Effect.map((real) => (process.platform === "win32" ? path.normalize(real).toLowerCase() : path.normalize(real))),
+  )
+
 // The permissions the user's own config sources declare, merged without any project file. Set only when a
 // trusted project grants something, because the merged config then lets a project allow replace a user deny.
 export type PermissionCeiling = {
@@ -759,6 +785,8 @@ const localState: {
   announced: string | undefined
   /** The network log's options as last handed to Egress, as JSON, which reopens the log only when they change. */
   log: string | undefined
+  /** The company's `local.recommend` as its policy sets it, unchecked (LocalRecommend.table checks it). */
+  recommend: unknown
   /** Cloud AI hosts from the bundled model catalog, read the first time a user's model server is checked. */
   bundledCloud: readonly string[] | undefined
   /** The model catalog the engine loaded last, whose hosts are read the first time a user's model server is checked. */
@@ -777,6 +805,7 @@ const localState: {
   pending: undefined,
   announced: undefined,
   log: undefined,
+  recommend: undefined,
   bundledCloud: undefined,
   catalog: undefined,
   scanned: new WeakSet(),
@@ -789,6 +818,11 @@ const localState: {
 /** The Vector Local policy in effect for this process. Nothing else may be read for Vector Local's settings. */
 export function local() {
   return localState.policy
+}
+
+/** The company's own model recommendation table, as its policy sets it; LocalRecommend.table checks it. */
+export function localRecommend(): unknown {
+  return localState.recommend
 }
 
 /**
@@ -879,6 +913,7 @@ export function refreshLocal() {
   localState.policy = policy
   localState.pending = next.pending
   localState.confirmed = next.confirmed
+  localState.recommend = next.recommend
   saveLocalConfirmed(next.confirmed.user)
   // Children inherit the floor of the policy in effect, and the agent marker: every untrusted child of this process
   // may be the agent or a program it started.
@@ -976,10 +1011,10 @@ export function localLoosening(block: ConfigLocalV1.Info | undefined) {
 }
 
 /**
- * How the owner applies a held change from where this Vector runs. The desktop app has no confirmation of its own yet,
- * and keeps its own copy of the block the owner let apply, which `vector local confirm` never writes. A terminal's
- * `vector local confirm` runs in a process of its own, so a Vector that is running applies what it confirmed only
- * when it next starts; the terminal UI confirms in this Vector itself.
+ * How the owner applies a held change from where this Vector runs. The desktop app confirms it itself, from Settings →
+ * Vector Local → Review and apply, and keeps its own copy of the block the owner let apply, which `vector local
+ * confirm` never writes. A terminal's `vector local confirm` runs in a process of its own, so a Vector that is running
+ * applies what it confirmed only when it next starts; the terminal UI confirms in this Vector itself.
  */
 export function localHeldAdvice() {
   if (agentMarked())
@@ -1157,6 +1192,8 @@ function evaluateLocal() {
     confirmed: sources.failed ? confirmed : effect,
     pending: held ? { proposed, changes, inputs: current } : undefined,
     retainDays: retention(sources.managed, (sources.failed ? confirmed : effect).user),
+    // Only the company's policy sets it (LocalPolicy strips it from the user's block); it changes no decision.
+    recommend: sources.managed?.recommend,
   }
 }
 
@@ -1320,6 +1357,8 @@ function readLocalSources() {
   // The company's blocks merge as config merges files: a later source's list replaces an earlier one's.
   const company =
     undecodable(managedBlocks) || managedUnread.length > 0 ? LOCAL_FAIL_CLOSED : mergeLocalBlocks(managedBlocks)
+  // A recommendation table Vector cannot use falls back to the bundled one, never silently.
+  const recommend = LocalRecommend.problem(company?.recommend)
   return {
     managed: company,
     user: undecodable(userBlocks) ? LOCAL_FAIL_CLOSED : mergeLocalBlocks(userBlocks),
@@ -1357,6 +1396,11 @@ function readLocalSources() {
               (key) =>
                 `Ignored ${key} in your company's locked_keys: Vector locks top-level config keys only, such as model or provider.`,
             )
+        : []),
+      ...(recommend
+        ? [
+            `Ignored local.recommend in your company's policy: ${recommend}. Vector suggests models from its own examples.`,
+          ]
         : []),
     ],
   }
@@ -2601,6 +2645,8 @@ const layer = Layer.effect(
     })
 
     const approve = Effect.fn("Config.approve")(function* () {
+      // A defect, which POST /config/trust answers with its bodiless 400; `vector trust approve` refuses first.
+      if (yield* jobCheckout()) return yield* Effect.die(new Error(JOB_CHECKOUT_REFUSAL))
       yield* InstanceState.useEffect(state, (s) =>
         Effect.promise(() => WorkspaceTrust.approve(Global.Path.state, s.trust)),
       )

@@ -12,6 +12,7 @@ import {
 } from "./github-http.js"
 import { githubOidcAudiences, type GithubIdentity } from "./github-oidc.js"
 import { GithubAgents } from "../../packages/core/src/github-agents.js"
+import { ShipDesk } from "../../packages/schema/src/ship-desk.js"
 import { parseReviewCommand } from "../../packages/core/src/review/command.js"
 import { persistentStore } from "./persistent-store.js"
 import type { RepoBinding, WorkflowMode } from "./cloud-agents-binding.js"
@@ -95,7 +96,7 @@ export function createGithubApp(
   async function api(
     pathname: string,
     token?: string,
-    options: { method?: string; body?: unknown; missing?: boolean } = {},
+    options: { method?: string; body?: unknown; missing?: boolean; list?: boolean } = {},
   ) {
     if (!pathname.startsWith("/") || pathname.startsWith("//")) throw githubUnavailable()
     const response = await request(`${githubApi}${pathname}`, {
@@ -128,7 +129,9 @@ export function createGithubApp(
     }
     const bytes = await githubResponseBytes(response)
     try {
-      return githubRecord(JSON.parse(Buffer.from(bytes).toString("utf8")))
+      const parsed: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"))
+      // A listing answers an array, which only a caller that asked for one gets, as `items`.
+      return options.list && Array.isArray(parsed) ? { items: parsed } : githubRecord(parsed)
     } catch {
       throw githubUnavailable()
     }
@@ -615,8 +618,68 @@ export function createGithubApp(
       await revoke(credential.token)
     }
   }
+  /**
+   * EV-25: the pull request dispatch run `rid`'s publish job opened on `branch`, read with a pull-requests-read token
+   * that is revoked before this answers. Only runPullRequestOf's match counts; anything else, or any failed read,
+   * answers undefined, so a caller never posts an unchecked link.
+   */
+  async function runPullRequest(
+    binding: RepoBinding,
+    input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
+  ) {
+    try {
+      const config = configuration()
+      if (!config || !binding.installationId || binding.suspended || binding.repositoryId !== input.repositoryId)
+        return undefined
+      const jwt = await appJwt(config)
+      const installation = await api(`/app/installations/${githubId(binding.installationId)}`, jwt, { missing: true })
+      if (
+        !installation ||
+        githubId(installation.id) !== binding.installationId ||
+        githubId(installation.app_id) !== config.id ||
+        githubId(githubRecord(installation.account).id) !== binding.ownerId ||
+        installation.suspended_at !== null
+      )
+        return undefined
+      const credential = await mint(
+        jwt,
+        binding.installationId,
+        { repositoryId: binding.repositoryId, ownerId: binding.ownerId },
+        { pull_requests: "read", metadata: "read" },
+      )
+      try {
+        const root = `/repos/${credential.repository}`
+        const repository = await api(root, credential.token)
+        if (
+          githubId(repository?.id) !== binding.repositoryId ||
+          typeof repository?.default_branch !== "string" ||
+          `refs/heads/${repository.default_branch}` !== binding.defaultRef
+        )
+          return undefined
+        const owner = credential.repository.slice(0, credential.repository.indexOf("/"))
+        const pulls = await api(
+          `${root}/pulls?head=${encodeURIComponent(`${owner}:${input.branch}`)}&state=all&per_page=10`,
+          credential.token,
+          { list: true },
+        )
+        return runPullRequestOf(pulls?.items, {
+          repositoryId: binding.repositoryId,
+          repository: credential.repository,
+          rid: input.rid,
+          branch: input.branch,
+          defaultBranch: repository.default_branch,
+          bots: [`${config.slug}[bot]`, GITHUB_ACTIONS_BOT],
+        })
+      } finally {
+        await revoke(credential.token)
+      }
+    } catch {
+      return undefined
+    }
+  }
   return {
     attachmentRepository,
+    runPullRequest,
     async ownerArtifact(
       binding: RepoBinding,
       run: { runId: string; thread: string; startedAt: number; endedAt: number },
@@ -841,6 +904,62 @@ function workflowModeOf(file: Record<string, unknown> | undefined, slug: string)
   if (header.mode === "own-key") return header.mode
   const handles = [...text.matchAll(/^[ \t]*const handle = (.*)$/gm)].map((match) => match[1])
   return header.handle === slug && handles.length === 1 && handles[0] === JSON.stringify(slug) ? header.mode : undefined
+}
+
+/** The publish job's GITHUB_TOKEN author: a bot's dispatch never gets App credentials (github.publish.ts). */
+const GITHUB_ACTIONS_BOT = "github-actions[bot]"
+
+/**
+ * EV-25: the one pull request of a GitHub pulls listing that dispatch run `rid`'s publish job opened: its head is
+ * `branch` in the repository itself (no fork), its base is the default branch in the same repository, its author is
+ * one of `bots`, the logins the publish job writes as, and its body carries that run's own marker (`<!-- vector:rid
+ * <rid> -->`, which github.publish.ts writes), as Ship Desk requires of a `github-actions[bot]` pull request. GitHub
+ * keeps `[bot]` logins for its apps, so no person can hold one. None, two, or a listing that is not one, answer
+ * undefined. The link is rebuilt from the repository's current name.
+ */
+export function runPullRequestOf(
+  pulls: unknown,
+  expected: {
+    readonly repositoryId: string
+    readonly repository: string
+    readonly rid: string
+    readonly branch: string
+    readonly defaultBranch: string
+    readonly bots: readonly string[]
+  },
+) {
+  if (!Array.isArray(pulls)) return undefined
+  const matching = pulls.filter((pull) => {
+    const user = field(pull, "user")
+    const login = field(user, "login")
+    const number = field(pull, "number")
+    return (
+      field(field(pull, "head"), "ref") === expected.branch &&
+      repositoryIdOf(field(pull, "head")) === expected.repositoryId &&
+      repositoryIdOf(field(pull, "base")) === expected.repositoryId &&
+      field(field(pull, "base"), "ref") === expected.defaultBranch &&
+      field(user, "type") === "Bot" &&
+      typeof login === "string" &&
+      expected.bots.includes(login) &&
+      ShipDesk.runMarker(field(pull, "body")) === expected.rid &&
+      typeof number === "number" &&
+      Number.isSafeInteger(number) &&
+      number > 0
+    )
+  })
+  if (matching.length !== 1) return undefined
+  return `https://github.com/${expected.repository}/pull/${field(matching[0], "number")}`
+}
+
+/** One field of a JSON object; anything else (null, an array, a missing field) reads undefined, so nothing throws. */
+function field(value: unknown, name: string): unknown {
+  return value && typeof value === "object" && !Array.isArray(value) ? Reflect.get(value, name) : undefined
+}
+
+/** A pull request side's repository id as GitHub's decimal string, or undefined (a deleted fork has none). */
+function repositoryIdOf(side: unknown) {
+  const id = field(field(side, "repo"), "id")
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? String(id) : undefined
 }
 
 function storeUnavailable() {
