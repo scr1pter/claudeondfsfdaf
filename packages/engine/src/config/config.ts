@@ -15,7 +15,7 @@ import { Teams } from "@vectordevai/core/teams"
 import { Env } from "../env"
 import { applyEdits, findNodeAtLocation, modify, parse, parseTree } from "jsonc-parser"
 import { InstallationLocal } from "@vectordevai/core/installation/version"
-import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from "fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from "fs"
 import { isMainThread } from "node:worker_threads"
 import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
@@ -1722,7 +1722,12 @@ function saveLocalConfirmed(block: ConfigLocalV1.Info | undefined) {
   // Every other copy that does not say `text` is written: one this process wrote before, and one deleted or garbled
   // since, which is restored. Best effort: a copy that cannot be written only means the next start reads the other.
   const written = files.map((file, index) => current[index] === text || writeLocalConfirmed(file, text))
-  if (written.every(Boolean)) localState.saved = [text]
+  // What the copies now say that this process wrote: `text` where it was written, and where it was not, what that copy
+  // said before if that was this process's too. So a copy written while the other failed never reads as another
+  // Vector's at the next change, which would leave both as they are from then on.
+  localState.saved = current.flatMap((value, index) =>
+    written[index] ? [text] : typeof value === "string" && localState.saved.includes(value) ? [value] : [],
+  )
 }
 
 function writeLocalConfirmed(file: string, text: string) {
@@ -1733,6 +1738,8 @@ function writeLocalConfirmed(file: string, text: string) {
     renameSync(temporary, file)
     return true
   } catch {
+    // A copy that cannot be replaced (a folder in its place) leaves no temporary file behind at each change.
+    rmSync(temporary, { force: true })
     return false
   }
 }

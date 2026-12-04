@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs"
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs"
 import path from "path"
 import { Effect, Layer } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/unstable/http"
@@ -927,6 +927,31 @@ describe("loosening edits wait for the owner", () => {
       }
     } finally {
       stop()
+    }
+  })
+
+  test("after one copy could not be written, later changes still reach the copy that could", () => {
+    writeGlobal({ enabled: true, web: "network", endpoints: [SERVER] })
+    Config.refreshLocal()
+    const [copy, second] = Config.localConfirmedFiles()
+    // A folder where the data folder's copy belongs: it cannot be replaced, and it reads as no copy.
+    rmSync(second, { force: true })
+    mkdirSync(second)
+    try {
+      // Two tightenings, which apply at once: the state folder's copy follows both, not only the first.
+      writeGlobal({ enabled: true, web: "none", endpoints: [SERVER] })
+      expect(Config.refreshLocal()).toMatchObject({ enabled: true, web: "none" })
+      expect(JSON.parse(readFileSync(copy, "utf8")).local).toMatchObject({ web: "none" })
+      writeGlobal({ enabled: true, web: "none", endpoints: [SERVER], web_domains: { deny: ["ads.example.com"] } })
+      Config.refreshLocal()
+      expect(JSON.parse(readFileSync(copy, "utf8")).local).toMatchObject({
+        web: "none",
+        web_domains: { deny: ["ads.example.com"] },
+      })
+      // A failed write leaves no temporary file behind.
+      expect(readdirSync(path.dirname(second)).filter((name) => name.endsWith(".tmp"))).toEqual([])
+    } finally {
+      rmSync(second, { recursive: true, force: true })
     }
   })
 
