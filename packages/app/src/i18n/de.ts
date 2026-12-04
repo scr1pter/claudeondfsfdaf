@@ -606,6 +606,9 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Edit-Tool-Abschnitte ausklappen",
   "settings.general.row.editToolPartsExpanded.description":
     "Edit-, Write- und Patch-Tool-Abschnitte standardmäßig in der Timeline ausgeklappt anzeigen",
+  "settings.general.row.pinchZoom.title": "Zoomen per Fingergeste",
+  "settings.general.row.pinchZoom.description":
+    "Zoomen per Zwei-Finger-Geste auf dem Trackpad und mit Strg und Scrollen erlauben",
   "settings.general.row.releaseNotes.title": "Versionshinweise",
   "settings.general.row.releaseNotes.description": '"Neuigkeiten"-Pop-ups nach Updates anzeigen',
   "settings.general.background.title": "Hintergrund",

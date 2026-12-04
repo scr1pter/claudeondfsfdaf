@@ -589,6 +589,8 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "edit 도구 파트 펼치기",
   "settings.general.row.editToolPartsExpanded.description":
     "타임라인에서 기본적으로 edit, write, patch 도구 파트를 펼친 상태로 표시합니다",
+  "settings.general.row.pinchZoom.title": "핀치하여 확대/축소",
+  "settings.general.row.pinchZoom.description": "트랙패드 핀치 동작과 Ctrl+스크롤로 확대/축소를 허용합니다",
   "settings.general.row.releaseNotes.title": "릴리스 노트",
   "settings.general.row.releaseNotes.description": "업데이트 후 '새 소식' 팝업 표시",
   "settings.general.background.title": "백그라운드",

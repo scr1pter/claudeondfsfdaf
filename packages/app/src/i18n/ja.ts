@@ -594,6 +594,8 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "edit ツールパーツを展開",
   "settings.general.row.editToolPartsExpanded.description":
     "タイムラインで edit、write、patch ツールパーツをデフォルトで展開して表示します",
+  "settings.general.row.pinchZoom.title": "ピンチでズーム",
+  "settings.general.row.pinchZoom.description": "トラックパッドのピンチ操作と Ctrl + スクロールでのズームを許可します",
   "settings.general.row.releaseNotes.title": "リリースノート",
   "settings.general.row.releaseNotes.description": "アップデート後に「新機能」ポップアップを表示",
   "settings.general.background.title": "バックグラウンド",

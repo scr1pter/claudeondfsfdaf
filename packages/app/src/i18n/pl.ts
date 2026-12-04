@@ -593,6 +593,9 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Rozwijaj elementy narzędzia edit",
   "settings.general.row.editToolPartsExpanded.description":
     "Domyślnie pokazuj rozwinięte elementy narzędzi edit, write i patch na osi czasu",
+  "settings.general.row.pinchZoom.title": "Powiększanie gestem szczypania",
+  "settings.general.row.pinchZoom.description":
+    "Zezwalaj na powiększanie gestem szczypania na gładziku i przewijaniem z Ctrl",
   "settings.general.row.releaseNotes.title": "Informacje o wydaniu",
   "settings.general.row.releaseNotes.description": 'Pokazuj wyskakujące okna "Co nowego" po aktualizacjach',
   "settings.general.background.title": "Tło",

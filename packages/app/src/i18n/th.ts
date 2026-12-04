@@ -644,6 +644,8 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "ขยายส่วนเครื่องมือ edit",
   "settings.general.row.editToolPartsExpanded.description":
     "แสดงส่วนเครื่องมือ edit, write และ patch แบบขยายตามค่าเริ่มต้นในไทม์ไลน์",
+  "settings.general.row.pinchZoom.title": "บีบเพื่อซูม",
+  "settings.general.row.pinchZoom.description": "อนุญาตให้ซูมด้วยการบีบบนแทร็กแพดและการเลื่อนพร้อมกด Ctrl",
 
   "settings.general.row.releaseNotes.title": "บันทึกการอัปเดต",
   "settings.general.row.releaseNotes.description": "แสดงป๊อปอัพ What's New หลังจากอัปเดต",

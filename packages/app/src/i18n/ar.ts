@@ -583,6 +583,8 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "توسيع أجزاء أداة edit",
   "settings.general.row.editToolPartsExpanded.description":
     "إظهار أجزاء أدوات edit و write و patch موسعة بشكل افتراضي في الشريط الزمني",
+  "settings.general.row.pinchZoom.title": "التكبير بالقرص",
+  "settings.general.row.pinchZoom.description": "السماح بالتكبير بإيماءة القرص على لوحة اللمس وبالتمرير مع Ctrl",
   "settings.general.row.releaseNotes.title": "ملاحظات الإصدار",
   "settings.general.row.releaseNotes.description": 'عرض نوافذ "ما الجديد" المنبثقة بعد التحديثات',
   "settings.general.background.title": "الخلفية",

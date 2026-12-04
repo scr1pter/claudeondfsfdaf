@@ -658,6 +658,8 @@ export const dict = {
   "settings.general.row.shellToolPartsExpanded.description": "默认在时间线中展开 shell 工具部分",
   "settings.general.row.editToolPartsExpanded.title": "展开编辑工具部分",
   "settings.general.row.editToolPartsExpanded.description": "默认在时间线中展开 edit、write 和 patch 工具部分",
+  "settings.general.row.pinchZoom.title": "双指缩放",
+  "settings.general.row.pinchZoom.description": "允许使用触控板双指捏合和 Ctrl + 滚动进行缩放",
   "settings.general.row.releaseNotes.title": "发行说明",
   "settings.general.row.releaseNotes.description": "更新后显示“新功能”弹窗",
   "settings.general.background.title": "后台",
