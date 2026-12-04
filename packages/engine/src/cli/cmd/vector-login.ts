@@ -73,6 +73,11 @@ export const VectorLogoutCommand = cmd({
     const revoked = await revokeStoredToken()
     await signOut()
     UI.println(existing ? `Signed out ${existing.email}.` : "No Vector account was signed in on this machine.")
+    if (existing && revoked)
+      UI.println(
+        UI.Style.TEXT_DIM +
+          "Its token is revoked too, so a copy saved elsewhere, such as a VECTOR_CLI_TOKEN secret, stops working.",
+      )
     if (existing && !revoked)
       UI.println(
         UI.Style.TEXT_DIM +

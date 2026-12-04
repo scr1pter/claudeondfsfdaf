@@ -357,6 +357,8 @@ test("vector logout revokes the stored token on vectordev.ai, then signs out her
     await signIn(grant)
     const result = await logout()
     expect(result.text()).toContain(`Signed out ${user.email}.`)
+    // A copy of the token, such as one saved as the GitHub secret, stops too, and logout says so.
+    expect(result.text()).toContain("Its token is revoked too, so a copy saved elsewhere")
     expect(result.text()).not.toContain("could not revoke")
     expect(result.text()).not.toContain(grant)
     expect(await VectorAccount.readVectorToken(authFile)).toBeUndefined()
@@ -370,6 +372,7 @@ test("vector logout revokes the stored token on vectordev.ai, then signs out her
   const result = await logout()
   expect(result.text()).toContain(`Signed out ${user.email}.`)
   expect(result.text()).toContain("Vector could not revoke this sign-in on vectordev.ai")
+  expect(result.text()).not.toContain("Its token is revoked too")
   expect(await VectorAccount.readVectorToken(authFile)).toBeUndefined()
   state.down = false
   expect((await requireUnrevokedCliToken(grant)).id).toBe(user.id)
