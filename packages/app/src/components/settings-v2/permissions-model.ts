@@ -19,6 +19,13 @@ export const PERMISSION_TOOLS = [
   "doom_loop",
 ] as const
 
+// A permission's name on the page: its title where the strings have one, else the permission's own name, as for an MCP
+// tool such as github_create_issue, terminal or workflow. The app's translator answers a key it has no string for with
+// undefined, not with the key.
+export function permissionTitle(permission: string, translate: (key: string) => string | undefined) {
+  return translate(`settings.permissions.tool.${permission}.title`) || permission
+}
+
 // The agent whose rules the page shows: Build, else the first agent a person can pick.
 export function permissionAgent(agents: readonly Agent[]) {
   return (

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import { flatten, resolveTemplate, translator } from "@solid-primitives/i18n"
 import type { Agent } from "@vectordevai/sdk/v2/client"
-import { PERMISSION_TOOLS, permissionAgent, toolDefaults } from "./permissions-model"
+import { dict as en } from "@/i18n/en"
+import { PERMISSION_TOOLS, permissionAgent, permissionTitle, toolDefaults } from "./permissions-model"
 
 const agent = (name: string, mode: Agent["mode"], hidden?: boolean): Agent => ({
   name,
@@ -17,6 +19,17 @@ describe("permissionAgent", () => {
       permissionAgent([agent("general", "subagent"), agent("secret", "primary", true), agent("plan", "primary")])?.name,
     ).toBe("plan")
     expect(permissionAgent([agent("general", "subagent")])).toBeUndefined()
+  })
+})
+
+describe("permissionTitle", () => {
+  // The translator the app builds (context/language.tsx), which answers a key with no string with undefined.
+  const translate = translator(() => flatten(en), resolveTemplate) as (key: string) => string | undefined
+
+  test("names a tool by its title, and a permission with no title by its own name", () => {
+    expect(permissionTitle("bash", translate)).toBe(en["settings.permissions.tool.bash.title"])
+    for (const permission of ["github_create_issue", "terminal", "terminal_input", "workflow"])
+      expect(permissionTitle(permission, translate)).toBe(permission)
   })
 })
 

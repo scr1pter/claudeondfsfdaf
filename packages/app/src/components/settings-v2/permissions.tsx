@@ -3,7 +3,7 @@ import { createMemo, createResource, createSignal, For, Show } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useServer } from "@/context/server"
-import { permissionAgent, toolDefaults } from "./permissions-model"
+import { permissionAgent, permissionTitle, toolDefaults } from "./permissions-model"
 
 // Settings › Permissions: the folder's Allow always answers, which last until Vector quits and can be removed here, and
 // each tool's rule, read-only. Rules themselves are changed in the settings file.
@@ -27,11 +27,8 @@ export function SettingsPermissionsV2(props: { repositoryPath?: string; sessionD
   const [busy, setBusy] = createSignal("")
   const [error, setError] = createSignal("")
 
-  const title = (permission: string) => {
-    const key = `settings.permissions.tool.${permission}.title`
-    const value = language.t(key as Parameters<typeof language.t>[0])
-    return value === key ? permission : value
-  }
+  const title = (permission: string) =>
+    permissionTitle(permission, (key) => language.t(key as Parameters<typeof language.t>[0]))
 
   const remove = async (sdk: VectorClient, rule: PermissionRule) => {
     const key = `${rule.permission}\n${rule.pattern}`
