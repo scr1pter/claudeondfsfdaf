@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import * as Tool from "./tool"
 import path from "path"
 import { LSP } from "@/lsp/lsp"
+import { LSPLaunch } from "@/lsp/launch"
 import DESCRIPTION from "./lsp.txt"
 import { InstanceState } from "@/effect/instance-state"
 import { pathToFileURL } from "url"
@@ -76,6 +77,9 @@ export const LspTool = Tool.define(
           const exists = yield* fs.existsSafe(file)
           if (!exists) throw new Error(`File not found: ${file}`)
 
+          // With Web access None and no sandbox on this computer no language server starts, so say why.
+          const refused = LSPLaunch.refusal()
+          if (refused) throw new Error(refused)
           const available = yield* lsp.hasClients(file)
           if (!available) throw new Error("No LSP server available for this file type.")
 

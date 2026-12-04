@@ -281,12 +281,36 @@ function offlineCommand(input: Omit<CommandInput, "allowNetwork">, hostHome?: st
 }
 
 /**
- * Why a command cannot run with Web access None on this platform, before anything about it is asked: no sandbox is
- * there to run it in. Undefined where one is.
+ * A program the agent starts that is not a shell command, such as a stdio MCP server or a language server, under Web
+ * access None: it runs in the same sandbox as shell commands, with its own arguments passed through untouched, or it
+ * is refused where there is none. `program` names it in the refusal ("the MCP server \"notes\"").
  */
-export function offlineRefusal(platform: NodeJS.Platform = process.platform) {
+export function offlineProgram(
+  input: Omit<CommandInput, "allowNetwork" | "shell" | "command"> & {
+    readonly program: string
+    readonly command: string
+    readonly args: readonly string[]
+  },
+): Offline {
+  // The shell only hands its arguments on: `exec "$0" "$@"` runs the program with no word of them read as shell.
+  const offline = offlineCommand({ ...input, shell: "/bin/sh", command: 'exec "$0" "$@"' })
+  if (offline.type === "refused")
+    return { ...offline, message: refusal(input.platform ?? process.platform, offline.reason, input.program) }
+  // A new session leaves the program no controlling terminal to type into; the shell tool starts bwrap detached instead.
+  const session = offline.wrapped.mechanism === "bubblewrap" ? ["--new-session"] : []
+  return {
+    ...offline,
+    wrapped: { ...offline.wrapped, args: [...session, ...offline.wrapped.args, input.command, ...input.args] },
+  }
+}
+
+/**
+ * Why a command, or the program `program` names, cannot run with Web access None on this platform, before anything
+ * about it is asked: no sandbox is there to run it in. Undefined where one is.
+ */
+export function offlineRefusal(platform: NodeJS.Platform = process.platform, program?: string) {
   const missing = offlineUnavailable(platform)
-  return missing === undefined ? undefined : refusal(platform, missing)
+  return missing === undefined ? undefined : refusal(platform, missing, program)
 }
 
 // The sandbox's own why there is no sandbox to run a command in, or undefined where there is one.
@@ -296,12 +320,16 @@ function offlineUnavailable(platform: NodeJS.Platform) {
   return availability.supported ? undefined : (availability.reason ?? "the sandbox could not be applied")
 }
 
-function refusal(platform: NodeJS.Platform, reason = "the sandbox could not be applied") {
+function refusal(platform: NodeJS.Platform, reason = "the sandbox could not be applied", program?: string) {
+  const why = reason.replace(/\.$/, "")
+  const run = program === undefined ? "run commands" : "start it"
   return [
-    `Vector did not run this command. With Web access None in Vector Local, commands run only inside Vector's sandbox, and ${reason.replace(/\.$/, "")}.`,
+    program === undefined
+      ? `Vector did not run this command. With Web access None in Vector Local, commands run only inside Vector's sandbox, and ${why}.`
+      : `Vector did not start ${program}. With Web access None in Vector Local, programs the agent starts run only inside Vector's sandbox, and ${why}.`,
     platform === "linux"
-      ? "Install bubblewrap (the bwrap command) to run commands, or change Web access in Vector Local."
-      : "Change Web access in Vector Local to run commands without the sandbox.",
+      ? `Install bubblewrap (the bwrap command) to ${run}, or change Web access in Vector Local.`
+      : `Change Web access in Vector Local to ${run} without the sandbox.`,
   ].join(" ")
 }
 

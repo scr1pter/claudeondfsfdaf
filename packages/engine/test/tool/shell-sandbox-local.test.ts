@@ -282,6 +282,50 @@ describe("Sandbox.offline", () => {
     if (decided.wrapped.mechanism === "seatbelt") expect(decided.wrapped.args[1]).toContain("(deny network*)")
   })
 
+  test("refuses a program the agent starts where there is no sandbox, naming it", () => {
+    const program = { ...input(), program: 'the MCP server "notes"', command: "notes-mcp", args: ["--stdio"] }
+    expect(Sandbox.offlineProgram({ ...program, platform: "win32" })).toEqual({
+      type: "refused",
+      message:
+        'Vector did not start the MCP server "notes". With Web access None in Vector Local, programs the agent starts run only inside Vector\'s sandbox, and Windows has no such sandbox. Change Web access in Vector Local to start it without the sandbox.',
+      reason: "Windows has no such sandbox",
+    })
+    expect(withoutBwrapSync(() => Sandbox.offlineProgram({ ...program, platform: "linux" }))).toEqual({
+      type: "refused",
+      message:
+        'Vector did not start the MCP server "notes". With Web access None in Vector Local, programs the agent starts run only inside Vector\'s sandbox, and bubblewrap (bwrap) is not on PATH, so no sandbox can be applied. Install bubblewrap (the bwrap command) to start it, or change Web access in Vector Local.',
+      reason: "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
+    })
+    expect(Sandbox.offlineRefusal("win32", "a language server")).toBe(
+      "Vector did not start a language server. With Web access None in Vector Local, programs the agent starts run only inside Vector's sandbox, and Windows has no such sandbox. Change Web access in Vector Local to start it without the sandbox.",
+    )
+  })
+
+  test.skipIf(!sandbox.supported)("starts a program in the sandbox with its arguments untouched", () => {
+    const args = ["%s\\n", "two words", "$HOME", "'quoted'", "; touch nothing"]
+    const decided = Sandbox.offlineProgram({
+      ...input({ PATH: process.env.PATH, HTTPS_PROXY: "http://127.0.0.1:3128" }),
+      program: "this language server",
+      command: "printf",
+      args,
+    })
+    expect(decided.type).toBe("sandboxed")
+    if (decided.type !== "sandboxed") return
+    expect(decided.wrapped.env).toEqual({ PATH: process.env.PATH })
+    expect(decided.wrapped.args.slice(-args.length - 1)).toEqual(["printf", ...args])
+    // A program the agent starts gets no controlling terminal to type into.
+    if (decided.wrapped.mechanism === "bubblewrap") {
+      expect(decided.wrapped.args).toContain("--new-session")
+      expect(decided.wrapped.args).toContain("--unshare-net")
+    }
+    if (decided.wrapped.mechanism === "seatbelt") expect(decided.wrapped.args[1]).toContain("(deny network*)")
+    const ran = Bun.spawnSync([decided.wrapped.command, ...decided.wrapped.args], {
+      cwd: os.tmpdir(),
+      env: decided.wrapped.env,
+    })
+    expect(ran.stdout.toString()).toBe("two words\n$HOME\n'quoted'\n; touch nothing\n")
+  })
+
   test("the seatbelt profile with no network lets loopback through and nothing else", () => {
     const profile = Sandbox.seatbeltProfile({ writable: ["/work"], denyRead: [], allowNetwork: false })
     const network = profile.split("\n").filter((line) => line.includes("network"))

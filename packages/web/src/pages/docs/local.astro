@@ -130,16 +130,17 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
           <h2 id="not-covered">What Vector Local does not cover</h2>
           <ul class="feature-list">
             <li><strong>Sites you approve</strong><span>They receive the requests you approved. That is the point of research.</span></li>
-            <li><strong>Programs the agent starts</strong><span>Shell commands, stdio MCP servers and language servers make their own connections. With Web access None, the shell sandbox blocks the agent's shell commands on macOS and Linux, and on Windows Vector does not run them; MCP servers and language servers run outside it.</span></li>
+            <li><strong>Programs the agent starts</strong><span>Shell commands, stdio MCP servers and language servers make their own connections. With Web access None, they run in the shell sandbox on macOS and Linux, which blocks those connections, and on Windows Vector does not run them. A server that was already running when you set Web access to None keeps its connections until it restarts.</span></li>
             <li><strong>Model servers that forward requests</strong><span>A LiteLLM proxy and Ollama's cloud models can pass your prompts on to a cloud service. Vector labels the ones it can recognise.</span></li>
             <li><strong>Everything outside Vector</strong><span>The operating system, other apps, and the DNS resolver for names Vector is allowed to look up.</span></li>
             <li><strong>It is a policy inside Vector, not a firewall</strong><span>A person with administrator rights on this computer can change it. Companies should pair it with network controls.</span></li>
           </ul>
           <p>
-            With Web access None, the agent's shell commands run in Vector's sandbox. On macOS they can reach servers on
-            this computer only; on Linux, where the sandbox needs bubblewrap (the <code>bwrap</code> command), they reach
-            no network at all, and without bubblewrap Vector does not run them. Either way they can write only in this
-            repository, the working folder, temporary folders and package caches.
+            With Web access None, the agent's shell commands run in Vector's sandbox, and so do the stdio MCP servers and
+            language servers Vector starts. On macOS they can reach servers on this computer only; on Linux, where the
+            sandbox needs bubblewrap (the <code>bwrap</code> command), they reach no network at all, and without
+            bubblewrap Vector does not run them. Either way they can write only in this repository, the working folder,
+            temporary folders and package caches. An MCP server that Vector does not start shows why in its status.
           </p>
 
           <h2 id="log">What Vector sent</h2>

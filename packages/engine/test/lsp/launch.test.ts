@@ -1,8 +1,36 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs"
 import fs from "fs/promises"
+import os from "node:os"
 import path from "path"
-import { spawn } from "../../src/lsp/launch"
+import { text } from "node:stream/consumers"
+import { Global } from "@vectordevai/core/global"
+import type { ConfigLocalV1 } from "@vectordevai/core/v1/config/local"
+import { Config } from "@/config/config"
+import { Sandbox } from "@/tool/shell/sandbox"
+import { LSPLaunch, spawn } from "../../src/lsp/launch"
 import { tmpdir } from "../fixture/fixture"
+
+const PROBE = path.join(import.meta.dir, "../fixture/offline-probe.ts")
+const sandbox = Sandbox.sandboxAvailability()
+const linux = process.platform === "linux"
+const darwin = process.platform === "darwin"
+
+// Vector Local as the owner sets it in their own config.
+const setLocal = (block?: ConfigLocalV1.Info) => {
+  const file = path.join(Global.Path.config, "vector.json")
+  rmSync(file, { force: true })
+  if (block) {
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, JSON.stringify({ local: block }))
+  }
+  Config.refreshLocal()
+  Config.confirmLocal()
+}
+afterEach(() => {
+  setLocal()
+  rmSync(Config.localConfirmedFile(), { force: true })
+})
 
 describe("lsp.launch", () => {
   test("spawns cmd scripts with spaces on Windows", async () => {
@@ -18,5 +46,51 @@ describe("lsp.launch", () => {
     const proc = spawn(file, ["--stdio"])
 
     expect(await proc.exited).toBe(0)
+  })
+})
+
+// Language servers under Vector Local's Web access None: they start in the shell tool's offline sandbox, and where
+// there is none they do not start. The probe's address is TEST-NET-1, so nothing leaves this computer either way.
+describe("language servers under Vector Local's Web access None", () => {
+  const probe = async (web: "ask" | "none") => {
+    await using tmp = await tmpdir()
+    setLocal({ enabled: true, web })
+    const proc = spawn(process.execPath, [PROBE], { cwd: tmp.path })
+    const [output] = await Promise.all([text(proc.stdout), proc.exited])
+    return JSON.parse(output) as { code: string; namespace?: string }
+  }
+
+  test.skipIf(!sandbox.supported)("a server runs in the offline sandbox", async () => {
+    const seen = await probe("none")
+    if (linux) expect(seen.namespace).not.toBe(readlinkSync("/proc/self/ns/net"))
+    if (darwin) expect(seen.code).toBe("EPERM")
+    expect(LSPLaunch.refusal()).toBeUndefined()
+  })
+
+  test.skipIf(!linux && !darwin)("with Web access Ask a server runs as before, outside the sandbox", async () => {
+    const seen = await probe("ask")
+    if (linux) expect(seen.namespace).toBe(readlinkSync("/proc/self/ns/net"))
+    if (darwin) expect(seen.code).not.toBe("EPERM")
+  })
+
+  test.skipIf(!linux && process.platform !== "win32")("where there is no sandbox a server does not start", () => {
+    setLocal({ enabled: true, web: "none" })
+    const empty = mkdtempSync(path.join(os.tmpdir(), "vector-no-bwrap-"))
+    const before = process.env.PATH
+    if (linux) process.env.PATH = empty
+    try {
+      const why = linux
+        ? "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied. Install bubblewrap (the bwrap command) to start it, or change Web access in Vector Local."
+        : "Windows has no such sandbox. Change Web access in Vector Local to start it without the sandbox."
+      expect(() => spawn(process.execPath, ["--version"], { cwd: os.tmpdir() })).toThrow(
+        `Vector did not start this language server. With Web access None in Vector Local, programs the agent starts run only inside Vector's sandbox, and ${why}`,
+      )
+      expect(LSPLaunch.refusal()).toBe(
+        `Vector did not start a language server. With Web access None in Vector Local, programs the agent starts run only inside Vector's sandbox, and ${why}`,
+      )
+    } finally {
+      process.env.PATH = before
+      rmSync(empty, { recursive: true, force: true })
+    }
   })
 })

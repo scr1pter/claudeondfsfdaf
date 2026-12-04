@@ -1,8 +1,12 @@
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { afterEach, describe, expect } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Effect, Layer } from "effect"
+import { Effect, Exit, Layer } from "effect"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
 import path from "path"
+import { Global } from "@vectordevai/core/global"
+import { Config } from "@/config/config"
 import { Agent } from "../../src/agent/agent"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { FSUtil } from "@vectordevai/core/fs-util"
@@ -181,4 +185,47 @@ describe("tool.lsp", () => {
       { git: true },
     )
   })
+
+  // Where Vector Local's Web access None leaves no sandbox to start a language server in, the agent learns why rather
+  // than finding no results.
+  ;(process.platform === "linux" || process.platform === "win32" ? it.instance : it.instance.skip)(
+    "with Web access None and no sandbox it says no language server can start",
+    () =>
+      Effect.gen(function* () {
+        const dir = (yield* TestInstance).directory
+        const file = path.join(dir, "test.ts")
+        yield* put(file)
+        const local = path.join(Global.Path.config, "vector.json")
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            mkdirSync(path.dirname(local), { recursive: true })
+            writeFileSync(local, JSON.stringify({ local: { enabled: true, web: "none" } }))
+            Config.refreshLocal()
+            Config.confirmLocal()
+          }),
+          () =>
+            Effect.sync(() => {
+              rmSync(local, { force: true })
+              Config.refreshLocal()
+              Config.confirmLocal()
+              rmSync(Config.localConfirmedFile(), { force: true })
+            }),
+        )
+        const empty = mkdtempSync(path.join(os.tmpdir(), "vector-no-bwrap-"))
+        const before = process.env.PATH
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            process.env.PATH = before
+            rmSync(empty, { recursive: true, force: true })
+          }),
+        )
+        if (process.platform === "linux") process.env.PATH = empty
+        const result = yield* run({ operation: "hover", filePath: file, line: 1, character: 14 }).pipe(Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        expect(String(Exit.isFailure(result) ? result.cause : "")).toContain(
+          "Vector did not start a language server. With Web access None in Vector Local, programs the agent starts run only inside Vector's sandbox",
+        )
+      }),
+    { git: true },
+  )
 })

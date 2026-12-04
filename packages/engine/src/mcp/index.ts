@@ -37,6 +37,7 @@ import { McpCatalog } from "./catalog"
 import type { ReviewMcpSnapshot } from "@/review/mcp-snapshot"
 import { ReviewMcp } from "@/review/mcp"
 import { McpComputerPolicy } from "./computer-policy"
+import { Sandbox } from "@/tool/shell/sandbox"
 import { McpEvent } from "@vectordevai/schema/mcp-event"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { TaskPlace } from "@/task/place"
@@ -511,13 +512,41 @@ const layer = Layer.effect(
       const refusal = McpComputerPolicy.refusal([cmd, ...args], (yield* cfgSvc.get()).computer)
       if (refusal)
         return { client: undefined as MCPClient | undefined, status: { status: "failed" as const, error: refusal } }
+      const env = untrustedChildEnvironment(
+        process.env,
+        cmd === "vector" ? { BUN_BE_BUN: "1" } : undefined,
+        environment,
+      )
+      // With Web access None in Vector Local the server runs in the shell tool's offline sandbox, and where there is
+      // none it does not start. A server already running when Web access changes keeps running until it restarts.
+      const policy = Egress.policy()
+      const offline =
+        policy.enabled && policy.web === "none"
+          ? Sandbox.offlineProgram({
+              program: `the MCP server "${key}"`,
+              command: cmd,
+              args,
+              cwd,
+              env,
+              workspaceRoot: baseDir,
+            })
+          : undefined
+      if (offline?.type === "refused")
+        return {
+          client: undefined as MCPClient | undefined,
+          status: { status: "failed" as const, error: offline.message },
+        }
       const transport = yield* Effect.promise(() =>
-        localTransport({
-          command: cmd,
-          args,
-          cwd,
-          env: untrustedChildEnvironment(process.env, cmd === "vector" ? { BUN_BE_BUN: "1" } : undefined, environment),
-        }),
+        localTransport(
+          offline
+            ? {
+                command: offline.wrapped.command,
+                args: offline.wrapped.args,
+                cwd,
+                env: untrustedChildEnvironment(offline.wrapped.env),
+              }
+            : { command: cmd, args, cwd, env },
+        ),
       )
       drainStderr(transport.stderr, (output) =>
         bridge.fork(Effect.logWarning("MCP server stderr", { server: key, output }).pipe(Effect.ignore)),
