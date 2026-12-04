@@ -546,8 +546,9 @@ export type TrustStatus = WorkspaceTrust.Status & {
   /** The project has settings of its own (config, .vector or skills content) that trust decides on. */
   settings: boolean
   /**
-   * The folder still runs the settings it loaded trusted, though their approval was withdrawn. It ignores them once it
-   * reloads, which a revoke schedules for when no work runs there. Absent means not.
+   * The folder still runs the settings it loaded trusted, though no approval for its workspace is left: a revoke here,
+   * in a terminal or in another Vector withdrew it. It ignores them once it reloads, which the revoke route and every
+   * read of this status over HTTP schedule for when no work runs there. Absent means not.
    */
   revoked?: boolean
 }
@@ -608,8 +609,11 @@ export interface Interface {
    * loaded are not approved, as nobody was shown them, unless they were approved before.
    */
   readonly approve: () => Effect.Effect<boolean>
-  /** Withdraws the workspace's approval. The folder keeps the settings it loaded until it reloads. */
-  readonly revoke: () => Effect.Effect<void>
+  /**
+   * Withdraws the workspace's approval, and the copies isolated task checkouts made of it. The folder keeps the settings
+   * it loaded until it reloads. Whether there was an approval to withdraw.
+   */
+  readonly revoke: () => Effect.Effect<boolean>
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
@@ -2658,9 +2662,9 @@ const layer = Layer.effect(
               !Flag.VECTOR_PURE &&
               (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
             settings: WorkspaceTrust.hasInputs(s.trust),
-            // Not when the folder only read changed settings after it loaded trusted ones (Config.approve): nobody
-            // withdrew anything there.
-            revoked: !status.trusted && s.trustedSnapshot?.fingerprint === s.trust.fingerprint,
+            // Not when the workspace's approval is of other files, as when another folder of it approved what it
+            // read later: nobody withdrew anything there, and the folder keeps what it loaded.
+            revoked: s.trusted && !(await WorkspaceTrust.hasApproval(Global.Path.state, s.trust)),
           }
         }),
       )

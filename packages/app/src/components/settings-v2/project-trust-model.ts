@@ -36,7 +36,8 @@ export function projectTrustSummary(status: ProjectTrustStatus | undefined, name
         : `${name} has no Vector settings of its own, and your language servers, formatters and MCP servers run in it.`,
       canTrust: false,
     }
-  // Trust withdrawn while work runs in it: the folder keeps what it loaded trusted until that work ends and it reloads.
+  // Trust withdrawn, here, in a terminal or in another Vector, while the folder runs what it loaded trusted: the engine
+  // reloads it once the work running in it ends, as reporting this status schedules.
   if (status.revoked)
     return {
       state: "untrusted",

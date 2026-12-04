@@ -73,6 +73,15 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       }
     })
 
+    // A folder whose approval was withdrawn, wherever that happened (`vector trust revoke` in a terminal, another
+    // Vector), reloads without the settings once no work runs there, as a revoke here reloads it: the status it reports
+    // says it will.
+    const trustStatus = Effect.fn("ConfigHttpApi.trustStatus")(function* () {
+      const status = yield* trust()
+      if (status.revoked) yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
+      return status
+    })
+
     // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect, once no
     // work runs there. Settings changed since the status was last read are not approved and nothing reloads: the reply
     // says untrusted, for the settings as they are now, which the next approval covers. Changed settings approved before
@@ -117,9 +126,9 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       if ((yield* RequestPrincipal).kind !== "owner") return yield* new HttpApiError.Forbidden({})
     })
 
-    // Withdraws the approval, then reloads every loaded folder of the workspace that runs the settings it trusted, once no
-    // work runs there, as an approval reloads them. Until a folder reloads, the work running in it keeps those settings
-    // and its status says revoked.
+    // Withdraws the approval, with the copies its isolated task checkouts made of it, then reloads every loaded folder
+    // that runs settings it loaded trusted and no longer has an approval for, once no work runs there, as an approval
+    // reloads them. Until a folder reloads, the work running in it keeps those settings and its status says revoked.
     const revokeTrust = Effect.fn("ConfigHttpApi.revokeTrust")(function* () {
       yield* owner()
       yield* configSvc.revoke()
@@ -131,9 +140,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           configSvc.trust().pipe(
             Effect.provideService(InstanceRef, folder),
             Effect.flatMap((covered) =>
-              covered.workspace === status.workspace && covered.revoked
-                ? markInstanceForDisposal(folder, { idle: true })
-                : Effect.void,
+              covered.revoked ? markInstanceForDisposal(folder, { idle: true }) : Effect.void,
             ),
             // A folder whose status cannot be read reloads too, since it may run the settings no longer trusted.
             Effect.catchDefect(() => markInstanceForDisposal(folder, { idle: true })),
@@ -177,7 +184,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     return handlers
       .handle("get", get)
       .handle("update", update)
-      .handle("trust", trust)
+      .handle("trust", trustStatus)
       .handle("approveTrust", approveTrust)
       .handle("revokeTrust", revokeTrust)
       .handle("promptTrust", promptTrust)
