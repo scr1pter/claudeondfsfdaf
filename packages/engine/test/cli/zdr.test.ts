@@ -7,6 +7,7 @@ import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { HELD, NEEDS_TERMINAL, NOT_COVERED } from "../../src/cli/cmd/zdr"
 import { AGENT_REFUSAL } from "../../src/zdr/state"
 import { cliIt } from "../lib/cli-process"
+import { testProviderConfig } from "../lib/test-provider"
 
 // `vector zdr` as a person runs it: the real CLI in a home folder of its own, with no model called. With no `zdr` key
 // and nothing confirmed it is off and writes nothing. What makes it stricter applies at once; what would loosen it is
@@ -40,6 +41,39 @@ const confirmed = (home: string) => {
 }
 
 describe("vector zdr", () => {
+  cliIt.live(
+    "status counts the models it keeps and gives each provider a row, as the settings tab does",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        // A model server on this computer, which it keeps, and Anthropic's API, which needs an agreement.
+        const local = testProviderConfig("http://127.0.0.1:9/v1")
+        writeConfig(
+          home,
+          JSON.stringify({
+            ...local,
+            provider: { ...local.provider, anthropic: { options: { apiKey: "sk-ant-synthetic-not-a-key" } } },
+          }),
+        )
+        const json = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(json, 0)
+        const models = (
+          JSON.parse(json.stdout) as { models: { providerID: string; modelID: string; status: string }[] }
+        ).models
+        expect(models.find((model) => model.providerID === "lmstudio" && model.modelID === "test-model")?.status).toBe(
+          "ready",
+        )
+        const ready = models.filter((model) => model.status === "ready").length
+        const text = yield* vector.spawn(["zdr", "status"])
+        vector.expectExit(text, 0)
+        expect(text.stderr).toContain(`Models it would keep: ${ready} of ${models.length}`)
+        expect(text.stderr).toContain("  lmstudio: Ready")
+        expect(text.stderr).toContain(
+          '  anthropic: Needs your agreement (vector zdr attest anthropic --operator "<who processes the data>")',
+        )
+      }),
+    60_000,
+  )
+
   cliIt.live(
     "is off with no zdr key and nothing confirmed, writes nothing, and an unreadable config keeps it off",
     ({ vector, home }) =>
@@ -154,7 +188,10 @@ describe("vector zdr", () => {
       Effect.gen(function* () {
         const vertex = yield* vector.spawn(["zdr", "attest", "google-vertex", "--operator", "Google Cloud"])
         vector.expectExit(vertex, 1)
-        expect(vertex.stderr).toContain('The agreement with google-vertex has no "project"')
+        // It names the flag that fixes it, not the config file's key.
+        expect(vertex.stderr).toContain(
+          "The agreement with google-vertex has no --project, the Google Cloud project ID",
+        )
         expect(vertex.stderr).toContain("so nothing was added.")
         const unnamed = yield* vector.spawn(["zdr", "attest", "anthropic"])
         vector.expectExit(unnamed, 1)

@@ -42,12 +42,16 @@ export const ZdrCommand = cmd({
 
 export const ZdrStatusCommand = effectCmd({
   command: "status",
-  describe: "show zero data retention: on or off, web access, your agreements and any change waiting for you",
+  describe:
+    "show zero data retention: on or off, web access, your agreements, any change waiting for you, and which models it keeps",
   instance: false,
   builder: (yargs) => yargs.option("json", { describe: "print JSON", type: "boolean", default: false }),
   handler: Effect.fn("Cli.zdr.status")(function* (args) {
     const { ZdrState } = yield* Effect.promise(() => import("@/zdr/state"))
-    const status = { ...ZdrState.status(), locked: yield* locked() }
+    const state = ZdrState.status()
+    // A config Vector can't read lists no providers, so the models are left out rather than guessed.
+    const models = state.unreadable.length > 0 ? undefined : yield* zdrModels()
+    const status = { ...state, locked: yield* locked(), ...(models ? { models } : {}) }
     if (args.json) return void process.stdout.write(`${JSON.stringify(status, null, 2)}${EOL}`)
     describe(status)
   }),
@@ -128,10 +132,13 @@ export const ZdrAttestCommand = effectCmd({
       ...(args.project === undefined ? {} : { project: args.project }),
       ...(args.region === undefined ? {} : { region: args.region }),
       ...(args.extendedCache === undefined ? {} : { extendedCache: args.extendedCache }),
-      attestedAt: new Date().toISOString().slice(0, 10),
+      attestedAt: new Date().toLocaleDateString("en-CA"),
     })
+    // The problem names the config file's keys, which are this command's flags here.
     if (!("attestation" in read))
-      return yield* fail(`The agreement with ${args.provider} ${read.problem}, so nothing was added.`)
+      return yield* fail(
+        `The agreement with ${args.provider} ${read.problem.replace(/"(project|operator|region|extendedCache)"/, (_, key: string) => `--${key === "extendedCache" ? "extended-cache" : key}`)}, so nothing was added.`,
+      )
     const added = read.attestation
     const key = (entry: typeof added) => JSON.stringify(omit(entry, ["attestedAt"]))
     describe(
@@ -218,6 +225,62 @@ const change = Effect.fn("Cli.zdr.change")(function* (
   return { ...ZdrState.status(), locked: false }
 })
 
+type Model = {
+  readonly providerID: string
+  readonly modelID: string
+  readonly name: string
+  readonly status: "ready" | "needs-agreement" | "not-available"
+  readonly short?: string
+  readonly agreement?: string
+}
+
+// Every model the providers list for this folder, decided as GET /zdr decides them, also while it is off. None when
+// the providers can't be read.
+const zdrModels = Effect.fn("Cli.zdr.models")(function* () {
+  const { InstanceStore } = yield* Effect.promise(() => import("@/project/instance-store"))
+  const { InstanceRef } = yield* Effect.promise(() => import("@/effect/instance-ref"))
+  const { Provider } = yield* Effect.promise(() => import("@/provider/provider"))
+  const { ZdrCopy } = yield* Effect.promise(() => import("@vectordevai/core/zdr/copy"))
+  const store = yield* InstanceStore.Service
+  const routes = yield* Effect.acquireUseRelease(
+    store.load({ directory: process.cwd() }),
+    (ctx) =>
+      Effect.gen(function* () {
+        const provider = yield* Provider.Service
+        return provider.zdrRoutes ? yield* provider.zdrRoutes() : []
+      }).pipe(Effect.provideService(InstanceRef, ctx)),
+    (ctx) => store.dispose(ctx),
+  ).pipe(Effect.orElseSucceed(() => []))
+  return routes.map(
+    (route): Model => ({
+      providerID: route.providerID,
+      modelID: route.modelID,
+      name: route.name,
+      status: !route.refusal ? "ready" : ZdrCopy.AGREEMENT.has(route.refusal) ? "needs-agreement" : "not-available",
+      ...(route.refusal ? { short: ZdrCopy.short(route.refusal) } : {}),
+      ...(route.agreement ? { agreement: route.agreement } : {}),
+    }),
+  )
+})
+
+// One line per provider, as the settings tab's rows: Ready when a model is, else what an agreement would need, else
+// why nothing can. A server on your network is attested by its host.
+function providerLines(models: readonly Model[]) {
+  return [...Map.groupBy(models, (model) => model.providerID).entries()]
+    .map(([id, group]) => {
+      if (group.some((model) => model.status === "ready")) return { rank: 0, text: `${id}: Ready` }
+      const needs = group.find((model) => model.status === "needs-agreement")
+      if (needs)
+        return {
+          rank: 1,
+          text: `${id}: Needs your agreement (vector zdr attest ${needs.agreement ?? id} --operator "<who processes the data>")`,
+        }
+      return { rank: 2, text: `${id}: Not available (${group[0]?.short ?? "no agreement can admit it"})` }
+    })
+    .toSorted((a, b) => a.rank - b.rank || a.text.localeCompare(b.text))
+    .map((line) => line.text)
+}
+
 // A company lock that names `zdr` keeps it as the company's policy says: nothing here changes it.
 const locked = Effect.fn("Cli.zdr.locked")(function* () {
   const { Config } = yield* Effect.promise(() => import("@/config/config"))
@@ -245,6 +308,7 @@ function describe(status: {
   readonly unreadable: readonly string[]
   readonly forced: boolean
   readonly locked: boolean
+  readonly models?: readonly Model[]
 }) {
   const policy = status.policy
   UI.println(
@@ -270,5 +334,12 @@ function describe(status: {
     ),
   )
   status.problems.forEach((problem) => UI.println(`${UI.Style.TEXT_WARNING}${problem}${UI.Style.TEXT_NORMAL}`))
+  if (status.models) {
+    const ready = status.models.filter((model) => model.status === "ready").length
+    UI.println(
+      `Models ${policy.enabled ? "it keeps" : "it would keep"}: ${ready} of ${status.models.length}${ready === 0 ? ". Add an agreement, or run a model on this computer." : ""}`,
+    )
+    providerLines(status.models).forEach((line) => UI.println(`  ${line}`))
+  }
   if (policy.enabled) UI.println(`${UI.Style.TEXT_DIM}${NOT_COVERED}${UI.Style.TEXT_NORMAL}`)
 }
