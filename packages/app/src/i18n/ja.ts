@@ -27,6 +27,7 @@ export const dict = {
   "command.session.previous.unseen": "前の未読セッション",
   "command.session.next.unseen": "次の未読セッション",
   "command.session.archive": "セッションをアーカイブ",
+  "command.session.unarchive": "セッションのアーカイブを解除",
   "command.palette": "コマンドパレット",
   "command.session.new": "新しいセッション",
   "command.file.open": "ファイルを開く",

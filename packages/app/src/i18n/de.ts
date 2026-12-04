@@ -31,6 +31,7 @@ export const dict = {
   "command.session.previous.unseen": "Vorherige ungelesene Sitzung",
   "command.session.next.unseen": "Nächste ungelesene Sitzung",
   "command.session.archive": "Sitzung archivieren",
+  "command.session.unarchive": "Sitzung aus dem Archiv holen",
   "command.palette": "Befehlspalette",
   "command.session.new": "Neue Sitzung",
   "command.file.open": "Datei öffnen",

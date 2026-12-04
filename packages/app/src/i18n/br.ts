@@ -27,6 +27,7 @@ export const dict = {
   "command.session.previous.unseen": "Sessão não lida anterior",
   "command.session.next.unseen": "Próxima sessão não lida",
   "command.session.archive": "Arquivar sessão",
+  "command.session.unarchive": "Desarquivar sessão",
   "command.palette": "Paleta de comandos",
   "command.session.new": "Nova sessão",
   "command.file.open": "Abrir arquivo",

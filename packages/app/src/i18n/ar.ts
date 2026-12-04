@@ -27,6 +27,7 @@ export const dict = {
   "command.session.previous.unseen": "الجلسة غير المقروءة السابقة",
   "command.session.next.unseen": "الجلسة غير المقروءة التالية",
   "command.session.archive": "أرشفة الجلسة",
+  "command.session.unarchive": "إلغاء أرشفة الجلسة",
   "command.palette": "لوحة الأوامر",
   "command.session.new": "جلسة جديدة",
   "command.file.open": "فتح ملف",

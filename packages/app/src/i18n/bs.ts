@@ -29,6 +29,7 @@ export const dict = {
   "command.session.previous.unseen": "Prethodna nepročitana sesija",
   "command.session.next.unseen": "Sljedeća nepročitana sesija",
   "command.session.archive": "Arhiviraj sesiju",
+  "command.session.unarchive": "Vrati sesiju iz arhive",
 
   "command.palette": "Paleta komandi",
 

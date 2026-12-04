@@ -432,4 +432,10 @@ describe("PublicApi OpenAPI v2 errors", () => {
       expect(operation?.description).toStartWith("Deprecated and reserved.")
     }
   })
+  test("documents null as the way to unarchive a session", () => {
+    const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec
+
+    const body = spec.paths["/session/{sessionID}"]?.patch?.requestBody?.content?.["application/json"]?.schema
+    expect(body?.properties?.time?.properties?.archived).toEqual({ anyOf: [{ type: "number" }, { type: "null" }] })
+  })
 })

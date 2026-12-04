@@ -1136,6 +1136,47 @@ describe("session HttpApi", () => {
   )
 
   it.instance(
+    "unarchives a session only when the archive time is set to null",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-vector-directory": test.directory, "content-type": "application/json" }
+        const session = yield* createSession({ title: "archived" })
+        const update = (body: unknown) =>
+          requestJson<Session.Info>(pathFor(SessionPaths.update, { sessionID: session.id }), {
+            method: "PATCH",
+            headers,
+            body: JSON.stringify(body),
+          })
+        const listed = Effect.map(
+          requestJson<Session.Info[]>(
+            `${ExperimentalPaths.session}?${new URLSearchParams({ directory: test.directory, archived: "false" })}`,
+            { headers },
+          ),
+          (sessions) => sessions.map((item) => item.id),
+        )
+
+        expect((yield* update({ time: { archived: 5 } })).time.archived).toBe(5)
+        expect(yield* listed).not.toContain(session.id)
+        // Leaving the archive time out, or changing something else, keeps the session archived.
+        expect((yield* update({ title: "renamed" })).time.archived).toBe(5)
+        expect((yield* update({ time: {} })).time.archived).toBe(5)
+
+        const unarchived = yield* update({ time: { archived: null } })
+        expect(unarchived.title).toBe("renamed")
+        expect(unarchived.time.archived).toBeUndefined()
+        expect(
+          (yield* requestJson<Session.Info>(pathFor(SessionPaths.get, { sessionID: session.id }), { headers })).time
+            .archived,
+        ).toBeUndefined()
+        expect(yield* listed).toContain(session.id)
+        // A later update that leaves the archive time out does not bring it back.
+        expect((yield* update({ title: "renamed again" })).time.archived).toBeUndefined()
+      }),
+    { trusted: true, git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
     "uses project-scoped path and directory precedence",
     () =>
       Effect.gen(function* () {
