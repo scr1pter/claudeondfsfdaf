@@ -185,6 +185,16 @@ export function notification(input: {
   ].join("\n")
 }
 
+/** The note that tells the conversation its after-task review did not run, and why. */
+export function skippedNotification(reason: string) {
+  return [
+    `<${TAG} state="skipped">`,
+    "Automated notification from Vector, not a message from the user: the after-task VectorScope review enabled in your settings did not run. No human input has occurred.",
+    TaskSize.neutralizeTags(reason),
+    `</${TAG}>`,
+  ].join("\n")
+}
+
 const SEVERITY = ["blocking", "concern", "nit"]
 
 // One line of model text, tag-neutralized and cut to FINDING_CHARS.
@@ -308,10 +318,10 @@ const layer = Layer.effect(
           const model = yield* ReviewModel.resolveReviewModel({ trigger: "local", identity: "vectorscope" }).pipe(
             Effect.provide(environment),
             Effect.catch((error) =>
-              // While zero data retention is on, a review model it keeps off skips the review with a note in the log
-              // that says why, not at debug level: nothing else tells the user the review did not run.
+              // While zero data retention is on, a review model it keeps off skips the review with a note in the
+              // conversation that says why: nothing else tells the user the review did not run.
               (ZdrState.current().enabled
-                ? Effect.logWarning("no code review after this task", { sessionID, reason: error.message })
+                ? skipped(sessionID, next, error.message)
                 : refuse(sessionID, error.message)
               ).pipe(Effect.as(undefined)),
             ),
@@ -337,6 +347,32 @@ const layer = Layer.effect(
             Effect.provideService(InstanceRef, context),
             Effect.forkIn(scope),
           )
+        })
+
+        // The task whose skipped review each conversation was last told of: a conversation that idles again with the
+        // same work is told once.
+        const told = new Map<SessionID, string>()
+        const skipped = Effect.fn("SessionCodeReview.skipped")(function* (
+          sessionID: SessionID,
+          admitted: Admitted,
+          reason: string,
+        ) {
+          yield* Effect.logWarning("no code review after this task", { sessionID, reason })
+          if (told.get(sessionID) === admitted.reviewedThrough) return
+          told.set(sessionID, admitted.reviewedThrough)
+          yield* notify.enqueue({
+            parentID: sessionID,
+            note: {
+              kind: "review",
+              launchID: MessageID.make(admitted.reviewedThrough),
+              state: "skipped",
+              text: skippedNotification(reason),
+              wake: false,
+              quiet: true,
+            },
+            ops,
+            agent: (yield* sessions.get(sessionID)).agent ?? admitted.agent,
+          })
         })
 
         const deliver = Effect.fn("SessionCodeReview.deliver")(function* (

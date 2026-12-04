@@ -115,8 +115,9 @@ const RESEARCH_TOOLS: Record<string, readonly string[]> = {
 }
 const RESEARCH_TOOL_IDS = new Set(Object.values(RESEARCH_TOOLS).flat())
 // The tools that reach the web or a service that is not a model, offered to no agent while zero data retention is on
-// and the owner has not let the agent use the web (ZdrState.webOff). Research's own go by ResearchRun.withheld.
-const WEB_TOOL_IDS: readonly string[] = [WebFetchTool.id, BrowserTool.id, ConnectTool.id]
+// and the owner has not let the agent use the web (ZdrState.webOff). Research's own go by ResearchRun.withheld. Vector
+// Cloud sends the project and what the agent asks for to Vercel and Supabase, which zero data retention does not cover.
+const WEB_TOOL_IDS: readonly string[] = [WebFetchTool.id, BrowserTool.id, ConnectTool.id, VectorCloudTool.id]
 
 type TaskDef = Tool.InferDef<typeof TaskTool>
 type ReadDef = Tool.InferDef<typeof ReadTool>

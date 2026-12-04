@@ -7,6 +7,7 @@ import { Global } from "@vectordevai/core/global"
 import type { ConfigLocalV1 } from "@vectordevai/core/v1/config/local"
 import { Config } from "@/config/config"
 import { Session } from "@/session/session"
+import { ZdrState } from "@/zdr/state"
 import { ResearchBrowserTool } from "../../src/tool/research-browser"
 import { ResearchReadTool } from "../../src/tool/research-read"
 import { ResearchRun } from "../../src/tool/research-run"
@@ -14,6 +15,7 @@ import { ResearchSearchTool } from "../../src/tool/research-search"
 import type { Tool } from "../../src/tool/tool"
 import { MessageID } from "../../src/session/schema"
 import { calls, output, plan, runtime, send, setup } from "../lib/research"
+import { confirmZdr } from "../lib/zdr"
 import { FakeWeb } from "../../../core/test/lib/fake-web"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 
@@ -51,6 +53,18 @@ const off = Effect.fnUntraced(function* () {
   yield* local(undefined)
   rmSync(Config.localConfirmedFile(), { force: true })
 })
+// Zero data retention laid over the same config, as the owner turns it on; off is a loosening, so the owner confirms.
+const zdr = (block: { enabled: boolean } | undefined) =>
+  Effect.sync(() => {
+    const rest = Object.fromEntries(
+      Object.entries(JSON.parse(readFileSync(userConfig, "utf8")) as Record<string, unknown>).filter(
+        ([key]) => key !== "zdr",
+      ),
+    )
+    writeFileSync(userConfig, JSON.stringify(block ? { ...rest, zdr: block } : rest))
+    ZdrState.refresh()
+    if (!block) confirmZdr()
+  })
 
 it.instance(
   "with Web access None research is offered no network tool, and its plan is the brain's and Focused",
@@ -160,6 +174,82 @@ it.instance(
       expect([searched.output, searched.metadata.refused]).toEqual([ResearchRun.OFFLINE, "offline"])
       expect([page.output, page.metadata.refused]).toEqual([ResearchRun.OFFLINE, "offline"])
       expect([opened.output, opened.metadata.refused]).toEqual([ResearchRun.OFFLINE, "offline"])
+      expect(web.hits().filter((hit) => hit.site === "article")).toEqual([])
+    }),
+  120_000,
+)
+
+it.instance(
+  "with zero data retention on and the web off, research is the brain's alone, as with Web access None",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      yield* zdr({ enabled: true })
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan({ scope: "web", depth: "deep" }))
+      yield* test.llm.tool("task", {
+        description: "Field studies",
+        prompt: "What did field studies of heat pumps measure?",
+        subagent_type: "researcher",
+        background: false,
+      })
+      yield* test.llm.text("Done.")
+      const bodies = yield* send({
+        sessionID: session.id,
+        agent: "research",
+        text: "Research how much heat pumps save.",
+        size: "thorough",
+      }).pipe(Effect.ensuring(zdr(undefined)))
+
+      for (const body of bodies) expect(toolNames(body).filter((name) => NETWORK.includes(name))).toEqual([])
+      const [planned] = yield* calls(session.id, "research_plan")
+      expect(planned?.state.status === "completed" ? planned.state.metadata.plan : undefined).toMatchObject({
+        scope: "brain",
+        depth: "focused",
+      })
+      expect(output(planned)).toContain(ResearchRun.ZDR_OFFLINE)
+      const [task] = yield* calls(session.id, "task")
+      expect(output(task)).toContain(ResearchRun.ZDR_OFFLINE_RESEARCHERS)
+      expect(yield* sessions.children(session.id)).toEqual([])
+      expect(guard.outside()).toEqual([])
+    }),
+  120_000,
+)
+
+it.instance(
+  "a run planned before zero data retention turned the web off searches and reads nothing more on the web",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan({ scope: "web" }))
+      yield* test.llm.text("Planned.")
+      yield* send({ sessionID: session.id, agent: "research", text: "Research how much heat pumps save." })
+
+      yield* zdr({ enabled: true })
+      const ctx: Tool.Context = {
+        sessionID: session.id,
+        messageID: MessageID.ascending(),
+        agent: ResearchRun.LEAD,
+        abort: AbortSignal.any([]),
+        messages: yield* sessions.messages({ sessionID: session.id }),
+        metadata: () => Effect.void,
+        ask: () => Effect.void,
+      }
+      const search = yield* (yield* ResearchSearchTool.pipe(Effect.provide(FetchHttpClient.layer))).init()
+      const read = yield* (yield* ResearchReadTool.pipe(Effect.provide(FetchHttpClient.layer))).init()
+      const browser = yield* (yield* ResearchBrowserTool).init()
+      const [searched, page, opened] = yield* Effect.all([
+        search.execute({ query: "heat pump field study savings" }, ctx),
+        read.execute({ url: web.url("article", "/") }, ctx),
+        browser.execute({ action: "open", url: web.url("article", "/") }, ctx),
+      ]).pipe(Effect.ensuring(zdr(undefined)))
+
+      expect([searched.output, searched.metadata.refused]).toEqual([ResearchRun.ZDR_OFFLINE, "offline"])
+      expect([page.output, page.metadata.refused]).toEqual([ResearchRun.ZDR_OFFLINE, "offline"])
+      expect([opened.output, opened.metadata.refused]).toEqual([ResearchRun.ZDR_OFFLINE, "offline"])
       expect(web.hits().filter((hit) => hit.site === "article")).toEqual([])
     }),
   120_000,

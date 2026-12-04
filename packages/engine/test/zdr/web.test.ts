@@ -3,6 +3,7 @@ import path from "path"
 import type { LanguageModelV3CallOptions } from "@ai-sdk/provider"
 import { Cause, Effect, Exit, Layer, Stream } from "effect"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
+import { httpClient } from "@vectordevai/core/effect/app-node-platform"
 import { FreeModels } from "@vectordevai/core/free-models"
 import { ModelPlans } from "@vectordevai/core/model-plans"
 import { ModelV2 } from "@vectordevai/core/model"
@@ -16,6 +17,12 @@ import { Provider } from "@/provider/provider"
 import { ReviewRoutes } from "@/review/route"
 import { Session } from "@/session/session"
 import { ToolRegistry } from "@/tool/registry"
+import { BrowserTool } from "@/tool/browser"
+import type { Tool } from "@/tool/tool"
+import { WebFetchTool } from "@/tool/webfetch"
+import { Truncate } from "@/tool/truncate"
+import { MessageID, SessionID } from "@/session/schema"
+import { ZdrState } from "@/zdr/state"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { TestConfig } from "../fixture/config"
 import { disposeAllInstances } from "../fixture/fixture"
@@ -60,12 +67,18 @@ afterEach(async () => {
   await disposeAllInstances()
 })
 
-const WEB_TOOLS = ["webfetch", "browser", "connect"]
+const WEB_TOOLS = ["webfetch", "browser", "connect", "vector_cloud"]
 const RESEARCH_NETWORK_TOOLS = ["research_search", "research_read", "research_browser"]
-const BRIDGE = { VECTOR_BROWSER_BRIDGE_URL: "http://127.0.0.1:45101", VECTOR_BROWSER_BRIDGE_TOKEN: "browser-test" }
+const BRIDGE = {
+  VECTOR_BROWSER_BRIDGE_URL: "http://127.0.0.1:45101",
+  VECTOR_BROWSER_BRIDGE_TOKEN: "browser-test",
+  // The desktop always sets Vector Cloud's bridge.
+  VECTOR_CLOUD_BRIDGE_URL: "http://127.0.0.1:45102",
+  VECTOR_CLOUD_BRIDGE_TOKEN: "cloud-test",
+}
 
-// The tool registry as a session builds it, with the desktop browser bridge and connected tools on, so each web tool is
-// one it would offer.
+// The tool registry as a session builds it, with the desktop's browser and Vector Cloud bridges and connected tools on,
+// so each web tool is one it would offer.
 const registryIt = testEffect(
   LayerNode.compile(LayerNode.group([ToolRegistry.node, Agent.node, Session.node]), [
     [RuntimeFlags.node, RuntimeFlags.layer({ experimentalConnect: true })],
@@ -123,6 +136,33 @@ registryIt.instance("with web off, the tool lists lack the web tools, and confir
         })
       }),
   ),
+)
+
+// The web tools alone, with a real fetch: the model server's recorder on this computer is what they would reach.
+const toolIt = testEffect(LayerNode.compile(LayerNode.group([httpClient, Truncate.node, Agent.node, Config.node])))
+
+toolIt.instance("with web off, a web tool a step already holds reaches nothing", () =>
+  Effect.gen(function* () {
+    // The tools as a step that began before web was turned off would still hold them.
+    const fetch = yield* (yield* WebFetchTool).init()
+    const browser = yield* (yield* BrowserTool).init()
+    const ctx: Tool.Context = {
+      sessionID: SessionID.make("ses_zdr_web"),
+      messageID: MessageID.ascending(),
+      agent: "build",
+      abort: AbortSignal.any([]),
+      messages: [],
+      metadata: () => Effect.void,
+      ask: () => Effect.void,
+    }
+    setZdr({ enabled: true })
+    const fetched = yield* fetch.execute({ url: `${mcpServer.url.origin}/page`, format: "text" }, ctx).pipe(Effect.exit)
+    expect(Exit.isFailure(fetched) && String(Cause.squash(fetched.cause))).toContain(ZdrState.WEB_OFF)
+    const opened = yield* browser.execute({ action: "open_url", url: `${mcpServer.url.origin}/page` }, ctx)
+    expect(opened.output).toBe(ZdrState.WEB_OFF)
+    expect(mcpHits).toEqual([])
+    expect(guard.outside()).toEqual([])
+  }),
 )
 
 const mcpIt = testEffect(LayerNode.compile(MCP.node))

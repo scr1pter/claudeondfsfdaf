@@ -90,12 +90,12 @@ export const ResearchReadTool = Tool.define<
               output: 'Give the address to read, or a saved source such as "S3".',
               metadata: { runID },
             }
-          // Not offered with Vector Local's Web access None; a run that began before it was set reads no more pages, though
-          // a saved source (above) is still read again, with no network call.
+          // Not offered while research is offline; a run that began before it went offline reads no more pages, though a
+          // saved source (above) is still read again, with no network call.
           if (ResearchRun.offline())
             return {
               title: "Not read",
-              output: ResearchRun.OFFLINE,
+              output: ResearchRun.offlineMessage(),
               metadata: { runID, refused: "offline" as const },
             }
           if (found.plan.scope === "brain")

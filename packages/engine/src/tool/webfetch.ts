@@ -9,6 +9,7 @@ import { collectBoundedResponseBody } from "@vectordevai/core/tool/http-body"
 import { WebFence } from "@vectordevai/core/research/fence"
 import DESCRIPTION from "./webfetch.txt"
 import { isImageAttachment } from "@/util/media"
+import { ZdrState } from "@/zdr/state"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 import { EgressHttpClient } from "@vectordevai/core/local-mode/http-client"
@@ -55,6 +56,8 @@ export const WebFetchTool = Tool.define(
       parameters: Parameters,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
+          // Not offered while zero data retention keeps the web off; a step that began before it was set fetches nothing.
+          if (ZdrState.webOff()) throw new Error(ZdrState.WEB_OFF)
           if (!params.url.startsWith("http://") && !params.url.startsWith("https://")) {
             throw new Error("URL must start with http:// or https://")
           }

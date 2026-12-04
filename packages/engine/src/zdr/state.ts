@@ -32,6 +32,10 @@ import { isRecord } from "@/util/record"
 // here. VECTOR_ZDR only raises it. Children inherit VECTOR_ZDR=1 while it is on (ChildEnvironment), so a nested vector
 // keeps it on whatever config it reads.
 
+/** What a web tool a step already holds answers once zero data retention keeps the web off (ZdrState.webOff). */
+export const WEB_OFF =
+  "Not done: zero data retention is on and the web is off, so this tool reaches nothing on the web. Nothing left this computer."
+
 /** Why `confirm` refuses under the agent marker, which every untrusted child of Vector carries. */
 export const AGENT_REFUSAL = "An agent can't loosen zero data retention. Run this yourself in a terminal."
 

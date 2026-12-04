@@ -96,19 +96,29 @@ export const OFFLINE_RESEARCHERS =
 /** The research tools that reach the web, which research is not offered while Vector Local's Web access is None. */
 export const NETWORK_TOOLS: readonly string[] = ResearchPlan.NETWORK_TOOLS
 
-/**
- * Whether Vector Local is on with Web access None (section 5.9). Research then uses the brain and the repository's
- * files only: its plan's scope is the brain whatever was proposed, its network tools are not offered, and the lead
- * launches no researchers, whose work is the web.
- */
-export const offline = ResearchPlan.offline
+export const ZDR_OFFLINE =
+  "Zero data retention is on and the web is off, so this research uses this repository's brain and files only: it searches and reads nothing on the web."
+export const ZDR_OFFLINE_RESEARCHERS =
+  "Zero data retention is on and the web is off, so research has no web workers. Answer the sub-question from this repository's brain and files yourself."
 
 /**
- * Whether a research tool is kept from research agents now: a network tool while Web access is None, or while zero data
- * retention is on and the owner has not let the agent use the web.
+ * Whether Vector Local is on with Web access None (section 5.9), or zero data retention is on and the owner has not let
+ * the agent use the web. Research then uses the brain and the repository's files only: its plan's scope is the brain
+ * whatever was proposed, its network tools are not offered, a run that began before searches and reads no more, and
+ * the lead launches no researchers, whose work is the web.
  */
+export function offline() {
+  return ResearchPlan.offline() || ZdrState.webOff()
+}
+
+/** What research says while it is offline: Vector Local's Web access None when that is set, else zero data retention. */
+export function offlineMessage() {
+  return ResearchPlan.offline() ? OFFLINE : ZDR_OFFLINE
+}
+
+/** Whether a research tool is kept from research agents now: a network tool while research is offline. */
 export function withheld(tool: string) {
-  return NETWORK_TOOLS.includes(tool) && (offline() || ZdrState.webOff())
+  return NETWORK_TOOLS.includes(tool) && offline()
 }
 
 // How long a run keeps its own rate limiter after its last read, and how many runs keep one.
@@ -622,7 +632,11 @@ const layer = Layer.effect(
           type: "refused",
           message: "Only the research lead launches researchers, inside its run.",
         } satisfies Brief
-      if (offline()) return { type: "refused", message: OFFLINE_RESEARCHERS } satisfies Brief
+      if (offline())
+        return {
+          type: "refused",
+          message: ResearchPlan.offline() ? OFFLINE_RESEARCHERS : ZDR_OFFLINE_RESEARCHERS,
+        } satisfies Brief
       const found = yield* current(input.ctx)
       if ("refused" in found) return { type: "refused", message: found.refused } satisfies Brief
       if (!input.resume) {

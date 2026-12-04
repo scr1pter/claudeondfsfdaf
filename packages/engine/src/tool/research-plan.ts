@@ -644,7 +644,7 @@ function card(
     ...(plan.time_window ? [`Time window: ${plan.time_window}`] : []),
     ...(plan.format ? [`Format: ${plan.format}${learned?.format ? ` (${FROM_PREFERENCES})` : ""}`] : []),
     estimate,
-    ...(offline ? [ResearchRun.OFFLINE] : []),
+    ...(offline ? [ResearchRun.offlineMessage()] : []),
     ...(provider.provider === "none" && plan.scope !== "brain" ? [provider.reason] : []),
   ].join("\n")
 }
@@ -663,7 +663,10 @@ function approvedText(input: {
       : `The user approved the plan (${input.plan.depth}).`,
     `Run ${input.runID}. ${input.estimate}`,
     ...(input.offline
-      ? [ResearchRun.OFFLINE, "Use the memory tool and the repository's files (read, grep, glob, list) yourself."]
+      ? [
+          ResearchRun.offlineMessage(),
+          "Use the memory tool and the repository's files (read, grep, glob, list) yourself.",
+        ]
       : [
           input.provider === "none"
             ? "Nothing is searched on the web here: use this repository's brain and files, and the addresses in the user's message."

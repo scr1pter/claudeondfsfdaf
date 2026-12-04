@@ -36,11 +36,13 @@ import { SessionSummary } from "../../src/session/summary"
 import { SessionTaskSize } from "../../src/session/task-size"
 import { TaskLimits } from "../../src/task/limits"
 import { isRecord } from "@/util/record"
+import { ZdrState } from "@/zdr/state"
 import { disposeAllInstances, TestInstance } from "../fixture/fixture"
 import { resetDatabase } from "../fixture/db"
 import { seen } from "../lib/file-state"
 import { pollWithTimeout, testEffect } from "../lib/effect"
 import { reply, TestLLMServer } from "../lib/llm-server"
+import { confirmZdr } from "../lib/zdr"
 
 // Code review after each task, end to end on the fake model server: the real prompt loop, judge and idle, then
 // SessionCodeReview's admission. Most cases record what reaches VectorScope's owner; one runs VectorScope itself.
@@ -509,6 +511,58 @@ describe("code review after each task", () => {
       }),
     { git: true },
     60_000,
+  )
+
+  it.instance(
+    "while zero data retention keeps the review model off, the conversation is told once that the review did not run",
+    () =>
+      Effect.gen(function* () {
+        // Once setup has put the owner's config files back, the owner confirms zero data retention off again.
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            ZdrState.refresh()
+            confirmZdr()
+          }),
+        )
+        // The work runs on the model server on this computer; the review model is a remote one with no agreement.
+        const f = yield* setup({
+          global: {
+            agent: { vectorscope: { model: "remote/review-model" } },
+            provider: {
+              remote: {
+                name: "Remote",
+                id: "remote",
+                env: [],
+                npm: "@ai-sdk/openai-compatible",
+                models: { "review-model": { id: "review-model", name: "Review Model", tool_call: true } },
+                options: { apiKey: "test-key", baseURL: "https://models.example.invalid/v1" },
+              },
+            },
+            zdr: { enabled: true },
+          },
+        })
+        ZdrState.refresh()
+        expect(ZdrState.current().enabled).toBe(true)
+        const chat = yield* f.sessions.create({ title: "Held" })
+        yield* task(f, chat.id, { file: "held.ts" })
+        const told = yield* pollWithTimeout(
+          f.sessions
+            .messages({ sessionID: chat.id })
+            .pipe(Effect.map((messages) => (notes(messages).length > 0 ? notes(messages) : undefined))),
+          "The conversation was not told the review did not run.",
+        )
+        expect(recorded.starts).toEqual([])
+        expect(told).toHaveLength(1)
+        expect(told[0]!.text).toContain("did not run")
+        expect(told[0]!.text).toContain("remote/review-model cannot review")
+        // A duplicate idle for the same work tells it nothing more.
+        yield* f.status.set(chat.id, { type: "busy" })
+        yield* f.status.set(chat.id, { type: "idle" })
+        yield* Effect.sleep("600 millis")
+        expect(notes(yield* f.sessions.messages({ sessionID: chat.id }))).toHaveLength(1)
+      }),
+    { git: true },
+    30_000,
   )
 
   it.instance(

@@ -15,7 +15,12 @@ export function setZdr(zdr?: {
   fs.mkdirSync(Global.Path.config, { recursive: true })
   fs.writeFileSync(path.join(Global.Path.config, "vector.json"), JSON.stringify(zdr ? { zdr } : {}))
   ZdrState.refresh()
-  // The owner confirms, never the agent: the marker an agent's shell carries is set aside for the confirmation alone.
+  return confirmZdr()
+}
+
+// The owner confirms what the user's config now says, never the agent: the marker an agent's shell carries is set aside
+// for the confirmation alone.
+export function confirmZdr() {
   const marker = process.env[ChildEnvironment.AGENT_MARKER]
   delete process.env[ChildEnvironment.AGENT_MARKER]
   const confirmed = ZdrState.confirm()
