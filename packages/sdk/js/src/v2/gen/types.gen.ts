@@ -5694,6 +5694,7 @@ export type ZdrModel = {
     | "account-unpinned"
     | "account-mismatch"
     | "web-access-off"
+  agreement?: string
   short?: string
   why?: string
   fix?: string

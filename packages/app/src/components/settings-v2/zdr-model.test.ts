@@ -41,6 +41,16 @@ const claude: ZdrModel = {
   fix: "Add it in Settings › Zero data retention, or pick a model marked Ready.",
 }
 
+// A model server on your network: only an agreement naming its host admits it.
+const lan: ZdrModel = {
+  providerID: "ollama",
+  modelID: "llama",
+  name: "Llama",
+  status: "needs-agreement",
+  refusal: "unattested-network-server",
+  agreement: "192.168.1.50",
+}
+
 function status(input: Partial<ZdrStatus> = {}): ZdrStatus {
   return {
     enabled: true,
@@ -82,6 +92,26 @@ describe("zero data retention settings", () => {
     )
     expect(attested[0]).toMatchObject({ tag: "ready", reason: "Your agreement, added 2026-12-04.", agreement: false })
     expect(attested[0]!.attested?.id).toBe("anthropic")
+  })
+
+  test("a server on your network is offered an agreement naming its host, which an agreement naming its provider never is", () => {
+    // An agreement naming the provider does not admit it, so Add agreement stays, for the host.
+    const refused = providerRows(
+      status({ models: [lan], attested: [{ id: "ollama", operator: "Ollama" }] }),
+      () => "Ollama",
+    )
+    expect(refused[0]).toMatchObject({ tag: "needs-agreement", agreement: true, host: "192.168.1.50" })
+    expect(refused[0]!.attested).toBeUndefined()
+    // Ready by the host's agreement: it says so, and Remove takes away that agreement, not the provider's.
+    const admitted = providerRows(
+      status({
+        models: [{ ...ready("ollama", "llama"), agreement: "192.168.1.50" }],
+        attested: [{ id: "192.168.1.50", operator: "Me", attestedAt: "2026-12-04" }],
+      }),
+      () => "Ollama",
+    )
+    expect(admitted[0]).toMatchObject({ tag: "ready", reason: "Your agreement, added 2026-12-04.", agreement: false })
+    expect(admitted[0]!.attested?.id).toBe("192.168.1.50")
   })
 
   test("the legacy card counts the review agreements it would copy", () => {
@@ -144,6 +174,8 @@ describe("the model picker's Not zero data retention group", () => {
     expect(rows[1]!.caption).toBeUndefined()
     expect(pickerRows(status({ enabled: false }))).toEqual([])
     expect(pickerRows(undefined)).toEqual([])
+    expect(pickerRows(status({ models: [lan] }))[0]).toMatchObject({ agreement: true, host: "192.168.1.50" })
+    expect(rows[1]!.host).toBeUndefined()
   })
 })
 
@@ -174,8 +206,22 @@ describe("the agreement dialog", () => {
     )
   })
 
+  test("for a server on your network, names its host and asks who runs it", () => {
+    const form = agreementForm("ollama", "Ollama", "192.168.1.50")
+    expect(form).toMatchObject({ title: "Add the server 192.168.1.50", operator: "", extendedCache: false })
+    expect(form.project).toBeUndefined()
+    const today = new Date(2026, 11, 4, 0, 30)
+    expect(agreementEntry("192.168.1.50", form, { operator: "", project: "", extendedCache: false }, today)).toEqual({
+      problem: "Say who processes the data.",
+    })
+    // Dated the day it is where the user is, not in UTC.
+    expect(agreementEntry("192.168.1.50", form, { operator: "Me", project: "", extendedCache: false }, today)).toEqual({
+      entry: { id: "192.168.1.50", operator: "Me", attestedAt: "2026-12-04" },
+    })
+  })
+
   test("records today's date, and asks for the project where the provider needs one", () => {
-    const today = new Date("2026-12-04T10:00:00Z")
+    const today = new Date(2026, 11, 4, 10)
     const vertex = agreementForm("google-vertex", "Vertex")
     expect(
       agreementEntry("google-vertex", vertex, { operator: "Google Cloud", project: " ", extendedCache: false }, today),

@@ -14,11 +14,13 @@ import "@/features/local/local.css"
 export function DialogZdrAgreement(props: {
   providerID: string
   name: string
+  /** A server on your network, which the agreement names instead of the provider. */
+  host?: string
   client: VectorClient
   onDone?: (status: ZdrStatus) => void
 }) {
   const dialog = useDialog()
-  const form = agreementForm(props.providerID, props.name)
+  const form = agreementForm(props.providerID, props.name, props.host)
   const [operator, setOperator] = createSignal(form.operator)
   const [project, setProject] = createSignal("")
   const [extendedCache, setExtendedCache] = createSignal(false)
@@ -27,7 +29,7 @@ export function DialogZdrAgreement(props: {
 
   const add = async () => {
     const read = agreementEntry(
-      props.providerID,
+      props.host ?? props.providerID,
       form,
       { operator: operator(), project: project(), extendedCache: extendedCache() },
       new Date(),

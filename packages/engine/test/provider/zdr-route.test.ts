@@ -533,6 +533,12 @@ it.instance(
       const info = yield* provider.getProvider(ProviderV2.ID.make("loop"))
       info.options.baseURL = "http://192.168.1.50:8080/v1"
       const lan = yield* model("loop", "coder")
+      // The settings tab learns the host an agreement must name: one naming the provider never covers it.
+      const routes = yield* (provider.zdrRoutes?.() ?? Effect.succeed([]))
+      expect(routes.find((route) => route.providerID === "loop" && route.modelID === "coder")).toMatchObject({
+        refusal: "unattested-network-server",
+        agreement: "192.168.1.50",
+      })
       refusedAs(
         yield* send(lan, { headers: header(yield* admittedOnLoopback(lan, zdr())) }),
         "unattested-network-server",

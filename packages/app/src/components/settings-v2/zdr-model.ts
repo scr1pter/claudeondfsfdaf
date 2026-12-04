@@ -63,17 +63,22 @@ export type ProviderRow = {
   attested?: ZdrAttestation
   /** Add agreement is offered: an agreement could make it Ready. */
   agreement: boolean
+  /** A server on your network: an agreement for it names this host, never the provider. */
+  host?: string
 }
 
 /**
  * One row per provider. A provider with a Ready model is Ready; else one an agreement could admit needs it; else nothing
- * can. Its reason is the short word for its first refused model, or what makes it Ready.
+ * can. Its reason is the short word for its first refused model, or what makes it Ready. Its agreement is the one the
+ * engine says admits it, or would: a server on your network is named by its host.
  */
 export function providerRows(status: Pick<ZdrStatus, "models" | "attested">, name: (id: string) => string) {
   const byProvider = Map.groupBy(status.models, (model) => model.providerID)
   return [...byProvider.entries()]
     .map(([id, models]): ProviderRow => {
-      const attested = status.attested.find((entry) => entry.id.toLowerCase() === id.toLowerCase())
+      const named = models.find((model) => model.agreement)?.agreement ?? id
+      const attested = status.attested.find((entry) => entry.id.toLowerCase() === named.toLowerCase())
+      const host = models.find((model) => model.refusal === "unattested-network-server")?.agreement
       const tag = models.some((model) => model.status === "ready")
         ? "ready"
         : models.some((model) => model.status === "needs-agreement")
@@ -92,6 +97,7 @@ export function providerRows(status: Pick<ZdrStatus, "models" | "attested">, nam
             : (refused?.short ?? (refused?.refusal ? ZdrCopy.short(refused.refusal) : TAG[tag])),
         ...(attested ? { attested } : {}),
         agreement: !attested && tag === "needs-agreement",
+        ...(host ? { host } : {}),
       }
     })
     .toSorted((a, b) => order(a.tag) - order(b.tag) || a.name.localeCompare(b.name))
@@ -154,6 +160,8 @@ export type PickerRow = {
   caption?: string
   /** Clicking the row opens the agreement dialog for its provider. */
   agreement: boolean
+  /** A server on your network: the agreement dialog names this host. */
+  host?: string
 }
 
 /** The picker's collapsed "Not zero data retention (n)" group while zero data retention is on: every model not Ready. */
@@ -171,6 +179,7 @@ export function pickerRows(status: Pick<ZdrStatus, "enabled" | "models"> | undef
             short: model.short ?? (model.refusal ? ZdrCopy.short(model.refusal) : TAG[model.status]),
             ...(model.refusal === "free-model" ? { caption: FREE_MODELS_DATA_POLICY } : {}),
             agreement: model.status === "needs-agreement",
+            ...(model.refusal === "unattested-network-server" && model.agreement ? { host: model.agreement } : {}),
           },
         ],
   )
@@ -233,8 +242,19 @@ export type AgreementForm = {
   extendedCache: boolean
 }
 
-/** What the dialog says and asks for a provider, with "Who processes the data" filled in. */
-export function agreementForm(id: string, name: string): AgreementForm {
+/**
+ * What the dialog says and asks for a provider, with "Who processes the data" filled in, or for a server on your
+ * network (`host`), which only its owner can vouch for.
+ */
+export function agreementForm(id: string, name: string, host?: string): AgreementForm {
+  if (host)
+    return {
+      title: `Add the server ${host}`,
+      body: `Only add this if you run the server at ${host} for ${name}, or whoever runs it has confirmed it doesn't keep prompts or outputs. Vector can't check this for you; you're telling Vector it's true.`,
+      check: `The server at ${host} doesn't keep prompts or outputs.`,
+      operator: "",
+      extendedCache: false,
+    }
   const kind = family(id)
   const operator = OPERATORS[id.toLowerCase()] ?? name
   return {
@@ -253,8 +273,8 @@ export function agreementForm(id: string, name: string): AgreementForm {
 }
 
 /**
- * The agreement the dialog sends, dated today, or the reason it cannot be sent yet. The engine reads it again as the
- * config file's are and refuses one it cannot read.
+ * The agreement the dialog sends for `id` (a provider, or a server's host), dated today, or the reason it cannot be sent
+ * yet. The engine reads it again as the config file's are and refuses one it cannot read.
  */
 export function agreementEntry(
   id: string,
@@ -272,7 +292,8 @@ export function agreementEntry(
       operator,
       ...(form.project && project ? { project } : {}),
       ...(form.extendedCache && input.extendedCache ? { extendedCache: true } : {}),
-      attestedAt: today.toISOString().slice(0, 10),
+      // The day it is where the user is, which the settings row shows back.
+      attestedAt: today.toLocaleDateString("en-CA"),
     },
   }
 }

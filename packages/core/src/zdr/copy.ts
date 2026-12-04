@@ -21,6 +21,15 @@ const ADD = `Add it in ${SETTINGS}, or pick a model marked Ready.`
 const RETRY = "Try again, or pick a model marked Ready."
 const WITHOUT = "Ask without it, or pick a model marked Ready."
 
+/** The refusals an agreement can lift: the settings tab and `vector zdr status` offer to add one for them. */
+export const AGREEMENT: ReadonlySet<RouteRefusal> = new Set<RouteRefusal>([
+  "unattested-provider",
+  "unattested-openrouter",
+  "unattested-network-server",
+  "account-unpinned",
+  "account-mismatch",
+])
+
 export const COPY: Record<RouteRefusal, { why: string; fix: string; short: string }> = {
   "free-model": { why: "free models may keep or train on what they are sent.", fix: PICK, short: "Free model" },
   "router-or-preset": {

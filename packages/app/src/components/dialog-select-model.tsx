@@ -346,7 +346,13 @@ function useNotZdr(directory?: () => string | undefined) {
       before?.()
       const name = brandProviderName(row.providerID, serverSync().data.provider.all.get(row.providerID)?.name)
       void dialog.show(() => (
-        <DialogZdrAgreement providerID={row.providerID} name={name} client={client} onDone={reader.set} />
+        <DialogZdrAgreement
+          providerID={row.providerID}
+          name={name}
+          {...(row.host ? { host: row.host } : {})}
+          client={client}
+          onDone={reader.set}
+        />
       ))
     },
   }

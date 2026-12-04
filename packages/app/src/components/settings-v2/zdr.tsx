@@ -21,6 +21,7 @@ import {
   legacyText,
   preview,
   providerRows,
+  type ProviderRow,
 } from "./zdr-model"
 import "@/features/local/local.css"
 
@@ -66,11 +67,18 @@ export function SettingsZdrV2() {
     if (!(await ask({ ...WEB_CONFIRM, description: WEB.description }))) return
     return send((client) => client.zdr.update({ web: true, confirm: true }, { throwOnError: false }))
   }
-  const agreement = (id: string) => {
+  // Pushed over Settings, which is itself a dialog: show would close it.
+  const agreement = (row: ProviderRow) => {
     const current = reader.client()
     if (!current) return
-    void dialog.show(() => (
-      <DialogZdrAgreement providerID={id} name={name(id)} client={current} onDone={(status) => reader.set(status)} />
+    void dialog.push(() => (
+      <DialogZdrAgreement
+        providerID={row.id}
+        name={row.name}
+        {...(row.host ? { host: row.host } : {})}
+        client={current}
+        onDone={(status) => reader.set(status)}
+      />
     ))
   }
 
@@ -213,25 +221,27 @@ export function SettingsZdrV2() {
                             data-slot="local-link"
                             data-action="settings-zdr-add"
                             disabled={status().locked || pending()}
-                            onClick={() => agreement(row.id)}
+                            onClick={() => agreement(row)}
                           >
                             Add agreement
                           </button>
                         </Show>
                         <Show when={row.attested}>
-                          <button
-                            type="button"
-                            data-slot="local-link"
-                            data-action="settings-zdr-remove"
-                            disabled={status().locked || pending()}
-                            onClick={() =>
-                              void send((client) =>
-                                client.zdr.attestations.remove({ id: row.id }, { throwOnError: false }),
-                              )
-                            }
-                          >
-                            Remove
-                          </button>
+                          {(entry) => (
+                            <button
+                              type="button"
+                              data-slot="local-link"
+                              data-action="settings-zdr-remove"
+                              disabled={status().locked || pending()}
+                              onClick={() =>
+                                void send((client) =>
+                                  client.zdr.attestations.remove({ id: entry().id }, { throwOnError: false }),
+                                )
+                              }
+                            >
+                              Remove
+                            </button>
+                          )}
                         </Show>
                       </div>
                       <p data-slot="local-muted">{row.reason}</p>

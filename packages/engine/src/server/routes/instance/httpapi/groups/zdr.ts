@@ -36,6 +36,11 @@ export const ZdrModel = Schema.Struct({
   /** "ready": it can be used. "needs-agreement": an agreement would let it. "not-available": nothing can. */
   status: Schema.Literals(["ready", "needs-agreement", "not-available"]),
   refusal: Schema.optional(Schema.Literals(ROUTE_REFUSALS)),
+  /**
+   * The ID of the agreement that makes it Ready, or, for a server on your network, the host an agreement must name:
+   * an agreement with the provider never covers one.
+   */
+  agreement: Schema.optional(Schema.String),
   /** A word or two for the row, such as "Free model" or "Needs your agreement". */
   short: Schema.optional(Schema.String),
   /** Why it is refused, following "zero data retention is on, and". */

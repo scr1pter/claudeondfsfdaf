@@ -43,7 +43,7 @@ const originals = GLOBAL_FILES.map((file) => (existsSync(file) ? readFileSync(fi
 const confirmedBefore = existsSync(ZdrState.confirmedFile())
   ? readFileSync(ZdrState.confirmedFile(), "utf8")
   : undefined
-const today = new Date().toISOString().slice(0, 10)
+const today = new Date().toLocaleDateString("en-CA")
 
 let listener: Awaited<ReturnType<typeof Server.listen>>
 let shared: Awaited<ReturnType<typeof tmpdir>>
@@ -127,6 +127,7 @@ type Model = {
   readonly name: string
   readonly status: string
   readonly refusal?: string
+  readonly agreement?: string
   readonly short?: string
   readonly why?: string
   readonly fix?: string
@@ -263,7 +264,8 @@ describe("the zero data retention API", () => {
     expect(added).toBe(200)
     expect(body.attested).toEqual([{ ...ANTHROPIC, attestedAt: today }])
     expect(written()?.attested).toEqual([{ ...ANTHROPIC, attestedAt: today }])
-    expect(model(body, "anthropic/claude-haiku-4-5")?.status).toBe("ready")
+    // Ready by that agreement, which the settings tab's Remove takes away.
+    expect(model(body, "anthropic/claude-haiku-4-5")).toMatchObject({ status: "ready", agreement: "anthropic" })
 
     // The same agreement again, from another day, covers nothing new: it needs no confirm and keeps the first day.
     const [again, kept] = await answer<Status>(

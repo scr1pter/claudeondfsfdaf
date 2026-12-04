@@ -343,7 +343,21 @@ export type ZdrRoute = {
   readonly modelID: ModelV2.ID
   readonly name: string
   readonly refusal?: RouteRefusal
+  /**
+   * The ID of the agreement that admits it, or, for one refused as a server on your network, the host an agreement
+   * for it must name.
+   */
+  readonly agreement?: string
   readonly context: ZdrCopy.Context
+}
+
+// The host of the first destination on your network, which an agreement for a server there names.
+function networkHost(destinations: readonly unknown[] = []) {
+  return destinations
+    .flatMap((url) =>
+      typeof url === "string" && URL.canParse(url) ? (LocalPolicy.host(new URL(url).hostname) ?? []) : [],
+    )
+    .find((host) => LocalPolicy.hostClass(host) === "your-network")
 }
 
 /** The line a model's requests wait in at a model server. */
@@ -3227,16 +3241,26 @@ const layer = Layer.effect(
         Object.entries(item.models).map(([modelID, model]) => {
           const subject = { providerID: ProviderV2.ID.make(id), modelID: ModelV2.ID.make(modelID) }
           const origins = originsOf(model, seen, envs)
-          const found = ReviewRoutes.decideFound(
+          const decided = ReviewRoutes.decideFound(
             { subject, found: model, options: item.options, origins, line: lineOf(model, seen, envs) },
             policy,
-          ).decision
+          )
+          const found = decided.decision
           const refusal = ReviewRoutes.modelRefusal(subject, policy) ?? (found.allowed ? undefined : found.refusal)
           const detail = refusal && "refusal" in origins ? origins.detail : undefined
+          // A server on your network is admitted by an agreement naming its host, never by the provider's ID.
+          const agreement = refusal
+            ? refusal === "unattested-network-server"
+              ? networkHost(decided.decidedOn?.destinations)
+              : undefined
+            : found.allowed
+              ? found.attestations?.[0]?.id
+              : undefined
           return {
             ...subject,
             name: model.name,
             ...(refusal ? { refusal } : {}),
+            ...(agreement ? { agreement } : {}),
             context: { provider: id, ...(detail ? { detail } : {}) },
           }
         }),

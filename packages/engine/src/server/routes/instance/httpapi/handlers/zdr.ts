@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { omit } from "remeda"
 import { mergeReviewConfig } from "@vectordevai/core/review/config"
-import { readZdrAttestation, type RouteRefusal } from "@vectordevai/core/review/privacy"
+import { readZdrAttestation } from "@vectordevai/core/review/privacy"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
@@ -16,15 +16,6 @@ import {
   type ZdrAttestationsPayload,
   type ZdrUpdatePayload,
 } from "../groups/zdr"
-
-// The refusals an agreement can lift: the settings tab offers "Add agreement" on those rows.
-const AGREEMENT = new Set<RouteRefusal>([
-  "unattested-provider",
-  "unattested-openrouter",
-  "unattested-network-server",
-  "account-unpinned",
-  "account-mismatch",
-])
 
 const LOCKED = "Your organization manages these settings."
 const CONFIRM = "This loosens zero data retention. Confirm it to apply it."
@@ -63,9 +54,10 @@ export const zdrHandlers = HttpApiBuilder.group(InstanceHttpApi, "zdr", (handler
           name: route.name,
           status: !route.refusal
             ? ("ready" as const)
-            : AGREEMENT.has(route.refusal)
+            : ZdrCopy.AGREEMENT.has(route.refusal)
               ? ("needs-agreement" as const)
               : ("not-available" as const),
+          ...(route.agreement ? { agreement: route.agreement } : {}),
           ...(route.refusal
             ? {
                 refusal: route.refusal,
@@ -115,7 +107,8 @@ export const zdrHandlers = HttpApiBuilder.group(InstanceHttpApi, "zdr", (handler
       payload: typeof ZdrAttestationsPayload.Type
     }) {
       yield* unlocked()
-      const today = new Date().toISOString().slice(0, 10)
+      // The day it is where the engine runs, which is the owner's computer.
+      const today = new Date().toLocaleDateString("en-CA")
       const read = ctx.payload.attestations.map((entry) =>
         readZdrAttestation({ ...entry, attestedAt: entry.attestedAt ?? today }),
       )
