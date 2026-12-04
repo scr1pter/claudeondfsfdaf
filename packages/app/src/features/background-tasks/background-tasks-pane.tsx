@@ -56,7 +56,6 @@ import { limitsLine, type TaskTranslate } from "./task-limits"
 import { CodiumUsage } from "@vectordevai/core/codium-usage"
 import { useLanguage } from "@/context/language"
 import { ConnectTaskRows } from "@/features/connect/task-rows-section"
-import { taskMessageNote } from "./task-continue-copy"
 
 const MAX_ROWS = 12
 /** How long a first click on Merge or Discard stays armed, as the workspace controls' confirmTwice. */
