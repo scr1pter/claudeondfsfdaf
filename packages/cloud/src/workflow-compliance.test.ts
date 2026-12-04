@@ -573,7 +573,8 @@ test("CI fails when the legacy SDK or its OpenAPI document is not regenerated", 
   expect(sdk.scripts["check:generated"]).toBe(
     "bun ./script/build.ts && git diff --exit-code -- ../openapi.json src/gen src/v2/gen",
   )
-  type Steps = { jobs: Record<string, { steps: Array<{ name?: string; if?: string; run?: string }> }> }
+  type Step = { name?: string; if?: string; run?: string; "working-directory"?: string }
+  type Steps = { jobs: Record<string, { steps: Step[] }> }
   const tests = Bun.YAML.parse(await read(".github/workflows/test.yml")) as Steps
   const codium = Bun.YAML.parse(await read(".github/workflows/vector-codium.yml")) as Steps
   for (const [job, condition] of [
