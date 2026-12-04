@@ -388,6 +388,18 @@ const scenarios: Scenario[] = [
       },
       "status",
     ),
+  http.protected
+    .post("/config/trust/revoke", "config.trust.revoke")
+    .mutating()
+    .at((ctx) => ({ path: "/config/trust/revoke", headers: ctx.headers() }))
+    .json(
+      200,
+      (body) => {
+        object(body)
+        check(body.trusted === false, "revoking trust should leave the project untrusted")
+      },
+      "status",
+    ),
   // The first start records the owner's global prompt files as they are (section 8.3), so nothing is held here.
   http.protected.get("/config/prompt-trust", "config.promptTrust.get").json(
     200,

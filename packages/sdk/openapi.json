@@ -1537,6 +1537,77 @@
         ]
       }
     },
+    "/config/trust/revoke": {
+      "post": {
+        "tags": ["config"],
+        "operationId": "config.trust.revoke",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Project trust status after revoking",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectTrustStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden | ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_Forbidden"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Withdraw the approval of the project's config and .vector content, so Vector ignores them again. Every loaded folder of the project that runs them reloads once no work runs in it, and until then its status reports them as revoked. Owner only.",
+        "summary": "Stop trusting project",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.config.trust.revoke({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/config/prompt-trust": {
       "get": {
         "tags": ["config"],
@@ -40425,9 +40496,23 @@
           },
           "approvable": {
             "type": "boolean"
+          },
+          "revoked": {
+            "type": "boolean"
           }
         },
         "required": ["workspace", "trusted", "ignored", "settings", "approvable"],
+        "additionalProperties": false
+      },
+      "effect_HttpApiError_Forbidden": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["Forbidden"]
+          }
+        },
+        "required": ["_tag"],
         "additionalProperties": false
       },
       "PromptTrustFile": {
@@ -40460,17 +40545,6 @@
           }
         },
         "required": ["held", "files"],
-        "additionalProperties": false
-      },
-      "effect_HttpApiError_Forbidden": {
-        "type": "object",
-        "properties": {
-          "_tag": {
-            "type": "string",
-            "enum": ["Forbidden"]
-          }
-        },
-        "required": ["_tag"],
         "additionalProperties": false
       },
       "PromptTrustApproval": {

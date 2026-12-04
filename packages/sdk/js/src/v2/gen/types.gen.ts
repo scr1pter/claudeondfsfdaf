@@ -2828,6 +2828,11 @@ export type ProjectTrustStatus = {
   ignored: boolean
   settings: boolean
   approvable: boolean
+  revoked?: boolean
+}
+
+export type EffectHttpApiErrorForbidden = {
+  _tag: "Forbidden"
 }
 
 export type PromptTrustFile = {
@@ -2838,10 +2843,6 @@ export type PromptTrustFile = {
 export type PromptTrustStatus = {
   held: Array<string>
   files: Array<PromptTrustFile>
-}
-
-export type EffectHttpApiErrorForbidden = {
-  _tag: "Forbidden"
 }
 
 export type PromptTrustApproval = {
@@ -13001,6 +13002,38 @@ export type ConfigTrustApproveResponses = {
 }
 
 export type ConfigTrustApproveResponse = ConfigTrustApproveResponses[keyof ConfigTrustApproveResponses]
+
+export type ConfigTrustRevokeData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/config/trust/revoke"
+}
+
+export type ConfigTrustRevokeErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Forbidden | ForbiddenError
+   */
+  403: EffectHttpApiErrorForbidden | ForbiddenError
+}
+
+export type ConfigTrustRevokeError = ConfigTrustRevokeErrors[keyof ConfigTrustRevokeErrors]
+
+export type ConfigTrustRevokeResponses = {
+  /**
+   * Project trust status after revoking
+   */
+  200: ProjectTrustStatus
+}
+
+export type ConfigTrustRevokeResponse = ConfigTrustRevokeResponses[keyof ConfigTrustRevokeResponses]
 
 export type ConfigPromptTrustGetData = {
   body?: never

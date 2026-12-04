@@ -21,6 +21,7 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     localPolicy: () => Effect.succeed(Config.local()),
     trust: () => Effect.succeed({ workspace: "", fingerprint: "", trusted: false, ignored: false, settings: false }),
     approve: () => Effect.succeed(true),
+    revoke: () => Effect.void,
     inheritTrust: () => Effect.succeed(false),
     ...overrides,
   })

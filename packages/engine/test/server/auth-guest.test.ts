@@ -1625,6 +1625,8 @@ test("a guest reads its repository's trust but is told only the owner can approv
     expect(guestStatus.status).toBe(200)
     expect(await guestStatus.json()).toMatchObject({ trusted: false, ignored: true, settings: true, approvable: false })
     expect((await call("/config/trust", { method: "POST", headers: guest })).status).toBe(403)
+    // Nor may a guest withdraw the owner's trust.
+    expect((await call("/config/trust/revoke", { method: "POST", headers: guest })).status).toBe(403)
 
     const ownerStatus = await call(`/config/trust?directory=${encodeURIComponent(tmp.path)}`, { headers: owner })
     expect(ownerStatus.status).toBe(200)

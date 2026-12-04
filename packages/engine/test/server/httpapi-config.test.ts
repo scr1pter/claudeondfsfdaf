@@ -236,6 +236,50 @@ describe("config HttpApi", () => {
     }),
   )
 
+  // Trust could not be withdrawn: the repository's settings kept loading until its own files changed. A revoke reloads
+  // every loaded folder of the repository without them, each once no work runs there, as an approval reloads them.
+  it.live(
+    "revoking trust ignores the repository's settings again in every loaded folder once its work ends",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({
+        git: true,
+        config: { model: "test/project-model", formatter: false },
+        trusted: true,
+        init: (dir) => fs.mkdir(path.join(dir, "sub")),
+      })
+      const request = requestIn(tmp.path)
+      const sub = requestIn(path.join(tmp.path, "sub"))
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* sub("/config/trust")).body).toMatchObject({ workspace: tmp.path, trusted: true, ignored: false })
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      expect((yield* sub("/config")).body.model).toBe("test/project-model")
+      const work = yield* busyWithAsk(tmp.path, request)
+
+      const subDisposed = yield* waitDisposed(path.join(tmp.path, "sub")).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      const revoked = yield* request("/config/trust/revoke", { method: "POST" })
+      // The session's work keeps the settings it started with, and the status says they are on their way out.
+      expect(revoked).toMatchObject({ status: 200, body: { trusted: false, ignored: true, revoked: true } })
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      expect((yield* request("/permission")).body).toHaveLength(1)
+
+      // The idle subfolder reloads at once, without them.
+      yield* Fiber.join(subDisposed)
+      expect((yield* sub("/config")).body.model).not.toBe("test/project-model")
+      expect((yield* sub("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* sub("/config/trust")).body.revoked).not.toBe(true)
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* work.idle
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config")).body.model).not.toBe("test/project-model")
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* request("/config/trust")).body.revoked).not.toBe(true)
+      yield* Fiber.join(work.asked)
+    }),
+  )
+
   // A refused approval reloaded the folder only once its work ended, and every approval until then compared the disk
   // with what the folder had loaded, so each retry was refused again while a session ran.
   it.live(

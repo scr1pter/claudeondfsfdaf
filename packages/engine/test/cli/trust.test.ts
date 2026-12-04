@@ -6,7 +6,14 @@ import { Effect } from "effect"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { Global } from "@vectordevai/core/global"
 import { createJobId } from "@vectordevai/schema/everywhere"
-import { formatApproved, formatPromptTrust, formatTrustStatus, TrustCommand, trustDecision } from "@/cli/cmd/trust"
+import {
+  formatApproved,
+  formatPromptTrust,
+  formatRevoked,
+  formatTrustStatus,
+  TrustCommand,
+  trustDecision,
+} from "@/cli/cmd/trust"
 import { FormatError } from "@/cli/error"
 import { Config } from "@/config/config"
 import { PromptTrust } from "@/config/prompt-trust"
@@ -50,6 +57,16 @@ describe("vector trust", () => {
       ].join("\n"),
     )
     expect(formatApproved([])).toContain("No prompt files were waiting.")
+  })
+
+  test("a revoke says a running Vector keeps the settings until it restarts", () => {
+    expect(formatRevoked({ workspace: "/canonical/workspace", fingerprint: "abc123", trusted: false })).toBe(
+      [
+        "Workspace: /canonical/workspace",
+        "Status: untrusted",
+        "Trust revoked. Vector ignores this repository's settings from now on. A Vector that is already running keeps them until it restarts.",
+      ].join("\n"),
+    )
   })
 
   test("shows when pure mode disables executable repository config", () => {
@@ -142,6 +159,22 @@ describe("vector trust and held prompt files", () => {
     expect(await run(["prompts", "approve"], false)).toBeUndefined()
     expect(await run(["approve"], false)).toBeUndefined()
     expect(await state()).toEqual({ trusted: true, held: [] })
+  }, 60_000)
+
+  // Trust could not be withdrawn from the terminal. Revoking refuses under the agent marker too, since an agent could
+  // switch the owner's repository settings off; the owner revokes it, and the next start reads the repository untrusted.
+  test("revoking trust refuses under the agent marker; the owner revokes it", async () => {
+    expect(await run(["approve"], false)).toBeUndefined()
+    expect((await state()).trusted).toBe(true)
+
+    expect(await run(["revoke"], true)).toContain("Vector's agents cannot revoke workspace trust")
+    expect((await state()).trusted).toBe(true)
+
+    expect(await run(["revoke"], false)).toBeUndefined()
+    expect((await state()).trusted).toBe(false)
+    // Revoking what is not trusted changes nothing and does not fail.
+    expect(await run(["revoke"], false)).toBeUndefined()
+    expect((await state()).trusted).toBe(false)
   }, 60_000)
 
   // EV-RM2: a Vector everywhere job's checkout, where Worktree.createUnattended puts one, holds what the job wrote, so

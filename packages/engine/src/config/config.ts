@@ -545,6 +545,11 @@ export type TrustStatus = WorkspaceTrust.Status & {
   ignored: boolean
   /** The project has settings of its own (config, .vector or skills content) that trust decides on. */
   settings: boolean
+  /**
+   * The folder still runs the settings it loaded trusted, though their approval was withdrawn. It ignores them once it
+   * reloads, which a revoke schedules for when no work runs there. Absent means not.
+   */
+  revoked?: boolean
 }
 
 /** What a refused approval of a Vector everywhere job's checkout says. */
@@ -603,6 +608,8 @@ export interface Interface {
    * loaded are not approved, as nobody was shown them, unless they were approved before.
    */
   readonly approve: () => Effect.Effect<boolean>
+  /** Withdraws the workspace's approval. The folder keeps the settings it loaded until it reloads. */
+  readonly revoke: () => Effect.Effect<void>
   readonly inheritTrust: (directory: string) => Effect.Effect<boolean>
   readonly permissionCeiling: () => Effect.Effect<PermissionCeiling | undefined>
   readonly researchDomains: () => Effect.Effect<ResearchDomains>
@@ -2651,6 +2658,9 @@ const layer = Layer.effect(
               !Flag.VECTOR_PURE &&
               (WorkspaceTrust.hasInputs(s.trust) || startsInWorkspace(s.config)),
             settings: WorkspaceTrust.hasInputs(s.trust),
+            // Not when the folder only read changed settings after it loaded trusted ones (Config.approve): nobody
+            // withdrew anything there.
+            revoked: !status.trusted && s.trustedSnapshot?.fingerprint === s.trust.fingerprint,
           }
         }),
       )
@@ -2679,6 +2689,12 @@ const layer = Layer.effect(
           await WorkspaceTrust.approve(Global.Path.state, s.trust)
           return true
         }),
+      )
+    })
+
+    const revoke = Effect.fn("Config.revoke")(function* () {
+      return yield* InstanceState.useEffect(state, (s) =>
+        Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, s.trust.workspace)),
       )
     })
 
@@ -2868,6 +2884,7 @@ const layer = Layer.effect(
       trust,
       trustedPath,
       approve,
+      revoke,
       inheritTrust,
       permissionCeiling,
       researchDomains,

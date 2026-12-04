@@ -43,6 +43,8 @@ import type {
   ConfigTrustApproveResponses,
   ConfigTrustGetErrors,
   ConfigTrustGetResponses,
+  ConfigTrustRevokeErrors,
+  ConfigTrustRevokeResponses,
   ConfigUpdateErrors,
   ConfigUpdateResponses,
   ConnectCancelErrors,
@@ -3084,6 +3086,36 @@ export class Trust extends HeyApiClient {
     )
     return (options?.client ?? this.client).post<ConfigTrustApproveResponses, ConfigTrustApproveErrors, ThrowOnError>({
       url: "/config/trust",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Stop trusting project
+   *
+   * Withdraw the approval of the project's config and .vector content, so Vector ignores them again. Every loaded folder of the project that runs them reloads once no work runs in it, and until then its status reports them as revoked. Owner only.
+   */
+  public revoke<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<ConfigTrustRevokeResponses, ConfigTrustRevokeErrors, ThrowOnError>({
+      url: "/config/trust/revoke",
       ...options,
       ...params,
     })

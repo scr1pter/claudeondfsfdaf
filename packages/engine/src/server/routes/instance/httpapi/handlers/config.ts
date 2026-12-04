@@ -64,6 +64,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         trusted: status.trusted,
         ignored: status.ignored,
         settings: status.settings,
+        revoked: status.revoked,
         // The same rules that refuse an approval below: a guest's, and anyone's in a Vector everywhere job's checkout
         // (Config.approve), so they cannot drift apart.
         approvable:
@@ -116,6 +117,32 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       if ((yield* RequestPrincipal).kind !== "owner") return yield* new HttpApiError.Forbidden({})
     })
 
+    // Withdraws the approval, then reloads every loaded folder of the workspace that runs the settings it trusted, once no
+    // work runs there, as an approval reloads them. Until a folder reloads, the work running in it keeps those settings
+    // and its status says revoked.
+    const revokeTrust = Effect.fn("ConfigHttpApi.revokeTrust")(function* () {
+      yield* owner()
+      yield* configSvc.revoke()
+      const status = yield* trust()
+      const store = yield* InstanceStore.Service
+      yield* Effect.forEach(
+        yield* store.loaded(),
+        (folder) =>
+          configSvc.trust().pipe(
+            Effect.provideService(InstanceRef, folder),
+            Effect.flatMap((covered) =>
+              covered.workspace === status.workspace && covered.revoked
+                ? markInstanceForDisposal(folder, { idle: true })
+                : Effect.void,
+            ),
+            // A folder whose status cannot be read reloads too, since it may run the settings no longer trusted.
+            Effect.catchDefect(() => markInstanceForDisposal(folder, { idle: true })),
+          ),
+        { discard: true },
+      )
+      return status
+    })
+
     const promptTrust = Effect.fn("ConfigHttpApi.promptTrust")(function* () {
       yield* owner()
       const files = yield* PromptTrust.status(yield* PromptTrust.current(configSvc))
@@ -152,6 +179,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       .handle("update", update)
       .handle("trust", trust)
       .handle("approveTrust", approveTrust)
+      .handle("revokeTrust", revokeTrust)
       .handle("promptTrust", promptTrust)
       .handle("approvePromptTrust", approvePromptTrust)
       .handle("providers", providers)
