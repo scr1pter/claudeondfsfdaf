@@ -10,6 +10,7 @@ import { Config } from "@/config/config"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
+import { ZdrState } from "@/zdr/state"
 
 const SHARE_SOURCE = LocalSources.get("share")!
 
@@ -48,9 +49,13 @@ const layer = Layer.effect(
       const result = yield* session.create(input, actor)
       const cfg = yield* config.get()
       // A helper session is Vector's own work, never something to publish on the user's behalf. Vector Local blocks
-      // share links unless the user allowed them, so nothing is shared automatically then.
+      // share links unless the user allowed them, so nothing is shared automatically then. A share link stores the
+      // conversation on Vector's servers, so nothing is shared automatically while zero data retention is on, or for a
+      // conversation that carries its mark from its parent.
       if (
         !result.internal &&
+        !ZdrState.current().enabled &&
+        !ZdrState.sticky(result.metadata) &&
         cfg.share !== "disabled" &&
         !LocalPolicy.blocks(Egress.policy(), SHARE_SOURCE) &&
         (cfg.share === "auto" || cfg.autoshare || ["1", "true"].includes(process.env.VECTOR_AUTO_SHARE ?? ""))

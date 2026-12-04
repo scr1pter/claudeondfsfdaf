@@ -13,6 +13,7 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { reviewPermissionRules } from "@vectordevai/core/review/permission"
 import { SCOPE } from "@vectordevai/core/review/prompt"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { Ripgrep } from "@vectordevai/core/ripgrep"
 import { SessionInputTable } from "@vectordevai/core/session/sql"
 import { SpendGuard } from "@vectordevai/core/spend-guard"
@@ -30,6 +31,7 @@ import { disposeAllInstances, provideInstanceEffect, tmpdirScoped } from "../fix
 import { TestLLMServer } from "../lib/llm-server"
 import { testProviderConfig } from "../lib/test-provider"
 import { pollWithTimeout, testEffect } from "../lib/effect"
+import { setZdr } from "../lib/zdr"
 import { httpApiLayer, request } from "./httpapi-layer"
 
 // VS-23d (SF-15): the engine server holds the desktop's review sessions to the user config's review privacy. The
@@ -437,6 +439,35 @@ describe("the engine server's hold on the desktop's review sessions (VS-23d)", (
       })
       expect(admitted.status).toBe(200)
       expect(ReviewRoutes.known(session.id)).toBe(false)
+    }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
+  )
+
+  it.live("V2 refuses every session while zero data retention is on, and admits them once it is off", () =>
+    Effect.gen(function* () {
+      const llm = yield* TestLLMServer
+      const desktop = yield* project(llm)
+      yield* setReview({ privacy: "standard" })
+      const review = yield* desktop.create()
+      const own = yield* send(desktop.at("/session"), { title: "Mine" }).pipe(
+        Effect.flatMap(json<Info>),
+        Effect.tap((mine) => Effect.sync(() => created.push(mine.id))),
+      )
+      const prompt = (id: string) =>
+        send(desktop.at(`/api/session/${id}/prompt`), { prompt: { text: "hello" }, resume: false })
+      yield* Effect.gen(function* () {
+        setZdr({ enabled: true })
+        for (const id of [review.id, own.id]) {
+          const refused = yield* prompt(id)
+          expect(refused.status).toBe(403)
+          expect(yield* refused.json).toEqual({
+            _tag: "ForbiddenError",
+            message: ReviewSessionAdmission.GLOBAL_REFUSAL,
+          })
+        }
+        setZdr({ enabled: false })
+        for (const id of [review.id, own.id]) expect((yield* prompt(id)).status).toBe(200)
+      }).pipe(Effect.ensuring(Effect.sync(() => setZdr())))
+      expect(yield* llm.calls).toBe(0)
     }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
   )
 

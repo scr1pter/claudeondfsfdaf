@@ -180,6 +180,13 @@ export function message(refusal: RouteRefusal, context: Context = {}) {
   return `Not sent: zero data retention is on, and ${why} Nothing left this computer. ${copy.fix}`
 }
 
+/**
+ * Why a conversation is not shared while zero data retention is on, or after it has sent under it: a share link stores
+ * the conversation on Vector's servers.
+ */
+export const SHARE =
+  "This conversation is under zero data retention, so it can't be shared. Sharing stores it on Vector's servers."
+
 /** A word or two for a model picker row or a provider row, such as "Free model" or "Needs your agreement". */
 export function short(refusal: RouteRefusal) {
   return COPY[refusal].short

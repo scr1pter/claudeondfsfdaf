@@ -5,6 +5,7 @@ import type { SessionMessage } from "@vectordevai/schema/session-message"
 
 import { getStore } from "./store"
 import { createStoreCache } from "./store-cache"
+import { engineFailure } from "./engine-failure"
 import { taskBoardChanged } from "./task-board-events"
 import {
   createParallelWorkspace,
@@ -1079,8 +1080,7 @@ async function engineRequest<T>(
     signal: init.signal,
   })
   if (!response.ok) {
-    const body = await response.text().catch(() => "")
-    throw new Error(`Vector engine request failed (${response.status})${body ? `: ${body.slice(0, 500)}` : ""}`)
+    throw engineFailure(response.status, await response.text().catch(() => ""))
   }
   if (response.status === 204) return undefined as T
   const text = await response.text()

@@ -13,6 +13,7 @@ import {
   type ScheduledAgentRecord,
 } from "./scheduled-agents"
 import { createSpendLedger, type SpendAllowance, type SpendLedger, type SpendPolicy } from "./spend-limits"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 
 const once = { kind: "once", at: "2026-08-20T10:00:00.000Z" } as const
 const daily = { kind: "daily", time: "09:00" } as const
@@ -605,6 +606,54 @@ describe("running across repositories", () => {
 
     expect(harnessed.runtime.list({ directory: "/repos/gamma" })).toHaveLength(1)
     expect(harnessed.runtime.list({ directory: "/repos/delta" })).toHaveLength(0)
+  })
+})
+
+describe("a prompt the engine refuses", () => {
+  test("shows the engine's own 403 message in the run status", async () => {
+    // The engine's V2 session API answers 403 while zero data retention is on, before anything is sent. The scheduler
+    // runs on its own transport here, against an engine on this computer.
+    const engine = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const path = new URL(request.url).pathname
+        if (request.method === "POST" && path === "/api/session") return Response.json({ data: { id: "ses_held" } })
+        if (path === "/api/session/ses_held/prompt")
+          return Response.json(
+            { _tag: "ForbiddenError", message: ReviewSessionAdmission.GLOBAL_REFUSAL },
+            { status: 403 },
+          )
+        return Response.json({})
+      },
+    })
+    const persisted = { value: [scheduledRecord({})] as unknown }
+    const clock = { at: new Date(2026, 7, 19, 9, 0, 0, 0) }
+    const runtime = createScheduledAgents({
+      store: {
+        get: () => JSON.parse(JSON.stringify(persisted.value)),
+        set: (_key, value) => {
+          persisted.value = JSON.parse(JSON.stringify(value))
+        },
+      },
+      now: () => new Date(clock.at),
+      delay: async (milliseconds) => {
+        clock.at = new Date(clock.at.getTime() + milliseconds)
+      },
+      spend: async () => ({
+        checkAllowance: async () => ({ allowed: true, state: "ok", unmeasuredRuns: 0 }),
+        recordRunCost: async () => undefined,
+        release: () => undefined,
+      }),
+    })
+    runtime.start(async () => ({ url: `http://127.0.0.1:${engine.port}`, username: null, password: null }))
+    started.push(runtime, { stop: () => engine.stop(true) })
+
+    await runtime.tick()
+
+    const record = runtime.list().find((item) => item.id === "task-1")
+    expect(record?.results?.[0]).toMatchObject({ status: "failed", error: ReviewSessionAdmission.GLOBAL_REFUSAL })
+    expect(record?.error).toContain(ReviewSessionAdmission.GLOBAL_REFUSAL)
   })
 })
 

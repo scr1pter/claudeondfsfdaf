@@ -25,6 +25,7 @@ import {
   type TaskDifficulty,
 } from "./context-budget"
 import { getStore } from "./store"
+import { engineFailure } from "./engine-failure"
 import { createStoreCache } from "./store-cache"
 import { createPullRequest } from "./github"
 import { checkPost } from "./posting-check"
@@ -503,8 +504,7 @@ async function engineRequest<T>(
     signal: init.signal,
   })
   if (!response.ok) {
-    const body = await response.text().catch(() => "")
-    throw new Error(`Vector engine request failed (${response.status})${body ? `: ${body.slice(0, 500)}` : ""}`)
+    throw engineFailure(response.status, await response.text().catch(() => ""))
   }
   if (response.status === 204) return undefined as T
   const text = await response.text()

@@ -30,6 +30,7 @@ import { Provider } from "@/provider/provider"
 import { ReviewRoutes } from "@/review/route"
 import { storedZdr } from "@/review/session-admission"
 import { ZdrState } from "@/zdr/state"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { freeModelMayTrain, FREE_MODEL_TRAINING_OWNER_ONLY } from "@vectordevai/core/free-model-choice"
 import { MessageID, PartID, SessionID } from "@/session/schema"
@@ -400,11 +401,23 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: PublicSession.Publish
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
+      // A share link stores the conversation on Vector's servers, so none is made while zero data retention is on or
+      // for a conversation that has sent under it.
+      if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata))
+        return yield* new InvalidRequestError({ message: ZdrCopy.SHARE, kind: "SharingUnavailable" })
       if (!ShareNext.enabled((yield* config.get()).share)) {
         return yield* new InvalidRequestError({ message: ShareNext.disabledReason(), kind: "SharingUnavailable" })
       }
       return yield* shareSvc.share(ctx.params.sessionID, ctx.payload)
+    })
+
+    // Sending a share's updates stores the conversation on Vector's servers too.
+    const shareFlush = Effect.fn("SessionHttpApi.shareFlush")(function* (ctx: { params: { sessionID: SessionID } }) {
+      const info = yield* session.get(ctx.params.sessionID).pipe(Effect.option)
+      if (ReviewRoutes.held(ctx.params.sessionID) || (Option.isSome(info) && ZdrState.sticky(info.value.metadata)))
+        return yield* new PublicSession.Error({ code: "INVALID", message: ZdrCopy.SHARE })
+      return yield* publicSharing.flush(ctx.params.sessionID)
     })
 
     const unshare = Effect.fn("SessionHttpApi.unshare")(function* (ctx: { params: { sessionID: SessionID } }) {
@@ -767,7 +780,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           includeScreenshots: ctx.query.includeScreenshots === "true",
         }),
       )
-      .handle("shareFlush", (ctx) => publicSharing.flush(ctx.params.sessionID))
+      .handle("shareFlush", shareFlush)
       .handle("unshare", unshare)
       .handle("summarize", summarize)
       .handle("prompt", prompt)
