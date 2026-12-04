@@ -29,6 +29,7 @@ import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admissi
 import { Provider } from "@/provider/provider"
 import { ReviewRoutes } from "@/review/route"
 import { storedZdr } from "@/review/session-admission"
+import { ZdrState } from "@/zdr/state"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { freeModelMayTrain, FREE_MODEL_TRAINING_OWNER_ONLY } from "@vectordevai/core/free-model-choice"
 import { MessageID, PartID, SessionID } from "@/session/schema"
@@ -145,12 +146,16 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       return yield* new ForbiddenError({ message: "Only the server owner can allow tools in a session" })
     })
 
-    // A prompt, command or shell command refused before anything was saved answers with why (SessionPrompt.Refusal);
-    // an image the engine could not read stays a plain bad request.
-    const refused = (error: unknown) =>
-      NamedError.Unknown.isInstance(error)
+    // A prompt, command or shell command refused before anything was saved answers with why (SessionPrompt.Refusal),
+    // and one zero data retention refused it for (ZdrState.Refused) with kind "ZeroDataRetention", so the app can offer
+    // a model it allows; an image the engine could not read stays a plain bad request.
+    const refused = (error: unknown) => {
+      if (error instanceof ZdrState.Refused)
+        return new InvalidRequestError({ message: error.message, kind: "ZeroDataRetention", field: "model" })
+      return NamedError.Unknown.isInstance(error)
         ? new InvalidRequestError({ message: error.data.message })
         : new HttpApiError.BadRequest({})
+    }
 
     const get = Effect.fn("SessionHttpApi.get")(function* (ctx: { params: { sessionID: SessionID } }) {
       return yield* requireSession(ctx.params.sessionID)
@@ -560,7 +565,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       // The reply waits until the prompt is past the checks that refuse one (SessionPrompt.Refusal), not for its parts,
       // whose reading may wait on a permission request. A refused prompt, such as one for an agent that does not exist,
       // fails this request, so the sender is not left waiting for a run that never starts.
-      const acceptance = yield* Deferred.make<void, Image.Error | SessionPrompt.Refusal>()
+      const acceptance = yield* Deferred.make<void, Image.Error | SessionPrompt.Refusal | ZdrState.Refused>()
       yield* promptSvc
         .prompt(
           { ...ctx.payload, sessionID: ctx.params.sessionID },

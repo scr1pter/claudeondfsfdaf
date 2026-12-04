@@ -61,6 +61,7 @@ import { TaskJobs } from "@/task/jobs"
 import { InstanceRef } from "@/effect/instance-ref"
 import { SessionCleanup } from "./cleanup"
 import { ReviewLifecycle } from "@/review/lifecycle"
+import { ZdrState } from "@/zdr/state"
 import { Billing } from "@vectordevai/schema/billing"
 
 const parentTitlePrefix = "New session - "
@@ -1019,6 +1020,10 @@ const layer: Layer.Layer<
     ) {
       const ctx = yield* InstanceState.context
       const workspace = yield* InstanceState.workspaceID
+      // A child of a session that has sent under zero data retention is held as its parent is (ZdrState.METADATA).
+      const held = input?.parentID
+        ? Option.getOrUndefined(yield* get(input.parentID).pipe(Effect.option))?.metadata?.[ZdrState.METADATA]
+        : undefined
       return yield* createNext({
         actor,
         parentID: input?.parentID,
@@ -1028,7 +1033,7 @@ const layer: Layer.Layer<
         title: input?.title,
         agent: input?.agent,
         model: input?.model,
-        metadata: input?.metadata,
+        metadata: held === undefined ? input?.metadata : { ...input?.metadata, [ZdrState.METADATA]: held },
         permission: input?.permission,
         workspaceID: input?.workspaceID ?? workspace,
       })

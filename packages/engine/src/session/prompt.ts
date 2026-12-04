@@ -105,6 +105,8 @@ import { holdbackText } from "@vectordevai/core/review/holdback"
 import { holdsBack } from "@vectordevai/core/review/permission"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrState } from "@/zdr/state"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Git } from "@/git"
 import { DOCUMENTS as MEMORY_DOCUMENTS } from "@/tool/memory"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
@@ -374,14 +376,16 @@ export interface Interface {
   readonly prompt: (
     input: PromptInput,
     options?: PromptOptions,
-  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal | ZdrState.Refused>
   readonly loop: (input: LoopInput) => Effect.Effect<SessionV1.WithParts>
   readonly resumeFreeModels: (
     input: ResumeFreeModelsInput,
     options?: Pick<PromptOptions, "refuseTrainingFreeModels">,
   ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | FreeModelsResumeError>
   readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError | Refusal>
-  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
+  readonly command: (
+    input: CommandInput,
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal | ZdrState.Refused>
   readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
   /**
    * Whether the session may run now. An isolated task, or a descendant of one whose work was retired, runs only
@@ -1796,6 +1800,27 @@ const layer = Layer.effect(
       return yield* provider.defaultModel().pipe(Effect.orDie)
     })
 
+    // Zero data retention holds a session that has sent under it for good (ReviewRoutes.stick): the first time, its
+    // metadata is marked (ZdrState.METADATA), which its children and forks inherit and which holds it again after a
+    // restart. In one transaction, so a concurrent metadata write neither loses the mark nor is lost to it.
+    const stick = Effect.fn("SessionPrompt.stick")(function* (sessionID: SessionID) {
+      ReviewRoutes.stick(sessionID)
+      yield* database.db
+        .transaction(
+          () =>
+            Effect.gen(function* () {
+              const info = yield* sessions.get(sessionID)
+              if (ZdrState.sticky(info.metadata)) return
+              yield* sessions.setMetadata({
+                sessionID,
+                metadata: { ...info.metadata, [ZdrState.METADATA]: { since: Date.now() } },
+              })
+            }),
+          { behavior: "immediate" },
+        )
+        .pipe(Effect.orDie)
+    })
+
     const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (
       input: PromptInput,
       options?: PromptOptions,
@@ -1821,15 +1846,16 @@ const layer = Layer.effect(
       }
 
       const model = input.model ?? (yield* currentModel(input.sessionID, ag.model))
+      // The prompt's model, whether chosen or kept from the session, and the models its subtask parts name, each of which
+      // runs a subagent on its own model.
+      const named = [
+        model,
+        ...input.parts.flatMap((part) => (part.type === "subtask" && part.model ? [part.model] : [])),
+      ]
       // Before anything is saved: a sender who cannot accept the training notice, such as an invited guest, must not
-      // reach a may-train free model through the owner's acceptance, whether chosen, kept from the session or named by a
-      // subtask part, which runs a subagent on its own model. Every later request in the session is refused such a
-      // model too, where it is sent (FreeModelGuests); this refuses the prompt itself before it is saved.
+      // reach a may-train free model through the owner's acceptance. Every later request in the session is refused such
+      // a model too, where it is sent (FreeModelGuests); this refuses the prompt itself before it is saved.
       if (options?.refuseTrainingFreeModels) {
-        const named = [
-          model,
-          ...input.parts.flatMap((part) => (part.type === "subtask" && part.model ? [part.model] : [])),
-        ]
         const chosen = yield* Effect.forEach(named, (item) =>
           provider
             .getModel(item.providerID, item.modelID)
@@ -1840,6 +1866,28 @@ const layer = Layer.effect(
           yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
           return yield* Effect.fail(error)
         }
+      }
+      // Before anything is saved: while zero data retention is on, or once this session has sent under it (sticky),
+      // every named model must be on a route the route rules allow under the agreements in effect, decided as the
+      // transport decides each call (ReviewRoutes.hold), or the prompt is refused. The first prompt it lets through
+      // marks the session, which then stays held.
+      if (ReviewRoutes.held(input.sessionID) || ZdrState.sticky(current.metadata)) {
+        const policy = { privacy: "zdr" as const, attested: ZdrState.current().attested }
+        const decided = yield* Effect.forEach(named, (item) =>
+          ReviewRoutes.decide(provider, { providerID: item.providerID, modelID: item.modelID }, policy).pipe(
+            Effect.map((result) => ({ item, decision: result.decision })),
+          ),
+        )
+        const refused = decided.find((result) => !result.decision.allowed)
+        if (refused && !refused.decision.allowed) {
+          const message = ZdrCopy.message(refused.decision.refusal, { provider: refused.item.providerID })
+          yield* events.publish(Session.Event.Error, {
+            sessionID: input.sessionID,
+            error: new NamedError.Unknown({ message }).toObject(),
+          })
+          return yield* new ZdrState.Refused({ code: refused.decision.refusal, message })
+        }
+        yield* stick(input.sessionID)
       }
       // Past every refusal; reading the parts may still wait, on a file part's permission request.
       if (options?.accepted) yield* options.accepted
@@ -2728,6 +2776,10 @@ const layer = Layer.effect(
         // replace the exact base instructions supplied by the owning service.
         if (pinnedReview && tasks.some((task) => task.type === "compaction"))
           throw new ReviewContextUnavailable("Compaction would discard the provided review context.")
+        // Zero data retention holds every call of this run while it is on, and of a session that has sent under it even
+        // once it is off: registered on every step, so the hold follows the session's mark, and a session that first
+        // sends now is marked.
+        if (ReviewRoutes.held(sessionID) || ZdrState.sticky(session.metadata)) yield* stick(sessionID)
         // VS-23d (SF-15): a recorded review hold still requires a live ZDR policy after cache eviction or restart.
         // The desktop's HTTP prompt can adopt the policy. A command or summary cannot.
         const recordedHold = session.metadata?.[ReviewSessionAdmission.ZDR_METADATA] === true

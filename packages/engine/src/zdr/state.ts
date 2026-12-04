@@ -4,8 +4,11 @@ import path from "path"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs"
 import { applyEdits, modify, parse, type ParseError } from "jsonc-parser"
 import { mergeDeep } from "remeda"
+import { Schema } from "effect"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
 import { Global } from "@vectordevai/core/global"
+import { ROUTE_REFUSALS } from "@vectordevai/core/review/privacy"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ZdrPolicy } from "@vectordevai/core/zdr/policy"
 import { ConfigUserFiles } from "@/config/user-files"
 import { isRecord } from "@/util/record"
@@ -31,6 +34,27 @@ import { isRecord } from "@/util/record"
 
 /** Why `confirm` refuses under the agent marker, which every untrusted child of Vector carries. */
 export const AGENT_REFUSAL = "An agent can't loosen zero data retention. Run this yourself in a terminal."
+
+/**
+ * A prompt, command or subtask refused before anything was saved, because zero data retention holds its session and
+ * the route rules refuse its model (`code`); `message` says why and what to do (ZdrCopy). The HTTP routes answer 400
+ * with kind "ZeroDataRetention".
+ */
+export class Refused extends Schema.TaggedErrorClass<Refused>()("ZdrRefused", {
+  code: Schema.Literals(ROUTE_REFUSALS),
+  message: Schema.String,
+}) {}
+
+/**
+ * The session metadata key a session gets the first time it sends while zero data retention is on, `{ since }`. Its
+ * children and forks carry it too. A session that has it stays held after zero data retention is turned off (sticky).
+ */
+export const METADATA = ReviewSessionAdmission.ZDR_STICKY_METADATA
+
+/** Whether a session's metadata marks it as one that has sent under zero data retention. Any value counts. */
+export function sticky(metadata: Readonly<Record<string, unknown>> | undefined) {
+  return metadata !== undefined && Object.hasOwn(metadata, METADATA) && metadata[METADATA] !== undefined
+}
 
 const state: {
   /** The policy the owner last let apply, with what has tightened it since. Undefined while nothing was confirmed. */

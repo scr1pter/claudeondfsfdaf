@@ -429,14 +429,25 @@ const layer = Layer.effectDiscard(
         ...settings
       } = sessionRow(event.data.info)
       const metadata = settings.metadata
-      // A session update carries a snapshot. An earlier snapshot must not clear a review's recorded privacy hold.
-      const projectedMetadata =
+      // A session update carries a snapshot. An earlier snapshot must not clear a review's recorded privacy hold, nor
+      // zero data retention's mark on a session that has sent under it.
+      const keepReview =
         ReviewSessionAdmission.isReviewSession(settings.internal ?? undefined) &&
         metadata &&
         metadata[ReviewSessionAdmission.ZDR_METADATA] !== true
-          ? sql`CASE WHEN json_type(${SessionTable.metadata}, ${ReviewSessionAdmission.ZDR_METADATA_PATH}) = 'true'
+      const keepZdr = metadata && metadata[ReviewSessionAdmission.ZDR_STICKY_METADATA] === undefined
+      const review = keepReview
+        ? sql`CASE WHEN json_type(${SessionTable.metadata}, ${ReviewSessionAdmission.ZDR_METADATA_PATH}) = 'true'
               THEN json_set(${JSON.stringify(metadata)}, ${ReviewSessionAdmission.ZDR_METADATA_PATH}, json('true'))
               ELSE ${JSON.stringify(metadata)} END`
+        : sql`${JSON.stringify(metadata)}`
+      // `->` gives the mark as JSON, so json_set keeps it as it was.
+      const projectedMetadata = keepZdr
+        ? sql`CASE WHEN json_type(${SessionTable.metadata}, ${ReviewSessionAdmission.ZDR_STICKY_METADATA_PATH}) IS NOT NULL
+              THEN json_set(${review}, ${ReviewSessionAdmission.ZDR_STICKY_METADATA_PATH}, ${SessionTable.metadata} -> ${ReviewSessionAdmission.ZDR_STICKY_METADATA_PATH})
+              ELSE ${review} END`
+        : keepReview
+          ? review
           : metadata
       return db
         .update(SessionTable)

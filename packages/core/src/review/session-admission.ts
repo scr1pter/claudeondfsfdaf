@@ -15,6 +15,13 @@ export class Service extends Context.Service<Service, Interface>()("@vector/Revi
 export const ZDR_METADATA = "vector.review.zdr"
 export const ZDR_METADATA_PATH = `$."${ZDR_METADATA}"`
 
+/**
+ * Zero data retention's mark on a session that has sent while it was on (`{ since }`): the session stays held to it
+ * after it is turned off, and its children and forks carry the mark. No later snapshot of the session clears it.
+ */
+export const ZDR_STICKY_METADATA = "vector.zdr"
+export const ZDR_STICKY_METADATA_PATH = `$."${ZDR_STICKY_METADATA}"`
+
 export const REFUSAL =
   "This review session runs under zero data retention, which this session API cannot hold to. Nothing was sent."
 
