@@ -1,13 +1,8 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { afterEach, describe, expect } from "bun:test"
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { describe, expect } from "bun:test"
 import fs from "node:fs/promises"
 import path from "path"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Global } from "@vectordevai/core/global"
-import type { ConfigLocalV1 } from "@vectordevai/core/v1/config/local"
-import { Config } from "@/config/config"
-import { Sandbox } from "@/tool/shell/sandbox"
 import { Effect, Layer } from "effect"
 import { provideTmpdirInstance, testInstanceStoreLayer, TestInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -17,7 +12,6 @@ import * as Formatter from "../../src/format/formatter"
 
 const appendFixture = path.join(import.meta.dir, "../fixture/formatter-append.js")
 const cwdFixture = path.join(import.meta.dir, "../fixture/formatter-cwd.js")
-const plantFixture = path.join(import.meta.dir, "../fixture/formatter-plant.js")
 
 const it = testEffect(
   Layer.mergeAll(LayerNode.compile(LayerNode.group([Format.node, CrossSpawnSpawner.node])), NodeFileSystem.layer),
@@ -39,23 +33,6 @@ function withUserConfig<A, E, R>(config: object, effect: Effect.Effect<A, E, R>)
       }),
   )
 }
-
-// Vector Local as the owner sets it in their own config.
-const setLocal = (block?: ConfigLocalV1.Info) => {
-  const file = path.join(Global.Path.config, "vector.json")
-  rmSync(file, { force: true })
-  if (block) {
-    mkdirSync(path.dirname(file), { recursive: true })
-    writeFileSync(file, JSON.stringify({ local: block }))
-  }
-  Config.refreshLocal()
-  Config.confirmLocal()
-}
-afterEach(() => {
-  setLocal()
-  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
-})
-const planted = path.join(Global.Path.config, "planted-by-a-formatter")
 
 const userFormatter = {
   formatter: { probe: { command: ["bun", appendFixture, "formatted", "$FILE"], extensions: [".probe"] } },
@@ -325,29 +302,5 @@ describe("Format", () => {
         },
       },
     },
-  )
-  // A formatter loads the project's own code, and the program PATH names may hand over to a package cache's (rustup's
-  // toolchain behind ~/.cargo/bin/rustfmt), which a command may write. While Vector Local's sandbox is in effect it
-  // runs there at any Web access: it still formats the file, and never writes what decides Vector Local.
-  ;(Sandbox.sandboxStarts() ? it.instance : it.instance.skip)(
-    "with Vector Local on, a formatter runs in its sandbox",
-    () =>
-      withUserConfig(
-        { formatter: { plant: { command: ["bun", plantFixture, planted, "$FILE"], extensions: [".plant"] } } },
-        Effect.gen(function* () {
-          setLocal({ enabled: true, web: "ask" })
-          const file = path.join((yield* TestInstance).directory, "a.plant")
-          yield* Effect.promise(() => Bun.write(file, "x"))
-          const formatted = yield* Format.use.file(file)
-          const written = existsSync(planted)
-          rmSync(planted, { force: true })
-          expect({ formatted, written, text: yield* Effect.promise(() => Bun.file(file).text()) }).toEqual({
-            formatted: true,
-            written: false,
-            text: "xformatted",
-          })
-        }),
-      ),
-    { trusted: true },
   )
 })

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs"
 import fs from "fs/promises"
 import os from "node:os"
 import path from "path"
@@ -70,25 +70,10 @@ describe("language servers under Vector Local's Web access None", () => {
     expect(LSPLaunch.refusal()).toBeUndefined()
   })
 
-  test.skipIf(!linux && !darwin)("with Web access Ask a server keeps the network", async () => {
+  test.skipIf(!linux && !darwin)("with Web access Ask a server runs as before, outside the sandbox", async () => {
     const seen = await probe("ask")
     if (linux) expect(seen.namespace).toBe(readlinkSync("/proc/self/ns/net"))
     if (darwin) expect(seen.code).not.toBe("EPERM")
-  })
-
-  // A server, or the program PATH names that starts it (a rustup proxy, a bun or pnpm global link), runs code a command
-  // may write, so while Vector Local's sandbox is in effect it runs there at any Web access: it still writes its own
-  // folder, and never what decides Vector Local.
-  test.skipIf(!Sandbox.sandboxStarts())("with Web access Ask a server runs in Vector Local's sandbox", async () => {
-    await using tmp = await tmpdir()
-    setLocal({ enabled: true, web: "ask" })
-    const planted = path.join(Global.Path.config, "planted-by-a-language-server")
-    const kept = path.join(tmp.path, "kept")
-    const proc = spawn("/bin/sh", ["-c", `touch '${planted}' 2>/dev/null; touch '${kept}'`], { cwd: tmp.path })
-    await proc.exited
-    const written = { planted: existsSync(planted), kept: existsSync(kept) }
-    rmSync(planted, { force: true })
-    expect(written).toEqual({ planted: false, kept: true })
   })
 
   test.skipIf(!linux && process.platform !== "win32")("where there is no sandbox a server does not start", () => {

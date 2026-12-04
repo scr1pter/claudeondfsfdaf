@@ -88,14 +88,6 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             without the sandbox as before, except with Web access None, where Vector does not run them.
           </p>
           <p>
-            The language servers, formatters and stdio MCP servers Vector starts run in the same sandbox, at any Web
-            access. Each runs code a command can change: your project's own, or what a package cache holds behind a
-            program on your PATH, such as the toolchain a rustup proxy starts, a <code>bun</code> or
-            <code>pnpm</code> global package, or the packages <code>npx</code> fetched. Vector's own git and ripgrep
-            never come from a folder on your PATH inside the repository, such as <code>node_modules/.bin</code> or an
-            activated <code>.venv/bin</code>.
-          </p>
-          <p>
             In the sandbox, commands cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and
             cloud command-line tools, so <code>git push</code> over SSH or <code>gh pr create</code> fails there. On
             Linux, a program a command leaves running in the background stops when that command ends. In a linked
@@ -158,18 +150,17 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
           <h2 id="not-covered">What Vector Local does not cover</h2>
           <ul class="feature-list">
             <li><strong>Sites you approve</strong><span>They receive the requests you approved. That is the point of research.</span></li>
-            <li><strong>Programs the agent starts</strong><span>Shell commands, stdio MCP servers, language servers and formatters make their own connections. With Web access None, they run in the shell sandbox on macOS and Linux, which blocks those connections, and on Windows Vector does not run them. A server that was already running when you set Web access to None keeps its connections until it restarts.</span></li>
+            <li><strong>Programs the agent starts</strong><span>Shell commands, stdio MCP servers and language servers make their own connections. With Web access None, they run in the shell sandbox on macOS and Linux, which blocks those connections, and on Windows Vector does not run them. A server that was already running when you set Web access to None keeps its connections until it restarts.</span></li>
             <li><strong>Model servers that forward requests</strong><span>A LiteLLM proxy and Ollama's cloud models can pass your prompts on to a cloud service. Vector labels the ones it can recognise.</span></li>
             <li><strong>Everything outside Vector</strong><span>The operating system, other apps, and the DNS resolver for names Vector is allowed to look up.</span></li>
             <li><strong>It is a policy inside Vector, not a firewall</strong><span>A person with administrator rights on this computer can change it. Companies should pair it with network controls.</span></li>
           </ul>
           <p>
-            With Web access None, the agent's shell commands run in Vector's sandbox, and so do the stdio MCP servers,
-            language servers and formatters Vector starts. On macOS they can reach servers on this computer only; on
-            Linux, where the sandbox needs bubblewrap (the <code>bwrap</code> command), they reach no network at all,
-            and without bubblewrap Vector does not run them. Either way they can write only in this repository, the
-            working folder, temporary folders and package caches. An MCP server that Vector does not start shows why in
-            its status.
+            With Web access None, the agent's shell commands run in Vector's sandbox, and so do the stdio MCP servers and
+            language servers Vector starts. On macOS they can reach servers on this computer only; on Linux, where the
+            sandbox needs bubblewrap (the <code>bwrap</code> command), they reach no network at all, and without
+            bubblewrap Vector does not run them. Either way they can write only in this repository, the working folder,
+            temporary folders and package caches. An MCP server that Vector does not start shows why in its status.
           </p>
 
           <h2 id="log">What Vector sent</h2>

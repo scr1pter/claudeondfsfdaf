@@ -63,34 +63,12 @@ describe("stdio MCP servers under Vector Local's Web access None", () => {
     30_000,
   )
   ;(linux || darwin ? it.instance : it.instance.skip)(
-    "with Web access Ask a server keeps the network",
+    "with Web access Ask a server runs as before, outside the sandbox",
     () =>
       Effect.gen(function* () {
         const seen = yield* reach("ask")
         if (linux) expect(seen.namespace).toBe(readlinkSync("/proc/self/ns/net"))
         if (darwin) expect(seen.code).not.toBe("EPERM")
-      }),
-    { trusted: true, config: { mcp: {} } },
-    30_000,
-  )
-  // npx, uvx and a bun or pnpm global link start what a package cache holds, which a command may write, so while
-  // Vector Local's sandbox is in effect the server runs there at any Web access, and never writes what decides Vector
-  // Local.
-  ;(Sandbox.sandboxStarts() ? it.instance : it.instance.skip)(
-    "with Web access Ask a server runs in Vector Local's sandbox",
-    () =>
-      Effect.gen(function* () {
-        setLocal({ enabled: true, web: "ask" })
-        const planted = path.join(Global.Path.config, "planted-by-an-mcp-server")
-        const mcp = yield* MCP.Service
-        const added = yield* mcp.add("probe", {
-          type: "local",
-          command: ["/bin/sh", "-c", `touch '${planted}' 2>/dev/null; exec '${process.execPath}' '${PROBE}' --mcp`],
-        })
-        const written = existsSync(planted)
-        rmSync(planted, { force: true })
-        expect("status" in added.status ? added.status : added.status.probe).toEqual({ status: "connected" })
-        expect(written).toBe(false)
       }),
     { trusted: true, config: { mcp: {} } },
     30_000,
