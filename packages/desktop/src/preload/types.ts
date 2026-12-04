@@ -443,7 +443,6 @@ export type FailureMemoryAPI = {
   clear: (projectPath: string) => Promise<FailureMemory>
 }
 
-export type LinuxDisplayBackend = "wayland" | "auto"
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
@@ -967,8 +966,6 @@ export type ElectronAPI = {
   deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null>
   setDefaultServerUrl: (url: string | null) => Promise<void>
-  getDisplayBackend: () => Promise<LinuxDisplayBackend | null>
-  setDisplayBackend: (backend: LinuxDisplayBackend | null) => Promise<void>
   parseMarkdownCommand: (markdown: string) => Promise<string>
   checkAppExists: (application: import("../main/open-path").OpenPathApplication) => Promise<boolean>
   pathExists: (path: string) => Promise<boolean>
