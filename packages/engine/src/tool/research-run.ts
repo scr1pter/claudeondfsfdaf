@@ -847,6 +847,7 @@ const WORK_TOOLS = new Set([
   "question",
   "skill",
   "escalate",
+  "plan_enter",
   "plan_exit",
   "invalid",
   "StructuredOutput",

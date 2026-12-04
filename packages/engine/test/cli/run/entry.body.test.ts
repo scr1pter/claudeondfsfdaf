@@ -612,4 +612,20 @@ describe("run entry body", () => {
       content: "assistant interrupted",
     })
   })
+  test("shows a finished plan_enter call as the switch to the plan agent", () => {
+    const state: ToolPart["state"] = {
+      status: "completed",
+      input: {},
+      title: "Switching to plan agent",
+      output: "User approved switching to plan agent. Wait for further instructions.",
+      metadata: {},
+      time: { start: 1, end: 2 },
+    }
+    expect(toolInlineInfo(toolPart("plan_enter", state))).toEqual({
+      icon: "→",
+      title: "Switching to plan agent",
+      mode: "block",
+      body: "User approved switching to plan agent. Wait for further instructions.",
+    })
+  })
 })
