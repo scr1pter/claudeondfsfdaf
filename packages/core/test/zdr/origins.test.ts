@@ -77,6 +77,44 @@ describe("ZdrOrigins.sdkOrigins", () => {
     })
   })
 
+  test("with a provider ID, covers an Amazon Bedrock, Google Vertex or Azure provider at its family's hosts", () => {
+    const azure = [
+      "https://beta.openai.azure.com",
+      "https://beta.cognitiveservices.azure.com",
+      "https://beta.services.ai.azure.com",
+    ]
+    // Azure's Claude models are on Anthropic's SDK, at the resource's host: Anthropic's own is no host of Azure's.
+    expect(ZdrOrigins.sdkOrigins("@ai-sdk/anthropic", { resourceName: "beta" }, "azure")).toEqual({ origins: azure })
+    expect(ZdrOrigins.sdkOrigins("@ai-sdk/anthropic", {}, "azure-cognitive-services")).toEqual({
+      unresolved: "AZURE_RESOURCE_NAME isn't set",
+    })
+    expect(ZdrOrigins.sdkOrigins("@ai-sdk/openai-compatible", { location: "us-central1" }, "google-vertex")).toEqual({
+      origins: [
+        "https://us-central1-aiplatform.googleapis.com",
+        "https://aiplatform.googleapis.com",
+        "https://aiplatform.eu.rep.googleapis.com",
+        "https://aiplatform.us.rep.googleapis.com",
+      ],
+    })
+    expect(
+      ZdrOrigins.sdkOrigins("@ai-sdk/openai-compatible", { location: "x.evil.invalid/" }, "google-vertex"),
+    ).toEqual({
+      unresolved: "GOOGLE_VERTEX_LOCATION isn't one name",
+    })
+    expect(ZdrOrigins.sdkOrigins("@ai-sdk/openai-compatible", { region: "eu-west-1" }, "amazon-bedrock")).toEqual({
+      origins: ["https://bedrock-runtime.eu-west-1.amazonaws.com", "https://bedrock-mantle.eu-west-1.api.aws"],
+    })
+    // Without one, or for any other provider, the SDK's own.
+    expect(ZdrOrigins.sdkOrigins("@ai-sdk/anthropic", { resourceName: "beta" })).toEqual({
+      origins: ["https://api.anthropic.com"],
+    })
+    expect(ZdrOrigins.sdkOrigins("@ai-sdk/anthropic", {}, "anthropic")).toEqual({
+      origins: ["https://api.anthropic.com"],
+    })
+    expect(ZdrOrigins.sdkOrigins("@ai-sdk/azure", { resourceName: "beta" }, "my-azure")).toEqual({ origins: azure })
+    expect(ZdrOrigins.sdkOrigins("@ai-sdk/openai-compatible", {}, "deepseek")).toBeUndefined()
+  })
+
   test("leaves a missing or hostile value unresolved rather than filled in", () => {
     expect(ZdrOrigins.sdkOrigins("@ai-sdk/amazon-bedrock")).toEqual({ unresolved: "AWS_REGION isn't set" })
     expect(ZdrOrigins.sdkOrigins("@ai-sdk/amazon-bedrock", { region: "  " })).toEqual({

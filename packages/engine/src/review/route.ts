@@ -193,8 +193,9 @@ export const decide = Effect.fn("ReviewRoutes.decide")(function* (
  *   provider's `baseURL` option when it has no variable, else where Provider.origins says, else that option, else the
  *   model's URL, else its SDK's own origin). A URL with an unfilled `${VARIABLE}` names no destination admission can
  *   read, so it is unknown.
- * - `defaultOrigins`: where an attestation of the provider ID applies (defaultOrigins below), with the SDK's own origins
- *   from Provider.origins, or from the table alone for an SDK whose origin needs no setting.
+ * - `defaultOrigins`: where an attestation of the provider ID applies (defaultOrigins below), with the origins
+ *   Provider.origins says it covers (where the catalog ships the model, and its SDK's or its family's own), or the
+ *   table's alone for an SDK whose origin needs no setting.
  * - `forwards`: the provider's own `fetch` (a plugin's or a sign-in's), which may send anywhere, unless it only signs
  *   requests (ZdrOrigins.authOnly); `forwards: true`; an Ollama cloud model; and a server on this computer whose steps
  *   are not free (Provider.Line.local), which is one Check models found passes requests on.
@@ -210,7 +211,7 @@ export function routeModel(
   const found = input.found
   const options = input.options ?? {}
   const resolved = input.origins && !("refusal" in input.origins) ? input.origins : undefined
-  const own = resolved?.own ?? tableOrigins(found?.api.npm)
+  const own = resolved?.own ?? tableOrigins(found?.api.npm, found?.providerID)
   const configured = text(options.baseURL)
   // A base URL the options name outright is where requests go; Provider.origins fills in the variables of one that
   // names some.
@@ -219,7 +220,7 @@ export function routeModel(
     resolved?.sent ??
     configured ??
     text(found?.api.url) ??
-    own?.[0]
+    tableOrigins(found?.api.npm)?.[0]
   const destinations = (found ? [text(options.preconnect), sent] : [])
     .flatMap((url) => (url === undefined ? [] : [url]))
     .map((url) => (url.includes("${") ? UNFILLED : url))
@@ -576,9 +577,10 @@ function decideWith(model: RouteModel, source: RouteRefusal | undefined, policy:
   return !own.allowed && own.refusal !== "unknown-destination" ? own : { allowed: false, refusal: source }
 }
 
-// The SDK's own origins when they need no setting (ZdrOrigins.sdkOrigins), for a caller that has no Provider.origins.
-function tableOrigins(npm: string | undefined) {
-  const own = ZdrOrigins.sdkOrigins(npm)
+// The SDK's own origins when they need no setting (ZdrOrigins.sdkOrigins), for a caller that has no Provider.origins;
+// with the provider ID, the ones an agreement with the provider covers.
+function tableOrigins(npm: string | undefined, providerID?: string) {
+  const own = ZdrOrigins.sdkOrigins(npm, {}, providerID)
   return own && "origins" in own ? own.origins : undefined
 }
 

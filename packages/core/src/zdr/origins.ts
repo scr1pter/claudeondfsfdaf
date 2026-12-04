@@ -5,13 +5,15 @@ import type { RouteRefusal } from "../review/privacy"
 
 // Zero data retention's one table of where each SDK sends requests, and of which providers an agreement can cover at
 // all. Pure and browser-safe. provider.ts fills the origins in from a provider's settings (Provider.origins), and
-// review/route.ts decides on them: an agreement with a provider covers the origins its SDK reaches on its own (`own`),
-// and nothing else.
+// review/route.ts decides on them: an agreement with a provider covers the origins its SDK reaches on its own, or its
+// family's for an Amazon Bedrock, Google Vertex or Azure provider, and where the catalog ships it (`own`), and nothing
+// else.
 //
 // - sdkOrigins: the origins an SDK sends to with no base URL set. Amazon Bedrock's are its runtime and Mantle hosts for
 //   the region, Google Vertex's the host for its location with the global and EU and US multi-region hosts, and Azure's
 //   the resource's three hosts. A region, location or resource name is one DNS label, so a value that would move the
-//   host elsewhere (`us-east-1.evil.invalid`) is not filled in: the destination is unresolved instead.
+//   host elsewhere (`us-east-1.evil.invalid`) is not filled in: the destination is unresolved instead. Given a provider
+//   ID, a provider of one of those families is covered at its family's hosts, whatever SDK its model names.
 // - classify: whether an SDK or a provider sends to the provider itself ("direct"), passes requests on to other
 //   providers ("gateway"), signs in with a consumer subscription ("subscription-sign-in"), searches the web by design
 //   ("plugins"), or has not been reviewed ("unchecked"). Only "direct" can be covered by an agreement.
@@ -335,15 +337,20 @@ export function refusalOf(kind: Kind): RouteRefusal | undefined {
 /**
  * The origins an SDK sends to on its own, the one it sends to first, or why they cannot be told (`unresolved`, a
  * phrase such as "AWS_REGION isn't set"). Undefined for an SDK with no origin of its own, such as an OpenAI-compatible
- * one, which sends only where its base URL says.
+ * one, which sends only where its base URL says. With a provider ID, the origins an agreement with that provider
+ * covers instead: an Amazon Bedrock, Google Vertex or Azure provider's own hosts whatever SDK its model names (Azure's
+ * Claude models are on Anthropic's SDK at the resource's host, and Anthropic's own host is no host of Azure's), and
+ * any other provider's SDK's.
  */
 export function sdkOrigins(
   npm: string | undefined,
   vars: Vars = {},
+  providerID?: string,
 ): { readonly origins: readonly string[] } | { readonly unresolved: string } | undefined {
-  if (npm === undefined) return undefined
-  if (Object.hasOwn(STATIC, npm)) return { origins: [STATIC[npm]] }
-  const family = Object.hasOwn(SDK_FAMILIES, npm) ? SDK_FAMILIES[npm] : undefined
+  const family =
+    (providerID !== undefined && Object.hasOwn(PROVIDER_FAMILIES, providerID)
+      ? PROVIDER_FAMILIES[providerID]
+      : undefined) ?? (npm !== undefined && Object.hasOwn(SDK_FAMILIES, npm) ? SDK_FAMILIES[npm] : undefined)
   if (family === "bedrock") {
     const region = label(vars.region)
     if (!region) return { unresolved: unset("AWS_REGION", vars.region) }
@@ -364,7 +371,7 @@ export function sdkOrigins(
     if (!resource) return { unresolved: unset("AZURE_RESOURCE_NAME", vars.resourceName) }
     return { origins: AZURE_DOMAINS.map((domain) => `https://${resource}.${domain}`) }
   }
-  return undefined
+  return npm !== undefined && Object.hasOwn(STATIC, npm) ? { origins: [STATIC[npm]] } : undefined
 }
 
 /**

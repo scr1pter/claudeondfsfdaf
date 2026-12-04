@@ -23,6 +23,7 @@ import { SessionV1 } from "@vectordevai/core/v1/session"
 import type { LLMRequest } from "@vectordevai/llm"
 import { LLMClient } from "@vectordevai/llm/route"
 import { FREE_MODEL_FALLBACKS, type FreeModelInfo } from "@vectordevai/schema/free-model"
+import { OAUTH_DUMMY_KEY } from "@/auth"
 import { InstanceRef } from "@/effect/instance-ref"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Env } from "@/env"
@@ -883,6 +884,7 @@ const cloud = {
       togetherai: { options: { apiKey: key } },
       deepinfra: { options: { apiKey: key } },
       cohere: { options: { apiKey: key } },
+      deepseek: { options: { apiKey: key } },
       "amazon-bedrock": { options: { apiKey: key, region: "us-east-1" } },
       azure: { options: { apiKey: key, resourceName: "beta" } },
       // Express mode (an API key), so the SDK asks no Google sign-in for a token before its fetch.
@@ -921,8 +923,12 @@ const CLOUD_HOSTS = [
   "api.cohere.com",
   "bedrock-runtime.us-east-1.amazonaws.com",
   "beta.openai.azure.com",
+  "beta.services.ai.azure.com",
   "aiplatform.googleapis.com",
   "us-central1-aiplatform.googleapis.com",
+  "api.deepseek.com",
+  "api.anthropic.com",
+  "api.openai.com",
 ]
 const untouched = () => {
   expect(guard.attempts().filter((item) => CLOUD_HOSTS.includes(item.host))).toEqual([])
@@ -1086,6 +1092,69 @@ it.instance(
       },
     },
   },
+)
+
+it.instance(
+  "without what admission decided on, an agreement covers where the catalog ships its provider",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const found = yield* model("deepseek", "deepseek-chat")
+      expect(yield* provider.origins(found)).toEqual({
+        sent: "https://api.deepseek.com",
+        own: ["https://api.deepseek.com"],
+      })
+      // Admission read where the catalog ships DeepSeek. The transport, holding a session registered without what
+      // admission decided on, reads it from the provider.
+      const { id, decided } = yield* admitted(found, zdr([agreement("deepseek")]), {
+        catalogOrigins: ["https://api.deepseek.com"],
+      })
+      expect(decided.decision).toEqual({
+        allowed: true,
+        kind: "attested-provider",
+        attestations: [agreement("deepseek")],
+      })
+      const fetcher = yield* sdkFetch(found)
+      const held = (attested: readonly ZdrAttestedEntry[]) => {
+        ReviewRoutes.register(id, {
+          policy: zdr(attested),
+          agent: "review",
+          key: decided.key,
+          decision: decided.decision,
+        })
+        return call(fetcher, "https://api.deepseek.com/chat/completions", {
+          method: "POST",
+          headers: header(id),
+          body: JSON.stringify({ model: found.api.id, messages: [], surprise: true }),
+        })
+      }
+      // Allowed by the route: its body policy, not the route, refuses a key no SDK sends.
+      refusedAs(yield* held([agreement("deepseek")]), "unchecked-request")
+      refusedAs(yield* held([agreement("openai")]), "unattested-provider")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+it.instance(
+  "a ChatGPT sign-in is a subscription sign-in, whatever its plugin's own fetch is",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const found = yield* model("openai", "gpt-5.2")
+      // What the ChatGPT plugin's sign-in sets: a stand-in for the API key, and its own fetch.
+      const info = yield* provider.getProvider(found.providerID)
+      info.options.apiKey = OAUTH_DUMMY_KEY
+      info.options.fetch = async (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)
+      expect(yield* provider.origins(found)).toEqual({ refusal: "subscription-sign-in" })
+      const { id, decided } = yield* admitted(found, zdr([agreement("openai")]))
+      expect(decided.decision).toEqual({ allowed: false, refusal: "subscription-sign-in" })
+      refusedAs(yield* send(found, { headers: header(id) }), "subscription-sign-in")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  { trusted: true, config: { provider: { ...cloud.config.provider, openai: { options: { apiKey: key } } } } },
 )
 
 // VS-23c (SF-12b): the session runtime (session/llm.ts). LLM.stream asks ReviewRoutes.turn before it reads anything
@@ -1458,4 +1527,52 @@ llmIt.instance(
       expect(guard.outside()).toEqual([])
     }),
   options,
+)
+
+// Azure's Claude models take their URL from the resource name in the environment, which this harness can set.
+llmIt.instance(
+  "Azure's Claude models are covered at the resource's hosts, and Anthropic's own host is not one of them",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      // On Anthropic's SDK, at the URL the catalog builds from the resource name the environment names.
+      const env = yield* Env.Service
+      yield* env.set("AZURE_RESOURCE_NAME", "beta")
+      const found = yield* model("azure", "claude-haiku-4-5")
+      expect(found.api.npm).toBe("@ai-sdk/anthropic")
+      expect(yield* provider.origins(found)).toEqual({
+        sent: "https://beta.services.ai.azure.com/anthropic/v1",
+        own: [
+          "https://beta.openai.azure.com",
+          "https://beta.cognitiveservices.azure.com",
+          "https://beta.services.ai.azure.com",
+        ],
+      })
+      const pinned = yield* admitted(found, zdr([agreement("azure", "beta")]))
+      expect(pinned.decided.decision).toEqual({
+        allowed: true,
+        kind: "attested-provider",
+        attestations: [agreement("azure", "beta")],
+      })
+      const fetcher = yield* sdkFetch(found)
+      const messages = (url: string) =>
+        call(fetcher, url, {
+          method: "POST",
+          headers: header(pinned.id),
+          body: JSON.stringify({ model: found.api.id, max_tokens: 1, messages: [], mcp_servers: [] }),
+        })
+      // The route is allowed, so the body check runs next and refuses the MCP connector.
+      refusedAs(
+        yield* messages("https://beta.services.ai.azure.com/anthropic/v1/messages"),
+        "anthropic-non-zdr-feature",
+      )
+      // Anthropic's own host is no host of Azure's, so the Azure agreement does not cover it.
+      refusedAs(yield* messages("https://api.anthropic.com/v1/messages"), "unattested-provider")
+      const bare = yield* admitted(found, zdr())
+      expect(bare.decided.decision).toEqual({ allowed: false, refusal: "unattested-provider" })
+      refusedAs(yield* send(found, { headers: header(bare.id) }), "unattested-provider")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
 )

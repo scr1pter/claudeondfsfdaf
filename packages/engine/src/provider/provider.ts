@@ -163,27 +163,37 @@ function sdkOrigin(
 }
 
 // Where zero data retention counts a model's requests as going (Provider.origins, ReviewRoutes): the base URL with its
-// variables filled in, else the SDK's own origin, and every origin the SDK reaches on its own (ZdrOrigins.sdkOrigins),
-// which an agreement with the provider covers. Refused: a model whose SDK or provider no agreement can cover
-// (ZdrOrigins.classify), and one whose destination needs a variable that is not set, or not one name where a host is
-// built from it ("destination-unresolved", with the variable).
+// variables filled in, else the SDK's own origin. And the origins an agreement with the provider covers (`own`):
+// where the catalog ships the model, and the hosts its SDK, or its family (Amazon Bedrock, Google Vertex, Azure),
+// reaches on its own (ZdrOrigins.sdkOrigins). Refused: a model whose SDK or provider no agreement can cover
+// (ZdrOrigins.classify), one signed in with a subscription, and one whose destination needs a variable that is not
+// set, or not one name where a host is built from it ("destination-unresolved", with the variable).
 function originsOf(model: Model, s: State, envs: Record<string, string | undefined>): ZdrOrigins.Resolved {
   const kind = ZdrOrigins.classify(model.api.npm, model.providerID, Object.hasOwn(s.catalogIDs, model.providerID))
   const refusal = ZdrOrigins.refusalOf(kind)
   if (refusal) return { refusal }
   const options = s.providers[model.providerID]?.options ?? {}
+  // A sign-in (ChatGPT's) stands this in for an API key; its plugin's own fetch sends with the subscription's token.
+  if (options["apiKey"] === OAUTH_DUMMY_KEY) return { refusal: "subscription-sign-in" }
   const loader = s.varsLoaders[model.providerID]
   const sent = resolveBaseURL(model, options, loader, envs)
   const unfilled = sent?.match(/\$\{([^}]+)\}/)
   if (unfilled) return { refusal: "destination-unresolved", detail: `${unfilled[1]} isn't set` }
-  const own = ZdrOrigins.sdkOrigins(model.api.npm, sdkVars(model, options, loader, envs))
+  const own = ZdrOrigins.sdkOrigins(model.api.npm, sdkVars(model, options, loader, envs), model.providerID)
+  // Where the catalog ships the model, as admission reads it (ReviewRoutes.shippedOrigins), so the transport decides on
+  // the same origins without it. A URL built from variables is no origin; the family's hosts above stand in for it.
+  const catalogURL = s.getCatalog(model.providerID)?.models[model.id]?.api.url
+  const shipped = catalogURL?.includes("${") === false ? ZdrOrigins.strictOrigin(catalogURL) : undefined
   // A host built from a template takes the variable as it is, so one that is not a single name is unresolved too.
   const template =
     typeof options["baseURL"] === "string" && options["baseURL"] !== "" ? options["baseURL"] : model.api.url
   if (own && "unresolved" in own)
-    return sent && !template.includes("${") ? { sent } : { refusal: "destination-unresolved", detail: own.unresolved }
-  const first = sent ?? own?.origins[0]
-  return { ...(first ? { sent: first } : {}), ...(own ? { own: own.origins } : {}) }
+    return sent && !template.includes("${")
+      ? { sent, ...(shipped ? { own: [shipped] } : {}) }
+      : { refusal: "destination-unresolved", detail: own.unresolved }
+  const first = sent ?? sdkOrigin(model, options, loader, envs)
+  const covered = [...new Set([...(shipped ? [shipped] : []), ...(own?.origins ?? [])])]
+  return { ...(first ? { sent: first } : {}), ...(covered.length ? { own: covered } : {}) }
 }
 
 // The origins a model's requests count as going to, first the one they wait in line for: the origin of the base URL
