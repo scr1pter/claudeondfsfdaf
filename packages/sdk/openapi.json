@@ -1755,7 +1755,8 @@
                               "provider-not-configured",
                               "disabled",
                               "no-models",
-                              "off-in-local"
+                              "off-in-local",
+                              "not-zdr"
                             ]
                           },
                           "message": {
@@ -18573,7 +18574,8 @@
                               "provider-not-configured",
                               "disabled",
                               "no-models",
-                              "off-in-local"
+                              "off-in-local",
+                              "not-zdr"
                             ]
                           },
                           "message": {
@@ -33969,7 +33971,14 @@
                       },
                       "reason": {
                         "type": "string",
-                        "enum": ["sign-in-paused", "provider-not-configured", "disabled", "no-models", "off-in-local"]
+                        "enum": [
+                          "sign-in-paused",
+                          "provider-not-configured",
+                          "disabled",
+                          "no-models",
+                          "off-in-local",
+                          "not-zdr"
+                        ]
                       },
                       "message": {
                         "type": "string"
@@ -62062,7 +62071,14 @@
               },
               "reason": {
                 "type": "string",
-                "enum": ["sign-in-paused", "provider-not-configured", "disabled", "no-models", "off-in-local"]
+                "enum": [
+                  "sign-in-paused",
+                  "provider-not-configured",
+                  "disabled",
+                  "no-models",
+                  "off-in-local",
+                  "not-zdr"
+                ]
               },
               "message": {
                 "type": "string"
@@ -65863,7 +65879,14 @@
               },
               "reason": {
                 "type": "string",
-                "enum": ["sign-in-paused", "provider-not-configured", "disabled", "no-models", "off-in-local"]
+                "enum": [
+                  "sign-in-paused",
+                  "provider-not-configured",
+                  "disabled",
+                  "no-models",
+                  "off-in-local",
+                  "not-zdr"
+                ]
               },
               "message": {
                 "type": "string"

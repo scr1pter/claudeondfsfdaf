@@ -6325,6 +6325,36 @@ it.instance(
 )
 
 it.instance(
+  "zero data retention: a title runs on the conversation's model when the small model and the title agent's are kept off",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig((url) => ({
+        ...zdrConfig(url),
+        small_model: "acme/coder",
+        agent: { title: { model: "acme/coder" } },
+      }))
+      yield* zdrOn
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const chat = yield* sessions.create({ permission: [{ permission: "*", pattern: "*", action: "allow" }] })
+      yield* llm.text("done")
+      yield* prompt.prompt({
+        sessionID: chat.id,
+        agent: "build",
+        model: ref,
+        parts: [{ type: "text", text: "Fix the login redirect" }],
+      })
+      yield* prompt.awaitTitles()
+      // Both went to the model server on this computer, the conversation's own, and the title is the model's.
+      const bodies = (yield* llm.hits).map((hit) => JSON.stringify(hit.body))
+      expect(bodies).toHaveLength(2)
+      expect(bodies[1]).toContain("Generate a title")
+      expect((yield* sessions.get(chat.id)).title).toBe("E2E Title")
+    }),
+  { trusted: true },
+)
+
+it.instance(
   "a session that sent under zero data retention stays held once it is turned off",
   () =>
     Effect.gen(function* () {

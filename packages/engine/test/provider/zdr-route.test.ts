@@ -18,6 +18,7 @@ import type { RouteRefusal } from "@vectordevai/core/review/privacy"
 import { PINNED_SESSION_PREFIX, VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { REVIEW_LENSES, type ZdrAttestedEntry } from "@vectordevai/core/review/types"
 import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionProjector } from "@vectordevai/core/session/projector"
 import { SessionTable } from "@vectordevai/core/session/sql"
@@ -1628,6 +1629,64 @@ it.instance(
   options,
 )
 
+it.instance(
+  "global: while it is on, a model it refuses is not offered, and helpers and the default take one that is Ready",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const acme = { providerID: ProviderV2.ID.make("acme"), modelID: ModelV2.ID.make("coder") }
+      const loop = { providerID: ProviderV2.ID.make("loop"), modelID: ModelV2.ID.make("coder") }
+      const planID = ProviderV2.ID.make(ModelPlans.PROVIDER_ID)
+      const codium = { providerID: planID, modelID: ModelV2.ID.make(codiumModel.id) }
+      // Off, every model is offered: the small model and the default are the ones the configuration names.
+      expect((yield* provider.getSmallModel(loop.providerID, loop.modelID))?.providerID).toBe(acme.providerID)
+      expect(yield* provider.defaultModel()).toEqual(acme)
+      expect(Object.keys(yield* provider.list())).toContain(planID)
+      expect((yield* provider.getModel(codium.providerID, codium.modelID)).id).toBe(codium.modelID)
+
+      setZdr({ enabled: true })
+      // What is listed is what is Ready now: the model servers on this computer, never Vector Codium or a free model.
+      const listed = yield* provider.list()
+      expect(Object.keys(listed[loop.providerID]?.models ?? {}).toSorted()).toEqual(["coder", "other"])
+      for (const id of ["acme", "openrouter", "vector", planID]) expect(listed[ProviderV2.ID.make(id)]).toBeUndefined()
+      const refusal = yield* provider.zdrRefusal!(acme.providerID, acme.modelID)
+      expect(refusal).toBe("unattested-provider")
+      const notice = {
+        id: "acme",
+        reason: "not-zdr" as const,
+        message: `acme: ${ZdrCopy.withheld("unattested-provider", { provider: "acme" })}`,
+      }
+      expect(yield* provider.unavailable()).toContainEqual(notice)
+      // Choosing one fails before a stream starts, with why; admission refuses it for that reason.
+      expect((yield* provider.getModel(acme.providerID, acme.modelID).pipe(Effect.flip)).unavailable).toEqual(notice)
+      expect((yield* ReviewRoutes.decide(provider, acme, zdr())).decision).toEqual({
+        allowed: false,
+        refusal: "unattested-provider",
+      })
+      expect((yield* provider.getModel(codium.providerID, codium.modelID).pipe(Effect.flip)).unavailable).toEqual({
+        id: planID,
+        reason: "not-zdr",
+        message: `${planID}: ${ZdrCopy.withheld("codium-unaccepted", { provider: planID })}`,
+      })
+      expect(yield* provider.zdrRefusal!(codium.providerID, codium.modelID)).toBe("codium-unaccepted")
+      // No helper runs on a model it keeps off, nor on Vector Codium: the caller takes the conversation's own model.
+      expect(yield* provider.getSmallModel(loop.providerID, loop.modelID)).toBeUndefined()
+      expect(yield* provider.getSmallModel(planID)).toBeUndefined()
+      expect(yield* provider.getBrainModel()).toBeUndefined()
+      // The default skips the configured model it keeps off and takes one that is listed.
+      const chosen = yield* provider.defaultModel()
+      expect(listed[chosen.providerID]?.models[chosen.modelID]).toBeDefined()
+
+      // Off again, everything is offered as before.
+      setZdr()
+      expect((yield* provider.getModel(acme.providerID, acme.modelID)).id).toBe(acme.modelID)
+      expect(yield* provider.zdrRefusal!(acme.providerID, acme.modelID)).toBeUndefined()
+      expect(yield* provider.defaultModel()).toEqual(acme)
+      expect(guard.outside()).toEqual([])
+    }),
+  { trusted: true, config: { ...config, model: "acme/coder", small_model: "acme/coder" } },
+)
+
 llmIt.instance(
   "global: every agent's turn and helper call goes on the AI SDK runtime, never the native one",
   () =>
@@ -1687,7 +1746,13 @@ llmIt.instance(
       const duo = yield* model("gitlab", "duo-workflow-zdr")
       expect(duo.api.npm).toBe("gitlab-ai-provider")
       setZdr({ enabled: true })
-      refusedGlobally(yield* streamed(duo, fresh(), { agent: "build" }), "forwarding-provider")
+      // While it is on, GitLab Duo is not offered: a model chosen before is refused before an SDK is built for it.
+      refusedGlobally(yield* streamed(duo, fresh(), { agent: "build" }), "subscription-sign-in")
+      // A conversation that sent under it is held once it is off, and its runtime refuses the workflow model.
+      setZdr()
+      const held = fresh()
+      ReviewRoutes.stick(held)
+      refusedGlobally(yield* streamed(duo, held, { agent: "build" }), "forwarding-provider")
       expect(nativeRequests).toEqual([])
       expect(hits).toEqual([])
       expect(guard.outside()).toEqual([])

@@ -175,9 +175,15 @@ const PLACEHOLDER = /\{(provider|detail|actual|attested)\}/g
  * as another placeholder; a value is put on one line, and a blank one counts as unknown.
  */
 export function message(refusal: RouteRefusal, context: Context = {}) {
-  const copy = COPY[refusal]
-  const why = copy.why.replace(PLACEHOLDER, (_, key: keyof Context) => oneLine(context[key]) ?? UNKNOWN[key])
-  return `Not sent: zero data retention is on, and ${why} Nothing left this computer. ${copy.fix}`
+  return `Not sent: zero data retention is on, and ${why(refusal, context)} Nothing left this computer. ${COPY[refusal].fix}`
+}
+
+/**
+ * Why a model is not offered while zero data retention is on, after "<provider>: " (ProviderUnavailable "not-zdr"):
+ * the provider list's notice and the error choosing the model fails with.
+ */
+export function withheld(refusal: RouteRefusal, context: Context = {}) {
+  return `not offered while zero data retention is on, because ${why(refusal, context)} ${COPY[refusal].fix}`
 }
 
 /**
@@ -190,6 +196,10 @@ export const SHARE =
 /** A word or two for a model picker row or a provider row, such as "Free model" or "Needs your agreement". */
 export function short(refusal: RouteRefusal) {
   return COPY[refusal].short
+}
+
+function why(refusal: RouteRefusal, context: Context) {
+  return COPY[refusal].why.replace(PLACEHOLDER, (_, key: keyof Context) => oneLine(context[key]) ?? UNKNOWN[key])
 }
 
 function oneLine(value: string | undefined) {

@@ -34,6 +34,7 @@ import { MessageID, SessionID } from "./schema"
 import { Session } from "./session"
 import { SessionStatus } from "./status"
 import { SessionTaskSize } from "./task-size"
+import { ZdrState } from "@/zdr/state"
 
 /*
  * Code review after each task. A prompt the desktop sends with the setting on carries `codeReview: true` on its durable
@@ -306,7 +307,14 @@ const layer = Layer.effect(
             return yield* refuse(sessionID, `${REVIEW_CONFIG_PATH} picks another review model or turns on the panel`)
           const model = yield* ReviewModel.resolveReviewModel({ trigger: "local", identity: "vectorscope" }).pipe(
             Effect.provide(environment),
-            Effect.catch((error) => refuse(sessionID, error.message).pipe(Effect.as(undefined))),
+            Effect.catch((error) =>
+              // While zero data retention is on, a review model it keeps off skips the review with a note in the log
+              // that says why, not at debug level: nothing else tells the user the review did not run.
+              (ZdrState.current().enabled
+                ? Effect.logWarning("no code review after this task", { sessionID, reason: error.message })
+                : refuse(sessionID, error.message)
+              ).pipe(Effect.as(undefined)),
+            ),
           )
           if (!model) return
           if (model.costKind === "unknown")

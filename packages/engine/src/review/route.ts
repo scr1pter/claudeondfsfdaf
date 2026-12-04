@@ -194,20 +194,53 @@ export const decide = Effect.fn("ReviewRoutes.decide")(function* (
   const found =
     subject.found ??
     Option.getOrUndefined(yield* provider.getModel(subject.providerID, subject.modelID).pipe(Effect.option))
+  // A model zero data retention keeps off is refused for the reason it was kept off for, not as one nothing can find.
+  const withheld =
+    found || !ZdrState.current().enabled || !provider.zdrRefusal
+      ? undefined
+      : yield* provider.zdrRefusal(subject.providerID, subject.modelID)
+  if (withheld) return { decision: { allowed: false, refusal: withheld } }
   if (!found) return { decision: { allowed: false, refusal: "unknown-destination" } }
-  const plugin = ZdrBody.pluginRefusal({ modelID: found.api.id })
-  if (plugin) return { decision: { allowed: false, refusal: plugin } }
   // getProvider indexes the loaded providers by ID, so an unknown one is undefined, whatever its type says.
   const info = yield* provider.getProvider(found.providerID)
-  const origins = yield* provider.origins(found)
+  return decideFound(
+    {
+      subject,
+      found,
+      options: info?.options,
+      origins: yield* provider.origins(found),
+      line: yield* provider.line(found),
+    },
+    policy,
+  )
+})
+
+/**
+ * decide for a model the provider has loaded, from what it says about it, without looking anything up: the provider
+ * builds its list with this, so a model zero data retention refuses is not offered (Provider "not-zdr"). The model's own
+ * refusals (modelRefusal) are the caller's to decide first.
+ */
+export function decideFound(
+  input: {
+    readonly subject: Subject & { readonly providerID: ProviderV2.ID; readonly modelID: ModelV2.ID }
+    readonly found: Provider.Model
+    readonly options: Readonly<Record<string, unknown>> | undefined
+    readonly origins: ZdrOrigins.Resolved
+    readonly line: Provider.Line | undefined
+  },
+  policy: Policy,
+): Decided {
+  const found = input.found
+  const plugin = ZdrBody.pluginRefusal({ modelID: found.api.id })
+  if (plugin) return { decision: { allowed: false, refusal: plugin } }
   const decidedOn = routeModel({
-    ...subject,
+    ...input.subject,
     found,
-    ...(info ? { options: info.options } : {}),
-    origins,
-    line: yield* provider.line(found),
+    ...(input.options ? { options: input.options } : {}),
+    origins: input.origins,
+    ...(input.line ? { line: input.line } : {}),
   })
-  const decision = decideWith(decidedOn, sourceRefusal(info?.options, origins), policy)
+  const decision = decideWith(decidedOn, sourceRefusal(input.options, input.origins), policy)
   // Whether a request names the right project needs its full URL, which only the transport has; that nothing can name
   // one does not.
   const unpinned =
@@ -227,7 +260,7 @@ export const decide = Effect.fn("ReviewRoutes.decide")(function* (
     decision: unpinned ? { allowed: false, refusal: "account-unpinned" } : decision,
     decidedOn,
   }
-})
+}
 
 /**
  * The route rules' input for a model, from what the provider says about it (decide). Without `found` it has no

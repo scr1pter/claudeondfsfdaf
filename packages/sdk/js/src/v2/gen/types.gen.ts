@@ -888,7 +888,7 @@ export type GlobalEvent = {
         type: "provider.unavailable"
         properties: {
           id: string
-          reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+          reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
           message: string
         }
       }
@@ -9839,7 +9839,7 @@ export type ProviderUnavailable = {
   location?: LocationRef
   data: {
     id: string
-    reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+    reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
     message: string
   }
 }
@@ -11163,7 +11163,7 @@ export type EventProviderUnavailable = {
   type: "provider.unavailable"
   properties: {
     id: string
-    reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+    reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
     message: string
   }
 }
@@ -13113,7 +13113,7 @@ export type ConfigProvidersResponses = {
     }
     unavailable?: Array<{
       id: string
-      reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+      reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
       message: string
     }>
   }
@@ -19953,7 +19953,7 @@ export type ProviderListResponses = {
     connected: Array<string>
     unavailable?: Array<{
       id: string
-      reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+      reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
       message: string
     }>
     hosted?: Array<HostedModel>

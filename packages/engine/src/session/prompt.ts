@@ -770,9 +770,18 @@ const layer = Layer.effect(
       const primary = yield* provider.getModel(input.providerID, input.modelID)
       // Codium Auto as the title agent's own model is a listing entry the gateway never serves: the title goes to the
       // helper model a Codium conversation gets, whichever provider this conversation is on, or is not generated.
-      const own = SessionCodiumAuto.isAuto(ag.model) ? undefined : ag.model
+      // While zero data retention is on, Codium Auto and an own model it keeps off give way to this conversation's helper
+      // model, else its own model, which admission let through.
+      const zdr = ZdrState.current().enabled
+      const pinned = SessionCodiumAuto.isAuto(ag.model) ? undefined : ag.model
+      const own =
+        pinned && zdr && Option.isNone(yield* provider.getModel(pinned.providerID, pinned.modelID).pipe(Effect.option))
+          ? undefined
+          : pinned
       const from =
-        own || !ag.model ? input : { providerID: ProviderV2.ID.make(ModelPlanStatus.PROVIDER_ID), modelID: undefined }
+        own || !ag.model || zdr
+          ? input
+          : { providerID: ProviderV2.ID.make(ModelPlanStatus.PROVIDER_ID), modelID: undefined }
       const small =
         isFreeModel(primary) || own ? undefined : yield* provider.getSmallModel(from.providerID, from.modelID)
       // A Codium conversation without a helper model gets no generated title rather than one on its own model.
@@ -4840,9 +4849,22 @@ const layer = Layer.effect(
       // Command and agent defaults cannot spend money on behalf of a free selection.
       const taskModel = isFreeSelection(selectedModel) ? selectedModel : (commandModel ?? selectedModel)
 
-      // Codium Auto is checked where it is resolved: by the command's message, or by its subtask.
-      if (!SessionCodiumAuto.isAuto(taskModel))
+      // Codium Auto is checked where it is resolved: by the command's message, or by its subtask. A model zero data
+      // retention keeps off is refused as admission refuses it, before anything is saved.
+      if (!SessionCodiumAuto.isAuto(taskModel)) {
+        const kept = provider.zdrRefusal
+          ? yield* provider.zdrRefusal(taskModel.providerID, taskModel.modelID)
+          : undefined
+        if (kept) {
+          const message = ZdrCopy.message(kept, { provider: taskModel.providerID })
+          yield* events.publish(Session.Event.Error, {
+            sessionID: input.sessionID,
+            error: new NamedError.Unknown({ message }).toObject(),
+          })
+          return yield* new ZdrState.Refused({ code: kept, message })
+        }
         yield* getModel(taskModel.providerID, taskModel.modelID, input.sessionID)
+      }
 
       // A slash command's text is not the user's words: a template someone wrote, an MCP server's prompt, a skill or
       // what its snippets printed. Memory takes only the arguments as theirs, and memory written after outside content

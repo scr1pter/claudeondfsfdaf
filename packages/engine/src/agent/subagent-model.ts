@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { freeModelMayTrain } from "@vectordevai/core/free-model-choice"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
+import { ModelPlans } from "@vectordevai/core/model-plans"
 import type { TaskSize } from "@vectordevai/core/task-size"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
@@ -52,6 +53,8 @@ export type Choice = {
   /** The variant the record names: the child's, or the one its pinned model applies at session start. */
   recorded?: string
   source: SubagentModelSource
+  /** Why the child does not run where its agent asked, for the task card: its own model zero data retention keeps off. */
+  note?: string
 }
 
 export class Refused extends Schema.TaggedErrorClass<Refused>()("SubagentModel.Refused", {
@@ -90,7 +93,8 @@ export function warm(record: SubagentRecord, model: Provider.Model | undefined, 
 }
 
 /**
- * Whether a brief may move a child from `parent` to `candidate`: never a model that may train on prompts; with a guest
+ * Whether a brief may move a child from `parent` to `candidate`: never a model that may train on prompts; while zero
+ * data retention is on (`zdr`), never a free model or one of Vector's own, which it keeps off; with a guest
  * in the tree only a strictly cheaper one; under Vector Local only the parent's provider; otherwise the parent's
  * provider at no higher price per input and output token, or an exact `sizing.subagents.models` entry. "provider/*" and
  * "*" entries widen only which providers count. An unknown price is never cheaper.
@@ -98,10 +102,17 @@ export function warm(record: SubagentRecord, model: Provider.Model | undefined, 
 export function allowed(
   candidate: Provider.Model,
   parent: Provider.Model,
-  o: { allow?: readonly string[]; guest: boolean; local: boolean },
+  o: { allow?: readonly string[]; guest: boolean; local: boolean; zdr?: boolean },
 ): { ok: true } | { ok: false; reason: string } {
   const ref = `${candidate.providerID}/${candidate.id}`
   if (freeModelMayTrain(candidate)) return { ok: false, reason: `${ref} may train on prompts` }
+  if (
+    o.zdr &&
+    (candidate.freeModel !== undefined ||
+      candidate.providerID === ProviderV2.ID.vector ||
+      candidate.providerID === ModelPlans.PROVIDER_ID)
+  )
+    return { ok: false, reason: `${ref} is not offered while zero data retention is on` }
   if (candidate.providerID === parent.providerID && candidate.id === parent.id) return { ok: true }
   if (o.local && candidate.providerID !== parent.providerID)
     return { ok: false, reason: `Vector Local keeps subagents on your provider (${parent.providerID})` }
@@ -131,6 +142,8 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
   ask: Ask
   allow?: readonly string[]
   local: boolean
+  /** Zero data retention is on: the provider keeps off every model it does not allow ("not-zdr"). */
+  zdr?: boolean
 }) {
   const provider = yield* Provider.Service
   const { parent, next, ask } = i
@@ -139,6 +152,15 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     provider
       .getModel(ref.providerID, ref.modelID)
       .pipe(Effect.catchIf(Provider.ModelNotFoundError.isInstance, () => Effect.succeed(undefined)))
+  // The notice of a model zero data retention keeps off, or undefined for a model it does not.
+  const keptOff = (ref: Ref) =>
+    provider.getModel(ref.providerID, ref.modelID).pipe(
+      Effect.as(undefined),
+      Effect.catchIf(Provider.ModelNotFoundError.isInstance, (error) =>
+        Effect.succeed(error.unavailable?.reason === "not-zdr" ? error.unavailable : undefined),
+      ),
+    )
+  const rules = { allow: i.allow, guest: parent.guest, local: i.local, zdr: i.zdr }
   const names = (text: string) => {
     const value = text.trim()
     return value === parent.model.modelID || value === `${parent.model.providerID}/${parent.model.modelID}`
@@ -153,11 +175,7 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
         const listed = parentModel
           ? Object.values(providers)
               .flatMap((item) => Object.values(item.models))
-              .filter(
-                (item) =>
-                  item.capabilities.toolcall &&
-                  allowed(item, parentModel, { allow: i.allow, guest: parent.guest, local: i.local }).ok,
-              )
+              .filter((item) => item.capabilities.toolcall && allowed(item, parentModel, rules).ok)
               .map((item) => `${item.providerID}/${item.id}`)
               .toSorted((a, b) =>
                 a.startsWith(`${parent.model.providerID}/`) === b.startsWith(`${parent.model.providerID}/`)
@@ -182,13 +200,26 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
         : (providers[parent.model.providerID]?.models[text] ??
           (slash > 0 ? providers[ProviderV2.ID.make(text.slice(0, slash))]?.models[text.slice(slash + 1)] : undefined))
     const candidate = found && providers[found.providerID]?.models[found.id]
+    // A model zero data retention keeps off is not listed: say so, rather than that no such model exists.
+    const off =
+      candidate || text === "small"
+        ? undefined
+        : yield* keptOff(
+            slash > 0 && !providers[parent.model.providerID]?.models[text]
+              ? {
+                  providerID: ProviderV2.ID.make(text.slice(0, slash)),
+                  modelID: ModelV2.ID.make(text.slice(slash + 1)),
+                }
+              : { providerID: parent.model.providerID, modelID: ModelV2.ID.make(text) },
+          )
+    if (off) return yield* refuse(`${text} is not offered while zero data retention is on`)
     if (!candidate)
       return yield* refuse(text === "small" ? "Your provider has no small model" : `Unknown model ${text}`)
     if (!candidate.capabilities.toolcall)
       return yield* refuse(`${candidate.providerID}/${candidate.id} cannot call tools`)
     if (!parentModel)
       return yield* refuse("Your model is not in the catalog, so no other model can be checked against it")
-    const verdict = allowed(candidate, parentModel, { allow: i.allow, guest: parent.guest, local: i.local })
+    const verdict = allowed(candidate, parentModel, rules)
     if (!verdict.ok) return yield* refuse(verdict.reason)
     // The provider's small model runs at its default effort, however the brief named it.
     const smallest =
@@ -240,7 +271,10 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
             )
           : undefined
   const free = parent.free
-  const inherit = !next.model || free
+  // While zero data retention is on, an agent whose own model it keeps off runs as one without a model of its own, on
+  // the parent's model, and the task card says why.
+  const withheld = i.zdr && next.model && !free ? yield* keptOff(next.model) : undefined
+  const inherit = !next.model || free || withheld !== undefined
   // Explore, and general under the learned default, go to the provider's small model only when it is known to cost
   // less; a free parent and an agent with its own model stay where they are.
   const learned = !call && next.name === GENERAL_SUBAGENT && !next.variant && parent.learnedSmall
@@ -284,6 +318,11 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     ...(effort ? { effort } : {}),
     ...((child ?? pinned) ? { recorded: child ?? pinned } : {}),
     source,
+    ...(withheld && next.model
+      ? {
+          note: `The ${next.name} agent runs on your model, not its own (${next.model.providerID}/${next.model.modelID}). ${withheld.message}`,
+        }
+      : {}),
   })
 
   // The brief's own effort: never above the parent's, and one the child's model has.

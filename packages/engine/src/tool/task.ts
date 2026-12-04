@@ -31,6 +31,7 @@ import { TaskReport } from "./task-report"
 import { TaskStructured } from "./task-structured"
 import type { SessionPrompt } from "../session/prompt"
 import { Config } from "@/config/config"
+import { ZdrState } from "@/zdr/state"
 import { Cause, Effect, Exit, Option, Schema, Scope, Semaphore } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
@@ -1154,6 +1155,7 @@ export const TaskTool = Tool.define(
             ) : []),
         ],
         local: Config.local().enabled,
+        zdr: ZdrState.current().enabled,
       }).pipe(
         Effect.provideService(Provider.Service, provider),
         Effect.mapError((refused) => new Error(refused.message)),
@@ -1396,6 +1398,8 @@ export const TaskTool = Tool.define(
           model: modelRef,
           ...(choice.effort ? { effort: choice.effort } : {}),
           modelSource: choice.source,
+          // Why the child runs on another model than its agent's own, for the task card.
+          ...(choice.note ? { modelNote: choice.note } : {}),
           ...(forking ? { fork: true } : {}),
           ...(fresh ? { inheritedTokens: fresh.inherited } : {}),
           kind,

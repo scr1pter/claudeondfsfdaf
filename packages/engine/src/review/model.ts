@@ -160,8 +160,8 @@ const configured = Effect.fn("ReviewModel.configured")(function* (input: Resolve
   const model = yield* provider.getModel(ref.providerID, ref.modelID).pipe(
     Effect.catch((error) =>
       Effect.gen(function* () {
-        // Vector Local keeps the model off: say why, rather than asking for a key.
-        if (!ci && error.unavailable?.reason === "off-in-local")
+        // Zero data retention or Vector Local keeps the model off: say why, rather than asking for a key.
+        if (error.unavailable?.reason === "not-zdr" || (!ci && error.unavailable?.reason === "off-in-local"))
           return yield* new ReviewModelError({ message: `${name} cannot review: ${error.unavailable.message}` })
         if (!ci && input.evidence) {
           const provider = (yield* catalog.get())[ref.providerID]
