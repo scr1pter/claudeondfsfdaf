@@ -10,6 +10,7 @@ import { mergeDeep } from "remeda"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { errorMessage } from "@/util/error"
+import { Sandbox } from "@/tool/shell/sandbox"
 import * as Formatter from "./formatter"
 
 export const Status = Schema.Struct({
@@ -35,6 +36,7 @@ const layer = Layer.effect(
     const config = yield* Config.Service
     const appProcess = yield* AppProcess.Service
     const flags = yield* RuntimeFlags.Service
+    const trusted = yield* Sandbox.TrustedBubblewrap
 
     const state = yield* InstanceState.make(
       Effect.fn("Format.state")(function* (ctx) {
@@ -82,16 +84,44 @@ const layer = Layer.effect(
               yield* Effect.logInfo("running", { command: cmd })
               const replaced = cmd.map((x) => x.replace("$FILE", filepath))
               const dir = yield* InstanceState.directory
+              const cwd = item.cwd ? path.resolve(dir, item.cwd) : dir
+              const env = untrustedChildEnvironment(process.env, item.environment)
+              // While Vector Local is on the formatter runs in the shell tool's sandbox (Sandbox.program): it loads the
+              // project's own code, and the program PATH names may hand over to a package cache's (rustup's toolchain
+              // behind ~/.cargo/bin/rustfmt), which a command may write.
+              const sandboxed = Sandbox.program(
+                {
+                  program: `the formatter ${item.name}`,
+                  command: replaced[0]!,
+                  args: replaced.slice(1),
+                  cwd,
+                  env,
+                  workspaceRoot: ctx.worktree,
+                },
+                trusted,
+              )
+              if (sandboxed?.type === "refused") {
+                yield* Effect.logError("failed to format file", {
+                  error: sandboxed.message,
+                  command: cmd,
+                  file: filepath,
+                })
+                continue
+              }
               const result = yield* appProcess
                 .run(
-                  ChildProcess.make(replaced[0]!, replaced.slice(1), {
-                    cwd: item.cwd ? path.resolve(dir, item.cwd) : dir,
-                    env: untrustedChildEnvironment(process.env, item.environment),
-                    extendEnv: false,
-                    stdin: "ignore",
-                    stdout: "ignore",
-                    stderr: "ignore",
-                  }),
+                  ChildProcess.make(
+                    sandboxed ? sandboxed.wrapped.command : replaced[0]!,
+                    sandboxed ? sandboxed.wrapped.args : replaced.slice(1),
+                    {
+                      cwd,
+                      env: sandboxed ? sandboxed.wrapped.env : env,
+                      extendEnv: false,
+                      stdin: "ignore",
+                      stdout: "ignore",
+                      stderr: "ignore",
+                    },
+                  ),
                 )
                 .pipe(
                   Effect.catch((error) =>

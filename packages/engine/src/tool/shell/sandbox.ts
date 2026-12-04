@@ -12,6 +12,7 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import { legacyName } from "@vectordevai/core/flag/legacy"
 import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
+import { ProcessIsolation } from "@vectordevai/core/process-isolation"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Shell } from "@vectordevai/core/shell"
 import { lazy } from "@/util/lazy"
@@ -111,7 +112,10 @@ const DESKTOP_SECRETS = ["secure-runtime"]
 // sandbox bounds blast radius rather than promising containment against an agent
 // that is actively trying to escape. A PATH folder inside one (~/.bun/bin,
 // ~/.cargo/bin) is read-only all the same (programFolders), so no command can put a
-// program there that runs by name outside the sandbox later.
+// program there that runs by name outside the sandbox later. What those programs
+// hand over to stays writable (a rustup proxy's toolchain, a bun or pnpm global
+// link's package, npx's cache), so the servers and formatters Vector starts run in
+// the sandbox too (program).
 const CACHES = [
   ".cache",
   ".npm",
@@ -354,6 +358,37 @@ export function offlineProgram(
   return {
     ...offline,
     wrapped: { ...offline.wrapped, args: [...session, ...offline.wrapped.args, input.command, ...input.args] },
+  }
+}
+
+/**
+ * How the engine starts a program that is not a shell command (a language server, a formatter, a stdio MCP server)
+ * while Vector Local is on: with Web access None in the offline sandbox (offlineProgram), and at any other Web access,
+ * where Vector Local's sandbox is in effect (localSandbox), in that one with the network open, as a shell command runs.
+ * Each runs code a command may write: the project's own (node_modules, a prettier config, a build script), or what a
+ * package cache holds behind the program PATH names (a rustup proxy's toolchain and settings.toml, a bun or pnpm global
+ * link, npx's cache). Outside the sandbox that code could write what decides Vector Local. Undefined where neither
+ * applies, and the program runs as before; refused where the sandbox cannot wrap it.
+ */
+export function program(input: Parameters<typeof offlineProgram>[0], trusted = rootOnly): Offline | undefined {
+  const policy = Egress.policy()
+  if (policy.enabled && policy.web === "none") return offlineProgram(input)
+  // Under hosted or native process isolation the program already runs isolated, as the shell tool's commands do.
+  if (ProcessIsolation.required() || !localSandbox(input.platform ?? process.platform, trusted, writableFolders(input)))
+    return undefined
+  const decided = local({ ...input, shell: "/bin/sh", command: 'exec "$0" "$@"' }, trusted)
+  if (decided.type === "refused") {
+    const reason = (decided.reason ?? "the sandbox could not be applied").replace(/\.$/, "")
+    return {
+      ...decided,
+      message: `Vector did not start ${input.program}. While Vector Local is on, the programs Vector starts run only inside its sandbox, and ${reason}. Turn Vector Local off to run it without the sandbox.`,
+    }
+  }
+  // As offlineProgram: the shell hands its arguments on untouched, and a new session leaves no terminal to type into.
+  const session = decided.wrapped.mechanism === "bubblewrap" ? ["--new-session"] : []
+  return {
+    ...decided,
+    wrapped: { ...decided.wrapped, args: [...session, ...decided.wrapped.args, input.command, ...input.args] },
   }
 }
 

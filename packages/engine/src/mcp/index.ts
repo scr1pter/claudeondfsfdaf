@@ -518,33 +518,34 @@ const layer = Layer.effect(
         cmd === "vector" ? { BUN_BE_BUN: "1" } : undefined,
         environment,
       )
-      // With Web access None in Vector Local the server runs in the shell tool's offline sandbox, and where there is
-      // none it does not start. A server already running when Web access changes keeps running until it restarts.
-      const policy = Egress.policy()
-      const offline =
-        policy.enabled && policy.web === "none"
-          ? Sandbox.offlineProgram({
-              program: `the MCP server "${key}"`,
-              command: cmd,
-              args,
-              cwd,
-              env,
-              workspaceRoot: baseDir,
-            })
-          : undefined
-      if (offline?.type === "refused")
+      // While Vector Local is on the server runs in the shell tool's sandbox (Sandbox.program): with Web access None
+      // the offline one, and otherwise Vector Local's own where it is in effect, since npx, uvx and a bun or pnpm
+      // global link run what a package cache holds. Where it cannot be applied the server does not start. A server
+      // already running when Vector Local or Web access changes keeps running until it restarts.
+      const sandboxed = Sandbox.program(
+        {
+          program: `the MCP server "${key}"`,
+          command: cmd,
+          args,
+          cwd,
+          env,
+          workspaceRoot: baseDir,
+        },
+        yield* Sandbox.TrustedBubblewrap,
+      )
+      if (sandboxed?.type === "refused")
         return {
           client: undefined as MCPClient | undefined,
-          status: { status: "failed" as const, error: offline.message },
+          status: { status: "failed" as const, error: sandboxed.message },
         }
       const transport = yield* Effect.promise(() =>
         localTransport(
-          offline
+          sandboxed
             ? {
-                command: offline.wrapped.command,
-                args: offline.wrapped.args,
+                command: sandboxed.wrapped.command,
+                args: sandboxed.wrapped.args,
                 cwd,
-                env: untrustedChildEnvironment(offline.wrapped.env),
+                env: untrustedChildEnvironment(sandboxed.wrapped.env),
               }
             : { command: cmd, args, cwd, env },
         ),

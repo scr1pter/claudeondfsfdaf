@@ -13,23 +13,22 @@ export function spawn(cmd: string, argsOrOpts?: string[] | Process.Options, opts
   const args = Array.isArray(argsOrOpts) ? [...argsOrOpts] : []
   const cfg = Array.isArray(argsOrOpts) ? opts : argsOrOpts
   const env = untrustedChildEnvironment(process.env, cfg?.env ?? undefined)
-  // With Web access None in Vector Local the server runs in the shell tool's offline sandbox, and where there is none
-  // it does not start: the throw is the server failing to start. A probe with no folder of its own may write only in
-  // the temporary folder.
-  const offline = webNone()
-    ? Sandbox.offlineProgram({
-        program: "this language server",
-        command: cmd,
-        args,
-        cwd: cfg?.cwd ?? os.tmpdir(),
-        workspaceRoot: cfg?.cwd ?? os.tmpdir(),
-        env,
-      })
-    : undefined
-  if (offline?.type === "refused") throw new Error(offline.message)
-  const proc = Process.spawn(offline ? [offline.wrapped.command, ...offline.wrapped.args] : [cmd, ...args], {
+  // While Vector Local is on the server runs in the shell tool's sandbox (Sandbox.program): with Web access None the
+  // offline one, and otherwise Vector Local's own where it is in effect. Where it cannot be applied the server does not
+  // start: the throw is the server failing to start. A probe with no folder of its own may write only in the temporary
+  // folder.
+  const sandboxed = Sandbox.program({
+    program: "this language server",
+    command: cmd,
+    args,
+    cwd: cfg?.cwd ?? os.tmpdir(),
+    workspaceRoot: cfg?.cwd ?? os.tmpdir(),
+    env,
+  })
+  if (sandboxed?.type === "refused") throw new Error(sandboxed.message)
+  const proc = Process.spawn(sandboxed ? [sandboxed.wrapped.command, ...sandboxed.wrapped.args] : [cmd, ...args], {
     ...cfg,
-    env: offline ? offline.wrapped.env : env,
+    env: sandboxed ? sandboxed.wrapped.env : env,
     exactEnv: true,
     stdin: "pipe",
     stdout: "pipe",
