@@ -194,6 +194,8 @@ describe("experimental HttpApi", () => {
       expect(capabilities).toMatchObject({
         vectorscopeReviewMemoryControls: true,
         codeReviewAfterTask: process.platform === "linux",
+        // The /zdr routes exist, so the app offers the zero data retention settings.
+        zeroDataRetention: true,
       })
       expect(capabilities).not.toHaveProperty("vectorscopeReviewMemoryContext")
     }),

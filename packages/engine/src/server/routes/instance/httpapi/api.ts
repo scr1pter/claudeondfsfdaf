@@ -30,6 +30,7 @@ import { SessionApi } from "./groups/session"
 import { SyncApi } from "./groups/sync"
 import { TuiApi } from "./groups/tui"
 import { WorkspaceApi } from "./groups/workspace"
+import { ZdrApi } from "./groups/zdr"
 import { makeApi } from "@vectordevai/protocol/api"
 import { makeEventSchema } from "@vectordevai/protocol/groups/event"
 import { LocationMiddleware } from "@vectordevai/server/location"
@@ -97,6 +98,7 @@ export const InstanceHttpApi = HttpApi.make("vector-instance")
   .addHttpApi(SyncApi)
   .addHttpApi(TuiApi)
   .addHttpApi(WorkspaceApi)
+  .addHttpApi(ZdrApi)
   .middleware(SchemaErrorMiddleware)
 
 export const VectorHttpApi = HttpApi.make("vector")

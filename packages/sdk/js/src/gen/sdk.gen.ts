@@ -1017,6 +1017,24 @@ import type {
   WorktreeUnattendedPolicyData,
   WorktreeUnattendedPolicyErrors,
   WorktreeUnattendedPolicyResponses,
+  ZdrAttestationsAddData,
+  ZdrAttestationsAddErrors,
+  ZdrAttestationsAddResponses,
+  ZdrAttestationsRemoveData,
+  ZdrAttestationsRemoveErrors,
+  ZdrAttestationsRemoveResponses,
+  ZdrConfirmData,
+  ZdrConfirmErrors,
+  ZdrConfirmResponses,
+  ZdrDiscardData,
+  ZdrDiscardErrors,
+  ZdrDiscardResponses,
+  ZdrGetData,
+  ZdrGetErrors,
+  ZdrGetResponses,
+  ZdrUpdateData,
+  ZdrUpdateErrors,
+  ZdrUpdateResponses,
 } from "./types.gen.js"
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean> = Options2<
@@ -5266,6 +5284,100 @@ export class Tui extends HeyApiClient {
   }
 }
 
+export class Attestations extends HeyApiClient {
+  /**
+   * Add agreements
+   *
+   * Add zero data retention agreements to your user config. An agreement is your own statement that the provider agreed not to keep your data; Vector cannot check it. One without `attestedAt` is recorded with today's date. Adding one loosens zero data retention, so the request needs `confirm: true`.
+   */
+  public add<ThrowOnError extends boolean = false>(options?: Options<ZdrAttestationsAddData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<ZdrAttestationsAddResponses, ZdrAttestationsAddErrors, ThrowOnError>({
+      url: "/zdr/attestations",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+
+  /**
+   * Remove agreements
+   *
+   * Remove every agreement for a provider ID from your user config. This makes zero data retention stricter, so it applies at once.
+   */
+  public remove<ThrowOnError extends boolean = false>(options: Options<ZdrAttestationsRemoveData, ThrowOnError>) {
+    return (options.client ?? this.client).delete<
+      ZdrAttestationsRemoveResponses,
+      ZdrAttestationsRemoveErrors,
+      ThrowOnError
+    >({ url: "/zdr/attestations/{id}", ...options })
+  }
+}
+
+export class Zdr extends HeyApiClient {
+  /**
+   * Get zero data retention
+   *
+   * Zero data retention as it applies on this computer: on or off, whether the agent may use the web, your agreements, a change to your config that waits for you, a company lock, and every model with whether it is Ready and, if not, why. The models are decided the same way while it is off, so you can see what it would keep.
+   */
+  public get<ThrowOnError extends boolean = false>(options?: Options<ZdrGetData, ThrowOnError>) {
+    return (options?.client ?? this.client).get<ZdrGetResponses, ZdrGetErrors, ThrowOnError>({
+      url: "/zdr",
+      ...options,
+    })
+  }
+
+  /**
+   * Change zero data retention
+   *
+   * Turn zero data retention on or off, or let the agent use the web, in your user config. A change that makes it stricter applies at once. One that loosens it (turning it off, or turning web on) fails with ZdrConfirmError and the list of what it loosens, unless the request says `confirm: true`, which an owner's app sends only after asking. A Vector an agent started cannot loosen it, and a company lock refuses every change.
+   */
+  public update<ThrowOnError extends boolean = false>(options?: Options<ZdrUpdateData, ThrowOnError>) {
+    return (options?.client ?? this.client).put<ZdrUpdateResponses, ZdrUpdateErrors, ThrowOnError>({
+      url: "/zdr",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+
+  /**
+   * Confirm the held change
+   *
+   * Apply the change your config holds, which loosens zero data retention. `changes` must list what the owner saw (`held`); if the config holds something else now, it fails with ZdrConfirmError and the current list. A Vector an agent started cannot confirm.
+   */
+  public confirm<ThrowOnError extends boolean = false>(options?: Options<ZdrConfirmData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<ZdrConfirmResponses, ZdrConfirmErrors, ThrowOnError>({
+      url: "/zdr/confirm",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+      },
+    })
+  }
+
+  /**
+   * Discard the held change
+   *
+   * Drop the change your config holds: the settings in effect are written back into your user config.
+   */
+  public discard<ThrowOnError extends boolean = false>(options?: Options<ZdrDiscardData, ThrowOnError>) {
+    return (options?.client ?? this.client).post<ZdrDiscardResponses, ZdrDiscardErrors, ThrowOnError>({
+      url: "/zdr/discard",
+      ...options,
+    })
+  }
+
+  private _attestations?: Attestations
+  get attestations(): Attestations {
+    return (this._attestations ??= new Attestations({ client: this.client }))
+  }
+}
+
 export class Health extends HeyApiClient {
   /**
    * Check server health
@@ -6582,6 +6694,11 @@ export class VectorClient extends HeyApiClient {
   private _tui?: Tui
   get tui(): Tui {
     return (this._tui ??= new Tui({ client: this.client }))
+  }
+
+  private _zdr?: Zdr
+  get zdr(): Zdr {
+    return (this._zdr ??= new Zdr({ client: this.client }))
   }
 
   private _v2?: V2

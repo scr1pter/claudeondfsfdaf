@@ -24584,6 +24584,580 @@
         ]
       }
     },
+    "/zdr": {
+      "get": {
+        "tags": ["zdr"],
+        "operationId": "zdr.get",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero data retention in effect, and what each model would do under it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BadRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Zero data retention as it applies on this computer: on or off, whether the agent may use the web, your agreements, a change to your config that waits for you, a company lock, and every model with whether it is Ready and, if not, why. The models are decided the same way while it is off, so you can see what it would keep.",
+        "summary": "Get zero data retention",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.zdr.get({\n  ...\n})"
+          }
+        ]
+      },
+      "put": {
+        "tags": ["zdr"],
+        "operationId": "zdr.update",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero data retention after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ZdrError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ZdrLockedError | ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrLockedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ZdrConfirmError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrConfirmError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Turn zero data retention on or off, or let the agent use the web, in your user config. A change that makes it stricter applies at once. One that loosens it (turning it off, or turning web on) fails with ZdrConfirmError and the list of what it loosens, unless the request says `confirm: true`, which an owner's app sends only after asking. A Vector an agent started cannot loosen it, and a company lock refuses every change.",
+        "summary": "Change zero data retention",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "web": {
+                    "type": "boolean"
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.zdr.update({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/zdr/attestations": {
+      "post": {
+        "tags": ["zdr"],
+        "operationId": "zdr.attestations.add",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero data retention with the agreements added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ZdrError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ZdrLockedError | ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrLockedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ZdrConfirmError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrConfirmError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Add zero data retention agreements to your user config. An agreement is your own statement that the provider agreed not to keep your data; Vector cannot check it. One without `attestedAt` is recorded with today's date. Adding one loosens zero data retention, so the request needs `confirm: true`.",
+        "summary": "Add agreements",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "attestations": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ZdrAttestation"
+                    },
+                    "minItems": 1,
+                    "maxItems": 32
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["attestations"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.zdr.attestations.add({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/zdr/attestations/{id}": {
+      "delete": {
+        "tags": ["zdr"],
+        "operationId": "zdr.attestations.remove",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero data retention without the provider's agreements",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ZdrError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ZdrLockedError | ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrLockedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ZdrConfirmError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrConfirmError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Remove every agreement for a provider ID from your user config. This makes zero data retention stricter, so it applies at once.",
+        "summary": "Remove agreements",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.zdr.attestations.remove({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/zdr/confirm": {
+      "post": {
+        "tags": ["zdr"],
+        "operationId": "zdr.confirm",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero data retention with the held change applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ZdrError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ZdrLockedError | ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrLockedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ZdrConfirmError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrConfirmError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Apply the change your config holds, which loosens zero data retention. `changes` must list what the owner saw (`held`); if the config holds something else now, it fails with ZdrConfirmError and the current list. A Vector an agent started cannot confirm.",
+        "summary": "Confirm the held change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": ["changes"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.zdr.confirm({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/zdr/discard": {
+      "post": {
+        "tags": ["zdr"],
+        "operationId": "zdr.discard",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zero data retention with the held change dropped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "ZdrError | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ZdrLockedError | ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ZdrLockedError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ForbiddenError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ZdrConfirmError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZdrConfirmError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Drop the change your config holds: the settings in effect are written back into your user config.",
+        "summary": "Discard the held change",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.zdr.discard({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "tags": ["vector HttpApi"],
@@ -40756,6 +41330,9 @@
           },
           "connections": {
             "type": "boolean"
+          },
+          "zeroDataRetention": {
+            "type": "boolean"
           }
         },
         "required": ["backgroundSubagents"],
@@ -48924,6 +49501,262 @@
           "name": {
             "type": "string",
             "enum": ["WorkspaceWarpError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "ZdrAttestation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string",
+            "enum": ["eu", "us"]
+          },
+          "extendedCache": {
+            "type": "boolean"
+          },
+          "verify": {
+            "type": "string",
+            "enum": ["attest", "api"]
+          },
+          "attestedAt": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "operator"],
+        "additionalProperties": false
+      },
+      "ZdrModel": {
+        "type": "object",
+        "properties": {
+          "providerID": {
+            "type": "string"
+          },
+          "modelID": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ready", "needs-agreement", "not-available"]
+          },
+          "refusal": {
+            "type": "string",
+            "enum": [
+              "free-model",
+              "router-or-preset",
+              "fallback-models",
+              "plugins",
+              "unattested-provider",
+              "unattested-openrouter",
+              "unattested-network-server",
+              "retention-required-model",
+              "codium-unaccepted",
+              "batch",
+              "unreadable-body",
+              "unattributed-request",
+              "unknown-destination",
+              "server-tool",
+              "provider-options",
+              "extended-cache-unattested",
+              "grounding-tool",
+              "durable-cache",
+              "anthropic-non-zdr-feature",
+              "attestation-unverified",
+              "destination-unresolved",
+              "forwarding-provider",
+              "subscription-sign-in",
+              "gateway",
+              "unchecked-request",
+              "account-unpinned",
+              "account-mismatch",
+              "web-access-off"
+            ]
+          },
+          "short": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          }
+        },
+        "required": ["providerID", "modelID", "name", "status"],
+        "additionalProperties": false
+      },
+      "ZdrStatus": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "web": {
+            "type": "boolean"
+          },
+          "attested": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ZdrAttestation"
+            }
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "held": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unreadable": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "legacy": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ZdrAttestation"
+            }
+          },
+          "review": {
+            "type": "object",
+            "properties": {
+              "privacy": {
+                "type": "string",
+                "enum": ["standard", "zdr"]
+              },
+              "attested": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ZdrAttestation"
+                    }
+                  ]
+                }
+              }
+            },
+            "required": ["privacy", "attested"],
+            "additionalProperties": false
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ZdrModel"
+            }
+          }
+        },
+        "required": [
+          "enabled",
+          "web",
+          "attested",
+          "forced",
+          "locked",
+          "held",
+          "problems",
+          "unreadable",
+          "legacy",
+          "review",
+          "models"
+        ],
+        "additionalProperties": false
+      },
+      "ZdrError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["ZdrError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": ["agent", "invalid", "unreadable"]
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": ["code", "message"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "ZdrConfirmError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["ZdrConfirmError"]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "changes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["message", "changes"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["name", "data"],
+        "additionalProperties": false
+      },
+      "ZdrLockedError": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": ["ZdrLockedError"]
           },
           "data": {
             "type": "object",
@@ -69639,6 +70472,10 @@
     {
       "name": "workspace",
       "description": "Experimental HttpApi workspace routes."
+    },
+    {
+      "name": "zdr",
+      "description": "Zero data retention: send model requests only to providers you have an agreement with, and refuse the rest before anything is sent."
     },
     {
       "name": "vector HttpApi",

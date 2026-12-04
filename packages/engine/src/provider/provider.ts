@@ -335,6 +335,18 @@ export const BRIEF_REPLY = 512
 const HOSTED_REPLY = 8_192
 
 /** The line a model's requests wait in at a model server. */
+/**
+ * Zero data retention's answer for one model the providers list, decided as admission decides a route under the
+ * agreements in effect: Ready when `refusal` is undefined. `context` words the refusal (ZdrCopy).
+ */
+export type ZdrRoute = {
+  readonly providerID: ProviderV2.ID
+  readonly modelID: ModelV2.ID
+  readonly name: string
+  readonly refusal?: RouteRefusal
+  readonly context: ZdrCopy.Context
+}
+
 export type Line = {
   /** The server's origin, which every provider pointing at it shares. */
   readonly origin: string
@@ -1566,6 +1578,12 @@ export interface Interface {
    * is off or the model is not kept off.
    */
   readonly zdrRefusal?: (providerID: ProviderV2.ID, modelID: ModelV2.ID) => Effect.Effect<RouteRefusal | undefined>
+  /**
+   * Zero data retention's answer for every model the providers list, those it keeps off included, under the agreements
+   * in effect. While it is off, each is decided as it would be if it were on, so the settings tab can show what it
+   * would keep.
+   */
+  readonly zdrRoutes?: () => Effect.Effect<readonly ZdrRoute[]>
   readonly closest: (
     providerID: ProviderV2.ID,
     query: string[],
@@ -1611,7 +1629,7 @@ interface State {
   local: LocalMode.Policy
   // Zero data retention as it was when the state was built (zdrKey), and why it keeps each model it keeps off, by
   // "provider/model". Those are in `withheld` too, with reason "not-zdr".
-  zdr: { key: string; refusals: Map<string, RouteRefusal> }
+  zdr: { key: string; refusals: Map<string, RouteRefusal>; routes: readonly ZdrRoute[] }
   // What the server checks had learned about the models servers pass on (Holds.revision) when it was decided.
   revision: number
   // Every provider ID configuration or a plugin names, whether or not it loaded.
@@ -2439,34 +2457,20 @@ const layer = Layer.effect(
         // stream starts, as with Vector Local. What is left is the list of models Ready now.
         const zdr = ZdrState.current()
         const refusals = new Map<string, RouteRefusal>()
-        if (zdr.enabled) {
-          const seen = { providers, catalogIDs, getCatalog, varsLoaders }
-          const policy = { privacy: "zdr" as const, attested: zdr.attested }
-          const decided = Object.entries(providers).flatMap(([id, item]) =>
-            Object.entries(item.models).flatMap(([modelID, model]) => {
-              const subject = { providerID: ProviderV2.ID.make(id), modelID: ModelV2.ID.make(modelID) }
-              const origins = originsOf(model, seen, envs)
-              const found = ReviewRoutes.decideFound(
-                { subject, found: model, options: item.options, origins, line: lineOf(model, seen, envs) },
-                policy,
-              ).decision
-              const refusal = ReviewRoutes.modelRefusal(subject, policy) ?? (found.allowed ? undefined : found.refusal)
-              if (!refusal) return []
-              const detail = "refusal" in origins ? origins.detail : undefined
-              return [{ ...subject, refusal, context: { provider: id, ...(detail ? { detail } : {}) } }]
-            }),
-          )
-          for (const item of decided) {
-            const key = `${item.providerID}/${item.modelID}`
-            refusals.set(key, item.refusal)
-            withheld.set(key, {
-              id: item.providerID,
-              reason: "not-zdr",
-              message: `${item.providerID}: ${ZdrCopy.withheld(item.refusal, item.context)}`,
-            })
-            delete providers[item.providerID].models[item.modelID]
-            if (Object.keys(providers[item.providerID].models).length === 0) delete providers[item.providerID]
-          }
+        const routes = zdr.enabled
+          ? decideZdr({ providers, catalogIDs, getCatalog, varsLoaders }, envs, zdr.attested)
+          : []
+        for (const item of routes) {
+          if (!item.refusal) continue
+          const key = `${item.providerID}/${item.modelID}`
+          refusals.set(key, item.refusal)
+          withheld.set(key, {
+            id: item.providerID,
+            reason: "not-zdr",
+            message: `${item.providerID}: ${ZdrCopy.withheld(item.refusal, item.context)}`,
+          })
+          delete providers[item.providerID].models[item.modelID]
+          if (Object.keys(providers[item.providerID].models).length === 0) delete providers[item.providerID]
         }
         const off = [...new Map([...withheld.values()].map((notice) => [notice.id, notice])).values()].filter(
           (notice) => !providers[ProviderV2.ID.make(notice.id)],
@@ -2492,7 +2496,7 @@ const layer = Layer.effect(
           unavailable,
           withheld,
           local: policy,
-          zdr: { key: zdrKey(zdr), refusals },
+          zdr: { key: zdrKey(zdr), refusals, routes },
           revision: holds.revision(),
           declared: new Set([
             ...Object.keys(cfg.provider ?? {}),
@@ -3201,6 +3205,44 @@ const layer = Layer.effect(
       return (yield* providerState).zdr.refusals.get(`${providerID}/${modelID}`)
     })
 
+    // The state is built under the policy in effect (providerState), so while zero data retention is on it already
+    // holds every model's answer; while it is off, each model listed is decided now, as it would be under the
+    // agreements.
+    const zdrRoutes = Effect.fn("Provider.zdrRoutes")(function* () {
+      const s = yield* providerState
+      const policy = ZdrState.current()
+      if (policy.enabled) return s.zdr.routes
+      return decideZdr(s, yield* env.all(), policy.attested)
+    })
+
+    // Zero data retention's answer for every model in `seen.providers` under `attested`, as admission decides a route
+    // (ReviewRoutes.decide): the model's own refusal first, then where its requests go.
+    const decideZdr = (
+      seen: Pick<State, "catalogIDs" | "providers" | "varsLoaders" | "getCatalog">,
+      envs: Record<string, string | undefined>,
+      attested: ZdrPolicy.Info["attested"],
+    ): ZdrRoute[] => {
+      const policy = { privacy: "zdr" as const, attested }
+      return Object.entries(seen.providers).flatMap(([id, item]) =>
+        Object.entries(item.models).map(([modelID, model]) => {
+          const subject = { providerID: ProviderV2.ID.make(id), modelID: ModelV2.ID.make(modelID) }
+          const origins = originsOf(model, seen, envs)
+          const found = ReviewRoutes.decideFound(
+            { subject, found: model, options: item.options, origins, line: lineOf(model, seen, envs) },
+            policy,
+          ).decision
+          const refusal = ReviewRoutes.modelRefusal(subject, policy) ?? (found.allowed ? undefined : found.refusal)
+          const detail = refusal && "refusal" in origins ? origins.detail : undefined
+          return {
+            ...subject,
+            name: model.name,
+            ...(refusal ? { refusal } : {}),
+            context: { provider: id, ...(detail ? { detail } : {}) },
+          }
+        }),
+      )
+    }
+
     const preconnect = Effect.fn("Provider.preconnect")(function* (model: Model) {
       const s = yield* providerState
       const provider = s.providers[model.providerID]
@@ -3491,6 +3533,7 @@ const layer = Layer.effect(
       preconnect,
       origins,
       zdrRefusal,
+      zdrRoutes,
       closest,
       getSmallModel,
       getBrainModel,

@@ -206,7 +206,11 @@ export function short(refusal: RouteRefusal) {
   return COPY[refusal].short
 }
 
-function why(refusal: RouteRefusal, context: Context) {
+/**
+ * Why zero data retention refuses, as `message` puts it after "zero data retention is on, and": the settings tab's
+ * model rows show it beside `COPY[refusal].fix`.
+ */
+export function why(refusal: RouteRefusal, context: Context = {}) {
   return COPY[refusal].why.replace(PLACEHOLDER, (_, key: keyof Context) => oneLine(context[key]) ?? UNKNOWN[key])
 }
 

@@ -122,12 +122,47 @@ export function refresh() {
  * Vector could not read, and the files it could not read at all, which keep the confirmed state.
  */
 export function status() {
+  const policy = current()
   return {
-    policy: current(),
+    policy,
     held: ZdrPolicy.loosening(state.confirmed, state.file),
     problems: state.problems,
     unreadable: state.unreadable,
+    /** On because VECTOR_ZDR raises it, while the confirmed state and the files alone would have it off. */
+    forced: policy.enabled && !ZdrPolicy.effective(state.confirmed, state.file, {}).enabled,
   }
+}
+
+/**
+ * Writes a change to the settings in effect into the user's config files: the owner's own change, from the app or a
+ * terminal. `update` says what changes from the settings in effect (VECTOR_ZDR aside), as the files read now, so a
+ * change the files hold is never part of it, and writing drops it. What it tightens applies at once. What it loosens
+ * (turning zero data retention off, adding or widening an agreement, turning web on) is written only with `confirm`,
+ * which an owner's app sends only after asking, and then applies as written; without it, nothing is written and the
+ * result lists what it would loosen. Refused under the agent marker when it loosens, and while a file cannot be read or
+ * parsed, which it must not write over.
+ */
+export function change(
+  update: (base: ZdrPolicy.Info) => Partial<ZdrPolicy.Info>,
+  confirm = false,
+):
+  | { readonly refused: string; readonly code: "agent" | "unreadable" }
+  | { readonly confirm: readonly string[] }
+  | { readonly policy: ZdrPolicy.Info } {
+  const read = readFiles()
+  if (read.unreadable.length > 0) return { refused: unreadableMessage(read.unreadable), code: "unreadable" }
+  const base = ZdrPolicy.effective(state.confirmed, read.file, {})
+  const next: ZdrPolicy.Info = { ...base, ...update(base) }
+  const loosens = ZdrPolicy.loosening(base, next)
+  if (loosens.length > 0 && !confirm) return { confirm: loosens }
+  if (loosens.length > 0 && agentMarked()) return { refused: AGENT_REFUSAL, code: "agent" }
+  if (JSON.stringify(next) !== JSON.stringify(read.file)) writeBlock(next)
+  // Confirmed only once the files say it, so a write that fails confirms nothing.
+  if (loosens.length > 0) {
+    state.confirmed = next
+    save(next)
+  }
+  return { policy: refresh() }
 }
 
 /**
@@ -151,24 +186,10 @@ export function confirm(): { readonly refused: string } | { readonly policy: Zdr
  */
 export function discard(): { readonly refused: string } | { readonly policy: ZdrPolicy.Info } {
   const read = readFiles()
-  if (read.unreadable.length > 0)
-    return { refused: `Vector can't read ${read.unreadable.join(", ")}. Fix it first, then try again.` }
+  if (read.unreadable.length > 0) return { refused: unreadableMessage(read.unreadable) }
   // Nothing is held: the files already state the policy in effect, or a stricter one, so they stay as they are.
   if (ZdrPolicy.loosening(state.confirmed, read.file).length === 0) return { policy: refresh() }
-  const block = state.confirmed ?? ZdrPolicy.OFF
-  const files = ConfigUserFiles.files().user
-  const holding = files.filter((file) => {
-    const value = readFile(file)
-    return isRecord(value) && Object.hasOwn(value, "zdr")
-  })
-  const targets = holding.length > 0 ? holding : [globalFile()]
-  targets.forEach((file) => {
-    const text = readText(file) || "{}"
-    writeFileSync(
-      file,
-      applyEdits(text, modify(text, ["zdr"], block, { formattingOptions: { insertSpaces: true, tabSize: 2 } })),
-    )
-  })
+  writeBlock(state.confirmed ?? ZdrPolicy.OFF)
   return { policy: refresh() }
 }
 
@@ -227,6 +248,28 @@ function save(policy: ZdrPolicy.Info) {
   } catch {
     return
   }
+}
+
+// Writes `block` as the `zdr` block of each user config file that has one, or of the global config file when none
+// has, so the merged files state it.
+function writeBlock(block: ZdrPolicy.Info) {
+  const holding = ConfigUserFiles.files().user.filter((file) => {
+    const value = readFile(file)
+    return isRecord(value) && Object.hasOwn(value, "zdr")
+  })
+  const targets = holding.length > 0 ? holding : [globalFile()]
+  targets.forEach((file) => {
+    const text = readText(file) || "{}"
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(
+      file,
+      applyEdits(text, modify(text, ["zdr"], block, { formattingOptions: { insertSpaces: true, tabSize: 2 } })),
+    )
+  })
+}
+
+function unreadableMessage(files: readonly string[]) {
+  return `Vector can't read ${files.join(", ")}. Fix it first, then try again.`
 }
 
 // The global config file the config service writes: the first of these that exists, or a new vector.jsonc.

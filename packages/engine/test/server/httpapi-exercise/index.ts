@@ -899,6 +899,62 @@ const scenarios: Scenario[] = [
     check(typeof body.label === "string", "model suggestions should carry their dated label")
     object(body.roles)
   }),
+  // Zero data retention: each route as the owner reads or changes it, with it off as the exercise starts. Nothing here
+  // turns it on, loosens it or adds an agreement, and no model is called: the routes only decide.
+  http.protected.get("/zdr", "zdr.get").json(200, (body) => {
+    object(body)
+    check(body.enabled === false, "zero data retention is off until the owner turns it on")
+    check(Array.isArray(body.models), "the status should say what each model would do")
+  }),
+  http.protected
+    .put("/zdr", "zdr.update")
+    .mutating()
+    .at((ctx) => ({ path: "/zdr", headers: ctx.headers(), body: { enabled: false } }))
+    .json(200, (body) => {
+      object(body)
+      check(body.enabled === false, "keeping it off loosens nothing and needs no confirmation")
+    }),
+  http.protected
+    .post("/zdr/attestations", "zdr.attestations.add")
+    .at((ctx) => ({
+      path: "/zdr/attestations",
+      headers: ctx.headers(),
+      body: { attestations: [{ id: "anthropic", operator: "Anthropic" }] },
+    }))
+    .json(
+      409,
+      (body) => {
+        object(body)
+        check(body.name === "ZdrConfirmError", "an agreement added without confirm writes nothing")
+      },
+      "status",
+    ),
+  http.protected
+    .delete("/zdr/attestations/{id}", "zdr.attestations.remove")
+    .mutating()
+    .at((ctx) => ({ path: route("/zdr/attestations/{id}", { id: "httpapi-none" }), headers: ctx.headers() }))
+    .json(200, (body) => {
+      object(body)
+      check(Array.isArray(body.attested) && body.attested.length === 0, "removing an agreement nobody added is a no-op")
+    }),
+  http.protected
+    .post("/zdr/confirm", "zdr.confirm")
+    .mutating()
+    .at((ctx) => ({ path: "/zdr/confirm", headers: ctx.headers(), body: { changes: [] } }))
+    .json(200, (body) => {
+      object(body)
+      check(body.enabled === false, "with nothing held, confirming keeps it off")
+    }),
+  http.protected
+    .post("/zdr/discard", "zdr.discard")
+    .mutating()
+    .json(200, (body) => {
+      object(body)
+      check(
+        body.enabled === false && Array.isArray(body.held) && body.held.length === 0,
+        "with nothing held, discarding changes nothing",
+      )
+    }),
   http.protected.get("/memory", "memory.list").json(200, (body) => {
     object(body)
     check(Array.isArray(body.entries), "memory list should return entries")
