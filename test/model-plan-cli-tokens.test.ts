@@ -9,10 +9,12 @@ import {
   verifyCliTokenClaims,
   verifyDeletionGrant,
   verifyDesktopToken,
+  validCliTokenID,
 } from "../api/_lib/cli-token"
 import { mintDesktopCode, consumeDesktopCode } from "../api/_lib/desktop-account"
-import { requireUnrevokedCliToken, revokeCliToken } from "../api/_lib/revocation"
+import { cliTokenRevoked, requireUnrevokedCliToken, revokeCliToken } from "../api/_lib/revocation"
 import { handleCliExchange } from "../api/account/cli-exchange"
+import { handleCliRevoke } from "../api/account/cli-revoke"
 import { handleCliToken } from "../api/account/cli-token"
 import type { ApiRequest, ApiResponse } from "../api/_lib/http"
 
@@ -53,6 +55,9 @@ function fixture() {
           : new Response(null, { status: 401 })
       if (url.origin !== kv) throw new Error("Unexpected non-fixture provider request.")
       if (state.unavailable) return new Response(null, { status: 503 })
+      // The REST form the fail-open checks read with.
+      if (url.pathname.startsWith("/get/"))
+        return Response.json({ result: records.get(decodeURIComponent(url.pathname.slice(5))) ?? null })
       const command = JSON.parse(String(init?.body)) as (string | number)[]
       commands.push(command)
       const key = String(command[1])
@@ -139,7 +144,9 @@ describe("A16 signed CLI credentials", () => {
       expect.objectContaining({ code: "DESKTOP_SIGN_IN_REQUIRED" }),
     )
     expect(verifyDesktopToken(mintCliToken(user, now, "desktop").token, now)).toEqual(user)
-    expect(verifyCliTokenClaims(mintCliToken(user, now).token, now)).toEqual({ ...user, expiresAt: first.expiresAt })
+    const copied = verifyCliTokenClaims(mintCliToken(user, now).token, now)
+    expect(copied).toEqual({ ...user, jti: copied.jti, issuedAt: now, expiresAt: first.expiresAt })
+    expect(validCliTokenID(copied.jti)).toBe(true)
   })
 
   test("the shared parser rejects additional segments and keeps deletion grants in their own domain", () => {
@@ -232,13 +239,13 @@ describe("A16 authoritative saved PKCE purpose", () => {
 
   test("public token issuance ignores body upgrades and remains unmarked", async () => {
     const fakes = fixture()
-    const result = await call(handleCliToken, fakes, {
-      purpose: "cli",
-      client: "cli",
-      jti: randomBytes(16).toString("base64url"),
-    })
+    const asked = randomBytes(16).toString("base64url")
+    const result = await call(handleCliToken, fakes, { purpose: "cli", client: "cli", jti: asked })
     expect(result.status).toBe(200)
-    expect(verifyCliTokenClaims(String(result.body.token), now)).toEqual({ ...user, expiresAt: now + 90 * 86_400_000 })
+    const claims = verifyCliTokenClaims(String(result.body.token), now)
+    expect(claims).toEqual({ ...user, jti: claims.jti, issuedAt: now, expiresAt: now + 90 * 86_400_000 })
+    expect(validCliTokenID(claims.jti)).toBe(true)
+    expect(claims.jti).not.toBe(asked)
     expect((await call(handleCliToken, fakes, {}, "Bearer invalid")).status).toBe(401)
   })
 })
@@ -304,6 +311,73 @@ describe("A16 account-scoped token revocation", () => {
       await expect(revokeCliToken(user.id, jti, expiry, fakes.fetcher, now)).rejects.toMatchObject({ statusCode: 400 })
     await revokeCliToken(user.id, jti, now, fakes.fetcher, now)
     expect(fakes.commands).toEqual([])
+  })
+})
+
+describe("signing out CLI tokens", () => {
+  const revoke = (fakes: ReturnType<typeof fixture>, authorization: string, at = now) =>
+    call((request, response, fetcher) => handleCliRevoke(request, response, fetcher, at), fakes, {}, authorization)
+
+  test("vector logout revokes the token it holds and no other", async () => {
+    const fakes = fixture()
+    for (const client of ["cli", undefined] as const) {
+      const held = mintCliToken(user, now, client).token
+      const sibling = mintCliToken(user, now, client).token
+      expect(await revoke(fakes, `Bearer ${held}`)).toEqual({ status: 200, body: { revoked: "token" } })
+      await expect(requireUnrevokedCliToken(held, fakes.fetcher, now)).rejects.toMatchObject({
+        code: "CLI_TOKEN_INVALID",
+      })
+      expect(await cliTokenRevoked(verifyCliTokenClaims(held, now), fakes.fetcher)).toBe(true)
+      expect(await requireUnrevokedCliToken(sibling, fakes.fetcher, now)).toMatchObject(user)
+      expect(await cliTokenRevoked(verifyCliTokenClaims(sibling, now), fakes.fetcher)).toBe(false)
+    }
+    expect(fakes.records.has(`vector:cli-revoked:${user.id}`)).toBe(false)
+    expect(fakes.records.has(`vector:cli-revoked:${user.id}:before`)).toBe(false)
+  })
+
+  test("a token made before tokens carried an ID cannot revoke itself and writes nothing", async () => {
+    const fakes = fixture()
+    const legacy = signedClaims({})
+    const result = await revoke(fakes, `Bearer ${legacy}`)
+    expect(result.status).toBe(409)
+    expect(result.body).toMatchObject({ error: { code: "CLI_TOKEN_NOT_REVOCABLE" } })
+    expect(fakes.commands).toEqual([])
+  })
+
+  test("Sign out all terminals and apps stops every token the account held, old and new kinds, and no later one", async () => {
+    const fakes = fixture()
+    const held = [
+      mintCliToken(user, now - 1, "cli").token,
+      mintCliToken(user, now - 1, "desktop").token,
+      mintCliToken(user, now - 1).token,
+      // From before tokens carried `iat`.
+      signedClaims({}),
+    ]
+    const others = mintCliToken(other, now - 1).token
+    expect(await revoke(fakes, "Bearer fixture-session")).toEqual({ status: 200, body: { revoked: "all" } })
+    expect(fakes.commands).toEqual([["SET", `vector:cli-revoked:${user.id}:before`, String(now), "EX", 100 * 86_400]])
+    for (const token of held) {
+      await expect(requireUnrevokedCliToken(token, fakes.fetcher, now)).rejects.toMatchObject({
+        code: "CLI_TOKEN_INVALID",
+      })
+      expect(await cliTokenRevoked(verifyCliTokenClaims(token, now), fakes.fetcher)).toBe(true)
+    }
+    for (const token of [mintCliToken(user, now).token, mintCliToken(user, now + 1, "cli").token, others]) {
+      expect((await requireUnrevokedCliToken(token, fakes.fetcher, now + 1)).email).toBeString()
+      expect(await cliTokenRevoked(verifyCliTokenClaims(token, now + 1), fakes.fetcher)).toBe(false)
+    }
+  })
+
+  test("signing out all terminals needs a website sign-in and a working store", async () => {
+    const fakes = fixture()
+    expect((await revoke(fakes, "Bearer someone-else")).status).toBe(401)
+    expect((await revoke(fakes, "")).status).toBe(401)
+    expect(fakes.commands).toEqual([])
+    fakes.state.unavailable = true
+    expect((await revoke(fakes, "Bearer fixture-session")).status).toBe(503)
+    expect((await revoke(fakes, `Bearer ${mintCliToken(user, now, "cli").token}`)).status).toBe(503)
+    // The checks a free terminal makes keep it working while the store cannot answer.
+    expect(await cliTokenRevoked(verifyCliTokenClaims(mintCliToken(user, now).token, now), fakes.fetcher)).toBe(false)
   })
 })
 

@@ -1,6 +1,14 @@
 import { cmd } from "./cmd"
 import { UI } from "../ui"
-import { confirmStoredSignIn, currentUser, login, signOut, storedTokenMarked, tokenMarked } from "../vector-account"
+import {
+  confirmStoredSignIn,
+  currentUser,
+  login,
+  revokeStoredToken,
+  signOut,
+  storedTokenMarked,
+  tokenMarked,
+} from "../vector-account"
 
 export const VectorLoginCommand = cmd({
   command: "login",
@@ -62,8 +70,14 @@ export const VectorLogoutCommand = cmd({
   describe: "sign out of your Vector account",
   handler: async () => {
     const existing = await currentUser()
+    const revoked = await revokeStoredToken()
     await signOut()
     UI.println(existing ? `Signed out ${existing.email}.` : "No Vector account was signed in on this machine.")
+    if (existing && !revoked)
+      UI.println(
+        UI.Style.TEXT_DIM +
+          "Vector could not revoke this sign-in on vectordev.ai, so a copy of its token works until it expires. Sign out all terminals and apps on vectordev.ai/account stops it.",
+      )
   },
 })
 

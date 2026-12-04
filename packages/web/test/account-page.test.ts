@@ -92,6 +92,16 @@ test("a password reset link asks for a new password on /account, and only then",
   expect(source).toContain('if (!reset && returnTo !== "/account") {')
 })
 
+test("the CLI section offers to sign out every terminal and app, and says a GitHub secret stops working", () => {
+  const html = page({ user: { id: "usr_preview", email: "someone@example.com" } })
+  expect(html).toContain('<h3 class="acct-subhead">Sign out all terminals and apps</h3>')
+  expect(html).toContain(">Sign out all terminals and apps</button>")
+  expect(html).toContain("<code>VECTOR_CLI_TOKEN</code> secret on GitHub, which then stops working in your workflows")
+  expect(html).toContain("<code>vector logout</code> signs out just the terminal you run it in.")
+  // Nothing is signed out until the second click confirms it.
+  expect(html).not.toContain(">Sign out everywhere</button>")
+})
+
 test("only a reset link's exchange counts as a recovery, and the new password is set once it has", async () => {
   const { exchangeAccountCode, setAccountPassword } = await import("../src/lib/account-client")
   const exchange = (redirectType: unknown, error: Error | null = null) => ({

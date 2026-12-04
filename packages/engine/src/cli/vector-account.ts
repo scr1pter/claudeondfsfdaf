@@ -93,6 +93,27 @@ export async function currentUser(): Promise<CliUser | undefined> {
   return (await load())?.user
 }
 
+/**
+ * Asks vectordev.ai to revoke the stored sign-in's token, so a copy of it elsewhere stops working too. Best effort:
+ * `vector logout` still signs out here when the site cannot be reached, Vector Local blocks it, or the token is one
+ * made before tokens could be revoked one at a time. True when the site revoked it.
+ */
+export async function revokeStoredToken() {
+  const stored = await load()
+  if (!stored || offline(ACCOUNT_SOURCE)) return false
+  const response = await Egress.fetch(ACCOUNT_SOURCE.id, `${site()}/api/account/cli-revoke`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${stored.token}`,
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: "{}",
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => undefined)
+  return response?.ok === true
+}
+
 type VerifyResult =
   | { status: "ok"; user: CliUser }
   | { status: "invalid"; message?: string }

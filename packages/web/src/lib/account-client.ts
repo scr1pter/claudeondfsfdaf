@@ -68,6 +68,19 @@ export async function setAccountPassword(
   if (result.error) throw result.error
 }
 
+/**
+ * Stops every CLI token the account holds now: terminals, the desktop app, and a token saved as a VECTOR_CLI_TOKEN
+ * secret. Each has to sign in again. Tokens made afterwards, such as the one this page mints next, keep working.
+ */
+export async function signOutAllTerminals(request: typeof fetch, accessToken: string) {
+  const response = await request("/api/account/cli-revoke", {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+    body: "{}",
+  })
+  await readAccountApiResponse(response, "Vector could not sign out your terminals and apps. Try again.")
+}
+
 export async function readAccountConfiguration(response: Response) {
   const configuration = await jsonPayload(response)
   if (
