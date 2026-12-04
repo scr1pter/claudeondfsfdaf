@@ -1,4 +1,6 @@
 import { afterAll, afterEach, expect } from "bun:test"
+import { OtelTracer } from "@effect/opentelemetry/Tracer"
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base"
 import type { LanguageModelV3, LanguageModelV3CallOptions } from "@ai-sdk/provider"
 import { APICallError } from "ai"
 import { eq } from "drizzle-orm"
@@ -36,6 +38,7 @@ import { codiumCatalogV2, codiumGateway, codiumModel } from "../../../core/test/
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { disposeAllInstances } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { setZdr } from "../lib/zdr"
 
 // VS-23c (SF-12a): the transport backstop in provider.ts. Every model call of a session a review registered under
 // privacy "zdr" is decided again in its fetch, on the plan route, the free route and the generic V1 fetch, and its final
@@ -191,6 +194,7 @@ afterEach(async () => {
   success.clear()
   bounced.length = 0
   nativeRequests.length = 0
+  setZdr()
   await disposeAllInstances()
 })
 
@@ -1575,4 +1579,126 @@ llmIt.instance(
       untouched()
     }),
   cloud,
+)
+
+// Zero data retention for this computer (ZdrState), set through the user's own config file and the owner's
+// confirmation: every model call is held, with no session header or a session nothing registered, on an SDK the
+// provider built before it was turned on; the session runtime takes the AI SDK runtime only and refuses a GitLab Duo
+// workflow model; and telemetry records nothing a call sends or receives.
+const refusedGlobally = (error: unknown, refusal: RouteRefusal) => {
+  expect(error).toBeInstanceOf(ReviewRoutes.Refused)
+  expect((error as ReviewRoutes.Refused).refusal).toBe(refusal)
+  expect((error as ReviewRoutes.Refused).site).toBe("global")
+  expect(String(error)).toContain("Nothing left this computer")
+}
+const OPENROUTER = { id: "openrouter", operator: "OpenRouter", attestedAt: "2026-12-04" }
+
+it.instance(
+  "global: every call is held while it is on, with a header or none, on an SDK built before it was turned on",
+  () =>
+    Effect.gen(function* () {
+      const found = yield* model("openrouter", "deepseek/deepseek-chat-v3.1")
+      const provider = yield* Provider.Service
+      // Built and used while it is off: every call below goes through this SDK and the fetch it was built with.
+      const language = yield* provider.getLanguage(found)
+      const stream = (headers?: Record<string, string>) =>
+        Effect.promise(() =>
+          language.doStream({ prompt: PROMPT, ...(headers ? { headers } : {}) }).then(
+            () => undefined,
+            (error: unknown) => error,
+          ),
+        )
+      sentToRecorder(yield* stream())
+      expect(hits).toHaveLength(1)
+      setZdr({ enabled: true })
+      refusedGlobally(yield* stream(), "unattested-openrouter")
+      refusedGlobally(yield* stream(header(fresh())), "unattested-openrouter")
+      expect(hits).toHaveLength(1)
+      // With the owner's agreement the call goes out with OpenRouter's ZDR body.
+      setZdr({ enabled: true, attested: [OPENROUTER] })
+      sentToRecorder(yield* stream())
+      expect(hits).toHaveLength(2)
+      expect(parsed(hits[1])).toEqual({ ...parsed(hits[0]), provider: { zdr: true, data_collection: "deny" } })
+      // Turned off, the same SDK sends exactly what it sent before.
+      setZdr()
+      sentToRecorder(yield* stream())
+      expect(hits[2]).toEqual(hits[0])
+      expect(guard.outside()).toEqual([])
+    }),
+  options,
+)
+
+llmIt.instance(
+  "global: every agent's turn and helper call goes on the AI SDK runtime, never the native one",
+  () =>
+    Effect.gen(function* () {
+      const claude = yield* model("anthropic", "claude-haiku-4-5")
+      // Off, the native-enabled harness takes this Anthropic model native.
+      expect(yield* streamed(claude, fresh(), { agent: "build" })).toBeUndefined()
+      expect(nativeRequests).toHaveLength(1)
+      setZdr({ enabled: true })
+      for (const shape of SHAPES) {
+        const id = fresh()
+        success.add(id)
+        expect(yield* streamed(claude, id, { ...shape, agent: shape.agent ?? "build" })).toBeUndefined()
+      }
+      expect(nativeRequests).toHaveLength(1)
+      expect(hits.map((hit) => hit.path)).toEqual(SHAPES.map(() => "/v1/messages"))
+      expect(guard.outside()).toEqual([])
+    }),
+  options,
+)
+
+llmIt.instance(
+  "global: telemetry records neither what a call sends nor what it receives",
+  () =>
+    Effect.gen(function* () {
+      const exporter = new InMemorySpanExporter()
+      const tracer = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] }).getTracer("zdr")
+      const loop = yield* model("loop", "coder")
+      const traced = () => {
+        const id = fresh()
+        success.add(id)
+        return streamed(loop, id).pipe(Effect.provideService(OtelTracer, tracer))
+      }
+      const recorded = () => JSON.stringify(exporter.getFinishedSpans().map((span) => span.attributes))
+      // Off, the prompt and the reply are span attributes.
+      expect(yield* traced()).toBeUndefined()
+      expect(recorded()).toContain("Review src/list.ts")
+      expect(recorded()).toContain(answer)
+      exporter.reset()
+      setZdr({ enabled: true })
+      expect(yield* traced()).toBeUndefined()
+      expect(exporter.getFinishedSpans().length).toBeGreaterThan(0)
+      expect(recorded()).not.toContain("Review src/list.ts")
+      expect(recorded()).not.toContain(answer)
+      expect(hits).toHaveLength(2)
+      expect(guard.outside()).toEqual([])
+    }),
+  { trusted: true, config: { ...config, experimental: { openTelemetry: true } } },
+)
+
+llmIt.instance(
+  "global: a GitLab Duo workflow model is refused, since it sends on a connection of its own",
+  () =>
+    Effect.gen(function* () {
+      const env = yield* Env.Service
+      yield* env.set("GITLAB_TOKEN", "synthetic-not-a-token")
+      const duo = yield* model("gitlab", "duo-workflow-zdr")
+      expect(duo.api.npm).toBe("gitlab-ai-provider")
+      setZdr({ enabled: true })
+      refusedGlobally(yield* streamed(duo, fresh(), { agent: "build" }), "forwarding-provider")
+      expect(nativeRequests).toEqual([])
+      expect(hits).toEqual([])
+      expect(guard.outside()).toEqual([])
+    }),
+  {
+    trusted: true,
+    config: {
+      provider: {
+        ...config.provider,
+        gitlab: { options: { instanceUrl: origin }, models: { "duo-workflow-zdr": listed("duo-workflow-zdr") } },
+      },
+    },
+  },
 )

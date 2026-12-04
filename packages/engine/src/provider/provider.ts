@@ -2514,8 +2514,9 @@ const layer = Layer.effect(
         // (ReviewRoutes.hold). Per call, not per SDK: the SDK and its model are cached across sessions, so only the call
         // names its session. The session is read as the generic fetch reads headers, a `Request`'s included, and only
         // while a review session is registered; the call's own URL, with `origins` (requestOrigins), is where the
-        // transport sees it sent, computed only for a "zdr" session's call, as is where the provider says the model's
-        // requests go (originsOf).
+        // transport sees it sent, computed only for a call it decides, as is where the provider says the model's
+        // requests go (originsOf) and the line they wait in (lineOf). While zero data retention is on for this computer,
+        // hold decides every call of all three, with or without a session.
         const zdrHold = (
           input: RequestInfo | URL,
           init: RequestInit | undefined,
@@ -2527,7 +2528,12 @@ const layer = Layer.effect(
             options: provider?.options ?? {},
             destinations: () => [...origins(), input instanceof Request ? input.url : String(input)],
             origins: () => originsOf(model, s, envs),
+            line: () => lineOf(model, s, envs),
           })
+        const refused = (held: ReviewRoutes.Held, fallback: ReviewRoutes.Refused["refusal"]) =>
+          "refusal" in held
+            ? new ReviewRoutes.Refused(held.refusal, held.site, held.context)
+            : new ReviewRoutes.Refused(fallback, held.site, { provider: model.providerID })
         if (model.providerID === planID) {
           const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible")
           const plan = ModelPlans.createFetch({
@@ -2545,7 +2551,7 @@ const layer = Layer.effect(
               async (input: RequestInfo | URL, init?: RequestInit) => {
                 // Codium is never a zero data retention route until its acceptance exists (SF-35).
                 const held = zdrHold(input, init)
-                if (held) throw new ReviewRoutes.Refused("refusal" in held ? held.refusal : "codium-unaccepted")
+                if (held) throw refused(held, "codium-unaccepted")
                 return plan(input, init)
               },
               { preconnect: plan.preconnect },
@@ -2566,7 +2572,7 @@ const layer = Layer.effect(
               async (input: RequestInfo | URL, init?: RequestInit) => {
                 // A free model is never a zero data retention route.
                 const held = zdrHold(input, init)
-                if (held) throw new ReviewRoutes.Refused("refusal" in held ? held.refusal : "free-model")
+                if (held) throw refused(held, "free-model")
                 const route = await FreeModels.resolveRoute({
                   provider: model.providerID === "vector" ? "vector" : "openrouter",
                   modelID: model.id,
@@ -2714,7 +2720,7 @@ const layer = Layer.effect(
           const held = zdrHold(input, init, () =>
             requestOrigins(model, { ...options, preconnect }, s.varsLoaders[model.providerID], envs),
           )
-          if (held && "refusal" in held) throw new ReviewRoutes.Refused(held.refusal)
+          if (held && "refusal" in held) throw refused(held, held.refusal)
           const marker = headers.get(ProviderTransform.PROMPT_CACHE_PREFIX_HEADER)
           headers.delete(ProviderTransform.PROMPT_CACHE_PREFIX_HEADER)
           if (marker !== null) opts.headers = headers
@@ -2770,7 +2776,8 @@ const layer = Layer.effect(
               ...(held.attestations ? { attestations: held.attestations } : {}),
               ...(held.hosts ? { hosts: held.hosts } : {}),
             })
-            if ("refusal" in checked) throw new ReviewRoutes.Refused(checked.refusal)
+            if ("refusal" in checked)
+              throw new ReviewRoutes.Refused(checked.refusal, held.site, { provider: model.providerID })
             opts.body = checked.body
             // Every origin the call reaches must be one hold allowed, and a redirect's target is not, so a held call
             // follows none: with Vector Local off, Egress.fetch sends these options as they are.

@@ -209,7 +209,8 @@ const live: Layer.Layer<
 
       // VS-23c (SF-12b): a "zdr" review session's call is decided before anything is read or a runtime chosen
       // (ReviewRoutes.turn): only its pass's own turns go on, and only on the AI SDK runtime below, whose fetch is
-      // provider.ts's and holds the call; every other call of it or of its child is refused here. Every other session's
+      // provider.ts's and holds the call; every other call of it or of its child is refused here. While zero data
+      // retention is on for this computer, every call of every session goes on the AI SDK runtime only. Every other
       // call gets undefined and takes the path it took before.
       const zdr = ReviewRoutes.turn({
         sessionID: input.sessionID,
@@ -252,8 +253,14 @@ const live: Layer.Layer<
           : undefined
       const isWorkflow = gitlab !== undefined && language instanceof gitlab.GitLabWorkflowLanguageModel
       // A workflow model sends over a connection of its own (the GitLab Duo workflow service's), which provider.ts's
-      // fetch never sees, so a "zdr" review session never sends on one.
-      if (zdr && isWorkflow) return yield* Effect.fail(new ReviewRoutes.Refused("unknown-destination", "session"))
+      // fetch never sees, so a "zdr" review session never sends on one, nor does anything while zero data retention is
+      // on for this computer.
+      if (zdr && isWorkflow)
+        return yield* Effect.fail(
+          zdr.site === "global"
+            ? new ReviewRoutes.Refused("forwarding-provider", "global", { provider: input.model.providerID })
+            : new ReviewRoutes.Refused("unknown-destination", "session"),
+        )
       const prepared = yield* LLMRequestPrep.prepare({
         ...input,
         provider: item,
@@ -622,8 +629,11 @@ const live: Layer.Layer<
               ...(isWorkflow ? [] : [ToolOrder.middleware()]),
             ],
           }),
+          // A held call's prompt and reply never go into a span, which an exporter may send anywhere.
           experimental_telemetry: {
             isEnabled: cfg.experimental?.openTelemetry,
+            recordInputs: !zdr,
+            recordOutputs: !zdr,
             functionId: "session.llm",
             tracer: telemetryTracer,
             metadata: {

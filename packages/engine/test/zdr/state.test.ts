@@ -129,7 +129,7 @@ describe("ZdrState in a running Vector", () => {
     expect(ChildEnvironment.untrustedChildEnvironment({ KEPT: "1" }).VECTOR_ZDR).toBeUndefined()
   })
 
-  test("hold refuses every model call while it is on, with or without a session", () => {
+  test("hold decides every model call while it is on, with or without a session", () => {
     const call = (session?: string) =>
       ReviewRoutes.hold({
         session: () => (session === undefined ? undefined : { id: session }),
@@ -139,8 +139,14 @@ describe("ZdrState in a running Vector", () => {
       })
     expect(call()).toBeUndefined()
     turnOn()
-    expect(call()).toEqual({ refusal: "unchecked-request" })
-    expect(call("ses_unregistered")).toEqual({ refusal: "unchecked-request" })
+    // No agreement covers Anthropic, so the route rules refuse the call (review/route.test.ts covers the rest).
+    const refused: ReviewRoutes.Held = {
+      refusal: "unattested-provider",
+      site: "global",
+      context: { provider: "anthropic" },
+    }
+    expect(call()).toEqual(refused)
+    expect(call("ses_unregistered")).toEqual(refused)
   })
 
   test("a change is heard, and discard writes the confirmed policy back into the config", () => {

@@ -54,7 +54,9 @@ import {
 import { mergeReviewConfig, type SourcedReviewKey } from "@vectordevai/core/review/config"
 import type { CostKind, ReviewConfig, ZdrAttestation, ZdrAttestedEntry } from "@vectordevai/core/review/types"
 import { ZdrBody } from "@vectordevai/core/zdr/body"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
+import type { ZdrPolicy } from "@vectordevai/core/zdr/policy"
 import { Effect, Option, Schema } from "effect"
 import type { Provider } from "@/provider/provider"
 import type { SessionID } from "@/session/schema"
@@ -66,8 +68,16 @@ export interface Policy {
   readonly attested: readonly ZdrAttestedEntry[]
 }
 
+// While zero data retention is on for this computer (ZdrState), every review runs under "zdr", with the agreements in
+// effect beside its own: a review's `privacy` and `zdrAttested` never admit anything but the review.
 export function policyOf(config: Pick<ReviewConfig, "privacy" | "zdrAttested">): Policy {
-  return { privacy: config.privacy ?? "standard", attested: config.zdrAttested ?? [] }
+  const attested = config.zdrAttested ?? []
+  const global = ZdrState.current()
+  if (!global.enabled) return { privacy: config.privacy ?? "standard", attested }
+  return {
+    privacy: "zdr",
+    attested: [...new Map([...attested, ...global.attested].map((entry) => [JSON.stringify(entry), entry])).values()],
+  }
 }
 
 // A model to decide, as a resolved model names it. `catalogOrigins` is where the model catalog ships its provider
@@ -104,35 +114,41 @@ export interface Registered {
 
 // What the transport does with a model call (hold): refuse it, or send it on a route of this kind, with the agreements
 // the route rests on (sendBody pins a Google Vertex or Azure request to the project one names) and the text entries
-// that are a destination's own Azure resource host, which name that resource (ZdrBody.hostAgreement).
+// that are a destination's own Azure resource host, which name that resource (ZdrBody.hostAgreement). `site` "global"
+// when zero data retention for this computer decided it, whose refusal is worded with `context` (Refused).
 export type Held =
-  | { readonly refusal: RouteRefusal }
+  | { readonly refusal: RouteRefusal; readonly site?: "global"; readonly context?: ZdrCopy.Context }
   | {
       readonly kind: RouteKind
       readonly attestations?: readonly ZdrAttestation[]
       readonly hosts?: readonly string[]
+      readonly site?: "global"
     }
 
 // What the session runtime does with a model call (turn): refuse it, or send it on the AI SDK runtime, whose fetch is
-// provider.ts's and holds it.
-export type Turn = { readonly refusal: RouteRefusal } | { readonly runtime: "ai-sdk" }
+// provider.ts's and holds it; `site` "global" when only zero data retention for this computer holds it.
+export type Turn = { readonly refusal: RouteRefusal } | { readonly runtime: "ai-sdk"; readonly site?: "global" }
 
 /**
  * VS-23c's refusal of a model call, before anything is sent: thrown by provider.ts's fetch (`site` "transport"), or
- * failed by the session runtime before it chose a runtime or built a request (`site` "session", turn). A plain Error,
- * so the AI SDK rethrows it as it is and the session does not retry it.
+ * failed by the session runtime before it chose a runtime or built a request (`site` "session", turn). `site` "global"
+ * is zero data retention for this computer's, from either, worded by ZdrCopy with `context`. A plain Error, so the AI
+ * SDK rethrows it as it is and the session does not retry it.
  */
 export class Refused extends Error {
   public override readonly name = "ZdrRouteRefused"
 
   constructor(
     public readonly refusal: RouteRefusal,
-    public readonly site: "transport" | "session" = "transport",
+    public readonly site: "transport" | "session" | "global" = "transport",
+    context: ZdrCopy.Context = {},
   ) {
     super(
-      site === "session"
-        ? `Vector did not send this request: this review's privacy is "zdr", and its sessions send only a review pass's own turns, on a connection the route rules hold (${refusal}). Nothing was sent.`
-        : `Vector did not send this request: this review's privacy is "zdr", and the route rules refused it (${refusal}). Nothing was sent.`,
+      site === "global"
+        ? ZdrCopy.message(refusal, context)
+        : site === "session"
+          ? `Vector did not send this request: this review's privacy is "zdr", and its sessions send only a review pass's own turns, on a connection the route rules hold (${refusal}). Nothing was sent.`
+          : `Vector did not send this request: this review's privacy is "zdr", and the route rules refused it (${refusal}). Nothing was sent.`,
     )
   }
 }
@@ -392,6 +408,9 @@ export function zdr(sessionID: string): boolean {
  * (another agent), a registration with no agent, a session its review released, and any call of a session whose parent
  * is a "zdr" session (a task or a subagent), which is refused before its first request and so never starts one of its
  * own.
+ *
+ * While zero data retention is on for this computer (held), every other call, of any agent and any size, is sent on the
+ * AI SDK runtime only, whose fetch decides it (hold); a "zdr" review's rules above come first.
  */
 export function turn(input: {
   readonly sessionID: string
@@ -399,6 +418,21 @@ export function turn(input: {
   readonly agent: string
   readonly small?: boolean
 }): Turn | undefined {
+  const review = reviewTurn(input)
+  if (review) return review
+  return held() ? { runtime: "ai-sdk", site: "global" } : undefined
+}
+
+/**
+ * Whether zero data retention for this computer (ZdrState) holds model calls: read live on every call, so an SDK or an
+ * instance built before it was turned on is held too.
+ */
+export function held() {
+  return ZdrState.current().enabled
+}
+
+// A "zdr" review's own rules for a call of its session or of its session's child, or undefined.
+function reviewTurn(input: Parameters<typeof turn>[0]): Turn | undefined {
   if (!sessions.size && !released.size) return undefined
   if (input.parentSessionID !== undefined && zdr(input.parentSessionID)) return { refusal: "unknown-destination" }
   if (!zdr(input.sessionID)) return undefined
@@ -424,17 +458,73 @@ export function turn(input: {
  * left unfilled included, is refused (decideWith). This decision comes first, so a Codium, free or LAN route names its
  * own refusal; then the call's model must be the one its session was decided for (attempt). Allowed, the kind is the
  * route sendBody checks the body for, with the agreements it rests on.
+ *
+ * While zero data retention is on for this computer (ZdrState, read live), every call is also decided under privacy
+ * "zdr" with the agreements in effect, with or without a header, whether or not a review registered its session
+ * (globalHold); a review's refusal comes first. Allowed by both, the call is sent on the computer's route, with only the
+ * agreements both rest on, so sendBody holds its body to both.
  */
-export function hold(input: {
+export function hold(input: HoldInput): Held | undefined {
+  const review = reviewHold(input)
+  if (review && "refusal" in review) return review
+  const global = ZdrState.current()
+  if (!global.enabled) return review
+  const decided = globalHold(input, global)
+  if ("refusal" in decided || !review) return decided
+  // The computer's agreements are objects, never a text entry that names a host, so the review's hosts drop out.
+  const attestations = decided.attestations?.filter((item) =>
+    review.attestations?.some((other) => JSON.stringify(other) === JSON.stringify(item)),
+  )
+  return { kind: decided.kind, ...(attestations?.length ? { attestations } : {}), site: "global" }
+}
+
+type HoldInput = {
   readonly session: () => { readonly id?: string } | undefined
   readonly model: Provider.Model
   readonly options: Readonly<Record<string, unknown>>
   readonly destinations: () => readonly string[]
   readonly origins?: () => ZdrOrigins.Resolved
-}): Held | undefined {
-  // Zero data retention is on for this computer (ZdrState). Until every call is decided under its route rules, every
-  // model call is refused here before anything is read or sent, so no build fails open.
-  if (ZdrState.current().enabled) return { refusal: "unchecked-request" }
+  /** The line the model's requests wait in at a server (Provider.line), which says whether a server passes them on. */
+  readonly line?: () => Provider.Line | undefined
+}
+
+// Zero data retention for this computer: the call decided as admission decides a "zdr" review's model (decide), on
+// what the transport sees alone, under the agreements in effect. Nothing admitted it, so the model's own refusals, a
+// model that searches the web by design included, are decided here too.
+function globalHold(input: HoldInput, policy: ZdrPolicy.Info): Held {
+  const origins = input.origins?.()
+  const context = {
+    provider: input.model.providerID,
+    ...(origins && "refusal" in origins && origins.detail ? { detail: origins.detail } : {}),
+  }
+  const plugin =
+    ZdrBody.pluginRefusal({ modelID: input.model.id }) ?? ZdrBody.pluginRefusal({ modelID: input.model.api.id })
+  if (plugin) return { refusal: plugin, site: "global", context }
+  const line = input.line?.()
+  const seen = routeModel({
+    providerID: input.model.providerID,
+    modelID: input.model.id,
+    found: input.model,
+    options: input.options,
+    ...(origins ? { origins } : {}),
+    ...(line ? { line } : {}),
+  })
+  const destinations = [...seen.destinations, ...input.destinations()]
+  const decision = decideWith(
+    { ...seen, destinations, defaultOrigins: origins ? seen.defaultOrigins : [ZdrOrigins.UNKNOWN] },
+    sourceRefusal(input.options, origins),
+    { privacy: "zdr", attested: policy.attested },
+  )
+  if (!decision.allowed) return { refusal: decision.refusal, site: "global", context }
+  return {
+    kind: decision.kind,
+    ...(decision.attestations ? { attestations: decision.attestations } : {}),
+    site: "global",
+  }
+}
+
+// A review's own hold: the call of a session a review registered, as VS-23c decides it, or undefined.
+function reviewHold(input: HoldInput): Held | undefined {
   // No review is running and no "zdr" review has ended in this process: nothing to hold, and the header is not read.
   if (!sessions.size && !released.size) return undefined
   const session = input.session()

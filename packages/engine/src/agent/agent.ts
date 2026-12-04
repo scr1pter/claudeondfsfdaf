@@ -43,6 +43,7 @@ import { Skill } from "../skill"
 import { Effect, Context, Layer, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { RuntimeFlags } from "@/effect/runtime-flags"
+import { ReviewRoutes } from "@/review/route"
 import * as Option from "effect/Option"
 import { AbsolutePath, type DeepMutable } from "@vectordevai/core/schema"
 import { ProviderV2 } from "@vectordevai/core/provider"
@@ -1146,8 +1147,11 @@ const layer = Layer.effect(
         const isOpenaiOauth = model.providerID === "openai" && authInfo?.type === "oauth"
 
         const params = {
+          // While zero data retention is on, the description and the agent it makes never go into a span.
           experimental_telemetry: {
             isEnabled: cfg.experimental?.openTelemetry,
+            recordInputs: !ReviewRoutes.held(),
+            recordOutputs: !ReviewRoutes.held(),
             tracer,
             metadata: {
               userId: cfg.username ?? "unknown",

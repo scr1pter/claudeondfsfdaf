@@ -4,11 +4,13 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { decideRoute, zdrRequestBody, type RouteDecision, type RouteRefusal } from "@vectordevai/core/review/privacy"
 import type { ZdrAttestedEntry } from "@vectordevai/core/review/types"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
 import { Provider } from "@/provider/provider"
 import { ReviewRoutes } from "../../src/review/route"
 import { SessionID } from "../../src/session/schema"
 import { testEffect } from "../lib/effect"
+import { setZdr } from "../lib/zdr"
 
 // VS-23b (SF-11): what admission reads from the provider for the route rules (core privacy.ts), and the session
 // registry Review.run admits each provider attempt against. The provider is a mock here; run.test.ts covers the real
@@ -1254,5 +1256,133 @@ describe("ReviewRoutes.sendBody", () => {
     expect(send({ ...google, body: JSON.stringify({ contents: [], tools: [{ googleSearch: {} }] }) })).toEqual({
       refusal: "grounding-tool",
     })
+  })
+})
+
+// Zero data retention for this computer (ZdrState), set through the user's own config file and the owner's confirmation:
+// every model call is decided live under privacy "zdr" with the agreements in effect, with or without a session header,
+// registered or not; a review session is decided under its own policy too, and its refusal wins.
+describe("ReviewRoutes under zero data retention for this computer", () => {
+  const named: SessionID[] = []
+  const session = (suffix: string) => {
+    const id = SessionID.make(`ses_globaltest${suffix}`)
+    named.push(id)
+    return id
+  }
+  afterEach(() => {
+    named.splice(0).forEach((id) => ReviewRoutes.release(id))
+    setZdr()
+  })
+  const ANTHROPIC = { id: "anthropic", operator: "Anthropic", attestedAt: "2026-12-04" }
+  const anthropic = model("anthropic/claude-sonnet-4-5", { npm: "@ai-sdk/anthropic" })
+  const hold = (id: string | undefined, found = anthropic) =>
+    ReviewRoutes.hold({
+      session: () => (id === undefined ? undefined : { id }),
+      model: found,
+      options: {},
+      destinations: () => ["https://api.anthropic.com/v1/messages"],
+      origins: () => ({ sent: "https://api.anthropic.com/v1", own: ["https://api.anthropic.com"] }),
+    })
+  const ALLOWED: ReviewRoutes.Held = {
+    kind: "attested-provider",
+    attestations: [ANTHROPIC],
+    site: "global",
+  }
+
+  test("a call with no header, and one of a session nothing registered, is held while it is on", () => {
+    expect(hold(undefined)).toBeUndefined()
+    setZdr({ enabled: true })
+    const refused: ReviewRoutes.Held = {
+      refusal: "unattested-provider",
+      site: "global",
+      context: { provider: "anthropic" },
+    }
+    expect(hold(undefined)).toEqual(refused)
+    expect(hold("ses_globaltestunregistered")).toEqual(refused)
+    setZdr({ enabled: true, attested: [ANTHROPIC] })
+    expect(hold(undefined)).toEqual(ALLOWED)
+    expect(hold("ses_globaltestunregistered")).toEqual(ALLOWED)
+    // A free model, Codium and a provider's own fetch are refused whatever the agreements.
+    expect(hold(undefined, model("vector/free-coder"))).toMatchObject({ refusal: "free-model", site: "global" })
+    expect(
+      ReviewRoutes.hold({
+        session: () => undefined,
+        model: anthropic,
+        options: { fetch: () => undefined },
+        destinations: () => ["https://api.anthropic.com/v1/messages"],
+        origins: () => ({ sent: "https://api.anthropic.com/v1", own: ["https://api.anthropic.com"] }),
+      }),
+    ).toMatchObject({ refusal: "forwarding-provider", site: "global" })
+    setZdr()
+    expect(hold(undefined)).toBeUndefined()
+  })
+
+  it.effect("a review session is decided under its own policy too, and its refusal wins", () =>
+    Effect.gen(function* () {
+      const setup = {
+        models: [anthropic],
+        origins: { sent: "https://api.anthropic.com/v1", own: ["https://api.anthropic.com"] },
+        asked: [],
+      }
+      const review = session("review")
+      ReviewRoutes.register(review, { policy: zdr(), agent: "review" })
+      setZdr({ enabled: true, attested: [ANTHROPIC] })
+      // The review attests nothing, so its own refusal is the answer, worded as the review's.
+      expect(hold(review)).toEqual({ refusal: "unattested-provider" })
+      // A review admitted with its own agreement, under a computer with none: the computer's refusal.
+      const attested = session("attested")
+      const policy = zdr(["anthropic"])
+      ReviewRoutes.register(attested, {
+        policy,
+        agent: "review",
+        ...(yield* decide(anthropic.providerID + "/" + anthropic.id, policy, setup)),
+      })
+      setZdr({ enabled: true })
+      expect(hold(attested)).toEqual({
+        refusal: "unattested-provider",
+        site: "global",
+        context: { provider: "anthropic" },
+      })
+      // Both allow it: sent on the computer's route, resting only on the agreements both have.
+      setZdr({ enabled: true, attested: [ANTHROPIC] })
+      expect(hold(attested)).toEqual({ kind: "attested-provider", site: "global" })
+    }),
+  )
+
+  test("reviews run under privacy zdr with the agreements in effect added", () => {
+    setZdr({ enabled: true, attested: [ANTHROPIC] })
+    expect(ReviewRoutes.policyOf({})).toEqual({ privacy: "zdr", attested: [ANTHROPIC] })
+    expect(ReviewRoutes.policyOf({ privacy: "standard", zdrAttested: ["openrouter", ANTHROPIC] })).toEqual({
+      privacy: "zdr",
+      attested: ["openrouter", ANTHROPIC],
+    })
+    expect(ReviewRoutes.serverPolicy(undefined)).toEqual({ privacy: "zdr", attested: [ANTHROPIC] })
+    setZdr()
+    expect(ReviewRoutes.policyOf({})).toEqual({ privacy: "standard", attested: [] })
+  })
+
+  test("every agent's call and every small one goes on the AI SDK runtime only, and a review session keeps its rules", () => {
+    expect(ReviewRoutes.turn({ sessionID: "ses_globaltestowner", agent: "build" })).toBeUndefined()
+    setZdr({ enabled: true })
+    expect(ReviewRoutes.held()).toBe(true)
+    for (const call of [{ agent: "build" }, { agent: "title", small: true }, { agent: "compaction" }])
+      expect(ReviewRoutes.turn({ sessionID: "ses_globaltestowner", ...call })).toEqual({
+        runtime: "ai-sdk",
+        site: "global",
+      })
+    const review = session("turn")
+    ReviewRoutes.register(review, { policy: zdr(), agent: "review" })
+    expect(ReviewRoutes.turn({ sessionID: review, agent: "review" })).toEqual({ runtime: "ai-sdk" })
+    expect(ReviewRoutes.turn({ sessionID: review, agent: "title", small: true })).toEqual({
+      refusal: "unknown-destination",
+    })
+    setZdr()
+    expect(ReviewRoutes.held()).toBe(false)
+  })
+
+  test("a refusal is worded by ZdrCopy", () => {
+    const refused = new ReviewRoutes.Refused("unattested-provider", "global", { provider: "anthropic" })
+    expect(refused.message).toBe(ZdrCopy.message("unattested-provider", { provider: "anthropic" }))
+    expect(refused.site).toBe("global")
   })
 })
