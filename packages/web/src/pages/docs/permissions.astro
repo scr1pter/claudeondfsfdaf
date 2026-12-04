@@ -291,7 +291,9 @@ export const prerender = true
           <p>
             In a linked working tree, such as an agent's own, the sandbox keeps the main repository's objects and refs
             read-only, so <code>git commit</code> and new branches fail there while it is on, and Vector says so after
-            the failed command. Commit from your own terminal, or with the sandbox off.
+            the failed command. Commit from your own terminal, or with the sandbox off. Vector Local's sandbox does the
+            same, and there it is Vector Local you turn off. A terminal the agent opened before the sandbox was on
+            runs outside it, so Vector asks before the agent types into it again.
           </p>
           <p class="note">
             It is opt-in and off by default, and Windows ships no equivalent, so on Windows Vector reports that it is
