@@ -1,6 +1,7 @@
 import { freeModelName } from "@vectordevai/core/free-model-choice"
 import { providerUsable } from "@vectordevai/schema/provider-policy"
 import type { Provider } from "@vectordevai/sdk/v2"
+import type { ProviderUnavailable } from "@vectordevai/schema/provider-unavailable"
 
 export function parse(value: string) {
   const [providerID, ...modelID] = value.split("/")
@@ -36,6 +37,17 @@ export function name(
 
 export const isHiddenProvider = (id: string, provider?: Parameters<typeof providerUsable>[1]) =>
   !providerUsable(id, provider)
+
+/**
+ * The server's line for each provider Vector Local keeps off, by provider: /models and /connect show them under the
+ * list, as the app's model picker does, so a configured provider never vanishes without a word.
+ */
+export function offInLocal(unavailable: readonly ProviderUnavailable[] | undefined) {
+  return (unavailable ?? [])
+    .filter((item) => item.reason === "off-in-local")
+    .toSorted((a, b) => a.id.localeCompare(b.id))
+    .map((item) => item.message)
+}
 
 export function modelProviderName(provider: { id: string; name?: string }, _model?: unknown) {
   return provider.name ?? provider.id

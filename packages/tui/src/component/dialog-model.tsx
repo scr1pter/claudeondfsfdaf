@@ -27,7 +27,8 @@ import { DialogVariant } from "./dialog-variant"
 import fuzzysort from "fuzzysort"
 import { useConnected } from "./use-connected"
 import { useSync } from "../context/sync"
-import { isHiddenProvider } from "../util/model"
+import { isHiddenProvider, offInLocal } from "../util/model"
+import { useTheme } from "../context/theme"
 
 export function DialogModel(props: { providerID?: string }) {
   const local = useLocal()
@@ -35,6 +36,7 @@ export function DialogModel(props: { providerID?: string }) {
   const dialog = useDialog()
   const sdk = useSDK()
   const toast = useToast()
+  const { theme } = useTheme()
   const [query, setQuery] = createSignal("")
   // Account models can arrive after startup, as when vectordev.ai answers a first Codium catalog read slowly.
   onMount(() => void sync.refreshProviders().catch(() => undefined))
@@ -172,6 +174,9 @@ export function DialogModel(props: { providerID?: string }) {
     props.providerID ? sync.data.provider.find((item) => item.id === props.providerID) : null,
   )
 
+  // Providers Vector Local keeps off are left out of the list above, so say which and why under it.
+  const off = createMemo(() => (props.providerID ? [] : offInLocal(sync.data.provider_next.unavailable)))
+
   const title = createMemo(() => {
     const value = provider()
     if (!value) return "Select model"
@@ -240,6 +245,13 @@ export function DialogModel(props: { providerID?: string }) {
       skipFilter={true}
       title={title()}
       current={local.model.current()}
+      footer={
+        off().length > 0 ? (
+          <box paddingBottom={1}>
+            <text fg={theme.textMuted}>{off().join("\n")}</text>
+          </box>
+        ) : undefined
+      }
     />
   )
 }
