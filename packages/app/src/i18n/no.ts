@@ -74,6 +74,7 @@ export const dict = {
   "command.workspace.toggle.description": "Enable or disable multiple workspaces in the sidebar",
   "command.session.undo": "Angre",
   "command.session.undo.description": "Angre siste melding",
+  "session.undo.messagesOnly": "Angre gjenoppretter bare meldinger: angring av filer krever en git-mappe",
   "command.session.redo": "Gjør om",
   "command.session.redo.description": "Gjør om siste angrede melding",
   "command.session.compact": "Komprimer sesjon",
@@ -197,6 +198,11 @@ export const dict = {
     "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}, eller en miljøvariabel den leser er satt, for eksempel {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} er satt opp på denne datamaskinen",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} blir stående i listen så lenge Vector finner påloggingsinformasjonen på denne datamaskinen.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} blir stående i listen så lenge Vector finner påloggingsinformasjonen på denne datamaskinen, for eksempel en miljøvariabel den leser: {{env}}.",
 
   "model.tag.latest": "Nyeste",
   "model.provider.anthropic": "Anthropic",
@@ -792,6 +798,17 @@ export const dict = {
   "settings.permissions.description": "Kontroller hvilke verktøy serveren kan bruke som standard.",
   "settings.permissions.section.tools": "Verktøy",
   "settings.permissions.toast.updateFailed.title": "Kunne ikke oppdatere tillatelser",
+  "settings.permissions.page.description":
+    "Hvert verktøys regel for agenten {{agent}} i denne mappen, fra innstillingene dine og Vectors standarder. For å endre en regel, rediger permission i innstillingsfilen din.",
+  "settings.permissions.approved.title": "Alltid tillatt",
+  "settings.permissions.approved.description":
+    "Det du svarte Tillat alltid på i denne mappen. Det forblir tillatt til du avslutter Vector. Fjern ett for å bli spurt igjen.",
+  "settings.permissions.approved.empty": "Ingenting er alltid tillatt i denne mappen ennå.",
+  "settings.permissions.approved.remove": "Fjern",
+  "settings.permissions.approved.removeFailed": "Kunne ikke fjerne det. Prøv igjen.",
+  "settings.permissions.noFolder": "Åpne et repository for å se tillatelsene.",
+  "settings.permissions.loadFailed": "Kunne ikke lese tillatelsene for denne mappen.",
+  "settings.permissions.rules.specific": "Unntak:",
 
   "settings.permissions.action.allow": "Tillat",
   "settings.permissions.action.ask": "Spør",

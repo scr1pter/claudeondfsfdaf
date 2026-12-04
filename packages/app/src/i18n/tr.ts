@@ -75,6 +75,8 @@ export const dict = {
   "command.workspace.toggle.description": "Kenar çubuğunda birden fazla çalışma alanını göster veya gizle",
   "command.session.undo": "Geri al",
   "command.session.undo.description": "Son mesajı geri al",
+  "session.undo.messagesOnly":
+    "Geri alma yalnızca mesajları geri yükler: dosyaları geri almak için bir git klasörü gerekir",
   "command.session.redo": "Yinele",
   "command.session.redo.description": "Son geri alınan mesajı yinele",
   "command.session.compact": "Oturumu sıkıştır",
@@ -199,6 +201,11 @@ export const dict = {
     "Yapılandırma dosyanızda provider.{{id}} olduğu sürece {{provider}} listede kalır.",
   "provider.disconnect.toast.configured.envDescription":
     "Yapılandırma dosyanızda provider.{{id}} olduğu ya da okuduğu bir ortam değişkeni (örneğin {{env}}) ayarlı olduğu sürece {{provider}} listede kalır.",
+  "provider.disconnect.toast.computer.title": "{{provider}} bu bilgisayarda ayarlı",
+  "provider.disconnect.toast.computer.description":
+    "Vector bu bilgisayarda kimlik bilgilerini bulduğu sürece {{provider}} listede kalır.",
+  "provider.disconnect.toast.computer.envDescription":
+    "Vector bu bilgisayarda kimlik bilgilerini (örneğin okuduğu bir ortam değişkeni: {{env}}) bulduğu sürece {{provider}} listede kalır.",
 
   "model.tag.latest": "En yeni",
   "model.provider.anthropic": "Anthropic",
@@ -801,6 +808,17 @@ export const dict = {
   "settings.permissions.description": "Sunucunun varsayılan olarak hangi araçları kullanabileceğini kontrol edin.",
   "settings.permissions.section.tools": "Araçlar",
   "settings.permissions.toast.updateFailed.title": "İzinler güncellenemedi",
+  "settings.permissions.page.description":
+    "Bu klasörde {{agent}} ajanı için her aracın kuralı; ayarlarınızdan ve Vector varsayılanlarından gelir. Bir kuralı değiştirmek için ayar dosyanızdaki permission alanını düzenleyin.",
+  "settings.permissions.approved.title": "Her zaman izinli",
+  "settings.permissions.approved.description":
+    "Bu klasörde Her zaman izin ver dediğiniz şeyler. Vector'dan çıkana kadar izinli kalır. Yeniden sorulması için birini kaldırın.",
+  "settings.permissions.approved.empty": "Bu klasörde henüz her zaman izinli bir şey yok.",
+  "settings.permissions.approved.remove": "Kaldır",
+  "settings.permissions.approved.removeFailed": "Kaldırılamadı. Yeniden deneyin.",
+  "settings.permissions.noFolder": "İzinlerini görmek için bir depo açın.",
+  "settings.permissions.loadFailed": "Bu klasörün izinleri okunamadı.",
+  "settings.permissions.rules.specific": "İstisnalar:",
 
   "settings.permissions.action.allow": "İzin Ver",
   "settings.permissions.action.ask": "Sor",

@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "Włącz lub wyłącz wiele przestrzeni roboczych na pasku bocznym",
   "command.session.undo": "Cofnij",
   "command.session.undo.description": "Cofnij ostatnią wiadomość",
+  "session.undo.messagesOnly": "Cofanie przywraca tylko wiadomości: cofanie plików wymaga folderu git",
   "command.session.redo": "Ponów",
   "command.session.redo.description": "Ponów ostatnią cofniętą wiadomość",
   "command.session.compact": "Kompaktuj sesję",
@@ -184,6 +185,11 @@ export const dict = {
     "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}} lub ustawiona jest zmienna środowiskowa, którą odczytuje, na przykład {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} jest skonfigurowany na tym komputerze",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} pozostaje na liście, dopóki Vector znajduje jego dane uwierzytelniające na tym komputerze.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} pozostaje na liście, dopóki Vector znajduje jego dane uwierzytelniające na tym komputerze, na przykład zmienną środowiskową, którą odczytuje: {{env}}.",
   "model.tag.latest": "Najnowszy",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -726,6 +732,17 @@ export const dict = {
   "settings.permissions.description": "Kontroluj, jakich narzędzi serwer może używać domyślnie.",
   "settings.permissions.section.tools": "Narzędzia",
   "settings.permissions.toast.updateFailed.title": "Nie udało się zaktualizować uprawnień",
+  "settings.permissions.page.description":
+    "Reguła każdego narzędzia dla agenta {{agent}} w tym folderze, z Twoich ustawień i domyślnych wartości Vectora. Aby zmienić regułę, edytuj permission w pliku ustawień.",
+  "settings.permissions.approved.title": "Zawsze dozwolone",
+  "settings.permissions.approved.description":
+    "To, na co odpowiedziałeś Zezwalaj zawsze w tym folderze. Pozostaje dozwolone do zamknięcia Vectora. Usuń pozycję, aby znów pytał.",
+  "settings.permissions.approved.empty": "W tym folderze nic nie jest jeszcze zawsze dozwolone.",
+  "settings.permissions.approved.remove": "Usuń",
+  "settings.permissions.approved.removeFailed": "Nie udało się usunąć. Spróbuj ponownie.",
+  "settings.permissions.noFolder": "Otwórz repozytorium, aby zobaczyć jego uprawnienia.",
+  "settings.permissions.loadFailed": "Nie udało się odczytać uprawnień tego folderu.",
+  "settings.permissions.rules.specific": "Wyjątki:",
   "settings.permissions.action.allow": "Zezwól",
   "settings.permissions.action.ask": "Pytaj",
   "settings.permissions.action.deny": "Odmów",

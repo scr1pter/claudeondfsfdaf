@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "تمكين أو تعطيل مساحات العمل المتعددة في الشريط الجانبي",
   "command.session.undo": "تراجع",
   "command.session.undo.description": "تراجع عن الرسالة الأخيرة",
+  "session.undo.messagesOnly": "التراجع يستعيد الرسائل فقط: التراجع عن تغييرات الملفات يحتاج إلى مجلد git",
   "command.session.redo": "إعادة",
   "command.session.redo.description": "إعادة الرسالة التي تم التراجع عنها",
   "command.session.compact": "ضغط الجلسة",
@@ -179,6 +180,11 @@ export const dict = {
     "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}} أو كان أحد متغيرات البيئة التي يقرؤها مضبوطًا، مثل {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} مُعدّ على هذا الكمبيوتر",
+  "provider.disconnect.toast.computer.description":
+    "يبقى {{provider}} في القائمة ما دام Vector يجد بيانات اعتماده على هذا الكمبيوتر.",
+  "provider.disconnect.toast.computer.envDescription":
+    "يبقى {{provider}} في القائمة ما دام Vector يجد بيانات اعتماده على هذا الكمبيوتر، مثل أحد متغيرات البيئة التي يقرؤها: {{env}}.",
   "model.tag.latest": "الأحدث",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -712,6 +718,17 @@ export const dict = {
   "settings.permissions.description": "تحكم في الأدوات التي يمكن للخادم استخدامها بشكل افتراضي.",
   "settings.permissions.section.tools": "الأدوات",
   "settings.permissions.toast.updateFailed.title": "فشل تحديث الأذونات",
+  "settings.permissions.page.description":
+    "قاعدة كل أداة لوكيل {{agent}} في هذا المجلد، من إعداداتك وافتراضيات Vector. لتغيير قاعدة، عدّل permission في ملف إعداداتك.",
+  "settings.permissions.approved.title": "مسموح دائمًا",
+  "settings.permissions.approved.description":
+    "ما أجبت عنه بـ «السماح دائمًا» في هذا المجلد. يبقى مسموحًا حتى تغلق Vector. أزل أحدها ليُطلب منك مجددًا.",
+  "settings.permissions.approved.empty": "لا شيء مسموح دائمًا في هذا المجلد بعد.",
+  "settings.permissions.approved.remove": "إزالة",
+  "settings.permissions.approved.removeFailed": "تعذرت الإزالة. حاول مرة أخرى.",
+  "settings.permissions.noFolder": "افتح مستودعًا لرؤية أذوناته.",
+  "settings.permissions.loadFailed": "تعذرت قراءة أذونات هذا المجلد.",
+  "settings.permissions.rules.specific": "استثناءات:",
   "settings.permissions.action.allow": "سماح",
   "settings.permissions.action.ask": "سؤال",
   "settings.permissions.action.deny": "رفض",

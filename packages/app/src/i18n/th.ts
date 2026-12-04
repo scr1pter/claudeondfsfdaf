@@ -71,6 +71,7 @@ export const dict = {
   "command.workspace.toggle.description": "เปิดหรือปิดใช้งานพื้นที่ทำงานหลายรายการในแถบด้านข้าง",
   "command.session.undo": "ยกเลิก",
   "command.session.undo.description": "ยกเลิกข้อความล่าสุด",
+  "session.undo.messagesOnly": "การเลิกทำจะกู้คืนเฉพาะข้อความ: การเลิกทำไฟล์ต้องใช้โฟลเดอร์ git",
   "command.session.redo": "ทำซ้ำ",
   "command.session.redo.description": "ทำซ้ำข้อความที่ถูกยกเลิกล่าสุด",
   "command.session.compact": "บีบอัดเซสชัน",
@@ -193,6 +194,11 @@ export const dict = {
     "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}}",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}} หรือมีการตั้งค่าตัวแปรสภาพแวดล้อมที่ผู้ให้บริการนี้อ่าน เช่น {{env}}",
+  "provider.disconnect.toast.computer.title": "{{provider}} ถูกตั้งค่าไว้บนคอมพิวเตอร์เครื่องนี้",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} จะยังอยู่ในรายการตราบที่ Vector พบข้อมูลรับรองของผู้ให้บริการนี้บนคอมพิวเตอร์เครื่องนี้",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} จะยังอยู่ในรายการตราบที่ Vector พบข้อมูลรับรองของผู้ให้บริการนี้บนคอมพิวเตอร์เครื่องนี้ เช่น ตัวแปรสภาพแวดล้อมที่ผู้ให้บริการนี้อ่าน: {{env}}",
 
   "model.tag.latest": "ล่าสุด",
   "model.provider.anthropic": "Anthropic",
@@ -782,6 +788,17 @@ export const dict = {
   "settings.permissions.description": "ควบคุมเครื่องมือที่เซิร์ฟเวอร์สามารถใช้โดยค่าเริ่มต้น",
   "settings.permissions.section.tools": "เครื่องมือ",
   "settings.permissions.toast.updateFailed.title": "ไม่สามารถอัปเดตสิทธิ์",
+  "settings.permissions.page.description":
+    "กฎของแต่ละเครื่องมือสำหรับเอเจนต์ {{agent}} ในโฟลเดอร์นี้ จากการตั้งค่าของคุณและค่าเริ่มต้นของ Vector หากต้องการเปลี่ยนกฎ ให้แก้ไข permission ในไฟล์การตั้งค่าของคุณ",
+  "settings.permissions.approved.title": "อนุญาตเสมอแล้ว",
+  "settings.permissions.approved.description":
+    "สิ่งที่คุณตอบว่าอนุญาตเสมอในโฟลเดอร์นี้ จะยังคงอนุญาตจนกว่าคุณจะปิด Vector ลบรายการออกเพื่อให้ถามอีกครั้ง",
+  "settings.permissions.approved.empty": "ยังไม่มีสิ่งใดที่อนุญาตเสมอในโฟลเดอร์นี้",
+  "settings.permissions.approved.remove": "ลบ",
+  "settings.permissions.approved.removeFailed": "ลบไม่สำเร็จ ลองอีกครั้ง",
+  "settings.permissions.noFolder": "เปิดที่เก็บเพื่อดูสิทธิ์ของมัน",
+  "settings.permissions.loadFailed": "อ่านสิทธิ์ของโฟลเดอร์นี้ไม่ได้",
+  "settings.permissions.rules.specific": "ข้อยกเว้น:",
 
   "settings.permissions.action.allow": "อนุญาต",
   "settings.permissions.action.ask": "ถาม",

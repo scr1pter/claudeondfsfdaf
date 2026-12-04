@@ -97,6 +97,7 @@ export const dict = {
   "command.workspace.toggle.description": "Enable or disable multiple workspaces in the sidebar",
   "command.session.undo": "Rewind code + chat",
   "command.session.undo.description": "Restore the files and conversation to before the last request",
+  "session.undo.messagesOnly": "Undo restores messages only: file undo needs a git folder",
   "command.session.redo": "Move rewind forward",
   "command.session.redo.description": "Restore the next code and conversation checkpoint",
   "command.session.compact": "Compact session",
@@ -226,6 +227,11 @@ export const dict = {
     "{{provider}} stays listed while your config file has provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} stays listed while your config file has provider.{{id}} or an environment variable it reads is set, such as {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} is set up on this computer",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} stays listed while Vector finds its credentials on this computer.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} stays listed while Vector finds its credentials on this computer, such as an environment variable it reads: {{env}}.",
 
   "model.tag.latest": "Latest",
   "model.provider.anthropic": "Anthropic",
@@ -1315,6 +1321,17 @@ export const dict = {
   "settings.permissions.description": "Control what tools the server can use by default.",
   "settings.permissions.section.tools": "Tools",
   "settings.permissions.toast.updateFailed.title": "Failed to update permissions",
+  "settings.permissions.page.description":
+    "Each tool's rule for the {{agent}} agent in this folder, from your settings and Vector's defaults. To change a rule, edit permission in your settings file.",
+  "settings.permissions.approved.title": "Allowed always",
+  "settings.permissions.approved.description":
+    "What you answered Allow always for in this folder. It stays allowed until Vector quits. Remove one to be asked again.",
+  "settings.permissions.approved.empty": "Nothing is allowed always in this folder yet.",
+  "settings.permissions.approved.remove": "Remove",
+  "settings.permissions.approved.removeFailed": "Could not remove it. Try again.",
+  "settings.permissions.noFolder": "Open a repository to see its permissions.",
+  "settings.permissions.loadFailed": "Could not read the permissions for this folder.",
+  "settings.permissions.rules.specific": "Exceptions:",
 
   "settings.permissions.action.allow": "Allow",
   "settings.permissions.action.ask": "Ask",

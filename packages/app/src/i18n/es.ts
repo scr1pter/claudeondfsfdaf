@@ -71,6 +71,7 @@ export const dict = {
   "command.workspace.toggle.description": "Habilitar o deshabilitar múltiples espacios de trabajo en la barra lateral",
   "command.session.undo": "Deshacer",
   "command.session.undo.description": "Deshacer el último mensaje",
+  "session.undo.messagesOnly": "Deshacer solo restaura los mensajes: deshacer archivos necesita una carpeta git",
   "command.session.redo": "Rehacer",
   "command.session.redo.description": "Rehacer el último mensaje deshecho",
   "command.session.compact": "Compactar sesión",
@@ -194,6 +195,11 @@ export const dict = {
     "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} sigue en la lista mientras tu archivo de configuración tenga provider.{{id}} o esté definida una variable de entorno que lee, como {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} está configurado en este equipo",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} sigue en la lista mientras Vector encuentre sus credenciales en este equipo.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} sigue en la lista mientras Vector encuentre sus credenciales en este equipo, como una variable de entorno que lee: {{env}}.",
 
   "model.tag.latest": "Último",
   "model.provider.anthropic": "Anthropic",
@@ -800,6 +806,17 @@ export const dict = {
   "settings.permissions.description": "Controla qué herramientas puede usar el servidor por defecto.",
   "settings.permissions.section.tools": "Herramientas",
   "settings.permissions.toast.updateFailed.title": "Fallo al actualizar permisos",
+  "settings.permissions.page.description":
+    "La regla de cada herramienta para el agente {{agent}} en esta carpeta, según tu configuración y los valores predeterminados de Vector. Para cambiar una regla, edita permission en tu archivo de configuración.",
+  "settings.permissions.approved.title": "Permitido siempre",
+  "settings.permissions.approved.description":
+    "Lo que respondiste con Permitir siempre en esta carpeta. Sigue permitido hasta que cierres Vector. Quita uno para que vuelva a preguntar.",
+  "settings.permissions.approved.empty": "Todavía no hay nada permitido siempre en esta carpeta.",
+  "settings.permissions.approved.remove": "Quitar",
+  "settings.permissions.approved.removeFailed": "No se pudo quitar. Inténtalo de nuevo.",
+  "settings.permissions.noFolder": "Abre un repositorio para ver sus permisos.",
+  "settings.permissions.loadFailed": "No se pudieron leer los permisos de esta carpeta.",
+  "settings.permissions.rules.specific": "Excepciones:",
 
   "settings.permissions.action.allow": "Permitir",
   "settings.permissions.action.ask": "Preguntar",

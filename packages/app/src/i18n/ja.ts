@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "サイドバーでの複数のワークスペースの有効化・無効化",
   "command.session.undo": "元に戻す",
   "command.session.undo.description": "最後のメッセージを元に戻す",
+  "session.undo.messagesOnly": "元に戻せるのはメッセージだけです: ファイルを元に戻すには git フォルダーが必要です",
   "command.session.redo": "やり直す",
   "command.session.redo.description": "元に戻したメッセージをやり直す",
   "command.session.compact": "セッションを圧縮",
@@ -183,6 +184,11 @@ export const dict = {
     "設定ファイルに provider.{{id}} がある限り、{{provider}} は一覧に残ります。",
   "provider.disconnect.toast.configured.envDescription":
     "設定ファイルに provider.{{id}} があるか、{{provider}} が読む環境変数 ({{env}} など) が設定されている限り、{{provider}} は一覧に残ります。",
+  "provider.disconnect.toast.computer.title": "{{provider}} はこのコンピューターで設定されています",
+  "provider.disconnect.toast.computer.description":
+    "Vector がこのコンピューターで {{provider}} の認証情報を見つける限り、{{provider}} は一覧に残ります。",
+  "provider.disconnect.toast.computer.envDescription":
+    "Vector がこのコンピューターで {{provider}} の認証情報 ({{env}} など、読み取る環境変数) を見つける限り、{{provider}} は一覧に残ります。",
   "model.tag.latest": "最新",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -724,6 +730,17 @@ export const dict = {
   "settings.permissions.description": "サーバーがデフォルトで使用できるツールを制御します。",
   "settings.permissions.section.tools": "ツール",
   "settings.permissions.toast.updateFailed.title": "権限の更新に失敗しました",
+  "settings.permissions.page.description":
+    "このフォルダーでの {{agent}} エージェントの各ツールのルールです。設定と Vector の既定値から決まります。ルールを変えるには、設定ファイルの permission を編集してください。",
+  "settings.permissions.approved.title": "常に許可済み",
+  "settings.permissions.approved.description":
+    "このフォルダーで「常に許可」と答えたものです。Vector を終了するまで許可されたままです。削除すると、もう一度確認されます。",
+  "settings.permissions.approved.empty": "このフォルダーで常に許可されているものはまだありません。",
+  "settings.permissions.approved.remove": "削除",
+  "settings.permissions.approved.removeFailed": "削除できませんでした。もう一度お試しください。",
+  "settings.permissions.noFolder": "権限を見るにはリポジトリを開いてください。",
+  "settings.permissions.loadFailed": "このフォルダーの権限を読み取れませんでした。",
+  "settings.permissions.rules.specific": "例外:",
   "settings.permissions.action.allow": "許可",
   "settings.permissions.action.ask": "確認",
   "settings.permissions.action.deny": "拒否",

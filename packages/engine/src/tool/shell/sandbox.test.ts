@@ -8,6 +8,7 @@ import path from "node:path"
 import { legacyName } from "@vectordevai/core/flag/legacy"
 import {
   credentialStorePaths,
+  linkedWorktreeNotice,
   offline,
   sandboxAvailability,
   sandboxEnabled,
@@ -693,6 +694,43 @@ test.skipIf(!bubblewrap)("workspace writes keep a linked worktree's Git metadata
     fs.rmSync(path.dirname(linked), { recursive: true, force: true })
   }
 })
+
+// The sandbox keeps a linked worktree's shared objects and refs read-only on purpose, so a commit there fails with a
+// read-only file system error. The shell tool says why after the failure instead of leaving git's error alone.
+test.skipIf(!bubblewrap)(
+  "a sandboxed commit in a linked worktree fails, and the notice says commits run outside",
+  () => {
+    const main = workspace("sbx-commit-main-")
+    const linked = path.join(workspace("sbx-commit-linked-"), "linked")
+    try {
+      git(main, ["init", "-q", "-b", "main"])
+      git(main, ["-c", "user.name=V", "-c", "user.email=v@v", "commit", "-q", "--allow-empty", "-m", "initial"])
+      git(main, ["worktree", "add", "-q", "-b", "vector-task", linked])
+      fs.writeFileSync(path.join(linked, "change.txt"), "change\n")
+      const command = "git add change.txt && git -c user.name=V -c user.email=v@v commit -q -m change"
+      const wrapped = wrapCommand({ shell: "/bin/sh", command, cwd: linked, env: process.env, workspaceRoot: linked })
+      expect(wrapped.sandboxed).toBe(true)
+      const result = spawnSync(wrapped.command, wrapped.args, { cwd: linked, env: process.env, encoding: "utf8" })
+      const output = result.stdout + result.stderr
+      expect(result.status).not.toBe(0)
+      expect(output).toContain("Read-only file system")
+      expect(git(main, ["rev-list", "--count", "vector-task"])).toBe("1")
+
+      const notice = linkedWorktreeNotice({ command, workspaceRoot: linked, output, code: result.status })
+      expect(notice).toContain("Commits must run outside the sandbox")
+      // Only a failed git command in a linked worktree that hit the read-only stores gets it.
+      expect(linkedWorktreeNotice({ command, workspaceRoot: linked, output, code: 0 })).toBeUndefined()
+      expect(linkedWorktreeNotice({ command: "touch /x", workspaceRoot: linked, output, code: 1 })).toBeUndefined()
+      expect(linkedWorktreeNotice({ command, workspaceRoot: linked, output: "fatal: bad revision", code: 128 })).toBe(
+        undefined,
+      )
+      expect(linkedWorktreeNotice({ command, workspaceRoot: main, output, code: result.status })).toBeUndefined()
+    } finally {
+      fs.rmSync(main, { recursive: true, force: true })
+      fs.rmSync(path.dirname(linked), { recursive: true, force: true })
+    }
+  },
+)
 
 test.skipIf(!bubblewrap)("a working folder outside the workspace is refused, not run with wider writes", () => {
   const root = workspace("sbx-fix-")

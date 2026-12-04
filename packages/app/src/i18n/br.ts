@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "Habilitar ou desabilitar múltiplos espaços de trabalho na barra lateral",
   "command.session.undo": "Desfazer",
   "command.session.undo.description": "Desfazer a última mensagem",
+  "session.undo.messagesOnly": "Desfazer restaura apenas as mensagens: desfazer arquivos exige uma pasta git",
   "command.session.redo": "Refazer",
   "command.session.redo.description": "Refazer a última mensagem desfeita",
   "command.session.compact": "Compactar sessão",
@@ -183,6 +184,11 @@ export const dict = {
     "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}} ou uma variável de ambiente que ele lê estiver definida, como {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} está configurado neste computador",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} continua na lista enquanto o Vector encontrar as credenciais dele neste computador.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} continua na lista enquanto o Vector encontrar as credenciais dele neste computador, como uma variável de ambiente que ele lê: {{env}}.",
   "model.tag.latest": "Mais recente",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -727,6 +733,17 @@ export const dict = {
   "settings.permissions.description": "Controle quais ferramentas o servidor pode usar por padrão.",
   "settings.permissions.section.tools": "Ferramentas",
   "settings.permissions.toast.updateFailed.title": "Falha ao atualizar permissões",
+  "settings.permissions.page.description":
+    "A regra de cada ferramenta para o agente {{agent}} nesta pasta, vinda das suas configurações e dos padrões do Vector. Para mudar uma regra, edite permission no seu arquivo de configurações.",
+  "settings.permissions.approved.title": "Permitido sempre",
+  "settings.permissions.approved.description":
+    "O que você respondeu com Permitir sempre nesta pasta. Fica permitido até você fechar o Vector. Remova um item para que volte a perguntar.",
+  "settings.permissions.approved.empty": "Nada está permitido sempre nesta pasta ainda.",
+  "settings.permissions.approved.remove": "Remover",
+  "settings.permissions.approved.removeFailed": "Não foi possível remover. Tente de novo.",
+  "settings.permissions.noFolder": "Abra um repositório para ver as permissões dele.",
+  "settings.permissions.loadFailed": "Não foi possível ler as permissões desta pasta.",
+  "settings.permissions.rules.specific": "Exceções:",
   "settings.permissions.action.allow": "Permitir",
   "settings.permissions.action.ask": "Perguntar",
   "settings.permissions.action.deny": "Negar",

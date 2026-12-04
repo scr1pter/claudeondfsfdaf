@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "Activer ou désactiver plusieurs espaces de travail dans la barre latérale",
   "command.session.undo": "Annuler",
   "command.session.undo.description": "Annuler le dernier message",
+  "session.undo.messagesOnly": "Annuler ne restaure que les messages : annuler les fichiers nécessite un dossier git",
   "command.session.redo": "Rétablir",
   "command.session.redo.description": "Rétablir le dernier message annulé",
   "command.session.compact": "Compacter la session",
@@ -183,6 +184,11 @@ export const dict = {
     "{{provider}} reste dans la liste tant que votre fichier de configuration contient provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} reste dans la liste tant que votre fichier de configuration contient provider.{{id}} ou qu'une variable d'environnement qu'il lit est définie, par exemple {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} est configuré sur cet ordinateur",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} reste dans la liste tant que Vector trouve ses identifiants sur cet ordinateur.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} reste dans la liste tant que Vector trouve ses identifiants sur cet ordinateur, par exemple une variable d'environnement qu'il lit : {{env}}.",
   "model.tag.latest": "Dernier",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -734,6 +740,17 @@ export const dict = {
   "settings.permissions.description": "Contrôlez les outils que le serveur peut utiliser par défaut.",
   "settings.permissions.section.tools": "Outils",
   "settings.permissions.toast.updateFailed.title": "Échec de la mise à jour des permissions",
+  "settings.permissions.page.description":
+    "La règle de chaque outil pour l'agent {{agent}} dans ce dossier, d'après vos paramètres et les valeurs par défaut de Vector. Pour changer une règle, modifiez permission dans votre fichier de paramètres.",
+  "settings.permissions.approved.title": "Toujours autorisé",
+  "settings.permissions.approved.description":
+    "Ce pour quoi vous avez répondu Toujours autoriser dans ce dossier. Cela reste autorisé jusqu'à ce que vous quittiez Vector. Retirez un élément pour que la question soit reposée.",
+  "settings.permissions.approved.empty": "Rien n'est encore toujours autorisé dans ce dossier.",
+  "settings.permissions.approved.remove": "Retirer",
+  "settings.permissions.approved.removeFailed": "Impossible de le retirer. Réessayez.",
+  "settings.permissions.noFolder": "Ouvrez un dépôt pour voir ses permissions.",
+  "settings.permissions.loadFailed": "Impossible de lire les permissions de ce dossier.",
+  "settings.permissions.rules.specific": "Exceptions :",
   "settings.permissions.action.allow": "Autoriser",
   "settings.permissions.action.ask": "Demander",
   "settings.permissions.action.deny": "Refuser",

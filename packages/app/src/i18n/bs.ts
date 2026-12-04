@@ -71,6 +71,7 @@ export const dict = {
   "command.workspace.toggle.description": "Omogući ili onemogući više radnih prostora u bočnoj traci",
   "command.session.undo": "Poništi",
   "command.session.undo.description": "Poništi posljednju poruku",
+  "session.undo.messagesOnly": "Poništavanje vraća samo poruke: poništavanje datoteka traži git folder",
   "command.session.redo": "Vrati",
   "command.session.redo.description": "Vrati posljednju poništenu poruku",
   "command.session.compact": "Sažmi sesiju",
@@ -195,6 +196,11 @@ export const dict = {
     "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}} ili je postavljena neka varijabla okruženja koju čita, na primjer {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} je podešen na ovom računaru",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} ostaje na listi dok Vector pronalazi njegove pristupne podatke na ovom računaru.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} ostaje na listi dok Vector pronalazi njegove pristupne podatke na ovom računaru, na primjer varijablu okruženja koju čita: {{env}}.",
 
   "model.tag.latest": "Najnovije",
   "model.provider.anthropic": "Anthropic",
@@ -793,6 +799,17 @@ export const dict = {
   "settings.permissions.description": "Kontroliši koje alate server smije koristiti po defaultu.",
   "settings.permissions.section.tools": "Alati",
   "settings.permissions.toast.updateFailed.title": "Neuspjelo ažuriranje dozvola",
+  "settings.permissions.page.description":
+    "Pravilo svakog alata za agenta {{agent}} u ovom folderu, iz vaših postavki i zadanih vrijednosti Vectora. Da promijenite pravilo, uredite permission u datoteci postavki.",
+  "settings.permissions.approved.title": "Uvijek dozvoljeno",
+  "settings.permissions.approved.description":
+    "Ono za šta ste odgovorili Uvijek dozvoli u ovom folderu. Ostaje dozvoljeno dok ne zatvorite Vector. Uklonite stavku da bi vas ponovo pitao.",
+  "settings.permissions.approved.empty": "U ovom folderu još ništa nije uvijek dozvoljeno.",
+  "settings.permissions.approved.remove": "Ukloni",
+  "settings.permissions.approved.removeFailed": "Uklanjanje nije uspjelo. Pokušajte ponovo.",
+  "settings.permissions.noFolder": "Otvorite repozitorij da vidite njegove dozvole.",
+  "settings.permissions.loadFailed": "Dozvole za ovaj folder nije moguće pročitati.",
+  "settings.permissions.rules.specific": "Izuzeci:",
 
   "settings.permissions.action.allow": "Dozvoli",
   "settings.permissions.action.ask": "Pitaj",

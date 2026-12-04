@@ -36,6 +36,17 @@ export function projectTrustSummary(status: ProjectTrustStatus | undefined, name
         : `${name} has no Vector settings of its own, and your language servers, formatters and MCP servers run in it.`,
       canTrust: false,
     }
+  // Trust withdrawn, here, in a terminal or in another Vector, while the folder runs what it loaded trusted: the engine
+  // reloads it once the work running in it ends, as reporting this status schedules.
+  if (status.revoked)
+    return {
+      state: "untrusted",
+      title: "Not trusted",
+      description: status.settings
+        ? `${name} is no longer trusted. Vector stops using its own settings once the work running in it ends.`
+        : `${name} is no longer trusted. Once the work running in it ends, language servers and formatters stay off in it and MCP servers start outside it.`,
+      canTrust: status.approvable,
+    }
   // A Vector everywhere job wrote what is in its checkout, so the engine trusts none, whoever asks.
   if (projectTrustJobCheckout(status))
     return {

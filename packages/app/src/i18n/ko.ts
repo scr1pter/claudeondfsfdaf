@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "사이드바에서 다중 작업 공간 활성화 또는 비활성화",
   "command.session.undo": "실행 취소",
   "command.session.undo.description": "마지막 메시지 실행 취소",
+  "session.undo.messagesOnly": "실행 취소는 메시지만 되돌립니다: 파일 실행 취소에는 git 폴더가 필요합니다",
   "command.session.redo": "다시 실행",
   "command.session.redo.description": "마지막 실행 취소된 메시지 다시 실행",
   "command.session.compact": "세션 압축",
@@ -183,6 +184,11 @@ export const dict = {
     "설정 파일에 provider.{{id}} 항목이 있는 동안 {{provider}}는 목록에 남습니다.",
   "provider.disconnect.toast.configured.envDescription":
     "설정 파일에 provider.{{id}} 항목이 있거나 {{provider}}가 읽는 환경 변수({{env}} 등)가 설정되어 있는 동안 {{provider}}는 목록에 남습니다.",
+  "provider.disconnect.toast.computer.title": "{{provider}}는 이 컴퓨터에 설정되어 있습니다",
+  "provider.disconnect.toast.computer.description":
+    "Vector가 이 컴퓨터에서 {{provider}}의 자격 증명을 찾는 동안 {{provider}}는 목록에 남습니다.",
+  "provider.disconnect.toast.computer.envDescription":
+    "Vector가 이 컴퓨터에서 {{provider}}의 자격 증명({{env}} 등 읽는 환경 변수)을 찾는 동안 {{provider}}는 목록에 남습니다.",
   "model.tag.latest": "최신",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -718,6 +724,17 @@ export const dict = {
   "settings.permissions.description": "서버가 기본적으로 사용할 수 있는 도구를 제어합니다.",
   "settings.permissions.section.tools": "도구",
   "settings.permissions.toast.updateFailed.title": "권한 업데이트 실패",
+  "settings.permissions.page.description":
+    "이 폴더에서 {{agent}} 에이전트의 각 도구 규칙으로, 설정과 Vector 기본값에서 정해집니다. 규칙을 바꾸려면 설정 파일의 permission을 편집하세요.",
+  "settings.permissions.approved.title": "항상 허용됨",
+  "settings.permissions.approved.description":
+    "이 폴더에서 '항상 허용'으로 답한 항목입니다. Vector를 종료할 때까지 허용됩니다. 다시 묻게 하려면 항목을 제거하세요.",
+  "settings.permissions.approved.empty": "이 폴더에서 항상 허용된 항목이 아직 없습니다.",
+  "settings.permissions.approved.remove": "제거",
+  "settings.permissions.approved.removeFailed": "제거하지 못했습니다. 다시 시도하세요.",
+  "settings.permissions.noFolder": "권한을 보려면 저장소를 여세요.",
+  "settings.permissions.loadFailed": "이 폴더의 권한을 읽지 못했습니다.",
+  "settings.permissions.rules.specific": "예외:",
   "settings.permissions.action.allow": "허용",
   "settings.permissions.action.ask": "묻기",
   "settings.permissions.action.deny": "거부",

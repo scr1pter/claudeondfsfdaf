@@ -71,6 +71,7 @@ export const dict = {
   "command.workspace.toggle.description": "Aktiver eller deaktiver flere arbejdsområder i sidebjælken",
   "command.session.undo": "Fortryd",
   "command.session.undo.description": "Fortryd den sidste besked",
+  "session.undo.messagesOnly": "Fortryd gendanner kun beskeder: fortryd af filer kræver en git-mappe",
   "command.session.redo": "Omgør",
   "command.session.redo.description": "Omgør den sidste fortrudte besked",
   "command.session.compact": "Komprimér session",
@@ -194,6 +195,11 @@ export const dict = {
     "{{provider}} bliver på listen, så længe din konfigurationsfil har provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} bliver på listen, så længe din konfigurationsfil har provider.{{id}}, eller en miljøvariabel, den læser, er sat, for eksempel {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} er sat op på denne computer",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} bliver på listen, så længe Vector finder dens loginoplysninger på denne computer.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} bliver på listen, så længe Vector finder dens loginoplysninger på denne computer, for eksempel en miljøvariabel, den læser: {{env}}.",
   "model.tag.latest": "Nyeste",
 
   "model.provider.anthropic": "Anthropic",
@@ -786,6 +792,17 @@ export const dict = {
   "settings.permissions.description": "Styr hvilke værktøjer serveren kan bruge som standard.",
   "settings.permissions.section.tools": "Værktøjer",
   "settings.permissions.toast.updateFailed.title": "Kunne ikke opdatere tilladelser",
+  "settings.permissions.page.description":
+    "Hvert værktøjs regel for agenten {{agent}} i denne mappe, fra dine indstillinger og Vectors standarder. Rediger permission i din indstillingsfil for at ændre en regel.",
+  "settings.permissions.approved.title": "Altid tilladt",
+  "settings.permissions.approved.description":
+    "Det, du svarede Tillad altid til i denne mappe. Det forbliver tilladt, indtil du lukker Vector. Fjern et punkt for at blive spurgt igen.",
+  "settings.permissions.approved.empty": "Intet er altid tilladt i denne mappe endnu.",
+  "settings.permissions.approved.remove": "Fjern",
+  "settings.permissions.approved.removeFailed": "Kunne ikke fjerne det. Prøv igen.",
+  "settings.permissions.noFolder": "Åbn et repository for at se dets tilladelser.",
+  "settings.permissions.loadFailed": "Kunne ikke læse tilladelserne for denne mappe.",
+  "settings.permissions.rules.specific": "Undtagelser:",
 
   "settings.permissions.action.allow": "Tillad",
   "settings.permissions.action.ask": "Spørg",

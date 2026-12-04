@@ -17,10 +17,16 @@ export const prerender = true
           </p>
           <p>
             When you answer <strong>always</strong>, Vector remembers that allow for the folder you are working in, in
-            every session there, until Vector restarts or reloads that folder; it is not saved to disk. A remembered
+            every session there, until Vector quits. A settings change or a reload of the folder keeps it, and it is not
+            saved to disk. A remembered
             answer only turns an ask into an allow, and never overrides a deny. Some actions are never remembered, such
             as sensitive browser and computer actions and Vector Cloud changes: for them <strong>always</strong> counts
             as once.
+          </p>
+          <p>
+            Settings, <strong>Permissions</strong> lists what you allowed always in the folder you are working in, and
+            <strong>Remove</strong> makes Vector ask about it again. The page also shows each tool's rule for the Build
+            agent there. To change a rule, edit <code>permission</code> in your settings file.
           </p>
           <p class="note is-caution">
             For unattended runs the terminal agent takes <code>--auto</code> (also spelled <code>--yolo</code> or <code>--dangerously-skip-permissions</code>). It auto-approves anything not explicitly denied — deny rules still hold. It is off by default, and it is the flag to think twice about.
@@ -143,6 +149,15 @@ export const prerender = true
             writes into <code>.vector</code> do not. Integrations you add from the app are kept with your own settings
             rather than in the repository, so they stay after a restart. A trusted repository can add allow rules, but
             it cannot lift a deny in your own settings.
+          </p>
+          <p>
+            To stop trusting a repository, open Settings, <strong>Repository trust</strong> and choose
+            <strong>Stop trusting</strong>. Vector reloads the repository's open folders, its agents' own checkouts
+            included, without its settings, each once the work running there ends, and the app does not ask you to trust
+            it again; you can trust it again in the same place. In a terminal outside Vector,
+            <code>vector trust revoke</code> in the repository does the same, but a Vector that is already running may
+            keep the settings until it restarts. Like <code>vector trust approve</code>, it arrives with the next CLI
+            release.
           </p>
 
           <h2 id="prompt-files">Prompt files</h2>
@@ -272,6 +287,11 @@ export const prerender = true
             seatbelt profile on macOS, bubblewrap on Linux where it is installed — by setting
             <code>VECTOR_SHELL_SANDBOX</code> from 1.99.99. Releases before 1.99.99, such as desktop
             1.99.8 and npm CLI 1.99.7, do not read that name, so setting it there confines nothing.
+          </p>
+          <p>
+            In a linked working tree, such as an agent's own, the sandbox keeps the main repository's objects and refs
+            read-only, so <code>git commit</code> and new branches fail there while it is on, and Vector says so after
+            the failed command. Commit from your own terminal, or with the sandbox off.
           </p>
           <p class="note">
             It is opt-in and off by default, and Windows ships no equivalent, so on Windows Vector reports that it is

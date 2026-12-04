@@ -75,6 +75,7 @@ export const dict = {
   "command.workspace.toggle.description": "在側邊欄啟用或停用多個工作區",
   "command.session.undo": "復原",
   "command.session.undo.description": "復原上一則訊息",
+  "session.undo.messagesOnly": "復原僅還原訊息：復原檔案變更需要 git 資料夾",
   "command.session.redo": "重做",
   "command.session.redo.description": "重做上一則復原的訊息",
   "command.session.compact": "精簡工作階段",
@@ -192,6 +193,11 @@ export const dict = {
     "只要你的設定檔中有 provider.{{id}}，{{provider}} 就會保留在清單中。",
   "provider.disconnect.toast.configured.envDescription":
     "只要你的設定檔中有 provider.{{id}}，或設定了它讀取的某個環境變數（例如 {{env}}），{{provider}} 就會保留在清單中。",
+  "provider.disconnect.toast.computer.title": "{{provider}} 是在這台電腦上設定的",
+  "provider.disconnect.toast.computer.description":
+    "只要 Vector 在這台電腦上找到它的憑證，{{provider}} 就會保留在清單中。",
+  "provider.disconnect.toast.computer.envDescription":
+    "只要 Vector 在這台電腦上找到它的憑證（例如它讀取的環境變數：{{env}}），{{provider}} 就會保留在清單中。",
   "model.tag.latest": "最新",
 
   "model.provider.anthropic": "Anthropic",
@@ -772,6 +778,17 @@ export const dict = {
   "settings.permissions.description": "控制伺服器預設可以使用哪些工具。",
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新權限失敗",
+  "settings.permissions.page.description":
+    "此資料夾中 {{agent}} 代理的每個工具規則，來自你的設定和 Vector 的預設值。要變更規則，請編輯設定檔中的 permission。",
+  "settings.permissions.approved.title": "永遠允許",
+  "settings.permissions.approved.description":
+    "你在此資料夾中回答「永遠允許」的項目。在你結束 Vector 之前都會保持允許。移除某項後會再次詢問。",
+  "settings.permissions.approved.empty": "此資料夾中還沒有永遠允許的項目。",
+  "settings.permissions.approved.remove": "移除",
+  "settings.permissions.approved.removeFailed": "無法移除，請再試一次。",
+  "settings.permissions.noFolder": "開啟一個儲存庫以查看其權限。",
+  "settings.permissions.loadFailed": "無法讀取此資料夾的權限。",
+  "settings.permissions.rules.specific": "例外：",
 
   "settings.permissions.action.allow": "允許",
   "settings.permissions.action.ask": "詢問",
