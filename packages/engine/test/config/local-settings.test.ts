@@ -91,9 +91,18 @@ describe("LocalSettings.validate", () => {
     expect(siteChange("ads.example.com", { deny: true })).toEqual({
       web_domains: { deny: { add: ["ads.example.com"] } },
     })
+    // --remove alone takes the site off whichever list has it, so unblocking one never quietly changes nothing.
     expect(siteChange("docs.example.com", { remove: true })).toEqual({
-      web_domains: { allow: { remove: ["docs.example.com"] } },
+      web_domains: { allow: { remove: ["docs.example.com"] }, deny: { remove: ["docs.example.com"] } },
     })
+    expect(
+      LocalSettings.block(
+        { web_domains: { deny: ["ads.example.com"] } },
+        siteChange("ads.example.com", { remove: true }),
+        "cli",
+        1,
+      ).web_domains,
+    ).toEqual({ allow: [], deny: [] })
     expect(siteChange("ads.example.com", { deny: true, remove: true })).toEqual({
       web_domains: { deny: { remove: ["ads.example.com"] } },
     })

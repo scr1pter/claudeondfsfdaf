@@ -234,6 +234,10 @@ describe("vector local site", () => {
         const removed = yield* vector.spawn(["local", "site", "docs.example.com", "--remove"])
         vector.expectExit(removed, 0)
         expect(readConfig(home).local.web_domains).toEqual({ allow: [], deny: ["ads.example.com"] })
+        // --remove alone finds the site on the blocked list too, and unblocking it asks first.
+        const unblocked = yield* vector.spawn(["local", "site", "ads.example.com", "--remove"])
+        vector.expectExit(unblocked, 1)
+        expect(unblocked.stderr).toContain("It stops blocking ads.example.com.")
         // Unblocking a site loosens it too.
         const unblock = yield* vector.spawn(["local", "site", "ads.example.com", "--deny", "--remove"])
         vector.expectExit(unblock, 1)

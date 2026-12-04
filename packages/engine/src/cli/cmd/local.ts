@@ -314,7 +314,7 @@ export const LocalAllowCommand = effectCmd({
 export const LocalSiteCommand = effectCmd({
   command: "site <pattern>",
   describe:
-    "let web pages reach a site with Vector Local on (asks first), block one with --deny, or take one off with --remove",
+    "let web pages reach a site with Vector Local on (asks first), block one with --deny, or take one off either list with --remove",
   instance: false,
   builder: (yargs) =>
     yargs
@@ -324,18 +324,25 @@ export const LocalSiteCommand = effectCmd({
         demandOption: true,
       })
       .option("deny", { describe: "block the site instead", type: "boolean", default: false })
-      .option("remove", { describe: "take the site off the list", type: "boolean", default: false }),
+      .option("remove", {
+        describe: "take the site off either list, or with --deny off the blocked list only",
+        type: "boolean",
+        default: false,
+      }),
   handler: Effect.fn("Cli.local.site")(function* (args) {
     describe(yield* change(siteChange(args.pattern, args)))
   }),
 })
 
 /**
- * The change `vector local site` asks for: a site web pages may reach, or with `deny` one they may not, added, or with
- * `remove` taken off that list. A new site to reach and an unblocked site loosen Vector Local, so those ask first.
+ * The change `vector local site` asks for: a site web pages may reach, or with `deny` one they may not, added. With
+ * `remove` the site comes off whichever list has it, or with `deny` too off the blocked list only, so unblocking a site
+ * never quietly changes nothing. A new site to reach and an unblocked site loosen Vector Local, so those ask first.
  */
 export function siteChange(pattern: string, options: { readonly deny?: boolean; readonly remove?: boolean }) {
-  const list = options.remove ? { remove: [pattern.trim()] } : { add: [pattern.trim()] }
+  const site = pattern.trim()
+  if (options.remove && !options.deny) return { web_domains: { allow: { remove: [site] }, deny: { remove: [site] } } }
+  const list = options.remove ? { remove: [site] } : { add: [site] }
   return { web_domains: options.deny ? { deny: list } : { allow: list } }
 }
 
