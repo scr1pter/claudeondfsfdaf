@@ -725,11 +725,12 @@ function writableGlobal(info: Info) {
 // so it never becomes the block a later start compares with. The floor and the marker live in the environment, so a
 // program that clears it (env -i) drops them: they are advisory, and the network asks and the sandbox are the boundary.
 //
-// What remains where no sandbox exists (Windows, or Linux without bubblewrap): a command that removes or rewrites both
-// copies and turns Vector Local off in the user's config, all while no Vector runs, turns it off at the next start.
-// While a Vector runs it writes a removed copy again at once. Until this module is evaluated, Egress holds everything
-// but this computer whenever anything Vector Local reads at start may turn it on (LocalStartup, read by the backstop),
-// and the desktop's main process resolves its own policy from the desktop's folders.
+// What remains where no sandbox exists (Windows, or Linux without bubblewrap): a command that rewrites both copies, or
+// removes both while no Vector runs, and turns Vector Local off in the user's config turns it off at the next start. A
+// Vector that runs writes a removed or garbled copy again at once, but a copy that decodes reads as another Vector's
+// confirmation and stands. Until this module is evaluated, Egress holds everything but this computer whenever anything
+// Vector Local reads at start may turn it on (LocalStartup, read by the backstop), and the desktop's main process
+// resolves its own policy from the desktop's folders.
 
 export type LocalChange =
   | { readonly type: "updated"; readonly policy: LocalMode.Policy }
