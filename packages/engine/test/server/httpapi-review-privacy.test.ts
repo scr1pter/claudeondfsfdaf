@@ -195,6 +195,12 @@ const unattributedHeld = () =>
     options: {},
     destinations: () => [],
   }) !== undefined
+// The V1 command route's answer to a "zdr" review session that no review holds (SessionPrompt.ReviewContextUnavailable).
+const unheldReview = {
+  _tag: "ForbiddenError",
+  message:
+    'Review incomplete: This review\'s privacy is "zdr", and no review holds this session to a zero data retention route, so nothing was sent. Start a new review.',
+}
 
 describe("the engine server's hold on the desktop's review sessions (VS-23d)", () => {
   it.live(
@@ -328,9 +334,10 @@ describe("the engine server's hold on the desktop's review sessions (VS-23d)", (
           command: "recheck",
           arguments: "",
         })
-        // The refusal is the run's, as the compaction refusal of a "zdr" review is: an internal error to this route, with
-        // the user's message kept and the session idle again.
-        expect(response.status).toBe(500)
+        // The refusal is the run's, as the compaction refusal of a "zdr" review is. This route answers 403 with why, as
+        // the V2 session API does, with the user's message kept and the session idle again.
+        expect(response.status).toBe(403)
+        expect(yield* response.json).toEqual(unheldReview)
         yield* desktop.idle(session.id)
         expect(ReviewRoutes.known(session.id)).toBe(false)
         expect(yield* llm.calls).toBe(0)
@@ -355,7 +362,8 @@ describe("the engine server's hold on the desktop's review sessions (VS-23d)", (
         command: "recheck",
         arguments: "",
       })
-      expect(response.status).toBe(500)
+      expect(response.status).toBe(403)
+      expect(yield* response.json).toEqual(unheldReview)
       yield* desktop.idle(sessionID)
       expect(ReviewRoutes.known(sessionID)).toBe(false)
       expect(yield* llm.calls).toBe(0)

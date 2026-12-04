@@ -622,9 +622,17 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* requireSession(ctx.params.sessionID)
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
-      return yield* promptSvc
-        .command({ ...ctx.payload, sessionID: ctx.params.sessionID })
-        .pipe(Effect.mapError(refused))
+      return yield* promptSvc.command({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
+        Effect.mapError(refused),
+        // A review the run cannot go on with (SessionPrompt.ReviewContextUnavailable), or a model call the route rules
+        // refuse (ReviewRoutes.Refused), stops the run as a defect before anything is sent. This route answers 403 with
+        // why, as the V2 session API does; any other defect is still a 500.
+        Effect.catchDefect((error) =>
+          error instanceof SessionPrompt.ReviewContextUnavailable || error instanceof ReviewRoutes.Refused
+            ? Effect.fail(new ForbiddenError({ message: error.message }))
+            : Effect.die(error),
+        ),
+      )
     })
 
     const shell = Effect.fn("SessionHttpApi.shell")(function* (ctx: {
