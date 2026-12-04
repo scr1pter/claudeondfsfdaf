@@ -11,6 +11,8 @@ export function CloudRunsRoute(props: RouteProps) {
   const [runs, { refetch }] = createResource(async () =>
     decodeCloudRuns(await phoneApi("/api/remote/cloud-runs?limit=20", props.session)),
   )
+  // Reading `runs.latest` after a failed read throws its error, so only a read that answered is shown.
+  const answered = () => (runs.state === "ready" || runs.state === "refreshing" ? runs.latest : undefined)
   const problem = () =>
     runs.error instanceof Error && runs.error.message
       ? runs.error.message
@@ -22,7 +24,7 @@ export function CloudRunsRoute(props: RouteProps) {
         <Notice text={problem()} />
       </Show>
       <Show
-        when={runs.latest}
+        when={answered()}
         fallback={
           <Show when={!runs.error}>
             <p class="phone-loading">Loading runs…</p>
