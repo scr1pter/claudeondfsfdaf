@@ -11,7 +11,7 @@ function fixture() {
   const events = createGlobalEmitter<{ global: { type: string } }>()
   const dispatch: { current?: { deliveries: number }; listeners: number } = { listeners: 0 }
   const proofs: (() => void)[] = []
-  const config = { enabled: true, capability: true, owner: true }
+  const config = { enabled: true, capability: true, context: false, owner: true }
   const hold: { entered?: () => void; answer?: Promise<Response> } = {}
   const client = createVectorClient({
     baseUrl: "http://fixture.invalid",
@@ -22,7 +22,10 @@ function fixture() {
       trace.push(`sdk:${url.pathname}`)
       if (url.pathname === "/global/config") return Response.json({ experimental: { vectorscope: config.enabled } })
       if (url.pathname === "/experimental/capabilities")
-        return Response.json({ vectorscopeReviewMemoryControls: config.capability })
+        return Response.json({
+          vectorscopeReviewMemoryControls: config.capability,
+          vectorscopeReviewMemoryContext: config.context,
+        })
       if (hold.answer && url.searchParams.get("directory") === "/repo") {
         hold.entered?.()
         return hold.answer
@@ -155,6 +158,17 @@ describe("real review-memory connection coordinator", () => {
     expect(f.updates.at(-1)).toBeUndefined()
     f.connection.dispose()
     expect(f.listeners()).toBe(0)
+  })
+
+  // An engine from before VS-11 reports the controls but reads no memory in its reviews, so the panel must not say it does.
+  test("the proof says reviews use approved entries only when the fresh capabilities say so", async () => {
+    for (const context of [false, true]) {
+      const f = fixture()
+      f.config.context = context
+      await f.connection.update(f.source())
+      expect(f.updates.at(-1)).toMatchObject({ owner: "owner", capability: true, reviewContext: context })
+      f.connection.dispose()
+    }
   })
 
   test("stale cached true config/capability cannot grant owner proof after fresh results say false", async () => {

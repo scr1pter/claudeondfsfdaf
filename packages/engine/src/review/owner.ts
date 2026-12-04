@@ -1,7 +1,9 @@
 import { and, desc, eq, lt, or, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { BackgroundJobStore } from "@vectordevai/core/background-job-store"
+import { Brain } from "@vectordevai/core/brain/brain"
 import { BrainDatabase } from "@vectordevai/core/brain/database"
+import { ReviewMemory } from "@vectordevai/core/brain/review-memory"
 import { Database } from "@vectordevai/core/database/database"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FSUtil } from "@vectordevai/core/fs-util"
@@ -13,6 +15,7 @@ import { BackgroundJob } from "@/background/job"
 import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 import { Permission } from "@/permission"
+import { Instruction } from "@/session/instruction"
 import { ReviewGit } from "./git"
 import { Git } from "@/git"
 import { SessionID } from "@/session/schema"
@@ -21,6 +24,7 @@ import { ReviewLocalRun } from "./local-run"
 import { ReviewModel } from "./model"
 import { Review } from "./run"
 import { ReviewLifecycle } from "./lifecycle"
+import { ReviewMemoryAuthority } from "./memory-authority"
 
 export class Error extends Schema.TaggedErrorClass<Error>()("ReviewOwner.Error", {
   code: Schema.Literals(["disabled", "placement", "invalid", "not_found", "corrupt"]),
@@ -35,7 +39,19 @@ const make = Effect.gen(function* () {
   const settings = yield* Config.Service
   const agents = yield* Agent.Service
   const database = yield* Database.Service
-  const runs = yield* ReviewLocalRun.make({ runReview: Review.run, resolveModel: ReviewModel.resolveReviewModel })
+  const brain = yield* Brain.Service
+  const instruction = yield* Instruction.Service
+  const memory = yield* ReviewMemory.Service
+  // A local run reads the owner's dismissals and approved review memory (VS-11) through these services.
+  const runs = yield* ReviewLocalRun.make({
+    runReview: (input) =>
+      Review.run(input).pipe(
+        Effect.provideService(Brain.Service, brain),
+        Effect.provideService(Instruction.Service, instruction),
+        Effect.provideService(ReviewMemory.Service, memory),
+      ),
+    resolveModel: ReviewModel.resolveReviewModel,
+  })
 
   const placement = Effect.fn("ReviewOwner.placement")(function* (sessionID: SessionID, starting = false) {
     const parent = yield* sessions
@@ -195,6 +211,9 @@ export const node = LayerNode.make({
     BackgroundJobStore.node,
     ReviewRequestStore.node,
     ReviewLifecycle.node,
+    Brain.node,
+    Instruction.node,
+    ReviewMemoryAuthority.node,
   ],
 })
 

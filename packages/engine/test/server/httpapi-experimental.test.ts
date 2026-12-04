@@ -185,7 +185,9 @@ afterEach(async () => {
 })
 
 describe("experimental HttpApi", () => {
-  it.instance("the combined server advertises owner memory controls without enabling review-memory use", () =>
+  // The app says reviews use approved memory only when the engine reports vectorscopeReviewMemoryContext: an older
+  // engine reports the controls but reads no memory in its reviews.
+  it.instance("the combined server advertises owner memory controls and review-memory use apart", () =>
     Effect.gen(function* () {
       const tmp = yield* TestInstance
       const response = yield* request("/experimental/capabilities", tmp.directory)
@@ -193,9 +195,9 @@ describe("experimental HttpApi", () => {
       const capabilities = yield* response.json
       expect(capabilities).toMatchObject({
         vectorscopeReviewMemoryControls: true,
+        vectorscopeReviewMemoryContext: process.platform === "linux",
         codeReviewAfterTask: process.platform === "linux",
       })
-      expect(capabilities).not.toHaveProperty("vectorscopeReviewMemoryContext")
     }),
   )
 
@@ -213,6 +215,7 @@ describe("experimental HttpApi", () => {
             codeReviewAfterTask: platform === "linux",
             vectorscopeSettings: true,
             vectorscopeReviewMemoryControls: true,
+            vectorscopeReviewMemoryContext: platform === "linux",
           })
         }),
       ),

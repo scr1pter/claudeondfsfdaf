@@ -325,6 +325,71 @@ test("Codium preview is dark until listed and carries no provider or account sec
   )
 })
 
+// The setup card is the only desktop path that writes the workflow, so its own-key file and the secrets it lists are
+// checked here, through the controller the card calls.
+test("own-key preview is the workflow `vector github install` writes and lists only the secrets it reads", async () => {
+  using f = fixture("own-key")
+  const preview = await f.controller.preview({
+    cwd: "/fixture",
+    mode: "own-key",
+    model: "anthropic/claude-sonnet-4-5",
+    keys: ["VECTOR_CLI_TOKEN", "ANTHROPIC_API_KEY"],
+    autoReview: true,
+  })
+  expect(preview.path).toBe(GithubAgents.WORKFLOW_FILE)
+  expect(preview.content).toBe(
+    buildAgentsWorkflow({
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      mode: "own-key",
+      keys: ["ANTHROPIC_API_KEY"],
+      autoReview: true,
+      share: false,
+      version: GithubAgents.MIN_AGENTS_CLI,
+    }),
+  )
+  expect(preview.content).toContain("  pull_request:")
+  // The Vector account token is listed once, ahead of the provider key, even when the key names repeat it.
+  expect(preview.secrets.map((secret) => secret.name)).toEqual(["VECTOR_CLI_TOKEN", "ANTHROPIC_API_KEY"])
+  // Vector's shared models need only the Vector account token.
+  const shared = await f.controller.preview({
+    cwd: "/fixture",
+    mode: "own-key",
+    model: "vector/acme/coder:free",
+    keys: ["ANTHROPIC_API_KEY"],
+    autoReview: false,
+  })
+  expect(shared.secrets.map((secret) => secret.name)).toEqual(["VECTOR_CLI_TOKEN"])
+  expect(shared.content).toContain("MODEL: vector/acme/coder:free")
+  expect(shared.content).not.toContain("ANTHROPIC_API_KEY")
+  expect(shared.content).not.toContain("  pull_request:")
+})
+
+test("setup refuses a malformed model or key name before it writes to GitHub", async () => {
+  using f = fixture("own-key")
+  await expect(
+    f.controller.setup({
+      cwd: "/fixture",
+      ...(await f.scope()),
+      mode: "own-key",
+      model: "anthropic/claude sonnet",
+      keys: [],
+      autoReview: false,
+    }),
+  ).rejects.toThrow("provider/model")
+  await expect(
+    f.controller.setup({
+      cwd: "/fixture",
+      ...(await f.scope()),
+      mode: "own-key",
+      model: "anthropic/claude-example",
+      keys: ["GITHUB_TOKEN"],
+      autoReview: false,
+    }),
+  ).rejects.toThrow("environment variable names")
+  expect(f.calls.filter((call) => call.method !== "GET")).toEqual([])
+})
+
 test("bind uses the trusted default branch, keeps token domains separate, and handles empty GitHub dispatch responses", async () => {
   using f = fixture()
   f.state.bound = false

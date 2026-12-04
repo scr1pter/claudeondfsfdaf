@@ -1,6 +1,6 @@
 // The workflow `vector github install` writes (section 2.1) and the route job's script (section 2.2). The desktop's
-// "Set up automatic reviews" commits the same file, so both build it here. Pure, so the tests can parse the YAML and
-// run the script.
+// GitHub setup card opens a pull request with the same file, so both build it here. Pure, so the tests can parse the
+// YAML and run the script.
 
 import { parse, stringify } from "yaml"
 import semver from "semver"

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { readdirSync, readFileSync } from "node:fs"
+import path from "node:path"
 import {
   ACTIONS_COPY,
   agentHandle,
@@ -132,5 +134,32 @@ describe("GitHub agents view", () => {
     expect(ACTIONS_COPY).not.toMatch(
       /hosted|compute|cloud hours|cloud capacity|our cloud|exclusive|every PR|every pull request|guaranteed|24\/7|SLA/i,
     )
+  })
+})
+
+// INV-H1: no cloud-agent copy may promise hosting, capacity, uptime or that every pull request is reviewed.
+describe("GitHub agents copy (INV-H1)", () => {
+  const directory = import.meta.dir
+  const sources = [
+    ...readdirSync(directory)
+      .filter((file) => file.endsWith(".tsx"))
+      .map((file) => path.join(directory, file)),
+    path.join(directory, "../scheduled/automations.tsx"),
+    path.join(directory, "../../components/settings-v2/github-agents.tsx"),
+  ]
+
+  test("no setup, run, binding or schedule string uses an INV-H1 phrase", () => {
+    expect(sources.length).toBeGreaterThan(4)
+    for (const file of sources) {
+      // Comments explain the rules, so they may name what the copy must not; only code and copy are checked.
+      const code = readFileSync(file, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:])\/\/.*$/gm, "$1")
+      const found =
+        code.match(
+          /\bhosted\b|\bcompute\b|cloud hours|cloud capacity|our cloud|exclusive|every PR\b|every pull request|guaranteed?|24\/7|\bSLA\b|when my Mac is off/gi,
+        ) ?? []
+      expect({ file, found }).toEqual({ file, found: [] })
+    }
   })
 })
