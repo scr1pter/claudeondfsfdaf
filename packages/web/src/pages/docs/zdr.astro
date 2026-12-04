@@ -46,7 +46,7 @@ export const prerender = true
           <ul class="feature-list">
             <li><strong>The provider</strong><span>The call goes to a model server on this computer, or to a provider one of your agreements names. Gateways, routers, subscription sign-ins and providers Vector has not reviewed are refused.</span></li>
             <li><strong>The address</strong><span>The request goes to that provider's own address: over HTTPS on the standard port, to a host Vector knows for it, with no user name in the address. A provider whose own code sends the request, so Vector cannot see where it goes, is refused.</span></li>
-            <li><strong>The account, where the address shows it</strong><span>For Google Vertex AI the address must name the project in your agreement, and for Azure the resource. Amazon Bedrock's account is not in the address, so it is recorded but not checked.</span></li>
+            <li><strong>The account, where the address shows it</strong><span>For Google Vertex AI the address must name the Google Cloud project in your agreement, and for Azure the resource. Amazon Bedrock's account is not in the address, so it is recorded but not checked.</span></li>
             <li><strong>The request</strong><span>Only the endpoints and request fields Vector has reviewed for that provider. A field Vector does not know is refused. Features that make the provider store data, such as batches, stored files or background responses, are refused.</span></li>
             <li><strong>Web access</strong><span>A request that asks the provider to search or fetch the web is refused unless you allowed the web (see <a href="#web">Web access</a>).</span></li>
           </ul>
@@ -57,7 +57,7 @@ export const prerender = true
           <h2 id="held">What it covers</h2>
           <ul class="feature-list">
             <li><strong>Conversations</strong><span>Every turn in the desktop app and the terminal, and the subagents they start. A subagent set to a model that is not Ready runs on your conversation's model instead, with a note; a task that names a model that is not Ready is refused.</span></li>
-            <li><strong>Helpers</strong><span>Titles, summaries, compaction, learning from your runs and naming project copies. When no small model is Ready, they use your conversation's model, which can cost more tokens.</span></li>
+            <li><strong>Helpers</strong><span>Titles, summaries, compaction, learning from your runs and naming repository copies. When no small model is Ready, they use your conversation's model, which can cost more tokens.</span></li>
             <li><strong>Reviews</strong><span>Vectorscope and <code>vector review</code> on this computer, and the desktop app's AI review, run under the same rules with your agreements. A code review after a task is skipped, with a note, when its model is not Ready.</span></li>
             <li><strong>Deep research</strong><span>Its model calls. Its web tools follow <a href="#web">Web access</a>.</span></li>
             <li><strong>Programs Vector starts</strong><span>While it is on, each gets <code>VECTOR_ZDR=1</code>, so a <code>vector</code> it runs keeps zero data retention on.</span></li>
@@ -108,8 +108,8 @@ export const prerender = true
             <div><dt>On your network</dt><dd>A server at another address, such as <code>192.168.1.50</code>, or an OpenAI-compatible provider of your own: add an agreement for its host.</dd></div>
             <div><dt>OpenAI</dt><dd>Check: OpenAI has approved zero data retention for the organization this API key belongs to. Vector asks OpenAI not to store responses and refuses background responses, earlier-response references, files and batches. OpenAI keeps the prompt cache of gpt-5.5 and later models for up to 24 hours, so those models are refused unless your agreement says it covers that cache.</dd></div>
             <div><dt>Anthropic</dt><dd>Check: Anthropic has signed a zero data retention addendum for the organization this API key belongs to. Only the Messages API; batches, files, the MCP connector and code execution are refused.</dd></div>
-            <div><dt>Google Gemini API</dt><dd>Check: Google has confirmed in writing that zero data retention covers the project this API key belongs to. Grounding with search and stored caches are refused.</dd></div>
-            <div><dt>Google Vertex AI</dt><dd>Check: this Google Cloud project has zero data retention set up for Vertex AI, with caching turned off and an approved abuse-logging exception. The agreement needs the project ID. Vector must know the project and location, for example from <code>GOOGLE_VERTEX_PROJECT</code> and <code>GOOGLE_VERTEX_LOCATION</code>, or the call is refused.</dd></div>
+            <div><dt>Google Gemini API</dt><dd>Check: Google has confirmed in writing that zero data retention covers the Google Cloud project this API key belongs to. Grounding with search and stored caches are refused.</dd></div>
+            <div><dt>Google Vertex AI</dt><dd>Check: this Google Cloud project has zero data retention set up for Vertex AI, with caching turned off and an approved abuse-logging exception. The agreement needs the Google Cloud project ID. Vector must know the Google Cloud project and location, for example from <code>GOOGLE_VERTEX_PROJECT</code> and <code>GOOGLE_VERTEX_LOCATION</code>, or the call is refused.</dd></div>
             <div><dt>Azure OpenAI and Azure AI Foundry</dt><dd>Check: Microsoft has approved turning off abuse-monitoring data storage for this resource. The agreement needs the resource name, and requests must go to that resource.</dd></div>
             <div><dt>Amazon Bedrock</dt><dd>Check: model invocation logging is off for this AWS account in every region you use. The account ID is recorded with the agreement but cannot be checked on each request.</dd></div>
             <div><dt>Mistral, Groq, xAI, Cerebras, Together AI, DeepInfra, Cohere, DeepSeek and Fireworks AI</dt><dd>Check: the provider has confirmed in writing that it doesn't keep prompts or outputs from this account. Groq's compound models are refused, because they run tools of their own.</dd></div>
@@ -119,7 +119,7 @@ export const prerender = true
           <h2 id="agreements">Agreements</h2>
           <p>
             <strong>Add agreement</strong> opens a dialog that says what to check, fills in who processes the data, and
-            asks for the project where the provider needs one: the Google Cloud project ID for Vertex AI, the Azure
+            asks for the account where the provider needs one: the Google Cloud project ID for Vertex AI, the Azure
             resource name for Azure, or the AWS account ID for Bedrock, which is recorded but not checked on each
             request. For OpenAI it offers <strong>My agreement also covers OpenAI's 24-hour prompt cache</strong>.
             <strong>I've checked this — add</strong> saves the agreement with today's date.
@@ -159,7 +159,7 @@ export const prerender = true
           <dl class="doc-rows">
             <div><dt>enabled</dt><dd>On unless it is <code>false</code>. A <code>zdr</code> block without it is on.</dd></div>
             <div><dt>web</dt><dd>Off unless it is <code>true</code>.</dd></div>
-            <div><dt>attested</dt><dd>Your agreements. Each has an <code>id</code> (the provider ID, or a host for a server on your network), an <code>operator</code> (who processes the data) and <code>attestedAt</code> (the day you added it, such as <code>2026-12-04</code>). <code>project</code> is required for <code>google-vertex</code>, <code>google-vertex-anthropic</code> and <code>azure</code>. Optional: <code>region</code> (<code>eu</code> or <code>us</code>) and <code>extendedCache</code> (<code>true</code> when it covers OpenAI's 24-hour prompt cache). An entry Vector cannot read applies nowhere.</dd></div>
+            <div><dt>attested</dt><dd>Your agreements. Each has an <code>id</code> (the provider ID, or a host for a server on your network), an <code>operator</code> (who processes the data) and <code>attestedAt</code> (the day you added it, such as <code>2026-12-04</code>). <code>attested[].project</code> is required for <code>google-vertex</code> and <code>google-vertex-anthropic</code> (the Google Cloud project ID) and for <code>azure</code> (the resource name). Optional: <code>region</code> (<code>eu</code> or <code>us</code>) and <code>extendedCache</code> (<code>true</code> when it covers OpenAI's 24-hour prompt cache). An entry Vector cannot read applies nowhere.</dd></div>
           </dl>
 
           <h2 id="environment">VECTOR_ZDR</h2>

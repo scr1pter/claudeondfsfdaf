@@ -206,7 +206,8 @@ const OPERATORS: Record<string, string> = {
 const CHECKS: Record<string, string> = {
   openai: "OpenAI has approved zero data retention for the organization this API key belongs to.",
   anthropic: "Anthropic has signed a zero data retention addendum for the organization this API key belongs to.",
-  google: "Google has confirmed in writing that zero data retention covers the project this API key belongs to.",
+  google:
+    "Google has confirmed in writing that zero data retention covers the Google Cloud project this API key belongs to.",
   vertex:
     "This Google Cloud project has zero data retention set up for Vertex AI, with caching turned off and an approved abuse-logging exception.",
   azure: "Microsoft has approved turning off abuse-monitoring data storage for this resource.",
