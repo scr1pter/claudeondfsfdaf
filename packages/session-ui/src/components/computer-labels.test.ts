@@ -340,9 +340,10 @@ describe("computerSteps", () => {
     ])
   })
 
-  // The engine records no executed count (D8.9): a stopped or paused call may have ended before its input reached the
-  // app, for example at a check-in, a sensitive confirmation, or a pointer wait, so the card never claims it ran.
-  test("a stopped or paused call's action may not have run, so it is never marked done or shows its text", () => {
+  // A part written before the engine recorded `executed` (D12.6) has no count (D8.9): a stopped or paused call may have
+  // ended before its input reached the app, for example at a check-in, a sensitive confirmation, or a pointer wait, so
+  // the card never claims it ran. The engine's count, when the part has one, is covered further down.
+  test("without an executed count, a stopped or paused call is never marked done or shows its text", () => {
     const mail = { key: "app:macos:com.apple.mail", name: "Mail" }
     const typed = { action: "type", app: mail, text: { length: 18, preview: "Dear Bob, I resign" } }
     const send = { action: "click", app: mail, target: { name: "Send" } }

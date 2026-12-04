@@ -222,10 +222,10 @@ export function ringPoint(point: unknown, frame: unknown, width: number) {
 
 /**
  * The ring on a completed call's screenshot preview, in frame pixels, with the frame's size for the overlay. Only a
- * single call with no code, pause or handoff marks its screenshot. A batch rewrites the point for each group of steps, so the point
- * need not belong to the step its last screenshot shows. A paused or handed-off call's screenshot is the frame captured
- * after the user, not the one its point belongs to, and its click, like a stopped or refused one, may never have run.
- * A call without a point (a zoom, a key press) has no ring.
+ * single call with no code, pause or handoff marks its screenshot, whatever its `executed` says. A batch rewrites the
+ * point for each group of steps, so the point need not belong to the step its last screenshot shows. A paused or
+ * handed-off call's screenshot is the frame captured after the user, not the one its point belongs to, and its click,
+ * like a stopped or refused one, may never have run. A call without a point (a zoom, a key press) has no ring.
  */
 export function computerRing(part: ToolPart) {
   if (part.state.status !== "completed") return
@@ -382,7 +382,10 @@ function failed(meta: Record<string, unknown> | undefined) {
   return meta?.code !== undefined && meta.code !== "stopped"
 }
 
-/** Whether a part without `executed` counts its actions as run: no code, pause or handoff (see `computerRun`). */
+/**
+ * Whether the call ended with no code, pause or handoff. For a part without `executed` this is whether its actions ran
+ * (see `computerRun`); `computerRing` asks it of every part.
+ */
 function counted(meta: Record<string, unknown> | undefined) {
   return meta?.code === undefined && meta?.paused === undefined && meta?.handoff === undefined
 }
