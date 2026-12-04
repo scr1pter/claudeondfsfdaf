@@ -183,11 +183,13 @@ describe("Settings → Accessibility", () => {
   })
 
   test("a setting the desktop could not save switches back", async () => {
+    const saved: boolean[] = []
     const page = mount(
       {
         platform: "desktop",
         getPinchZoomEnabled: async () => true,
-        setPinchZoomEnabled: async () => {
+        setPinchZoomEnabled: async (enabled: boolean) => {
+          saved.push(enabled)
           throw new Error("store is read-only")
         },
       },
@@ -195,6 +197,9 @@ describe("Settings → Accessibility", () => {
     )
     await until(() => page.toggle(PINCH)?.getAttribute("aria-checked") === "true")
     page.toggle(PINCH)!.click()
+    // The switch turns off at once and asks the desktop to save that; the refusal arrives later and turns it back on.
+    expect(saved).toEqual([false])
+    expect(page.toggle(PINCH)?.getAttribute("aria-checked")).toBe("false")
     await until(() => page.toggle(PINCH)?.getAttribute("aria-checked") === "true")
   })
 
