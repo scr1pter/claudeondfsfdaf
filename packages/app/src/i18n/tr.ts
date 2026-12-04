@@ -18,6 +18,9 @@ export const dict = {
   "command.category.permissions": "İzinler",
   "command.category.workspace": "Çalışma Alanı",
   "command.category.settings": "Ayarlar",
+  "command.category.app": "Uygulama",
+  "command.window.new": "Yeni pencere",
+  "command.app.restart": "Vector'ı yeniden başlat",
 
   "theme.scheme.system": "Sistem",
   "theme.scheme.light": "Açık",
@@ -301,6 +304,18 @@ export const dict = {
   "mcp.status.failed": "başarısız",
   "mcp.status.needs_auth": "kimlik doğrulama gerekli",
   "mcp.auth.clickToAuthenticate": "Kimlik doğrulamak için tıklayın",
+  "mcp.signIn.title": "{{name}} için oturum aç",
+  "mcp.signIn.steps":
+    "Vector oturum açma sayfasını tarayıcınızda açtı. Onayladıktan sonra tarayıcı yüklenmeyen bir sayfaya gider, çünkü Vector'ın motoru başka bir bilgisayarda çalışıyor. Bu sayfanın tam adresini adres çubuğundan kopyalayıp buraya yapıştırın.",
+  "mcp.signIn.field": "Yüklenmeyen sayfanın adresi",
+  "mcp.signIn.openAgain": "Oturum açma sayfasını yeniden aç",
+  "mcp.signIn.finish": "Oturum açmayı bitir",
+  "mcp.signIn.problem.invalid": "Bu bir web adresi değil. Tarayıcının adres çubuğundaki tam adresi yapıştırın.",
+  "mcp.signIn.problem.declined": "Oturum açma onaylanmadı. Yeniden denemek için oturum açma sayfasını yeniden açın.",
+  "mcp.signIn.problem.missing":
+    "Bu adreste oturum açma kodu yok. Onayladıktan sonra tarayıcının gittiği sayfanın adresini yapıştırın.",
+  "mcp.signIn.problem.state":
+    "Bu adres başka bir oturum açmaya ait. Oturum açma sayfasını yeniden açın ve en yeni adresi yapıştırın.",
   "mcp.status.disabled": "devre dışı",
 
   "dialog.fork.empty": "Dallandırılacak mesaj yok",
@@ -645,15 +660,25 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Düzenleme araç bileşenlerini genişlet",
   "settings.general.row.editToolPartsExpanded.description":
     "Zaman çizelgesinde düzenleme, yazma ve yama araç bileşenlerini varsayılan olarak genişletilmiş göster",
-
-  "settings.general.row.wayland.title": "Yerel Wayland kullan",
-  "settings.general.row.wayland.description":
-    "Wayland'da X11 geri dönüşünü devre dışı bırak. Yeniden başlatma gerektirir.",
-  "settings.general.row.wayland.tooltip":
-    "Karışık yenileme hızlı monitörlere sahip Linux'ta yerel Wayland daha kararlı olabilir.",
+  "settings.general.row.pinchZoom.title": "Sıkıştırarak yakınlaştır",
+  "settings.general.row.pinchZoom.description":
+    "İzleme dörtgeninde sıkıştırma hareketiyle ve Ctrl ile kaydırarak yakınlaştırmaya izin ver",
 
   "settings.general.row.releaseNotes.title": "Sürüm notları",
   "settings.general.row.releaseNotes.description": "Güncellemelerden sonra Yenilikler bildirimlerini göster",
+  "settings.general.background.title": "Arka plan",
+  "settings.general.background.description": "Son penceresini kapattığınızda Vector'ın ne yapacağı.",
+  "settings.general.background.row.title": "Arka planda çalışmaya devam et",
+  "settings.general.background.option.auto": "Otomatik",
+  "settings.general.background.option.always": "Her zaman çalışmaya devam et",
+  "settings.general.background.option.never": "Asla",
+  "settings.general.background.auto.description":
+    "Zamanlanmış bir görev ayarlı olduğu veya bir çalıştırma sürdüğü sürece Vector sistem tepsisinde çalışmaya devam eder, sonra kapanır. macOS'ta diğer Mac uygulamaları gibi açık kalır.",
+  "settings.general.background.always.description":
+    "Son penceresini kapattıktan sonra Vector sistem tepsisinde çalışmaya devam eder. Sistem tepsisinden kapatın.",
+  "settings.general.background.never.description":
+    "Zamanlanmış görevler olsa bile son penceresini kapattığınızda Vector kapanır. Görevler yalnızca Vector açıkken çalışır. Süren bir çalıştırma önce tamamlanır.",
+  "settings.general.background.saveFailed": "Arka plan ayarı kaydedilemedi.",
 
   "settings.updates.row.startup.title": "Başlangıçta güncellemeleri kontrol et",
   "settings.updates.row.startup.description": "Vector başladığında otomatik güncelleme kontrolü yap",
@@ -725,6 +750,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "İzin gerektiğinde ses çal",
   "settings.general.sounds.errors.title": "Hatalar",
   "settings.general.sounds.errors.description": "Hata oluştuğunda ses çal",
+  "settings.notifications.advanced.title": "Gelişmiş",
+  "settings.notifications.advanced.description":
+    "Hangi uyarıların size bildirim göndereceğini ve her birinin hangi sesi çalacağını seçin.",
+  "settings.notifications.advanced.permissions.title": "İzin bildirimleri",
+  "settings.notifications.advanced.sound.agent": "Ajan sesi",
+  "settings.notifications.advanced.sound.permissions": "İzin sesi",
+  "settings.notifications.advanced.sound.errors": "Hata sesi",
+  "settings.notifications.advanced.soundsOff":
+    "Ses efektleri kapalı, bu yüzden hiçbir uyarı ses çalmaz. Her uyarı için ses seçmek üzere açın.",
 
   "settings.shortcuts.title": "Klavye kısayolları",
   "settings.shortcuts.reset.button": "Varsayılanlara sıfırla",
@@ -873,6 +907,7 @@ export const dict = {
 
   "app.server.unreachable": "{{server}} sunucusuna ulaşılamadı",
   "app.server.retrying": "Otomatik olarak tekrar deneniyor...",
+  "app.engine.stopped": "Vector'ın motoru durdu.",
   "app.server.otherServers": "Diğer sunucular",
   "dialog.server.add.usernamePlaceholder": "kullanıcı adı",
   "dialog.server.add.passwordPlaceholder": "parola",

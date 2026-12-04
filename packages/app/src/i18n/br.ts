@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Permissões",
   "command.category.workspace": "Espaço de trabalho",
   "command.category.settings": "Configurações",
+  "command.category.app": "Aplicativo",
+  "command.window.new": "Nova janela",
+  "command.app.restart": "Reiniciar o Vector",
   "theme.scheme.system": "Sistema",
   "theme.scheme.light": "Claro",
   "theme.scheme.dark": "Escuro",
@@ -276,6 +279,19 @@ export const dict = {
   "mcp.status.failed": "falhou",
   "mcp.status.needs_auth": "precisa de autenticação",
   "mcp.auth.clickToAuthenticate": "Clique para autenticar",
+  "mcp.signIn.title": "Entrar em {{name}}",
+  "mcp.signIn.steps":
+    "O Vector abriu a página de login no seu navegador. Depois que você aprovar, o navegador vai para uma página que não carrega, porque o motor do Vector roda em outro computador. Copie o endereço completo dessa página na barra de endereços e cole aqui.",
+  "mcp.signIn.field": "Endereço da página que não carregou",
+  "mcp.signIn.openAgain": "Abrir a página de login de novo",
+  "mcp.signIn.finish": "Concluir login",
+  "mcp.signIn.problem.invalid":
+    "Isto não é um endereço da web. Cole o endereço completo da barra de endereços do navegador.",
+  "mcp.signIn.problem.declined": "O login não foi aprovado. Abra a página de login de novo para tentar outra vez.",
+  "mcp.signIn.problem.missing":
+    "Este endereço não tem código de login. Cole o endereço da página para onde o navegador foi depois que você aprovou.",
+  "mcp.signIn.problem.state":
+    "Este endereço é de outro login. Abra a página de login de novo e cole o endereço mais recente.",
   "mcp.status.disabled": "desabilitado",
   "dialog.fork.empty": "Nenhuma mensagem para bifurcar",
   "dialog.directory.search.placeholder": "Buscar pastas",
@@ -579,12 +595,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Expandir partes da ferramenta de edição",
   "settings.general.row.editToolPartsExpanded.description":
     "Mostrar partes das ferramentas de edição, escrita e patch expandidas por padrão na linha do tempo",
-  "settings.general.row.wayland.title": "Usar Wayland nativo",
-  "settings.general.row.wayland.description": "Desabilitar fallback X11 no Wayland. Requer reinicialização.",
-  "settings.general.row.wayland.tooltip":
-    "No Linux com monitores de taxas de atualização mistas, Wayland nativo pode ser mais estável.",
+  "settings.general.row.pinchZoom.title": "Pinçar para ampliar",
+  "settings.general.row.pinchZoom.description":
+    "Permitir ampliar com o gesto de pinça no trackpad e com Ctrl e rolagem",
   "settings.general.row.releaseNotes.title": "Notas da versão",
   "settings.general.row.releaseNotes.description": 'Mostrar pop-ups de "Novidades" após atualizações',
+  "settings.general.background.title": "Segundo plano",
+  "settings.general.background.description": "O que o Vector faz quando você fecha a última janela.",
+  "settings.general.background.row.title": "Continuar em segundo plano",
+  "settings.general.background.option.auto": "Automático",
+  "settings.general.background.option.always": "Sempre continuar em execução",
+  "settings.general.background.option.never": "Nunca",
+  "settings.general.background.auto.description":
+    "O Vector continua em execução na bandeja enquanto houver uma tarefa agendada ou uma execução em andamento e depois fecha. No macOS ele continua aberto, como outros apps do Mac.",
+  "settings.general.background.always.description":
+    "O Vector continua em execução na bandeja depois que você fecha a última janela. Feche-o pela bandeja.",
+  "settings.general.background.never.description":
+    "O Vector fecha quando você fecha a última janela, mesmo com tarefas agendadas. Elas só rodam enquanto o Vector está aberto. Uma execução já em andamento termina primeiro.",
+  "settings.general.background.saveFailed": "Não foi possível salvar a configuração de segundo plano.",
   "settings.updates.row.startup.title": "Verificar atualizações ao iniciar",
   "settings.updates.row.startup.description": "Verificar atualizações automaticamente quando o Vector iniciar",
   "settings.updates.row.check.title": "Verificar atualizações",
@@ -653,6 +681,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Reproduzir som quando uma permissão for necessária",
   "settings.general.sounds.errors.title": "Erros",
   "settings.general.sounds.errors.description": "Reproduzir som quando ocorrer um erro",
+  "settings.notifications.advanced.title": "Avançado",
+  "settings.notifications.advanced.description": "Escolha quais alertas notificam você e qual som cada um toca.",
+  "settings.notifications.advanced.permissions.title": "Notificações de permissão",
+  "settings.notifications.advanced.sound.agent": "Som do agente",
+  "settings.notifications.advanced.sound.permissions": "Som de permissão",
+  "settings.notifications.advanced.sound.errors": "Som de erro",
+  "settings.notifications.advanced.soundsOff":
+    "Os efeitos sonoros estão desligados, então nenhum alerta toca som. Ligue-os para escolher um som para cada alerta.",
   "settings.shortcuts.title": "Atalhos de teclado",
   "settings.shortcuts.reset.button": "Redefinir para padrões",
   "settings.shortcuts.reset.toast.title": "Atalhos redefinidos",
@@ -794,6 +830,7 @@ export const dict = {
 
   "app.server.unreachable": "Não foi possível conectar a {{server}}",
   "app.server.retrying": "Tentando novamente automaticamente...",
+  "app.engine.stopped": "O mecanismo do Vector parou.",
   "app.server.otherServers": "Outros servidores",
   "dialog.server.add.usernamePlaceholder": "nome de usuário",
   "dialog.server.add.passwordPlaceholder": "senha",

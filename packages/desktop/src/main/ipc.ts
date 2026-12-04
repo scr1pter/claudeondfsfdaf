@@ -78,6 +78,11 @@ import {
 } from "./windows"
 import { assertTrustedRenderer } from "./ipc-security"
 import {
+  getBackgroundModePreference,
+  parseBackgroundModePreference,
+  setBackgroundModePreference,
+} from "./background-mode"
+import {
   openPathApplicationCommand,
   openPathArguments,
   openPathCommand,
@@ -244,8 +249,6 @@ type Deps = {
   deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null> | string | null
   setDefaultServerUrl: (url: string | null) => Promise<void> | void
-  getDisplayBackend: () => Promise<string | null>
-  setDisplayBackend: (backend: string | null) => Promise<void> | void
   parseMarkdown: (markdown: string) => Promise<string> | string
   checkAppExists: (appName: string) => Promise<boolean> | boolean
   resolveAppPath: (appName: string) => Promise<string | null>
@@ -256,6 +259,8 @@ type Deps = {
   recordFatalRendererError: (error: FatalRendererError) => Promise<void> | void
   getUsageSharing: () => boolean
   setUsageSharing: (enabled: boolean) => void
+  backgroundModeChanged: () => void
+  hasTray: () => boolean
 }
 
 // A research browser's key: its run and its agent's session, as the bridge validated them.
@@ -401,8 +406,6 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("get-default-server-url", () => deps.getDefaultServerUrl())
   handle("set-default-server-url", (_event: IpcMainInvokeEvent, url: string | null) => deps.setDefaultServerUrl(url))
-  handle("get-display-backend", () => deps.getDisplayBackend())
-  handle("set-display-backend", (_event: IpcMainInvokeEvent, backend: string | null) => deps.setDisplayBackend(backend))
   handle("parse-markdown", (_event: IpcMainInvokeEvent, markdown: string) => deps.parseMarkdown(markdown))
   handle("check-app-exists", (_event: IpcMainInvokeEvent, value: unknown) => {
     const application = requireOpenPathApplication(value)
@@ -1172,6 +1175,15 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("get-usage-sharing", () => deps.getUsageSharing())
   handle("set-usage-sharing", (_event: IpcMainInvokeEvent, enabled: boolean) => deps.setUsageSharing(enabled === true))
+  // Without a tray, Vector does what it did before background mode whatever the choice (window-all-closed in index.ts),
+  // so there is no choice to offer.
+  handle("get-background-mode", () => (deps.hasTray() ? getBackgroundModePreference() : undefined))
+  handle("set-background-mode", async (_event: IpcMainInvokeEvent, value: unknown) => {
+    const preference = parseBackgroundModePreference(value)
+    if (!preference) throw new Error("Vector rejected an unknown background mode.")
+    await setBackgroundModePreference(preference)
+    deps.backgroundModeChanged()
+  })
   handle("get-pinch-zoom-enabled", () => getPinchZoomEnabled())
   handle("set-pinch-zoom-enabled", (_event: IpcMainInvokeEvent, enabled: boolean) => {
     setPinchZoomEnabled(enabled)

@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Permissions",
   "command.category.workspace": "Espace de travail",
   "command.category.settings": "Paramètres",
+  "command.category.app": "Application",
+  "command.window.new": "Nouvelle fenêtre",
+  "command.app.restart": "Redémarrer Vector",
   "theme.scheme.system": "Système",
   "theme.scheme.light": "Clair",
   "theme.scheme.dark": "Sombre",
@@ -277,6 +280,19 @@ export const dict = {
   "mcp.status.failed": "échoué",
   "mcp.status.needs_auth": "nécessite auth",
   "mcp.auth.clickToAuthenticate": "Cliquez pour vous authentifier",
+  "mcp.signIn.title": "Se connecter à {{name}}",
+  "mcp.signIn.steps":
+    "Vector a ouvert la page de connexion dans votre navigateur. Après votre accord, le navigateur affiche une page qui ne se charge pas, car le moteur de Vector tourne sur un autre ordinateur. Copiez l'adresse complète de cette page depuis la barre d'adresse et collez-la ici.",
+  "mcp.signIn.field": "Adresse de la page qui ne s'est pas chargée",
+  "mcp.signIn.openAgain": "Rouvrir la page de connexion",
+  "mcp.signIn.finish": "Terminer la connexion",
+  "mcp.signIn.problem.invalid":
+    "Ce n'est pas une adresse web. Collez l'adresse complète depuis la barre d'adresse du navigateur.",
+  "mcp.signIn.problem.declined": "La connexion n'a pas été approuvée. Rouvrez la page de connexion pour réessayer.",
+  "mcp.signIn.problem.missing":
+    "Cette adresse ne contient pas de code de connexion. Collez l'adresse de la page où le navigateur est allé après votre accord.",
+  "mcp.signIn.problem.state":
+    "Cette adresse provient d'une autre connexion. Rouvrez la page de connexion et collez l'adresse la plus récente.",
   "mcp.status.disabled": "désactivé",
   "dialog.fork.empty": "Aucun message à partir duquel bifurquer",
   "dialog.directory.search.placeholder": "Rechercher des dossiers",
@@ -586,12 +602,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Développer les parties de l'outil edit",
   "settings.general.row.editToolPartsExpanded.description":
     "Afficher les parties des outils edit, write et patch développées par défaut dans la chronologie",
-  "settings.general.row.wayland.title": "Utiliser Wayland natif",
-  "settings.general.row.wayland.description": "Désactiver le repli X11 sur Wayland. Nécessite un redémarrage.",
-  "settings.general.row.wayland.tooltip":
-    "Sur Linux avec des moniteurs à taux de rafraîchissement mixte, Wayland natif peut être plus stable.",
+  "settings.general.row.pinchZoom.title": "Pincer pour zoomer",
+  "settings.general.row.pinchZoom.description":
+    "Autoriser le zoom par pincement sur le pavé tactile et avec Ctrl et le défilement",
   "settings.general.row.releaseNotes.title": "Notes de version",
   "settings.general.row.releaseNotes.description": 'Afficher des pop-ups "Quoi de neuf" après les mises à jour',
+  "settings.general.background.title": "Arrière-plan",
+  "settings.general.background.description": "Ce que fait Vector quand vous fermez sa dernière fenêtre.",
+  "settings.general.background.row.title": "Continuer en arrière-plan",
+  "settings.general.background.option.auto": "Automatique",
+  "settings.general.background.option.always": "Toujours continuer",
+  "settings.general.background.option.never": "Jamais",
+  "settings.general.background.auto.description":
+    "Vector reste actif dans la zone de notification tant qu'une tâche planifiée est prévue ou qu'une exécution est en cours, puis se ferme. Sur macOS, il reste ouvert, comme les autres apps Mac.",
+  "settings.general.background.always.description":
+    "Vector reste actif dans la zone de notification après la fermeture de sa dernière fenêtre. Quittez-le depuis la zone de notification.",
+  "settings.general.background.never.description":
+    "Vector se ferme quand vous fermez sa dernière fenêtre, même si des tâches planifiées sont prévues. Elles ne s'exécutent que lorsque Vector est ouvert. Une exécution déjà en cours se termine d'abord.",
+  "settings.general.background.saveFailed": "Impossible d'enregistrer le réglage d'arrière-plan.",
   "settings.updates.row.startup.title": "Vérifier les mises à jour au démarrage",
   "settings.updates.row.startup.description": "Vérifier automatiquement les mises à jour au lancement d'Vector",
   "settings.updates.row.check.title": "Vérifier les mises à jour",
@@ -660,6 +688,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Jouer un son lorsqu'une permission est requise",
   "settings.general.sounds.errors.title": "Erreurs",
   "settings.general.sounds.errors.description": "Jouer un son lorsqu'une erreur se produit",
+  "settings.notifications.advanced.title": "Avancé",
+  "settings.notifications.advanced.description": "Choisissez quelles alertes vous notifient et quel son chacune joue.",
+  "settings.notifications.advanced.permissions.title": "Notifications d'autorisation",
+  "settings.notifications.advanced.sound.agent": "Son de l'agent",
+  "settings.notifications.advanced.sound.permissions": "Son des autorisations",
+  "settings.notifications.advanced.sound.errors": "Son des erreurs",
+  "settings.notifications.advanced.soundsOff":
+    "Les effets sonores sont désactivés, donc aucune alerte ne joue de son. Activez-les pour choisir un son pour chaque alerte.",
   "settings.shortcuts.title": "Raccourcis clavier",
   "settings.shortcuts.reset.button": "Rétablir les défauts",
   "settings.shortcuts.reset.toast.title": "Raccourcis réinitialisés",
@@ -802,6 +838,7 @@ export const dict = {
 
   "app.server.unreachable": "Impossible de joindre {{server}}",
   "app.server.retrying": "Nouvelle tentative automatique...",
+  "app.engine.stopped": "Le moteur de Vector s'est arrêté.",
   "app.server.otherServers": "Autres serveurs",
   "dialog.server.add.usernamePlaceholder": "nom d'utilisateur",
   "dialog.server.add.passwordPlaceholder": "mot de passe",

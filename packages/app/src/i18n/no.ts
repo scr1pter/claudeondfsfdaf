@@ -17,6 +17,9 @@ export const dict = {
   "command.category.permissions": "Tillatelser",
   "command.category.workspace": "Arbeidsområde",
   "command.category.settings": "Innstillinger",
+  "command.category.app": "App",
+  "command.window.new": "Nytt vindu",
+  "command.app.restart": "Start Vector på nytt",
 
   "theme.scheme.system": "System",
   "theme.scheme.light": "Lys",
@@ -299,6 +302,18 @@ export const dict = {
   "mcp.status.failed": "mislyktes",
   "mcp.status.needs_auth": "trenger autentisering",
   "mcp.auth.clickToAuthenticate": "Klikk for å autentisere",
+  "mcp.signIn.title": "Logg på {{name}}",
+  "mcp.signIn.steps":
+    "Vector åpnet påloggingssiden i nettleseren. Når du har godkjent, går nettleseren til en side som ikke lastes, fordi Vectors motor kjører på en annen datamaskin. Kopier hele adressen til den siden fra adressefeltet, og lim den inn her.",
+  "mcp.signIn.field": "Adressen til siden som ikke ble lastet",
+  "mcp.signIn.openAgain": "Åpne påloggingssiden igjen",
+  "mcp.signIn.finish": "Fullfør pålogging",
+  "mcp.signIn.problem.invalid": "Dette er ikke en nettadresse. Lim inn hele adressen fra nettleserens adressefelt.",
+  "mcp.signIn.problem.declined": "Påloggingen ble ikke godkjent. Åpne påloggingssiden igjen for å prøve på nytt.",
+  "mcp.signIn.problem.missing":
+    "Denne adressen har ingen påloggingskode. Lim inn adressen til siden nettleseren gikk til etter at du godkjente.",
+  "mcp.signIn.problem.state":
+    "Denne adressen er fra en annen pålogging. Åpne påloggingssiden igjen, og lim inn den nyeste adressen.",
   "mcp.status.disabled": "deaktivert",
 
   "dialog.fork.empty": "Ingen meldinger å forgrene fra",
@@ -638,13 +653,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Utvid edit-verktøydeler",
   "settings.general.row.editToolPartsExpanded.description":
     "Vis edit-, write- og patch-verktøydeler utvidet som standard i tidslinjen",
-  "settings.general.row.wayland.title": "Bruk innebygd Wayland",
-  "settings.general.row.wayland.description": "Deaktiver X11-fallback på Wayland. Krever omstart.",
-  "settings.general.row.wayland.tooltip":
-    "På Linux med skjermer med blandet oppdateringsfrekvens kan innebygd Wayland være mer stabilt.",
+  "settings.general.row.pinchZoom.title": "Knip for å zoome",
+  "settings.general.row.pinchZoom.description": "Tillat zoom med knipebevegelse på styreflaten og Ctrl-rulling",
 
   "settings.general.row.releaseNotes.title": "Utgivelsesnotater",
   "settings.general.row.releaseNotes.description": 'Vis "Hva er nytt"-vinduer etter oppdateringer',
+  "settings.general.background.title": "Bakgrunn",
+  "settings.general.background.description": "Hva Vector gjør når du lukker det siste vinduet.",
+  "settings.general.background.row.title": "Fortsett i bakgrunnen",
+  "settings.general.background.option.auto": "Automatisk",
+  "settings.general.background.option.always": "Kjør alltid videre",
+  "settings.general.background.option.never": "Aldri",
+  "settings.general.background.auto.description":
+    "Vector kjører videre i systemstatusfeltet så lenge en planlagt oppgave er satt opp eller en kjøring pågår, og avslutter deretter. På macOS forblir det åpent som andre Mac-apper.",
+  "settings.general.background.always.description":
+    "Vector kjører videre i systemstatusfeltet etter at du har lukket det siste vinduet. Avslutt det fra systemstatusfeltet.",
+  "settings.general.background.never.description":
+    "Vector avslutter når du lukker det siste vinduet, også med planlagte oppgaver. De kjører bare mens Vector er åpent. En kjøring som allerede pågår, fullføres først.",
+  "settings.general.background.saveFailed": "Kunne ikke lagre bakgrunnsinnstillingen.",
 
   "settings.updates.row.startup.title": "Se etter oppdateringer ved oppstart",
   "settings.updates.row.startup.description": "Se automatisk etter oppdateringer når Vector starter",
@@ -715,6 +741,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Spill av lyd når en tillatelse er påkrevd",
   "settings.general.sounds.errors.title": "Feil",
   "settings.general.sounds.errors.description": "Spill av lyd når det oppstår en feil",
+  "settings.notifications.advanced.title": "Avansert",
+  "settings.notifications.advanced.description":
+    "Velg hvilke varsler som gir deg beskjed, og hvilken lyd hvert varsel spiller.",
+  "settings.notifications.advanced.permissions.title": "Varsler om tillatelser",
+  "settings.notifications.advanced.sound.agent": "Agentlyd",
+  "settings.notifications.advanced.sound.permissions": "Tillatelseslyd",
+  "settings.notifications.advanced.sound.errors": "Feillyd",
+  "settings.notifications.advanced.soundsOff":
+    "Lydeffekter er slått av, så ingen varsler spiller lyd. Slå dem på for å velge en lyd for hvert varsel.",
 
   "settings.shortcuts.title": "Tastatursnarveier",
   "settings.shortcuts.reset.button": "Tilbakestill til standard",
@@ -864,6 +899,7 @@ export const dict = {
 
   "app.server.unreachable": "Kunne ikke nå {{server}}",
   "app.server.retrying": "Prøver på nytt automatisk...",
+  "app.engine.stopped": "Vectors motor stoppet.",
   "app.server.otherServers": "Andre servere",
   "dialog.server.add.usernamePlaceholder": "brukernavn",
   "dialog.server.add.passwordPlaceholder": "passord",

@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "権限",
   "command.category.workspace": "ワークスペース",
   "command.category.settings": "設定",
+  "command.category.app": "アプリ",
+  "command.window.new": "新しいウィンドウ",
+  "command.app.restart": "Vector を再起動",
   "theme.scheme.system": "システム",
   "theme.scheme.light": "ライト",
   "theme.scheme.dark": "ダーク",
@@ -276,6 +279,20 @@ export const dict = {
   "mcp.status.failed": "失敗",
   "mcp.status.needs_auth": "認証が必要",
   "mcp.auth.clickToAuthenticate": "クリックして認証",
+  "mcp.signIn.title": "{{name}} にサインイン",
+  "mcp.signIn.steps":
+    "Vector がブラウザでサインインページを開きました。承認すると、Vector のエンジンが別のコンピューターで動いているため、ブラウザは読み込まれないページに移動します。そのページの完全なアドレスをアドレスバーからコピーして、ここに貼り付けてください。",
+  "mcp.signIn.field": "読み込まれなかったページのアドレス",
+  "mcp.signIn.openAgain": "サインインページをもう一度開く",
+  "mcp.signIn.finish": "サインインを完了",
+  "mcp.signIn.problem.invalid":
+    "これはウェブアドレスではありません。ブラウザのアドレスバーから完全なアドレスを貼り付けてください。",
+  "mcp.signIn.problem.declined":
+    "サインインは承認されませんでした。もう一度試すには、サインインページをもう一度開いてください。",
+  "mcp.signIn.problem.missing":
+    "このアドレスにはサインインコードがありません。承認後にブラウザが移動したページのアドレスを貼り付けてください。",
+  "mcp.signIn.problem.state":
+    "このアドレスは別のサインインのものです。サインインページをもう一度開き、最新のアドレスを貼り付けてください。",
   "mcp.status.disabled": "無効",
   "dialog.fork.empty": "フォーク元のメッセージがありません",
   "dialog.directory.search.placeholder": "フォルダを検索",
@@ -577,12 +594,23 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "edit ツールパーツを展開",
   "settings.general.row.editToolPartsExpanded.description":
     "タイムラインで edit、write、patch ツールパーツをデフォルトで展開して表示します",
-  "settings.general.row.wayland.title": "ネイティブWaylandを使用",
-  "settings.general.row.wayland.description": "WaylandでのX11フォールバックを無効にします。再起動が必要です。",
-  "settings.general.row.wayland.tooltip":
-    "リフレッシュレートが混在するモニターを使用しているLinuxでは、ネイティブWaylandの方が安定する場合があります。",
+  "settings.general.row.pinchZoom.title": "ピンチでズーム",
+  "settings.general.row.pinchZoom.description": "トラックパッドのピンチ操作と Ctrl + スクロールでのズームを許可します",
   "settings.general.row.releaseNotes.title": "リリースノート",
   "settings.general.row.releaseNotes.description": "アップデート後に「新機能」ポップアップを表示",
+  "settings.general.background.title": "バックグラウンド",
+  "settings.general.background.description": "最後のウィンドウを閉じたときの Vector の動作。",
+  "settings.general.background.row.title": "バックグラウンドで実行を続ける",
+  "settings.general.background.option.auto": "自動",
+  "settings.general.background.option.always": "常に実行を続ける",
+  "settings.general.background.option.never": "しない",
+  "settings.general.background.auto.description":
+    "予定されたタスクがあるか実行中の処理がある間、Vector はトレイで実行を続け、その後終了します。macOS では他の Mac アプリと同じく開いたままになります。",
+  "settings.general.background.always.description":
+    "最後のウィンドウを閉じた後も Vector はトレイで実行を続けます。終了するにはトレイから終了してください。",
+  "settings.general.background.never.description":
+    "予定されたタスクがあっても、最後のウィンドウを閉じると Vector は終了します。タスクは Vector が開いている間だけ実行されます。実行中の処理は先に完了します。",
+  "settings.general.background.saveFailed": "バックグラウンドの設定を保存できませんでした。",
   "settings.updates.row.startup.title": "起動時にアップデートを確認",
   "settings.updates.row.startup.description": "Vector の起動時に自動でアップデートを確認します",
   "settings.updates.row.check.title": "アップデートを確認",
@@ -650,6 +678,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "権限が必要な場合に音を再生します",
   "settings.general.sounds.errors.title": "エラー",
   "settings.general.sounds.errors.description": "エラーが発生した場合に音を再生します",
+  "settings.notifications.advanced.title": "詳細",
+  "settings.notifications.advanced.description": "どの通知を受け取るか、それぞれでどの音を鳴らすかを選びます。",
+  "settings.notifications.advanced.permissions.title": "権限の通知",
+  "settings.notifications.advanced.sound.agent": "エージェントの音",
+  "settings.notifications.advanced.sound.permissions": "権限の音",
+  "settings.notifications.advanced.sound.errors": "エラーの音",
+  "settings.notifications.advanced.soundsOff":
+    "効果音がオフのため、どの通知も音を鳴らしません。オンにすると通知ごとに音を選べます。",
   "settings.shortcuts.title": "キーボードショートカット",
   "settings.shortcuts.reset.button": "デフォルトにリセット",
   "settings.shortcuts.reset.toast.title": "ショートカットをリセットしました",
@@ -790,6 +826,7 @@ export const dict = {
 
   "app.server.unreachable": "{{server}} に到達できませんでした",
   "app.server.retrying": "自動的に再試行中...",
+  "app.engine.stopped": "Vector のエンジンが停止しました。",
   "app.server.otherServers": "その他のサーバー",
   "dialog.server.add.usernamePlaceholder": "ユーザー名",
   "dialog.server.add.passwordPlaceholder": "パスワード",

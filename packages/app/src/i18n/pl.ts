@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Uprawnienia",
   "command.category.workspace": "Przestrzeń robocza",
   "command.category.settings": "Ustawienia",
+  "command.category.app": "Aplikacja",
+  "command.window.new": "Nowe okno",
+  "command.app.restart": "Uruchom ponownie Vector",
   "theme.scheme.system": "Systemowy",
   "theme.scheme.light": "Jasny",
   "theme.scheme.dark": "Ciemny",
@@ -277,6 +280,19 @@ export const dict = {
   "mcp.status.failed": "niepowodzenie",
   "mcp.status.needs_auth": "wymaga autoryzacji",
   "mcp.auth.clickToAuthenticate": "Kliknij, aby się uwierzytelnić",
+  "mcp.signIn.title": "Zaloguj się do {{name}}",
+  "mcp.signIn.steps":
+    "Vector otworzył stronę logowania w przeglądarce. Po zatwierdzeniu przeglądarka przejdzie na stronę, która się nie wczyta, ponieważ silnik Vectora działa na innym komputerze. Skopiuj pełny adres tej strony z paska adresu i wklej go tutaj.",
+  "mcp.signIn.field": "Adres strony, która się nie wczytała",
+  "mcp.signIn.openAgain": "Otwórz ponownie stronę logowania",
+  "mcp.signIn.finish": "Dokończ logowanie",
+  "mcp.signIn.problem.invalid": "To nie jest adres internetowy. Wklej pełny adres z paska adresu przeglądarki.",
+  "mcp.signIn.problem.declined":
+    "Logowanie nie zostało zatwierdzone. Otwórz ponownie stronę logowania, aby spróbować jeszcze raz.",
+  "mcp.signIn.problem.missing":
+    "Ten adres nie zawiera kodu logowania. Wklej adres strony, na którą przeglądarka przeszła po zatwierdzeniu.",
+  "mcp.signIn.problem.state":
+    "Ten adres pochodzi z innego logowania. Otwórz ponownie stronę logowania i wklej najnowszy adres.",
   "mcp.status.disabled": "wyłączone",
   "dialog.fork.empty": "Brak wiadomości do rozwidlenia",
   "dialog.directory.search.placeholder": "Szukaj folderów",
@@ -577,12 +593,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Rozwijaj elementy narzędzia edit",
   "settings.general.row.editToolPartsExpanded.description":
     "Domyślnie pokazuj rozwinięte elementy narzędzi edit, write i patch na osi czasu",
-  "settings.general.row.wayland.title": "Użyj natywnego Wayland",
-  "settings.general.row.wayland.description": "Wyłącz fallback X11 na Wayland. Wymaga restartu.",
-  "settings.general.row.wayland.tooltip":
-    "Na Linuxie z monitorami o różnym odświeżaniu, natywny Wayland może być bardziej stabilny.",
+  "settings.general.row.pinchZoom.title": "Powiększanie gestem szczypania",
+  "settings.general.row.pinchZoom.description":
+    "Zezwalaj na powiększanie gestem szczypania na gładziku i przewijaniem z Ctrl",
   "settings.general.row.releaseNotes.title": "Informacje o wydaniu",
   "settings.general.row.releaseNotes.description": 'Pokazuj wyskakujące okna "Co nowego" po aktualizacjach',
+  "settings.general.background.title": "Tło",
+  "settings.general.background.description": "Co robi Vector, gdy zamkniesz jego ostatnie okno.",
+  "settings.general.background.row.title": "Działaj dalej w tle",
+  "settings.general.background.option.auto": "Automatycznie",
+  "settings.general.background.option.always": "Zawsze działaj",
+  "settings.general.background.option.never": "Nigdy",
+  "settings.general.background.auto.description":
+    "Vector działa dalej w zasobniku, dopóki jest zaplanowane zadanie lub trwa uruchomienie, a potem się zamyka. W macOS pozostaje otwarty, jak inne aplikacje Mac.",
+  "settings.general.background.always.description":
+    "Vector działa dalej w zasobniku po zamknięciu ostatniego okna. Zamknij go z zasobnika.",
+  "settings.general.background.never.description":
+    "Vector zamyka się po zamknięciu ostatniego okna, nawet gdy są zaplanowane zadania. Działają one tylko wtedy, gdy Vector jest otwarty. Trwające uruchomienie najpierw się zakończy.",
+  "settings.general.background.saveFailed": "Nie udało się zapisać ustawienia pracy w tle.",
   "settings.updates.row.startup.title": "Sprawdzaj aktualizacje przy uruchomieniu",
   "settings.updates.row.startup.description": "Automatycznie sprawdzaj aktualizacje podczas uruchamiania Vector",
   "settings.updates.row.check.title": "Sprawdź aktualizacje",
@@ -651,6 +679,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Odtwórz dźwięk, gdy wymagane jest uprawnienie",
   "settings.general.sounds.errors.title": "Błędy",
   "settings.general.sounds.errors.description": "Odtwórz dźwięk, gdy wystąpi błąd",
+  "settings.notifications.advanced.title": "Zaawansowane",
+  "settings.notifications.advanced.description":
+    "Wybierz, które alerty wysyłają powiadomienia i jaki dźwięk odtwarza każdy z nich.",
+  "settings.notifications.advanced.permissions.title": "Powiadomienia o uprawnieniach",
+  "settings.notifications.advanced.sound.agent": "Dźwięk agenta",
+  "settings.notifications.advanced.sound.permissions": "Dźwięk uprawnień",
+  "settings.notifications.advanced.sound.errors": "Dźwięk błędów",
+  "settings.notifications.advanced.soundsOff":
+    "Efekty dźwiękowe są wyłączone, więc żaden alert nie odtwarza dźwięku. Włącz je, aby wybrać dźwięk dla każdego alertu.",
   "settings.shortcuts.title": "Skróty klawiszowe",
   "settings.shortcuts.reset.button": "Przywróć domyślne",
   "settings.shortcuts.reset.toast.title": "Zresetowano skróty",
@@ -791,6 +828,7 @@ export const dict = {
 
   "app.server.unreachable": "Nie można połączyć z {{server}}",
   "app.server.retrying": "Ponawianie automatycznie...",
+  "app.engine.stopped": "Silnik Vectora się zatrzymał.",
   "app.server.otherServers": "Inne serwery",
   "dialog.server.add.usernamePlaceholder": "nazwa użytkownika",
   "dialog.server.add.passwordPlaceholder": "hasło",

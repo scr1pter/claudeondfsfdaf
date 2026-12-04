@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "สิทธิ์",
   "command.category.workspace": "พื้นที่ทำงาน",
   "command.category.settings": "การตั้งค่า",
+  "command.category.app": "แอป",
+  "command.window.new": "หน้าต่างใหม่",
+  "command.app.restart": "รีสตาร์ท Vector",
 
   "theme.scheme.system": "ระบบ",
   "theme.scheme.light": "สว่าง",
@@ -295,6 +298,17 @@ export const dict = {
   "mcp.status.failed": "ล้มเหลว",
   "mcp.status.needs_auth": "ต้องการการตรวจสอบสิทธิ์",
   "mcp.auth.clickToAuthenticate": "คลิกเพื่อยืนยันตัวตน",
+  "mcp.signIn.title": "ลงชื่อเข้าใช้ {{name}}",
+  "mcp.signIn.steps":
+    "Vector เปิดหน้าลงชื่อเข้าใช้ในเบราว์เซอร์ของคุณแล้ว หลังจากคุณอนุมัติ เบราว์เซอร์จะไปยังหน้าที่โหลดไม่ได้ เพราะเอนจินของ Vector ทำงานอยู่บนคอมพิวเตอร์อีกเครื่อง คัดลอกที่อยู่เต็มของหน้านั้นจากแถบที่อยู่แล้ววางที่นี่",
+  "mcp.signIn.field": "ที่อยู่ของหน้าที่โหลดไม่ได้",
+  "mcp.signIn.openAgain": "เปิดหน้าลงชื่อเข้าใช้อีกครั้ง",
+  "mcp.signIn.finish": "ลงชื่อเข้าใช้ให้เสร็จ",
+  "mcp.signIn.problem.invalid": "นี่ไม่ใช่ที่อยู่เว็บ วางที่อยู่เต็มจากแถบที่อยู่ของเบราว์เซอร์",
+  "mcp.signIn.problem.declined": "การลงชื่อเข้าใช้ไม่ได้รับการอนุมัติ เปิดหน้าลงชื่อเข้าใช้อีกครั้งเพื่อลองใหม่",
+  "mcp.signIn.problem.missing": "ที่อยู่นี้ไม่มีรหัสลงชื่อเข้าใช้ วางที่อยู่ของหน้าที่เบราว์เซอร์ไปหลังจากคุณอนุมัติ",
+  "mcp.signIn.problem.state":
+    "ที่อยู่นี้มาจากการลงชื่อเข้าใช้ครั้งอื่น เปิดหน้าลงชื่อเข้าใช้อีกครั้งแล้ววางที่อยู่ล่าสุด",
   "mcp.status.disabled": "ปิดใช้งาน",
 
   "dialog.fork.empty": "ไม่มีข้อความให้แตกแขนง",
@@ -630,12 +644,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "ขยายส่วนเครื่องมือ edit",
   "settings.general.row.editToolPartsExpanded.description":
     "แสดงส่วนเครื่องมือ edit, write และ patch แบบขยายตามค่าเริ่มต้นในไทม์ไลน์",
-  "settings.general.row.wayland.title": "ใช้ Wayland แบบเนทีฟ",
-  "settings.general.row.wayland.description": "ปิดใช้งาน X11 fallback บน Wayland ต้องรีสตาร์ท",
-  "settings.general.row.wayland.tooltip": "บน Linux ที่มีจอภาพรีเฟรชเรตแบบผสม Wayland แบบเนทีฟอาจเสถียรกว่า",
+  "settings.general.row.pinchZoom.title": "บีบเพื่อซูม",
+  "settings.general.row.pinchZoom.description": "อนุญาตให้ซูมด้วยการบีบบนแทร็กแพดและการเลื่อนพร้อมกด Ctrl",
 
   "settings.general.row.releaseNotes.title": "บันทึกการอัปเดต",
   "settings.general.row.releaseNotes.description": "แสดงป๊อปอัพ What's New หลังจากอัปเดต",
+  "settings.general.background.title": "เบื้องหลัง",
+  "settings.general.background.description": "สิ่งที่ Vector ทำเมื่อคุณปิดหน้าต่างสุดท้าย",
+  "settings.general.background.row.title": "ทำงานต่อในเบื้องหลัง",
+  "settings.general.background.option.auto": "อัตโนมัติ",
+  "settings.general.background.option.always": "ทำงานต่อเสมอ",
+  "settings.general.background.option.never": "ไม่เลย",
+  "settings.general.background.auto.description":
+    "Vector ทำงานต่อในถาดระบบตราบใดที่มีงานที่ตั้งเวลาไว้หรือมีการรันที่กำลังดำเนินอยู่ แล้วจึงปิด บน macOS จะเปิดค้างไว้เหมือนแอป Mac อื่น ๆ",
+  "settings.general.background.always.description":
+    "Vector ทำงานต่อในถาดระบบหลังจากคุณปิดหน้าต่างสุดท้าย ปิดได้จากถาดระบบ",
+  "settings.general.background.never.description":
+    "Vector จะปิดเมื่อคุณปิดหน้าต่างสุดท้าย แม้มีงานที่ตั้งเวลาไว้ งานเหล่านั้นจะทำงานเฉพาะขณะที่ Vector เปิดอยู่ การรันที่กำลังดำเนินอยู่จะเสร็จก่อน",
+  "settings.general.background.saveFailed": "บันทึกการตั้งค่าเบื้องหลังไม่ได้",
 
   "settings.updates.row.startup.title": "ตรวจสอบการอัปเดตเมื่อเริ่มต้น",
   "settings.updates.row.startup.description": "ตรวจสอบการอัปเดตโดยอัตโนมัติเมื่อ Vector เปิดใช้งาน",
@@ -706,6 +732,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "เล่นเสียงเมื่อต้องการสิทธิ์",
   "settings.general.sounds.errors.title": "ข้อผิดพลาด",
   "settings.general.sounds.errors.description": "เล่นเสียงเมื่อเกิดข้อผิดพลาด",
+  "settings.notifications.advanced.title": "ขั้นสูง",
+  "settings.notifications.advanced.description": "เลือกว่าการแจ้งเตือนใดจะแจ้งคุณ และแต่ละรายการเล่นเสียงใด",
+  "settings.notifications.advanced.permissions.title": "การแจ้งเตือนสิทธิ์",
+  "settings.notifications.advanced.sound.agent": "เสียงของเอเจนต์",
+  "settings.notifications.advanced.sound.permissions": "เสียงขอสิทธิ์",
+  "settings.notifications.advanced.sound.errors": "เสียงข้อผิดพลาด",
+  "settings.notifications.advanced.soundsOff":
+    "เอฟเฟกต์เสียงปิดอยู่ จึงไม่มีการแจ้งเตือนใดเล่นเสียง เปิดเพื่อเลือกเสียงสำหรับการแจ้งเตือนแต่ละรายการ",
 
   "settings.shortcuts.title": "ทางลัดแป้นพิมพ์",
   "settings.shortcuts.reset.button": "รีเซ็ตเป็นค่าเริ่มต้น",
@@ -853,6 +887,7 @@ export const dict = {
 
   "app.server.unreachable": "ไม่สามารถติดต่อ {{server}}",
   "app.server.retrying": "กำลังลองใหม่โดยอัตโนมัติ...",
+  "app.engine.stopped": "เอนจินของ Vector หยุดทำงาน",
   "app.server.otherServers": "เซิร์ฟเวอร์อื่น ๆ",
   "dialog.server.add.usernamePlaceholder": "ชื่อผู้ใช้",
   "dialog.server.add.passwordPlaceholder": "รหัสผ่าน",

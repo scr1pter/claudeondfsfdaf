@@ -3,6 +3,7 @@ import {
   clearQuitRequest,
   decideBackgroundMode,
   isQuitRequested,
+  parseBackgroundModePreference,
   requestQuit,
   type BackgroundModePreference,
 } from "./background-mode"
@@ -197,5 +198,16 @@ describe("quit intent", () => {
     expect(isQuitRequested()).toBe(true)
     clearQuitRequest()
     expect(isQuitRequested()).toBe(false)
+  })
+})
+
+describe("the preference Settings saves", () => {
+  test("only the three choices pass; anything else a renderer sends is refused", () => {
+    expect(parseBackgroundModePreference("auto")).toBe("auto")
+    expect(parseBackgroundModePreference("always")).toBe("always")
+    expect(parseBackgroundModePreference("never")).toBe("never")
+    for (const value of ["ALWAYS", " never", "", "off", 1, true, null, undefined, {}, ["auto"]]) {
+      expect(parseBackgroundModePreference(value)).toBeUndefined()
+    }
   })
 })

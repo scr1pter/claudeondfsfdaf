@@ -195,8 +195,6 @@ const api: ElectronAPI = {
   deepLinksHandled: (urls) => ipcRenderer.send("deep-links-handled", urls),
   getDefaultServerUrl: () => ipcRenderer.invoke("get-default-server-url"),
   setDefaultServerUrl: (url) => ipcRenderer.invoke("set-default-server-url", url),
-  getDisplayBackend: () => ipcRenderer.invoke("get-display-backend"),
-  setDisplayBackend: (backend) => ipcRenderer.invoke("set-display-backend", backend),
   parseMarkdownCommand: (markdown) => ipcRenderer.invoke("parse-markdown", markdown),
   checkAppExists: (appName) => ipcRenderer.invoke("check-app-exists", appName),
   pathExists: (path) => ipcRenderer.invoke("path-exists", path),
@@ -257,6 +255,11 @@ const api: ElectronAPI = {
     ipcRenderer.on("computer-screenshots-removed", handler)
     return () => ipcRenderer.removeListener("computer-screenshots-removed", handler)
   },
+  onEngineExited: (cb) => {
+    const handler = () => cb()
+    ipcRenderer.on("engine-exited", handler)
+    return () => ipcRenderer.removeListener("engine-exited", handler)
+  },
 
   openDirectoryPicker: (opts) => ipcRenderer.invoke("open-directory-picker", opts),
   openFilePicker: (opts) => ipcRenderer.invoke("open-file-picker", opts),
@@ -278,6 +281,8 @@ const api: ElectronAPI = {
   setZoomFactor: (factor) => ipcRenderer.invoke("set-zoom-factor", factor),
   getUsageSharing: () => ipcRenderer.invoke("get-usage-sharing"),
   setUsageSharing: (enabled) => ipcRenderer.invoke("set-usage-sharing", enabled),
+  getBackgroundMode: () => ipcRenderer.invoke("get-background-mode"),
+  setBackgroundMode: (mode) => ipcRenderer.invoke("set-background-mode", mode),
   getPinchZoomEnabled: () => ipcRenderer.invoke("get-pinch-zoom-enabled"),
   setPinchZoomEnabled: (enabled) => ipcRenderer.invoke("set-pinch-zoom-enabled", enabled),
   onPinchZoomEnabledChanged: (cb) => {

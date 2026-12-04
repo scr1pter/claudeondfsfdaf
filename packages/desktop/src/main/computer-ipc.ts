@@ -2,7 +2,7 @@ import { Option, Schema } from "effect"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import { ComputerScreenshotHistory } from "@vectordevai/app/computer/screenshot-history"
-import { isComputerOverlay } from "./computer-overlay-registry"
+import { broadcastToTrustedWindows, type TrustedWindow } from "./trusted-broadcast"
 import { settingsToWire, type ComputerSettingsWire } from "./computer-wire"
 
 type Status = Awaited<ReturnType<Computer.ComputerPlatform["status"]>>
@@ -119,35 +119,13 @@ export function registerComputerIpc<E>(
   add("computer-delete-screenshots", () => current().deleteScreenshots())
 }
 
-type Window = {
-  isDestroyed(): boolean
-  webContents: { isDestroyed(): boolean; getURL(): string; send(channel: string, value: unknown): void }
-}
-
-function broadcast(
-  channel: string,
-  value: unknown,
-  windows: () => readonly Window[],
-  trustedUrl: (url?: string) => boolean,
-) {
-  for (const window of windows()) {
-    try {
-      if (window.isDestroyed() || isComputerOverlay(window) || window.webContents.isDestroyed()) continue
-      if (!trustedUrl(window.webContents.getURL())) continue
-      window.webContents.send(channel, value)
-    } catch {
-      // A window closing mid-broadcast misses one message; it reads current state when it next opens.
-    }
-  }
-}
-
 /** Sends Hands state to Vector's own trusted renderer windows only: never an overlay or any other page. */
 export function broadcastComputerState(
   state: Computer.ComputerState,
-  windows: () => readonly Window[],
+  windows: () => readonly TrustedWindow[],
   trustedUrl: (url?: string) => boolean,
 ) {
-  broadcast(STATE_CHANNEL, state, windows, trustedUrl)
+  broadcastToTrustedWindows(STATE_CHANNEL, state, windows, trustedUrl)
 }
 
 /**
@@ -156,8 +134,8 @@ export function broadcastComputerState(
  */
 export function broadcastScreenshotsRemoved(
   removal: ComputerScreenshotHistory.Removal,
-  windows: () => readonly Window[],
+  windows: () => readonly TrustedWindow[],
   trustedUrl: (url?: string) => boolean,
 ) {
-  broadcast(ComputerScreenshotHistory.CHANNEL, removal, windows, trustedUrl)
+  broadcastToTrustedWindows(ComputerScreenshotHistory.CHANNEL, removal, windows, trustedUrl)
 }

@@ -443,7 +443,6 @@ export type FailureMemoryAPI = {
   clear: (projectPath: string) => Promise<FailureMemory>
 }
 
-export type LinuxDisplayBackend = "wayland" | "auto"
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
@@ -967,8 +966,6 @@ export type ElectronAPI = {
   deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null>
   setDefaultServerUrl: (url: string | null) => Promise<void>
-  getDisplayBackend: () => Promise<LinuxDisplayBackend | null>
-  setDisplayBackend: (backend: LinuxDisplayBackend | null) => Promise<void>
   parseMarkdownCommand: (markdown: string) => Promise<string>
   checkAppExists: (application: import("../main/open-path").OpenPathApplication) => Promise<boolean>
   pathExists: (path: string) => Promise<boolean>
@@ -992,6 +989,7 @@ export type ElectronAPI = {
   onComputerOpen: (cb: (href: string) => void) => () => void
   /** The built-in engine deleted computer screenshots; the app decodes the selection and refreshes its history (D23). */
   onComputerScreenshotsRemoved: (cb: (removal: unknown) => void) => () => void
+  onEngineExited: (cb: () => void) => () => void
 
   openDirectoryPicker: (opts?: {
     multiple?: boolean
@@ -1022,6 +1020,8 @@ export type ElectronAPI = {
   setZoomFactor: (factor: number) => Promise<void>
   getUsageSharing: () => Promise<boolean>
   setUsageSharing: (enabled: boolean) => Promise<void>
+  getBackgroundMode: () => Promise<import("../main/background-mode").BackgroundModePreference | undefined>
+  setBackgroundMode: (mode: import("../main/background-mode").BackgroundModePreference) => Promise<void>
   getPinchZoomEnabled: () => Promise<boolean>
   setPinchZoomEnabled: (enabled: boolean) => Promise<void>
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void
