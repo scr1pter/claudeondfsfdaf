@@ -202,7 +202,7 @@ export const choose = Effect.fn("SubagentModel.choose")(function* (i: {
     const candidate = found && providers[found.providerID]?.models[found.id]
     // A model zero data retention keeps off is not listed: say so, rather than that no such model exists.
     const off =
-      candidate || text === "small"
+      !i.zdr || candidate || text === "small"
         ? undefined
         : yield* keptOff(
             slash > 0 && !providers[parent.model.providerID]?.models[text]

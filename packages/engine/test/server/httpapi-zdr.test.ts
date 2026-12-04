@@ -265,6 +265,13 @@ describe("the zero data retention API", () => {
     expect(written()?.attested).toEqual([{ ...ANTHROPIC, attestedAt: today }])
     expect(model(body, "anthropic/claude-haiku-4-5")?.status).toBe("ready")
 
+    // The same agreement again, from another day, covers nothing new: it needs no confirm and keeps the first day.
+    const [again, kept] = await answer<Status>(
+      await send("POST", "/zdr/attestations", { attestations: [{ ...ANTHROPIC, attestedAt: "2026-01-02" }] }),
+    )
+    expect([again, kept.attested]).toEqual([200, [{ ...ANTHROPIC, attestedAt: today }]])
+    expect(written()?.attested).toEqual([{ ...ANTHROPIC, attestedAt: today }])
+
     // An agreement Vector can't read adds nothing: Google Vertex's must name the project it covers.
     const [badCode, bad] = await answer<Refusal>(
       await send("POST", "/zdr/attestations", {

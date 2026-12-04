@@ -126,11 +126,15 @@ export const zdrHandlers = HttpApiBuilder.group(InstanceHttpApi, "zdr", (handler
           `The agreement${problem.id === undefined ? "" : ` with ${problem.id}`} ${problem.problem}, so nothing was added.`,
         )
       const added = read.flatMap((item) => ("attestation" in item ? [item.attestation] : []))
+      // An agreement already recorded, on any day, keeps the day it was first added and is not added again.
+      const key = (entry: (typeof added)[number]) => JSON.stringify(omit(entry, ["attestedAt"]))
       return yield* settle(
         ZdrState.change(
           (base) => ({
             attested: [
-              ...new Map([...base.attested, ...added].map((entry) => [JSON.stringify(entry), entry])).values(),
+              ...[...base.attested, ...added]
+                .reduce((kept, entry) => (kept.has(key(entry)) ? kept : kept.set(key(entry), entry)), new Map())
+                .values(),
             ],
           }),
           ctx.payload.confirm === true,

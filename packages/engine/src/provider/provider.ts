@@ -334,7 +334,6 @@ export const BRIEF_REPLY = 512
 // models writes for a model (LocalProbe.output), so a model replies the same whether or not it was checked.
 const HOSTED_REPLY = 8_192
 
-/** The line a model's requests wait in at a model server. */
 /**
  * Zero data retention's answer for one model the providers list, decided as admission decides a route under the
  * agreements in effect: Ready when `refusal` is undefined. `context` words the refusal (ZdrCopy).
@@ -347,6 +346,7 @@ export type ZdrRoute = {
   readonly context: ZdrCopy.Context
 }
 
+/** The line a model's requests wait in at a model server. */
 export type Line = {
   /** The server's origin, which every provider pointing at it shares. */
   readonly origin: string
