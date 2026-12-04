@@ -72,3 +72,67 @@ test("the site's components and libraries carry no one's email address", async (
   expect(scanned).toBeGreaterThan(20)
   expect(found).toEqual([])
 })
+
+test("a password reset link asks for a new password on /account, and only then", async () => {
+  const user = { id: "usr_preview", email: "someone@example.com" }
+  const plain = page({ user })
+  expect(plain).not.toContain("Set a new password")
+  expect(plain).not.toContain('autoComplete="new-password"')
+  const recovering = renderToStaticMarkup(createElement(AccountPage, { preview: { user }, previewRecovery: true }))
+  expect(recovering).toContain('<h2 id="acct-new-password">Set a new password</h2>')
+  expect(recovering).toMatch(/<input id="acct-new-password-input"[^>]*type="password"[^>]*minLength="8"/i)
+  expect(recovering).toContain(">Save new password</button>")
+  // The page sets the form's state only from the code exchange's answer, never from the URL or storage.
+  const source = await Bun.file(
+    path.join(import.meta.dir, "../src/components/marketing/account/AccountPage.tsx"),
+  ).text()
+  expect(source.match(/setRecovery\(/g)).toHaveLength(1)
+  expect(source).toContain("const reset = await exchangeAccountCode(client.auth, code)")
+  expect(source).toContain("setRecovery(reset)")
+  expect(source).toContain('if (!reset && returnTo !== "/account") {')
+})
+
+test("the CLI section offers to sign out every terminal and app, and says a GitHub secret stops working", () => {
+  const html = page({ user: { id: "usr_preview", email: "someone@example.com" } })
+  expect(html).toContain('<h3 class="acct-subhead">Sign out all terminals and apps</h3>')
+  expect(html).toContain(">Sign out all terminals and apps</button>")
+  expect(html).toContain("<code>VECTOR_CLI_TOKEN</code> secret on GitHub, which then stops working in your workflows")
+  // `vector logout` revokes its token, so a copy saved as the GitHub secret stops too.
+  expect(html).toContain(
+    "<code>vector logout</code> signs out the terminal you run it in and stops its token, so a copy of that token saved as a <code>VECTOR_CLI_TOKEN</code> secret stops working too.",
+  )
+  // Nothing is signed out until the second click confirms it.
+  expect(html).not.toContain(">Sign out everywhere</button>")
+})
+
+test("only a reset link's exchange counts as a recovery, and the new password is set once it has", async () => {
+  const { exchangeAccountCode, setAccountPassword } = await import("../src/lib/account-client")
+  const exchange = (redirectType: unknown, error: Error | null = null) => ({
+    exchangeCodeForSession: async (code: string) => {
+      expect(code).toBe("one-use-code")
+      return { data: { user: {}, session: {}, redirectType }, error }
+    },
+  })
+  expect(await exchangeAccountCode(exchange("PASSWORD_RECOVERY"), "one-use-code")).toBe(true)
+  expect(await exchangeAccountCode(exchange("recovery"), "one-use-code")).toBe(true)
+  expect(await exchangeAccountCode(exchange(null), "one-use-code")).toBe(false)
+  expect(await exchangeAccountCode(exchange(undefined), "one-use-code")).toBe(false)
+  await expect(exchangeAccountCode(exchange(null, new Error("code expired")), "one-use-code")).rejects.toThrow(
+    "code expired",
+  )
+
+  const updates: { password: string }[] = []
+  const auth = (error: Error | null = null) => ({
+    updateUser: async (attributes: { password: string }) => {
+      updates.push(attributes)
+      return { error }
+    },
+  })
+  await expect(setAccountPassword(auth(), "short")).rejects.toThrow("Use at least 8 characters.")
+  expect(updates).toEqual([])
+  await setAccountPassword(auth(), "a new long password")
+  expect(updates).toEqual([{ password: "a new long password" }])
+  await expect(
+    setAccountPassword(auth(new Error("New password should be different")), "a new long password"),
+  ).rejects.toThrow("New password should be different")
+})

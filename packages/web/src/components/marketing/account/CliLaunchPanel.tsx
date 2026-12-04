@@ -1,7 +1,7 @@
 /** @jsxImportSource react */
 import { Check, Copy, Eye, EyeOff } from "lucide-react"
 import { useEffect, useState } from "react"
-import { readAccountApiResponse } from "../../../lib/account-client"
+import { readAccountApiResponse, signOutAllTerminals } from "../../../lib/account-client"
 
 /**
  * Account-page section: launch the desktop app (vector:// deep link) or pair
@@ -14,6 +14,10 @@ export function CliLaunchPanel(props: { accessToken: string; previewToken?: stri
   const [error, setError] = useState("")
   const [copied, setCopied] = useState<"install" | "login" | "">("")
   const [revealed, setRevealed] = useState(false)
+  // Bumped after "Sign out all terminals and apps", which also stops the token this page minted.
+  const [minted, setMinted] = useState(0)
+  const [signOut, setSignOut] = useState<"" | "confirm" | "working" | "done">("")
+  const [signOutError, setSignOutError] = useState("")
 
   useEffect(() => {
     if (props.previewToken || !props.accessToken) return
@@ -27,7 +31,23 @@ export function CliLaunchPanel(props: { accessToken: string; previewToken?: stri
         if (typeof payload.token === "string") setToken(payload.token)
       })
       .catch((cause) => setError(cause instanceof Error ? cause.message : "Vector could not prepare the CLI sign-in."))
-  }, [props.accessToken, props.previewToken])
+  }, [props.accessToken, props.previewToken, minted])
+
+  const signOutEverywhere = () => {
+    setSignOut("working")
+    setSignOutError("")
+    void signOutAllTerminals(fetch, props.accessToken).then(
+      () => {
+        setSignOut("done")
+        setToken("")
+        setMinted((value) => value + 1)
+      },
+      (cause) => {
+        setSignOut("")
+        setSignOutError(cause instanceof Error ? cause.message : "Vector could not sign out your terminals and apps.")
+      },
+    )
+  }
 
   const install = "npm install -g @vectordevai/cli"
   const login = token ? `vector login --token ${token}` : ""
@@ -96,6 +116,45 @@ export function CliLaunchPanel(props: { accessToken: string; previewToken?: stri
         from this page. Signed in, the CLI lists the Free models inside of Vector, provided by Vector at no cost to you
         within their limits. Connect your own provider with <code>vector auth login</code>.
       </p>
+
+      <h3 className="acct-subhead">Sign out all terminals and apps</h3>
+      <p className="acct-fine">
+        Stops every CLI token made before now: terminals signed in to this account, the desktop app, and a token saved
+        as a <code>VECTOR_CLI_TOKEN</code> secret on GitHub, which then stops working in your workflows. Each one has to
+        sign in again. <code>vector logout</code> signs out the terminal you run it in and stops its token, so a copy of
+        that token saved as a <code>VECTOR_CLI_TOKEN</code> secret stops working too.
+      </p>
+      <div className="acct-actions">
+        {signOut === "confirm" ? (
+          <>
+            <button type="button" className="acct-button" onClick={signOutEverywhere}>
+              Sign out everywhere
+            </button>
+            <button type="button" className="acct-button acct-button-secondary" onClick={() => setSignOut("")}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="acct-button acct-button-secondary"
+            disabled={!props.accessToken || signOut === "working"}
+            onClick={() => setSignOut("confirm")}
+          >
+            {signOut === "working" ? "Signing out…" : "Sign out all terminals and apps"}
+          </button>
+        )}
+      </div>
+      {signOut === "done" && (
+        <p className="acct-fine" role="status">
+          Every terminal and app is signed out. The sign-in command above is new.
+        </p>
+      )}
+      {signOutError && (
+        <p className="account-error" role="alert">
+          {signOutError}
+        </p>
+      )}
     </section>
   )
 }

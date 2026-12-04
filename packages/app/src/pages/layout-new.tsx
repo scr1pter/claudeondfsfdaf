@@ -34,6 +34,8 @@ import { Persist, persisted } from "@/utils/persist"
 import { modelDisplayName } from "@/utils/provider-brand"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { onCodiumChange, codiumTurnEnded } from "@/vector-account"
+import { watchUsageAlerts } from "@/components/codium-usage-alert"
+import { sendPhoneAlert } from "@/context/phone-alerts"
 import { observeCodiumTurns } from "@/utils/codium-turn"
 import { decodeRouteSegment, projectPathFromWorkspaceRoute, sessionIDFromRouteValue } from "@/utils/project-route"
 import { taskScopeId, taskScopeSearch, type TaskScope } from "@/utils/task-scope"
@@ -3223,6 +3225,15 @@ export default function NewLayout(props: ParentProps) {
     )
   })
   const observeCodium = observeCodiumTurns(codiumTurnEnded)
+  // The 80% usage alert runs here, once for the app, so it does not wait for Settings → Usage to be open.
+  onCleanup(
+    watchUsageAlerts({
+      platform,
+      desktop: () => settings.codium.alert80(),
+      phone: () => settings.notifications.event("usage"),
+      sendPhone: (alert) => sendPhoneAlert(platform, settings.notifications, alert),
+    }),
+  )
   const stopSessionOutcomes = serverSDK().event.listen((event) => {
     sessionEconomics.handle(event)
     observeCodium(event.details)

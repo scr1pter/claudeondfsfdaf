@@ -144,6 +144,88 @@ export function lastSeenLine(device: AccountDevice, now = Date.now()) {
   return `Seen ${Math.round(hours / 24)} days ago`
 }
 
+// ── GitHub runs (`GET /api/remote/cloud-runs`) ───────────────────────────────────────────────────────────────────
+
+export type CloudRun = {
+  id: string
+  repository?: string
+  url?: string
+  event: string
+  purpose: string
+  startedAt: number
+  endedAt?: number
+  outcome?: string
+  verdict?: "pass" | "fail" | "none"
+}
+export type CloudRuns = { runs: CloudRun[]; available: boolean }
+
+// The same shapes api/_lib/remote-ticket.ts `publicCloudRun` lets through; the phone checks again before it shows them.
+const CLOUD_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+const RUN_REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/
+const RUN_WORD = /^[a-z][a-z0-9_-]{0,39}$/
+// Only a link to the run's own GitHub Actions page opens from the phone.
+const RUN_URL = /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}\/actions\/runs\/\d{1,20}$/
+const runTime = (value: unknown) => (Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : 0)
+
+export function decodeCloudRuns(body: unknown): CloudRuns {
+  const value = body && typeof body === "object" ? (body as Record<string, unknown>) : {}
+  const runs = Array.isArray(value.runs)
+    ? value.runs.flatMap((item): CloudRun[] => {
+        if (!item || typeof item !== "object") return []
+        const entry = item as Record<string, unknown>
+        if (typeof entry.id !== "string" || !CLOUD_RUN_ID.test(entry.id)) return []
+        if (typeof entry.event !== "string" || !RUN_WORD.test(entry.event)) return []
+        if (typeof entry.purpose !== "string" || !RUN_WORD.test(entry.purpose)) return []
+        const startedAt = runTime(entry.startedAt)
+        if (!startedAt) return []
+        const endedAt = runTime(entry.endedAt)
+        return [
+          {
+            id: entry.id,
+            ...(typeof entry.repository === "string" && RUN_REPOSITORY.test(entry.repository)
+              ? { repository: entry.repository }
+              : {}),
+            ...(typeof entry.url === "string" && entry.url.length <= 300 && RUN_URL.test(entry.url)
+              ? { url: entry.url }
+              : {}),
+            event: entry.event,
+            purpose: entry.purpose,
+            startedAt,
+            ...(endedAt ? { endedAt } : {}),
+            ...(typeof entry.outcome === "string" && RUN_WORD.test(entry.outcome) ? { outcome: entry.outcome } : {}),
+            ...(entry.verdict === "pass" || entry.verdict === "fail" || entry.verdict === "none"
+              ? { verdict: entry.verdict }
+              : {}),
+          },
+        ]
+      })
+    : []
+  return { runs, available: value.available === true }
+}
+
+/** "Review · pull request · started 5 minutes ago · ended just now · no changes · verdict pass", for one run's row. */
+export function cloudRunLine(run: CloudRun, now = Date.now()) {
+  const words = (value: string) => value.replace(/[_-]+/g, " ")
+  const purpose = words(run.purpose)
+  return [
+    purpose.charAt(0).toUpperCase() + purpose.slice(1),
+    words(run.event),
+    `started ${agoLine(run.startedAt, now)}`,
+    run.endedAt ? `ended ${agoLine(run.endedAt, now)}` : "still running",
+    ...(run.outcome ? [words(run.outcome)] : []),
+    ...(run.verdict === "pass" || run.verdict === "fail" ? [`verdict ${run.verdict}`] : []),
+  ].join(" · ")
+}
+
+function agoLine(at: number, now: number) {
+  const minutes = Math.round((now - at) / 60_000)
+  if (minutes < 2) return "just now"
+  if (minutes < 60) return `${minutes} minutes ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`
+  return `${Math.round(hours / 24)} days ago`
+}
+
 // ── Sessions ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type Project = { id: string; worktree: string; name: string; sandboxes: string[] }

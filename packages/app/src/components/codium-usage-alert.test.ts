@@ -3,8 +3,8 @@ import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { resetPhoneAlerts, sendPhoneAlert, type PhoneAlert } from "@/context/phone-alerts"
 import type { Platform } from "@/context/platform"
 import type { QuietHours } from "@/context/settings"
-import type { VectorAccountPlatform } from "@/vector-account"
-import { sendUsageAlert } from "./codium-usage-alert"
+import { codiumChanged, codiumTurnEnded, type VectorAccountPlatform } from "@/vector-account"
+import { sendUsageAlert, watchUsageAlerts } from "./codium-usage-alert"
 import { usageShare } from "./settings-v2/codium-usage-model"
 
 type Plan = NonNullable<ModelPlanStatus.Status["plan"]>
@@ -244,5 +244,129 @@ describe("the Codium 80% usage alert", () => {
     await phoneFirst.read(status(0.18), both)
     expect(phoneFirst.phone).toHaveLength(1)
     expect(phoneFirst.desktop).toHaveLength(0)
+  })
+})
+
+/**
+ * The app-wide watcher over the real Codium turn and plan-change hooks: a fake desktop account whose plan read is
+ * counted, its notifications and phone sends recorded, and timers run when the test says.
+ */
+function watched(switches: { desktop: boolean; phone: boolean }, read: () => ModelPlanStatus.Status) {
+  const desktop: string[] = []
+  const phone: PhoneAlert[] = []
+  const reads = { codium: 0 }
+  const timers: { callback: () => void; ms: number }[] = []
+  const platform = {
+    notify: async (title: string) => {
+      desktop.push(title)
+    },
+    phoneAlerts: {
+      send: async (alert: PhoneAlert) => {
+        phone.push(alert)
+        return { sent: true as const }
+      },
+    },
+    vectorAccount: {
+      codium: async () => {
+        reads.codium++
+        return read()
+      },
+      status: async () => ({ authenticated: true, email: "someone@example.com" }),
+    },
+  }
+  const stop = watchUsageAlerts({
+    platform: platform as unknown as Platform,
+    desktop: () => switches.desktop,
+    phone: () => switches.phone,
+    sendPhone: (alert) =>
+      sendPhoneAlert(
+        platform as unknown as Platform,
+        { event: () => switches.phone, quietHours: () => null },
+        alert,
+        noon,
+      ),
+    sent: { periods: new Set<string>(), phone: new Set<string>() },
+    schedule: (callback, ms) => {
+      timers.push({ callback, ms })
+      return timers.length as unknown as ReturnType<typeof setTimeout>
+    },
+    cancel: () => undefined,
+  })
+  return {
+    desktop,
+    phone,
+    reads,
+    timers,
+    stop,
+    // Runs the waiting timers, then lets the reads and sends they start settle.
+    async elapse() {
+      timers.splice(0).forEach((timer) => timer.callback())
+      await Bun.sleep(5)
+    },
+  }
+}
+
+describe("the 80% usage alert without Settings open", () => {
+  const at85 = () => status(0.15, {}, { listed: ["alerts"], entitlements: { rank: 3 } })
+
+  test("a Codium turn's end, 15 seconds on, alerts this computer and the phone once", async () => {
+    const app = watched(both, at85)
+    codiumTurnEnded()
+    // A second turn ending while the first wait runs adds no read.
+    codiumTurnEnded()
+    expect(app.timers.map((timer) => timer.ms)).toEqual([15_000])
+    expect(app.desktop).toEqual([])
+    await app.elapse()
+    expect(app.desktop).toEqual([DESKTOP_TITLE])
+    expect(app.phone).toEqual([{ event: "usage", title: PHONE_TITLE }])
+    // Another turn in the same period reads again and sends nothing.
+    codiumTurnEnded()
+    await app.elapse()
+    expect(app.desktop).toEqual([DESKTOP_TITLE])
+    expect(app.phone).toHaveLength(1)
+    app.stop()
+  })
+
+  test("a plan change checks at once, and after the stop nothing is read", async () => {
+    const app = watched(desktopOnly, at85)
+    codiumChanged()
+    await Bun.sleep(5)
+    expect(app.desktop).toEqual([DESKTOP_TITLE])
+    expect(app.phone).toEqual([])
+    app.stop()
+    const before = app.reads.codium
+    codiumChanged()
+    codiumTurnEnded()
+    await app.elapse()
+    expect(app.reads.codium).toBe(before)
+  })
+
+  test("with both switches off it never reads the plan", async () => {
+    const app = watched(off, at85)
+    codiumTurnEnded()
+    await app.elapse()
+    codiumChanged()
+    await Bun.sleep(5)
+    expect(app.reads.codium).toBe(0)
+    expect(app.desktop).toEqual([])
+    expect(app.phone).toEqual([])
+    app.stop()
+  })
+
+  test("below 80% used it reads and sends nothing", async () => {
+    const app = watched(both, () => status(0.5, {}, { listed: ["alerts"], entitlements: { rank: 3 } }))
+    codiumTurnEnded()
+    await app.elapse()
+    expect(app.reads.codium).toBe(1)
+    expect(app.desktop).toEqual([])
+    expect(app.phone).toEqual([])
+    app.stop()
+  })
+
+  test("Settings → Usage and the watcher share one dedupe", async () => {
+    const source = await Bun.file(`${import.meta.dir}/settings-vector-codium.tsx`).text()
+    expect(source).toContain("sent: usageAlertsSent,")
+    const layout = await Bun.file(`${import.meta.dir}/../pages/layout-new.tsx`).text()
+    expect(layout).toContain("watchUsageAlerts({")
   })
 })

@@ -16,10 +16,17 @@ const variables = [
   "VECTOR_GITHUB_BRAIN_ENABLED",
 ]
 const previous = Object.fromEntries(variables.map((name) => [name, process.env[name]]))
-const state: { reply: unknown; down: boolean; commands: readonly (string | number)[][] } = {
+const state: {
+  reply: unknown
+  down: boolean
+  commands: readonly (string | number)[][]
+  signedOutAt: string | null
+} = {
   reply: 0,
   down: false,
   commands: [],
+  // When the account last chose "Sign out all terminals and apps", as the store keeps it.
+  signedOutAt: null,
 }
 const upstream = Bun.serve({
   hostname: "127.0.0.1",
@@ -27,6 +34,11 @@ const upstream = Bun.serve({
   async fetch(request) {
     expect(request.headers.get("authorization")).toBe("Bearer unbind-http-fixture")
     const command = (await request.json()) as unknown[]
+    // The account's deletion mark, then its sign-out-everywhere mark; a desktop token has no mark of its own.
+    if (command[0] === "GET" && command[1] === `vector:cli-revoked:${account}:before`) {
+      expect(command).toEqual(["GET", `vector:cli-revoked:${account}:before`])
+      return Response.json({ result: state.signedOutAt })
+    }
     if (command[0] === "GET") {
       expect(command).toEqual(["GET", `vector:cli-revoked:${account}`])
       return Response.json({ result: null })
@@ -65,6 +77,7 @@ beforeEach(() => {
   state.reply = 0
   state.down = false
   state.commands = []
+  state.signedOutAt = null
 })
 afterAll(async () => {
   server.closeAllConnections()
@@ -121,4 +134,18 @@ test("store errors and malformed receipts fail closed without a successful unbin
   }
   state.down = true
   expect((await send({ repositoryId: "42", expectedGeneration: 7 })).status).toBe(503)
+})
+
+test("the desktop's sign-in stops at Sign out all terminals and apps, before any binding command", async () => {
+  // A sign-out everywhere after the desktop's token was made refuses it.
+  state.signedOutAt = String(Date.now() + 60_000)
+  expect(await send({ repositoryId: "42", expectedGeneration: 7 })).toEqual({
+    status: 401,
+    body: { error: { code: "CLI_TOKEN_INVALID", message: expect.any(String) } },
+  })
+  expect(state.commands).toEqual([])
+  // One from before the token was made does not.
+  state.signedOutAt = "1"
+  expect((await send({ repositoryId: "42", expectedGeneration: 7 })).status).toBe(403)
+  expect(state.commands).toHaveLength(1)
 })

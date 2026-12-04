@@ -43,7 +43,7 @@ vector ~/code/myapp --model anthropic/claude-sonnet-5</code><button class="doc-c
 
           <h2 id="cli-account">Account and CLI tokens</h2>
           <p>
-            <code>vector login</code> opens the page that mints a token, or takes one directly with <code>--token</code>; <code>vector whoami</code> prints who is signed in and <code>vector logout</code> removes it. The same token is the <code>VECTOR_CLI_TOKEN</code> secret used by GitHub Actions.
+            <code>vector login</code> opens the page that mints a token, or takes one directly with <code>--token</code>; <code>vector whoami</code> prints who is signed in and <code>vector logout</code> removes it and revokes its token on vectordev.ai. The same token is the <code>VECTOR_CLI_TOKEN</code> secret used by GitHub Actions; if you saved the token you sign out with as that secret, it stops working too. <strong>Sign out all terminals and apps</strong> on your account page stops every token made before then, including one saved as that secret.
           </p>
           <p class="doc-cmd"><code>vector login
 vector whoami</code><button class="doc-cmd-copy" type="button" aria-label="Copy this command">Copy</button></p>

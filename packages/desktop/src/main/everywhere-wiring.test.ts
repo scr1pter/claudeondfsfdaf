@@ -1996,3 +1996,80 @@ test("stay awake lets the computer sleep while its link cannot deliver offers, t
     await folders.cleanup()
   }
 })
+
+test("a sign-out stops the running job and erases its reservation and receipts; the same account keeps them", async () => {
+  const folders = await folderFixture()
+  const held = holdingEngine()
+  const env = computer(on(folders.project), { safeWorktree: WORKTREE, runnerEngine: held.engine })
+  try {
+    await env.link.setEnabled(true)
+    env.begin()
+    await until(() => env.service.of("pending").length === 1)
+    env.relay.offer(signed())
+    await held.prompted
+    // The first verified offer records the account the ledger belongs to.
+    expect((await env.memory.ledger.inspect()).account).toBe(ACCOUNT)
+    expect((await env.memory.ledger.inspect()).jobs).toHaveLength(1)
+    // A token refresh for the same account changes nothing.
+    await env.wiring.accountChanged(true)
+    expect((await env.memory.ledger.inspect()).jobs).toHaveLength(1)
+    expect(held.calls).not.toContain("abort")
+    await env.wiring.accountChanged(false)
+    expect(held.calls).toContain("abort")
+    const after = await env.memory.ledger.inspect()
+    expect({ jobs: after.jobs, pending: after.pending, account: after.account }).toEqual({
+      jobs: [],
+      pending: [],
+      account: undefined,
+    })
+    expect(JSON.stringify(env.memory.store.value)).not.toContain("Fixed retry handling.")
+  } finally {
+    env.stop()
+    await folders.cleanup()
+  }
+})
+
+test("another account's sign-in erases the receipts the last account left; an unreadable sign-in keeps them", async () => {
+  const other = randomUUID()
+  const sign = { token: TOKEN as string | undefined }
+  const env = computer(off("/fixture/app"), {
+    token: async () => {
+      if (!sign.token) throw new Error("The operating system credential store is locked")
+      return sign.token
+    },
+  })
+  const now = Date.now()
+  const jid = createJobId(now)
+  const lease = randomId()
+  const seed: RunnerLedger = {
+    day: new Date(now).toISOString().slice(0, 10),
+    count: 1,
+    jobs: [],
+    offers: {},
+    pending: [{ jid, lease, outcome: "changes", summary: "Fixed the private retry handler." }],
+    publicationObservedAt: { [jid]: now },
+    account: ACCOUNT,
+  }
+  try {
+    env.memory.store.value = seed
+    sign.token = undefined
+    await env.wiring.accountChanged(true)
+    expect((await env.memory.ledger.inspect()).pending).toHaveLength(1)
+    sign.token = `vct_${Buffer.from(JSON.stringify({ v: 1, sub: other })).toString("base64url")}.fixture-signature`
+    await env.wiring.accountChanged(true)
+    const after = await env.memory.ledger.inspect()
+    expect({
+      pending: after.pending,
+      observed: after.publicationObservedAt,
+      account: after.account,
+      count: after.count,
+    }).toEqual({
+      pending: [],
+      observed: {},
+      account: other,
+      count: 1,
+    })
+  } finally {
+    env.stop()
+  }
+})

@@ -35,6 +35,9 @@ function sign(payload: string, domain = "vector-cli-v1") {
  * which it keeps encrypted. A token handed out to paste into a terminal has no mark: it can end up in shell history,
  * a dotfile or a screenshot, so it never opens the billing portal (see verifyDesktopToken). Verifiers from before the
  * mark ignore it, so a marked token works everywhere an unmarked one does.
+ *
+ * `iat` lets "Sign out all terminals and apps" stop every token made before it (revocation.ts). Every token but the
+ * desktop's also carries its own `jti`, so `vector logout` can revoke the one it holds.
  */
 export function mintCliToken(user: CliTokenUser, now = Date.now(), client?: "desktop" | "cli") {
   const expiresAt = now + CLI_TOKEN_TTL_MS
@@ -44,8 +47,9 @@ export function mintCliToken(user: CliTokenUser, now = Date.now(), client?: "des
       sub: user.id,
       email: user.email,
       exp: expiresAt,
+      iat: now,
       ...(client ? { client } : {}),
-      ...(client === "cli" ? { jti: randomBytes(16).toString("base64url") } : {}),
+      ...(client !== "desktop" ? { jti: randomBytes(16).toString("base64url") } : {}),
     }),
   )
   return { token: `vct_${payload}.${sign(payload)}`, expiresAt }
@@ -61,10 +65,12 @@ export function verifyCliTokenClaims(token: string, now = Date.now()) {
   const parsed = cliPayload(token, now)
   const client = parsed.client
   const jti = parsed.jti
+  const iat = parsed.iat
   if (
     (client !== undefined && client !== "desktop" && client !== "cli") ||
     (jti !== undefined && !validCliTokenID(jti)) ||
-    (client === "cli" && jti === undefined)
+    (client === "cli" && jti === undefined) ||
+    (iat !== undefined && (typeof iat !== "number" || !Number.isSafeInteger(iat) || iat < 0))
   )
     throw new ApiError(401, "CLI_TOKEN_INVALID", "That CLI token is not valid. Generate a new one.")
   return {
@@ -72,6 +78,8 @@ export function verifyCliTokenClaims(token: string, now = Date.now()) {
     email: parsed.email,
     ...(client ? { client } : {}),
     ...(typeof jti === "string" ? { jti } : {}),
+    // Tokens from before `iat` was added count as made at time 0.
+    ...(typeof iat === "number" ? { issuedAt: iat } : {}),
     expiresAt: parsed.exp,
   }
 }
@@ -153,6 +161,7 @@ const Signed = Schema.Struct({
   exp: Schema.optional(Schema.Unknown),
   jti: Schema.optional(Schema.Unknown),
   client: Schema.optional(Schema.Unknown),
+  iat: Schema.optional(Schema.Unknown),
 })
 
 function signedPayload(token: string, prefix: string, domain: string, invalid: ApiError) {
