@@ -457,4 +457,59 @@ describe("SessionRunCoordinator", () => {
       }),
     ),
   )
+
+  it.effect("idle returns at once when nothing runs and never starts a drain", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let runs = 0
+        const coordinator = yield* SessionRunCoordinator.make<string, never>({
+          drain: () => Effect.sync(() => runs++),
+        })
+
+        yield* coordinator.idle("session")
+
+        expect(runs).toBe(0)
+        expect(Array.from(yield* coordinator.active)).toEqual([])
+      }),
+    ),
+  )
+
+  it.effect("idle waits for a drain and its coalesced wake successor, failed or not", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const gates = [yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+        const started = [yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Deferred.make<void>()]
+        let runs = 0
+        const coordinator = yield* SessionRunCoordinator.make<string, string>({
+          drain: () =>
+            Effect.suspend(() => {
+              const run = runs++
+              return Deferred.succeed(started[run]!, undefined).pipe(
+                Effect.andThen(Deferred.await(gates[run]!)),
+                // The second drain fails: its successor still runs, and idle waits for it too.
+                Effect.andThen(run === 1 ? Effect.fail("failed") : Effect.void),
+              )
+            }),
+        })
+
+        yield* coordinator.wake("session")
+        yield* Deferred.await(started[0]!)
+        const waiting = yield* coordinator.idle("session").pipe(Effect.forkChild)
+        // Work recorded while a drain runs coalesces into one follow-up drain.
+        yield* coordinator.wake("session")
+        yield* coordinator.wake("session")
+        yield* Deferred.succeed(gates[0]!, undefined)
+        yield* Deferred.await(started[1]!)
+        yield* coordinator.wake("session")
+        yield* Deferred.succeed(gates[1]!, undefined)
+        yield* Deferred.await(started[2]!)
+        expect(waiting.pollUnsafe()).toBeUndefined()
+
+        yield* Deferred.succeed(gates[2]!, undefined)
+        yield* Fiber.join(waiting)
+        expect(runs).toBe(3)
+        expect(Array.from(yield* coordinator.active)).toEqual([])
+      }),
+    ),
+  )
 })

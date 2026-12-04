@@ -935,14 +935,21 @@ describe("session HttpApi", () => {
           message: "Session compact is not available yet",
           service: "session.compact",
         })
+      }),
+    { trusted: true, git: true, config: { formatter: false, lsp: false } },
+  )
+
+  it.instance(
+    "waits for an idle v2 session and returns no content",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const headers = { "x-vector-directory": test.directory }
+        const session = yield* createSession({ title: "v2 wait" })
 
         const wait = yield* request(`/api/session/${session.id}/wait`, { method: "POST", headers })
-        expect(wait.status).toBe(503)
-        expect(yield* responseJson(wait)).toEqual({
-          _tag: "ServiceUnavailableError",
-          message: "Session wait is not available yet",
-          service: "session.wait",
-        })
+        expect(wait.status).toBe(204)
+        expect(yield* wait.text).toBe("")
       }),
     { trusted: true, git: true, config: { formatter: false, lsp: false } },
   )
