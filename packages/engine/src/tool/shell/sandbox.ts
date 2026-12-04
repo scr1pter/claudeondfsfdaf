@@ -257,13 +257,22 @@ const PROXY_VARIABLES = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY"]
 // Linux without bubblewrap.
 const WINDOWS_REASON = "Windows has no such sandbox"
 const WRITES = "they can write only in this repository, the working folder, temporary folders and package caches"
-export const LOCAL_NOTICE = `Vector Local is on, so the commands the agent runs go through Vector's sandbox: ${WRITES}, and never in Vector's own config, state or company policy.`
+// What else Vector Local's sandbox takes from a command that ran without it before (SECRETS, and on Linux bubblewrap's
+// own process namespace), so neither the agent nor the person is left guessing why such a command fails.
+const LOCAL_LIMITS = `Vector Local is on, so the commands the agent runs go through Vector's sandbox: ${WRITES}, and never in Vector's own config, state or company policy. They cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and cloud command-line tools, so a command that needs one, such as git push over SSH or gh pr create, fails.`
+export const LOCAL_NOTICE: Record<"seatbelt" | "bubblewrap", string> = {
+  seatbelt: LOCAL_LIMITS,
+  bubblewrap: `${LOCAL_LIMITS} A program a command leaves running in the background stops when that command ends.`,
+}
 export const OFFLINE_NOTICE: Record<"seatbelt" | "bubblewrap", string> = {
   seatbelt: `Vector Local's Web access is None, so the commands the agent runs go through Vector's sandbox: they can reach servers on this computer only, and ${WRITES}.`,
   bubblewrap: `Vector Local's Web access is None, so the commands the agent runs go through Vector's sandbox: they reach no network, not even servers on this computer, and ${WRITES}.`,
 }
 
-/** How a command runs with Web access None: in the sandbox, or not at all. */
+/**
+ * How a command runs in a sandbox Vector requires for it (Web access None's, an unattended session's, or Vector Local's
+ * own): in the sandbox, or not at all.
+ */
 export type Offline =
   | { readonly type: "sandboxed"; readonly wrapped: Wrapped; readonly notice: string }
   // `reason` is the sandbox's own why, without the shell tool's wording around it.
@@ -328,10 +337,82 @@ export function offlineRefusal(platform: NodeJS.Platform = process.platform, pro
 /**
  * Whether every shell command runs in the sandbox because Vector Local is on and this computer has one: then a command
  * cannot write what decides Vector Local (localProtected), whatever Web access is. Where there is none, commands run
- * as before.
+ * as before, and so they do where bubblewrap is installed but cannot start a sandbox (an AppArmor rule against
+ * unprivileged user namespaces, or a container without them), where it would fail every command.
  */
 export function localSandbox(platform: NodeJS.Platform = process.platform) {
-  return Egress.policy().enabled && sandboxAvailability(platform).supported
+  return Egress.policy().enabled && sandboxStarts(platform)
+}
+
+/** Whether this computer has a sandbox that starts: seatbelt on macOS, or a bubblewrap on Linux that can start one. */
+export function sandboxStarts(platform: NodeJS.Platform = process.platform) {
+  const availability = sandboxAvailability(platform)
+  if (availability.mechanism !== "bubblewrap") return availability.supported
+  const binary = which("bwrap")
+  return binary !== null && bubblewrapStarts(binary)
+}
+
+/**
+ * A command while Vector Local is on and this computer has a sandbox (localSandbox), at a Web access other than None:
+ * it runs in the sandbox with the network open. One the sandbox cannot wrap (the profile could not be built, bwrap
+ * went missing) is refused, never run where it could write what decides Vector Local: a command in the sandbox can
+ * cause that failure itself, as with a `.git` file in the checkout that Vector cannot read.
+ */
+export function local(input: Omit<CommandInput, "allowNetwork">): Offline {
+  const wrapped = wrap(input)
+  if (wrapped.sandboxed && wrapped.mechanism !== "none")
+    return { type: "sandboxed", wrapped, notice: LOCAL_NOTICE[wrapped.mechanism] }
+  const reason = wrapped.reason ?? "the sandbox could not be applied"
+  return {
+    type: "refused",
+    message: `Vector did not run this command. While Vector Local is on, commands run only inside Vector's sandbox, and ${reason.replace(/\.$/, "")}. Turn Vector Local off to run commands without the sandbox.`,
+    reason,
+  }
+}
+
+// Each bubblewrap's answer, once per process, to whether it starts a sandbox here with the namespaces Vector Local's
+// sandbox uses. One on PATH may still be unable to, and then every command it wraps fails with bubblewrap's own error.
+const started = new Map<string, boolean>()
+
+function bubblewrapStarts(binary: string) {
+  const known = started.get(binary)
+  if (known !== undefined) return known
+  const works = probe(binary)
+  started.set(binary, works)
+  return works
+}
+
+// Starts /bin/sh in the namespaces wrap gives a command with the network open: only exit 0 within ten seconds counts,
+// and a bubblewrap that cannot be started at all counts as one that does not start a sandbox.
+function probe(binary: string) {
+  try {
+    return (
+      Bun.spawnSync(
+        [
+          binary,
+          "--die-with-parent",
+          "--unshare-ipc",
+          "--unshare-uts",
+          "--unshare-pid",
+          "--ro-bind",
+          "/",
+          "/",
+          "--dev",
+          "/dev",
+          "--proc",
+          "/proc",
+          "--tmpfs",
+          "/tmp",
+          "/bin/sh",
+          "-c",
+          ":",
+        ],
+        { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10_000 },
+      ).exitCode === 0
+    )
+  } catch {
+    return false
+  }
 }
 
 // The sandbox's own why there is no sandbox to run a command in, or undefined where there is one.
@@ -875,10 +956,11 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
       args: [
         "--die-with-parent",
         // Run as root (a container), bwrap would keep its capabilities, and a command could remount the root writable.
-        // No --new-session: bwrap's namespace init must stay in the caller's process group, whose one SIGKILL then
-        // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). Every caller (review checks,
-        // and the shell tool for its own sandbox, Web access None and unattended commands) starts bwrap detached, in a
-        // session of its own with no controlling terminal, so the command shares no terminal anyway.
+        // No --new-session here: bwrap's namespace init must stay in the caller's process group, whose one SIGKILL then
+        // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). Review checks and the shell
+        // tool (for its own sandbox, Vector Local's, Web access None and unattended commands) start bwrap detached, in a
+        // session of its own with no controlling terminal, so the command shares no terminal anyway. The MCP servers
+        // and language servers offlineProgram wraps start attached, so it puts --new-session in front itself.
         ...(workspace ? ["--cap-drop", "ALL"] : []),
         "--unshare-ipc",
         "--unshare-uts",

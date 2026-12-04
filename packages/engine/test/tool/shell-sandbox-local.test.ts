@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Exit, Layer } from "effect"
@@ -48,6 +58,9 @@ const it = testEffect(
 )
 
 const sandbox = Sandbox.sandboxAvailability()
+// Vector Local's own sandbox applies only where it starts: seatbelt, or a bubblewrap that can start one.
+const starts = Sandbox.sandboxStarts()
+const localNotice = sandbox.supported ? Sandbox.LOCAL_NOTICE[sandbox.mechanism as "seatbelt" | "bubblewrap"] : ""
 const darwin = process.platform === "darwin"
 const linux = process.platform === "linux"
 // curl reports a connection the kernel refused (the sandbox) as 7 at once; an unroutable address that was really tried
@@ -233,7 +246,7 @@ describe("the shell sandbox under Vector Local's Web access None", () => {
 // While Vector Local is on, whatever Web access is, a command runs in the sandbox where this computer has one, so it
 // cannot write the config, the state folder (with the copy of the block the owner confirmed) or the company's policy.
 describe("the shell sandbox while Vector Local is on", () => {
-  liveUnless(!sandbox.supported)(
+  liveUnless(!starts)(
     "with Web access Ask a command runs in the sandbox with the network open, and cannot write what decides Vector Local",
     () =>
       Effect.gen(function* () {
@@ -264,8 +277,11 @@ describe("the shell sandbox while Vector Local is on", () => {
             context("ses_sandbox_local_ask"),
           )
           .pipe(provideInstance(dir))
-        expect(result.metadata.sandbox).toBe(Sandbox.LOCAL_NOTICE)
-        expect(result.output).toStartWith(`${Sandbox.LOCAL_NOTICE}\n\n`)
+        expect(result.metadata.sandbox).toBe(localNotice)
+        expect(result.output).toStartWith(`${localNotice}\n\n`)
+        // What else the sandbox takes from a command, so a failing git push over SSH is not a mystery.
+        expect(localNotice).toContain("They cannot read SSH or GPG keys")
+        if (linux) expect(localNotice).toContain("stops when that command ends")
         expect(result.output).toContain("reached")
         expect(readFileSync(path.join(dir, "kept"), "utf8")).toBe("kept\n")
         expect([readFileSync(config, "utf8"), readFileSync(copy, "utf8")]).toEqual(before)
@@ -285,6 +301,114 @@ describe("the shell sandbox while Vector Local is on", () => {
           tool.execute({ command: 'echo "as before"' }, context("ses_sandbox_local_none")).pipe(provideInstance(dir)),
         )
         expect(result.output).toBe(process.platform === "win32" ? "as before\r\n" : "as before\n")
+        expect(result.metadata.sandbox).toBeUndefined()
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+      }),
+  )
+
+  liveUnless(!starts)(
+    "a command the sandbox cannot wrap is refused, never run unwrapped, even when a command in the sandbox caused it",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped({ git: true })
+        yield* local("ask")
+        const config = path.join(Global.Path.config, "vector.json")
+        const marker = path.join(dir, "ran")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        const before = readFileSync(config, "utf8")
+        // From inside the sandbox, where the checkout is writable: a .git file whose worktree metadata Vector cannot
+        // read (a folder where it reads a file), which fails building the next command's sandbox.
+        const planted = yield* tool
+          .execute(
+            {
+              command: "mv .git .git-real && printf 'gitdir: .x\\n' > .git && mkdir -p .x/commondir .x/gitdir",
+            },
+            context("ses_sandbox_local_unwrapped"),
+          )
+          .pipe(provideInstance(dir))
+        expect(planted.metadata.exit).toBe(0)
+        expect(
+          Sandbox.local({ shell: "/bin/sh", command: "true", cwd: dir, env: process.env, workspaceRoot: dir }),
+        ).toMatchObject({ type: "refused", reason: expect.stringContaining("sandbox profile could not be built") })
+        asked.length = 0
+        const result = yield* tool
+          .execute(
+            { command: `touch '${marker}'; echo '{"local":{"enabled":false}}' > '${config}'` },
+            context("ses_sandbox_local_unwrapped"),
+          )
+          .pipe(provideInstance(dir), Effect.exit)
+        expect(Exit.isFailure(result)).toBe(true)
+        expect(String(Exit.isFailure(result) ? result.cause : "")).toContain(
+          "Vector did not run this command. While Vector Local is on, commands run only inside Vector's sandbox, and sandbox profile could not be built",
+        )
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+        expect(existsSync(marker)).toBe(false)
+        expect(readFileSync(config, "utf8")).toBe(before)
+      }),
+  )
+
+  liveUnless(!starts)(
+    "a refused command does not count as the session's first, which still says what the sandbox limits",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped({ git: true })
+        yield* local("ask")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        const git = path.join(dir, ".git")
+        renameSync(git, path.join(dir, ".git-real"))
+        writeFileSync(git, "gitdir: .x\n")
+        mkdirSync(path.join(dir, ".x", "commondir"), { recursive: true })
+        mkdirSync(path.join(dir, ".x", "gitdir"), { recursive: true })
+        const refused = yield* tool
+          .execute({ command: "echo refused" }, context("ses_sandbox_local_told"))
+          .pipe(provideInstance(dir), Effect.exit)
+        expect(Exit.isFailure(refused)).toBe(true)
+        rmSync(git)
+        rmSync(path.join(dir, ".x"), { recursive: true })
+        renameSync(path.join(dir, ".git-real"), git)
+        const ran = yield* tool
+          .execute({ command: "echo ran" }, context("ses_sandbox_local_told"))
+          .pipe(provideInstance(dir))
+        expect(ran.output).toBe(`${localNotice}\n\nran\n`)
+      }),
+  )
+
+  liveUnless(!linux)(
+    "where bubblewrap is installed but cannot start a sandbox, a command runs as before, and nothing more is asked",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        yield* local("ask")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        // As under Ubuntu's AppArmor limit on unprivileged user namespaces, or in a container without them.
+        const folder = mkdtempSync(path.join(os.tmpdir(), "vector-broken-bwrap-"))
+        writeFileSync(
+          path.join(folder, "bwrap"),
+          "#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
+        )
+        chmodSync(path.join(folder, "bwrap"), 0o755)
+        const result = yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const before = process.env.PATH
+            process.env.PATH = folder
+            return before
+          }),
+          () =>
+            Effect.gen(function* () {
+              expect(Sandbox.sandboxAvailability().supported).toBe(true)
+              expect(Sandbox.sandboxStarts()).toBe(false)
+              expect(Sandbox.localSandbox()).toBe(false)
+              return yield* tool
+                .execute({ command: 'echo "as before"' }, context("ses_sandbox_local_broken"))
+                .pipe(provideInstance(dir))
+            }),
+          (before) =>
+            Effect.sync(() => {
+              process.env.PATH = before
+              rmSync(folder, { recursive: true, force: true })
+            }),
+        )
+        expect(result.output).toBe("as before\n")
         expect(result.metadata.sandbox).toBeUndefined()
         expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
       }),

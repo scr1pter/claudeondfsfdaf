@@ -1137,7 +1137,7 @@ describe("tool.terminal permissions", () => {
         expect(failure(network)).toContain("rejected network_command")
         expect(asked.map((ask) => [ask.permission, ask.patterns])).toEqual([
           // With Vector Local on, a terminal runs outside the sandbox where this computer has one, which is asked first.
-          ...(Sandbox.sandboxAvailability().supported ? [["unsandboxed_terminal", [process.platform]]] : []),
+          ...(Sandbox.sandboxStarts() ? [["unsandboxed_terminal", [process.platform]]] : []),
           ["bash", ["curl https://example.com"]],
           ["network_command", ["curl https://example.com"]],
         ])
@@ -1212,7 +1212,7 @@ describe("tool.terminal permissions", () => {
 
   // While Vector Local is on the shell tool runs every command in the sandbox where there is one, so a terminal, which
   // runs outside it, asks first, as with the user's own shell sandbox on.
-  ;(Sandbox.sandboxAvailability().supported ? ptyTest : it.live.skip)(
+  ;(Sandbox.sandboxStarts() ? ptyTest : it.live.skip)(
     "with Vector Local on and a sandbox on this computer, open asks to run unsandboxed",
     () =>
       project(() =>
