@@ -724,6 +724,11 @@ jobs:
         working-directory: packages/client
         run: bun run check:generated
 
+      - name: Check generated legacy SDK
+        if: runner.os == 'Linux'
+        working-directory: packages/sdk/js
+        run: bun run check:generated
+
       # turbo has no test task for packages/client or packages/sdk/js, so their suites (import boundaries, contract
       # identity, server startup, wire compatibility) ran nowhere. Both run here on both systems, and both report.
       - name: Run client and SDK tests

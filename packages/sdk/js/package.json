@@ -8,6 +8,7 @@
     "test": "bun test",
     "typecheck": "tsgo --noEmit && tsgo --noEmit -p test/tsconfig.json",
     "build": "bun ./script/build.ts",
+    "check:generated": "bun ./script/build.ts && git diff --exit-code -- ../openapi.json src/gen src/v2/gen",
     "emit": "tsc --build --force",
     "stage": "bun ./script/stage.ts",
     "pack": "bun ./script/publish.ts --dry-run",

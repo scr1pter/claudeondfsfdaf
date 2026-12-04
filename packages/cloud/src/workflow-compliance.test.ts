@@ -566,6 +566,31 @@ test("the test workflow runs the client and SDK suites on both unit lanes", asyn
   expect(step?.run).toContain("exit $status")
 })
 
+// The legacy SDK and packages/sdk/openapi.json are generated from the engine. Both CI lanes that check the generated
+// client also regenerate the legacy SDK and fail when the committed copy differs.
+test("CI fails when the legacy SDK or its OpenAPI document is not regenerated", async () => {
+  const sdk = (await Bun.file(`${root}/packages/sdk/js/package.json`).json()) as { scripts: Record<string, string> }
+  expect(sdk.scripts["check:generated"]).toBe(
+    "bun ./script/build.ts && git diff --exit-code -- ../openapi.json src/gen src/v2/gen",
+  )
+  type Steps = { jobs: Record<string, { steps: Array<{ name?: string; if?: string; run?: string }> }> }
+  const tests = Bun.YAML.parse(await read(".github/workflows/test.yml")) as Steps
+  const codium = Bun.YAML.parse(await read(".github/workflows/vector-codium.yml")) as Steps
+  for (const [job, condition] of [
+    [tests.jobs.unit, "runner.os == 'Linux'"],
+    [codium.jobs.tests, "${{ !cancelled() && matrix.shard == 1 }}"],
+  ] as const) {
+    const names = job?.steps.map((step) => step.name) ?? []
+    expect(names.indexOf("Check generated legacy SDK")).toBe(names.indexOf("Check generated client") + 1)
+    expect(job?.steps.find((step) => step.name === "Check generated legacy SDK")).toEqual({
+      name: "Check generated legacy SDK",
+      if: condition,
+      "working-directory": "packages/sdk/js",
+      run: "bun run check:generated",
+    })
+  }
+})
+
 // OCR needs native tools, so the Linux unit lane installs them and runs the OCR cases in their own step, which fails
 // when any case skips.
 test("the Linux unit lane runs the document OCR cases with the tools installed and no skip", async () => {
