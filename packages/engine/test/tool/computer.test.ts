@@ -2500,8 +2500,10 @@ toolTests.instance("declining a pending batch action suppresses its suffix and l
       const before = bridge.commands().filter((command) => command !== "heartbeat")
       const second = yield* execute({ action: "click", ref: "ui_3" }, { messageID })
       expect(second.output).toBe(batchFailure)
-      // The suppressed call is marked failed, so the timeline never shows or counts it as done.
-      expect(second.metadata).toEqual({ truncated: false, action: "click", code: "failed" })
+      // The first step ran before the declined one; the suppressed call ran nothing and is marked failed, so the
+      // timeline never shows or counts it as done.
+      expect(first.metadata).toMatchObject({ code: "denied", executed: 1 })
+      expect(second.metadata).toEqual({ truncated: false, action: "click", code: "failed", executed: 0 })
       expect(bridge.commands().filter((command) => command !== "heartbeat")).toEqual(before)
       expect(desktop.requests.filter((request) => request.permission === "computer_sensitive")).toHaveLength(1)
     }),
@@ -3667,6 +3669,56 @@ toolTests.instance("the action log records takeover and resume while leaving int
       expect(
         log.records.filter((record) => record.decision === "not_executed").map((record) => record.step?.index),
       ).toEqual([0, 1, 2])
+    }),
+  ),
+)
+
+toolTests.instance("a batch the user took over after two of three steps says two ran, as its action log does", () =>
+  toolCase(({ desktop, execute, sessionID }) =>
+    Effect.gen(function* () {
+      desktop.handle = ({ body }) => {
+        if (body.command === "act") return { done: 2, state: { ...desktop.state, phase: "paused", pause: "input" } }
+        if (body.command === "awaitControl") return { result: "resumed" }
+      }
+      const result = yield* execute({ action: "click", actions: threeClicks }, { callID: "call_executed_paused" })
+      expect(result.metadata.paused).toMatchObject({ by: "input" })
+      expect(result.metadata.code).toBeUndefined()
+      expect(result.metadata.executed).toBe(2)
+      const log = yield* readComputerLog(sessionID)
+      expect(
+        log.records.filter((record) => record.decision === "executed").map((record) => record.step?.index),
+      ).toEqual([0, 1])
+    }),
+  ),
+)
+
+toolTests.instance("Stop at the check-in before typing says nothing ran", () =>
+  toolCase(({ desktop, execute, sessionID }) =>
+    Effect.gen(function* () {
+      yield* execute({ action: "screenshot", app: "Notes" })
+      const computer = yield* ComputerSession.Service
+      const instance = yield* TestInstance
+      yield* computer.serialized({ rootSessionID: sessionID, sessionID, directory: instance.directory }, (state) =>
+        Effect.sync(() => {
+          state.actions = 300
+        }),
+      )
+      desktop.questionAnswers.push("Stop")
+      const result = yield* execute({ action: "type", text: "October receipts", ref: "ui_2" })
+      expect(result.metadata.code).toBe("stopped")
+      expect(result.metadata.executed).toBe(0)
+    }),
+  ),
+)
+
+toolTests.instance("a call that finishes says each of its steps ran", () =>
+  toolCase(({ execute }) =>
+    Effect.gen(function* () {
+      const look = yield* execute({ action: "screenshot", app: "Notes" })
+      expect(look.metadata.executed).toBe(1)
+      const batch = yield* execute({ action: "click", actions: threeClicks })
+      expect(batch.metadata.code).toBeUndefined()
+      expect(batch.metadata.executed).toBe(3)
     }),
   ),
 )

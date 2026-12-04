@@ -197,20 +197,26 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   // the turn's step messages: the screenshot goes back to the model, which writes its note and two calls next.
   await pushState(page, holding(3, { step: "Typing in Numbers" }))
   await journey.part(
-    computer("prt_journey_01", look, { action: "screenshot" }, { action: "screenshot", app: NUMBERS }, true),
+    computer(
+      "prt_journey_01",
+      look,
+      { action: "screenshot" },
+      { action: "screenshot", app: NUMBERS, executed: 1 },
+      true,
+    ),
   )
   const card = page.locator('[data-component="computer-run"]')
   await expect(card).toHaveCount(1)
   await card.evaluate((element) => element.setAttribute("data-probe", "journey"))
   const table = await journey.step()
   await journey.part(text("prt_journey_02", table, "I'll put the receipts in a new table."))
-  await journey.part(computer("prt_journey_03", table, { action: "click" }, clicked("New Table")))
+  await journey.part(computer("prt_journey_03", table, { action: "click" }, { ...clicked("New Table"), executed: 1 }))
   await journey.part(
     computer(
       "prt_journey_04",
       table,
       { action: "type" },
-      { action: "type", app: NUMBERS, text: { length: 16, preview: "October receipts" } },
+      { action: "type", app: NUMBERS, text: { length: 16, preview: "October receipts" }, executed: 1 },
     ),
   )
   await expect(card.locator('[data-slot="computer-run-last"]')).toHaveText("Typed “October receipts” in Numbers")
@@ -260,7 +266,9 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   await page.clock.resume()
   await journey.replied(sensitiveAsk.id, "reject")
   await expect(sensitive).toHaveCount(0)
-  await journey.part(computer("prt_journey_05", send, { action: "click" }, { ...clicked("Send"), code: "denied" }))
+  await journey.part(
+    computer("prt_journey_05", send, { action: "click" }, { ...clicked("Send"), code: "denied", executed: 0 }),
+  )
 
   // 6. The user takes over with the mouse during the next step's click; Resume on the card hands the computer back.
   // The resumed call also ends its step's computer work, as a failed one does.
@@ -279,7 +287,8 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
       "prt_journey_06",
       row,
       { action: "click" },
-      { ...clicked("Add Row"), paused: { by: "input", ms: 80_000 } },
+      // The click reached Numbers before the user took over, as the desktop's count says.
+      { ...clicked("Add Row"), paused: { by: "input", ms: 80_000 }, executed: 1 },
     ),
   )
 
@@ -332,16 +341,17 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
       "prt_journey_07",
       yourTurn,
       handoffInput,
-      { action: "handoff", app: NUMBERS, handoff: { reason: "other" } },
+      { action: "handoff", app: NUMBERS, handoff: { reason: "other" }, executed: 1 },
       true,
     ),
   )
 
-  // 8. Done. The card shows the desktop's count; the run card counts only what is known to have run (D8.9), so the
-  // denied, paused and handed-off calls add nothing. ⌘S is one more step, and the answer the last.
+  // 8. Done. The card shows the desktop's count and the run card the engine's executed counts (D12.6), so they agree:
+  // the denied click and the handoff add nothing, the click before the take-over adds one. ⌘S is one more step, and
+  // the answer the last.
   const save = await journey.step()
   await journey.part(
-    computer("prt_journey_08", save, { action: "key" }, { action: "key", app: NUMBERS, keys: "cmd+s" }),
+    computer("prt_journey_08", save, { action: "key" }, { action: "key", app: NUMBERS, keys: "cmd+s", executed: 1 }),
   )
   const answer = await journey.step()
   await journey.part(text("prt_journey_09", answer, "Your October receipts are in a new Numbers table."))
@@ -363,7 +373,7 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   )
   await expect(page.locator('[data-component="text-part"][data-timeline-part-id="prt_journey_09"]')).toBeVisible()
   const trigger = card.locator('[data-slot="computer-run-trigger"]')
-  await expect(trigger).toContainText(`${Hands.NAME} · Numbers · 4 actions`)
+  await expect(trigger).toContainText(`${Hands.NAME} · Numbers · 5 actions`)
   await trigger.click()
   await expect(labels(card)).toHaveText([
     "Looked at Numbers",
@@ -377,7 +387,7 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
     "Resumed",
     "Pressed ⌘S",
   ])
-  await expect(card.locator('[data-slot="computer-run-step-status"]')).toHaveText(["Failed", "May not have run"])
+  await expect(card.locator('[data-slot="computer-run-step-status"]')).toHaveText(["Failed"])
   await expect(card).toContainText("The agent: I'll put the receipts in a new table.")
   // The model's own words for the handoff stay in the question; the card shows Vector's label only (INV-T5).
   await expect(card).not.toContainText("sign in")
@@ -433,7 +443,7 @@ test("second run: Always allow, Stop on the card, then Settings lists Numbers", 
   // Stop on the Tasks card goes to the desktop, which halts input first and aborts the turn itself (E6b.3, INV-R1):
   // the page sends no abort of its own. It lands in the next step, which types the total.
   await pushState(page, holding(1, { step: "Clicking “Add Row” in Numbers" }))
-  await journey.part(computer("prt_journey_11", click, { action: "click" }, clicked("Add Row")))
+  await journey.part(computer("prt_journey_11", click, { action: "click" }, { ...clicked("Add Row"), executed: 1 }))
   await expect(page.locator('[data-component="computer-run"]')).toHaveCount(2)
   await expect(card.locator('[data-slot="computer-run-last"]')).toHaveText("Clicked “Add Row” in Numbers")
   const typing = await journey.step()
@@ -451,7 +461,7 @@ test("second run: Always allow, Stop on the card, then Settings lists Numbers", 
       "prt_journey_12",
       typing,
       { action: "type" },
-      { action: "type", app: NUMBERS, text: { length: 11, preview: "=SUM(B2:B9)" }, code: "stopped" },
+      { action: "type", app: NUMBERS, text: { length: 11, preview: "=SUM(B2:B9)" }, code: "stopped", executed: 0 },
     ),
   )
   await journey.end({ error: { name: "MessageAbortedError", data: { message: "Aborted" } } })
@@ -468,7 +478,8 @@ test("second run: Always allow, Stop on the card, then Settings lists Numbers", 
   expect(cardBox).not.toBeNull()
   expect(dividerBox).not.toBeNull()
   expect(dividerBox!.y).toBeGreaterThanOrEqual(cardBox!.y + cardBox!.height - 1)
-  // The stopped call may not have typed anything, so its text is never shown as typed (D8.9).
+  // The stopped call's step is not recorded as run, so it may not have typed anything and its text is never shown
+  // as typed (D8.9, D12.6).
   await trigger.click()
   await expect(labels(card)).toHaveText(["Clicked “Add Row” in Numbers", "Typed text in Numbers", "Stopped"])
   await expect(card.locator('[data-slot="computer-run-step-status"]')).toHaveText(["May not have run"])
@@ -496,20 +507,25 @@ test("screen-reader mode: a refused coordinate click is labeled by Vector, and r
         "prt_reader_1",
         id,
         { action: "screenshot", app: "Numbers" },
-        { action: "screenshot", app: NUMBERS, screenshot: false },
+        { action: "screenshot", app: NUMBERS, screenshot: false, executed: 1 },
       ),
     (id: string) =>
       computer(
         "prt_reader_2",
         id,
         { action: "click", x: 412, y: 220 },
-        { action: "click", code: "unsupported_action" },
+        { action: "click", code: "unsupported_action", executed: 0 },
         false,
         "This model cannot see screenshots; use read_ui refs",
       ),
     (id: string) =>
-      computer("prt_reader_3", id, { action: "read_ui", app: "Numbers" }, { action: "read_ui", app: NUMBERS }),
-    (id: string) => computer("prt_reader_4", id, { action: "click", ref: "e12" }, clicked("Save")),
+      computer(
+        "prt_reader_3",
+        id,
+        { action: "read_ui", app: "Numbers" },
+        { action: "read_ui", app: NUMBERS, executed: 1 },
+      ),
+    (id: string) => computer("prt_reader_4", id, { action: "click", ref: "e12" }, { ...clicked("Save"), executed: 1 }),
     (id: string) => text("prt_reader_5", id, "I saved the receipts table."),
   ]
   await openJourney(page, {

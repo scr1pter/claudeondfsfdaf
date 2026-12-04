@@ -453,6 +453,77 @@ describe("computerSteps", () => {
     }
   })
 
+  // The engine records how many steps ran on every exit (D12.6), so a step that ran before a pause, stop or refusal
+  // reads as done, and only the steps after it may not have run or failed.
+  test("with the engine's executed count, the steps that ran are done whatever ended the call", () => {
+    const mail = { key: "app:macos:com.apple.mail", name: "Mail" }
+    const input = { action: "click", actions: [{ action: "click" }, { action: "scroll", direction: "down" }, {}] }
+    const entries = ["Clicked in Mail", "Scrolled down", Hands.NAME]
+    const marked = (...states: ComputerStep["state"][]) =>
+      entries.map((label, index) => ({ label, state: states[index] }))
+    const steps = (outcome: Record<string, unknown>) =>
+      computerSteps(completed({ action: "click", app: mail, ...outcome }, input), t)
+    expect(steps({ executed: 3 })).toEqual(marked("done", "done", "done"))
+    expect(steps({ paused: { by: "input", ms: 2_000 }, executed: 2 })).toEqual([
+      ...marked("done", "done", "unconfirmed"),
+      { label: "You took over (2s)", state: "done" },
+      { label: "Resumed", state: "done" },
+    ])
+    expect(steps({ code: "stopped", executed: 1 })).toEqual([
+      ...marked("done", "unconfirmed", "unconfirmed"),
+      { label: "Stopped", state: "stopped" },
+    ])
+    expect(steps({ code: "changed", executed: 2 })).toEqual(marked("done", "done", "failed"))
+    expect(steps({ code: "failed", executed: 0 })).toEqual(marked("failed", "failed", "failed"))
+    expect(steps({ handoff: { reason: "credential" }, executed: 1 })).toEqual([
+      ...marked("done", "unconfirmed", "unconfirmed"),
+      { label: `Your turn in Mail: ${dict["ui.tool.computer.handoff.credential"]}`, state: "done" },
+      { label: "Resumed", state: "done" },
+    ])
+    expect(steps({ code: "blocked", blocked: { reason: "passwords" }, executed: 1 })).toEqual([
+      ...marked("done", "failed", "failed"),
+      { label: `Couldn't use Mail: ${Hands.NAME} can't use password managers or Keychain.`, state: "failed" },
+    ])
+  })
+
+  test("typed text shows only when the engine says the typing step ran", () => {
+    const mail = { key: "app:macos:com.apple.mail", name: "Mail" }
+    const typed = { action: "type", app: mail, text: { length: 18, preview: "Dear Bob, I resign" } }
+    expect(computerSteps(completed({ ...typed, code: "stopped", executed: 1 }), t)).toEqual([
+      { label: "Typed “Dear Bob, I resign” in Mail", state: "done" },
+      { label: "Stopped", state: "stopped" },
+    ])
+    expect(computerSteps(completed({ ...typed, code: "stopped", executed: 0 }), t)).toEqual([
+      { label: "Typed text in Mail", state: "unconfirmed" },
+      { label: "Stopped", state: "stopped" },
+    ])
+    expect(computerSteps(completed({ ...typed, code: "denied", executed: 0 }), t)).toEqual([
+      { label: "Typed text in Mail", state: "failed" },
+    ])
+    expect(computerLabel({ ...typed, paused: { by: "input", ms: 1 }, executed: 1 }, t)).toBe(
+      "Typed “Dear Bob, I resign” in Mail",
+    )
+  })
+
+  test("with the executed count, the header counts exactly the steps marked done", () => {
+    const input = { action: "click", actions: [{ action: "click" }, { action: "click" }, { action: "click" }] }
+    const variants = [
+      { executed: 3 },
+      { executed: 0, code: "failed" },
+      ...[0, 1, 2, 3].map((executed) => ({ executed, paused: { by: "input", ms: 1 } })),
+      ...[0, 1, 2].map((executed) => ({ executed, code: "stopped" })),
+      ...[0, 1, 2].map((executed) => ({ executed, handoff: { reason: "other" } })),
+      ...Computer.ComputerErrorCode.literals.map((code) => ({ code, executed: 1 })),
+    ]
+    for (const variant of variants) {
+      const state = completed({ action: "click", app: NUMBERS, ...variant }, input)
+      const done = computerSteps(state, t)
+        .slice(0, 3)
+        .filter((step) => step.state === "done").length
+      expect({ variant, done }).toEqual({ variant, done: computerRun([toolPart("c1", state)]).actions })
+    }
+  })
+
   test("a step's status marks what its label alone cannot say", () => {
     expect(computerStepStatus("failed", t)).toBe("Failed")
     expect(computerStepStatus("unconfirmed", t)).toBe("May not have run")
@@ -537,6 +608,24 @@ describe("computerRun", () => {
       computerRun([toolPart("c1", completed({ action: "click", paused: { by: "input", ms: 5 } }, batch))]).actions,
     ).toBe(0)
     expect(computerRun([toolPart("c1", completed({ action: "click" }, batch))]).actions).toBe(10)
+  })
+
+  test("a call counts the steps its executed count says ran, and a handoff still counts none", () => {
+    const batch = { action: "click", actions: [{ action: "click" }, { action: "click" }, { action: "click" }] }
+    const count = (metadata: Record<string, unknown>, input: Record<string, unknown> = batch) =>
+      computerRun([toolPart("c1", completed({ action: "click", app: NUMBERS, ...metadata }, input))]).actions
+    expect(count({ paused: { by: "input", ms: 5 }, executed: 2 })).toBe(2)
+    expect(count({ code: "stopped", executed: 1 })).toBe(1)
+    expect(count({ code: "denied", executed: 0 }, { action: "click" })).toBe(0)
+    expect(count({ code: "failed", executed: 0 })).toBe(0)
+    // Never more than the call's own steps.
+    expect(count({ executed: 9 })).toBe(3)
+    expect(count({ action: "handoff", handoff: { reason: "other" }, executed: 1 }, { action: "handoff" })).toBe(0)
+    // A malformed count is ignored, and the older rule applies.
+    for (const executed of [-1, 1.5, "2", null, Number.POSITIVE_INFINITY]) {
+      expect(count({ paused: { by: "input", ms: 5 }, executed })).toBe(0)
+      expect(count({ executed })).toBe(3)
+    }
   })
 
   test("singular, empty and unfinished runs", () => {
