@@ -56,7 +56,6 @@ export function agentsWorkflowPreview(
   input: { mode: "codium" | "own-key"; model?: unknown; keys?: unknown; autoReview: boolean; share?: boolean },
   version: string,
   handle?: string,
-  monthlyUsd?: number,
 ): AgentSetupPreview & { model: string } {
   if (input.mode !== "codium" && input.mode !== "own-key") throw new Error("Choose Codium or your own provider key.")
   if (typeof input.autoReview !== "boolean" || (input.share !== undefined && typeof input.share !== "boolean"))
@@ -80,7 +79,6 @@ export function agentsWorkflowPreview(
     share: input.share ?? false,
     version,
     ...(handle ? { handle } : {}),
-    ...(monthlyUsd === undefined ? {} : { monthlyUsd }),
   }
   return {
     path: GithubAgents.WORKFLOW_FILE,
