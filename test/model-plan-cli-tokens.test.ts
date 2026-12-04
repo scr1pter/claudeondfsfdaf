@@ -173,10 +173,19 @@ describe("A16 signed CLI credentials", () => {
     { exp: null },
     { exp: 0.5 },
     { exp: -1 },
+    { iat: "1" },
+    { iat: null },
+    { iat: 0.5 },
+    { iat: -1 },
+    { iat: Number.MAX_SAFE_INTEGER + 1 },
   ])("refuses malformed signed claims %j", (claims) => {
     expect(() => verifyCliTokenClaims(signedClaims(claims), now)).toThrow(
       expect.objectContaining({ code: "CLI_TOKEN_INVALID" }),
     )
+  })
+
+  test("keeps a whole, non-negative iat as the token's issue time", () => {
+    for (const iat of [0, now]) expect(verifyCliTokenClaims(signedClaims({ iat }), now).issuedAt).toBe(iat)
   })
 })
 
