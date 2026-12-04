@@ -75,8 +75,8 @@ export function createAskNotificationController(input: {
       // running helper's ask reaches them from createHelperPhoneAlerts instead, titled with its conversation (B09).
       if (!helperOwnsAskPhoneAlert(session)) void input.phoneAlert?.(session)
       if (kind === "permission" && preferences.permissionSound) void input.sound()
-      // Settings' one switch, Enable notifications (agent), covers every ask. The older permissions preference has no
-      // control in Settings any more; turned off earlier, it still keeps permission asks quiet.
+      // Enable notifications (agent) covers every ask; Permission notifications, under Settings > Notifications >
+      // Advanced, can also keep permission asks quiet.
       if (notifies && preferences.agent && (kind !== "permission" || preferences.permissions))
         void input.notify(copy.title, copy.description, href)
       if (input.viewed(session, event.name)) return

@@ -22,6 +22,7 @@ const original = Object.fromEntries(variables.map((key) => [key, process.env[key
 const state = {
   origin: "",
   revoked: false,
+  marks: {} as Record<string, string>,
   status: 200,
   metadata: { full_name: "  Ada Lovelace  ", avatar_url: PHOTO } as Record<string, unknown>,
   admin: [] as Array<{ path: string; apikey: string | null; authorization: string | null }>,
@@ -42,7 +43,10 @@ const upstream = Bun.serve({
       if (state.status !== 200) return new Response(null, { status: state.status })
       return Response.json({ id: ID, email: "ada@example.test", user_metadata: state.metadata })
     }
-    if (url.pathname.startsWith("/get/")) return Response.json({ result: state.revoked ? "1" : null })
+    if (url.pathname.startsWith("/get/"))
+      return Response.json({
+        result: state.marks[decodeURIComponent(url.pathname.slice(5))] ?? (state.revoked ? "1" : null),
+      })
     const parts = (await request.json()) as string[]
     if (parts[0] === "EVAL") return Response.json({ result: [1, 3600] })
     throw new Error("Unexpected fixture command")
@@ -70,6 +74,7 @@ beforeEach(() => {
   })
   Object.assign(state, {
     revoked: false,
+    marks: {},
     status: 200,
     metadata: { full_name: "  Ada Lovelace  ", avatar_url: PHOTO },
     admin: [],
@@ -143,6 +148,21 @@ test("missing, forged, expired and revoked tokens are refused before Supabase is
   expect(state.admin).toEqual([])
   state.revoked = false
   expect((await profile(undefined, "POST")).status).toBe(405)
+})
+
+test("tokens made before Sign out all terminals and apps, or revoked by vector logout, get no profile", async () => {
+  const user = { id: ID, email: "ada@example.test" }
+  const before = mintCliToken(user, Date.now() - 1_000)
+  const after = mintCliToken(user, Date.now() + 1_000)
+  const loggedOut = mintCliToken(user, Date.now() + 1_000)
+  const jti = JSON.parse(Buffer.from(loggedOut.token.slice(4).split(".")[0]!, "base64url").toString()).jti
+  state.marks = {
+    [`vector:cli-revoked:${ID}:before`]: String(Date.now()),
+    [`vector:cli-revoked:${ID}:token:${jti}`]: "1",
+  }
+  expect((await profile(before.token)).status).toBe(401)
+  expect((await profile(after.token)).status).toBe(200)
+  expect((await profile(loggedOut.token)).status).toBe(401)
 })
 
 test("a deleted account is signed out and an unavailable Supabase reports unavailable", async () => {

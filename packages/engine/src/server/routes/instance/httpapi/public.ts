@@ -149,6 +149,11 @@ function matchLegacyOpenApi(input: Record<string, unknown>) {
           const properties = body?.schema?.properties
           if (properties?.orgID) properties.orgID = nullable(properties.orgID)
         }
+        if (path === "/session/{sessionID}" && method === "patch") {
+          // A null archive time unarchives the session; leaving it out keeps the archive time.
+          const time = body?.schema?.properties?.time?.properties
+          if (time?.archived) time.archived = nullable(time.archived)
+        }
       }
       for (const response of Object.values(operation.responses ?? {})) {
         for (const content of Object.values(response.content ?? {})) {

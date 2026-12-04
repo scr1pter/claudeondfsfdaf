@@ -37,6 +37,7 @@ import { McpCatalog } from "./catalog"
 import type { ReviewMcpSnapshot } from "@/review/mcp-snapshot"
 import { ReviewMcp } from "@/review/mcp"
 import { McpComputerPolicy } from "./computer-policy"
+import { Sandbox } from "@/tool/shell/sandbox"
 import { McpEvent } from "@vectordevai/schema/mcp-event"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
@@ -236,6 +237,7 @@ interface CreateResult {
 interface AuthResult {
   authorizationUrl: string
   oauthState: string
+  redirectUri?: string
   client?: MCPClient
 }
 
@@ -524,13 +526,41 @@ const layer = Layer.effect(
       const refusal = McpComputerPolicy.refusal([cmd, ...args], (yield* cfgSvc.get()).computer)
       if (refusal)
         return { client: undefined as MCPClient | undefined, status: { status: "failed" as const, error: refusal } }
+      const env = untrustedChildEnvironment(
+        process.env,
+        cmd === "vector" ? { BUN_BE_BUN: "1" } : undefined,
+        environment,
+      )
+      // With Web access None in Vector Local the server runs in the shell tool's offline sandbox, and where there is
+      // none it does not start. A server already running when Web access changes keeps running until it restarts.
+      const policy = Egress.policy()
+      const offline =
+        policy.enabled && policy.web === "none"
+          ? Sandbox.offlineProgram({
+              program: `the MCP server "${key}"`,
+              command: cmd,
+              args,
+              cwd,
+              env,
+              workspaceRoot: baseDir,
+            })
+          : undefined
+      if (offline?.type === "refused")
+        return {
+          client: undefined as MCPClient | undefined,
+          status: { status: "failed" as const, error: offline.message },
+        }
       const transport = yield* Effect.promise(() =>
-        localTransport({
-          command: cmd,
-          args,
-          cwd,
-          env: untrustedChildEnvironment(process.env, cmd === "vector" ? { BUN_BE_BUN: "1" } : undefined, environment),
-        }),
+        localTransport(
+          offline
+            ? {
+                command: offline.wrapped.command,
+                args: offline.wrapped.args,
+                cwd,
+                env: untrustedChildEnvironment(offline.wrapped.env),
+              }
+            : { command: cmd, args, cwd, env },
+        ),
       )
       drainStderr(transport.stderr, (output) =>
         bridge.fork(Effect.logWarning("MCP server stderr", { server: key, output }).pipe(Effect.ignore)),
@@ -1254,7 +1284,9 @@ const layer = Layer.effect(
       return mcpConfig
     })
 
-    const startAuth = Effect.fn("MCP.startAuth")(function* (mcpName: string) {
+    // The sign-in page to open, or, when the server already accepts the sign-in this engine saved, the client that
+    // connected with it. Nothing here listens for the browser to come back: only authenticate waits for that.
+    const beginAuth = Effect.fnUntraced(function* (mcpName: string) {
       const mcpConfig = yield* requireMcpConfig(mcpName)
       // authenticate stores the client this connects without going through create, so refuse before any transport.
       const reserved = McpComputerPolicy.reservedName(mcpName)
@@ -1274,9 +1306,6 @@ const layer = Layer.effect(
       const effectiveRedirectUri =
         oauthConfig?.redirectUri ??
         (oauthConfig?.callbackPort ? `http://127.0.0.1:${oauthConfig.callbackPort}${OAUTH_CALLBACK_PATH}` : undefined)
-
-      // Start the callback server with custom redirectUri if configured
-      yield* Effect.promise(() => McpOAuthCallback.ensureRunning(effectiveRedirectUri))
 
       const oauthState = Array.from(crypto.getRandomValues(new Uint8Array(32)))
         .map((b) => b.toString(16).padStart(2, "0"))
@@ -1322,7 +1351,7 @@ const layer = Layer.effect(
           const client = sdk.createClient(directory)
           return client.connect(transport).then(async () => {
             await authProvider.commit()
-            return { authorizationUrl: "", oauthState, client } satisfies AuthResult
+            return { authorizationUrl: "", oauthState, redirectUri: effectiveRedirectUri, client } satisfies AuthResult
           })
         },
         catch: (error) => error,
@@ -1330,18 +1359,34 @@ const layer = Layer.effect(
         Effect.catch((error) => {
           if (error instanceof sdk.UnauthorizedError && capturedUrl) {
             pendingOAuthTransports.set(mcpName, { transport, provider: authProvider })
-            return Effect.succeed({ authorizationUrl: capturedUrl.toString(), oauthState } satisfies AuthResult)
+            return Effect.succeed({
+              authorizationUrl: capturedUrl.toString(),
+              oauthState,
+              redirectUri: effectiveRedirectUri,
+            } satisfies AuthResult)
           }
           return Effect.die(error)
         }),
       )
     })
 
+    // A sign-in whose caller opens the page and sends back the code itself (finishAuth), as an app on another computer
+    // does: nothing waits for the browser on this computer. When no page is needed the caller connects the server
+    // itself, so the client that found that out is closed rather than left open, and no sign-in is left pending.
+    const startAuth = Effect.fn("MCP.startAuth")(function* (mcpName: string) {
+      const result = yield* beginAuth(mcpName)
+      if ("client" in result) {
+        yield* Effect.tryPromise(() => result.client.close()).pipe(Effect.ignore)
+        yield* auth.clearOAuthState(mcpName)
+      }
+      return { authorizationUrl: result.authorizationUrl, oauthState: result.oauthState }
+    })
+
     const authenticate = Effect.fn("MCP.authenticate")(function* (
       mcpName: string,
       onAuthorization?: (authorizationUrl: string) => void,
     ) {
-      const result = yield* startAuth(mcpName)
+      const result = yield* beginAuth(mcpName)
       if (!result.authorizationUrl) {
         const client = "client" in result ? result.client : undefined
         const mcpConfig = yield* requireMcpConfig(mcpName).pipe(
@@ -1363,6 +1408,8 @@ const layer = Layer.effect(
         return yield* storeClient(s, mcpName, client, listed, client.getInstructions()?.trim(), mcpConfig.timeout)
       }
 
+      // Start the callback server with custom redirectUri if configured
+      yield* Effect.promise(() => McpOAuthCallback.ensureRunning(result.redirectUri))
       const callbackPromise = McpOAuthCallback.waitForCallback(result.oauthState, mcpName)
       onAuthorization?.(result.authorizationUrl)
 

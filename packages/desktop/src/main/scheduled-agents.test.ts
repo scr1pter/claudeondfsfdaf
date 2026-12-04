@@ -305,6 +305,7 @@ function harness(options: {
   const promptedAt = new Map<string, number>()
   const created: string[] = []
   const createdModels: unknown[] = []
+  const createdTitles: unknown[] = []
   const spendChecks: Array<{ runId: string; source: string; reserve?: boolean; billing?: "codium" }> = []
   const reserved = new Map<string, number>()
   const released: string[] = []
@@ -366,10 +367,15 @@ function harness(options: {
         const id = `ses_new_${created.length + 1}`
         created.push(id)
         const body = init?.body as
-          | { location?: { directory?: string }; model?: { providerID?: string; id?: string; variant?: string } }
+          | {
+              location?: { directory?: string }
+              model?: { providerID?: string; id?: string; variant?: string }
+              title?: string
+            }
           | undefined
         sessionDirectory.set(id, body?.location?.directory ?? "")
         createdModels.push(body?.model)
+        createdTitles.push(body?.title)
         return { data: { id } }
       }
       if (path === "/api/session/active") {
@@ -450,6 +456,7 @@ function harness(options: {
     aborted,
     created,
     createdModels,
+    createdTitles,
     spendChecks,
     spendRecords,
     reserved,
@@ -727,6 +734,30 @@ describe("engine message shapes", () => {
     expect(harnessed.createdModels).toEqual([
       { providerID: "provider-current", id: "model-current", variant: "balanced" },
     ])
+  })
+
+  test("names an unattended session after the task", async () => {
+    const harnessed = harness({
+      at: new Date(2026, 7, 19, 9, 0, 0, 0),
+      records: [scheduledRecord({ title: "Overnight summary" }), scheduledRecord({ id: "task-2" })],
+    })
+    await harnessed.runtime.tick()
+    // A record saved without a title, from before titles existed, leaves the engine's own default.
+    expect(harnessed.createdTitles).toHaveLength(2)
+    expect(harnessed.createdTitles).toContain("Overnight summary")
+    expect(harnessed.createdTitles).toContain(undefined)
+  })
+
+  test("create() titles a task's session with its first prompt line when it has no title", async () => {
+    const harnessed = harness({ at: new Date(2026, 7, 19, 8, 0, 0, 0) })
+    harnessed.runtime.create({
+      prompt: "Check the release notes.\nThen open a pull request.",
+      directory: "/repos/alpha",
+      model: { providerID: "provider-current", id: "model-current" },
+      runAt: new Date(2026, 7, 19, 8, 0, 0, 0).toISOString(),
+    })
+    await harnessed.runtime.tick()
+    expect(harnessed.createdTitles).toEqual(["Check the release notes."])
   })
 
   test("a v2 flat assistant message settles the run as completed", async () => {

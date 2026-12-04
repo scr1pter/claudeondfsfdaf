@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalSettings } from "../../src/config/local-settings"
+import { siteChange } from "../../src/cli/cmd/local"
 
 // The parts of a Vector Local change that need no config files: the user's block after a change, and why a change
 // cannot apply under the policy in effect (a company lock, an address that is not a model server's, a service
@@ -83,6 +84,38 @@ describe("LocalSettings.validate", () => {
     // Web access the company keeps cannot be set at all, even stricter: the policy would not read it.
     expect(LocalSettings.validate(on({ lock: true }), { web: "none" })).toMatchObject({ reason: "locked" })
     expect(LocalSettings.validate(policy, { endpoints: { remove: ["http://127.0.0.1:11434"] } })).toBeUndefined()
+  })
+
+  test("vector local site's changes: a lock that keeps the site lists refuses a site to reach, never one to block", () => {
+    expect(siteChange("docs.example.com", {})).toEqual({ web_domains: { allow: { add: ["docs.example.com"] } } })
+    expect(siteChange("ads.example.com", { deny: true })).toEqual({
+      web_domains: { deny: { add: ["ads.example.com"] } },
+    })
+    // --remove alone takes the site off whichever list has it, so unblocking one never quietly changes nothing.
+    expect(siteChange("docs.example.com", { remove: true })).toEqual({
+      web_domains: { allow: { remove: ["docs.example.com"] }, deny: { remove: ["docs.example.com"] } },
+    })
+    expect(
+      LocalSettings.block(
+        { web_domains: { deny: ["ads.example.com"] } },
+        siteChange("ads.example.com", { remove: true }),
+        "cli",
+        1,
+      ).web_domains,
+    ).toEqual({ allow: [], deny: [] })
+    expect(siteChange("ads.example.com", { deny: true, remove: true })).toEqual({
+      web_domains: { deny: { remove: ["ads.example.com"] } },
+    })
+    const locked = on({ lock: true, user_may: ["web"] })
+    expect(LocalSettings.validate(locked, siteChange("docs.example.com", {}))).toMatchObject({
+      type: "refused",
+      reason: "locked",
+    })
+    expect(LocalSettings.validate(locked, siteChange("ads.example.com", { deny: true }))).toBeUndefined()
+    expect(LocalSettings.validate(locked, siteChange("docs.example.com", { remove: true }))).toBeUndefined()
+    expect(
+      LocalSettings.validate(on({ lock: true, user_may: ["web_domains"] }), siteChange("docs.example.com", {})),
+    ).toBeUndefined()
   })
 
   test("under a lock with endpoint patterns, a user's server must match one", () => {

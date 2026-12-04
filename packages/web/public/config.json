@@ -1309,11 +1309,11 @@
         },
         "models_dir": {
           "type": "string",
-          "description": "Managed only: a folder holding the memory-search and dictation model files"
+          "description": "Managed only, not read yet: a folder holding the memory-search and dictation model files. Vector accepts it and ignores it"
         },
         "catalog_path": {
           "type": "string",
-          "description": "Managed only: a model catalog file to use instead of downloading one"
+          "description": "Managed only: a model catalog file to read instead of downloading one, relative to the folder of the file that names it"
         },
         "recommend": {
           "description": "Managed only: replaces the bundled model recommendations"

@@ -72,6 +72,12 @@
     "./regression/vectorscope-fix.spec.ts",
     "./regression/workflow-permission.spec.ts",
     "./regression/workflow-progress.spec.ts",
-    "./utils/**/*.ts"
+    "./utils/**/*.ts",
+    "./acceptance/acceptance.playwright.config.ts",
+    "./acceptance/global-setup.ts",
+    "./acceptance/harness.ts",
+    "./acceptance/helpers.ts",
+    "./acceptance/model-server.ts",
+    "./acceptance/**/*.spec.ts"
   ]
 }

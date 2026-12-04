@@ -28,6 +28,9 @@ test("the Permissions docs describe the one-time repository trust question, not 
   expect(text).toContain("Trust this workspace?")
   // Not now leaves the user's own language servers and formatters off there too, and the docs say so.
   expect(text).toContain("also stay off in a repository you have not trusted")
+  // Trust can be withdrawn, from Settings or the terminal.
+  expect(text).toContain("Stop trusting")
+  expect(text).toContain("vector trust revoke")
   expect(text).not.toContain("Project settings ignored")
   expect(text).not.toContain("Project not trusted")
   // Vector has repositories, not projects (owner rule).

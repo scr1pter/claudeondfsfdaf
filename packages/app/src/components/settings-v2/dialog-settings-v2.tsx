@@ -23,6 +23,7 @@ import { SettingsServersV2 } from "./servers"
 import { SettingsUsageV2 } from "./usage"
 import { SettingsAboutV2 } from "./about"
 import { SettingsProjectTrustV2 } from "./project-trust"
+import { SettingsPermissionsV2 } from "./permissions"
 import { SettingsSubagentsV2 } from "./subagents"
 import { SettingsComputerV2 } from "./computer"
 import { SettingsSpendLimitsV2 } from "./spend-limits"
@@ -158,6 +159,8 @@ export const SettingsWorkspace: Component<SettingsWorkspaceProps> = (props) => {
     if (item === "about") return <SettingsAboutV2 />
     if (item === "trust")
       return <SettingsProjectTrustV2 repositoryPath={props.repositoryPath} sessionDirectory={props.sessionDirectory} />
+    if (item === "permissions")
+      return <SettingsPermissionsV2 repositoryPath={props.repositoryPath} sessionDirectory={props.sessionDirectory} />
     if (item === "subagents") return <SettingsSubagentsV2 directory={props.sessionDirectory ?? props.repositoryPath} />
     if (item === "computer")
       return <Show when={platform.computer}>{(computer) => <SettingsComputerV2 computer={computer()} />}</Show>

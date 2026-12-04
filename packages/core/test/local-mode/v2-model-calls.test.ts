@@ -139,6 +139,7 @@ const execution = Layer.effect(
       resume: coordinator.run,
       wake: coordinator.wake,
       interrupt: coordinator.interrupt,
+      idle: coordinator.idle,
     })
   }),
 ).pipe(Layer.provide(runnerLayer))

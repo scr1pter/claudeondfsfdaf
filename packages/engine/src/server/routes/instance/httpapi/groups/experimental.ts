@@ -149,6 +149,8 @@ const CapabilitiesResponse = Schema.Struct({
   vectorscopeSettings: Schema.optional(Schema.Boolean),
   vectorscopeRuns: Schema.optional(Schema.Boolean),
   vectorscopeReviewMemoryControls: Schema.optional(Schema.Boolean),
+  // Local VectorScope reviews read approved review memory (VS-11). An engine without it stores entries but uses none.
+  vectorscopeReviewMemoryContext: Schema.optional(Schema.Boolean),
   // The owner fix routes exist. Each call is still refused unless the owner turned VectorScope on, on Linux.
   vectorscopeLocalFixes: Schema.optional(Schema.Boolean),
   codeReviewAfterTask: Schema.optional(Schema.Boolean),

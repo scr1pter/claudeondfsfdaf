@@ -373,13 +373,25 @@ test("owner retirement during delayed reopen preparation clears the human reason
   expect(state.confirms).toHaveLength(0)
 })
 
+// An engine from before VS-11 reports the memory controls, but its reviews read no memory.
+test("an engine whose reviews read no memory says stored entries are not included in reviews", async ({ page }) => {
+  await engine(page, { enabled: false })
+  await open(page, "?context=0")
+  await expect(
+    panel(page).getByText("Use in supported reviews is off. Stored entries are not included in reviews yet.", {
+      exact: true,
+    }),
+  ).toBeVisible()
+  await expect(panel(page)).not.toContainText("Local VectorScope reviews can use approved repository entries")
+})
+
 test("default-off memory needs explicit preview/consent, then owner preferences work without GitHub", async ({
   page,
 }) => {
   const state = await engine(page, { enabled: false })
   await open(page)
   await expect(
-    panel(page).getByText("Use in supported reviews is off. Stored entries are not included in reviews yet.", {
+    panel(page).getByText("Use in supported reviews is off.", {
       exact: true,
     }),
   ).toBeVisible()

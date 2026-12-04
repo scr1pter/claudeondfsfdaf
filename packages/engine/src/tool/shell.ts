@@ -1206,6 +1206,29 @@ const UNREAD_NETWORK_REASON =
 const RECALLED_SUMMARY =
   "Run a terminal line Vector cannot read: the shell may have recalled it from its history or completed part of it. It may run a Vercel or Supabase command with the command-line tool's own login, outside Vector Cloud."
 
+// The sandbox a command must run in, decided before the command is announced or run: an unattended session's, Web
+// access None's, or Vector Local's own while it is on and this computer has one (Sandbox.localSandbox), which keeps the
+// command from writing what decides Vector Local. Undefined where none is required; the user's own sandbox is cmd's.
+// `trusted` is how Vector Local's sandbox tells root's own bubblewrap (Sandbox.TrustedBubblewrap).
+function requiredSandbox(
+  input: {
+    shell: string
+    command: string
+    cwd: string
+    env: NodeJS.ProcessEnv
+    workspaceRoot: string
+    unattended: boolean
+  },
+  trusted: typeof Sandbox.rootOnly,
+) {
+  if (input.unattended) return Sandbox.unattended(input)
+  if (webNone()) return Sandbox.offline(input)
+  // The bubblewrap probed here is the one wrap takes for this command, never one in a folder it may write.
+  return Sandbox.localSandbox(process.platform, trusted, Sandbox.writableFolders(input)) && !ProcessIsolation.required()
+    ? Sandbox.local(input, trusted)
+    : undefined
+}
+
 // Whether Vector Local is on with Web access None, which it also is while the policy is still being resolved.
 function webNone() {
   const policy = Egress.policy()
@@ -1222,14 +1245,16 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
   offline: Sandbox.Offline | undefined,
 ) {
   // With Vector Local's Web access None the command runs in the sandbox with no network but this computer's, whatever
-  // VECTOR_SHELL_SANDBOX says, and is never run unwrapped (Sandbox.offline). Windows has no sandbox: there it runs as
-  // below, and its notice says so. An unattended session's command arrives here as Sandbox.unattended decided it.
+  // VECTOR_SHELL_SANDBOX says, and is never run unwrapped (Sandbox.offline), so on Windows, which has no sandbox, it is
+  // refused. While Vector Local is on at another Web access, where this computer has a sandbox, the command runs in it
+  // with the network open, and one it cannot wrap is refused too (Sandbox.local). An unattended session's command
+  // arrives here as Sandbox.unattended decided it.
   if (offline?.type === "refused") return yield* Effect.die(new Error(offline.message))
   if (offline?.type === "sandboxed") {
     yield* Effect.logInfo("shell tool sandbox", {
       sandboxed: true,
       mechanism: offline.wrapped.mechanism,
-      network: "none",
+      network: Object.values(Sandbox.LOCAL_NOTICE).includes(offline.notice) ? "open" : "none",
       workspaceRoot,
       cwd,
     })
@@ -1243,6 +1268,9 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
     })
   }
 
+  // The user's own shell sandbox asks before it runs a command it could not wrap. Without it, where Vector Local has no
+  // sandbox to require, a command runs as before, and the engine notices a deleted saved copy of the confirmed block
+  // instead (Config).
   if (Sandbox.sandboxEnabled() && !ProcessIsolation.required()) {
     const wrapped = Sandbox.wrapCommand({ shell, command, cwd, env, workspaceRoot })
     yield* Effect.logInfo("shell tool sandbox", {
@@ -1922,6 +1950,7 @@ export const ShellTool = Tool.define(
     const permission = yield* ShellPermission
     // Background commands (5.H). A build that leaves them out refuses them.
     const jobs = yield* Effect.serviceOption(ShellJobs.Service)
+    const trusted = yield* Sandbox.TrustedBubblewrap
     const defaultTimeoutMs = flags.bashDefaultTimeoutMs ?? 2 * 60 * 1000
 
     const shellEnv = Effect.fn("ShellTool.shellEnv")(function* (ctx: Tool.Context, cwd: string) {
@@ -1933,7 +1962,7 @@ export const ShellTool = Tool.define(
       return untrustedChildEnvironment(process.env, extra.env)
     })
 
-    // The sessions already told, on their first command with Web access None, that the sandbox limits commands.
+    // The sessions already told, on their first command in a sandbox Vector Local requires, what the sandbox limits.
     const told = new Set<string>()
 
     const run = Effect.fn("ShellTool.run")(function* (
@@ -1990,9 +2019,10 @@ export const ShellTool = Tool.define(
         ).pipe(Effect.catch(() => Effect.void))
       })
 
-      const offline = input.unattended ? Sandbox.unattended(input) : webNone() ? Sandbox.offline(input) : undefined
-      const notice = offline && offline.type !== "refused" ? offline.notice : undefined
-      // The first command of a session with Web access None says what the sandbox limits, before its own output.
+      const offline = requiredSandbox(input, trusted)
+      const notice = offline?.type === "sandboxed" ? offline.notice : undefined
+      // The first command of a session in Vector Local's sandbox says what it limits, before its own output. A command
+      // the sandbox refused says nothing of it, so the session's next command still does.
       const first = notice !== undefined && !told.has(ctx.sessionID)
       if (first) told.add(ctx.sessionID)
 
@@ -2135,6 +2165,22 @@ export const ShellTool = Tool.define(
       // --quiet`, a build that logs to a file — reads as a clean run.
       if (code !== null && code !== 0) meta.push(`Command exited with code ${code}`)
       const raw = list.map((item) => item.text).join("")
+      // The opt-in sandbox and Vector Local's, at any Web access, keep a linked worktree's shared git stores read-only,
+      // so say why a commit there failed and what lifts it. An unattended run's own notice says it writes no Git
+      // metadata.
+      const local = offline?.type === "sandboxed" && offline.notice !== Sandbox.UNATTENDED_NOTICE
+      const opted = !offline && Sandbox.sandboxEnabled() && !ProcessIsolation.required()
+      const linked =
+        local || opted
+          ? Sandbox.linkedWorktreeNotice({
+              command: input.command,
+              workspaceRoot: input.workspaceRoot,
+              output: start + raw,
+              code,
+              sandbox: local ? "local" : "shell",
+            })
+          : undefined
+      if (linked) meta.push(linked)
       const end = headAndTail({ head: start, rest: raw, total, cut, ...limits })
       if (end.cut) cut = true
       if (!file && end.cut) {
@@ -2182,8 +2228,8 @@ export const ShellTool = Tool.define(
       ctx: Tool.Context,
       shells: ShellJobs.Interface,
     ) {
-      const offline = input.unattended ? Sandbox.unattended(input) : webNone() ? Sandbox.offline(input) : undefined
-      const notice = offline && offline.type !== "refused" ? offline.notice : undefined
+      const offline = requiredSandbox(input, trusted)
+      const notice = offline?.type === "sandboxed" ? offline.notice : undefined
       const first = notice !== undefined && !told.has(ctx.sessionID)
       if (first) told.add(ctx.sessionID)
       const spawned = yield* cmd(input.shell, input.command, input.cwd, input.env, input.workspaceRoot, ctx, offline)
@@ -2257,7 +2303,11 @@ export const ShellTool = Tool.define(
               const lineage = yield* permission.lineage(ctx)
               const unattended = lineage.unattended
               const refused = unattended
-                ? yield* UnattendedShell.refusal(spawner)
+                ? yield* UnattendedShell.refusal(
+                    spawner,
+                    process.platform,
+                    Sandbox.writableFolders({ cwd, workspaceRoot: instanceCtx.worktree }),
+                  )
                 : webNone()
                   ? Sandbox.offlineRefusal()
                   : undefined

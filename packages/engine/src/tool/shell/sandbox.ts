@@ -5,12 +5,15 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
+import { Context } from "effect"
 import { AGENT_MARKER } from "@vectordevai/core/child-environment"
+import { ConfigManaged } from "@vectordevai/core/config/managed"
+import { Flag } from "@vectordevai/core/flag/flag"
 import { legacyName } from "@vectordevai/core/flag/legacy"
 import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Shell } from "@vectordevai/core/shell"
-import { which } from "@vectordevai/core/util/which"
 import { lazy } from "@/util/lazy"
 import { UnattendedSeccomp } from "./unattended-seccomp"
 
@@ -104,9 +107,11 @@ const DESKTOP_SECRETS = ["secure-runtime"]
 
 // Package managers write into a shared per-user cache rather than the workspace,
 // so a sandbox that forbids these turns every first build into a failure. This is
-// the deliberate soft spot of the policy: a cache directory on PATH (~/.bun/bin,
-// ~/.cargo/bin) stays writable, so the sandbox bounds blast radius rather than
-// promising containment against an agent that is actively trying to escape.
+// the deliberate soft spot of the policy: what a cache holds stays writable, so the
+// sandbox bounds blast radius rather than promising containment against an agent
+// that is actively trying to escape. A PATH folder inside one (~/.bun/bin,
+// ~/.cargo/bin) is read-only all the same (programFolders), so no command can put a
+// program there that runs by name outside the sandbox later.
 const CACHES = [
   ".cache",
   ".npm",
@@ -133,18 +138,28 @@ const CACHES = [
   "Library/Developer/Xcode/DerivedData",
 ]
 
-export function sandboxAvailability(platform: NodeJS.Platform = process.platform): Availability {
+/**
+ * Whether this computer has a sandbox to run a command in. `writable` holds the folders the command at hand may write
+ * (writableFolders), where no bubblewrap is taken, so the answer is about the bubblewrap wrap would use for it.
+ */
+export function sandboxAvailability(
+  platform: NodeJS.Platform = process.platform,
+  trusted = rootOnly,
+  writable: readonly string[] = [],
+): Availability {
   if (platform === "darwin") {
     if (fs.existsSync(SEATBELT)) return { supported: true, mechanism: "seatbelt" }
     return { supported: false, mechanism: "none", reason: `${SEATBELT} is missing, so seatbelt cannot be applied` }
   }
 
   if (platform === "linux") {
-    if (which("bwrap")) return { supported: true, mechanism: "bubblewrap" }
+    if (bubblewrap(writable, trusted)) return { supported: true, mechanism: "bubblewrap" }
     return {
       supported: false,
       mechanism: "none",
-      reason: "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
+      reason: Bun.which("bwrap", { PATH: process.env.PATH ?? "" })
+        ? "the bubblewrap (bwrap) on PATH is one a command could have replaced (not root's own, or in a package cache, a temporary folder or a folder the command may write), so no sandbox can be applied"
+        : "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
     }
   }
 
@@ -171,11 +186,14 @@ export function seatbeltProfile(input: {
   writable: readonly string[]
   denyRead: readonly string[]
   denyWrite?: readonly string[]
+  /** Writable folders inside a denyWrite folder, which stay writable. */
+  rewritable?: readonly string[]
   allowNetwork: boolean
 }) {
   const writable = Array.from(new Set(input.writable)).filter(Boolean)
   const denyRead = Array.from(new Set(input.denyRead)).filter(Boolean)
   const denyWrite = Array.from(new Set([...denyRead, ...(input.denyWrite ?? [])])).filter(Boolean)
+  const rewritable = Array.from(new Set(input.rewritable ?? [])).filter(Boolean)
 
   return [
     "(version 1)",
@@ -210,6 +228,11 @@ export function seatbeltProfile(input: {
     ...(denyWrite.length > 0
       ? ["(deny file-write*", ...denyWrite.map((file) => `  (subpath ${literal(file)})`), ")"]
       : []),
+    // A working folder inside a folder no command may write, such as an MCP server's empty folder inside Vector's
+    // state folder, is still written.
+    ...(rewritable.length > 0
+      ? ["(allow file-write*", ...rewritable.map((file) => `  (subpath ${literal(file)})`), ")"]
+      : []),
     ...(denyRead.length > 0
       ? ["(deny file-read*", ...denyRead.map((file) => `  (subpath ${literal(file)})`), ")"]
       : []),
@@ -234,6 +257,26 @@ const OFFLINE_NETWORK = [
   '(allow network-bind network-inbound (local ip "localhost:*"))',
 ]
 
+// What a command keeps of root's capabilities when Vector runs as root (a devcontainer, Docker) outside workspace mode:
+// overriding file ownership and permissions, as root does on a checkout another user owns, changing its own user, and
+// signalling and serving as root does. Never CAP_SYS_ADMIN, which unmounts the read-only binds, CAP_DAC_READ_SEARCH,
+// whose open_by_handle_at reaches a file under one through a writable mount of the same file system, or CAP_MKNOD,
+// which makes a device node for the disk itself.
+const ROOT_CAPABILITIES = [
+  "--cap-drop",
+  "ALL",
+  ...[
+    "CAP_CHOWN",
+    "CAP_DAC_OVERRIDE",
+    "CAP_FOWNER",
+    "CAP_FSETID",
+    "CAP_KILL",
+    "CAP_SETGID",
+    "CAP_SETUID",
+    "CAP_NET_BIND_SERVICE",
+  ].flatMap((capability) => ["--cap-add", capability]),
+]
+
 // Where systemd-resolved listens on Linux. A sandbox without network hides it, so a name lookup cannot go through the
 // host's resolver, whose own connections are outside the sandbox.
 const RESOLVER = "/run/systemd/resolve"
@@ -242,26 +285,36 @@ const RESOLVER = "/run/systemd/resolve"
 // computer does not carry its requests out.
 const PROXY_VARIABLES = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY"]
 
-export const WINDOWS_UNFILTERED =
-  "Commands the agent runs are not network-filtered on Windows. Vector Local's Web access is None, but a command can still reach the network."
+// Windows ships no sandbox Vector can run a command in, so with Web access None a command there is refused, as on
+// Linux without bubblewrap.
+const WINDOWS_REASON = "Windows has no such sandbox"
 const WRITES = "they can write only in this repository, the working folder, temporary folders and package caches"
+// What else Vector Local's sandbox takes from a command that ran without it before (SECRETS, and on Linux bubblewrap's
+// own process namespace), so neither the agent nor the person is left guessing why such a command fails.
+const LOCAL_LIMITS = `Vector Local is on, so the commands the agent runs go through Vector's sandbox: ${WRITES}, and never in Vector's own config, state, cache or company policy, or in the folders on PATH inside package caches, such as ~/.cargo/bin. They cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and cloud command-line tools, so a command that needs one, such as git push over SSH or gh pr create, fails.`
+export const LOCAL_NOTICE: Record<"seatbelt" | "bubblewrap", string> = {
+  seatbelt: LOCAL_LIMITS,
+  bubblewrap: `${LOCAL_LIMITS} A program a command leaves running in the background stops when that command ends.`,
+}
 export const OFFLINE_NOTICE: Record<"seatbelt" | "bubblewrap", string> = {
   seatbelt: `Vector Local's Web access is None, so the commands the agent runs go through Vector's sandbox: they can reach servers on this computer only, and ${WRITES}.`,
   bubblewrap: `Vector Local's Web access is None, so the commands the agent runs go through Vector's sandbox: they reach no network, not even servers on this computer, and ${WRITES}.`,
 }
 
-/** How a command runs with Web access None: in the sandbox, as it is where no sandbox exists (Windows), or not at all. */
+/**
+ * How a command runs in a sandbox Vector requires for it (Web access None's, an unattended session's, or Vector Local's
+ * own): in the sandbox, or not at all.
+ */
 export type Offline =
   | { readonly type: "sandboxed"; readonly wrapped: Wrapped; readonly notice: string }
-  | { readonly type: "unfiltered"; readonly notice: string }
   // `reason` is the sandbox's own why, without the shell tool's wording around it.
   | { readonly type: "refused"; readonly message: string; readonly reason?: string }
 
 /**
  * A command under Vector Local's Web access None (section 4.3.5): on macOS and Linux it runs in the sandbox with no
  * network but this computer's, whatever VECTOR_SHELL_SANDBOX says, and a command the sandbox cannot wrap (bwrap is
- * missing, the profile could not be built) is refused rather than run unwrapped. Windows has no sandbox, so there a
- * command runs as it is, and the notice says it is not network-filtered.
+ * missing, the profile could not be built) is refused rather than run unwrapped. Windows has no sandbox, so there every
+ * command is refused.
  */
 export function offline(input: Omit<CommandInput, "allowNetwork">): Offline {
   return offlineCommand(input)
@@ -269,9 +322,8 @@ export function offline(input: Omit<CommandInput, "allowNetwork">): Offline {
 
 function offlineCommand(input: Omit<CommandInput, "allowNetwork">, hostHome?: string): Offline {
   const platform = input.platform ?? process.platform
-  if (platform === "win32") return { type: "unfiltered", notice: WINDOWS_UNFILTERED }
-  const missing = offlineRefusal(platform)
-  if (missing) return { type: "refused", message: missing, reason: sandboxAvailability(platform).reason }
+  const missing = offlineUnavailable(platform, writableFolders(input))
+  if (missing !== undefined) return { type: "refused", message: refusal(platform, missing), reason: missing }
   const env = Object.fromEntries(
     Object.entries(input.env).filter(([key]) => !PROXY_VARIABLES.includes(key.toUpperCase())),
   )
@@ -282,21 +334,204 @@ function offlineCommand(input: Omit<CommandInput, "allowNetwork">, hostHome?: st
 }
 
 /**
- * Why a command cannot run with Web access None on this platform, before anything about it is asked: no sandbox is
- * there to run it in. Undefined where one is, and on Windows, which has none to require.
+ * A program the agent starts that is not a shell command, such as a stdio MCP server or a language server, under Web
+ * access None: it runs in the same sandbox as shell commands, with its own arguments passed through untouched, or it
+ * is refused where there is none. `program` names it in the refusal ("the MCP server \"notes\"").
  */
-export function offlineRefusal(platform: NodeJS.Platform = process.platform) {
-  if (platform === "win32") return undefined
-  const availability = sandboxAvailability(platform)
-  return availability.supported ? undefined : refusal(platform, availability.reason)
+export function offlineProgram(
+  input: Omit<CommandInput, "allowNetwork" | "shell" | "command"> & {
+    readonly program: string
+    readonly command: string
+    readonly args: readonly string[]
+  },
+): Offline {
+  // The shell only hands its arguments on: `exec "$0" "$@"` runs the program with no word of them read as shell.
+  const offline = offlineCommand({ ...input, shell: "/bin/sh", command: 'exec "$0" "$@"' })
+  if (offline.type === "refused")
+    return { ...offline, message: refusal(input.platform ?? process.platform, offline.reason, input.program) }
+  // A new session leaves the program no controlling terminal to type into; the shell tool starts bwrap detached instead.
+  const session = offline.wrapped.mechanism === "bubblewrap" ? ["--new-session"] : []
+  return {
+    ...offline,
+    wrapped: { ...offline.wrapped, args: [...session, ...offline.wrapped.args, input.command, ...input.args] },
+  }
 }
 
-function refusal(platform: NodeJS.Platform, reason = "the sandbox could not be applied") {
+/**
+ * Why a command, or the program `program` names, cannot run with Web access None on this platform, before anything
+ * about it is asked: no sandbox is there to run it in. Undefined where one is.
+ */
+export function offlineRefusal(platform: NodeJS.Platform = process.platform, program?: string) {
+  const missing = offlineUnavailable(platform)
+  return missing === undefined ? undefined : refusal(platform, missing, program)
+}
+
+/**
+ * Whether every shell command runs in the sandbox because Vector Local is on and this computer has one: then a command
+ * cannot write what decides Vector Local (localProtected), whatever Web access is. Where there is none, commands run
+ * as before, and so they do where bubblewrap is installed but cannot start a sandbox (an AppArmor rule against
+ * unprivileged user namespaces, or a container without them), where it would fail every command.
+ */
+export function localSandbox(
+  platform: NodeJS.Platform = process.platform,
+  trusted = rootOnly,
+  writable: readonly string[] = [],
+) {
+  return Egress.policy().enabled && sandboxStarts(platform, trusted, writable)
+}
+
+/**
+ * Whether this computer has a sandbox that starts: seatbelt on macOS, or a bubblewrap on Linux that can start one. The
+ * probe runs the bubblewrap outside any sandbox, so it is the one wrap would use for the command whose folders
+ * `writable` holds (writableFolders), never one in those folders, where an earlier command could have put it.
+ */
+export function sandboxStarts(
+  platform: NodeJS.Platform = process.platform,
+  trusted = rootOnly,
+  writable: readonly string[] = [],
+) {
+  const availability = sandboxAvailability(platform, trusted, writable)
+  if (availability.mechanism !== "bubblewrap") return availability.supported
+  const binary = bubblewrap(writable, trusted)
+  return binary !== null && bubblewrapStarts(binary)
+}
+
+/**
+ * The folders a command run in `cwd` for the workspace at `workspaceRoot` may write beyond the temporary folder and the
+ * package caches, by real path: the workspace, the working folder and a linked worktree's own Git folder. Whatever
+ * resolves or probes bubblewrap for that command passes them, so no bubblewrap a command could have put there runs.
+ */
+export function writableFolders(input: { readonly cwd: string; readonly workspaceRoot: string }) {
+  const folders = [canonical(input.workspaceRoot), canonical(input.cwd), ...linkedGitFolder(input.workspaceRoot)]
+  return Array.from(new Set(folders)).filter((folder) => folder !== "/")
+}
+
+// A `.git` file Vector cannot read, which a command can leave behind, names no Git folder here: wrap refuses that
+// command itself.
+function linkedGitFolder(workspaceRoot: string) {
+  try {
+    return linkedWorktreeMetadata(workspaceRoot).writable
+  } catch {
+    return []
+  }
+}
+
+/**
+ * How the shell tool tells root's own bwrap on PATH (rootOnly) when it decides Vector Local's sandbox (localSandbox,
+ * local). The engine never provides another, and no setting, variable or file reaches it: only a test does, to stand a
+ * bubblewrap it made in for an installed one where the tests do not run as root. Whatever it trusts, a bwrap in a folder
+ * a command may write or in Vector's cache folder is never taken (bubblewrap), and every other caller keeps rootOnly.
+ */
+export const TrustedBubblewrap = Context.Reference<typeof rootOnly>("Sandbox.TrustedBubblewrap", {
+  defaultValue: () => rootOnly,
+})
+
+// The first bubblewrap on PATH that no command could have put there, by its canonical path: root's own (rootOnly, or
+// what `trusted` takes for it), and outside every folder the sandbox lets a command write (the temporary folder,
+// package caches, and `writable` for the command at hand) and Vector's cache folder, which holds the binary folder
+// core's which also searches. A bwrap planted in one of those (~/.bun/bin, ~/.cargo/bin, an activated .venv/bin)
+// would pass for the sandbox every later command is said to run in. Run as root, every file a command writes is
+// root's own, so `writable` is what keeps one in the workspace out: every caller deciding for a command passes the
+// command's (writableFolders), the availability checks and the probe as much as wrap.
+function bubblewrap(writable: readonly string[] = [], trusted = rootOnly) {
+  const home = canonical(os.homedir())
+  const unsafe = [
+    ...writable,
+    canonical(os.tmpdir()),
+    canonical(Global.Path.cache),
+    ...CACHES.map((entry) => canonical(path.join(home, entry))),
+  ]
+  const found = (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .filter((folder) => path.isAbsolute(folder))
+    .flatMap((folder) => {
+      const named = Bun.which("bwrap", { PATH: folder })
+      const binary = named === null ? undefined : trusted(named)
+      return binary !== undefined && !unsafe.some((entry) => containsOrSame(binary, entry)) ? [binary] : []
+    })
+  return found[0] ?? null
+}
+
+/**
+ * A command while Vector Local is on and this computer has a sandbox (localSandbox), at a Web access other than None:
+ * it runs in the sandbox with the network open. One the sandbox cannot wrap (the profile could not be built, bwrap
+ * went missing) is refused, never run where it could write what decides Vector Local: a command in the sandbox can
+ * cause that failure itself, as with a `.git` file in the checkout that Vector cannot read.
+ */
+export function local(input: Omit<CommandInput, "allowNetwork">, trusted = rootOnly): Offline {
+  const wrapped = wrap(input, undefined, trusted)
+  if (wrapped.sandboxed && wrapped.mechanism !== "none")
+    return { type: "sandboxed", wrapped, notice: LOCAL_NOTICE[wrapped.mechanism] }
+  const reason = wrapped.reason ?? "the sandbox could not be applied"
+  return {
+    type: "refused",
+    message: `Vector did not run this command. While Vector Local is on, commands run only inside Vector's sandbox, and ${reason.replace(/\.$/, "")}. Turn Vector Local off to run commands without the sandbox.`,
+    reason,
+  }
+}
+
+// Each bubblewrap's answer, once per process, to whether it starts a sandbox here with the namespaces Vector Local's
+// sandbox uses. One on PATH may still be unable to, and then every command it wraps fails with bubblewrap's own error.
+const started = new Map<string, boolean>()
+
+function bubblewrapStarts(binary: string) {
+  const known = started.get(binary)
+  if (known !== undefined) return known
+  const works = probe(binary)
+  started.set(binary, works)
+  return works
+}
+
+// Starts /bin/sh in the namespaces wrap gives a command with the network open: only exit 0 within ten seconds counts,
+// and a bubblewrap that cannot be started at all counts as one that does not start a sandbox.
+function probe(binary: string) {
+  try {
+    return (
+      Bun.spawnSync(
+        [
+          binary,
+          "--die-with-parent",
+          "--unshare-ipc",
+          "--unshare-uts",
+          "--unshare-pid",
+          "--ro-bind",
+          "/",
+          "/",
+          "--dev",
+          "/dev",
+          "--proc",
+          "/proc",
+          "--tmpfs",
+          "/tmp",
+          "/bin/sh",
+          "-c",
+          ":",
+        ],
+        { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10_000 },
+      ).exitCode === 0
+    )
+  } catch {
+    return false
+  }
+}
+
+// The sandbox's own why there is no sandbox to run a command in, or undefined where there is one.
+function offlineUnavailable(platform: NodeJS.Platform, writable: readonly string[] = []) {
+  if (platform === "win32") return WINDOWS_REASON
+  const availability = sandboxAvailability(platform, rootOnly, writable)
+  return availability.supported ? undefined : (availability.reason ?? "the sandbox could not be applied")
+}
+
+function refusal(platform: NodeJS.Platform, reason = "the sandbox could not be applied", program?: string) {
+  const why = reason.replace(/\.$/, "")
+  const run = program === undefined ? "run commands" : "start it"
   return [
-    `Vector did not run this command. With Web access None in Vector Local, commands run only inside Vector's sandbox, and ${reason.replace(/\.$/, "")}.`,
+    program === undefined
+      ? `Vector did not run this command. With Web access None in Vector Local, commands run only inside Vector's sandbox, and ${why}.`
+      : `Vector did not start ${program}. With Web access None in Vector Local, programs the agent starts run only inside Vector's sandbox, and ${why}.`,
     platform === "linux"
-      ? "Install bubblewrap (the bwrap command) to run commands, or change Web access in Vector Local."
-      : "Change Web access in Vector Local to run commands without the sandbox.",
+      ? `Install bubblewrap (the bwrap command) to ${run}, or change Web access in Vector Local.`
+      : `Change Web access in Vector Local to ${run} without the sandbox.`,
   ].join(" ")
 }
 
@@ -353,9 +588,9 @@ const UNATTENDED_SECRETS = [
 /**
  * The trusted canonical bubblewrap and bootstrap shell paths require a supported Linux syscall ABI.
  */
-export function unattendedBinary(platform: NodeJS.Platform = process.platform) {
+export function unattendedBinary(platform: NodeJS.Platform = process.platform, writable: readonly string[] = []) {
   if (platform !== "linux" || !UnattendedSeccomp.supported() || !unattendedBootstrap()) return undefined
-  const binary = which("bwrap")
+  const binary = bubblewrap(writable)
   return binary === null ? undefined : rootOnly(binary)
 }
 
@@ -367,10 +602,8 @@ export function unattendedBootstrap() {
  * An unattended command uses the namespace, the seccomp program, and the descriptor check together. A platform or
  * command the sandbox cannot wrap gets the same fixed refusal.
  */
-export function unattended(
-  input: Omit<Parameters<typeof wrapCommand>[0], "allowNetwork" | "writes">,
-): Exclude<Offline, { type: "unfiltered" }> {
-  const binary = unattendedBinary(input.platform)
+export function unattended(input: Omit<Parameters<typeof wrapCommand>[0], "allowNetwork" | "writes">): Offline {
+  const binary = unattendedBinary(input.platform, writableFolders(input))
   const bootstrap = unattendedBootstrap()
   const seccomp = UnattendedSeccomp.filter()
   if (binary === undefined || bootstrap === undefined || seccomp === undefined)
@@ -702,7 +935,7 @@ export function wrapCommand(input: CommandInput): Wrapped {
   return wrap(input)
 }
 
-function wrap(input: CommandInput, hostHome?: string): Wrapped {
+function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapped {
   const platform = input.platform ?? process.platform
 
   // Preserved verbatim from the pre-sandbox shell tool: PowerShell needs an
@@ -755,8 +988,15 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
     // The unattended caller has already collected its read-only mounts through the bounded Git pointer reader.
     const git = hostHome === undefined ? linkedWorktreeMetadata(input.workspaceRoot) : { writable: [], readonly: [] }
     const workspace = input.writes === "workspace"
-    if (workspace && !containsOrSame(canonical(input.cwd), canonical(input.workspaceRoot)))
+    const root = canonical(input.workspaceRoot)
+    if (workspace && !containsOrSame(canonical(input.cwd), root))
       return unwrapped("the working folder is outside the folder the command may write")
+    // Outside workspace mode seatbelt also lets commands write the system's temporary folders.
+    const temporary =
+      !workspace && availability.mechanism === "seatbelt"
+        ? ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]
+        : []
+    const caches = CACHES.map((entry) => canonical(path.join(home, entry)))
     // cwd is writable on purpose. A workdir outside the project has already been
     // approved through the external_directory permission, and silently failing
     // writes there would contradict a prompt the user just answered.
@@ -764,22 +1004,37 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
     // would make the profile decorative, so it is dropped and the working
     // directory below carries the project's own writes instead.
     const writable = (
-      workspace
-        ? [canonical(input.workspaceRoot)]
-        : [
-            canonical(input.workspaceRoot),
-            canonical(input.cwd),
-            canonical(os.tmpdir()),
-            ...CACHES.map((entry) => canonical(path.join(home, entry))),
-            ...git.writable,
-          ]
+      workspace ? [root] : [root, canonical(input.cwd), canonical(os.tmpdir()), ...caches, ...git.writable]
     ).filter((file) => file !== "/")
     if (workspace && !writable.length) return unwrapped("the folder the command may write is the root folder")
+    // Workspace mode already writes only the checkout.
+    const protect = workspace ? [] : localProtected()
+    // A writable folder inside one of those is written again only where the workspace itself lies inside it, such as
+    // an MCP server's empty folder inside Vector's state folder. A working folder the agent chose there (Vector's binary
+    // folder, say) stays read-only, also where the workspace holds the protected folder (a dotfiles repository at ~), or
+    // one workdir would undo the folder's protection.
+    const rewritable = protect.some((folder) => containsPath(root, folder))
+      ? writable.filter((file) => containsOrSame(file, root))
+      : []
     const denyRead = [
       ...SECRETS.map((entry) => canonical(path.join(home, entry))),
       ...cargoCredentialPaths(home),
       ...credentialStorePaths(home, input.data ?? Global.Path.data),
     ]
+    // Package caches and temporary folders stay writable, and a PATH folder inside one (~/.cargo/bin, ~/.bun/bin, pnpm's
+    // PNPM_HOME) holds what runs by name outside the sandbox later: git for the engine's snapshots, rg for grep, bwrap
+    // itself, and whatever the user types in their own terminal. Each one outside the workspace is read-only, from the
+    // engine's PATH (the one it runs programs by) and the command's own. The workspace's own (node_modules/.bin) is the
+    // project's to write.
+    const programs = workspace
+      ? []
+      : programFolders([process.env.PATH, input.env.PATH], [canonical(os.tmpdir()), ...temporary, ...caches]).filter(
+          (folder) => root === "/" || !containsOrSame(folder, root),
+        )
+    // Their subfolders stay writable: PATH looks only in the folder itself, and pnpm keeps its store inside PNPM_HOME.
+    // Those pnpm makes on first use are made now, so a first install finds them to write in.
+    firstUseFolders(programs, home, [process.env, input.env])
+    const reopened = reopenedFolders(programs, [...protect, ...git.readonly, ...denyRead])
 
     if (availability.mechanism === "seatbelt") {
       return {
@@ -787,11 +1042,10 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
         args: [
           "-p",
           seatbeltProfile({
-            writable: workspace
-              ? writable
-              : [...writable, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"],
+            writable: [...writable, ...temporary],
             denyRead: [...denyRead, "/Library/Keychains"],
-            denyWrite: git.readonly,
+            denyWrite: [...git.readonly, ...protect, ...programs],
+            rewritable: [...rewritable, ...reopened],
             allowNetwork,
           }),
           input.shell,
@@ -805,8 +1059,8 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
       }
     }
 
-    const bwrap = which("bwrap")
-    if (!bwrap) return unwrapped("bubblewrap (bwrap) disappeared from PATH before the command could be wrapped")
+    const bwrap = bubblewrap(writable, trusted)
+    if (!bwrap) return unwrapped("bubblewrap (bwrap) is gone from PATH, or lies in a folder this command may write")
     const visible = (file: string) =>
       hostHome === undefined || visibleWithPrivateHome(file, hostHome, input.workspaceRoot)
     const data = workspace
@@ -818,12 +1072,15 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
       command: bwrap,
       args: [
         "--die-with-parent",
-        // Run as root (a container), bwrap would keep its capabilities, and a command could remount the root writable.
-        // No --new-session: bwrap's namespace init must stay in the caller's process group, whose one SIGKILL then
-        // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). Every caller (review checks,
-        // and the shell tool for its own sandbox, Web access None and unattended commands) starts bwrap detached, in a
-        // session of its own with no controlling terminal, so the command shares no terminal anyway.
-        ...(workspace ? ["--cap-drop", "ALL"] : []),
+        // Run as root (a container), bwrap would keep its capabilities, and a command could unmount or remount any
+        // read-only bind (a PATH folder, Vector's config) and write the folder under it. Workspace mode drops them
+        // all; otherwise root keeps only those over file ownership and processes (ROOT_CAPABILITIES).
+        // No --new-session here: bwrap's namespace init must stay in the caller's process group, whose one SIGKILL then
+        // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). Review checks and the shell
+        // tool (for its own sandbox, Vector Local's, Web access None and unattended commands) start bwrap detached, in
+        // a session of its own with no controlling terminal, so the command shares no terminal anyway. The MCP servers
+        // and language servers offlineProgram wraps start attached, so it puts --new-session in front itself.
+        ...(workspace ? ["--cap-drop", "ALL"] : process.getuid?.() === 0 ? ROOT_CAPABILITIES : []),
         "--unshare-ipc",
         "--unshare-uts",
         "--unshare-pid",
@@ -844,7 +1101,11 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
         ...(hidden ? ["--tmpfs", hidden, ...readOnly(searchFolders(input.env.PATH, [hidden]))] : []),
         ...(allowNetwork || workspace || !fs.existsSync(RESOLVER) ? [] : ["--tmpfs", RESOLVER]),
         ...writable.filter(fs.existsSync).flatMap((file) => ["--bind", file, file]),
+        ...programMounts(programs, [canonical(os.tmpdir()), ...caches], reopened),
         ...git.readonly.filter(fs.existsSync).flatMap((file) => ["--ro-bind", file, file]),
+        // What decides Vector Local is read-only, except a working folder inside it, bound again on top.
+        ...protect.filter(fs.existsSync).flatMap((file) => ["--ro-bind", file, file]),
+        ...rewritable.filter(fs.existsSync).flatMap((file) => ["--bind", file, file]),
         // bwrap has no read filter, so covering the path is how a secret gets
         // hidden. A tmpfs only mounts over a directory, so a secret that is a
         // plain file (.netrc, .docker/config.json) gets /dev/null bound over it
@@ -871,6 +1132,27 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
   } catch (error) {
     return unwrapped(`sandbox profile could not be built (${error instanceof Error ? error.message : String(error)})`)
   }
+}
+
+/**
+ * What the shell tool adds after a git command fails in a linked worktree under the shell sandbox (`sandbox: "shell"`,
+ * VECTOR_SHELL_SANDBOX) or Vector Local's (`"local"`, at any Web access). Both keep the parent repository's objects,
+ * refs and reflogs read-only there (linkedWorktreeMetadata), so a commit, a new branch or any other ref update fails
+ * with a read-only file system error that does not say why. Undefined for any other run.
+ */
+export function linkedWorktreeNotice(input: {
+  command: string
+  workspaceRoot: string
+  output: string
+  code: number | null
+  sandbox: "shell" | "local"
+}) {
+  if (input.code === null || input.code === 0) return
+  if (!/\bgit\b/.test(input.command) || !input.output.includes("Read-only file system")) return
+  if (linkedWorktreeMetadata(input.workspaceRoot).readonly.length === 0) return
+  if (input.sandbox === "local")
+    return "Commits must run outside the sandbox. While Vector Local is on, its sandbox keeps the parent repository's objects and refs read-only in this linked worktree, so git cannot commit, create branches or move refs here. Commit from your own terminal, or turn Vector Local off."
+  return "Commits must run outside the sandbox. The shell sandbox keeps the parent repository's objects and refs read-only in this linked worktree, so git cannot commit, create branches or move refs here while it is on. Commit from your own terminal, or turn the sandbox off (VECTOR_SHELL_SANDBOX)."
 }
 
 function linkedWorktreeMetadata(workspaceRoot: string) {
@@ -917,6 +1199,144 @@ function containsPath(file: string, directory: string) {
 
 function containsOrSame(file: string, directory: string) {
   return file === directory || containsPath(file, directory)
+}
+
+// What decides Vector Local, or runs outside the sandbox later, which no command in the sandbox may write: the user's
+// config folder, Vector's state folder (which holds the copy of the block the owner last confirmed), Vector's cache
+// folder, the company's policy folders and the desktop app's config folder. The cache folder sits inside the ~/.cache
+// grant (CACHES) and holds what the engine itself runs, imports or trusts: its binary folder (Global.Path.bin, where
+// ripgrep, language servers and anything core's which finds there come from), the plugin SDK and plugin-compat
+// modules, pulled skills and the provider policy.
+function localProtected() {
+  const desktop = Flag.VECTOR_CLIENT === "desktop" ? Flag.VECTOR_AGENT_CONFIG_DIR : undefined
+  return [
+    Global.Path.config,
+    Global.Path.state,
+    Global.Path.cache,
+    ...ConfigManaged.directories(),
+    ...(desktop ? [desktop] : []),
+  ].map(canonical)
+}
+
+// The folders inside or equal to one of `grants` that decide what a PATH entry runs, by real path: the folder it names,
+// made or not (a command could make one and fill it), and the folder holding each link or file on the way to it. A link
+// in a cache is one a command could replace with a folder of its own, as with fnm's ~/.local/state/fnm_multishells/
+// <pid>_<time> link to the Node.js it chose, so the folder holding it is kept as a PATH folder is.
+function programFolders(searchPaths: readonly (string | undefined)[], grants: readonly string[]) {
+  const folders = searchPaths
+    .flatMap((searchPath) => searchPath?.split(path.delimiter) ?? [])
+    .filter((entry) => path.isAbsolute(entry))
+    .flatMap((entry) => {
+      const route = searchRoute(entry)
+      return [...route.holders, ...(route.folder === undefined ? [] : [route.folder])]
+    })
+    .filter((entry) => grants.some((grant) => containsOrSame(entry, grant)))
+  return Array.from(new Set(folders))
+}
+
+// What a PATH entry resolves through, one part at a time as the kernel does: the folder it names (its real path as far
+// as it exists, then the parts not made yet), and the real folder holding each link or file met on the way. A file on
+// the way leaves the entry naming nothing, until a command replaces it with a folder. A path the engine may not inspect
+// (macOS keeps some behind TCC) is taken as it is written.
+function searchRoute(entry: string) {
+  const parts = entry.split(path.sep).filter(Boolean)
+  const holders: string[] = []
+  let current: string = path.sep
+  let links = 0
+  try {
+    while (parts.length > 0) {
+      const next = path.join(current, parts.shift()!)
+      const info = fs.lstatSync(next, { throwIfNoEntry: false })
+      if (!info) return { folder: path.join(next, ...parts), holders }
+      if (info.isDirectory()) {
+        current = next
+        continue
+      }
+      holders.push(current)
+      if (!info.isSymbolicLink() || ++links > 40) return { folder: undefined, holders }
+      const target = fs.readlinkSync(next)
+      parts.unshift(...target.split(path.sep).filter(Boolean))
+      if (path.isAbsolute(target)) current = path.sep
+    }
+    return { folder: current, holders }
+  } catch {
+    return { folder: canonical(entry), holders }
+  }
+}
+
+// A package cache that is itself on PATH keeps its data beside its programs, in folders it makes the first time it
+// needs them, which its read-only PATH folder would refuse: pnpm's home (PNPM_HOME, by default ~/.local/share/pnpm or
+// ~/Library/pnpm, both caches) holds its store and the pnpm versions a project's packageManager field switches to.
+// Those folders are made here, empty, where pnpm's home is a PATH folder of `programs` that lacks them, so they are
+// reopened as the ones already there are. Any other new entry at the top of such a folder is refused, as a new program
+// there is: only names known beforehand can be made writable while new programs stay out.
+const PNPM_FIRST_USE = ["store", ".tools"]
+
+function firstUseFolders(programs: readonly string[], home: string, envs: readonly NodeJS.ProcessEnv[]) {
+  const homes = new Set([
+    ...envs.flatMap((env) => (env.PNPM_HOME && path.isAbsolute(env.PNPM_HOME) ? [canonical(env.PNPM_HOME)] : [])),
+    canonical(path.join(home, ".local", "share", "pnpm")),
+    canonical(path.join(home, "Library", "pnpm")),
+  ])
+  programs
+    .filter((folder) => homes.has(folder) && fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory())
+    .flatMap((folder) => PNPM_FIRST_USE.map((name) => path.join(folder, name)))
+    .filter((folder) => fs.lstatSync(folder, { throwIfNoEntry: false }) === undefined)
+    .forEach((folder) => {
+      // A folder that cannot be made costs that first install, never the command.
+      try {
+        fs.mkdirSync(folder)
+      } catch {}
+    })
+}
+
+// The real folders directly inside each existing PATH folder of `programs`, except one that holds a PATH folder or
+// overlaps what stays read-only (`kept`).
+function reopenedFolders(programs: readonly string[], kept: readonly string[]) {
+  return programs
+    .filter((folder) => fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory())
+    .flatMap((folder) =>
+      fs
+        .readdirSync(folder, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(folder, entry.name)),
+    )
+    .filter(
+      (folder) =>
+        !programs.some((program) => containsOrSame(program, folder)) && !kept.some((file) => overlaps(file, folder)),
+    )
+}
+
+/**
+ * bubblewrap's mounts for the PATH folders of `programs`. A mount point cannot be renamed or removed, so each folder
+ * between a PATH folder and the outermost grant holding it (bound itself, so fixed) is first bound onto itself: else a
+ * command could move a parent aside and make a new PATH folder where it was. A PATH folder not made yet gets an empty
+ * read-only folder where its first missing part goes (bwrap makes that folder on the host), so no command can make it.
+ * Each existing one is then bound read-only and its `reopened` subfolders writable again. The folders come from
+ * programFolders by real path, so no link lies on the way from a grant to one, and the folder holding a link on a PATH
+ * entry's way is among them: bound read-only, it keeps the link from being replaced, which a mount on the link itself
+ * (bwrap follows it) could not.
+ */
+function programMounts(programs: readonly string[], grants: readonly string[], reopened: readonly string[]) {
+  const routes = programs.flatMap((folder) => {
+    const grant = grants.filter((entry) => containsOrSame(folder, entry)).sort((a, b) => a.length - b.length)[0]
+    if (grant === undefined || !fs.lstatSync(grant, { throwIfNoEntry: false })?.isDirectory()) return []
+    const parts = path.relative(grant, folder).split(path.sep).filter(Boolean)
+    const chain = parts.map((_, index) => path.join(grant, ...parts.slice(0, index + 1)))
+    const missing = chain.findIndex((entry) => fs.lstatSync(entry, { throwIfNoEntry: false }) === undefined)
+    const between = missing < 0 ? chain.slice(0, -1) : chain.slice(0, missing)
+    if (!between.every((entry) => fs.lstatSync(entry).isDirectory())) return []
+    return [{ between, folder: missing < 0 ? folder : undefined, empty: missing < 0 ? undefined : chain[missing] }]
+  })
+  // Parents first, so no later bind hides a mount point below it.
+  const pins = Array.from(new Set(routes.flatMap((route) => route.between))).sort((a, b) => a.length - b.length)
+  const empty = Array.from(new Set(routes.flatMap((route) => (route.empty === undefined ? [] : [route.empty]))))
+  return [
+    ...pins.flatMap((folder) => ["--bind", folder, folder]),
+    ...empty.flatMap((folder) => ["--tmpfs", folder, "--remount-ro", folder]),
+    ...readOnly(routes.flatMap((route) => (route.folder === undefined ? [] : [route.folder]))),
+    ...reopened.flatMap((folder) => ["--bind", folder, folder]),
+  ]
 }
 
 // The runtime folders hold the host's sockets (D-Bus, Docker, Podman, containerd, snapd, the user's session bus), and a

@@ -28,7 +28,7 @@ afterEach(async () => {
   await disposeAllInstances()
   await resetDatabase()
   globalFiles.forEach((file) => rmSync(file, { force: true }))
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   // Removing a test's config can loosen Vector Local, which waits for the owner; the owner here says yes.
   Config.refreshLocal()
   Config.confirmLocal()

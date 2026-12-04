@@ -62,7 +62,8 @@ export const UpdatePayload = Schema.Struct({
   permission: Schema.optional(PermissionV1.Ruleset),
   time: Schema.optional(
     Schema.Struct({
-      archived: Schema.optional(Session.ArchivedTimestamp),
+      // null unarchives the session. Leaving it out keeps the archive time as it is.
+      archived: Schema.optionalKey(Schema.NullOr(Session.ArchivedTimestamp)),
     }),
   ),
 })

@@ -15,6 +15,9 @@ export const dict = {
   "command.category.workspace": "Arbejdsområde",
 
   "command.category.settings": "Indstillinger",
+  "command.category.app": "App",
+  "command.window.new": "Nyt vindue",
+  "command.app.restart": "Genstart Vector",
   "theme.scheme.system": "System",
   "theme.scheme.light": "Lys",
   "theme.scheme.dark": "Mørk",
@@ -29,6 +32,7 @@ export const dict = {
   "command.session.previous.unseen": "Forrige ulæste session",
   "command.session.next.unseen": "Næste ulæste session",
   "command.session.archive": "Arkivér session",
+  "command.session.unarchive": "Fjern session fra arkivet",
 
   "command.palette": "Kommandopalette",
 
@@ -67,6 +71,7 @@ export const dict = {
   "command.workspace.toggle.description": "Aktiver eller deaktiver flere arbejdsområder i sidebjælken",
   "command.session.undo": "Fortryd",
   "command.session.undo.description": "Fortryd den sidste besked",
+  "session.undo.messagesOnly": "Fortryd gendanner kun beskeder: fortryd af filer kræver en git-mappe",
   "command.session.redo": "Omgør",
   "command.session.redo.description": "Omgør den sidste fortrudte besked",
   "command.session.compact": "Komprimér session",
@@ -190,6 +195,11 @@ export const dict = {
     "{{provider}} bliver på listen, så længe din konfigurationsfil har provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} bliver på listen, så længe din konfigurationsfil har provider.{{id}}, eller en miljøvariabel, den læser, er sat, for eksempel {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} er sat op på denne computer",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} bliver på listen, så længe Vector finder dens loginoplysninger på denne computer.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} bliver på listen, så længe Vector finder dens loginoplysninger på denne computer, for eksempel en miljøvariabel, den læser: {{env}}.",
   "model.tag.latest": "Nyeste",
 
   "model.provider.anthropic": "Anthropic",
@@ -295,6 +305,18 @@ export const dict = {
   "mcp.status.failed": "mislykkedes",
   "mcp.status.needs_auth": "kræver godkendelse",
   "mcp.auth.clickToAuthenticate": "Klik for at godkende",
+  "mcp.signIn.title": "Log ind på {{name}}",
+  "mcp.signIn.steps":
+    "Vector åbnede login-siden i din browser. Når du har godkendt, går browseren til en side, der ikke indlæses, fordi Vectors motor kører på en anden computer. Kopiér hele adressen på den side fra adresselinjen, og indsæt den her.",
+  "mcp.signIn.field": "Adressen på siden, der ikke blev indlæst",
+  "mcp.signIn.openAgain": "Åbn login-siden igen",
+  "mcp.signIn.finish": "Afslut login",
+  "mcp.signIn.problem.invalid": "Det er ikke en webadresse. Indsæt hele adressen fra browserens adresselinje.",
+  "mcp.signIn.problem.declined": "Login blev ikke godkendt. Åbn login-siden igen for at prøve igen.",
+  "mcp.signIn.problem.missing":
+    "Denne adresse har ingen login-kode. Indsæt adressen på den side, browseren gik til, efter du godkendte.",
+  "mcp.signIn.problem.state":
+    "Denne adresse er fra et andet login. Åbn login-siden igen, og indsæt den nyeste adresse.",
   "mcp.status.disabled": "deaktiveret",
 
   "dialog.fork.empty": "Ingen beskeder at forgrene fra",
@@ -632,13 +654,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Udvid edit-værktøjsdele",
   "settings.general.row.editToolPartsExpanded.description":
     "Vis edit-, write- og patch-værktøjsdele udvidet som standard i tidslinjen",
-  "settings.general.row.wayland.title": "Brug native Wayland",
-  "settings.general.row.wayland.description": "Deaktiver X11-fallback på Wayland. Kræver genstart.",
-  "settings.general.row.wayland.tooltip":
-    "På Linux med skærme med blandet opdateringshastighed kan native Wayland være mere stabilt.",
+  "settings.general.row.pinchZoom.title": "Knib for at zoome",
+  "settings.general.row.pinchZoom.description": "Tillad zoom med knibebevægelse på pegefeltet og Ctrl-rulning",
 
   "settings.general.row.releaseNotes.title": "Udgivelsesnoter",
   "settings.general.row.releaseNotes.description": 'Vis "Hvad er nyt"-popups efter opdateringer',
+  "settings.general.background.title": "Baggrund",
+  "settings.general.background.description": "Hvad Vector gør, når du lukker dets sidste vindue.",
+  "settings.general.background.row.title": "Fortsæt i baggrunden",
+  "settings.general.background.option.auto": "Automatisk",
+  "settings.general.background.option.always": "Kør altid videre",
+  "settings.general.background.option.never": "Aldrig",
+  "settings.general.background.auto.description":
+    "Vector kører videre i systembakken, så længe en planlagt opgave er sat op eller en kørsel er i gang, og lukker derefter. På macOS forbliver det åbent som andre Mac-apps.",
+  "settings.general.background.always.description":
+    "Vector kører videre i systembakken, efter du har lukket det sidste vindue. Afslut det fra systembakken.",
+  "settings.general.background.never.description":
+    "Vector lukker, når du lukker dets sidste vindue, også med planlagte opgaver. De kører kun, mens Vector er åbent. En kørsel, der allerede er i gang, gøres færdig først.",
+  "settings.general.background.saveFailed": "Baggrundsindstillingen kunne ikke gemmes.",
 
   "settings.updates.row.startup.title": "Tjek for opdateringer ved opstart",
   "settings.updates.row.startup.description": "Tjek automatisk for opdateringer, når Vector starter",
@@ -709,6 +742,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Afspil lyd når en tilladelse er påkrævet",
   "settings.general.sounds.errors.title": "Fejl",
   "settings.general.sounds.errors.description": "Afspil lyd når der opstår en fejl",
+  "settings.notifications.advanced.title": "Avanceret",
+  "settings.notifications.advanced.description":
+    "Vælg, hvilke advarsler der giver besked, og hvilken lyd hver enkelt afspiller.",
+  "settings.notifications.advanced.permissions.title": "Notifikationer om tilladelser",
+  "settings.notifications.advanced.sound.agent": "Agentlyd",
+  "settings.notifications.advanced.sound.permissions": "Tilladelseslyd",
+  "settings.notifications.advanced.sound.errors": "Fejllyd",
+  "settings.notifications.advanced.soundsOff":
+    "Lydeffekter er slået fra, så ingen advarsel afspiller en lyd. Slå dem til for at vælge en lyd til hver advarsel.",
 
   "settings.shortcuts.title": "Tastaturgenveje",
   "settings.shortcuts.reset.button": "Nulstil til standard",
@@ -750,6 +792,17 @@ export const dict = {
   "settings.permissions.description": "Styr hvilke værktøjer serveren kan bruge som standard.",
   "settings.permissions.section.tools": "Værktøjer",
   "settings.permissions.toast.updateFailed.title": "Kunne ikke opdatere tilladelser",
+  "settings.permissions.page.description":
+    "Hvert værktøjs regel for agenten {{agent}} i denne mappe, fra dine indstillinger og Vectors standarder. Rediger permission i din indstillingsfil for at ændre en regel.",
+  "settings.permissions.approved.title": "Altid tilladt",
+  "settings.permissions.approved.description":
+    "Det, du svarede Tillad altid til i denne mappe. Det forbliver tilladt, indtil du lukker Vector. Fjern et punkt for at blive spurgt igen.",
+  "settings.permissions.approved.empty": "Intet er altid tilladt i denne mappe endnu.",
+  "settings.permissions.approved.remove": "Fjern",
+  "settings.permissions.approved.removeFailed": "Kunne ikke fjerne det. Prøv igen.",
+  "settings.permissions.noFolder": "Åbn et repository for at se dets tilladelser.",
+  "settings.permissions.loadFailed": "Kunne ikke læse tilladelserne for denne mappe.",
+  "settings.permissions.rules.specific": "Undtagelser:",
 
   "settings.permissions.action.allow": "Tillad",
   "settings.permissions.action.ask": "Spørg",
@@ -858,6 +911,7 @@ export const dict = {
 
   "app.server.unreachable": "Kunne ikke nå {{server}}",
   "app.server.retrying": "Prøver igen automatisk...",
+  "app.engine.stopped": "Vectors motor stoppede.",
   "app.server.otherServers": "Andre servere",
   "dialog.server.add.usernamePlaceholder": "brugernavn",
   "dialog.server.add.passwordPlaceholder": "adgangskode",

@@ -60,9 +60,6 @@ import type { ExternalAgent } from "@vectordevai/schema/external-agent"
 import type { AgentTaskPreparation } from "../main/context-budget"
 import type { VoiceSpeechResult } from "../main/voice-synthesis"
 import type {
-  AutoReviewSetup,
-  AutoReviewStatus,
-  AutoReviewWorkflow,
   PullRequestAccessStatus,
   PullRequestChecks,
   PullRequestDetail,
@@ -167,10 +164,6 @@ export type { AgentTeam, TeamCollaborationGraph, TeamLink, TeamMessage, TeamTopo
 export type { LocalMemoryState } from "../main/local-memory"
 export type { DesktopLocalStatus } from "../main/local-mode"
 export type {
-  AutoReviewSecret,
-  AutoReviewSetup,
-  AutoReviewStatus,
-  AutoReviewWorkflow,
   PullRequestAccessStatus,
   PullRequestChecks,
   PullRequestDetail,
@@ -402,14 +395,6 @@ export type PullRequestsAPI = {
     // The commit the user last saw. GitHub refuses the merge if anything was pushed since.
     head?: string
   }) => Promise<{ merged: boolean }>
-  // "Set up automatic reviews": a pull request that adds the workflow `vector github install` writes. model is
-  // provider/model and keys are the provider's key variables, which become repository secrets the user adds.
-  autoReview: {
-    status: (cwd: string) => Promise<AutoReviewStatus>
-    // The file the pull request would add, and the secrets it needs. Nothing is sent to GitHub.
-    preview: (input: { model: string; keys: string[] }) => Promise<AutoReviewWorkflow>
-    setup: (input: { cwd: string; model: string; keys: string[] }) => Promise<AutoReviewSetup>
-  }
 }
 
 // Nothing here rejects: `gh` missing, `gh` signed out, or a project that is not
@@ -443,7 +428,6 @@ export type FailureMemoryAPI = {
   clear: (projectPath: string) => Promise<FailureMemory>
 }
 
-export type LinuxDisplayBackend = "wayland" | "auto"
 export type TitlebarTheme = {
   mode: "light" | "dark"
 }
@@ -967,8 +951,6 @@ export type ElectronAPI = {
   deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null>
   setDefaultServerUrl: (url: string | null) => Promise<void>
-  getDisplayBackend: () => Promise<LinuxDisplayBackend | null>
-  setDisplayBackend: (backend: LinuxDisplayBackend | null) => Promise<void>
   parseMarkdownCommand: (markdown: string) => Promise<string>
   checkAppExists: (application: import("../main/open-path").OpenPathApplication) => Promise<boolean>
   pathExists: (path: string) => Promise<boolean>
@@ -992,6 +974,7 @@ export type ElectronAPI = {
   onComputerOpen: (cb: (href: string) => void) => () => void
   /** The built-in engine deleted computer screenshots; the app decodes the selection and refreshes its history (D23). */
   onComputerScreenshotsRemoved: (cb: (removal: unknown) => void) => () => void
+  onEngineExited: (cb: () => void) => () => void
 
   openDirectoryPicker: (opts?: {
     multiple?: boolean
@@ -1022,6 +1005,8 @@ export type ElectronAPI = {
   setZoomFactor: (factor: number) => Promise<void>
   getUsageSharing: () => Promise<boolean>
   setUsageSharing: (enabled: boolean) => Promise<void>
+  getBackgroundMode: () => Promise<import("../main/background-mode").BackgroundModePreference | undefined>
+  setBackgroundMode: (mode: import("../main/background-mode").BackgroundModePreference) => Promise<void>
   getPinchZoomEnabled: () => Promise<boolean>
   setPinchZoomEnabled: (enabled: boolean) => Promise<void>
   onPinchZoomEnabledChanged: (cb: (enabled: boolean) => void) => () => void

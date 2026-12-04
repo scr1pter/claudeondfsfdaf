@@ -33,8 +33,13 @@ export interface Interface {
   readonly list: () => Effect.Effect<ReadonlyArray<PermissionV1.Request>>
   /** Nonstarting preflight for internal unattended work; an absent implementation always refuses that work. */
   readonly canAllow?: (input: PermissionV1.AskInput) => Effect.Effect<boolean>
-  /** The allow rules "always" replies added in this instance. A computer permission's reply is never among them. */
+  /**
+   * The allow rules "always" replies added for this instance's folder since Vector started. A computer permission's
+   * reply is never among them.
+   */
   readonly approved: () => Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
+  /** Forgets this folder's "always" answer for one permission and pattern, so it asks again. Returns whether it held. */
+  readonly forget: (rule: { permission: string; pattern: string }) => Effect.Effect<boolean>
 }
 
 interface PendingEntry {
@@ -69,12 +74,16 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const events = yield* EventV2Bridge.Service
+    // "Allow always" lasts until Vector quits. The rules are kept here by folder rather than in the instance state, so
+    // a folder that reloads (a settings change, a trust or prompt-file approval) keeps them.
+    const approvals = new Map<string, PermissionV1.Rule[]>()
     const state = yield* InstanceState.make<State>(
       Effect.fn("Permission.state")(function* (ctx) {
-        void ctx
+        const approved = approvals.get(ctx.directory) ?? []
+        approvals.set(ctx.directory, approved)
         const state = {
           pending: new Map<PermissionV1.ID, PendingEntry>(),
-          approved: [],
+          approved,
         }
 
         yield* Effect.addFinalizer(() =>
@@ -261,7 +270,16 @@ const layer = Layer.effect(
       return [...(yield* InstanceState.get(state)).approved]
     })
 
-    return Service.of({ ask, reply, expire, list, canAllow, approved: approvedRules })
+    const forget = Effect.fn("Permission.forget")(function* (rule: { permission: string; pattern: string }) {
+      const approved = (yield* InstanceState.get(state)).approved
+      const kept = approved.filter((item) => item.permission !== rule.permission || item.pattern !== rule.pattern)
+      if (kept.length === approved.length) return false
+      // The array is the folder's entry in `approvals`, so it is changed in place.
+      approved.splice(0, approved.length, ...kept)
+      return true
+    })
+
+    return Service.of({ ask, reply, expire, list, canAllow, approved: approvedRules, forget })
   }),
 )
 

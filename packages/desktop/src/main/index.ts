@@ -17,7 +17,7 @@ import { checkAppExists, resolveAppPath } from "./apps"
 import { CHANNEL } from "./constants"
 import { createDeepLinkQueue, launchDeepLinks, relaunchOptions } from "./deep-link-queue"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand } from "./ipc"
-import { forwardInitializationFailure, sidecarHealthy } from "./initialization"
+import { forwardInitializationFailure, reportEngineExit, sidecarHealthy } from "./initialization"
 import { exportDebugLogs, initCrashReporter, initLogging, startNetLog, write as writeLog } from "./logging"
 import { parseMarkdown } from "./markdown"
 import { createMenu } from "./menu"
@@ -33,6 +33,7 @@ import {
   getLastFocusedWindow,
   getMainWindow,
   getMainWindows,
+  isTrustedRendererUrl,
   registerRendererProtocol,
   setRelaunchHandler,
   setAppQuitting,
@@ -356,6 +357,16 @@ const main = Effect.gen(function* () {
     void stopSidecars()
   })
 
+  // With no window open, background mode decides whether Vector stays running.
+  const settleWithoutWindows = () =>
+    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then(
+      (status) => {
+        logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
+        void updateTray()
+        if (!status.keepAlive) app.quit()
+      },
+    )
+
   app.on("window-all-closed", () => {
     logger.warn("all windows closed; waiting for explicit activation")
     // Without a tray there is no way back to a window and no way to quit, so a
@@ -365,13 +376,7 @@ const main = Effect.gen(function* () {
       if (process.platform !== "darwin") app.quit()
       return
     }
-    void backgroundModeStatus({ ...scheduledAgentWorkState(), everywhereWaiting: waitingForEverywhereJobs() }).then(
-      (status) => {
-        logger.log("background mode decision", { keepAlive: status.keepAlive, reason: status.reason })
-        void updateTray()
-        if (!status.keepAlive) app.quit()
-      },
-    )
+    settleWithoutWindows()
   })
 
   app.on("activate", () => {
@@ -482,8 +487,6 @@ const main = Effect.gen(function* () {
     deepLinksHandled: (urls) => deepLinks.handled(urls),
     getDefaultServerUrl: () => getDefaultServerUrl(),
     setDefaultServerUrl: (url) => setDefaultServerUrl(url),
-    getDisplayBackend: async () => null,
-    setDisplayBackend: async () => undefined,
     parseMarkdown: async (markdown) => parseMarkdown(markdown),
     checkAppExists: (appName) => checkAppExists(appName),
     resolveAppPath: async (appName) => resolveAppPath(appName),
@@ -494,6 +497,10 @@ const main = Effect.gen(function* () {
     recordFatalRendererError: (error) => writeLog("renderer", "fatal renderer error", { ...error }, "error"),
     getUsageSharing: usageSharing,
     setUsageSharing: (enabled) => getStore(USAGE_STORE).set("enabled", enabled),
+    // The tray's status line says what the choice means now.
+    backgroundModeChanged: () => void updateTray(),
+    // Settled once at startup by createTray below, which runs before Vector opens its first window.
+    hasTray: () => trayReady,
   })
   registerWslIpcHandlers(wslServers)
   // Automatic checks wait for the first run's answer; Vector Local's own rules apply inside the updater.
@@ -557,6 +564,8 @@ const main = Effect.gen(function* () {
     if (sidecarsStopping) return yield* Effect.interrupt
 
     logger.log("spawning sidecar", { url })
+    // Set once the first health check passes: an exit after that is the engine stopping while Vector runs.
+    const engine = { healthy: false }
     const { listener, health } = yield* Effect.promise(() =>
       spawnLocalServer(hostname, port, password, {
         userDataPath: app.getPath("userData"),
@@ -571,6 +580,13 @@ const main = Effect.gen(function* () {
           writeLog("utility", "sidecar exited", { code }, "warn")
           hands?.engineExit()
           if (hands) void computerLifecycle.retire(hands)
+          // killSidecar clears server first, so a renderer's Restart is not reported as the engine stopping.
+          const reported = reportEngineExit(
+            { healthy: engine.healthy, stopping: sidecarsStopping !== undefined, stoppedOnPurpose: server === null },
+            getMainWindows,
+            isTrustedRendererUrl,
+          )
+          if (reported) logger.error("engine stopped while Vector was running", { code })
         },
       }),
     ).pipe(
@@ -599,6 +615,7 @@ const main = Effect.gen(function* () {
         if (hands) void computerLifecycle.retire(hands)
       },
     )
+    engine.healthy = healthy
     if (sidecarsStopping) return yield* Effect.interrupt
 
     // The engine's Vector Local against the app's, and the app's own requests into the engine's network log.
@@ -765,6 +782,9 @@ const main = Effect.gen(function* () {
   onScheduledAgentRunFinished((record) => {
     notifyScheduledRunFinished(record)
     void updateTray()
+    // A run in progress kept Vector running after its last window closed; once it is done, background mode decides
+    // again, so "Never" (or "Auto" with nothing else scheduled) quits rather than staying on.
+    if (trayReady && getMainWindows().length === 0) settleWithoutWindows()
   })
 
   const windows = restoreMainWindows()

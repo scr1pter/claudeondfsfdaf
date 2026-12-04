@@ -570,6 +570,64 @@ describe("ModelCatalog Service", () => {
     }),
   )
 
+  it.live("the catalog file a company's policy names is read in place of the cache and the mirror", () =>
+    Effect.gen(function* () {
+      yield* writeCache(fixture)
+      const file = path.join(directory, "company-models.json")
+      yield* Effect.promise(() => Bun.write(file, JSON.stringify(fixture2)))
+      // It wins over VECTOR_MODELS_PATH too: the company's policy says which catalog Vector uses.
+      Flag.VECTOR_MODELS_PATH = path.join(directory, "explicit.json")
+      yield* Effect.promise(() => Bun.write(Flag.VECTOR_MODELS_PATH!, JSON.stringify(fixture)))
+      ModelCatalog.useManagedCatalog(file)
+      const state = yield* Ref.make(initialState)
+      const result = yield* provided(
+        state,
+        ModelCatalog.Service.use((service) => Effect.andThen(service.refresh(true), service.get())),
+        true,
+      ).pipe(Effect.ensuring(Effect.sync(() => ModelCatalog.useManagedCatalog(undefined))))
+      expect(result).toEqual(fixture2)
+      expect((yield* Ref.get(state)).calls).toEqual([])
+      expect(ModelCatalog.managedCatalog()).toBeUndefined()
+    }),
+  )
+
+  it.live("a catalog file the company's policy names that cannot be read fetches nothing in its place", () =>
+    Effect.gen(function* () {
+      ModelCatalog.useManagedCatalog(path.join(directory, "missing.json"))
+      const state = yield* Ref.make(initialState)
+      const result = yield* provided(
+        state,
+        ModelCatalog.Service.use((service) => Effect.andThen(service.refresh(true), service.get())),
+        true,
+      ).pipe(Effect.ensuring(Effect.sync(() => ModelCatalog.useManagedCatalog(undefined))))
+      // No bundled snapshot is injected here, so nothing is left to load.
+      expect(result).toEqual({})
+      expect((yield* Ref.get(state)).calls).toEqual([])
+    }),
+  )
+
+  it.live("says which catalog files it can load, as the first load reads them", () =>
+    Effect.gen(function* () {
+      const file = path.join(directory, "readable-models.json")
+      yield* Effect.promise(() => Bun.write(file, JSON.stringify(fixture)))
+      expect(ModelCatalog.readable(file)).toBe(true)
+      // Not JSON, JSON that is not a catalog, a provider filed under another id, no file and a folder: each one the
+      // load falls back from.
+      for (const text of ["not json", "[1]", JSON.stringify({ other: fixture.lmstudio })]) {
+        yield* Effect.promise(() => Bun.write(file, text))
+        expect(ModelCatalog.readable(file)).toBe(false)
+      }
+      yield* Effect.promise(() => rm(file))
+      expect(ModelCatalog.readable(file)).toBe(false)
+      yield* Effect.promise(() => mkdir(file))
+      expect(ModelCatalog.readable(file)).toBe(false)
+      yield* Effect.promise(() => rm(file, { recursive: true }))
+      // A file fixed in place is read again.
+      yield* Effect.promise(() => Bun.write(file, "{}"))
+      expect(ModelCatalog.readable(file)).toBe(true)
+    }),
+  )
+
   it.live("cached snapshots exclude unsupported provider IDs", () =>
     Effect.gen(function* () {
       yield* writeCache({ ...fixture, "unsupported-fixture": { ...fixture.lmstudio, id: "unsupported-fixture" } })

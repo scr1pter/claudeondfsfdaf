@@ -129,8 +129,8 @@ export const prerender = true
             the spend and the time), and gives each section a confidence:
           </p>
           <dl class="doc-rows">
-            <div><dt>High</dt><dd>Quotes that support the claim from at least two independent sites, one of them a primary source, and nothing contradicting it.</dd></div>
-            <div><dt>Medium</dt><dd>One supporting primary source, or two independent sites, with nothing contradicting it.</dd></div>
+            <div><dt>High</dt><dd>Quotes that support the claim from at least two sites with no known shared source lineage, one of them a primary source, and nothing contradicting it. Real-world independence is not verified.</dd></div>
+            <div><dt>Medium</dt><dd>One supporting primary source, or two sites with no known shared source lineage, with nothing contradicting it.</dd></div>
             <div><dt>Low</dt><dd>Everything else. A section whose sources contradict each other shows <em>Sources disagree</em> with both quotes.</dd></div>
           </dl>
           <p>
@@ -142,7 +142,7 @@ export const prerender = true
           </p>
 
           <h2 id="comparing-claims">Comparing measurements</h2>
-          <p class="note">In development builds: research notes can carry structured measurements alongside their source quotes.</p>
+          <p class="note">Development builds only: research notes can carry structured measurements alongside their source quotes.</p>
           <p>
             A measurement names what was measured, its value and unit, with the period, geography, population,
             methodology and definition when the source gives them. Vector compares notes about the same quantity:
@@ -156,14 +156,14 @@ export const prerender = true
             scientific result or market estimate is true.
           </p>
           <p>
-            The report card offers <strong>Keep in brain</strong>, <strong>Export</strong> (Markdown with its sources),
+            The report card offers <strong>Keep in brain</strong>, <strong>Export Markdown</strong> (with its sources),
             <strong>Export JSON</strong>, <strong>Save to repository</strong>, which writes
             <code>.vector/research/&lt;date&gt;-&lt;question&gt;.md</code>, <strong>Keep this format</strong> and
             <strong>Forget this research</strong>.
           </p>
           <p>
-            Development builds also offer <strong>Word</strong> and <strong>PDF</strong> exports from the report card
-            and Memory's Research view. They include the report's headings, tables, citations, sources and method.
+            Development builds also offer <strong>Export Word</strong> and <strong>Export PDF</strong> on the report card
+            and in Memory's Research view. They include the report's headings, tables, citations, sources and method.
             Export happens on the engine without a conversion service, remote fonts or downloaded images. Unsupported
             PDF characters produce a clear error rather than being silently removed; Word retains the text for the
             reader's installed fonts. The CLI selects the format from <code>--report report.docx</code>,

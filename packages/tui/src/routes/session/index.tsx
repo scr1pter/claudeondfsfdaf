@@ -49,7 +49,7 @@ import { useDialog } from "../../ui/dialog"
 import { DialogAlert } from "../../ui/dialog-alert"
 import { TodoItem } from "../../component/todo-item"
 import { DialogMessage } from "./dialog-message"
-import { revertSession } from "./revert"
+import { MESSAGES_ONLY, revertSession } from "./revert"
 import type { PromptInfo } from "../../component/prompt/history"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { DialogTimeline } from "./dialog-timeline"
@@ -57,6 +57,7 @@ import { DialogForkFromTimeline } from "./dialog-fork-from-timeline"
 import { DialogSessionRename } from "../../component/dialog-session-rename"
 import { Sidebar } from "./sidebar"
 import { SubagentFooter } from "./subagent-footer.tsx"
+import { LearnedLine } from "./learned"
 import { DialogTasks } from "./dialog-tasks"
 import { DialogConnect } from "./dialog-connect"
 import { DialogWorkflow } from "./dialog-workflow"
@@ -1292,6 +1293,9 @@ export function Session() {
                                 backgroundColor={hover() ? theme.backgroundElement : theme.backgroundPanel}
                               >
                                 <text fg={theme.textMuted}>{revert()!.reverted.length} message reverted</text>
+                                <Show when={project.data.project.vcs === "none"}>
+                                  <text fg={theme.textMuted}>{MESSAGES_ONLY}</text>
+                                </Show>
                                 <text fg={theme.textMuted}>
                                   <span style={{ fg: theme.text }}>{redoShortcut()}</span> or /redo to restore
                                 </text>
@@ -1364,6 +1368,13 @@ export function Session() {
                 </Show>
                 <Show when={session()?.parentID}>
                   <SubagentFooter />
+                </Show>
+                <Show when={!session()?.parentID}>
+                  <LearnedLine
+                    messages={messages()}
+                    learned={sync.data.session_learned[route.sessionID]}
+                    idle={(sync.data.session_status?.[route.sessionID]?.type ?? "idle") === "idle"}
+                  />
                 </Show>
                 <Show when={visible()}>
                   <pluginRuntime.Slot

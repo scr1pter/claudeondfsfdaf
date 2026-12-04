@@ -51,6 +51,8 @@ const state = {
   enabled: true,
   plans: true,
   revoked: false,
+  // When the account last chose "Sign out all terminals and apps", as the store keeps it.
+  signedOutAt: null as string | null,
   foreign: false,
   source: "desktop",
   thread: "dispatch-42" as string | undefined,
@@ -79,7 +81,13 @@ const api = createOwnerArtifactReadApi({
   now: () => at,
   fetcher: (async (_url, init) => {
     state.fetches++
-    expect(JSON.parse(String(init?.body))).toEqual(["GET", `vector:cli-revoked:${account}`])
+    const command = JSON.parse(String(init?.body))
+    // The account's deletion mark, then its sign-out-everywhere mark; a desktop token has no mark of its own.
+    if (command[1] === `vector:cli-revoked:${account}:before`) {
+      expect(command).toEqual(["GET", `vector:cli-revoked:${account}:before`])
+      return Response.json({ result: state.signedOutAt })
+    }
+    expect(command).toEqual(["GET", `vector:cli-revoked:${account}`])
     return Response.json({ result: state.revoked ? "1" : null })
   }) as typeof fetch,
   store: async (command) => {
@@ -223,9 +231,11 @@ test("run tokens, ordinary CLI credentials and caller-picked thread/repository/a
 })
 
 test("foreign/legacy/repository-triggered records, current revocation and generation changes deny key reads", async () => {
-  for (const change of ["foreign", "revoked", "source", "thread", "generation"] as const) {
+  for (const change of ["foreign", "revoked", "signedOut", "source", "thread", "generation"] as const) {
     state.reads = 0
     if (change === "foreign" || change === "revoked") state[change] = true
+    // "Sign out all terminals and apps" after the desktop token was made.
+    if (change === "signedOut") state.signedOutAt = String(at + 1)
     if (change === "source") state.source = "github-comment"
     if (change === "thread") state.thread = undefined
     if (change === "generation") state.generation = "2"
@@ -235,6 +245,7 @@ test("foreign/legacy/repository-triggered records, current revocation and genera
     } finally {
       state.foreign = false
       state.revoked = false
+      state.signedOutAt = null
       state.source = "desktop"
       state.thread = "dispatch-42"
       state.generation = "1"

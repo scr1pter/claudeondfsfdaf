@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Permissões",
   "command.category.workspace": "Espaço de trabalho",
   "command.category.settings": "Configurações",
+  "command.category.app": "Aplicativo",
+  "command.window.new": "Nova janela",
+  "command.app.restart": "Reiniciar o Vector",
   "theme.scheme.system": "Sistema",
   "theme.scheme.light": "Claro",
   "theme.scheme.dark": "Escuro",
@@ -27,6 +30,7 @@ export const dict = {
   "command.session.previous.unseen": "Sessão não lida anterior",
   "command.session.next.unseen": "Próxima sessão não lida",
   "command.session.archive": "Arquivar sessão",
+  "command.session.unarchive": "Desarquivar sessão",
   "command.palette": "Paleta de comandos",
   "command.session.new": "Nova sessão",
   "command.file.open": "Abrir arquivo",
@@ -63,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "Habilitar ou desabilitar múltiplos espaços de trabalho na barra lateral",
   "command.session.undo": "Desfazer",
   "command.session.undo.description": "Desfazer a última mensagem",
+  "session.undo.messagesOnly": "Desfazer restaura apenas as mensagens: desfazer arquivos exige uma pasta git",
   "command.session.redo": "Refazer",
   "command.session.redo.description": "Refazer a última mensagem desfeita",
   "command.session.compact": "Compactar sessão",
@@ -179,6 +184,11 @@ export const dict = {
     "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}} ou uma variável de ambiente que ele lê estiver definida, como {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} está configurado neste computador",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} continua na lista enquanto o Vector encontrar as credenciais dele neste computador.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} continua na lista enquanto o Vector encontrar as credenciais dele neste computador, como uma variável de ambiente que ele lê: {{env}}.",
   "model.tag.latest": "Mais recente",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -276,6 +286,19 @@ export const dict = {
   "mcp.status.failed": "falhou",
   "mcp.status.needs_auth": "precisa de autenticação",
   "mcp.auth.clickToAuthenticate": "Clique para autenticar",
+  "mcp.signIn.title": "Entrar em {{name}}",
+  "mcp.signIn.steps":
+    "O Vector abriu a página de login no seu navegador. Depois que você aprovar, o navegador vai para uma página que não carrega, porque o motor do Vector roda em outro computador. Copie o endereço completo dessa página na barra de endereços e cole aqui.",
+  "mcp.signIn.field": "Endereço da página que não carregou",
+  "mcp.signIn.openAgain": "Abrir a página de login de novo",
+  "mcp.signIn.finish": "Concluir login",
+  "mcp.signIn.problem.invalid":
+    "Isto não é um endereço da web. Cole o endereço completo da barra de endereços do navegador.",
+  "mcp.signIn.problem.declined": "O login não foi aprovado. Abra a página de login de novo para tentar outra vez.",
+  "mcp.signIn.problem.missing":
+    "Este endereço não tem código de login. Cole o endereço da página para onde o navegador foi depois que você aprovou.",
+  "mcp.signIn.problem.state":
+    "Este endereço é de outro login. Abra a página de login de novo e cole o endereço mais recente.",
   "mcp.status.disabled": "desabilitado",
   "dialog.fork.empty": "Nenhuma mensagem para bifurcar",
   "dialog.directory.search.placeholder": "Buscar pastas",
@@ -579,12 +602,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Expandir partes da ferramenta de edição",
   "settings.general.row.editToolPartsExpanded.description":
     "Mostrar partes das ferramentas de edição, escrita e patch expandidas por padrão na linha do tempo",
-  "settings.general.row.wayland.title": "Usar Wayland nativo",
-  "settings.general.row.wayland.description": "Desabilitar fallback X11 no Wayland. Requer reinicialização.",
-  "settings.general.row.wayland.tooltip":
-    "No Linux com monitores de taxas de atualização mistas, Wayland nativo pode ser mais estável.",
+  "settings.general.row.pinchZoom.title": "Pinçar para ampliar",
+  "settings.general.row.pinchZoom.description":
+    "Permitir ampliar com o gesto de pinça no trackpad e com Ctrl e rolagem",
   "settings.general.row.releaseNotes.title": "Notas da versão",
   "settings.general.row.releaseNotes.description": 'Mostrar pop-ups de "Novidades" após atualizações',
+  "settings.general.background.title": "Segundo plano",
+  "settings.general.background.description": "O que o Vector faz quando você fecha a última janela.",
+  "settings.general.background.row.title": "Continuar em segundo plano",
+  "settings.general.background.option.auto": "Automático",
+  "settings.general.background.option.always": "Sempre continuar em execução",
+  "settings.general.background.option.never": "Nunca",
+  "settings.general.background.auto.description":
+    "O Vector continua em execução na bandeja enquanto houver uma tarefa agendada ou uma execução em andamento e depois fecha. No macOS ele continua aberto, como outros apps do Mac.",
+  "settings.general.background.always.description":
+    "O Vector continua em execução na bandeja depois que você fecha a última janela. Feche-o pela bandeja.",
+  "settings.general.background.never.description":
+    "O Vector fecha quando você fecha a última janela, mesmo com tarefas agendadas. Elas só rodam enquanto o Vector está aberto. Uma execução já em andamento termina primeiro.",
+  "settings.general.background.saveFailed": "Não foi possível salvar a configuração de segundo plano.",
   "settings.updates.row.startup.title": "Verificar atualizações ao iniciar",
   "settings.updates.row.startup.description": "Verificar atualizações automaticamente quando o Vector iniciar",
   "settings.updates.row.check.title": "Verificar atualizações",
@@ -653,6 +688,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Reproduzir som quando uma permissão for necessária",
   "settings.general.sounds.errors.title": "Erros",
   "settings.general.sounds.errors.description": "Reproduzir som quando ocorrer um erro",
+  "settings.notifications.advanced.title": "Avançado",
+  "settings.notifications.advanced.description": "Escolha quais alertas notificam você e qual som cada um toca.",
+  "settings.notifications.advanced.permissions.title": "Notificações de permissão",
+  "settings.notifications.advanced.sound.agent": "Som do agente",
+  "settings.notifications.advanced.sound.permissions": "Som de permissão",
+  "settings.notifications.advanced.sound.errors": "Som de erro",
+  "settings.notifications.advanced.soundsOff":
+    "Os efeitos sonoros estão desligados, então nenhum alerta toca som. Ligue-os para escolher um som para cada alerta.",
   "settings.shortcuts.title": "Atalhos de teclado",
   "settings.shortcuts.reset.button": "Redefinir para padrões",
   "settings.shortcuts.reset.toast.title": "Atalhos redefinidos",
@@ -690,6 +733,17 @@ export const dict = {
   "settings.permissions.description": "Controle quais ferramentas o servidor pode usar por padrão.",
   "settings.permissions.section.tools": "Ferramentas",
   "settings.permissions.toast.updateFailed.title": "Falha ao atualizar permissões",
+  "settings.permissions.page.description":
+    "A regra de cada ferramenta para o agente {{agent}} nesta pasta, vinda das suas configurações e dos padrões do Vector. Para mudar uma regra, edite permission no seu arquivo de configurações.",
+  "settings.permissions.approved.title": "Permitido sempre",
+  "settings.permissions.approved.description":
+    "O que você respondeu com Permitir sempre nesta pasta. Fica permitido até você fechar o Vector. Remova um item para que volte a perguntar.",
+  "settings.permissions.approved.empty": "Nada está permitido sempre nesta pasta ainda.",
+  "settings.permissions.approved.remove": "Remover",
+  "settings.permissions.approved.removeFailed": "Não foi possível remover. Tente de novo.",
+  "settings.permissions.noFolder": "Abra um repositório para ver as permissões dele.",
+  "settings.permissions.loadFailed": "Não foi possível ler as permissões desta pasta.",
+  "settings.permissions.rules.specific": "Exceções:",
   "settings.permissions.action.allow": "Permitir",
   "settings.permissions.action.ask": "Perguntar",
   "settings.permissions.action.deny": "Negar",
@@ -794,6 +848,7 @@ export const dict = {
 
   "app.server.unreachable": "Não foi possível conectar a {{server}}",
   "app.server.retrying": "Tentando novamente automaticamente...",
+  "app.engine.stopped": "O mecanismo do Vector parou.",
   "app.server.otherServers": "Outros servidores",
   "dialog.server.add.usernamePlaceholder": "nome de usuário",
   "dialog.server.add.passwordPlaceholder": "senha",

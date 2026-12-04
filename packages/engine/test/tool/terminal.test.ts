@@ -31,6 +31,7 @@ import { TaskNotify } from "../../src/task/notify"
 import { TaskPlace } from "../../src/task/place"
 import * as TerminalModule from "../../src/tool/terminal"
 import { TerminalTool } from "../../src/tool/terminal"
+import { Sandbox } from "../../src/tool/shell/sandbox"
 import type { Tool } from "../../src/tool/tool"
 import { provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
@@ -893,6 +894,8 @@ describe("tool.terminal permissions", () => {
           .pipe(Effect.exit)
         expect(failure(exit)).toContain("rejected network_command")
         expect(asked.map((ask) => [ask.permission, ask.patterns])).toEqual([
+          // Opened before Vector Local was on, the terminal runs outside the sandbox it now requires where there is one.
+          ...(Sandbox.sandboxStarts() ? [["unsandboxed_terminal", [process.platform]]] : []),
           ["terminal_input", [`own:${opened.metadata.id}`]],
           ["bash", ["curl https://example.com"]],
           ["network_command", ["curl https://example.com"]],
@@ -953,6 +956,8 @@ describe("tool.terminal permissions", () => {
         expect(
           asked.filter((ask) => ask.permission !== "terminal_input").map((ask) => [ask.permission, ask.patterns]),
         ).toEqual([
+          // Opened before Vector Local was on, the terminal asks once to keep running outside its sandbox.
+          ...(Sandbox.sandboxStarts() ? [["unsandboxed_terminal", [process.platform]]] : []),
           ["bash", ["#unread "]],
           ["network_command", ["#unread "]],
           ["vector_cloud_unread", ["#unread "]],
@@ -1135,6 +1140,8 @@ describe("tool.terminal permissions", () => {
           .pipe(Effect.exit)
         expect(failure(network)).toContain("rejected network_command")
         expect(asked.map((ask) => [ask.permission, ask.patterns])).toEqual([
+          // With Vector Local on, a terminal runs outside the sandbox where this computer has one, which is asked first.
+          ...(Sandbox.sandboxStarts() ? [["unsandboxed_terminal", [process.platform]]] : []),
           ["bash", ["curl https://example.com"]],
           ["network_command", ["curl https://example.com"]],
         ])
@@ -1205,6 +1212,105 @@ describe("tool.terminal permissions", () => {
         expect(asked.map((ask) => ask.permission)).toEqual(["terminal_input", "external_directory", "bash"])
       }),
     ),
+  )
+
+  // A terminal the agent opened before the sandbox was turned on still runs outside it, while the shell tool's commands
+  // now run inside. So the first input sent to it since asks what opening it then would have: once, never answered by
+  // auto-accept, and a refused ask sends nothing.
+  ptyTest("a terminal opened before the sandbox was turned on asks once before anything more reaches it", () =>
+    project(() =>
+      Effect.gen(function* () {
+        const tool = yield* init()
+        const opened = yield* tool.execute({ action: "open", ...bun(RAW) }, context())
+        const id = opened.metadata.id
+        const ready = yield* tool.execute({ action: "wait", id, pattern: "ready" }, context())
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const previous = process.env.VECTOR_SHELL_SANDBOX
+            process.env.VECTOR_SHELL_SANDBOX = "1"
+            return previous
+          }),
+          (previous) =>
+            Effect.sync(() => {
+              if (previous === undefined) delete process.env.VECTOR_SHELL_SANDBOX
+              else process.env.VECTOR_SHELL_SANDBOX = previous
+            }),
+        )
+        const asked: Ask[] = []
+        const reject = (ask: Ask) => ask.permission === "unsandboxed_terminal"
+        for (const params of [
+          { action: "type" as const, id, text: "a" },
+          { action: "keys" as const, id, keys: ["enter" as const] },
+          { action: "signal" as const, id, signal: "interrupt" as const },
+        ])
+          expect(failure(yield* tool.execute(params, context(asked, { reject })).pipe(Effect.exit))).toContain(
+            "rejected unsandboxed_terminal",
+          )
+        expect(asked.map((ask) => [ask.permission, ask.patterns, ask.always])).toEqual(
+          Array.from({ length: 3 }, () => ["unsandboxed_terminal", [process.platform], []]),
+        )
+        // It names what the terminal runs, and why it asks now.
+        expect(String(asked[0].metadata.command)).toContain("setRawMode")
+        expect(asked[0].metadata.reason).toBe(
+          "This terminal was opened before the shell sandbox was required, and its commands still run outside it.",
+        )
+        expect(PermissionPolicy.canAutoApprove(asked[0].permission, asked[0].always, asked[0].patterns)).toBe(false)
+        const untouched = yield* tool.execute({ action: "read", id, cursor: ready.metadata.cursor }, context())
+        expect(bytes(untouched.output)).toEqual([])
+
+        asked.length = 0
+        yield* tool.execute({ action: "type", id, text: "b" }, context(asked))
+        yield* tool.execute({ action: "type", id, text: "c" }, context(asked))
+        yield* tool.execute({ action: "signal", id, signal: "interrupt" }, context(asked))
+        expect(asked.map((ask) => ask.permission)).toEqual(["unsandboxed_terminal", "terminal_input", "terminal_input"])
+        const typed = yield* tool.execute(
+          { action: "wait", id, pattern: "got 3$", cursor: ready.metadata.cursor },
+          context(),
+        )
+        expect(bytes(typed.output)).toEqual([98, 99, 3])
+      }),
+    ),
+  )
+
+  // So does one opened before Vector Local was turned on, where this computer has a sandbox for it to require.
+  ;(Sandbox.sandboxStarts() ? ptyTest : it.live.skip)(
+    "a terminal opened before Vector Local was turned on asks before it is typed into",
+    () =>
+      project(() =>
+        Effect.gen(function* () {
+          const tool = yield* init()
+          const opened = yield* tool.execute({ action: "open", ...bun(IDLE) }, context())
+          yield* Effect.acquireRelease(
+            Effect.sync(() => Egress.configure(LocalPolicy.resolve({ global: { enabled: true, web: "ask" } }))),
+            () => Effect.sync(() => Egress.configure(LocalPolicy.OFF)),
+          )
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "type", id: opened.metadata.id, text: "x" }, context(asked))
+          expect(asked.map((ask) => ask.permission)).toEqual(["unsandboxed_terminal", "terminal_input"])
+        }),
+      ),
+  )
+
+  // While Vector Local is on the shell tool runs every command in the sandbox where there is one, so a terminal, which
+  // runs outside it, asks first, as with the user's own shell sandbox on.
+  ;(Sandbox.sandboxStarts() ? ptyTest : it.live.skip)(
+    "with Vector Local on and a sandbox on this computer, open asks to run unsandboxed",
+    () =>
+      project(() =>
+        Effect.gen(function* () {
+          const tool = yield* init()
+          yield* Effect.acquireRelease(
+            Effect.sync(() => Egress.configure(LocalPolicy.resolve({ global: { enabled: true, web: "ask" } }))),
+            () => Effect.sync(() => Egress.configure(LocalPolicy.OFF)),
+          )
+          const asked: Ask[] = []
+          yield* tool.execute({ action: "open", ...bun(IDLE) }, context(asked))
+          expect(asked[0]).toMatchObject({
+            permission: "unsandboxed_terminal",
+            metadata: { reason: "Terminals run outside the shell sandbox." },
+          })
+        }),
+      ),
   )
 
   ptyTest("with Web access None, open, type and keys refuse before anything is asked", () =>

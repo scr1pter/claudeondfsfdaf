@@ -1,4 +1,4 @@
-import { afterAll, expect } from "bun:test"
+import { afterAll, expect, test } from "bun:test"
 import { rmSync } from "node:fs"
 import path from "path"
 import { Deferred, Effect, Fiber } from "effect"
@@ -11,6 +11,9 @@ import { Session } from "@/session/session"
 import { SessionMemory } from "../../src/session/memory"
 import { MessageID, type SessionID } from "../../src/session/schema"
 import { ResearchRun } from "../../src/tool/research-run"
+import { Parameters } from "../../src/tool/research"
+import DESCRIPTION from "../../src/tool/research.txt"
+import { ToolJsonSchema } from "../../src/tool/json-schema"
 import { SubagentLifecycle } from "../../src/tool/subagent-lifecycle"
 import { TaskLimits } from "../../src/task/limits"
 import { pollWithTimeout } from "../lib/effect"
@@ -959,3 +962,16 @@ it.instance(
     }),
   120_000,
 )
+
+// The citation judge checks only research the user starts in Deep research mode: judgeGate leaves child sessions
+// alone, and the lead this tool starts always runs in one. So the tool must not offer deep as judged.
+test("the tool's copy promises no citation judge for the research it starts", () => {
+  const depth = (ToolJsonSchema.fromSchema(Parameters) as { properties: { depth: { description: string } } }).properties
+    .depth.description
+  expect(depth).toContain("deep")
+  expect(depth).not.toContain("judge")
+  const line = DESCRIPTION.split("\n").find((item) => item.startsWith("- depth:"))
+  expect(line).toContain("deep")
+  expect(line).not.toContain("judge")
+  expect(DESCRIPTION).toContain("citation judge checks only research the user starts in Deep research mode")
+})

@@ -1054,8 +1054,8 @@ describe("Sandbox.unattended", () => {
         message: Sandbox.UNATTENDED_REFUSAL,
       })
     })
-    // Web access None keeps running a command unfiltered on Windows; an unattended session's never runs there.
-    expect(Sandbox.offline({ ...input(), platform: "win32" }).type).toBe("unfiltered")
+    // Web access None refuses a command on Windows too, and an unattended session's never runs there.
+    expect(Sandbox.offline({ ...input(), platform: "win32" }).type).toBe("refused")
   })
 
   test("refuses a bubblewrap that is not root's", () => {

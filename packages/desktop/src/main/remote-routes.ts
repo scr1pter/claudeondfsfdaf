@@ -178,9 +178,10 @@ export const REMOTE_ROUTES: readonly Route[] = [
 
 /** Phone-started turns and detached reviews whose approval requests must wait for a person. */
 export function createRemoteTurns(engine?: (request: EngineRequest) => Promise<EngineAnswer>) {
-  // Each held session's hold: when it began, and whether it came from the session above it (then the helper's own
-  // record ending releases it as well).
-  const marked = new Map<string, { at: number; inherited: boolean }>()
+  // Each held session's hold: when it began, whether it came from the session above it (then the helper's own
+  // record ending releases it as well), and the folder the engine knows it by.
+  type Hold = { at: number; inherited: boolean; directory: string | undefined }
+  const marked = new Map<string, Hold>()
   const starting = new Set<ReviewScope>()
   type ReviewHold = ReviewIdentity & { checking?: boolean; recheck?: boolean }
   const reviews = new Map<string, ReviewHold>()
@@ -216,15 +217,43 @@ export function createRemoteTurns(engine?: (request: EngineRequest) => Promise<E
       })
   }
 
+  // A helper a held session started while the event stream was down sent a session.created this never saw. Its
+  // children are read again and held as those events would have held them: created since the hold began, or with a
+  // record running again since then. A record that has ended holds nothing.
+  function readChildren(sessionID: string, hold: Hold) {
+    if (!engine || !hold.directory) return
+    const directory = hold.directory
+    void engine({ method: "GET", path: `/session/${sessionID}/children`, query: { directory } })
+      .then((answer) => {
+        if (answer.status !== 200 || !Array.isArray(answer.body)) return
+        for (const child of answer.body) {
+          const info = recordOf(child)
+          if (typeof info?.id !== "string" || marked.has(info.id)) continue
+          const subagent = recordOf(recordOf(info.metadata)?.subagent)
+          const open = subagent?.status === "queued" || subagent?.status === "running"
+          if (typeof subagent?.status === "string" && !open) continue
+          const created = recordOf(info.time)?.created
+          const started =
+            (open && typeof subagent?.startedAt === "number" && subagent.startedAt >= hold.at) ||
+            (typeof created === "number" && created >= hold.at)
+          if (!started) continue
+          const inherited = { at: hold.at, inherited: true, directory }
+          marked.set(info.id, inherited)
+          readChildren(info.id, inherited)
+        }
+      })
+      .catch(() => undefined)
+  }
+
   return {
     /**
      * Holds a session for the phone's turn about to start. The returned function puts back the hold that stood before,
      * for a turn the engine did not take: a helper an earlier phone turn started, or that turn's own mark, keeps its
      * hold. It changes nothing once something else has replaced or released this hold.
      */
-    mark(sessionID: string, at = Date.now()) {
+    mark(sessionID: string, directory?: string, at = Date.now()) {
       const before = marked.get(sessionID)
-      const hold = { at, inherited: false }
+      const hold = { at, inherited: false, directory }
       marked.set(sessionID, hold)
       return () => {
         if (marked.get(sessionID) !== hold) return
@@ -277,8 +306,10 @@ export function createRemoteTurns(engine?: (request: EngineRequest) => Promise<E
       const properties = (event.properties ?? {}) as Record<string, unknown>
       if (event.type === "server.connected") {
         // The server has subscribed before sending readiness, so no terminal update can fall between this read
-        // and the stream. Repeat the scoped reads after a reconnect to cover completions during the outage.
+        // and the stream. Repeat the scoped reads after a reconnect to cover completions during the outage, and the
+        // helpers held sessions started then.
         for (const [key, hold] of reviews) checkReview(key, hold)
+        for (const [sessionID, hold] of marked) readChildren(sessionID, hold)
         return
       }
       if (event.type === "connect.run.updated") {
@@ -304,12 +335,12 @@ export function createRemoteTurns(engine?: (request: EngineRequest) => Promise<E
         const subagent = recordOf(recordOf(info.metadata)?.subagent)
         // As the engine's SubagentLifecycle.open: a queued or running record is work in flight.
         const open = subagent?.status === "queued" || subagent?.status === "running"
-        const parent = typeof info.parentID === "string" ? marked.get(info.parentID)?.at : undefined
+        const parent = typeof info.parentID === "string" ? marked.get(info.parentID) : undefined
         const started =
           event.type === "session.created" ||
-          (open && typeof subagent?.startedAt === "number" && parent !== undefined && subagent.startedAt >= parent)
+          (open && typeof subagent?.startedAt === "number" && parent !== undefined && subagent.startedAt >= parent.at)
         if (parent !== undefined && started && !marked.has(info.id)) {
-          marked.set(info.id, { at: parent, inherited: true })
+          marked.set(info.id, { at: parent.at, inherited: true, directory: parent.directory ?? directory })
           return
         }
         if (marked.get(info.id)?.inherited && typeof subagent?.status === "string" && !open) marked.delete(info.id)
@@ -500,7 +531,7 @@ export function createRemoteRoutes(deps: RouteDependencies) {
     if (!finish) return refuse(429, "REMOTE_REVIEW_BUSY", "Too many phone reviews are still running on this computer.")
     // Keep the original turn hold until this start is identified or the next idle, whichever comes first. The
     // restore only releases this start's own mark, so independent signed phone turns keep their existing protection.
-    const restore = deps.turns.has([sessionID]) ? undefined : deps.turns.mark(sessionID)
+    const restore = deps.turns.has([sessionID]) ? undefined : deps.turns.mark(sessionID, directory)
     return send(
       {
         method: "POST",
@@ -588,7 +619,9 @@ export function createRemoteRoutes(deps: RouteDependencies) {
       }
       // Marked before the engine starts the turn, so no request it raises reaches the app's auto-accept first.
       const restore =
-        match.route.path === "/session/:sessionID/prompt_async" ? deps.turns.mark(match.params.sessionID!) : undefined
+        match.route.path === "/session/:sessionID/prompt_async"
+          ? deps.turns.mark(match.params.sessionID!, directory)
+          : undefined
       const answer = await send({
         method: match.route.method,
         path: match.path,

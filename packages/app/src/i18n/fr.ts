@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Permissions",
   "command.category.workspace": "Espace de travail",
   "command.category.settings": "Paramètres",
+  "command.category.app": "Application",
+  "command.window.new": "Nouvelle fenêtre",
+  "command.app.restart": "Redémarrer Vector",
   "theme.scheme.system": "Système",
   "theme.scheme.light": "Clair",
   "theme.scheme.dark": "Sombre",
@@ -27,6 +30,7 @@ export const dict = {
   "command.session.previous.unseen": "Session non lue précédente",
   "command.session.next.unseen": "Session non lue suivante",
   "command.session.archive": "Archiver la session",
+  "command.session.unarchive": "Désarchiver la session",
   "command.palette": "Palette de commandes",
   "command.session.new": "Nouvelle session",
   "command.file.open": "Ouvrir un fichier",
@@ -63,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "Activer ou désactiver plusieurs espaces de travail dans la barre latérale",
   "command.session.undo": "Annuler",
   "command.session.undo.description": "Annuler le dernier message",
+  "session.undo.messagesOnly": "Annuler ne restaure que les messages : annuler les fichiers nécessite un dossier git",
   "command.session.redo": "Rétablir",
   "command.session.redo.description": "Rétablir le dernier message annulé",
   "command.session.compact": "Compacter la session",
@@ -179,6 +184,11 @@ export const dict = {
     "{{provider}} reste dans la liste tant que votre fichier de configuration contient provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} reste dans la liste tant que votre fichier de configuration contient provider.{{id}} ou qu'une variable d'environnement qu'il lit est définie, par exemple {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} est configuré sur cet ordinateur",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} reste dans la liste tant que Vector trouve ses identifiants sur cet ordinateur.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} reste dans la liste tant que Vector trouve ses identifiants sur cet ordinateur, par exemple une variable d'environnement qu'il lit : {{env}}.",
   "model.tag.latest": "Dernier",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -277,6 +287,19 @@ export const dict = {
   "mcp.status.failed": "échoué",
   "mcp.status.needs_auth": "nécessite auth",
   "mcp.auth.clickToAuthenticate": "Cliquez pour vous authentifier",
+  "mcp.signIn.title": "Se connecter à {{name}}",
+  "mcp.signIn.steps":
+    "Vector a ouvert la page de connexion dans votre navigateur. Après votre accord, le navigateur affiche une page qui ne se charge pas, car le moteur de Vector tourne sur un autre ordinateur. Copiez l'adresse complète de cette page depuis la barre d'adresse et collez-la ici.",
+  "mcp.signIn.field": "Adresse de la page qui ne s'est pas chargée",
+  "mcp.signIn.openAgain": "Rouvrir la page de connexion",
+  "mcp.signIn.finish": "Terminer la connexion",
+  "mcp.signIn.problem.invalid":
+    "Ce n'est pas une adresse web. Collez l'adresse complète depuis la barre d'adresse du navigateur.",
+  "mcp.signIn.problem.declined": "La connexion n'a pas été approuvée. Rouvrez la page de connexion pour réessayer.",
+  "mcp.signIn.problem.missing":
+    "Cette adresse ne contient pas de code de connexion. Collez l'adresse de la page où le navigateur est allé après votre accord.",
+  "mcp.signIn.problem.state":
+    "Cette adresse provient d'une autre connexion. Rouvrez la page de connexion et collez l'adresse la plus récente.",
   "mcp.status.disabled": "désactivé",
   "dialog.fork.empty": "Aucun message à partir duquel bifurquer",
   "dialog.directory.search.placeholder": "Rechercher des dossiers",
@@ -586,12 +609,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Développer les parties de l'outil edit",
   "settings.general.row.editToolPartsExpanded.description":
     "Afficher les parties des outils edit, write et patch développées par défaut dans la chronologie",
-  "settings.general.row.wayland.title": "Utiliser Wayland natif",
-  "settings.general.row.wayland.description": "Désactiver le repli X11 sur Wayland. Nécessite un redémarrage.",
-  "settings.general.row.wayland.tooltip":
-    "Sur Linux avec des moniteurs à taux de rafraîchissement mixte, Wayland natif peut être plus stable.",
+  "settings.general.row.pinchZoom.title": "Pincer pour zoomer",
+  "settings.general.row.pinchZoom.description":
+    "Autoriser le zoom par pincement sur le pavé tactile et avec Ctrl et le défilement",
   "settings.general.row.releaseNotes.title": "Notes de version",
   "settings.general.row.releaseNotes.description": 'Afficher des pop-ups "Quoi de neuf" après les mises à jour',
+  "settings.general.background.title": "Arrière-plan",
+  "settings.general.background.description": "Ce que fait Vector quand vous fermez sa dernière fenêtre.",
+  "settings.general.background.row.title": "Continuer en arrière-plan",
+  "settings.general.background.option.auto": "Automatique",
+  "settings.general.background.option.always": "Toujours continuer",
+  "settings.general.background.option.never": "Jamais",
+  "settings.general.background.auto.description":
+    "Vector reste actif dans la zone de notification tant qu'une tâche planifiée est prévue ou qu'une exécution est en cours, puis se ferme. Sur macOS, il reste ouvert, comme les autres apps Mac.",
+  "settings.general.background.always.description":
+    "Vector reste actif dans la zone de notification après la fermeture de sa dernière fenêtre. Quittez-le depuis la zone de notification.",
+  "settings.general.background.never.description":
+    "Vector se ferme quand vous fermez sa dernière fenêtre, même si des tâches planifiées sont prévues. Elles ne s'exécutent que lorsque Vector est ouvert. Une exécution déjà en cours se termine d'abord.",
+  "settings.general.background.saveFailed": "Impossible d'enregistrer le réglage d'arrière-plan.",
   "settings.updates.row.startup.title": "Vérifier les mises à jour au démarrage",
   "settings.updates.row.startup.description": "Vérifier automatiquement les mises à jour au lancement d'Vector",
   "settings.updates.row.check.title": "Vérifier les mises à jour",
@@ -660,6 +695,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Jouer un son lorsqu'une permission est requise",
   "settings.general.sounds.errors.title": "Erreurs",
   "settings.general.sounds.errors.description": "Jouer un son lorsqu'une erreur se produit",
+  "settings.notifications.advanced.title": "Avancé",
+  "settings.notifications.advanced.description": "Choisissez quelles alertes vous notifient et quel son chacune joue.",
+  "settings.notifications.advanced.permissions.title": "Notifications d'autorisation",
+  "settings.notifications.advanced.sound.agent": "Son de l'agent",
+  "settings.notifications.advanced.sound.permissions": "Son des autorisations",
+  "settings.notifications.advanced.sound.errors": "Son des erreurs",
+  "settings.notifications.advanced.soundsOff":
+    "Les effets sonores sont désactivés, donc aucune alerte ne joue de son. Activez-les pour choisir un son pour chaque alerte.",
   "settings.shortcuts.title": "Raccourcis clavier",
   "settings.shortcuts.reset.button": "Rétablir les défauts",
   "settings.shortcuts.reset.toast.title": "Raccourcis réinitialisés",
@@ -697,6 +740,17 @@ export const dict = {
   "settings.permissions.description": "Contrôlez les outils que le serveur peut utiliser par défaut.",
   "settings.permissions.section.tools": "Outils",
   "settings.permissions.toast.updateFailed.title": "Échec de la mise à jour des permissions",
+  "settings.permissions.page.description":
+    "La règle de chaque outil pour l'agent {{agent}} dans ce dossier, d'après vos paramètres et les valeurs par défaut de Vector. Pour changer une règle, modifiez permission dans votre fichier de paramètres.",
+  "settings.permissions.approved.title": "Toujours autorisé",
+  "settings.permissions.approved.description":
+    "Ce pour quoi vous avez répondu Toujours autoriser dans ce dossier. Cela reste autorisé jusqu'à ce que vous quittiez Vector. Retirez un élément pour que la question soit reposée.",
+  "settings.permissions.approved.empty": "Rien n'est encore toujours autorisé dans ce dossier.",
+  "settings.permissions.approved.remove": "Retirer",
+  "settings.permissions.approved.removeFailed": "Impossible de le retirer. Réessayez.",
+  "settings.permissions.noFolder": "Ouvrez un dépôt pour voir ses permissions.",
+  "settings.permissions.loadFailed": "Impossible de lire les permissions de ce dossier.",
+  "settings.permissions.rules.specific": "Exceptions :",
   "settings.permissions.action.allow": "Autoriser",
   "settings.permissions.action.ask": "Demander",
   "settings.permissions.action.deny": "Refuser",
@@ -802,6 +856,7 @@ export const dict = {
 
   "app.server.unreachable": "Impossible de joindre {{server}}",
   "app.server.retrying": "Nouvelle tentative automatique...",
+  "app.engine.stopped": "Le moteur de Vector s'est arrêté.",
   "app.server.otherServers": "Autres serveurs",
   "dialog.server.add.usernamePlaceholder": "nom d'utilisateur",
   "dialog.server.add.passwordPlaceholder": "mot de passe",

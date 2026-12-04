@@ -435,7 +435,7 @@ it.instance(
         Effect.ensuring(
           Effect.promise(async () => {
             local()
-            rmSync(Config.localConfirmedFile(), { force: true })
+            Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
             await Egress.erase()
           }),
         ),

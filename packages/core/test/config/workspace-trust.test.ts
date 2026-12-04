@@ -56,6 +56,39 @@ describe("WorkspaceTrust", () => {
     ])
   })
 
+  // An isolated task's checkout gets a copy of its repository's approval. Stopping trusting the repository withdraws the
+  // copies too, or the checkout would go on loading the repository's settings.
+  test("withdrawing an approval withdraws the copies made from it and says whether there was one", async () => {
+    await using repository = await tmpdir()
+    await using task = await tmpdir()
+    await using nested = await tmpdir()
+    await using other = await tmpdir()
+    await using state = await tmpdir()
+    const folders = [repository, task, nested, other]
+    for (const folder of folders)
+      await fs.writeFile(path.join(folder.path, "vector.json"), JSON.stringify({ model: "test/model" }))
+    const snapshots = await Promise.all(folders.map((folder) => WorkspaceTrust.snapshot(folder.path, [])))
+    await WorkspaceTrust.approve(state.path, snapshots[0])
+    await WorkspaceTrust.approve(state.path, snapshots[3])
+    expect(await WorkspaceTrust.inherit(state.path, snapshots[0], snapshots[1])).toBe(true)
+    expect(await WorkspaceTrust.inherit(state.path, snapshots[1], snapshots[2])).toBe(true)
+    const trusted = () =>
+      Promise.all(snapshots.map(async (snapshot) => (await WorkspaceTrust.status(state.path, snapshot)).trusted))
+    expect(await trusted()).toEqual([true, true, true, true])
+
+    expect(await WorkspaceTrust.forget(state.path, repository.path)).toBe(true)
+    expect(await trusted()).toEqual([false, false, false, true])
+    expect(await WorkspaceTrust.hasApproval(state.path, snapshots[0])).toBe(false)
+    expect(await WorkspaceTrust.hasApproval(state.path, snapshots[2])).toBe(false)
+    expect(await WorkspaceTrust.forget(state.path, repository.path)).toBe(false)
+
+    // An approval of other files of a workspace is still an approval: nothing was withdrawn there.
+    await fs.writeFile(path.join(other.path, "vector.json"), JSON.stringify({ model: "test/changed" }))
+    const changed = await WorkspaceTrust.snapshot(other.path, [])
+    expect((await WorkspaceTrust.status(state.path, changed)).trusted).toBe(false)
+    expect(await WorkspaceTrust.hasApproval(state.path, changed)).toBe(true)
+  })
+
   test("fingerprints sibling configs and local plugin sources but ignores housekeeping files", async () => {
     await using workspace = await tmpdir()
     const config = path.join(workspace.path, "vector.json")

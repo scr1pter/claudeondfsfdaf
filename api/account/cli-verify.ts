@@ -1,6 +1,6 @@
 import { enforceRateLimit, requireTrustedJsonRequest } from "../_lib/abuse.js"
 import { verifyCliTokenClaims } from "../_lib/cli-token.js"
-import { accountTokensRevoked, requireUnrevokedCliToken } from "../_lib/revocation.js"
+import { cliTokenRevoked, requireUnrevokedCliToken } from "../_lib/revocation.js"
 import { afterResponse, recordCliUsage } from "../_lib/usage.js"
 import {
   ApiError,
@@ -28,11 +28,11 @@ export default async function handler(request: ApiRequest, response: ApiResponse
     const body = await readJson<{ token?: unknown }>(request, 4_000)
     const token = typeof body.token === "string" ? body.token : ""
     const claims = verifyCliTokenClaims(token)
-    if (claims.jti) await requireUnrevokedCliToken(token)
+    if (claims.client === "cli") await requireUnrevokedCliToken(token)
     const user = { id: claims.id, email: claims.email }
-    // A token outlives the account that minted it, so a deleted account's
-    // terminal would keep verifying for up to ninety days without this.
-    if (!claims.jti && (await accountTokensRevoked(user.id))) {
+    // A token outlives the account that minted it, so a deleted account's terminal, or one signed out from the
+    // account page, would keep verifying for up to ninety days without this.
+    if (claims.client !== "cli" && (await cliTokenRevoked(claims))) {
       throw new ApiError(401, "CLI_TOKEN_INVALID", "That CLI token is not valid. Generate a new one.")
     }
     json(response, 200, { ok: true, user })

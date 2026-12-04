@@ -1475,7 +1475,7 @@ describe.skipIf(!linux)("review fix checks, commit and push (VS-12b)", () => {
         expect(yield* gate(["go", "test", "./..."], "govendor")).toMatchObject({ reason: "sandbox" })
         expect(yield* gate(["go", "test"], "goplain")).toMatchObject({ reason: "sandbox" })
         // Installed (node_modules is ignored, so the checkout still holds exactly the patch), the next stage decides:
-        // here a platform with no sandbox to run in, and one where commands are not network-filtered.
+        // here two platforms with no sandbox to run them in, Windows and one Vector has none for.
         yield* Effect.promise(() => fs.mkdir(path.join(fix.placement.worktree, "node_modules")))
         for (const platform of ["win32", "freebsd"] as const) {
           const refusedHere = yield* Effect.exit(

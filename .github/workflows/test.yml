@@ -724,6 +724,11 @@ jobs:
         working-directory: packages/client
         run: bun run check:generated
 
+      - name: Check generated legacy SDK
+        if: runner.os == 'Linux'
+        working-directory: packages/sdk/js
+        run: bun run check:generated
+
       # turbo has no test task for packages/client or packages/sdk/js, so their suites (import boundaries, contract
       # identity, server startup, wire compatibility) ran nowhere. Both run here on both systems, and both report.
       - name: Run client and SDK tests
@@ -734,6 +739,14 @@ jobs:
           (cd packages/client && GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000) || status=1
           (cd packages/sdk/js && GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000) || status=1
           exit $status
+
+      # turbo has no test task for packages/cli either, so its suite (the api command's request checks and the
+      # migrate command's output) ran only on a branch that changed one of its files. It runs here on both systems.
+      - name: Run CLI tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        working-directory: packages/cli
+        run: GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000
 
       - name: Run HttpApi exerciser gates
         if: runner.os == 'Linux'
@@ -771,6 +784,27 @@ jobs:
           GITHUB_ACTIONS=false bun test --timeout 30000 test/account-page.test.ts || status=1
           GITHUB_ACTIONS=false bun test --timeout 30000 test/support-report.test.ts || status=1
           GITHUB_ACTIONS=false bun test --timeout 30000 test/account-deleted-notice.test.ts || status=1
+          exit $status
+
+      # Every other website test file, so a page or API test no step names cannot fail unnoticed. One Bun process per
+      # file, as above. The files that need Redis, valkey or Postgres are left to the workflows that start them:
+      # vector-at-mention.yml (cloud-agents-*), vector-free-models.yml, vector-sharing.yml and vector-usage.yml.
+      - name: Run all website tests
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        working-directory: packages/web
+        run: |
+          status=0
+          for file in test/*.test.ts $(find src -name '*.test.ts' | sort); do
+            case "$file" in
+              test/cloud-agents-binding.test.ts | test/cloud-agents-ledger.test.ts | test/cloud-agents-run-token.test.ts | \
+                test/codium-payments.test.ts | test/free-models-api.test.ts | test/model-plans-api.test.ts | \
+                test/public-shares-api.test.ts | test/usage-sql.test.ts)
+                continue
+                ;;
+            esac
+            GITHUB_ACTIONS=false bun test --timeout 30000 "$file" || { echo "::error::$file failed"; status=1; }
+          done
           exit $status
 
       # script/ is not a workspace either, so turbo skips the VectorScope eval tooling's tests: the dataset contract,

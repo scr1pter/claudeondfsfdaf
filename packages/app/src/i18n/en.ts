@@ -36,6 +36,9 @@ export const dict = {
   "command.category.permissions": "Permissions",
   "command.category.workspace": "Workspace",
   "command.category.settings": "Settings",
+  "command.category.app": "App",
+  "command.window.new": "New window",
+  "command.app.restart": "Restart Vector",
 
   "theme.scheme.system": "System",
   "theme.scheme.light": "Light",
@@ -55,6 +58,7 @@ export const dict = {
   "command.session.previous.unseen": "Previous unread session",
   "command.session.next.unseen": "Next unread session",
   "command.session.archive": "Archive session",
+  "command.session.unarchive": "Unarchive session",
 
   "command.palette": "Command palette",
 
@@ -93,6 +97,7 @@ export const dict = {
   "command.workspace.toggle.description": "Enable or disable multiple workspaces in the sidebar",
   "command.session.undo": "Rewind code + chat",
   "command.session.undo.description": "Restore the files and conversation to before the last request",
+  "session.undo.messagesOnly": "Undo restores messages only: file undo needs a git folder",
   "command.session.redo": "Move rewind forward",
   "command.session.redo.description": "Restore the next code and conversation checkpoint",
   "command.session.compact": "Compact session",
@@ -222,6 +227,11 @@ export const dict = {
     "{{provider}} stays listed while your config file has provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} stays listed while your config file has provider.{{id}} or an environment variable it reads is set, such as {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} is set up on this computer",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} stays listed while Vector finds its credentials on this computer.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} stays listed while Vector finds its credentials on this computer, such as an environment variable it reads: {{env}}.",
 
   "model.tag.latest": "Latest",
   "model.provider.anthropic": "Anthropic",
@@ -375,6 +385,18 @@ export const dict = {
   "mcp.status.needs_client_registration": "needs registration",
   "mcp.status.disabled": "disabled",
   "mcp.auth.clickToAuthenticate": "Click to authenticate",
+  "mcp.signIn.title": "Sign in to {{name}}",
+  "mcp.signIn.steps":
+    "Vector opened the sign-in page in your browser. After you approve, the browser goes to a page that does not load, because Vector's engine runs on another computer. Copy that page's full address from the address bar and paste it here.",
+  "mcp.signIn.field": "Address of the page that did not load",
+  "mcp.signIn.openAgain": "Open the sign-in page again",
+  "mcp.signIn.finish": "Finish sign-in",
+  "mcp.signIn.problem.invalid": "This is not a web address. Paste the full address from the browser's address bar.",
+  "mcp.signIn.problem.declined": "The sign-in was not approved. Open the sign-in page again to try again.",
+  "mcp.signIn.problem.missing":
+    "This address has no sign-in code. Paste the address of the page the browser went to after you approved.",
+  "mcp.signIn.problem.state":
+    "This address is from a different sign-in. Open the sign-in page again and paste the newest address.",
 
   "dialog.fork.empty": "No messages to fork from",
 
@@ -388,6 +410,7 @@ export const dict = {
 
   "app.server.unreachable": "Could not reach {{server}}",
   "app.server.retrying": "Retrying automatically...",
+  "app.engine.stopped": "Vector's engine stopped.",
   "app.server.otherServers": "Other servers",
 
   "dialog.server.title": "Servers",
@@ -1157,13 +1180,21 @@ export const dict = {
   "settings.general.row.pinchZoom.title": "Pinch to zoom",
   "settings.general.row.pinchZoom.description": "Allow trackpad pinch and Ctrl-scroll gestures to zoom",
 
-  "settings.general.row.wayland.title": "Use native Wayland",
-  "settings.general.row.wayland.description": "Disable X11 fallback on Wayland. Requires restart.",
-  "settings.general.row.wayland.tooltip":
-    "On Linux with mixed refresh-rate monitors, native Wayland can be more stable.",
-
   "settings.general.row.releaseNotes.title": "Release notes",
   "settings.general.row.releaseNotes.description": "Show What's New popups after updates",
+  "settings.general.background.title": "Background",
+  "settings.general.background.description": "What Vector does when you close its last window.",
+  "settings.general.background.row.title": "Keep running in the background",
+  "settings.general.background.option.auto": "Auto",
+  "settings.general.background.option.always": "Always stay running",
+  "settings.general.background.option.never": "Never",
+  "settings.general.background.auto.description":
+    "Vector stays running in the tray while a scheduled task is set or a run is in progress, then quits. On macOS it stays open, like other Mac apps.",
+  "settings.general.background.always.description":
+    "Vector stays running in the tray after you close its last window. Quit it from the tray.",
+  "settings.general.background.never.description":
+    "Vector quits when you close its last window, even with scheduled tasks set. They run only while Vector is open. A run already in progress finishes first.",
+  "settings.general.background.saveFailed": "Could not save the background setting.",
 
   "settings.updates.row.startup.title": "Check for updates on startup",
   "settings.updates.row.startup.description": "Automatically check for updates when Vector launches",
@@ -1239,6 +1270,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Play sound when a permission is required",
   "settings.general.sounds.errors.title": "Errors",
   "settings.general.sounds.errors.description": "Play sound when an error occurs",
+  "settings.notifications.advanced.title": "Advanced",
+  "settings.notifications.advanced.description": "Choose which alerts notify you and which sound each one plays.",
+  "settings.notifications.advanced.permissions.title": "Permission notifications",
+  "settings.notifications.advanced.sound.agent": "Agent sound",
+  "settings.notifications.advanced.sound.permissions": "Permission sound",
+  "settings.notifications.advanced.sound.errors": "Error sound",
+  "settings.notifications.advanced.soundsOff":
+    "Sound effects is off, so no alert plays a sound. Turn it on to choose a sound for each alert.",
 
   "settings.shortcuts.title": "Keyboard shortcuts",
   "settings.shortcuts.reset.button": "Reset to defaults",
@@ -1282,6 +1321,17 @@ export const dict = {
   "settings.permissions.description": "Control what tools the server can use by default.",
   "settings.permissions.section.tools": "Tools",
   "settings.permissions.toast.updateFailed.title": "Failed to update permissions",
+  "settings.permissions.page.description":
+    "Each tool's rule for the {{agent}} agent in this folder, from your settings and Vector's defaults. To change a rule, edit permission in your settings file.",
+  "settings.permissions.approved.title": "Allowed always",
+  "settings.permissions.approved.description":
+    "What you answered Allow always for in this folder. It stays allowed until Vector quits. Remove one to be asked again.",
+  "settings.permissions.approved.empty": "Nothing is allowed always in this folder yet.",
+  "settings.permissions.approved.remove": "Remove",
+  "settings.permissions.approved.removeFailed": "Could not remove it. Try again.",
+  "settings.permissions.noFolder": "Open a repository to see its permissions.",
+  "settings.permissions.loadFailed": "Could not read the permissions for this folder.",
+  "settings.permissions.rules.specific": "Exceptions:",
 
   "settings.permissions.action.allow": "Allow",
   "settings.permissions.action.ask": "Ask",

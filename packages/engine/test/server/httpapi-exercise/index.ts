@@ -388,6 +388,18 @@ const scenarios: Scenario[] = [
       },
       "status",
     ),
+  http.protected
+    .post("/config/trust/revoke", "config.trust.revoke")
+    .mutating()
+    .at((ctx) => ({ path: "/config/trust/revoke", headers: ctx.headers() }))
+    .json(
+      200,
+      (body) => {
+        object(body)
+        check(body.trusted === false, "revoking trust should leave the project untrusted")
+      },
+      "status",
+    ),
   // The first start records the owner's global prompt files as they are (section 8.3), so nothing is held here.
   http.protected.get("/config/prompt-trust", "config.promptTrust.get").json(
     200,
@@ -555,6 +567,15 @@ const scenarios: Scenario[] = [
     }))
     .status(400),
   http.protected.get("/permission", "permission.list").json(200, array),
+  http.protected.get("/permission/approved", "permission.approved.list").json(200, array),
+  http.protected
+    .post("/permission/approved/forget", "permission.approved.forget")
+    .at((ctx) => ({
+      path: "/permission/approved/forget",
+      headers: ctx.headers(),
+      body: { permission: "bash", pattern: "ls" },
+    }))
+    .json(200, (body) => check(body === false, "forgetting an answer never given should remove nothing")),
   http.protected
     .post("/permission/{requestID}/reply", "permission.reply.invalid")
     .at((ctx) => ({

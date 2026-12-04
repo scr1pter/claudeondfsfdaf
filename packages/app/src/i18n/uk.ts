@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Дозволи",
   "command.category.workspace": "Робоча область",
   "command.category.settings": "Налаштування",
+  "command.category.app": "Застосунок",
+  "command.window.new": "Нове вікно",
+  "command.app.restart": "Перезапустити Vector",
 
   "theme.scheme.system": "Системна",
   "theme.scheme.light": "Світла",
@@ -32,6 +35,7 @@ export const dict = {
   "command.session.previous.unseen": "Попередня непрочитана сесія",
   "command.session.next.unseen": "Наступна непрочитана сесія",
   "command.session.archive": "Архівувати сесію",
+  "command.session.unarchive": "Розархівувати сесію",
 
   "command.palette": "Палітра команд",
 
@@ -70,6 +74,8 @@ export const dict = {
   "command.workspace.toggle.description": "Увімкнути або вимкнути декілька робочих областей на бічній панелі",
   "command.session.undo": "Скасувати",
   "command.session.undo.description": "Скасувати останнє повідомлення",
+  "session.undo.messagesOnly":
+    "Скасування відновлює лише повідомлення: для скасування змін у файлах потрібна папка git",
   "command.session.redo": "Повторити",
   "command.session.redo.description": "Повторити останнє скасоване повідомлення",
   "command.session.compact": "Стиснути сесію",
@@ -194,6 +200,11 @@ export const dict = {
     "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}} або задано змінну середовища, яку він читає, наприклад {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} налаштовано на цьому комп'ютері",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} залишається в списку, доки Vector знаходить його облікові дані на цьому комп'ютері.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} залишається в списку, доки Vector знаходить його облікові дані на цьому комп'ютері, наприклад змінну середовища, яку він читає: {{env}}.",
 
   "model.tag.latest": "Остання",
   "model.provider.anthropic": "Anthropic",
@@ -304,6 +315,18 @@ export const dict = {
   "mcp.status.needs_auth": "потрібна авторизація",
   "mcp.status.disabled": "вимкнено",
   "mcp.auth.clickToAuthenticate": "Натисніть для автентифікації",
+  "mcp.signIn.title": "Вхід у {{name}}",
+  "mcp.signIn.steps":
+    "Vector відкрив сторінку входу у вашому браузері. Після підтвердження браузер перейде на сторінку, яка не завантажиться, бо рушій Vector працює на іншому комп'ютері. Скопіюйте повну адресу цієї сторінки з адресного рядка й вставте її сюди.",
+  "mcp.signIn.field": "Адреса сторінки, яка не завантажилася",
+  "mcp.signIn.openAgain": "Відкрити сторінку входу знову",
+  "mcp.signIn.finish": "Завершити вхід",
+  "mcp.signIn.problem.invalid": "Це не вебадреса. Вставте повну адресу з адресного рядка браузера.",
+  "mcp.signIn.problem.declined": "Вхід не було підтверджено. Відкрийте сторінку входу знову, щоб спробувати ще раз.",
+  "mcp.signIn.problem.missing":
+    "У цій адресі немає коду входу. Вставте адресу сторінки, на яку браузер перейшов після підтвердження.",
+  "mcp.signIn.problem.state":
+    "Ця адреса належить іншому входу. Відкрийте сторінку входу знову й вставте найновішу адресу.",
 
   "dialog.fork.empty": "Немає повідомлень для відгалуження",
 
@@ -317,6 +340,7 @@ export const dict = {
 
   "app.server.unreachable": "Не вдалося досягти {{server}}",
   "app.server.retrying": "Автоматичне повторення...",
+  "app.engine.stopped": "Рушій Vector зупинився.",
   "app.server.otherServers": "Інші сервери",
 
   "dialog.server.title": "Сервери",
@@ -755,14 +779,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Розгортати частини інструменту редагування",
   "settings.general.row.editToolPartsExpanded.description":
     "Показувати частини інструментів редагування, запису та патчів розгорнутими за замовчуванням на часовій шкалі",
-
-  "settings.general.row.wayland.title": "Використовувати нативний Wayland",
-  "settings.general.row.wayland.description": "Вимкнути резервний X11 на Wayland. Потребує перезапуску.",
-  "settings.general.row.wayland.tooltip":
-    "На Linux з моніторами з різною частотою оновлення нативний Wayland може бути більш стабільним.",
+  "settings.general.row.pinchZoom.title": "Масштабування щипком",
+  "settings.general.row.pinchZoom.description": "Дозволити масштабування щипком на трекпаді та прокручуванням із Ctrl",
 
   "settings.general.row.releaseNotes.title": "Нотатки до релізу",
   "settings.general.row.releaseNotes.description": 'Показувати спливаючі вікна "Що нового" після оновлень',
+  "settings.general.background.title": "Фоновий режим",
+  "settings.general.background.description": "Що робить Vector, коли ви закриваєте його останнє вікно.",
+  "settings.general.background.row.title": "Продовжувати роботу у фоні",
+  "settings.general.background.option.auto": "Авто",
+  "settings.general.background.option.always": "Завжди працювати",
+  "settings.general.background.option.never": "Ніколи",
+  "settings.general.background.auto.description":
+    "Vector працює в треї, поки є запланована задача або триває запуск, а потім закривається. У macOS він залишається відкритим, як інші застосунки Mac.",
+  "settings.general.background.always.description":
+    "Vector працює в треї після закриття останнього вікна. Закрийте його з трею.",
+  "settings.general.background.never.description":
+    "Vector закривається, коли ви закриваєте його останнє вікно, навіть якщо є заплановані задачі. Вони виконуються, лише поки Vector відкритий. Запуск, що вже триває, спершу завершиться.",
+  "settings.general.background.saveFailed": "Не вдалося зберегти налаштування фонового режиму.",
 
   "settings.updates.row.startup.title": "Перевіряти оновлення під час запуску",
   "settings.updates.row.startup.description": "Автоматично перевіряти наявність оновлень під час запуску Vector",
@@ -833,6 +867,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Відтворювати звук, коли потрібен дозвіл",
   "settings.general.sounds.errors.title": "Помилки",
   "settings.general.sounds.errors.description": "Відтворювати звук, коли виникає помилка",
+  "settings.notifications.advanced.title": "Додатково",
+  "settings.notifications.advanced.description": "Виберіть, які сповіщення надходять і який звук відтворює кожне.",
+  "settings.notifications.advanced.permissions.title": "Сповіщення про дозволи",
+  "settings.notifications.advanced.sound.agent": "Звук агента",
+  "settings.notifications.advanced.sound.permissions": "Звук дозволів",
+  "settings.notifications.advanced.sound.errors": "Звук помилок",
+  "settings.notifications.advanced.soundsOff":
+    "Звукові ефекти вимкнено, тому жодне сповіщення не відтворює звук. Увімкніть їх, щоб вибрати звук для кожного сповіщення.",
 
   "settings.shortcuts.title": "Скорочення клавіш",
   "settings.shortcuts.reset.button": "Скинути до стандартних",
@@ -876,6 +918,17 @@ export const dict = {
   "settings.permissions.description": "Керуйте тим, які інструменти сервер може використовувати за замовчуванням.",
   "settings.permissions.section.tools": "Інструменти",
   "settings.permissions.toast.updateFailed.title": "Не вдалося оновити дозволи",
+  "settings.permissions.page.description":
+    "Правило кожного інструмента для агента {{agent}} у цій теці — з ваших налаштувань і типових значень Vector. Щоб змінити правило, відредагуйте permission у файлі налаштувань.",
+  "settings.permissions.approved.title": "Дозволено завжди",
+  "settings.permissions.approved.description":
+    "Те, на що ви відповіли «Дозволяти завжди» в цій теці. Це лишається дозволеним, доки ви не закриєте Vector. Видаліть пункт, щоб вас знову питали.",
+  "settings.permissions.approved.empty": "У цій теці ще нічого не дозволено завжди.",
+  "settings.permissions.approved.remove": "Видалити",
+  "settings.permissions.approved.removeFailed": "Не вдалося видалити. Спробуйте ще раз.",
+  "settings.permissions.noFolder": "Відкрийте репозиторій, щоб побачити його дозволи.",
+  "settings.permissions.loadFailed": "Не вдалося прочитати дозволи цієї теки.",
+  "settings.permissions.rules.specific": "Винятки:",
 
   "settings.permissions.action.allow": "Дозволити",
   "settings.permissions.action.ask": "Запитувати",

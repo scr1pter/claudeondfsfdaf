@@ -7,9 +7,10 @@ import { ModelPlans } from "@vectordevai/core/model-plans"
 import { VectorAccount } from "@vectordevai/core/vector-account"
 import codeHandler from "../../../../api/account/cli-code"
 import exchangeHandler from "../../../../api/account/cli-exchange"
+import revokeHandler from "../../../../api/account/cli-revoke"
 import verifyHandler from "../../../../api/account/cli-verify"
 import { mintCliToken, verifyCliTokenClaims } from "../../../../api/_lib/cli-token"
-import { revokeCliToken } from "../../../../api/_lib/revocation"
+import { requireUnrevokedCliToken, revokeCliToken } from "../../../../api/_lib/revocation"
 import { requireModelPlanCaller, requireModelPlanClient } from "../../../../api/_lib/model-plan-caller"
 import {
   cliSignInCallback,
@@ -26,6 +27,7 @@ import {
   tokenMarked,
   type LoginOptions,
 } from "../../src/cli/vector-account"
+import { VectorLogoutCommand } from "../../src/cli/cmd/vector-login"
 
 // The whole `vector login` flow, offline: the CLI's loopback listener and exchange, the website's request parsing,
 // approval and callback, and the real code and exchange endpoints over a fake key-value store and identity service.
@@ -68,6 +70,7 @@ const site = createServer((request: IncomingMessage, response: ServerResponse) =
   if (state.down) return void response.writeHead(503).end()
   if (request.url === "/api/account/cli-code") return void codeHandler(request as never, response as never)
   if (request.url === "/api/account/cli-verify") return void verifyHandler(request as never, response as never)
+  if (request.url === "/api/account/cli-revoke") return void revokeHandler(request as never, response as never)
   if (request.url !== "/api/account/cli-exchange") return void response.writeHead(404).end()
   // Keep what the CLI sent, to replay it exactly; the handler reads the same body.
   const chunks: Buffer[] = []
@@ -343,4 +346,34 @@ test("vector login keeps a stored grant only while vectordev.ai accepts it, and 
   expect(await confirmStoredSignIn()).toBe(false)
   expect(await present(authFile)).toBe(false)
   expect(await confirmStoredSignIn()).toBe(false)
+})
+
+test("vector logout revokes the stored token on vectordev.ai, then signs out here even when the site is down", async () => {
+  const logout = () => captured(async () => VectorLogoutCommand.handler!({} as never))
+  const signIn = async (token: string) => writeFile(authFile, JSON.stringify({ token, user, verifiedAt: Date.now() }))
+  for (const client of ["cli", undefined] as const) {
+    const grant = mintCliToken(user, Date.now(), client).token
+    const sibling = mintCliToken(user, Date.now(), client).token
+    await signIn(grant)
+    const result = await logout()
+    expect(result.text()).toContain(`Signed out ${user.email}.`)
+    // A copy of the token, such as one saved as the GitHub secret, stops too, and logout says so.
+    expect(result.text()).toContain("Its token is revoked too, so a copy saved elsewhere")
+    expect(result.text()).not.toContain("could not revoke")
+    expect(result.text()).not.toContain(grant)
+    expect(await VectorAccount.readVectorToken(authFile)).toBeUndefined()
+    await expect(requireUnrevokedCliToken(grant)).rejects.toMatchObject({ code: "CLI_TOKEN_INVALID" })
+    expect((await requireUnrevokedCliToken(sibling)).id).toBe(user.id)
+  }
+  // An unreachable site still signs out here, and says the token was not revoked.
+  const grant = mintCliToken(user, Date.now(), "cli").token
+  await signIn(grant)
+  state.down = true
+  const result = await logout()
+  expect(result.text()).toContain(`Signed out ${user.email}.`)
+  expect(result.text()).toContain("Vector could not revoke this sign-in on vectordev.ai")
+  expect(result.text()).not.toContain("Its token is revoked too")
+  expect(await VectorAccount.readVectorToken(authFile)).toBeUndefined()
+  state.down = false
+  expect((await requireUnrevokedCliToken(grant)).id).toBe(user.id)
 })

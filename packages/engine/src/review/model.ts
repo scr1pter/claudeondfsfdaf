@@ -274,7 +274,8 @@ export const resolveReviewModel = Effect.fn("ReviewModel.resolve")(function* (in
 
   const settings = yield* (yield* Config.Service).getGlobal()
   const ownerAgent = settings.agent?.[input.identity === VECTORSCOPE_AGENT ? VECTORSCOPE_AGENT : "review"]
-  const ownerModel = ownerAgent?.model ?? settings.model
+  // A role cleared in Settings is saved as "", which picks the owner's model as unset does.
+  const ownerModel = ownerAgent?.model || settings.model
   const ownerVariant = ownerAgent?.model ? ownerAgent.variant : undefined
   const alternate = settings.review?.alternateModel
   const primaryName = `${primary.providerID}/${primary.modelID}`

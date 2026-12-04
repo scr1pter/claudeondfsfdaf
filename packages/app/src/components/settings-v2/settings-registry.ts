@@ -15,6 +15,7 @@ export type SettingsTab =
   | "spend"
   | "about"
   | "trust"
+  | "permissions"
   | "subagents"
   | "computer"
   | "memory"
@@ -280,6 +281,12 @@ export const settingsGroups: readonly SettingsGroup[] = [
         label: "Repository trust",
         icon: "circle-check",
         keywords: ["trusted", "vector.json", ".vector", "repository settings", "project settings", "security"],
+      },
+      {
+        value: "permissions",
+        label: "Permissions",
+        icon: "shield",
+        keywords: ["allow always", "approvals", "tool permissions", "ask", "deny"],
       },
       {
         value: "shortcuts",

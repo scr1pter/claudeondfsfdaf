@@ -627,6 +627,27 @@ describe("roles and the setup wizard", () => {
     expect(configRoles(patch)).toEqual({ ...roles, subagent: undefined, judge: undefined })
   })
 
+  test("a role set to the empty choice is cleared, and a blank role is left alone", () => {
+    // HTTP cannot carry undefined and the engine merges the change into the file, so a clear is written as "".
+    expect(rolesPatch({ review: null })).toEqual({ agent: { review: { model: "" } } })
+    expect(rolesPatch({ agent: null })).toEqual({ model: "" })
+    expect(rolesPatch({ small: null, research: null })).toEqual({
+      small_model: "",
+      agent: { research: { model: "" } },
+    })
+    // The setup wizard sends the roles it was given, blank ones included, and must not wipe a role it left blank.
+    expect(rolesPatch({ agent: "", small: undefined, review: "" })).toEqual({})
+    // The engine reads an empty model as unset, and so does Settings.
+    expect(configRoles({ model: "", small_model: "", agent: { review: { model: "" } } })).toEqual({
+      agent: undefined,
+      small: undefined,
+      subagent: undefined,
+      judge: undefined,
+      review: undefined,
+      research: undefined,
+    })
+  })
+
   test("Check models checks each model for every role it fills, since the engine measures each role's needs", () => {
     expect(
       checksFor({ agent: "a/x", subagent: "a/x", judge: "a/y", review: "a/y", research: "a/z", small: "a/w" }),

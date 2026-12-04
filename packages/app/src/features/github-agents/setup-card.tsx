@@ -319,7 +319,7 @@ export function GithubAgentsSetup(props: {
                     </>
                   }
                 >
-                  Reviews every pull request.
+                  Reviews pull requests automatically.
                 </Show>
                 <Show when={current().url}>
                   {(url) => (

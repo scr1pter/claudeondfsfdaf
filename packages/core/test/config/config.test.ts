@@ -194,6 +194,18 @@ describe("Config", () => {
     }),
   )
 
+  it.effect("carries a v1 budget.run into v2 configuration and leaves the limits V2 has no runner for", () =>
+    Effect.sync(() => {
+      const migrated = ConfigMigrateV1.migrate({
+        provider: {},
+        budget: { run: { usd: 2, warnAt: 0.5 }, subagents: { running: 2 } },
+      })
+      expect(migrated.budget).toEqual({ run: { usd: 2, warnAt: 0.5 } })
+      expect(Schema.decodeUnknownSync(Config.Info)(migrated).budget).toEqual({ run: { usd: 2, warnAt: 0.5 } })
+      expect(ConfigMigrateV1.migrate({ provider: {}, budget: { subagents: { running: 2 } } }).budget).toBeUndefined()
+    }),
+  )
+
   it.effect("migrates v1 command configuration", () =>
     Effect.sync(() => {
       expect(

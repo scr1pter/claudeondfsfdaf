@@ -267,6 +267,7 @@ const execution = Layer.effect(
       resume: coordinator.run,
       wake: coordinator.wake,
       interrupt: coordinator.interrupt,
+      idle: coordinator.idle,
     })
   }),
 ).pipe(Layer.provide(runnerLayer))
@@ -3112,6 +3113,49 @@ describe("SessionRunnerLLM", () => {
         { type: "user", text: "Run once" },
         { type: "assistant", finish: "stop", content: [{ type: "text", id: "text-once", text: "Once" }] },
       ])
+    }),
+  )
+
+  it.effect("waits for an active drain to settle and returns at once when the session is idle", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* SessionV2.Service
+      requests.length = 0
+      response = [
+        LLMEvent.stepStart({ index: 0 }),
+        LLMEvent.textStart({ id: "text-wait" }),
+        LLMEvent.textDelta({ id: "text-wait", text: "Waited" }),
+        LLMEvent.textEnd({ id: "text-wait" }),
+        LLMEvent.stepFinish({ index: 0, reason: "stop" }),
+        LLMEvent.finish({ reason: "stop" }),
+      ]
+
+      // Idle: wait starts nothing.
+      yield* session.wait(sessionID)
+      expect(requests).toHaveLength(0)
+
+      streamGate = yield* Deferred.make<void>()
+      streamStarted = yield* Deferred.make<void>()
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Run while waiting" }) })
+      yield* Deferred.await(streamStarted)
+      const waiting = yield* session.wait(sessionID).pipe(Effect.forkChild)
+      yield* Effect.yieldNow
+      expect(waiting.pollUnsafe()).toBeUndefined()
+
+      yield* Deferred.succeed(streamGate, undefined)
+      yield* Fiber.join(waiting)
+      streamGate = undefined
+      streamStarted = undefined
+
+      expect(requests).toHaveLength(1)
+      expect(yield* session.context(sessionID)).toMatchObject([
+        { type: "user", text: "Run while waiting" },
+        { type: "assistant", finish: "stop", content: [{ type: "text", id: "text-wait", text: "Waited" }] },
+      ])
+      expect(yield* session.active).toEqual(new Set())
+      expect(yield* session.wait(SessionV2.ID.make("ses_runner_missing")).pipe(Effect.flip)).toMatchObject({
+        _tag: "Session.NotFoundError",
+      })
     }),
   )
 

@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Dozvole",
   "command.category.workspace": "Radni prostor",
   "command.category.settings": "Postavke",
+  "command.category.app": "Aplikacija",
+  "command.window.new": "Novi prozor",
+  "command.app.restart": "Ponovo pokreni Vector",
 
   "theme.scheme.system": "Sistem",
   "theme.scheme.light": "Svijetlo",
@@ -29,6 +32,7 @@ export const dict = {
   "command.session.previous.unseen": "Prethodna nepročitana sesija",
   "command.session.next.unseen": "Sljedeća nepročitana sesija",
   "command.session.archive": "Arhiviraj sesiju",
+  "command.session.unarchive": "Vrati sesiju iz arhive",
 
   "command.palette": "Paleta komandi",
 
@@ -67,6 +71,7 @@ export const dict = {
   "command.workspace.toggle.description": "Omogući ili onemogući više radnih prostora u bočnoj traci",
   "command.session.undo": "Poništi",
   "command.session.undo.description": "Poništi posljednju poruku",
+  "session.undo.messagesOnly": "Poništavanje vraća samo poruke: poništavanje datoteka traži git folder",
   "command.session.redo": "Vrati",
   "command.session.redo.description": "Vrati posljednju poništenu poruku",
   "command.session.compact": "Sažmi sesiju",
@@ -191,6 +196,11 @@ export const dict = {
     "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}} ili je postavljena neka varijabla okruženja koju čita, na primjer {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} je podešen na ovom računaru",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} ostaje na listi dok Vector pronalazi njegove pristupne podatke na ovom računaru.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} ostaje na listi dok Vector pronalazi njegove pristupne podatke na ovom računaru, na primjer varijablu okruženja koju čita: {{env}}.",
 
   "model.tag.latest": "Najnovije",
   "model.provider.anthropic": "Anthropic",
@@ -297,6 +307,18 @@ export const dict = {
   "mcp.status.failed": "neuspjelo",
   "mcp.status.needs_auth": "potrebna autentifikacija",
   "mcp.auth.clickToAuthenticate": "Kliknite za autentifikaciju",
+  "mcp.signIn.title": "Prijava na {{name}}",
+  "mcp.signIn.steps":
+    "Vector je otvorio stranicu za prijavu u vašem pregledniku. Nakon što odobrite, preglednik ide na stranicu koja se ne učitava, jer Vectorov motor radi na drugom računaru. Kopirajte punu adresu te stranice iz adresne trake i zalijepite je ovdje.",
+  "mcp.signIn.field": "Adresa stranice koja se nije učitala",
+  "mcp.signIn.openAgain": "Ponovo otvori stranicu za prijavu",
+  "mcp.signIn.finish": "Završi prijavu",
+  "mcp.signIn.problem.invalid": "Ovo nije web adresa. Zalijepite punu adresu iz adresne trake preglednika.",
+  "mcp.signIn.problem.declined": "Prijava nije odobrena. Ponovo otvorite stranicu za prijavu da pokušate opet.",
+  "mcp.signIn.problem.missing":
+    "Ova adresa nema kod za prijavu. Zalijepite adresu stranice na koju je preglednik otišao nakon što ste odobrili.",
+  "mcp.signIn.problem.state":
+    "Ova adresa je iz druge prijave. Ponovo otvorite stranicu za prijavu i zalijepite najnoviju adresu.",
   "mcp.status.disabled": "onemogućeno",
 
   "dialog.fork.empty": "Nema poruka za fork",
@@ -639,13 +661,24 @@ export const dict = {
   "settings.general.row.editToolPartsExpanded.title": "Proširi dijelove alata za uređivanje",
   "settings.general.row.editToolPartsExpanded.description":
     "Prikaži dijelove alata za uređivanje, pisanje i patch podrazumijevano proširene na vremenskoj traci",
-  "settings.general.row.wayland.title": "Koristi nativni Wayland",
-  "settings.general.row.wayland.description": "Onemogući X11 fallback na Waylandu. Zahtijeva restart.",
-  "settings.general.row.wayland.tooltip":
-    "Na Linuxu sa monitorima miješanih stopa osvježavanja, nativni Wayland može biti stabilniji.",
+  "settings.general.row.pinchZoom.title": "Zumiranje štipanjem",
+  "settings.general.row.pinchZoom.description": "Dozvoli zumiranje štipanjem na trackpadu i skrolanjem uz Ctrl",
 
   "settings.general.row.releaseNotes.title": "Bilješke o izdanju",
   "settings.general.row.releaseNotes.description": 'Prikaži iskačuće prozore "Šta je novo" nakon ažuriranja',
+  "settings.general.background.title": "Pozadina",
+  "settings.general.background.description": "Šta Vector radi kada zatvorite njegov posljednji prozor.",
+  "settings.general.background.row.title": "Nastavi raditi u pozadini",
+  "settings.general.background.option.auto": "Automatski",
+  "settings.general.background.option.always": "Uvijek nastavi raditi",
+  "settings.general.background.option.never": "Nikad",
+  "settings.general.background.auto.description":
+    "Vector nastavlja raditi u traci sistema dok postoji zakazani zadatak ili je pokretanje u toku, a zatim se zatvara. Na macOS-u ostaje otvoren, kao druge Mac aplikacije.",
+  "settings.general.background.always.description":
+    "Vector nastavlja raditi u traci sistema nakon što zatvorite posljednji prozor. Zatvorite ga iz trake sistema.",
+  "settings.general.background.never.description":
+    "Vector se zatvara kada zatvorite njegov posljednji prozor, čak i sa zakazanim zadacima. Oni se izvršavaju samo dok je Vector otvoren. Pokretanje koje je već u toku prvo se završi.",
+  "settings.general.background.saveFailed": "Postavka pozadine nije sačuvana.",
 
   "settings.updates.row.startup.title": "Provjeri ažuriranja pri pokretanju",
   "settings.updates.row.startup.description": "Automatski provjerava ažuriranja kada se Vector pokrene",
@@ -716,6 +749,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Pusti zvuk kada je potrebna dozvola",
   "settings.general.sounds.errors.title": "Greške",
   "settings.general.sounds.errors.description": "Pusti zvuk kada dođe do greške",
+  "settings.notifications.advanced.title": "Napredno",
+  "settings.notifications.advanced.description":
+    "Odaberite koja upozorenja vas obavještavaju i koji zvuk svako reproducira.",
+  "settings.notifications.advanced.permissions.title": "Obavještenja o dozvolama",
+  "settings.notifications.advanced.sound.agent": "Zvuk agenta",
+  "settings.notifications.advanced.sound.permissions": "Zvuk dozvola",
+  "settings.notifications.advanced.sound.errors": "Zvuk grešaka",
+  "settings.notifications.advanced.soundsOff":
+    "Zvučni efekti su isključeni, pa nijedno upozorenje ne reproducira zvuk. Uključite ih da odaberete zvuk za svako upozorenje.",
 
   "settings.shortcuts.title": "Prečice na tastaturi",
   "settings.shortcuts.reset.button": "Vrati na podrazumijevano",
@@ -757,6 +799,17 @@ export const dict = {
   "settings.permissions.description": "Kontroliši koje alate server smije koristiti po defaultu.",
   "settings.permissions.section.tools": "Alati",
   "settings.permissions.toast.updateFailed.title": "Neuspjelo ažuriranje dozvola",
+  "settings.permissions.page.description":
+    "Pravilo svakog alata za agenta {{agent}} u ovom folderu, iz vaših postavki i zadanih vrijednosti Vectora. Da promijenite pravilo, uredite permission u datoteci postavki.",
+  "settings.permissions.approved.title": "Uvijek dozvoljeno",
+  "settings.permissions.approved.description":
+    "Ono za šta ste odgovorili Uvijek dozvoli u ovom folderu. Ostaje dozvoljeno dok ne zatvorite Vector. Uklonite stavku da bi vas ponovo pitao.",
+  "settings.permissions.approved.empty": "U ovom folderu još ništa nije uvijek dozvoljeno.",
+  "settings.permissions.approved.remove": "Ukloni",
+  "settings.permissions.approved.removeFailed": "Uklanjanje nije uspjelo. Pokušajte ponovo.",
+  "settings.permissions.noFolder": "Otvorite repozitorij da vidite njegove dozvole.",
+  "settings.permissions.loadFailed": "Dozvole za ovaj folder nije moguće pročitati.",
+  "settings.permissions.rules.specific": "Izuzeci:",
 
   "settings.permissions.action.allow": "Dozvoli",
   "settings.permissions.action.ask": "Pitaj",
@@ -865,6 +918,7 @@ export const dict = {
 
   "app.server.unreachable": "Nije moguće pristupiti {{server}}",
   "app.server.retrying": "Automatski ponovni pokušaj...",
+  "app.engine.stopped": "Vectorov pogon je stao.",
   "app.server.otherServers": "Drugi serveri",
   "dialog.server.add.usernamePlaceholder": "korisničko ime",
   "dialog.server.add.passwordPlaceholder": "lozinka",

@@ -12,6 +12,7 @@ import {
 } from "@vectordevai/llm"
 import { Cause, DateTime, Effect, FiberSet, Layer, Option, Semaphore, Stream } from "effect"
 import { Billing } from "@vectordevai/schema/billing"
+import type { RunBudget } from "@vectordevai/schema/run-budget"
 import { and, desc, eq, inArray } from "drizzle-orm"
 import { AgentV2 } from "../../agent"
 import { Config } from "../../config"
@@ -64,12 +65,12 @@ import { llmClient } from "../../effect/app-node-platform"
  *   - [x] Honor optional agent step limits.
  *   - [x] Stop a guarded run at its spend, step, or unpriced-step limit before the next provider turn.
  *   - [x] Record compaction model calls with the spend guard.
- *   - [ ] Apply the user's budget.run config to runs; only a prompt's own budget arms a V2 run today.
+ *   - [x] Apply the user's budget.run config to runs that have no budget of their own.
  *   - [ ] Bound provider retries.
  *   - [x] Bound repeated identical tool calls through the spend guard.
  *
  * - Runtime context assembly
- *   - Track V1 runtime-context parity canonically in `specs/v2/session.md`.
+ *   - [ ] Reach V1 runtime-context parity (environment, instructions, reminders).
  *
  * - One provider turn
  *   - [x] Translate every projected V2 Session message variant into canonical
@@ -129,6 +130,18 @@ const layer = Layer.effect(
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(`Session not found: ${sessionID}`)
       return session
+    })
+
+    // The user's own budget.run, which holds a run that has no budget of its own, as on the V1 runner. Spend limits
+    // cover every repository together, so only the user's config sets it and a repository's own budget.run is ignored.
+    const ownBudget = Effect.fn("SessionRunner.ownBudget")(function* () {
+      return (yield* config.entries())
+        .flatMap((entry) =>
+          entry.type === "document" && (config.scope?.(entry) ?? "global") === "global" && entry.info.budget?.run
+            ? [entry.info.budget.run]
+            : [],
+        )
+        .reduce<RunBudget.Info | undefined>((budget, run) => ({ ...budget, ...run }), undefined)
     })
 
     const getContext = Effect.fn("SessionRunner.getContext")(function* (sessionID: SessionSchema.ID) {
@@ -237,14 +250,18 @@ const layer = Layer.effect(
         newest ? (newest.prompt.agent ?? session.agent) : yield* latestAgent(session),
       )
       // Deep research's default caps hold a root run that has no cap of the owner's own (section 11.2), as on the V1
-      // runner. This runner researches Focused only. A budget the owner armed keeps its place.
-      if (agent.id === AgentV2.researchID && (yield* guard.rootOf(session.id)) === session.id)
-        yield* guard.replaceFallback(
-          session.id,
-          ResearchPlan.budget(
-            ResearchPlan.limits(ResearchPlan.settings(yield* config.entries(), config.scope), "focused"),
-          ),
-        )
+      // runner: neither a budget armed for the run nor a budget.run in the user's config that limits spend or steps.
+      // The rest of that budget.run, such as when to warn, stays beside them. This runner researches Focused only.
+      if (agent.id === AgentV2.researchID && (yield* guard.rootOf(session.id)) === session.id) {
+        const own = yield* ownBudget()
+        if (own?.usd === undefined && own?.steps === undefined)
+          yield* guard.replaceFallback(session.id, {
+            ...own,
+            ...ResearchPlan.budget(
+              ResearchPlan.limits(ResearchPlan.settings(yield* config.entries(), config.scope), "focused"),
+            ),
+          })
+      }
       const initialized = yield* SessionContextEpoch.initialize(db, loadSystemContext(agent), session.id)
       const toolFibers = yield* FiberSet.make<void, ToolOutputStore.Error>()
       let needsContinuation = false
@@ -536,9 +553,10 @@ const layer = Layer.effect(
       // Inputs left pending by a stop stay durable and drain under a fresh run, which keeps the stopped run's cap
       // unless a new budget was armed. That drain often starts at once: a prompt admitted during the stopped turn
       // wakes a successor drain, and a budget armed then landed on the stopped run. A cap the owner armed stays the
-      // owner's in the successor, so research's default caps do not replace it.
+      // owner's in the successor, so research's default caps do not replace it. A run with neither starts under the
+      // user's budget.run.
       const previous = owner ? yield* guard.snapshot(input.sessionID) : undefined
-      if (owner) yield* guard.begin(input.sessionID, undefined, previous?.stopped ? previous : undefined)
+      if (owner) yield* guard.begin(input.sessionID, yield* ownBudget(), previous?.stopped ? previous : undefined)
       yield* Effect.gen(function* () {
         let promotion: SessionInput.Delivery | undefined = hasSteer ? "steer" : hasQueue ? "queue" : undefined
         let shouldRun = input.force || hasSteer || hasQueue

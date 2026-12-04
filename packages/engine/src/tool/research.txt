@@ -3,5 +3,6 @@ Researches a question across the web and this repository's brain, as part of you
 Use it when the work needs facts from outside the repository: how a library or a standard behaves, what changed in a release, how others solve a problem, a comparison of options. Do not use it for questions the repository answers.
 
 - question: write it in public terms, without names, numbers, identifiers or sentences from files, documents or memory this session read. The lead sees only this question. Vector checks it and refuses one that holds a password or key, or that copies from them 8 or more words in a row (12 from a repository file or a command's output), an email address, a phone or account number, an internal host name or a home-folder path. Ask the user to type a term if the research needs it.
-- depth: focused by default; deep (researchers and a judge that checks the citations) only on Thorough requests.
+- depth: focused by default; deep (up to 4 researchers) only on Thorough requests.
+- Vector's citation judge checks only research the user starts in Deep research mode, not research this tool starts, so do not say a judge checked its citations.
 - The run counts toward this request's spend and steps; research's own caps apply when the user has set none.

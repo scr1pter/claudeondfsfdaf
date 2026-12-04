@@ -51,7 +51,7 @@ const local = (block: ConfigLocalV1.Info | undefined) =>
   })
 const off = Effect.fnUntraced(function* () {
   yield* local(undefined)
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
 })
 // Zero data retention laid over the same config, as the owner turns it on; off is a loosening, so the owner confirms.
 const zdr = (block: { enabled: boolean } | undefined) =>

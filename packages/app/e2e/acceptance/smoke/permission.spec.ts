@@ -1,0 +1,49 @@
+import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import path from "node:path"
+import {
+  answerPermission,
+  expect,
+  newProject,
+  newSession,
+  openProject,
+  restartEngine,
+  sendPrompt,
+  test,
+  transcript,
+  waitForIdle,
+  waitForReply,
+} from "../helpers"
+
+// Shell commands run without asking by default; this engine asks first. Its own project keeps the files out of the
+// shared one.
+test.describe("a shell command that asks permission", () => {
+  test.beforeAll(() => restartEngine({ config: { permission: { bash: "ask" } } }))
+  test.afterAll(() => restartEngine())
+
+  test("allowing once runs it", async ({ page, model }) => {
+    const project = await newProject("permission-allow")
+    await model.tool("bash", { command: "echo allowed > allowed.txt", description: "Write allowed.txt" }, "Wrote it.")
+    await openProject(page, project)
+    await newSession(page)
+    await sendPrompt(page, "Write allowed.txt")
+    await answerPermission(page, "once")
+    await waitForReply(page, "Wrote it.")
+    expect(await readFile(path.join(project, "allowed.txt"), "utf8")).toBe("allowed\n")
+  })
+
+  test("denying keeps it from running", async ({ page, model }) => {
+    const project = await newProject("permission-deny")
+    await model.tool("bash", { command: "echo denied > denied.txt", description: "Write denied.txt" }, "Wrote it.")
+    await openProject(page, project)
+    await newSession(page)
+    await sendPrompt(page, "Write denied.txt")
+    await answerPermission(page, "deny")
+    await expect(transcript(page).getByRole("button", { name: "Shell Failed" })).toBeVisible()
+    await waitForIdle(page)
+    expect(existsSync(path.join(project, "denied.txt"))).toBe(false)
+    // A denial ends the turn: the model is not asked again, so its follow-up reply stays queued.
+    expect(await model.chats()).toHaveLength(1)
+    expect(await model.pending()).toBe(1)
+  })
+})

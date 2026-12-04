@@ -45,3 +45,7 @@ Takeover of Codex's draft PR #170 (branch `review-dismissal-reader`). It had bee
   - engine `test/session/processor-effect.test.ts`: 72 pass
   - `bun typecheck` is clean in core and engine.
 - Merging this PR also brings #167's last commit into main. #167's code reached main as #179 (`55b4c4760`), so nothing else from it is pending.
+
+## 2026-12-04, the reader has a caller
+
+The owner decided the reader should feed later reviews. `Review.run` now calls `ReviewContext.dismissals` for a trusted local VectorScope review and adds the notes to its human comments, next to approved review memory. `REVIEW_PIPELINE_REVISION` is 6. Details, tests and what still does not read the notes (Connect reviews): vectorscope-deviations.md, "VS-11: local reviews read owner dismissals and approved review memory".

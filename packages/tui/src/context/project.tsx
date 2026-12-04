@@ -24,6 +24,8 @@ export const { use: useProject, provider: ProjectProvider } = createSimpleContex
         id: undefined as string | undefined,
         worktree: undefined as string | undefined,
         mainDir: undefined as string | undefined,
+        // "none" once the project is known not to be a git folder, where undo cannot restore files.
+        vcs: undefined as "git" | "none" | undefined,
       },
       instance: {
         path: defaultPath,
@@ -48,6 +50,7 @@ export const { use: useProject, provider: ProjectProvider } = createSimpleContex
         setStore("instance", "path", reconcile(instancePath.data || defaultPath))
         setStore("project", "id", project.data?.id)
         setStore("project", "worktree", project.data?.worktree)
+        setStore("project", "vcs", project.data ? (project.data.vcs ?? "none") : undefined)
         setStore("project", "mainDir", directories?.data?.findLast((item) => item.strategy === undefined)?.directory)
       })
     }

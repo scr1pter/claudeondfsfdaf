@@ -544,6 +544,17 @@ const execute = Effect.fn("Review.run")(function* (input: RunInput) {
       ...(onProgress ? { onProgress: (event) => onProgress(redactDiagnosticData(event)) } : {}),
     }
   }
+  // VS-11: a trusted local VectorScope review also weighs what the repository's owner told VectorScope about the
+  // changed files. The notes join the untrusted comments before the holdback, so its redaction covers them.
+  // `vector review` (which can post), CI, diagnostics runs and evaluations never read them.
+  if (input.identity === VECTORSCOPE_AGENT && input.trigger === "local" && input.trust === "trusted" && !diagnostics) {
+    const notes = yield* ownerNotes(input, sessions).pipe(withoutNotes)
+    if (notes.length)
+      input = {
+        ...input,
+        context: { ...input.context, humanComments: [...(input.context.humanComments ?? []), ...notes] },
+      }
+  }
   const hold = config.holdback === "secrets" || diagnostics ? holdback(input) : undefined
   if (config.trivial === "skip" && !input.forceFull && input.trivialProof) {
     // Only the complete diff can justify skipping every reviewer. A filtered model payload, withheld reads,
@@ -2891,6 +2902,55 @@ function holdback(input: RunInput) {
     ),
   }
 }
+
+// A reader that fails adds no notes, and the review goes on without them; an interruption still stops the review.
+const withoutNotes = Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed([])))
+
+// The owner's screened review dismissals and, when the owner turned review memory on, the approved memory for the
+// changed files. Each reader gives nothing for a held place, and memory also needs this run's own local review source,
+// which the store's authority checks. A caller that does not provide a reader's service gets nothing from it. Memory
+// needs the repository's physical scope, which not every host can verify, so its failure keeps the dismissals.
+const ownerNotes = Effect.fnUntraced(function* (input: RunInput, sessions: Session.Interface) {
+  const { Instruction } = yield* Effect.promise(() => import("@/session/instruction"))
+  const { ReviewMemory } = yield* Effect.promise(() => import("@vectordevai/core/brain/review-memory"))
+  const { ReviewContext } = yield* Effect.promise(() => import("./context"))
+  const instruction = yield* Effect.serviceOption(Instruction.Service)
+  if (Option.isNone(instruction)) return []
+  const place = yield* instruction.value.place()
+  const files = input.files.map((file) => file.path)
+  const brain = yield* Effect.serviceOption(Brain.Service)
+  const dismissed = Option.isSome(brain)
+    ? yield* ReviewContext.dismissals({ place, files }).pipe(
+        Effect.provideService(Brain.Service, brain.value),
+        withoutNotes,
+      )
+    : []
+  const memory = yield* Effect.serviceOption(ReviewMemory.Service)
+  const review = input.parentID
+    ? yield* sessions.get(input.parentID).pipe(Effect.orElseSucceed(() => undefined))
+    : undefined
+  if (Option.isNone(memory) || !review?.parentID) return dismissed
+  const parentID = review.parentID
+  const { ReviewMemoryAuthority } = yield* Effect.promise(() => import("./memory-authority"))
+  const remembered = yield* ReviewMemoryAuthority.place().pipe(
+    Effect.flatMap((selected) =>
+      ReviewContext.memory({
+        place: {
+          repository: selected.repository,
+          scope: selected.scope,
+          root: selected.root.canonical,
+          sources: [],
+          held: place.held,
+        },
+        source: { parentID, reviewID: review.id, head: input.head },
+        files,
+      }),
+    ),
+    Effect.provideService(ReviewMemory.Service, memory.value),
+    withoutNotes,
+  )
+  return [...dismissed, ...remembered]
+})
 
 type Chosen = ResolvedModel & { lab?: string }
 

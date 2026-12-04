@@ -1,7 +1,8 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Cause, Duration, Effect, Layer, Schedule, Schema, Semaphore, Context } from "effect"
+import { Cause, Duration, Effect, Layer, Schedule, Schema, Scope, Semaphore, Context } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { formatPatch, structuredPatch } from "diff"
+import { sql } from "drizzle-orm"
 import { lstatSync } from "fs"
 import path from "path"
 import { AppProcess } from "@vectordevai/core/process"
@@ -9,7 +10,10 @@ import { InstanceState } from "@/effect/instance-state"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Hash } from "@vectordevai/core/util/hash"
 import { Config } from "@/config/config"
+import { Database } from "@vectordevai/core/database/database"
+import { EventV2 } from "@vectordevai/core/event"
 import { Global } from "@vectordevai/core/global"
+import { SessionV1 } from "@vectordevai/schema/session-v1"
 import { Info } from "@vectordevai/schema/file-diff"
 import { TaskPlace } from "@/task/place"
 
@@ -35,6 +39,14 @@ export const FileDiff = Info
 export type FileDiff = typeof FileDiff.Type
 
 const prune = "7.days"
+// A pin is rewritten once it is an hour old, and a sweep only drops a pin a day old: a snapshot a step just took, whose
+// part is not written yet, always has a pin far younger than that.
+const repin = 60 * 60 * 1000
+const grace = 24 * 60 * 60
+// The rows a sweep reads per query, and how long it waits after a session is deleted for further deletions to sweep
+// them together.
+const slice = 256
+const settle = 1000
 const limit = 2 * 1024 * 1024
 const core = ["-c", "core.longpaths=true", "-c", "core.symlinks=true"]
 const cfg = ["-c", "core.autocrlf=false", ...core]
@@ -76,12 +88,18 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@vector/Snapshot") {}
 
-const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | Config.Service> = Layer.effect(
+const layer: Layer.Layer<
+  Service,
+  never,
+  FSUtil.Service | AppProcess.Service | Config.Service | Database.Service | EventV2.Service
+> = Layer.effect(
   Service,
   Effect.gen(function* () {
     const fs = yield* FSUtil.Service
     const appProcess = yield* AppProcess.Service
     const config = yield* Config.Service
+    const database = yield* Database.Service
+    const events = yield* EventV2.Service
     const locks = new Map<string, Semaphore.Semaphore>()
 
     const lock = (key: string) => {
@@ -92,6 +110,75 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
       locks.set(key, next)
       return next
     }
+
+    // Vector builds on different databases share a shadow repo, so each database pins its snapshots under its own
+    // prefix and sweeps only those: one build's sweep never drops a snapshot only another build's sessions name. Pins
+    // written straight under refs/vector/snapshot/ before this prefix existed name no database and are never swept.
+    const pins = `refs/vector/snapshot/db-${Hash.fast(Database.path())}/`
+
+    // When each shadow repo was last swept. Finding what sessions name reads every step record in the database, so a
+    // repo is swept at most once a day, across reloads of its folders, unless a session of its project is deleted.
+    const swept = new Map<string, number>()
+    // Sweeps of several folders share one read: a read that ended after a sweep asked, with no session deleted since
+    // it began, names everything that sweep's own read would.
+    const reads = {
+      deleted: 0,
+      last: undefined as { deleted: number; done: number; kept: Set<string> | undefined } | undefined,
+    }
+    const reading = Semaphore.makeUnsafe(1)
+
+    // Every snapshot this database's sessions still name: their steps' snapshots and patches, a pending undo's
+    // snapshot and the newer message records' snapshots. Any match in these fields keeps a snapshot, whatever the
+    // record's type. A failed read names nothing, and the sweep then drops nothing.
+    const named = Effect.fnUntraced(function* () {
+      const asked = Date.now()
+      return yield* reading.withPermits(1)(
+        Effect.gen(function* () {
+          const last = reads.last
+          if (last && last.deleted === reads.deleted && last.done >= asked) return last.kept
+          const deleted = reads.deleted
+          const kept = yield* collect().pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("failed to read the snapshots sessions name", { cause: Cause.pretty(cause) }).pipe(
+                Effect.as(undefined),
+              ),
+            ),
+          )
+          reads.last = { deleted, done: Date.now(), kept }
+          return kept
+        }),
+      )
+    })
+
+    // bun:sqlite runs each query on the server's own thread and these read every record in full, tool output included,
+    // so they go a slice of rows at a time and let other work run in between.
+    const collect = Effect.fnUntraced(function* () {
+      const kept = new Set<string>()
+      const queries = [
+        (after: number) => sql`SELECT rowid AS id,
+            CASE WHEN instr(data, '"snapshot"') AND json_valid(data) THEN json_extract(data, '$.snapshot') END AS a,
+            CASE WHEN instr(data, '"hash"') AND json_valid(data) THEN json_extract(data, '$.hash') END AS b
+          FROM part WHERE rowid > ${after} ORDER BY rowid LIMIT ${slice}`,
+        (after: number) => sql`SELECT rowid AS id,
+            CASE WHEN json_valid(revert) THEN json_extract(revert, '$.snapshot') END AS a, NULL AS b
+          FROM session WHERE rowid > ${after} ORDER BY rowid LIMIT ${slice}`,
+        (after: number) => sql`SELECT rowid AS id,
+            CASE WHEN instr(data, '"snapshot"') AND json_valid(data) THEN json_extract(data, '$.snapshot.start') END AS a,
+            CASE WHEN instr(data, '"snapshot"') AND json_valid(data) THEN json_extract(data, '$.snapshot.end') END AS b
+          FROM session_message WHERE rowid > ${after} ORDER BY rowid LIMIT ${slice}`,
+      ]
+      for (const query of queries) {
+        let after = 0
+        while (true) {
+          const rows = yield* database.db.all<{ id: number; a: unknown; b: unknown }>(query(after))
+          for (const hash of rows.flatMap((row) => [row.a, row.b])) if (typeof hash === "string") kept.add(hash)
+          if (rows.length < slice) break
+          after = rows[rows.length - 1].id
+          yield* Effect.yieldNow
+        }
+      }
+      return kept
+    })
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("Snapshot.state")(function* (ctx) {
@@ -196,13 +283,23 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
         const remove = (file: string) => fs.remove(file).pipe(Effect.catch(() => Effect.void))
         const locked = <A, E, R>(fx: Effect.Effect<A, E, R>) => lock(state.gitdir).withPermits(1)(fx)
 
+        // Undo restores files only from these snapshots: none are taken outside a git folder, where undo rolls back
+        // messages only (the app and TUI say so), and they follow the repository's ignore rules, so ignored files such
+        // as .env are never restored.
         const enabled = Effect.fnUntraced(function* () {
           if (isolated) return false
           if (state.vcs !== "git") return false
           return (yield* config.get()).snapshot !== false
         })
 
-        const cache = { exclude: undefined as string | undefined, anchored: new Set<string>() }
+        // anchored: when this instance last pinned each tree. sweep: a sweep after a deletion is waiting to run, until
+        // no session was deleted for `settle` after `deleted`.
+        const cache = {
+          exclude: undefined as string | undefined,
+          anchored: new Map<string, number>(),
+          sweep: false,
+          deleted: 0,
+        }
 
         // Where the source repository keeps its exclude file does not change while the instance lives, so git is asked
         // once; the file itself is still checked and read on every sync, since its content can change.
@@ -340,11 +437,65 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
           return { files: Array.from(block), staged: yield* stage(allow.filter((item) => !block.has(item))) }
         })
 
+        // Drops this database's pins that are a day old and that no session names, so `git gc` can collect their
+        // trees. A pin a step may still record is younger than that (see `repin`). Finding what sessions name runs
+        // outside the shadow repo's lock, so snapshots go on meanwhile: the deletion then skips any pin rewritten since it
+        // was listed, and names the commit it read, so a pin another process rewrites at that moment stays too.
+        const release = Effect.fnUntraced(function* () {
+          const last = swept.get(state.gitdir)
+          if (last !== undefined && Date.now() - last < grace * 1000) return
+          swept.set(state.gitdir, Date.now())
+          const old = yield* locked(aged())
+          if (!old.length) return
+          const kept = yield* named()
+          if (!kept) return
+          const unnamed = old.filter((item) => !kept.has(item[2].slice(pins.length)))
+          if (!unnamed.length) return
+          yield* locked(
+            Effect.gen(function* () {
+              const listed = new Set((yield* aged()).map((item) => item.join(" ")))
+              const stale = unnamed.filter((item) => listed.has(item.join(" ")))
+              if (!stale.length) return
+              const result = yield* git(["--git-dir", state.gitdir, "update-ref", "--stdin"], {
+                stdin: stale.map((item) => `delete ${item[2]} ${item[0]}\n`).join(""),
+              })
+              if (result.code !== 0) {
+                yield* Effect.logWarning("failed to drop snapshot pins", {
+                  exitCode: result.code,
+                  stderr: result.stderr,
+                })
+                return
+              }
+              for (const item of stale) cache.anchored.delete(item[2].slice(pins.length))
+              yield* Effect.logInfo("dropped snapshot pins", { count: stale.length })
+            }),
+          )
+        })
+
+        // This database's pins a day old, each as its commit, committer date and ref.
+        const aged = Effect.fnUntraced(function* () {
+          const listed = yield* git([
+            "--git-dir",
+            state.gitdir,
+            "for-each-ref",
+            "--format=%(objectname) %(committerdate:unix) %(refname)",
+            pins,
+          ])
+          if (listed.code !== 0) return []
+          const cutoff = Date.now() / 1000 - grace
+          return listed.text
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => line.split(" "))
+            .filter((item) => item.length === 3 && Number(item[1]) < cutoff)
+        })
+
         const cleanup = Effect.fnUntraced(function* () {
+          if (!(yield* enabled())) return
+          if (!(yield* exists(state.gitdir))) return
+          yield* release()
           return yield* locked(
             Effect.gen(function* () {
-              if (!(yield* enabled())) return
-              if (!(yield* exists(state.gitdir))) return
               const result = yield* git(args(["gc", `--prune=${prune}`]), { cwd: state.directory })
               if (result.code !== 0) {
                 yield* Effect.logWarning("cleanup failed", {
@@ -360,12 +511,14 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
 
         // write-tree leaves the tree unreferenced, so the periodic `git gc
         // --prune` below is free to collect it and the snapshot silently stops
-        // existing. Wrapping it in a commit under refs/vector keeps it
-        // reachable for as long as the shadow repo lives. A tree this process already anchored keeps its ref, so an
-        // unchanged worktree, the usual case between one step's closing snapshot and the next step's opening one,
-        // spawns no further git processes here.
+        // existing. Wrapping it in a commit pinned under refs/vector keeps it
+        // reachable until a sweep finds no session naming it (see `release`). A tree this instance pinned within the
+        // hour keeps its pin, so an unchanged worktree, the usual case between one step's closing snapshot and the next
+        // step's opening one, spawns no further git processes here.
         const anchor = Effect.fnUntraced(function* (hash: string) {
-          if (!hash || cache.anchored.has(hash)) return
+          if (!hash) return
+          const anchored = cache.anchored.get(hash)
+          if (anchored !== undefined && Date.now() - anchored < repin) return
           const commit = yield* git([...core, ...args(["commit-tree", hash, "-m", "vector snapshot"])], {
             cwd: state.directory,
             env: {
@@ -379,18 +532,12 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
             yield* Effect.logWarning("failed to anchor snapshot", { hash, stderr: commit.stderr })
             return
           }
-          const ref = yield* git([
-            "--git-dir",
-            state.gitdir,
-            "update-ref",
-            `refs/vector/snapshot/${hash}`,
-            commit.text.trim(),
-          ])
+          const ref = yield* git(["--git-dir", state.gitdir, "update-ref", `${pins}${hash}`, commit.text.trim()])
           if (ref.code !== 0) {
             yield* Effect.logWarning("failed to write snapshot ref", { hash, stderr: ref.stderr })
             return
           }
-          cache.anchored.add(hash)
+          cache.anchored.set(hash, Date.now())
         })
 
         // Whether the snapshot's tree can still be read. This is the difference
@@ -960,6 +1107,42 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
             Effect.forkScoped,
           )
 
+        // Deleting one of this project's sessions sweeps its pins once deletions stop arriving, rather than at the next
+        // day's sweep, so deleting many sessions reads the database once. Other folders of the project sweep at the same
+        // time and share that read.
+        const scope = yield* Scope.Scope
+        const unsubscribe = yield* events.listen((event) => {
+          if (isolated || event.type !== SessionV1.Event.Deleted.type) return Effect.void
+          const data = event.data
+          if (typeof data !== "object" || data === null || !("info" in data)) return Effect.void
+          const info = data.info
+          if (typeof info !== "object" || info === null || !("projectID" in info)) return Effect.void
+          if (info.projectID !== ctx.project.id) return Effect.void
+          reads.deleted += 1
+          swept.delete(state.gitdir)
+          cache.deleted = Date.now()
+          if (cache.sweep) return Effect.void
+          cache.sweep = true
+          const settled: Effect.Effect<void> = Effect.suspend(() => {
+            const left = cache.deleted + settle - Date.now()
+            return left > 0 ? Effect.sleep(Duration.millis(left)).pipe(Effect.andThen(settled)) : Effect.void
+          })
+          return settled.pipe(
+            Effect.andThen(
+              Effect.gen(function* () {
+                cache.sweep = false
+                if (!(yield* enabled())) return
+                if (!(yield* exists(state.gitdir))) return
+                yield* release()
+              }),
+            ),
+            Effect.catchCause((cause) => Effect.logWarning("snapshot sweep failed", { cause: Cause.pretty(cause) })),
+            Effect.forkIn(scope),
+            Effect.asVoid,
+          )
+        })
+        yield* Effect.addFinalizer(() => unsubscribe)
+
         return { cleanup, track, patch, restore, revert, diff, diffFull }
       }),
     )
@@ -996,7 +1179,7 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
 export const node = LayerNode.make({
   service: Service,
   layer: layer,
-  deps: [FSUtil.node, AppProcess.node, Config.node],
+  deps: [FSUtil.node, AppProcess.node, Config.node, Database.node, EventV2.node],
 })
 
 export * as Snapshot from "."

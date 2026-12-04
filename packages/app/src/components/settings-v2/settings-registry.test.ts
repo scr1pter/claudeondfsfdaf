@@ -24,11 +24,20 @@ describe("settings registry", () => {
       "models",
       "servers",
       "trust",
+      "permissions",
       "shortcuts",
       "notifications",
       "accessibility",
       "about",
     ])
+  })
+
+  test("finds the Permissions page by what it lists", () => {
+    for (const query of ["allow always", "approvals", "permissions"])
+      expect(filterSettingsGroups(query).flatMap((group) => group.items.map((item) => item.value))).toEqual([
+        "permissions",
+      ])
+    expect(isSettingsTab("permissions")).toBe(true)
   })
 
   test("finds desktop app control by its name and dedicated vocabulary", () => {

@@ -258,6 +258,40 @@ describe("session cost totals", () => {
   )
 })
 
+describe("unarchiving", () => {
+  it.instance("says unarchived only when the update takes an archived session out of the archive", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionNs.Service
+      const events = yield* EventV2Bridge.Service
+      const info = yield* session.create({ title: "archive" })
+      const flags: Array<true | undefined> = []
+      const received = yield* Deferred.make<Array<true | undefined>>()
+      const unsubscribe = yield* events.listen((event) => {
+        if (event.type !== SessionNs.Event.Updated.type) return Effect.void
+        const data = event.data as typeof SessionNs.Event.Updated.data.Type
+        if (data.sessionID !== info.id) return Effect.void
+        flags.push(data.unarchived)
+        if (flags.length === 3) Deferred.doneUnsafe(received, Effect.succeed(flags))
+        return Effect.void
+      })
+      yield* Effect.addFinalizer(() => unsubscribe)
+
+      yield* session.setArchived({ sessionID: info.id, time: 5 })
+      yield* session.setArchived({ sessionID: info.id, time: null })
+      // The session is no longer archived, so clearing the archive time again unarchives nothing.
+      yield* session.setArchived({ sessionID: info.id, time: null })
+
+      expect(yield* awaitDeferred(received, "timed out waiting for three session.updated events")).toEqual([
+        undefined,
+        true,
+        undefined,
+      ])
+      expect((yield* session.get(info.id)).time.archived).toBeUndefined()
+      yield* session.remove(info.id)
+    }),
+  )
+})
+
 describe("forked sessions", () => {
   it.instance("a fork copies the history without counting its spend twice", () =>
     Effect.gen(function* () {

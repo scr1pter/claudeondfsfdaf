@@ -347,6 +347,7 @@ const LOCAL_TOOLS = new Set([
   "memory",
   "escalate",
   "lsp",
+  "plan_enter",
   "plan_exit",
   "invalid",
   "StructuredOutput",

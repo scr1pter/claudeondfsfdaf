@@ -28,6 +28,7 @@ import { InstanceStore } from "@/project/instance-store"
 import { Global } from "@vectordevai/core/global"
 import { ComputerSession } from "@/computer/session"
 import { Session } from "@/session/session"
+import { Sandbox } from "../../src/tool/shell/sandbox"
 
 const shellLayer = Layer.mergeAll(
   LayerNode.compile(
@@ -2820,5 +2821,32 @@ describe("tool.shell truncation", () => {
         expect(lines[lineCount - 1]).toBe(String(lineCount))
       }),
     ),
+  )
+})
+
+const bubblewrap = process.platform === "linux" && Sandbox.sandboxAvailability("linux").supported
+
+describe.skipIf(!bubblewrap)("shell tool sandbox in a linked worktree", () => {
+  // The opt-in sandbox keeps the parent repository's objects and refs read-only, so a commit in a linked worktree,
+  // such as an agent's own, fails with git's read-only file system error alone unless the tool says why.
+  it.live("a commit that fails there says commits must run outside the sandbox", () =>
+    Effect.gen(function* () {
+      const main = yield* tmpdirScoped({ git: true })
+      const linked = path.join(yield* tmpdirScoped(), "linked")
+      expect(Bun.spawnSync(["git", "-C", main, "worktree", "add", "-q", "-b", "vector-task", linked]).exitCode).toBe(0)
+      const previous = process.env.VECTOR_SHELL_SANDBOX
+      process.env.VECTOR_SHELL_SANDBOX = "1"
+      const result = yield* runIn(linked, run({ command: "git commit -q --allow-empty -m change" })).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (previous === undefined) delete process.env.VECTOR_SHELL_SANDBOX
+            else process.env.VECTOR_SHELL_SANDBOX = previous
+          }),
+        ),
+      )
+      expect(result.output).toContain("Read-only file system")
+      expect(result.output).toContain("Commits must run outside the sandbox")
+      expect(result.metadata.exit).not.toBe(0)
+    }),
   )
 })

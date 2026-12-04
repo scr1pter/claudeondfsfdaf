@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import type { Provider } from "@vectordevai/sdk/v2"
 import { modelProviderName } from "../../src/util/model"
-import { name, parse, isHiddenProvider, hasConnectedProvider } from "../../src/util/model"
+import { name, parse, isHiddenProvider, hasConnectedProvider, offInLocal } from "../../src/util/model"
+import { providerUnavailable } from "@vectordevai/schema/provider-unavailable"
 
 describe("util.model", () => {
   test("splits provider from a nested model identifier", () => {
@@ -57,4 +58,19 @@ test("custom-only setups count as connected", () => {
   expect(hasConnectedProvider([{ id: "acme-gateway", source: "custom" }])).toBe(true)
   expect(hasConnectedProvider([{ id: "unknown-catalog", source: "env" }])).toBe(false)
   expect(hasConnectedProvider([])).toBe(false)
+})
+
+test("says which providers Vector Local keeps off, and why, so /models and /connect never drop one silently", () => {
+  expect(offInLocal(undefined)).toEqual([])
+  expect(offInLocal([])).toEqual([])
+  expect(
+    offInLocal([
+      providerUnavailable("openai", "off-in-local"),
+      providerUnavailable("groq", "provider-not-configured"),
+      { id: "anthropic", reason: "off-in-local", message: "anthropic: off in Vector Local. Turn it off to use it." },
+    ]),
+  ).toEqual([
+    "anthropic: off in Vector Local. Turn it off to use it.",
+    "openai: off in Vector Local. Its server is not on your list of model servers. Add the server to the list, or turn Vector Local off to use it.",
+  ])
 })

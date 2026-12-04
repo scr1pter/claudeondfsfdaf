@@ -28,7 +28,7 @@ afterEach(() => {
   rmSync(file, { force: true })
   Config.refreshLocal()
   Config.confirmLocal()
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   ChildEnvironment.inherit({ agent: false })
 })
 

@@ -22,6 +22,7 @@ export const FLAGS = [
   "vectorscopeSettings",
   "vectorscopeRuns",
   "vectorscopeReviewMemoryControls",
+  "vectorscopeReviewMemoryContext",
   "vectorscopeLocalFixes",
   "codeReviewAfterTask",
   "connections",

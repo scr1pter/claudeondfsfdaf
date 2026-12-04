@@ -3026,6 +3026,7 @@ describe("the abort scope", () => {
     vectorscopeSettings: false,
     vectorscopeRuns: false,
     vectorscopeReviewMemoryControls: false,
+    vectorscopeReviewMemoryContext: false,
     vectorscopeLocalFixes: false,
     codeReviewAfterTask: false,
     connections: false,

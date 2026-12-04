@@ -1,7 +1,8 @@
 import { expect, mock, beforeEach } from "bun:test"
 import { EventEmitter } from "events"
+import { createServer } from "net"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
-import { Deferred, Effect, Exit, Layer, Option } from "effect"
+import { Deferred, Effect, Exit, Fiber, Layer, Option } from "effect"
 import { awaitWithTimeout, testEffect } from "../lib/effect"
 import type { MCP as MCPNS } from "../../src/mcp/index"
 
@@ -246,6 +247,54 @@ mcpTest.instance(
       expect(transportCalls.at(-1)?.options.requestInit?.headers).toEqual({ "X-Custom-Header": "custom-value" })
     }),
   { trusted: true, config: config("test-oauth-server-3", { "X-Custom-Header": "custom-value" }) },
+)
+
+// startAuth's caller opens the page and pastes the code back, so the engine listens for the browser on its own computer
+// only when it opened the page there itself. A listener nothing waits on answers every return with a CSRF error.
+const callback = await new Promise<string>((resolve, reject) => {
+  const probe = createServer()
+  probe.once("error", reject)
+  probe.listen(0, "127.0.0.1", () => {
+    const address = probe.address()
+    probe.close(() =>
+      typeof address === "object" && address
+        ? resolve(`http://127.0.0.1:${address.port}/custom/callback`)
+        : reject(new Error("Could not allocate a loopback port")),
+    )
+  })
+})
+
+mcpTest.instance(
+  "only authenticate() listens for the browser to come back to this computer",
+  () =>
+    Effect.gen(function* () {
+      yield* withCallbackStop
+      const mcp = yield* service
+      const auth = yield* McpAuth.Service
+
+      expect((yield* mcp.startAuth("test-oauth-listen")).authorizationUrl).toContain("https://")
+      expect(McpOAuthCallback.isRunning()).toBe(false)
+
+      const opened = yield* trackBrowserOpen
+      const signIn = yield* mcp.authenticate("test-oauth-listen").pipe(Effect.forkScoped)
+      yield* awaitWithTimeout(Deferred.await(opened), "Timed out waiting for open()", "5 seconds")
+      const state = yield* auth.getOAuthState("test-oauth-listen")
+      const response = yield* Effect.promise(() => fetch(`${callback}?code=abc&state=${state}`))
+      expect(response.status).toBe(200)
+      expect(Exit.isSuccess(yield* Fiber.await(signIn))).toBe(true)
+    }),
+  {
+    trusted: true,
+    config: {
+      mcp: {
+        "test-oauth-listen": {
+          type: "remote" as const,
+          url: "https://example.com/mcp",
+          oauth: { redirectUri: callback },
+        },
+      },
+    },
+  },
 )
 
 // A server's OAuth metadata picks the authorization link, and the system opener also launches files and applications.

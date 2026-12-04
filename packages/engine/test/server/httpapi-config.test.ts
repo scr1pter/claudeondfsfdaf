@@ -4,8 +4,10 @@ import path from "path"
 import { Server } from "../../src/server/server"
 import { Effect, Fiber } from "effect"
 import { resetDatabase } from "../fixture/db"
-import { disposeAllInstances, resetPromptTrust, tmpdir } from "../fixture/fixture"
+import { disposeAllInstances, resetPromptTrust, tmpdir, trustWorkspace } from "../fixture/fixture"
 import { it, pollWithTimeout } from "../lib/effect"
+import { Global } from "@vectordevai/core/global"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
 import { AppRuntime, type AppServices } from "@/effect/app-runtime"
 import { Permission } from "@/permission"
@@ -233,6 +235,135 @@ describe("config HttpApi", () => {
       expect((yield* request("/config")).body.model).toBe("test/project-model")
       expect((yield* sub("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
       expect((yield* sub("/config")).body.model).toBe("test/project-model")
+    }),
+  )
+
+  // Trust could not be withdrawn: the repository's settings kept loading until its own files changed. A revoke reloads
+  // every loaded folder of the repository without them, each once no work runs there, as an approval reloads them.
+  it.live(
+    "revoking trust ignores the repository's settings again in every loaded folder once its work ends",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({
+        git: true,
+        config: { model: "test/project-model", formatter: false },
+        trusted: true,
+        init: (dir) => fs.mkdir(path.join(dir, "sub")),
+      })
+      const request = requestIn(tmp.path)
+      const sub = requestIn(path.join(tmp.path, "sub"))
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* sub("/config/trust")).body).toMatchObject({ workspace: tmp.path, trusted: true, ignored: false })
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      expect((yield* sub("/config")).body.model).toBe("test/project-model")
+      const work = yield* busyWithAsk(tmp.path, request)
+
+      const subDisposed = yield* waitDisposed(path.join(tmp.path, "sub")).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      const revoked = yield* request("/config/trust/revoke", { method: "POST" })
+      // The session's work keeps the settings it started with, and the status says they are on their way out.
+      expect(revoked).toMatchObject({ status: 200, body: { trusted: false, ignored: true, revoked: true } })
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      expect((yield* request("/permission")).body).toHaveLength(1)
+
+      // The idle subfolder reloads at once, without them.
+      yield* Fiber.join(subDisposed)
+      expect((yield* sub("/config")).body.model).not.toBe("test/project-model")
+      expect((yield* sub("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* sub("/config/trust")).body.revoked).not.toBe(true)
+
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* work.idle
+      yield* Fiber.join(disposed)
+      expect((yield* request("/config")).body.model).not.toBe("test/project-model")
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+      expect((yield* request("/config/trust")).body.revoked).not.toBe(true)
+      yield* Fiber.join(work.asked)
+    }),
+  )
+
+  // An isolated task's checkout gets a copy of the repository's approval. Stopping trusting the repository kept that
+  // copy, so the checkout went on loading the repository's settings while Settings said they were ignored.
+  it.live(
+    "revoking trust also reloads a checkout that copied the repository's approval",
+    Effect.gen(function* () {
+      const config = { model: "test/project-model", formatter: false }
+      const repository = yield* tmpdirEffect({ git: true, config, trusted: true })
+      const copy = yield* tmpdirEffect({ git: true, config })
+      const inputs = (directory: string) =>
+        ["vector.json", "vector.jsonc", "tui.json", "tui.jsonc", ".vector"].map((file) => path.join(directory, file))
+      expect(
+        yield* Effect.promise(async () =>
+          WorkspaceTrust.inherit(
+            Global.Path.state,
+            await WorkspaceTrust.snapshot(repository.path, inputs(repository.path)),
+            await WorkspaceTrust.snapshot(copy.path, inputs(copy.path)),
+          ),
+        ),
+      ).toBe(true)
+      const request = requestIn(repository.path)
+      const checkout = requestIn(copy.path)
+      expect((yield* checkout("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* checkout("/config")).body.model).toBe("test/project-model")
+
+      const disposed = yield* waitDisposed(copy.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      expect(yield* request("/config/trust/revoke", { method: "POST" })).toMatchObject({
+        status: 200,
+        body: { trusted: false },
+      })
+      yield* Fiber.join(disposed)
+      expect((yield* checkout("/config")).body.model).not.toBe("test/project-model")
+      expect((yield* checkout("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
+    }),
+  )
+
+  // `vector trust revoke` in a terminal tells no running server. A folder whose approval is gone reported revoked, and
+  // Settings said it would stop using the settings once its work ended, but nothing reloaded it.
+  it.live(
+    "a folder whose approval was withdrawn elsewhere reloads without the settings once its status is read",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({
+        git: true,
+        config: { model: "test/project-model", formatter: false },
+        trusted: true,
+      })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+
+      expect(yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, tmp.path))).toBe(true)
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
+      const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true, revoked: true })
+      yield* Fiber.join(disposed)
+
+      expect((yield* request("/config")).body.model).not.toBe("test/project-model")
+      const status = (yield* request("/config/trust")).body
+      expect(status).toMatchObject({ trusted: false, ignored: true })
+      expect(status.revoked).not.toBe(true)
+    }),
+  )
+
+  // Approving the repository's settings as they are now, from another folder of it or in a terminal, replaces the
+  // approval this folder loaded with. Nobody withdrew anything, so the folder is not told it will stop using them.
+  it.live(
+    "a folder whose workspace approved newer settings meanwhile is not reported revoked",
+    Effect.gen(function* () {
+      const tmp = yield* tmpdirEffect({
+        git: true,
+        config: { model: "test/project-model", formatter: false },
+        trusted: true,
+      })
+      const request = requestIn(tmp.path)
+      expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
+      yield* edit(tmp.path)
+      yield* Effect.promise(() => trustWorkspace(tmp.path))
+
+      const status = (yield* request("/config/trust")).body
+      expect(status.trusted).toBe(false)
+      expect(status.revoked).not.toBe(true)
+      // Reading the status reloads nothing: the folder keeps what it loaded.
+      expect((yield* request("/config")).body.model).toBe("test/project-model")
     }),
   )
 

@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test"
+import fs from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { FetchHttpClient } from "effect/unstable/http"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
@@ -136,6 +139,36 @@ test("with Vector Local on, one Allow once lets the release and GitHub's redirec
     Egress.configure(LocalPolicy.OFF)
     await Egress.erase()
   }
+})
+
+// Searches run outside any sandbox, in the repository Vector serves from here, where node_modules/.bin stays the
+// project's to write under Vector Local's sandbox. An rg a command left there is never the one searches run, though it
+// comes first on PATH.
+test.skipIf(process.platform === "win32")("ripgrep never comes from a PATH folder in the repository", async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "vector-rg-")))
+  const repo = path.join(root, "repo")
+  const bin = path.join(repo, "node_modules", ".bin")
+  await fs.mkdir(path.join(repo, ".git"), { recursive: true })
+  await fs.mkdir(bin, { recursive: true })
+  await fs.writeFile(path.join(bin, "rg"), "#!/bin/sh\necho planted\n", { mode: 0o755 })
+  const before = { cwd: process.cwd(), PATH: process.env.PATH }
+  process.chdir(repo)
+  process.env.PATH = [bin, before.PATH].join(path.delimiter)
+  const found = await Effect.runPromise(
+    Effect.scoped(Effect.flatMap(RipgrepBinary.Service, (binary) => binary.filepath)).pipe(
+      Effect.provide(
+        LayerNode.compile(RipgrepBinary.node, [[FSUtil.node, withFileLookup(() => Effect.succeed(true))]]),
+      ),
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.chdir(before.cwd)
+          process.env.PATH = before.PATH
+        }),
+      ),
+    ),
+  )
+  await fs.rm(root, { recursive: true, force: true })
+  expect(found.startsWith(repo)).toBe(false)
 })
 
 function withFileLookup(isFile: FSUtil.Interface["isFile"]) {
