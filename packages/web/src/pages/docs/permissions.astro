@@ -152,11 +152,12 @@ export const prerender = true
           </p>
           <p>
             To stop trusting a repository, open Settings, <strong>Repository trust</strong> and choose
-            <strong>Stop trusting</strong>. Vector reloads the repository's open folders without its settings, each once
-            the work running there ends, and the app does not ask you to trust it again; you can trust it again in the
-            same place. In a terminal outside Vector, <code>vector trust revoke</code> in the repository does the same,
-            but a Vector that is already running keeps the settings until it restarts. Like
-            <code>vector trust approve</code>, it arrives with the next CLI release.
+            <strong>Stop trusting</strong>. Vector reloads the repository's open folders, its agents' own checkouts
+            included, without its settings, each once the work running there ends, and the app does not ask you to trust
+            it again; you can trust it again in the same place. In a terminal outside Vector,
+            <code>vector trust revoke</code> in the repository does the same, but a Vector that is already running may
+            keep the settings until it restarts. Like <code>vector trust approve</code>, it arrives with the next CLI
+            release.
           </p>
 
           <h2 id="prompt-files">Prompt files</h2>
@@ -288,9 +289,9 @@ export const prerender = true
             1.99.8 and npm CLI 1.99.7, do not read that name, so setting it there confines nothing.
           </p>
           <p>
-            In a checkout that shares another repository's git history, such as an agent's own, the sandbox keeps that
-            repository's objects and refs read-only, so <code>git commit</code> and new branches fail there while it is
-            on, and Vector says so after the failed command. Commit from your own terminal, or with the sandbox off.
+            In a linked working tree, such as an agent's own, the sandbox keeps the main repository's objects and refs
+            read-only, so <code>git commit</code> and new branches fail there while it is on, and Vector says so after
+            the failed command. Commit from your own terminal, or with the sandbox off.
           </p>
           <p class="note">
             It is opt-in and off by default, and Windows ships no equivalent, so on Windows Vector reports that it is

@@ -22,7 +22,7 @@ export const prerender = true
             File undo needs a git folder. In a folder that is not a git repository, rewinding rolls back the messages only and leaves the files as they are, and Vector says so. Files your repository ignores, such as <code>.env</code>, are never restored either.
           </p>
           <p>
-            File undo lasts as long as the session does. Vector keeps the saved file states a session needs until you delete it, then frees the ones no other session uses.
+            File undo lasts as long as the session does. Vector keeps the saved file states a session needs until you delete it, then frees the ones no other session uses. File states saved by earlier versions of Vector, which kept them all, are not freed.
           </p>
 
           <h2 id="review">Review and merge</h2>
