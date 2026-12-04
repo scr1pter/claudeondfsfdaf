@@ -19,6 +19,7 @@ import type { Task } from "@vectordevai/schema/task"
 import type { TaskPromptOps } from "@/tool/task"
 import { SubagentLifecycle } from "@/tool/subagent-lifecycle"
 import { UnattendedShell } from "@/session/unattended-shell"
+import { Sandbox } from "@/tool/shell/sandbox"
 import { SessionID } from "@/session/schema"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
@@ -686,7 +687,14 @@ export const unattendedShellHandlers = HttpApiBuilder.group(InstanceHttpApi, "un
 
     const policy = Effect.fn("UnattendedShellHttpApi.policy")(function* () {
       yield* requireOwner(UNATTENDED_SHELL_OWNER)
-      return { shell: yield* UnattendedShell.policy(spawner) }
+      // The start is tried outside any sandbox, so asked for a workspace it is never a bubblewrap the workspace's
+      // commands may have written. The question is the engine's own, and may come for no workspace at all.
+      const instance = yield* InstanceRef
+      const writable =
+        instance === undefined
+          ? []
+          : Sandbox.writableFolders({ cwd: instance.directory, workspaceRoot: instance.worktree })
+      return { shell: yield* UnattendedShell.policy(spawner, process.platform, writable) }
     })
 
     return handlers.handle("unattendedShell", policy)

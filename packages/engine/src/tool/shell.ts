@@ -1223,7 +1223,8 @@ function requiredSandbox(
 ) {
   if (input.unattended) return Sandbox.unattended(input)
   if (webNone()) return Sandbox.offline(input)
-  return Sandbox.localSandbox(process.platform, trusted) && !ProcessIsolation.required()
+  // The bubblewrap probed here is the one wrap takes for this command, never one in a folder it may write.
+  return Sandbox.localSandbox(process.platform, trusted, Sandbox.writableFolders(input)) && !ProcessIsolation.required()
     ? Sandbox.local(input, trusted)
     : undefined
 }
@@ -2302,7 +2303,11 @@ export const ShellTool = Tool.define(
               const lineage = yield* permission.lineage(ctx)
               const unattended = lineage.unattended
               const refused = unattended
-                ? yield* UnattendedShell.refusal(spawner)
+                ? yield* UnattendedShell.refusal(
+                    spawner,
+                    process.platform,
+                    Sandbox.writableFolders({ cwd, workspaceRoot: instanceCtx.worktree }),
+                  )
                 : webNone()
                   ? Sandbox.offlineRefusal()
                   : undefined

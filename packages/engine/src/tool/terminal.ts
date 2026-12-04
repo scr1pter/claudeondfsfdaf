@@ -291,13 +291,21 @@ export const TerminalTool = Tool.define<
     // reach the transcript the guest sees, and Full access would approve the asks for them on its own.
     const guested = (ctx: Tool.Context) => guests.marked(ctx.sessionID)
 
+    // The folders a command in `cwd` may write, where the bubblewrap localSandbox probes outside any sandbox is never
+    // taken from.
+    const writable = Effect.fn("TerminalTool.writable")(function* (cwd: string) {
+      const instance = yield* InstanceState.context
+      return Sandbox.writableFolders({ cwd, workspaceRoot: instance.worktree })
+    })
+
     // A terminal the agent opened before a sandbox was required (VECTOR_SHELL_SANDBOX set, or Vector Local turned on
     // where this computer has one) still runs outside it. So the first line, key or signal sent to it since asks what
     // opening it then would have, once, as the shell tool's commands now run in the sandbox. The user's terminals and
     // other sessions' are asked of the user every time anyway.
     const askOutside = Effect.fn("TerminalTool.askOutside")(function* (ctx: Tool.Context, info: Pty.Info) {
       if (!own(info, ctx) || outside.has(info.id)) return
-      if (!Sandbox.sandboxEnabled() && !Sandbox.localSandbox()) return
+      if (!Sandbox.sandboxEnabled() && !Sandbox.localSandbox(process.platform, undefined, yield* writable(info.cwd)))
+        return
       yield* ctx.ask(unsandboxed(Shell.commandLine(info.command, info.args), OPENED_BEFORE))
       outside.add(info.id)
     })
@@ -379,7 +387,8 @@ export const TerminalTool = Tool.define<
         )
       // A terminal runs outside the shell sandbox: with it on, or with Vector Local on where there is one, that is asked
       // after the refusals, before the shell asks.
-      const sandboxed = Sandbox.sandboxEnabled() || Sandbox.localSandbox()
+      const sandboxed =
+        Sandbox.sandboxEnabled() || Sandbox.localSandbox(process.platform, undefined, yield* writable(cwd))
       const scan = yield* permission.ask(ctx, {
         command: line,
         cwd,

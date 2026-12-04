@@ -138,19 +138,27 @@ const CACHES = [
   "Library/Developer/Xcode/DerivedData",
 ]
 
-export function sandboxAvailability(platform: NodeJS.Platform = process.platform, trusted = rootOnly): Availability {
+/**
+ * Whether this computer has a sandbox to run a command in. `writable` holds the folders the command at hand may write
+ * (writableFolders), where no bubblewrap is taken, so the answer is about the bubblewrap wrap would use for it.
+ */
+export function sandboxAvailability(
+  platform: NodeJS.Platform = process.platform,
+  trusted = rootOnly,
+  writable: readonly string[] = [],
+): Availability {
   if (platform === "darwin") {
     if (fs.existsSync(SEATBELT)) return { supported: true, mechanism: "seatbelt" }
     return { supported: false, mechanism: "none", reason: `${SEATBELT} is missing, so seatbelt cannot be applied` }
   }
 
   if (platform === "linux") {
-    if (bubblewrap([], trusted)) return { supported: true, mechanism: "bubblewrap" }
+    if (bubblewrap(writable, trusted)) return { supported: true, mechanism: "bubblewrap" }
     return {
       supported: false,
       mechanism: "none",
       reason: Bun.which("bwrap", { PATH: process.env.PATH ?? "" })
-        ? "the bubblewrap (bwrap) on PATH is one a command could have replaced (not root's own, or in a package cache or temporary folder), so no sandbox can be applied"
+        ? "the bubblewrap (bwrap) on PATH is one a command could have replaced (not root's own, or in a package cache, a temporary folder or a folder the command may write), so no sandbox can be applied"
         : "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
     }
   }
@@ -314,7 +322,7 @@ export function offline(input: Omit<CommandInput, "allowNetwork">): Offline {
 
 function offlineCommand(input: Omit<CommandInput, "allowNetwork">, hostHome?: string): Offline {
   const platform = input.platform ?? process.platform
-  const missing = offlineUnavailable(platform)
+  const missing = offlineUnavailable(platform, writableFolders(input))
   if (missing !== undefined) return { type: "refused", message: refusal(platform, missing), reason: missing }
   const env = Object.fromEntries(
     Object.entries(input.env).filter(([key]) => !PROXY_VARIABLES.includes(key.toUpperCase())),
@@ -364,16 +372,48 @@ export function offlineRefusal(platform: NodeJS.Platform = process.platform, pro
  * as before, and so they do where bubblewrap is installed but cannot start a sandbox (an AppArmor rule against
  * unprivileged user namespaces, or a container without them), where it would fail every command.
  */
-export function localSandbox(platform: NodeJS.Platform = process.platform, trusted = rootOnly) {
-  return Egress.policy().enabled && sandboxStarts(platform, trusted)
+export function localSandbox(
+  platform: NodeJS.Platform = process.platform,
+  trusted = rootOnly,
+  writable: readonly string[] = [],
+) {
+  return Egress.policy().enabled && sandboxStarts(platform, trusted, writable)
 }
 
-/** Whether this computer has a sandbox that starts: seatbelt on macOS, or a bubblewrap on Linux that can start one. */
-export function sandboxStarts(platform: NodeJS.Platform = process.platform, trusted = rootOnly) {
-  const availability = sandboxAvailability(platform, trusted)
+/**
+ * Whether this computer has a sandbox that starts: seatbelt on macOS, or a bubblewrap on Linux that can start one. The
+ * probe runs the bubblewrap outside any sandbox, so it is the one wrap would use for the command whose folders
+ * `writable` holds (writableFolders), never one in those folders, where an earlier command could have put it.
+ */
+export function sandboxStarts(
+  platform: NodeJS.Platform = process.platform,
+  trusted = rootOnly,
+  writable: readonly string[] = [],
+) {
+  const availability = sandboxAvailability(platform, trusted, writable)
   if (availability.mechanism !== "bubblewrap") return availability.supported
-  const binary = bubblewrap([], trusted)
+  const binary = bubblewrap(writable, trusted)
   return binary !== null && bubblewrapStarts(binary)
+}
+
+/**
+ * The folders a command run in `cwd` for the workspace at `workspaceRoot` may write beyond the temporary folder and the
+ * package caches, by real path: the workspace, the working folder and a linked worktree's own Git folder. Whatever
+ * resolves or probes bubblewrap for that command passes them, so no bubblewrap a command could have put there runs.
+ */
+export function writableFolders(input: { readonly cwd: string; readonly workspaceRoot: string }) {
+  const folders = [canonical(input.workspaceRoot), canonical(input.cwd), ...linkedGitFolder(input.workspaceRoot)]
+  return Array.from(new Set(folders)).filter((folder) => folder !== "/")
+}
+
+// A `.git` file Vector cannot read, which a command can leave behind, names no Git folder here: wrap refuses that
+// command itself.
+function linkedGitFolder(workspaceRoot: string) {
+  try {
+    return linkedWorktreeMetadata(workspaceRoot).writable
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -389,8 +429,10 @@ export const TrustedBubblewrap = Context.Reference<typeof rootOnly>("Sandbox.Tru
 // The first bubblewrap on PATH that no command could have put there, by its canonical path: root's own (rootOnly, or
 // what `trusted` takes for it), and outside every folder the sandbox lets a command write (the temporary folder,
 // package caches, and `writable` for the command at hand) and Vector's cache folder, which holds the binary folder
-// core's which also searches. A bwrap planted in one of those (~/.bun/bin, ~/.cargo/bin) would pass for the sandbox
-// every later command is said to run in.
+// core's which also searches. A bwrap planted in one of those (~/.bun/bin, ~/.cargo/bin, an activated .venv/bin)
+// would pass for the sandbox every later command is said to run in. Run as root, every file a command writes is
+// root's own, so `writable` is what keeps one in the workspace out: every caller deciding for a command passes the
+// command's (writableFolders), the availability checks and the probe as much as wrap.
 function bubblewrap(writable: readonly string[] = [], trusted = rootOnly) {
   const home = canonical(os.homedir())
   const unsafe = [
@@ -474,9 +516,9 @@ function probe(binary: string) {
 }
 
 // The sandbox's own why there is no sandbox to run a command in, or undefined where there is one.
-function offlineUnavailable(platform: NodeJS.Platform) {
+function offlineUnavailable(platform: NodeJS.Platform, writable: readonly string[] = []) {
   if (platform === "win32") return WINDOWS_REASON
-  const availability = sandboxAvailability(platform)
+  const availability = sandboxAvailability(platform, rootOnly, writable)
   return availability.supported ? undefined : (availability.reason ?? "the sandbox could not be applied")
 }
 
@@ -546,9 +588,9 @@ const UNATTENDED_SECRETS = [
 /**
  * The trusted canonical bubblewrap and bootstrap shell paths require a supported Linux syscall ABI.
  */
-export function unattendedBinary(platform: NodeJS.Platform = process.platform) {
+export function unattendedBinary(platform: NodeJS.Platform = process.platform, writable: readonly string[] = []) {
   if (platform !== "linux" || !UnattendedSeccomp.supported() || !unattendedBootstrap()) return undefined
-  const binary = bubblewrap()
+  const binary = bubblewrap(writable)
   return binary === null ? undefined : rootOnly(binary)
 }
 
@@ -561,7 +603,7 @@ export function unattendedBootstrap() {
  * command the sandbox cannot wrap gets the same fixed refusal.
  */
 export function unattended(input: Omit<Parameters<typeof wrapCommand>[0], "allowNetwork" | "writes">): Offline {
-  const binary = unattendedBinary(input.platform)
+  const binary = unattendedBinary(input.platform, writableFolders(input))
   const bootstrap = unattendedBootstrap()
   const seccomp = UnattendedSeccomp.filter()
   if (binary === undefined || bootstrap === undefined || seccomp === undefined)

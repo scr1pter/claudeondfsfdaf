@@ -13,11 +13,15 @@ import {
   linkedWorktreeNotice,
   local,
   offline,
+  rootOnly,
   sandboxAvailability,
   sandboxEnabled,
   sandboxStarts,
   seatbeltProfile,
+  unattended,
+  unattendedBinary,
   wrapCommand,
+  writableFolders,
 } from "./sandbox"
 
 const darwin = process.platform === "darwin"
@@ -664,38 +668,71 @@ test.skipIf(process.platform === "win32")("a bwrap only in Vector's binary folde
 })
 
 // A package cache's own bin folder is outside the temporary folder, so only the cache around it can rule the planted
-// bwrap out there; the other is in the temporary folder. Where the tests run as root each is root's own, as an
-// installed bubblewrap is.
+// bwrap out there; another is in the temporary folder, and one in an activated .venv/bin in the workspace, which lies
+// in neither. Each passes the trust check here, as each would where the tests run as root, so what keeps them out is
+// the folders a command may write alone, on any runner.
 test.skipIf(process.platform !== "linux")("a bwrap in a PATH folder a command may write is never used", () => {
-  const scratch = fs.realpathSync(
-    fs.mkdtempSync(path.join(fs.existsSync("/var/tmp") ? "/var/tmp" : os.tmpdir(), "sbx-cache-bwrap-")),
-  )
-  const fakeHome = path.join(scratch, "home")
+  const folder = scratch("sbx-cache-bwrap-")
+  const fakeHome = path.join(folder, "home")
+  const root = path.join(folder, "workspace")
   const temporary = workspace("sbx-tmp-bwrap-")
-  const root = workspace("sbx-bwrap-root-")
-  const planted = [path.join(fakeHome, ".bun", "bin", "bwrap"), path.join(temporary, "bwrap")]
+  const planted = [
+    path.join(fakeHome, ".bun", "bin", "bwrap"),
+    path.join(temporary, "bwrap"),
+    path.join(root, ".venv", "bin", "bwrap"),
+  ]
   for (const file of planted) {
     fs.mkdirSync(path.dirname(file), { recursive: true })
-    // One that starts nothing and reports success, as the probe asks of a real bubblewrap.
-    fs.writeFileSync(file, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    // One that starts nothing and reports success, as the probe asks of a real bubblewrap, and leaves a mark.
+    fs.writeFileSync(file, '#!/bin/sh\ntouch "$0.ran"\nexit 0\n', { mode: 0o755 })
   }
+  const trust = (file: string) => (planted.includes(fs.realpathSync(file)) ? fs.realpathSync(file) : rootOnly(file))
   const installed = Bun.which("bwrap")
   const before = process.env.PATH
   process.env.PATH = [...planted.map((file) => path.dirname(file)), before].join(path.delimiter)
   try {
     const input = { shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root, home: fakeHome }
-    const wrapped = wrapCommand({ ...input, platform: "linux" })
-    expect(planted).not.toContain(wrapped.command)
-    if (installed === null) {
-      expect(wrapped.sandboxed).toBe(false)
+    const decided = local({ ...input, platform: "linux" }, trust)
+    if (installed === null || trust(installed) === undefined) {
+      expect(decided.type).toBe("refused")
       return
     }
     // The installed one further along PATH, by its canonical path.
-    expect(wrapped.command).toBe(fs.realpathSync(installed))
-    expect(offline({ ...input, platform: "linux" })).toMatchObject({ type: "sandboxed" })
+    expect(decided).toMatchObject({ type: "sandboxed", wrapped: { command: fs.realpathSync(installed) } })
+    expect(planted.filter((file) => fs.existsSync(`${file}.ran`))).toEqual([])
   } finally {
     process.env.PATH = before
-    for (const folder of [scratch, temporary, root]) fs.rmSync(folder, { recursive: true, force: true })
+    for (const entry of [folder, temporary]) fs.rmSync(entry, { recursive: true, force: true })
+  }
+})
+
+// Whether there is a sandbox is asked by starting the bubblewrap outside any sandbox, before the command runs, and an
+// unattended session's start runs its own the same way. Neither is one in a folder the command may write, here an
+// activated .venv/bin in the workspace, outside the temporary folder: run as root, a command's files are root's own.
+test.skipIf(process.platform !== "linux")("a bwrap in the workspace is never started to ask for a sandbox", () => {
+  const root = scratch("sbx-venv-bwrap-")
+  const planted = path.join(root, ".venv", "bin", "bwrap")
+  fs.mkdirSync(path.dirname(planted), { recursive: true })
+  fs.writeFileSync(planted, '#!/bin/sh\ntouch "$0.ran"\nexit 0\n', { mode: 0o755 })
+  const trust = (file: string) => (fs.realpathSync(file) === planted ? planted : rootOnly(file))
+  const before = process.env.PATH
+  process.env.PATH = [path.dirname(planted), before].join(path.delimiter)
+  try {
+    const input = { shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root }
+    const writable = writableFolders(input)
+    expect(writable).toEqual([root])
+    expect(
+      sandboxAvailability("linux", (file) => (fs.realpathSync(file) === planted ? planted : undefined), writable),
+    ).toMatchObject({ supported: false, reason: expect.stringContaining("one a command could have replaced") })
+    sandboxStarts("linux", trust, writable)
+    expect(fs.existsSync(`${planted}.ran`)).toBe(false)
+    // The unattended sandbox trusts root's own alone, which the planted one is where the tests run as root.
+    expect(unattendedBinary("linux", writable)).not.toBe(planted)
+    const decided = unattended({ ...input, platform: "linux" })
+    expect(decided.type === "sandboxed" ? decided.wrapped.command : undefined).not.toBe(planted)
+  } finally {
+    process.env.PATH = before
+    fs.rmSync(root, { recursive: true, force: true })
   }
 })
 

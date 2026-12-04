@@ -512,6 +512,50 @@ describe("the shell sandbox while Vector Local is on", () => {
       }),
   )
 
+  liveUnless(!linux)(
+    "a bwrap in the workspace is never started to ask for a sandbox, though it passes for root's own",
+    () =>
+      Effect.gen(function* () {
+        yield* local("ask")
+        // An activated .venv/bin, outside the temporary folder, where no bubblewrap is ever taken, so only the
+        // workspace keeps it out: run as root, as in a container, every file a command writes is root's own. The shell
+        // tool takes it for root's own here (Sandbox.TrustedBubblewrap), so the test runs as any user. It starts
+        // nothing, leaves a mark and reports success, as the probe asks of a real bubblewrap.
+        const result = yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const dir = mkdtempSync(path.join(realpathSync("/var/tmp"), "vector-venv-bwrap-"))
+            const bwrap = path.join(dir, ".venv", "bin", "bwrap")
+            mkdirSync(path.dirname(bwrap), { recursive: true })
+            writeFileSync(bwrap, '#!/bin/sh\ntouch "$0.ran"\nexit 0\n')
+            chmodSync(bwrap, 0o755)
+            const before = process.env.PATH
+            process.env.PATH = [path.dirname(bwrap), before].join(path.delimiter)
+            return { dir, bwrap, before }
+          }),
+          (planted) =>
+            Effect.gen(function* () {
+              const trusted = (file: string) =>
+                realpathSync(file) === planted.bwrap ? planted.bwrap : Sandbox.rootOnly(file)
+              const tool = yield* shell().pipe(
+                Effect.provideService(Sandbox.TrustedBubblewrap, trusted),
+                provideInstance(planted.dir),
+              )
+              const ran = yield* tool
+                .execute({ command: 'echo "ran"' }, context("ses_sandbox_local_venv"))
+                .pipe(provideInstance(planted.dir))
+              expect(existsSync(`${planted.bwrap}.ran`)).toBe(false)
+              return ran
+            }),
+          (planted) =>
+            Effect.sync(() => {
+              process.env.PATH = planted.before
+              rmSync(planted.dir, { recursive: true, force: true })
+            }),
+        )
+        expect(result.output).toBe(starts ? `${localNotice}\n\nran\n` : "ran\n")
+      }),
+  )
+
   test.skipIf(!sandbox.supported)("every sandbox profile keeps what decides Vector Local read-only", () => {
     const state = Global.Path.state
     mkdirSync(state, { recursive: true })
