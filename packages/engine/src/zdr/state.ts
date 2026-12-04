@@ -153,11 +153,12 @@ export function status() {
 /**
  * Writes a change to the settings in effect into the user's config files: the owner's own change, from the app or a
  * terminal. `update` says what changes from the settings in effect (VECTOR_ZDR aside), as the files read now, so a
- * change the files hold is never part of it, and writing drops it. What it tightens applies at once. What it loosens
- * (turning zero data retention off, adding or widening an agreement, turning web on) is written only with `confirm`,
- * which an owner's app sends only after asking, and then applies as written; without it, nothing is written and the
- * result lists what it would loosen. Refused under the agent marker when it loosens, and while a file cannot be read or
- * parsed, which it must not write over.
+ * change the files hold is never part of it. The same update applies to what the files state, so a change waiting
+ * there stays written and still waits, unless the update itself replaces it. What it tightens applies at once. What it
+ * loosens (turning zero data retention off, adding or widening an agreement, turning web on) is written only with
+ * `confirm`, which an owner's app sends only after asking, and then applies as written; without it, nothing is written
+ * and the result lists what it would loosen. Refused under the agent marker when it loosens, and while a file cannot be
+ * read or parsed, which it must not write over.
  */
 export function change(
   update: (base: ZdrPolicy.Info) => Partial<ZdrPolicy.Info>,
@@ -167,13 +168,15 @@ export function change(
   | { readonly confirm: readonly string[] }
   | { readonly policy: ZdrPolicy.Info } {
   const read = readFiles()
-  if (read.unreadable.length > 0) return { refused: unreadableMessage(read.unreadable), code: "unreadable" }
+  if (read.unreadable.length > 0 || read.file === ZdrPolicy.UNREADABLE)
+    return { refused: unreadableMessage(read.unreadable), code: "unreadable" }
   const base = ZdrPolicy.effective(state.confirmed, read.file, {})
   const next: ZdrPolicy.Info = { ...base, ...update(base) }
   const loosens = ZdrPolicy.loosening(base, next)
   if (loosens.length > 0 && !confirm) return { confirm: loosens }
   if (loosens.length > 0 && agentMarked()) return { refused: AGENT_REFUSAL, code: "agent" }
-  if (JSON.stringify(next) !== JSON.stringify(read.file)) writeBlock(next)
+  const written: ZdrPolicy.Info = { ...read.file, ...update(read.file) }
+  if (JSON.stringify(written) !== JSON.stringify(read.file)) writeBlock(written)
   // Confirmed only once the files say it, so a write that fails confirms nothing.
   if (loosens.length > 0) {
     state.confirmed = next

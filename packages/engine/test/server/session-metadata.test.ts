@@ -10,6 +10,7 @@ import { Database } from "@vectordevai/core/database/database"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { PublicSessionShare } from "@vectordevai/core/public-session-share"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { SessionProjector } from "@vectordevai/core/session/projector"
 import { Agent } from "@/agent/agent"
 import type { SubagentRecord } from "@/agent/subagent-kind"
@@ -187,6 +188,35 @@ it.instance("PATCH cannot modify or remove any raw stored lifecycle value", () =
         expect((yield* sessions.get(session.id)).metadata).toEqual({ public: "next", subagent: raw })
       }
     }
+  }),
+)
+
+it.instance("PATCH cannot remove or forge the zero data retention marks", () =>
+  Effect.gen(function* () {
+    const sessions = yield* Session.Service
+    const test = yield* TestInstance
+    const marks = {
+      [ReviewSessionAdmission.ZDR_STICKY_METADATA]: { since: 1 },
+      [ReviewSessionAdmission.ZDR_METADATA]: true,
+    }
+    const held = yield* sessions.create({ metadata: { previous: true, ...marks } })
+    for (const metadata of [
+      {},
+      { public: "next" },
+      {
+        public: "next",
+        [ReviewSessionAdmission.ZDR_STICKY_METADATA]: null,
+        [ReviewSessionAdmission.ZDR_METADATA]: false,
+      },
+    ]) {
+      const updated = yield* patch(held.id, metadata, test.directory)
+      expect(updated.metadata).toEqual({ ...metadata, ...marks })
+      expect((yield* sessions.get(held.id)).metadata).toEqual({ ...metadata, ...marks })
+    }
+    const plain = yield* sessions.create({ metadata: { previous: true } })
+    const forged = yield* patch(plain.id, { public: "next", ...marks }, test.directory)
+    expect(forged.metadata).toEqual({ public: "next" })
+    expect((yield* sessions.get(plain.id)).metadata).toEqual({ public: "next" })
   }),
 )
 

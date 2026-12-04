@@ -172,6 +172,28 @@ describe("ZdrState in a running Vector", () => {
     }
   })
 
+  test("another change keeps a change that waits in the files, still waiting", () => {
+    turnOn()
+    write({ zdr: { enabled: true, attested: [AGREEMENT] } })
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(ZdrState.status().held).toEqual(["Add agreement with Anthropic"])
+    // Turning web off and removing another provider's agreement change nothing the files wait on.
+    expect(ZdrState.change(() => ({ enabled: true, web: false }))).toEqual({ policy: ON })
+    expect(ZdrState.change((base) => ({ attested: base.attested.filter((entry) => entry.id !== "openai") }))).toEqual({
+      policy: ON,
+    })
+    expect(JSON.parse(fs.readFileSync(configFile(), "utf8")).zdr.attested).toEqual([AGREEMENT])
+    expect(ZdrState.status().held).toEqual(["Add agreement with Anthropic"])
+    // A change that loosens something else, once confirmed, applies alone; the agreement still waits.
+    expect(ZdrState.change(() => ({ web: true }), true)).toEqual({ policy: { ...ON, web: true } })
+    expect(ZdrState.status().held).toEqual(["Add agreement with Anthropic"])
+    // Removing that provider's agreements removes the waiting one too.
+    expect(
+      ZdrState.change((base) => ({ attested: base.attested.filter((entry) => entry.id !== "anthropic") })),
+    ).toEqual({ policy: { ...ON, web: true } })
+    expect(ZdrState.status().held).toEqual([])
+  })
+
   test("a held change is heard apart, though the policy in effect stays as it was", () => {
     const heard: string[] = []
     const stopPolicy = ZdrState.subscribe(() => heard.push("policy"))
