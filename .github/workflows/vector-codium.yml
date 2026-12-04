@@ -201,6 +201,11 @@ jobs:
         working-directory: packages/client
         run: bun run check:generated
 
+      - name: Check generated legacy SDK
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        working-directory: packages/sdk/js
+        run: bun run check:generated
+
   # WP A39, A46 and A54: the relay and ops Workers' deploy dry runs and smoke tests, and the cloud computer's image
   # built and booted in Docker. They live in vector-hosted-ci.yml (WP A58), which pull requests touching the hosted
   # services run too; here it runs only those jobs, with no secret.

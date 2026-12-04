@@ -386,6 +386,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     )
   }
 
+  const unarchive = async () => {
+    const sessionID = params.id
+    if (!sessionID) return
+    // null clears the archive time. The updated session goes back into the session list.
+    const updated = await sdk().client.session.update({ sessionID, time: { archived: null } })
+    if (updated.data) sync().session.remember(updated.data)
+  }
+
   const sessionCmds = () => [
     sessionCommand({
       id: "session.share",
@@ -447,6 +455,15 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       disabled: !params.id || visibleUserMessages().length === 0,
       onSelect: fork,
     }),
+    ...(info()?.time.archived !== undefined
+      ? [
+          sessionCommand({
+            id: "session.unarchive",
+            title: language.t("command.session.unarchive"),
+            onSelect: () => void unarchive(),
+          }),
+        ]
+      : []),
   ]
 
   const fileCmds = () => {

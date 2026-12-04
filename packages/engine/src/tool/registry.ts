@@ -3,7 +3,7 @@ import { GithubAgents } from "@vectordevai/core/github-agents"
 import { LocationServiceMap, locationServiceMapLayer } from "@vectordevai/core/location-services"
 import { httpClient } from "@vectordevai/core/effect/app-node-platform"
 import { Ripgrep } from "@vectordevai/core/ripgrep"
-import { PlanExitTool } from "./plan"
+import { PlanEnterTool, PlanExitTool } from "./plan"
 import { WorkflowTool } from "./workflow"
 import { WorkflowRuns } from "@/orchestration/runs"
 import { Session } from "@/session/session"
@@ -223,6 +223,7 @@ const layer = Layer.effect(
     const teammate = yield* TeammateMessageTool
     const lsptool = yield* LspTool
     const plan = yield* PlanExitTool
+    const planEnter = yield* PlanEnterTool
     const webfetch = yield* WebFetchTool
     const shell = yield* ShellTool
     const terminaltool = yield* TerminalTool
@@ -402,6 +403,7 @@ const layer = Layer.effect(
           question: Tool.init(question),
           lsp: Tool.init(lsptool),
           plan: Tool.init(plan),
+          planEnter: Tool.init(planEnter),
           browser: Tool.init(browsertool),
           computer: Tool.init(computertool),
           vectorcloud: Tool.init(vectorcloudtool),
@@ -449,7 +451,7 @@ const layer = Layer.effect(
               ? [tool.vectorcloud]
               : []),
             ...(flags.experimentalLspTool ? [tool.lsp] : []),
-            ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.plan] : []),
+            ...(flags.experimentalPlanMode && flags.client === "cli" ? [tool.planEnter, tool.plan] : []),
             // Deep research's tools, offered to the research agents alone (below), and the build agent's research tool.
             tool.researchplan,
             tool.researchsearch,

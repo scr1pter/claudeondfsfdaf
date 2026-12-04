@@ -30,6 +30,7 @@ export const dict = {
   "command.session.previous.unseen": "이전 읽지 않은 세션",
   "command.session.next.unseen": "다음 읽지 않은 세션",
   "command.session.archive": "세션 보관",
+  "command.session.unarchive": "세션 보관 해제",
   "command.palette": "명령 팔레트",
   "command.session.new": "새 세션",
   "command.file.open": "파일 열기",

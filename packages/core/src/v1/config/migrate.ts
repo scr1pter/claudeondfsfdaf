@@ -1,5 +1,7 @@
 export * as ConfigMigrateV1 from "./migrate"
 
+import { Schema } from "effect"
+import { RunBudget } from "@vectordevai/schema/run-budget"
 import { ConfigV1 } from "./config"
 import { ConfigAgentV1 } from "./agent"
 import { ConfigMCPV1 } from "./mcp"
@@ -32,9 +34,8 @@ export function isV1(input: unknown) {
   return Object.keys(input).some((key) => keys.has(key))
 }
 
-// `budget` is deliberately not carried over. The V1 runner reads it straight from ConfigV1, which parses every
-// vector.json, and the V2 runner runs only under budgets armed from a prompt. Add it to V2 Info here once the V2
-// runner reads a config budget.
+// Only `budget.run` is carried over: the V2 runner holds a run without a budget of its own to it, as the V1 runner
+// does. Subagent and workflow limits have no V2 runner to read them yet.
 export function migrate(info: typeof ConfigV1.Info.Type) {
   return {
     $schema: info.$schema,
@@ -73,6 +74,8 @@ export function migrate(info: typeof ConfigV1.Info.Type) {
     experimental: info.experimental?.policies && { policies: info.experimental.policies },
     providers: providers(info.provider),
     research: info.research,
+    // Encoded, as the V2 Info decoder reads it: a decoded V1 budget may hold keys set to undefined.
+    budget: info.budget?.run && { run: Schema.encodeSync(RunBudget.Info)(info.budget.run) },
   }
 }
 

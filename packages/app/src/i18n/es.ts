@@ -32,6 +32,7 @@ export const dict = {
   "command.session.previous.unseen": "Sesión no leída anterior",
   "command.session.next.unseen": "Siguiente sesión no leída",
   "command.session.archive": "Archivar sesión",
+  "command.session.unarchive": "Desarchivar sesión",
 
   "command.palette": "Paleta de comandos",
 

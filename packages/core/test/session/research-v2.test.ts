@@ -6,6 +6,7 @@ import { LLMClient, LLMEvent, Model, type LLMClientShape, type LLMRequest } from
 import { OpenAIChat } from "@vectordevai/llm/protocols/openai-chat"
 import { Billing } from "@vectordevai/schema/billing"
 import type { Permission } from "@vectordevai/schema/permission"
+import type { RunBudget } from "@vectordevai/schema/run-budget"
 import { asc, eq } from "drizzle-orm"
 import { Deferred, Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { AgentV2 } from "@vectordevai/core/agent"
@@ -204,6 +205,7 @@ function say(text: string): LLMEvent[] {
 const settings: {
   rules: Permission.Ruleset
   research: ConfigResearchV1.Info
+  budget?: RunBudget.Info
   agents?: Record<string, ConfigAgent.Info>
   folder?: Config.Directory
   repository?: Config.Document
@@ -214,6 +216,7 @@ const own = () =>
     info: new Config.Info({
       permissions: settings.rules,
       research: settings.research,
+      ...(settings.budget ? { budget: { run: settings.budget } } : {}),
       ...(settings.agents ? { agents: settings.agents } : {}),
     }),
   })
@@ -303,6 +306,7 @@ const execution = Layer.effect(
       resume: coordinator.run,
       wake: coordinator.wake,
       interrupt: coordinator.interrupt,
+      idle: coordinator.idle,
     })
   }),
 ).pipe(Layer.provide(runner))
@@ -351,10 +355,17 @@ const RESEARCH = AgentV2.researchID
 
 // A fresh session in the repository, the built-in agents with the user's config rules on top, and a provider with
 // nothing scripted yet.
-const setup = (input: { readonly rules?: Permission.Ruleset; readonly research?: ConfigResearchV1.Info } = {}) =>
+const setup = (
+  input: {
+    readonly rules?: Permission.Ruleset
+    readonly research?: ConfigResearchV1.Info
+    readonly budget?: RunBudget.Info
+  } = {},
+) =>
   Effect.gen(function* () {
     settings.rules = input.rules ?? []
     settings.research = input.research ?? {}
+    settings.budget = input.budget
     settings.agents = undefined
     settings.folder = undefined
     settings.repository = undefined
@@ -1255,6 +1266,68 @@ describe("Deep research on the V2 runner", () => {
       const searches = yield* recorded("research_search")
       expect(searches.map((search) => search.structured.refused)).toEqual(["outbound", undefined])
       expect(searched() - before).toBe(1)
+    }),
+  )
+})
+
+describe("The user's budget.run on the V2 runner", () => {
+  it.live("holds a run that has no budget of its own, and a repository's budget.run is ignored", () =>
+    Effect.gen(function* () {
+      yield* setup({ budget: { steps: 1 } })
+      settings.repository = new Config.Document({
+        type: "document",
+        info: new Config.Info({ budget: { run: { steps: 50 } } }),
+      })
+      const session = yield* SessionV2.Service
+      const spend = yield* SpendGuard.Service
+      // A step that calls a tool, and the reply after it, which the one-step cap stops before it is asked for.
+      turns.push({ events: call("read", {}) }, { events: say("Read it.") })
+
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Read the migration notes" }), resume: false })
+      yield* session.resume(sessionID)
+
+      expect(requests).toHaveLength(1)
+      expect(yield* spend.snapshot(sessionID)).toMatchObject({ budget: { steps: 1 }, stopped: { reason: "steps" } })
+    }),
+  )
+
+  it.live("a prompt's own budget replaces it", () =>
+    Effect.gen(function* () {
+      yield* setup({ budget: { steps: 1 } })
+      const session = yield* SessionV2.Service
+      const spend = yield* SpendGuard.Service
+      turns.push({ events: call("read", {}) }, { events: say("Read it.") })
+
+      // The server arms a prompt's budget before it admits the prompt.
+      yield* spend.arm(sessionID, { steps: 5 })
+      yield* session.prompt({ sessionID, prompt: Prompt.make({ text: "Read the migration notes" }), resume: false })
+      yield* session.resume(sessionID)
+
+      expect(requests).toHaveLength(2)
+      expect((yield* spend.snapshot(sessionID))?.budget).toEqual({ steps: 5 })
+      expect((yield* spend.snapshot(sessionID))?.stopped).toBeUndefined()
+    }),
+  )
+
+  it.live("a cap in it keeps research's default caps away, and the rest of it stays beside them", () =>
+    Effect.gen(function* () {
+      yield* setup({ budget: { usd: 4 } })
+      const session = yield* SessionV2.Service
+      const spend = yield* SpendGuard.Service
+      turns.push({ events: say("Researching.") }, { events: say("Researching more.") })
+
+      yield* session.prompt({ sessionID, prompt: research("Research heat pumps."), resume: false })
+      yield* session.resume(sessionID)
+      expect((yield* spend.snapshot(sessionID))?.budget).toEqual({ usd: 4 })
+
+      // Only when to warn: research's caps hold the run, and the warning share stays the user's.
+      settings.budget = { warnAt: 0.5 }
+      yield* session.prompt({ sessionID, prompt: research("Keep researching."), resume: false })
+      yield* session.resume(sessionID)
+      expect((yield* spend.snapshot(sessionID))?.budget).toEqual({
+        warnAt: 0.5,
+        ...ResearchPlan.budget(ResearchPlan.LIMITS.focused),
+      })
     }),
   )
 })

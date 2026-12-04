@@ -36,6 +36,7 @@ export const dict = {
   "command.session.previous.unseen": "Önceki okunmamış oturum",
   "command.session.next.unseen": "Sonraki okunmamış oturum",
   "command.session.archive": "Oturumu arşivle",
+  "command.session.unarchive": "Oturumu arşivden çıkar",
 
   "command.palette": "Komut paleti",
 

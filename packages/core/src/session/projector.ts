@@ -442,6 +442,7 @@ const layer = Layer.effectDiscard(
         .update(SessionTable)
         .set({
           ...settings,
+          ...(event.data.unarchived ? { time_archived: null } : {}),
           metadata: projectedMetadata,
           time_updated: sql`max(${SessionTable.time_updated}, ${settings.time_updated ?? 0})`,
         })

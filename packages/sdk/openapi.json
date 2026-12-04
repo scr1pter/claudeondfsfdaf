@@ -19707,7 +19707,14 @@
                     "type": "object",
                     "properties": {
                       "archived": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "additionalProperties": false
@@ -23908,8 +23915,9 @@
             }
           }
         },
-        "description": "Retrieve the next TUI request from the queue for processing.",
+        "description": "Deprecated and reserved. Nothing sends TUI control requests yet, so this request waits and does not return. It is kept so existing SDK calls still work.",
         "summary": "Get next TUI request",
+        "deprecated": true,
         "x-codeSamples": [
           {
             "lang": "js",
@@ -23973,8 +23981,9 @@
             }
           }
         },
-        "description": "Submit a response to the TUI request queue to complete a pending request.",
+        "description": "Deprecated and reserved. Nothing reads these responses yet. It is kept so existing SDK calls still work.",
         "summary": "Submit TUI response",
+        "deprecated": true,
         "requestBody": {
           "content": {
             "application/json": {
@@ -34050,6 +34059,10 @@
                       },
                       "info": {
                         "$ref": "#/components/schemas/Session"
+                      },
+                      "unarchived": {
+                        "type": "boolean",
+                        "enum": [true]
                       }
                     },
                     "required": ["sessionID", "info"],
@@ -51897,6 +51910,10 @@
                   },
                   "info": {
                     "$ref": "#/components/schemas/Session"
+                  },
+                  "unarchived": {
+                    "type": "boolean",
+                    "enum": [true]
                   }
                 },
                 "required": ["sessionID", "info"],
@@ -62194,6 +62211,10 @@
               },
               "info": {
                 "$ref": "#/components/schemas/Session"
+              },
+              "unarchived": {
+                "type": "boolean",
+                "enum": [true]
               }
             },
             "required": ["sessionID", "info"],
@@ -65929,6 +65950,10 @@
               },
               "info": {
                 "$ref": "#/components/schemas/Session"
+              },
+              "unarchived": {
+                "type": "boolean",
+                "enum": [true]
               }
             },
             "required": ["sessionID", "info"],

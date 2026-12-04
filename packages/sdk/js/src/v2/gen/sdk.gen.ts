@@ -9334,7 +9334,7 @@ export class Session2 extends HeyApiClient {
       }
       permission?: PermissionRuleset
       time?: {
-        archived?: number
+        archived?: number | null
       }
     },
     options?: Options<never, ThrowOnError>,
@@ -10497,7 +10497,9 @@ export class Control extends HeyApiClient {
   /**
    * Get next TUI request
    *
-   * Retrieve the next TUI request from the queue for processing.
+   * Deprecated and reserved. Nothing sends TUI control requests yet, so this request waits and does not return. It is kept so existing SDK calls still work.
+   *
+   * @deprecated
    */
   public next<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -10527,7 +10529,9 @@ export class Control extends HeyApiClient {
   /**
    * Submit TUI response
    *
-   * Submit a response to the TUI request queue to complete a pending request.
+   * Deprecated and reserved. Nothing reads these responses yet. It is kept so existing SDK calls still work.
+   *
+   * @deprecated
    */
   public response<ThrowOnError extends boolean = false>(
     parameters?: {
