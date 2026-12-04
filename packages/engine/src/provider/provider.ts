@@ -78,6 +78,7 @@ import { Effect, Layer, Context, Option, Schema, Stream, Types } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
 import { InstanceState } from "@/effect/instance-state"
 import { EffectPromise } from "@/effect/promise"
 import { FSUtil } from "@vectordevai/core/fs-util"
@@ -130,11 +131,59 @@ function resolveBaseURL(
     .replace(/\$\{([^}]+)\}/g, (item, key) => envs[String(key)] ?? item)
 }
 
-// Where these SDKs send requests when neither configuration nor the catalog names a base URL.
-const SDK_ORIGINS: Record<string, string> = {
-  "@ai-sdk/openai": "https://api.openai.com",
-  "@ai-sdk/anthropic": "https://api.anthropic.com",
-  "@ai-sdk/google": "https://generativelanguage.googleapis.com",
+// The settings an SDK builds its own origin from when no base URL is set (ZdrOrigins.sdkOrigins), as the SDK and its
+// loader read them: Amazon Bedrock's region, Google Vertex's location (and an API key, which sends to the global host)
+// and Azure's resource name.
+function sdkVars(
+  model: Model,
+  options: Record<string, unknown>,
+  loader: CustomVarsLoader | undefined,
+  envs: Record<string, string | undefined>,
+): ZdrOrigins.Vars {
+  const vars = loader ? loader(options) : {}
+  const resource =
+    model.providerID === "azure-cognitive-services" ? "AZURE_COGNITIVE_SERVICES_RESOURCE_NAME" : "AZURE_RESOURCE_NAME"
+  return {
+    region: options["region"] ?? vars["AWS_REGION"] ?? envs["AWS_REGION"],
+    location: options["location"] ?? vars["GOOGLE_VERTEX_LOCATION"] ?? envs["GOOGLE_VERTEX_LOCATION"],
+    resourceName: options["resourceName"] ?? vars["AZURE_RESOURCE_NAME"] ?? envs[resource],
+    express: (typeof options["apiKey"] === "string" && options["apiKey"] !== "") || !!envs["GOOGLE_VERTEX_API_KEY"],
+  }
+}
+
+// The origin the SDK sends to on its own (ZdrOrigins.sdkOrigins), when it can be told.
+function sdkOrigin(
+  model: Model,
+  options: Record<string, unknown>,
+  loader: CustomVarsLoader | undefined,
+  envs: Record<string, string | undefined>,
+) {
+  const own = ZdrOrigins.sdkOrigins(model.api.npm, sdkVars(model, options, loader, envs))
+  return own && "origins" in own ? own.origins[0] : undefined
+}
+
+// Where zero data retention counts a model's requests as going (Provider.origins, ReviewRoutes): the base URL with its
+// variables filled in, else the SDK's own origin, and every origin the SDK reaches on its own (ZdrOrigins.sdkOrigins),
+// which an agreement with the provider covers. Refused: a model whose SDK or provider no agreement can cover
+// (ZdrOrigins.classify), and one whose destination needs a variable that is not set, or not one name where a host is
+// built from it ("destination-unresolved", with the variable).
+function originsOf(model: Model, s: State, envs: Record<string, string | undefined>): ZdrOrigins.Resolved {
+  const kind = ZdrOrigins.classify(model.api.npm, model.providerID, Object.hasOwn(s.catalogIDs, model.providerID))
+  const refusal = ZdrOrigins.refusalOf(kind)
+  if (refusal) return { refusal }
+  const options = s.providers[model.providerID]?.options ?? {}
+  const loader = s.varsLoaders[model.providerID]
+  const sent = resolveBaseURL(model, options, loader, envs)
+  const unfilled = sent?.match(/\$\{([^}]+)\}/)
+  if (unfilled) return { refusal: "destination-unresolved", detail: `${unfilled[1]} isn't set` }
+  const own = ZdrOrigins.sdkOrigins(model.api.npm, sdkVars(model, options, loader, envs))
+  // A host built from a template takes the variable as it is, so one that is not a single name is unresolved too.
+  const template =
+    typeof options["baseURL"] === "string" && options["baseURL"] !== "" ? options["baseURL"] : model.api.url
+  if (own && "unresolved" in own)
+    return sent && !template.includes("${") ? { sent } : { refusal: "destination-unresolved", detail: own.unresolved }
+  const first = sent ?? own?.origins[0]
+  return { ...(first ? { sent: first } : {}), ...(own ? { own: own.origins } : {}) }
 }
 
 // The origins a model's requests count as going to, first the one they wait in line for: the origin of the base URL
@@ -154,7 +203,7 @@ function requestOrigins(
     const parsed = new URL(url)
     return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.origin : undefined
   }
-  const sent = origin(resolveBaseURL(model, options, loader, envs) ?? SDK_ORIGINS[model.api.npm])
+  const sent = origin(resolveBaseURL(model, options, loader, envs) ?? sdkOrigin(model, options, loader, envs))
   if (!sent) return []
   const named = typeof options["preconnect"] === "string" ? origin(options["preconnect"]) : undefined
   return named && named !== sent ? [named, sent] : [sent]
@@ -429,6 +478,8 @@ const BUNDLED_PROVIDERS: Record<string, () => Promise<(opts: any) => BundledSDK>
     import("@vectordevai/core/github-copilot/copilot-provider").then((m) => m.createOpenaiCompatible),
   "venice-ai-sdk-provider": () => import("venice-ai-sdk-provider").then((m) => m.createVenice),
 }
+// The SDKs Vector bundles, which zero data retention classifies (ZdrOrigins.SDKS).
+export const BUNDLED_SDKS: readonly string[] = Object.keys(BUNDLED_PROVIDERS)
 
 type CustomModelLoader = (sdk: any, modelID: string, options?: Record<string, any>, model?: Model) => Promise<any>
 type CustomVarsLoader = (options: Record<string, any>) => Record<string, string>
@@ -812,7 +863,9 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
         options: {
           project,
           location,
-          fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          // It only adds a token and sends to the URL it was given, so zero data retention decides on that URL
+          // (ZdrOrigins.authOnly) rather than refusing it as a provider's own connection.
+          fetch: ZdrOrigins.authOnly(async (input: RequestInfo | URL, init?: RequestInit) => {
             const { GoogleAuth } = await import("google-auth-library")
             const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] })
             const client = await auth.getClient()
@@ -822,7 +875,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
             headers.set("Authorization", `Bearer ${token.token}`)
 
             return fetch(input, { ...init, headers })
-          },
+          }),
         },
         async getModel(sdk: any, modelID: string) {
           const id = String(modelID).trim()
@@ -1470,6 +1523,11 @@ export interface Interface {
   readonly line: (model: Model) => Effect.Effect<Line | undefined>
   /** Opens the connection the model's next request will use, so a session's first request does not wait for it. */
   readonly preconnect: (model: Model) => Effect.Effect<void>
+  /**
+   * Where zero data retention counts the model's requests as going (ReviewRoutes): the URL they are sent to, with its
+   * variables filled in, and the origins the SDK reaches on its own; or why that cannot be told or covered.
+   */
+  readonly origins: (model: Model) => Effect.Effect<ZdrOrigins.Resolved>
   readonly closest: (
     providerID: ProviderV2.ID,
     query: string[],
@@ -2446,7 +2504,8 @@ const layer = Layer.effect(
         // (ReviewRoutes.hold). Per call, not per SDK: the SDK and its model are cached across sessions, so only the call
         // names its session. The session is read as the generic fetch reads headers, a `Request`'s included, and only
         // while a review session is registered; the call's own URL, with `origins` (requestOrigins), is where the
-        // transport sees it sent, computed only for a "zdr" session's call.
+        // transport sees it sent, computed only for a "zdr" session's call, as is where the provider says the model's
+        // requests go (originsOf).
         const zdrHold = (
           input: RequestInfo | URL,
           init: RequestInit | undefined,
@@ -2457,6 +2516,7 @@ const layer = Layer.effect(
             model,
             options: provider?.options ?? {},
             destinations: () => [...origins(), input instanceof Request ? input.url : String(input)],
+            origins: () => originsOf(model, s, envs),
           })
         if (model.providerID === planID) {
           const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible")
@@ -2697,6 +2757,7 @@ const layer = Layer.effect(
               body: opts.body,
               request: input instanceof Request,
               modelID: model.api.id,
+              ...(held.attestations ? { attestations: held.attestations } : {}),
             })
             if ("refusal" in checked) throw new ReviewRoutes.Refused(checked.refusal)
             opts.body = checked.body
@@ -3017,6 +3078,11 @@ const layer = Layer.effect(
       return lineOf(model, s, yield* env.all())
     })
 
+    const origins = Effect.fn("Provider.origins")(function* (model: Model) {
+      const s = yield* providerState
+      return originsOf(model, s, yield* env.all())
+    })
+
     const preconnect = Effect.fn("Provider.preconnect")(function* (model: Model) {
       const s = yield* providerState
       const provider = s.providers[model.providerID]
@@ -3292,6 +3358,7 @@ const layer = Layer.effect(
       getLanguage,
       line,
       preconnect,
+      origins,
       closest,
       getSmallModel,
       getBrainModel,

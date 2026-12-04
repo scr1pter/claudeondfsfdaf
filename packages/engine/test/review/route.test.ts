@@ -4,6 +4,7 @@ import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { decideRoute, zdrRequestBody, type RouteDecision, type RouteRefusal } from "@vectordevai/core/review/privacy"
 import type { ZdrAttestedEntry } from "@vectordevai/core/review/types"
+import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
 import { Provider } from "@/provider/provider"
 import { ReviewRoutes } from "../../src/review/route"
 import { SessionID } from "../../src/session/schema"
@@ -253,8 +254,14 @@ describe("ReviewRoutes.routeModel with the route rules", () => {
   })
 })
 
-// The provider as decide asks it: one model list, one provider's options, and no line.
-const provider = (input: { models: Provider.Model[]; options?: Record<string, unknown>; asked: string[] }) =>
+// The provider as decide asks it: one model list, one provider's options, where it says requests go, and no line.
+type Setup = {
+  models: Provider.Model[]
+  options?: Record<string, unknown>
+  origins?: ZdrOrigins.Resolved
+  asked: string[]
+}
+const provider = (input: Setup) =>
   Layer.mock(Provider.Service, {
     getModel: (providerID, modelID) => {
       input.asked.push(`${providerID}/${modelID}`)
@@ -270,14 +277,10 @@ const provider = (input: { models: Provider.Model[]; options?: Record<string, un
         options: input.options ?? {},
         models: {},
       }),
+    origins: () => Effect.succeed(input.origins ?? {}),
     line: () => Effect.succeed(undefined),
   })
-const decide = (
-  name: string,
-  policy: ReviewRoutes.Policy,
-  setup: { models: Provider.Model[]; options?: Record<string, unknown>; asked: string[] },
-  subject: Partial<ReviewRoutes.Subject> = {},
-) =>
+const decide = (name: string, policy: ReviewRoutes.Policy, setup: Setup, subject: Partial<ReviewRoutes.Subject> = {}) =>
   Effect.gen(function* () {
     const service = yield* Provider.Service
     const ref = Provider.parseModel(name)
@@ -350,8 +353,85 @@ describe("ReviewRoutes.decide", () => {
       )
       const fetching = { models: [anthropic], options: { fetch: () => undefined }, asked: [] }
       expect((yield* decide("anthropic/claude-sonnet-4-5", zdr(["anthropic"]), fetching)).decision).toEqual(
-        refusal("unknown-destination"),
+        refusal("forwarding-provider"),
       )
+      // A fetch that only signs the request, as Google Vertex's loader's does, sends where the SDK says.
+      const signing = { models: [anthropic], options: { fetch: ZdrOrigins.authOnly(() => undefined) }, asked: [] }
+      expect((yield* decide("anthropic/claude-sonnet-4-5", zdr(["anthropic"]), signing)).decision).toEqual({
+        allowed: true,
+        kind: "attested-provider",
+      })
+    }),
+  )
+
+  it.effect("decides on where the provider says requests go: the SDK's own origins, filled in from its settings", () =>
+    Effect.gen(function* () {
+      const bedrock = model("amazon-bedrock/claude", { npm: "@ai-sdk/amazon-bedrock" })
+      const own = ["https://bedrock-runtime.us-east-1.amazonaws.com", "https://bedrock-mantle.us-east-1.api.aws"]
+      const setup = { models: [bedrock], origins: { sent: own[0], own }, asked: [] }
+      const agreement = { id: "amazon-bedrock", operator: "Amazon Web Services" }
+      const decided = yield* decide("amazon-bedrock/claude", zdr([agreement]), setup)
+      expect(decided.decision).toEqual({ allowed: true, kind: "attested-provider", attestations: [agreement] })
+      expect(decided.decidedOn).toMatchObject({ destinations: [own[0]], defaultOrigins: own })
+      expect((yield* decide("amazon-bedrock/claude", zdr(), setup)).decision).toEqual(refusal("unattested-provider"))
+      // The catalog's template is no origin; the SDK's own stand in for it, filled in by the provider.
+      const mantle = model("amazon-bedrock/gpt", {
+        npm: "@ai-sdk/amazon-bedrock/mantle",
+        url: "https://bedrock-mantle.${AWS_REGION}.api.aws/v1",
+      })
+      const filled = {
+        models: [mantle],
+        origins: { sent: "https://bedrock-mantle.us-east-1.api.aws/v1", own },
+        asked: [],
+      }
+      const template = { catalogOrigins: ["https://bedrock-mantle.${AWS_REGION}.api.aws/v1"] }
+      expect((yield* decide("amazon-bedrock/gpt", zdr([agreement]), filled, template)).decision).toEqual({
+        allowed: true,
+        kind: "attested-provider",
+        attestations: [agreement],
+      })
+      // A base URL moved off the SDK's hosts needs its own host attested.
+      const moved = { ...setup, origins: { sent: "https://bedrock.example.invalid", own } }
+      expect((yield* decide("amazon-bedrock/claude", zdr([agreement]), moved)).decision).toEqual(
+        refusal("unattested-provider"),
+      )
+    }),
+  )
+
+  it.effect("the provider's own refusals come after the model's: unresolved, a gateway, a sign-in, unchecked", () =>
+    Effect.gen(function* () {
+      const bedrock = model("amazon-bedrock/claude", { npm: "@ai-sdk/amazon-bedrock" })
+      const policy = zdr([{ id: "amazon-bedrock", operator: "Amazon Web Services" }, "amazon-bedrock"])
+      for (const refused of [
+        { refusal: "destination-unresolved" as const, detail: "AWS_REGION isn't set" },
+        { refusal: "gateway" as const },
+        { refusal: "subscription-sign-in" as const },
+        { refusal: "unchecked-request" as const },
+      ]) {
+        const setup = { models: [bedrock], origins: refused, asked: [] }
+        expect((yield* decide("amazon-bedrock/claude", policy, setup)).decision).toEqual(refusal(refused.refusal))
+      }
+      // A free model, Codium and a Covered Model name their own refusal first.
+      const gateway = { origins: { refusal: "gateway" as const }, asked: [] }
+      const free = model("acme/coder", {}, { input: 0, output: 0 })
+      expect(
+        (yield* decide("acme/coder", policy, { ...gateway, models: [free] }, { costKind: "free" })).decision,
+      ).toEqual(refusal("free-model"))
+      expect((yield* decide("vector-plan/vector-flash", policy, { ...gateway, models: [] })).decision).toEqual(
+        refusal("codium-unaccepted"),
+      )
+      const mythos = model("anthropic/claude-mythos-5", { npm: "@ai-sdk/anthropic" })
+      expect(
+        (yield* decide("anthropic/claude-mythos-5", zdr(["anthropic"]), { ...gateway, models: [mythos] })).decision,
+      ).toEqual(refusal("retention-required-model"))
+      // Under "standard" nothing is refused.
+      expect(
+        (yield* decide(
+          "amazon-bedrock/claude",
+          { privacy: "standard", attested: [] },
+          { ...gateway, models: [bedrock] },
+        )).decision,
+      ).toEqual({ allowed: true, kind: "standard" })
     }),
   )
 })
@@ -556,7 +636,10 @@ describe("ReviewRoutes.hold", () => {
       })
       // A provider's own fetch now, or a model admission did not decide for.
       expect(hold(id, local, { ...LOOPBACK_OPTIONS, fetch: () => undefined })).toEqual({
-        refusal: "unknown-destination",
+        refusal: "forwarding-provider",
+      })
+      expect(hold(id, local, { ...LOOPBACK_OPTIONS, fetch: ZdrOrigins.authOnly(() => undefined) })).toEqual({
+        kind: "loopback",
       })
       expect(hold(id, { ...local, id: ModelV2.ID.make("other-model") }, LOOPBACK_OPTIONS)).toEqual({
         refusal: "unknown-destination",
@@ -584,6 +667,52 @@ describe("ReviewRoutes.hold", () => {
       // Registered again, it is held as decided.
       ReviewRoutes.register(id, { policy: zdr(), ...decided })
       expect(hold(id, local, LOOPBACK_OPTIONS, sent)).toEqual({ kind: "loopback" })
+    }),
+  )
+
+  it.effect(
+    "without what admission decided on, the provider's own origins decide, and an unfilled one is refused",
+    () =>
+      Effect.gen(function* () {
+        const id = session("origins")
+        const decided = yield* admit(id, anthropic, zdr(["anthropic"]))
+        ReviewRoutes.register(id, { policy: zdr(["anthropic"]), key: decided.key, decision: decided.decision })
+        const sent = ["https://api.anthropic.com/v1/messages"]
+        const own = ["https://api.anthropic.com"]
+        const held = (origins: ZdrOrigins.Resolved, destinations = sent) =>
+          ReviewRoutes.hold({
+            session: () => ({ id }),
+            model: anthropic,
+            options: {},
+            destinations: () => destinations,
+            origins: () => origins,
+          })
+        expect(held({ sent: own[0], own })).toEqual({ kind: "attested-provider" })
+        // Another provider's origins cover nothing here.
+        expect(held({ sent: own[0], own: ["https://api.openai.com"] })).toEqual({ refusal: "unattested-provider" })
+        expect(held({ sent: own[0], own }, ["https://proxy.example.invalid/v1/messages"])).toEqual({
+          refusal: "unattested-provider",
+        })
+        expect(held({ refusal: "destination-unresolved", detail: "ANTHROPIC_HOST isn't set" })).toEqual({
+          refusal: "destination-unresolved",
+        })
+        expect(held({ refusal: "gateway" })).toEqual({ refusal: "gateway" })
+        // What admission decided on still comes first.
+        ReviewRoutes.register(id, { policy: zdr(["anthropic"]), ...decided })
+        expect(held({ sent: own[0] })).toEqual({ kind: "attested-provider" })
+      }),
+  )
+
+  it.effect("an allowed call carries the agreements it rests on, for the body's account check", () =>
+    Effect.gen(function* () {
+      const id = session("attestations")
+      const agreement = { id: "anthropic", operator: "Anthropic" }
+      const decided = yield* admit(id, anthropic, zdr([agreement]))
+      expect(decided.decision).toEqual({ allowed: true, kind: "attested-provider", attestations: [agreement] })
+      expect(hold(id, anthropic, {}, ["https://api.anthropic.com/v1/messages"])).toEqual({
+        kind: "attested-provider",
+        attestations: [agreement],
+      })
     }),
   )
 
@@ -955,6 +1084,99 @@ describe("ReviewRoutes.sendBody", () => {
     })
     expect(send({ ...anthropic, url: "http://127.0.0.1:1234/v1/complete", body: messages })).toEqual({
       refusal: "anthropic-non-zdr-feature",
+    })
+  })
+
+  test("a request in a ZdrBody format off this computer is held to its allowlist; xAI's is sent unstored", () => {
+    const mistral = { kind: "attested-provider" as const, npm: "@ai-sdk/mistral", modelID: "mistral-small-latest" }
+    const url = "https://api.mistral.ai/v1/chat/completions"
+    const body = JSON.stringify({ model: "mistral-small-latest", messages: [], stream: true })
+    expect(send({ ...mistral, url, body })).toEqual({ body })
+    expect(send({ ...mistral, url, body: JSON.stringify({ ...JSON.parse(body), surprise: true }) })).toEqual({
+      refusal: "unchecked-request",
+    })
+    expect(send({ ...mistral, url: "https://api.mistral.ai/v1/fim/completions", body })).toEqual({
+      refusal: "unchecked-request",
+    })
+    expect(send({ ...mistral, url, body: JSON.stringify({ ...JSON.parse(body), model: "mistral-large" }) })).toEqual({
+      refusal: "fallback-models",
+    })
+    const groq = { kind: "attested-provider" as const, npm: "@ai-sdk/groq", modelID: "groq/compound" }
+    expect(
+      send({
+        ...groq,
+        url: "https://api.groq.com/openai/v1/chat/completions",
+        body: JSON.stringify({ model: "groq/compound", messages: [] }),
+      }),
+    ).toEqual({ refusal: "plugins" })
+    const xai = {
+      kind: "attested-provider" as const,
+      npm: "@ai-sdk/xai",
+      modelID: "grok-4",
+      url: "https://api.x.ai/v1/responses",
+    }
+    const input = { model: "grok-4", input: [], stream: true }
+    expect(send({ ...xai, body: JSON.stringify(input) })).toEqual({ body: JSON.stringify({ ...input, store: false }) })
+    expect(send({ ...xai, body: JSON.stringify({ ...input, previous_response_id: "resp_1" }) })).toEqual({
+      refusal: "provider-options",
+    })
+    // A server someone attested by host is held to it too; one on this computer keeps the compatible rules alone.
+    const compatible = { npm: "@ai-sdk/openai-compatible", url: "https://gpu.example.invalid/v1/chat/completions" }
+    const extra = JSON.stringify({ model: "coder", messages: [], logit_bias: {} })
+    expect(send({ ...compatible, kind: "attested-host", body: extra })).toEqual({ refusal: "unchecked-request" })
+    expect(send({ body: extra })).toEqual({ body: extra })
+    const converse = { npm: "@ai-sdk/amazon-bedrock", kind: "attested-provider" as const, modelID: "claude" }
+    expect(
+      send({
+        ...converse,
+        url: "https://bedrock-runtime.us-east-1.amazonaws.com/model/claude/converse-stream",
+        body: JSON.stringify({ messages: [], guardrailConfig: {} }),
+      }),
+    ).toEqual({ refusal: "unchecked-request" })
+  })
+
+  test("a request to Google Vertex or Azure goes to the project its agreement names", () => {
+    const vertex = {
+      kind: "attested-provider" as const,
+      npm: "@ai-sdk/google-vertex",
+      modelID: "gemini-2.5-pro",
+      body: JSON.stringify({ contents: [], tools: [{ functionDeclarations: [{ name: "read" }] }] }),
+    }
+    const pinned =
+      "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/acme-prod/locations/us-central1/publishers/google/models/gemini-2.5-pro:streamGenerateContent"
+    const agreement = { id: "google-vertex", operator: "Google Cloud", project: "acme-prod" }
+    expect(send({ ...vertex, url: pinned, attestations: [agreement] })).toEqual({ body: vertex.body })
+    expect(send({ ...vertex, url: pinned.replace("acme-prod", "other"), attestations: [agreement] })).toEqual({
+      refusal: "account-mismatch",
+    })
+    // Express mode names no project on the wire.
+    const express = "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-pro:streamGenerateContent"
+    expect(send({ ...vertex, url: express, attestations: [agreement] })).toEqual({ refusal: "account-mismatch" })
+    // An agreement in text names no project.
+    expect(send({ ...vertex, url: pinned })).toEqual({ refusal: "account-unpinned" })
+    // Any one agreement that names the project is enough.
+    const other = { ...agreement, project: "other" }
+    expect(send({ ...vertex, url: pinned, attestations: [other, agreement] })).toEqual({ body: vertex.body })
+    expect(send({ ...vertex, url: pinned, attestations: [other] })).toEqual({ refusal: "account-mismatch" })
+    const azure = {
+      kind: "attested-provider" as const,
+      npm: "@ai-sdk/azure",
+      modelID: "review-deployment",
+      url: "https://beta.openai.azure.com/openai/v1/responses",
+      body: JSON.stringify({ model: "review-deployment", input: [] }),
+    }
+    const resource = { id: "azure", operator: "Microsoft", project: "beta" }
+    expect(send({ ...azure, attestations: [resource] })).toEqual({
+      body: JSON.stringify({ model: "review-deployment", input: [], store: false }),
+    })
+    expect(send({ ...azure, attestations: [{ ...resource, project: "gamma" }] })).toEqual({
+      refusal: "account-mismatch",
+    })
+    // On this computer nothing pins an account, as before.
+    expect(
+      send({ ...vertex, kind: "loopback", url: "http://127.0.0.1:1234/v1/publishers/google/models/x:generateContent" }),
+    ).toEqual({
+      body: vertex.body,
     })
   })
 

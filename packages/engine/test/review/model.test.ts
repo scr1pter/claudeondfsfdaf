@@ -133,6 +133,7 @@ const services = (setup: Setup) =>
           options: setup.options?.[providerID] ?? {},
           models: {},
         }),
+      origins: () => Effect.succeed({}),
       getModel: (providerID, modelID) => {
         setup.asked?.push(`${providerID}/${modelID}`)
         const found = MODELS.find((item) => item.providerID === providerID && item.id === modelID)
