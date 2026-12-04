@@ -35,7 +35,7 @@ const setLocal = (block?: ConfigLocalV1.Info) => {
 }
 afterEach(() => {
   setLocal()
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
 })
 
 const reach = Effect.fn("McpOfflineTest.reach")(function* (web: "ask" | "none") {

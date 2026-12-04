@@ -208,7 +208,7 @@ describe("tool.lsp", () => {
               rmSync(local, { force: true })
               Config.refreshLocal()
               Config.confirmLocal()
-              rmSync(Config.localConfirmedFile(), { force: true })
+              Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
             }),
         )
         const empty = mkdtempSync(path.join(os.tmpdir(), "vector-no-bwrap-"))

@@ -359,12 +359,13 @@ export const TerminalTool = Tool.define<
           params,
           `Vector did not open the terminal: ${Shell.name(shell)} cannot pass one of the arguments literally. Run the command line instead.`,
         )
-      // A terminal runs outside the shell sandbox: with it on, that is asked after the refusals, before the shell asks.
+      // A terminal runs outside the shell sandbox: with it on, or with Vector Local on where there is one, that is asked
+      // after the refusals, before the shell asks.
       const scan = yield* permission.ask(ctx, {
         command: line,
         cwd,
         shell,
-        ...(Sandbox.sandboxEnabled() ? { first: unsandboxed(line || shell) } : {}),
+        ...(Sandbox.sandboxEnabled() || Sandbox.localSandbox() ? { first: unsandboxed(line || shell) } : {}),
       })
       const extra = yield* plugin.trigger(
         "shell.env",

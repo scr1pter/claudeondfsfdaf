@@ -1170,7 +1170,7 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     } finally {
       await rm(managedDirectory, { force: true, recursive: true })
       restore()
-      await rm(Config.localConfirmedFile(), { force: true })
+      await Promise.all(Config.localConfirmedFiles().map((copy) => rm(copy, { force: true })))
       Config.refreshLocal()
       Config.confirmLocal()
       if (agent !== undefined) process.env.VECTOR_AGENT_SESSION = agent
@@ -1295,7 +1295,7 @@ describe("POST /experimental/worktree/unattended (EV-13)", () => {
     } finally {
       await rm(managedDirectory, { force: true, recursive: true })
       restore()
-      await rm(Config.localConfirmedFile(), { force: true })
+      await Promise.all(Config.localConfirmedFiles().map((copy) => rm(copy, { force: true })))
       // Removing the company's policy loosens Vector Local, which waits for the owner; the owner here says yes.
       Config.refreshLocal()
       Config.confirmLocal()

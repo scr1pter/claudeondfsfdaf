@@ -592,7 +592,7 @@ const serverList = <A, E, R>(
         rmSync(managedDirectory, { recursive: true, force: true })
         restore?.()
         apply()
-        rmSync(Config.localConfirmedFile(), { force: true })
+        Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
       }),
   )
 }

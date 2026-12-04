@@ -1206,6 +1206,13 @@ const UNREAD_NETWORK_REASON =
 const RECALLED_SUMMARY =
   "Run a terminal line Vector cannot read: the shell may have recalled it from its history or completed part of it. It may run a Vercel or Supabase command with the command-line tool's own login, outside Vector Cloud."
 
+// What the sandbox a command runs in limits, for the agent: Web access None's or an unattended session's, or Vector
+// Local's own while it is on and this computer has a sandbox.
+function sandboxNotice(offline: Sandbox.Offline | undefined) {
+  if (offline) return offline.type === "refused" ? undefined : offline.notice
+  return Sandbox.localSandbox() && !ProcessIsolation.required() ? Sandbox.LOCAL_NOTICE : undefined
+}
+
 // Whether Vector Local is on with Web access None, which it also is while the policy is still being resolved.
 function webNone() {
   const policy = Egress.policy()
@@ -1243,7 +1250,10 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
     })
   }
 
-  if (Sandbox.sandboxEnabled() && !ProcessIsolation.required()) {
+  // While Vector Local is on, every command goes through the sandbox where this computer has one, so it cannot write
+  // what decides Vector Local (Sandbox.localSandbox). Where there is none it runs as before, and the engine notices a
+  // deleted saved copy of the confirmed block instead (Config).
+  if ((Sandbox.sandboxEnabled() || Sandbox.localSandbox()) && !ProcessIsolation.required()) {
     const wrapped = Sandbox.wrapCommand({ shell, command, cwd, env, workspaceRoot })
     yield* Effect.logInfo("shell tool sandbox", {
       sandboxed: wrapped.sandboxed,
@@ -1252,7 +1262,8 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
       cwd,
       ...(wrapped.reason ? { reason: wrapped.reason } : {}),
     })
-    if (!wrapped.sandboxed) {
+    // Only the user's own shell sandbox asks to run a command it could not wrap; Vector Local's runs it as before.
+    if (!wrapped.sandboxed && Sandbox.sandboxEnabled()) {
       yield* ctx.ask({
         permission: "unsandboxed_shell",
         patterns: [process.platform],
@@ -1991,8 +2002,8 @@ export const ShellTool = Tool.define(
       })
 
       const offline = input.unattended ? Sandbox.unattended(input) : webNone() ? Sandbox.offline(input) : undefined
-      const notice = offline && offline.type !== "refused" ? offline.notice : undefined
-      // The first command of a session with Web access None says what the sandbox limits, before its own output.
+      const notice = sandboxNotice(offline)
+      // The first command of a session in Vector Local's sandbox says what it limits, before its own output.
       const first = notice !== undefined && !told.has(ctx.sessionID)
       if (first) told.add(ctx.sessionID)
 
@@ -2183,7 +2194,7 @@ export const ShellTool = Tool.define(
       shells: ShellJobs.Interface,
     ) {
       const offline = input.unattended ? Sandbox.unattended(input) : webNone() ? Sandbox.offline(input) : undefined
-      const notice = offline && offline.type !== "refused" ? offline.notice : undefined
+      const notice = sandboxNotice(offline)
       const first = notice !== undefined && !told.has(ctx.sessionID)
       if (first) told.add(ctx.sessionID)
       const spawned = yield* cmd(input.shell, input.command, input.cwd, input.env, input.workspaceRoot, ctx, offline)

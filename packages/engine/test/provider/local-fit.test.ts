@@ -643,7 +643,7 @@ it.live(
             Effect.sync(() => {
               rmSync(globalFile, { force: true })
               rmSync(managedDirectory, { recursive: true, force: true })
-              rmSync(Config.localConfirmedFile(), { force: true })
+              Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
               Config.refreshLocal()
               Config.confirmLocal()
             }),
@@ -892,7 +892,7 @@ function listed<A, E, R>(origins: readonly string[], body: () => Effect.Effect<A
       Effect.sync(() => {
         rmSync(file, { force: true })
         apply()
-        rmSync(Config.localConfirmedFile(), { force: true })
+        Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
       }),
   )
 }

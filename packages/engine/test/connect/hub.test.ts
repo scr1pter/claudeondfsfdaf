@@ -369,7 +369,7 @@ const withLocal = <A, E, R>(body: Effect.Effect<A, E, R>) => {
         if (before === undefined) rmSync(file, { force: true })
         else writeFileSync(file, before)
         apply()
-        rmSync(Config.localConfirmedFile(), { force: true })
+        Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
       }),
   )
 }

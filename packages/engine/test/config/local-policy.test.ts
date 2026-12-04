@@ -89,7 +89,7 @@ afterEach(() => {
     else process.env[key] = saved[key]
   })
   rmSync(globalFile, { force: true })
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   rmSync(managedDirectory, { recursive: true, force: true })
   // Removing a test's config can loosen Vector Local, which waits for the owner; the owner here says yes.
   Config.refreshLocal()
@@ -845,7 +845,30 @@ describe("loosening edits wait for the owner", () => {
     ])
   }, 30_000)
 
-  test("at start, a missing or unreadable copy counts as the user's block at start, so starting without it applies a held edit", async () => {
+  test("at start, one copy missing, garbled or changed on its own still holds the edit", async () => {
+    writeGlobal({ enabled: true, endpoints: [SERVER] })
+    Config.refreshLocal()
+    writeGlobal({ enabled: true, endpoints: [SERVER, GPU_BOX], allow: [CATALOG] })
+    const held = [`adds the model server ${GPU_BOX}`, "allows catalog for any host"]
+    expect((await start(process.env)).pending).toEqual(held)
+    const [copy, second] = Config.localConfirmedFiles()
+    const saved = readFileSync(copy, "utf8")
+    expect(readFileSync(second, "utf8")).toBe(saved)
+    // One copy deleted, garbled, or rewritten to list what the config adds: the other still holds the edit.
+    for (const file of [copy, second])
+      for (const text of [
+        undefined,
+        "garbage",
+        JSON.stringify({ local: { enabled: true, endpoints: [SERVER, GPU_BOX], allow: [CATALOG] } }),
+      ]) {
+        rmSync(file, { force: true })
+        if (text) writeFileSync(file, text)
+        expect((await start(process.env)).pending).toEqual(held)
+        writeFileSync(file, saved)
+      }
+  }, 60_000)
+
+  test("at start, with neither copy readable the user's block is the one in effect", async () => {
     writeGlobal({ enabled: true, endpoints: [SERVER] })
     Config.refreshLocal()
     writeGlobal({ enabled: true, endpoints: [SERVER, GPU_BOX], allow: [CATALOG] })
@@ -853,10 +876,12 @@ describe("loosening edits wait for the owner", () => {
       `adds the model server ${GPU_BOX}`,
       "allows catalog for any host",
     ])
-    // What the held change tells the owner to do, with Vector Local on through the user's config or the environment.
-    for (const copy of [undefined, "garbage", JSON.stringify({ local: { enabled: "yes" } })]) {
-      rmSync(Config.localConfirmedFile(), { force: true })
-      if (copy) writeFileSync(Config.localConfirmedFile(), copy)
+    // As on a first start, with Vector Local on through the user's config or the environment.
+    for (const text of [undefined, "garbage", JSON.stringify({ local: { enabled: "yes" } })]) {
+      Config.localConfirmedFiles().forEach((file) => {
+        rmSync(file, { force: true })
+        if (text) writeFileSync(file, text)
+      })
       const next = await start({ ...process.env, VECTOR_LOCAL: "1" })
       expect(next.policy).toMatchObject({
         enabled: true,
@@ -869,6 +894,41 @@ describe("loosening edits wait for the owner", () => {
       expect(next.pending).toBe(null)
     }
   }, 60_000)
+
+  test("a deleted copy plus enabled:false stays held", async () => {
+    writeGlobal({ enabled: true, web: "network", endpoints: [SERVER] })
+    Config.refreshLocal()
+    // What a command could do where no sandbox keeps it from the state folder: remove the copy there and turn Vector
+    // Local off in the user's config, while Vector is closed.
+    rmSync(Config.localConfirmedFile())
+    writeGlobal({ enabled: false })
+    const next = await start(process.env)
+    expect(next.policy).toMatchObject({ enabled: true, web: "network" })
+    expect(next.pending).toEqual(["turns Vector Local off"])
+    // That start wrote the deleted copy again, so the start after it holds the edit too.
+    expect(JSON.parse(readFileSync(Config.localConfirmedFile(), "utf8")).local).toMatchObject({
+      enabled: true,
+      web: "network",
+    })
+    expect((await start(process.env)).pending).toEqual(["turns Vector Local off"])
+  }, 60_000)
+
+  test("a copy deleted while Vector runs is written again at once", async () => {
+    writeGlobal({ enabled: true, web: "network", endpoints: [SERVER] })
+    Config.refreshLocal()
+    const stop = Config.watchLocal()
+    try {
+      for (const file of Config.localConfirmedFiles()) {
+        const saved = readFileSync(file, "utf8")
+        rmSync(file)
+        const deadline = Date.now() + 5_000
+        while (!existsSync(file) && Date.now() < deadline) await Bun.sleep(25)
+        expect(readFileSync(file, "utf8")).toBe(saved)
+      }
+    } finally {
+      stop()
+    }
+  })
 
   test("under the agent marker the copy is never read, so the user's config only tightens the floor", async () => {
     writeGlobal({ endpoints: [GPU_BOX], allow: [CATALOG] })
@@ -911,6 +971,11 @@ describe("loosening edits wait for the owner", () => {
     writeGlobal({ enabled: false })
     expect(Config.refreshLocal()).toMatchObject({ enabled: true, web: "network" })
     expect(Config.localPending()?.changes).toEqual(["turns Vector Local off"])
+    // The deleted copy is written again, with Vector Local still on.
+    expect(JSON.parse(readFileSync(Config.localConfirmedFile(), "utf8")).local).toMatchObject({
+      enabled: true,
+      web: "network",
+    })
     writeFileSync(Config.localConfirmedFile(), "garbage")
     // The held edit took the server off the list, which applied, so listing it again waits too.
     writeGlobal({ enabled: true, web: "ask", endpoints: [SERVER], allow: [GITHUB] })

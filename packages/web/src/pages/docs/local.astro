@@ -76,6 +76,13 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             loosen Vector Local. Apply it?</em> A Vector that an agent or Vector's own terminal started cannot loosen it
             at all.
           </p>
+          <p>
+            While Vector Local is on, the agent's shell commands run in Vector's sandbox on macOS, and on Linux with
+            bubblewrap, so they cannot change Vector's config, its record of what you confirmed, or company policy.
+            Vector keeps two copies of that record and writes back one that is removed, so a removed copy never turns
+            Vector Local off. On Windows, and on Linux without bubblewrap, shell commands run without the sandbox as
+            before.
+          </p>
 
           <h2 id="servers">Model servers</h2>
           <p>

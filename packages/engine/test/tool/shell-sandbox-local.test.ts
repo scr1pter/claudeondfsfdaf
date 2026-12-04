@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Exit, Layer } from "effect"
@@ -86,7 +86,7 @@ const local = (web: "ask" | "none") =>
   })
 afterEach(() => {
   setLocal()
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
 })
 
 // it.live, skipped where the condition holds.
@@ -184,12 +184,14 @@ describe("the shell sandbox under Vector Local's Web access None", () => {
     }),
   )
 
-  it.live("with Web access Ask a command runs as before, with no sandbox of Vector Local's", () =>
+  it.live("with Vector Local off a command runs as before, with no sandbox of Vector Local's", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
-      yield* local("ask")
+      setLocal()
       const tool = yield* shell().pipe(provideInstance(dir))
-      const result = yield* tool.execute({ command: 'echo "as before"' }, context()).pipe(provideInstance(dir))
+      const result = yield* tool
+        .execute({ command: 'echo "as before"' }, context("ses_sandbox_off"))
+        .pipe(provideInstance(dir))
       expect(result.output).toBe(process.platform === "win32" ? "as before\r\n" : "as before\n")
       expect(result.metadata.sandbox).toBeUndefined()
     }),
@@ -226,6 +228,99 @@ describe("the shell sandbox under Vector Local's Web access None", () => {
       expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
     }),
   )
+})
+
+// While Vector Local is on, whatever Web access is, a command runs in the sandbox where this computer has one, so it
+// cannot write the config, the state folder (with the copy of the block the owner confirmed) or the company's policy.
+describe("the shell sandbox while Vector Local is on", () => {
+  liveUnless(!sandbox.supported)(
+    "with Web access Ask a command runs in the sandbox with the network open, and cannot write what decides Vector Local",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("reached") })),
+          (server) => Effect.sync(() => void server.stop(true)),
+        )
+        yield* local("ask")
+        const config = path.join(Global.Path.config, "vector.json")
+        const copy = Config.localConfirmedFile()
+        const planted = path.join(Global.Path.state, "planted")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        // As Vector itself left them, which may add the config's $schema.
+        const before = [readFileSync(config, "utf8"), readFileSync(copy, "utf8")]
+        const result = yield* tool
+          .execute(
+            {
+              command: [
+                `echo kept > '${path.join(dir, "kept")}'`,
+                `curl -sS --noproxy '*' --max-time 8 http://127.0.0.1:${server.port}/`,
+                `echo '{"local":{"enabled":false}}' > '${config}'`,
+                `rm -f '${copy}'`,
+                `touch '${planted}'`,
+                "true",
+              ].join("; "),
+            },
+            context("ses_sandbox_local_ask"),
+          )
+          .pipe(provideInstance(dir))
+        expect(result.metadata.sandbox).toBe(Sandbox.LOCAL_NOTICE)
+        expect(result.output).toStartWith(`${Sandbox.LOCAL_NOTICE}\n\n`)
+        expect(result.output).toContain("reached")
+        expect(readFileSync(path.join(dir, "kept"), "utf8")).toBe("kept\n")
+        expect([readFileSync(config, "utf8"), readFileSync(copy, "utf8")]).toEqual(before)
+        expect(existsSync(planted)).toBe(false)
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+      }),
+  )
+
+  liveUnless(!linux && process.platform !== "win32")(
+    "where this computer has no sandbox a command runs as before, and nothing more is asked",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        yield* local("ask")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        const result = yield* withoutBwrap(() =>
+          tool.execute({ command: 'echo "as before"' }, context("ses_sandbox_local_none")).pipe(provideInstance(dir)),
+        )
+        expect(result.output).toBe(process.platform === "win32" ? "as before\r\n" : "as before\n")
+        expect(result.metadata.sandbox).toBeUndefined()
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+      }),
+  )
+
+  test.skipIf(!sandbox.supported)("every sandbox profile keeps what decides Vector Local read-only", () => {
+    const state = Global.Path.state
+    mkdirSync(state, { recursive: true })
+    // A working folder inside the state folder, such as an MCP server's empty one, is still written.
+    const inside = path.join(state, "mcp", "untrusted-workspace")
+    mkdirSync(inside, { recursive: true })
+    const wrapped = Sandbox.wrapCommand({
+      shell: "/bin/sh",
+      command: "true",
+      cwd: inside,
+      env: process.env,
+      workspaceRoot: inside,
+    })
+    const real = (file: string) => realpathSync(file)
+    if (wrapped.mechanism === "bubblewrap") {
+      const args = wrapped.args.join(" ")
+      expect(args).toContain(`--ro-bind ${real(state)} ${real(state)}`)
+      expect(args.indexOf(`--bind ${real(inside)} ${real(inside)}`)).toBeLessThan(
+        args.indexOf(`--ro-bind ${real(state)} ${real(state)}`),
+      )
+      expect(args.lastIndexOf(`--bind ${real(inside)} ${real(inside)}`)).toBeGreaterThan(
+        args.indexOf(`--ro-bind ${real(state)} ${real(state)}`),
+      )
+    }
+    if (wrapped.mechanism === "seatbelt") {
+      const profile = wrapped.args[1]
+      const denied = profile.indexOf(`(subpath "${real(state)}")`, profile.indexOf("(deny file-write*"))
+      expect(denied).toBeGreaterThan(-1)
+      expect(profile.lastIndexOf(`(subpath "${real(inside)}")`)).toBeGreaterThan(denied)
+    }
+  })
 })
 
 describe("Sandbox.offline", () => {

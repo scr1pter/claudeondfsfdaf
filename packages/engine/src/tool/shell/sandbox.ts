@@ -6,9 +6,12 @@ import os from "node:os"
 import path from "node:path"
 
 import { AGENT_MARKER } from "@vectordevai/core/child-environment"
+import { ConfigManaged } from "@vectordevai/core/config/managed"
+import { Flag } from "@vectordevai/core/flag/flag"
 import { legacyName } from "@vectordevai/core/flag/legacy"
 import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
 import { lazy } from "@/util/lazy"
@@ -171,11 +174,14 @@ export function seatbeltProfile(input: {
   writable: readonly string[]
   denyRead: readonly string[]
   denyWrite?: readonly string[]
+  /** Writable folders inside a denyWrite folder, which stay writable. */
+  rewritable?: readonly string[]
   allowNetwork: boolean
 }) {
   const writable = Array.from(new Set(input.writable)).filter(Boolean)
   const denyRead = Array.from(new Set(input.denyRead)).filter(Boolean)
   const denyWrite = Array.from(new Set([...denyRead, ...(input.denyWrite ?? [])])).filter(Boolean)
+  const rewritable = Array.from(new Set(input.rewritable ?? [])).filter(Boolean)
 
   return [
     "(version 1)",
@@ -209,6 +215,11 @@ export function seatbeltProfile(input: {
     // write here overrides that grant without revoking the parent cache.
     ...(denyWrite.length > 0
       ? ["(deny file-write*", ...denyWrite.map((file) => `  (subpath ${literal(file)})`), ")"]
+      : []),
+    // A working folder inside a folder no command may write, such as an MCP server's empty folder inside Vector's
+    // state folder, is still written.
+    ...(rewritable.length > 0
+      ? ["(allow file-write*", ...rewritable.map((file) => `  (subpath ${literal(file)})`), ")"]
       : []),
     ...(denyRead.length > 0
       ? ["(deny file-read*", ...denyRead.map((file) => `  (subpath ${literal(file)})`), ")"]
@@ -246,6 +257,7 @@ const PROXY_VARIABLES = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY"]
 // Linux without bubblewrap.
 const WINDOWS_REASON = "Windows has no such sandbox"
 const WRITES = "they can write only in this repository, the working folder, temporary folders and package caches"
+export const LOCAL_NOTICE = `Vector Local is on, so the commands the agent runs go through Vector's sandbox: ${WRITES}, and never in Vector's own config, state or company policy.`
 export const OFFLINE_NOTICE: Record<"seatbelt" | "bubblewrap", string> = {
   seatbelt: `Vector Local's Web access is None, so the commands the agent runs go through Vector's sandbox: they can reach servers on this computer only, and ${WRITES}.`,
   bubblewrap: `Vector Local's Web access is None, so the commands the agent runs go through Vector's sandbox: they reach no network, not even servers on this computer, and ${WRITES}.`,
@@ -311,6 +323,15 @@ export function offlineProgram(
 export function offlineRefusal(platform: NodeJS.Platform = process.platform, program?: string) {
   const missing = offlineUnavailable(platform)
   return missing === undefined ? undefined : refusal(platform, missing, program)
+}
+
+/**
+ * Whether every shell command runs in the sandbox because Vector Local is on and this computer has one: then a command
+ * cannot write what decides Vector Local (localProtected), whatever Web access is. Where there is none, commands run
+ * as before.
+ */
+export function localSandbox(platform: NodeJS.Platform = process.platform) {
+  return Egress.policy().enabled && sandboxAvailability(platform).supported
 }
 
 // The sandbox's own why there is no sandbox to run a command in, or undefined where there is one.
@@ -806,6 +827,9 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
           ]
     ).filter((file) => file !== "/")
     if (workspace && !writable.length) return unwrapped("the folder the command may write is the root folder")
+    // Workspace mode already writes only the checkout.
+    const protect = workspace ? [] : localProtected()
+    const rewritable = writable.filter((file) => protect.some((folder) => containsPath(file, folder)))
     const denyRead = [
       ...SECRETS.map((entry) => canonical(path.join(home, entry))),
       ...cargoCredentialPaths(home),
@@ -822,7 +846,8 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
               ? writable
               : [...writable, "/tmp", "/private/tmp", "/var/folders", "/private/var/folders"],
             denyRead: [...denyRead, "/Library/Keychains"],
-            denyWrite: git.readonly,
+            denyWrite: [...git.readonly, ...protect],
+            rewritable,
             allowNetwork,
           }),
           input.shell,
@@ -876,6 +901,9 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
         ...(allowNetwork || workspace || !fs.existsSync(RESOLVER) ? [] : ["--tmpfs", RESOLVER]),
         ...writable.filter(fs.existsSync).flatMap((file) => ["--bind", file, file]),
         ...git.readonly.filter(fs.existsSync).flatMap((file) => ["--ro-bind", file, file]),
+        // What decides Vector Local is read-only, except a working folder inside it, bound again on top.
+        ...protect.filter(fs.existsSync).flatMap((file) => ["--ro-bind", file, file]),
+        ...rewritable.filter(fs.existsSync).flatMap((file) => ["--bind", file, file]),
         // bwrap has no read filter, so covering the path is how a secret gets
         // hidden. A tmpfs only mounts over a directory, so a secret that is a
         // plain file (.netrc, .docker/config.json) gets /dev/null bound over it
@@ -948,6 +976,16 @@ function containsPath(file: string, directory: string) {
 
 function containsOrSame(file: string, directory: string) {
   return file === directory || containsPath(file, directory)
+}
+
+// What decides Vector Local, which no command in the sandbox may write: the user's config folder, Vector's state folder
+// (which holds the copy of the block the owner last confirmed), the company's policy folders and the desktop app's
+// config folder.
+function localProtected() {
+  const desktop = Flag.VECTOR_CLIENT === "desktop" ? Flag.VECTOR_AGENT_CONFIG_DIR : undefined
+  return [Global.Path.config, Global.Path.state, ...ConfigManaged.directories(), ...(desktop ? [desktop] : [])].map(
+    canonical,
+  )
 }
 
 // The runtime folders hold the host's sockets (D-Bus, Docker, Podman, containerd, snapd, the user's session bus), and a
