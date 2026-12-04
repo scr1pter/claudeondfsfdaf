@@ -1118,7 +1118,9 @@ const layer: Layer.Layer<
         yield* events.publish(SessionV1.Event.Updated, {
           sessionID,
           info: next,
-          ...(info.time?.archived === null ? { unarchived: true as const } : {}),
+          // Only an update that takes an archived session out of the archive says so: the app counts the session back
+          // into its list total on this flag.
+          ...(info.time?.archived === null && current.time.archived !== undefined ? { unarchived: true as const } : {}),
         })
       })
 
