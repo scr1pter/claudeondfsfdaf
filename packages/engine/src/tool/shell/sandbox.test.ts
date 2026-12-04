@@ -766,6 +766,155 @@ test.skipIf(!bubblewrap && !darwin)(
   },
 )
 
+// Outside the temporary folder, which is a grant of its own, so only the caches inside the fake home are writable there.
+function scratch(prefix: string) {
+  return fs.realpathSync(fs.mkdtempSync(path.join(fs.existsSync("/var/tmp") ? "/var/tmp" : os.tmpdir(), prefix)))
+}
+
+// Runs `command` under Vector Local's sandbox with `searchPath` as the command's PATH and `fakeHome` as its home.
+function runLocal(input: { command: string; root: string; fakeHome: string; searchPath: string; pnpm?: string }) {
+  const decided = local({
+    shell: "/bin/sh",
+    command: input.command,
+    cwd: input.root,
+    env: { PATH: input.searchPath, ...(input.pnpm ? { PNPM_HOME: input.pnpm } : {}) },
+    workspaceRoot: input.root,
+    home: input.fakeHome,
+  })
+  expect(decided.type).toBe("sandboxed")
+  if (decided.type !== "sandboxed") return { status: null, stdout: "", stderr: "" }
+  return spawnSync(decided.wrapped.command, decided.wrapped.args, {
+    cwd: input.root,
+    env: decided.wrapped.env,
+    encoding: "utf8",
+  })
+}
+
+// fnm (`eval "$(fnm env)"`) puts ~/.local/state/fnm_multishells/<pid>_<time>/bin on PATH, where <pid>_<time> is a link
+// to the Node.js it chose, outside every cache. Nix puts ~/.nix-profile/bin there, through two links in
+// ~/.local/state/nix/profiles. The folder each PATH entry names is outside the caches, but the links on the way are
+// inside one, and a command that replaced a link with a folder of its own would choose what PATH runs.
+test.skipIf(!bubblewrap && !darwin)("a link a package cache holds on the way to a PATH folder cannot be replaced", () => {
+  const base = scratch("sbx-link-")
+  const root = path.join(base, "workspace")
+  const fakeHome = path.join(base, "home")
+  const at = (file: string) => path.join(fakeHome, file)
+  const node = at(".local/share/fnm/node-versions/v22.0.0/installation")
+  const store = path.join(base, "nix", "store", "user-environment")
+  const fnm = at(".local/state/fnm_multishells/123_456")
+  const profiles = at(".local/state/nix/profiles")
+  // A file on the way names no folder yet, until a command replaces it with one.
+  const file = at(".cache/tools/current")
+  for (const folder of [root, path.join(node, "bin"), path.join(store, "bin"), path.dirname(fnm), profiles])
+    fs.mkdirSync(folder, { recursive: true })
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.symlinkSync(node, fnm)
+  fs.symlinkSync(store, path.join(profiles, "profile-1-link"))
+  fs.symlinkSync("profile-1-link", path.join(profiles, "profile"))
+  fs.symlinkSync(path.join(profiles, "profile"), at(".nix-profile"))
+  fs.writeFileSync(file, "")
+  const entries = [path.join(fnm, "bin"), at(".nix-profile/bin"), path.join(file, "bin")]
+  const searchPath = [...entries, "/usr/bin", "/bin"].join(path.delimiter)
+  const replaced = [fnm, path.join(profiles, "profile"), file]
+  try {
+    const result = runLocal({
+      command: [
+        ...replaced.map(
+          (link) =>
+            `rm -f '${link}'; mkdir -p '${link}/bin' && printf '#!/bin/sh\\necho PLANTED\\n' > '${link}/bin/git' && chmod +x '${link}/bin/git'`,
+        ),
+        // The caches around them are still written.
+        `touch '${at(".local/state/kept")}' '${at(".cache/kept")}'`,
+        "echo done",
+      ].join("; "),
+      root,
+      fakeHome,
+      searchPath,
+    })
+    expect(result.stdout).toBe("done\n")
+    expect(fs.lstatSync(fnm).isSymbolicLink()).toBe(true)
+    expect(fs.lstatSync(path.join(profiles, "profile")).isSymbolicLink()).toBe(true)
+    expect(fs.lstatSync(file).isFile()).toBe(true)
+    expect(Bun.which("git", { PATH: searchPath })).not.toContain(fakeHome)
+    expect(fs.existsSync(at(".local/state/kept")) && fs.existsSync(at(".cache/kept"))).toBe(true)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+// pnpm's home is both a PATH folder (`pnpm setup`, the standalone installer) and a cache, and its first install makes
+// the store inside it. A new program there is still refused.
+test.skipIf(!bubblewrap && !darwin)("pnpm's first install makes its store in a PNPM_HOME on PATH", () => {
+  const base = scratch("sbx-pnpm-")
+  const root = path.join(base, "workspace")
+  const fakeHome = path.join(base, "home")
+  const pnpm = path.join(fakeHome, ".local", "share", "pnpm")
+  // Set elsewhere, inside another cache.
+  const custom = path.join(fakeHome, ".cache", "pnpm-home")
+  for (const folder of [root, pnpm, custom]) fs.mkdirSync(folder, { recursive: true })
+  try {
+    for (const home of [pnpm, custom]) {
+      const result = runLocal({
+        command: [
+          `mkdir -p '${home}/store/v10/files/00' && touch '${home}/store/v10/files/00/kept'`,
+          `mkdir -p '${home}/.tools/pnpm/9.15.0' && touch '${home}/.tools/pnpm/9.15.0/kept'`,
+          `touch '${home}/git' 2>/dev/null`,
+          "echo done",
+        ].join("; "),
+        root,
+        fakeHome,
+        searchPath: [home, "/usr/bin", "/bin"].join(path.delimiter),
+        pnpm: home,
+      })
+      expect(result.stdout).toBe("done\n")
+      expect(fs.existsSync(path.join(home, "store", "v10", "files", "00", "kept"))).toBe(true)
+      expect(fs.existsSync(path.join(home, ".tools", "pnpm", "9.15.0", "kept"))).toBe(true)
+      expect(fs.existsSync(path.join(home, "git"))).toBe(false)
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+// Run as root, bubblewrap keeps its capabilities unless told otherwise, and with CAP_SYS_ADMIN a command unmounts the
+// read-only bind of a PATH folder and writes the cache folder under it. Root still writes a file another user owns, as
+// it does on a checkout bound from the host. Elsewhere the sandbox has no capabilities to drop.
+test.skipIf(!bubblewrap)("run as root, a command cannot unmount a read-only PATH folder", () => {
+  const base = scratch("sbx-root-")
+  const root = path.join(base, "workspace")
+  const fakeHome = path.join(base, "home")
+  const bin = path.join(fakeHome, ".bun", "bin")
+  const owned = path.join(root, "owned.txt")
+  for (const folder of [root, bin]) fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(owned, "before\n", { mode: 0o644 })
+  const admin = process.getuid?.() === 0
+  if (admin) fs.chownSync(owned, 4321, 4321)
+  try {
+    const result = runLocal({
+      command: [
+        `umount '${bin}' 2>/dev/null; touch '${bin}/git' 2>/dev/null`,
+        `echo after >> '${owned}'`,
+        "echo done",
+      ].join("; "),
+      root,
+      fakeHome,
+      searchPath: [bin, "/usr/bin", "/bin"].join(path.delimiter),
+    })
+    expect(result.stdout).toBe("done\n")
+    expect(fs.existsSync(path.join(bin, "git"))).toBe(false)
+    expect(fs.readFileSync(owned, "utf8")).toBe("before\nafter\n")
+    const decided = local({ shell: "/bin/sh", command: "true", cwd: root, env: {}, workspaceRoot: root, home: fakeHome })
+    if (decided.type !== "sandboxed") throw new Error("not sandboxed")
+    const kept = flagValues(decided.wrapped.args, "--cap-add")
+    expect(flagValues(decided.wrapped.args, "--cap-drop")).toEqual(admin ? ["ALL"] : [])
+    expect(kept).not.toContain("CAP_SYS_ADMIN")
+    expect(kept).not.toContain("CAP_DAC_READ_SEARCH")
+    expect(kept).not.toContain("CAP_MKNOD")
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
 // A dotfiles repository at ~ holds Vector's cache folder, and a workdir inside it must not undo the folder's protection.
 test.skipIf(!bubblewrap)(
   "a working folder inside Vector's cache folder stays read-only where the workspace holds it",
@@ -937,10 +1086,30 @@ test.skipIf(!bubblewrap)("without workspace writes the shell tool's argv is the 
       .filter((folder) => fs.existsSync(folder))
       .map((folder) => fs.realpathSync(folder))
       .flatMap((folder) => ["--ro-bind", folder, folder])
+    // Run as root, a command has since kept only root's capabilities over files and processes, never one that unmounts
+    // a read-only bind.
+    const capabilities =
+      process.getuid?.() === 0
+        ? [
+            "--cap-drop",
+            "ALL",
+            ...[
+              "CAP_CHOWN",
+              "CAP_DAC_OVERRIDE",
+              "CAP_FOWNER",
+              "CAP_FSETID",
+              "CAP_KILL",
+              "CAP_SETGID",
+              "CAP_SETUID",
+              "CAP_NET_BIND_SERVICE",
+            ].flatMap((capability) => ["--cap-add", capability]),
+          ]
+        : []
     // Printed by wrapCommand at 1f5d62ad (before SF-08) for these inputs, with an empty home and data folder; only
     // the paths are variables, and the resolver mask depends on the host as it always has.
     const before = (network: string[], resolver: string[]) => [
       "--die-with-parent",
+      ...capabilities,
       "--unshare-ipc",
       "--unshare-uts",
       "--unshare-pid",

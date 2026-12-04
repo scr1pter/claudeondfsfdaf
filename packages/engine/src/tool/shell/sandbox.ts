@@ -249,6 +249,26 @@ const OFFLINE_NETWORK = [
   '(allow network-bind network-inbound (local ip "localhost:*"))',
 ]
 
+// What a command keeps of root's capabilities when Vector runs as root (a devcontainer, Docker) outside workspace mode:
+// overriding file ownership and permissions, as root does on a checkout another user owns, changing its own user, and
+// signalling and serving as root does. Never CAP_SYS_ADMIN, which unmounts the read-only binds, CAP_DAC_READ_SEARCH,
+// whose open_by_handle_at reaches a file under one through a writable mount of the same file system, or CAP_MKNOD,
+// which makes a device node for the disk itself.
+const ROOT_CAPABILITIES = [
+  "--cap-drop",
+  "ALL",
+  ...[
+    "CAP_CHOWN",
+    "CAP_DAC_OVERRIDE",
+    "CAP_FOWNER",
+    "CAP_FSETID",
+    "CAP_KILL",
+    "CAP_SETGID",
+    "CAP_SETUID",
+    "CAP_NET_BIND_SERVICE",
+  ].flatMap((capability) => ["--cap-add", capability]),
+]
+
 // Where systemd-resolved listens on Linux. A sandbox without network hides it, so a name lookup cannot go through the
 // host's resolver, whose own connections are outside the sandbox.
 const RESOLVER = "/run/systemd/resolve"
@@ -970,6 +990,8 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
           (folder) => root === "/" || !containsOrSame(folder, root),
         )
     // Their subfolders stay writable: PATH looks only in the folder itself, and pnpm keeps its store inside PNPM_HOME.
+    // Those pnpm makes on first use are made now, so a first install finds them to write in.
+    firstUseFolders(programs, home, [process.env, input.env])
     const reopened = reopenedFolders(programs, [...protect, ...git.readonly, ...denyRead])
 
     if (availability.mechanism === "seatbelt") {
@@ -1008,13 +1030,15 @@ function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapp
       command: bwrap,
       args: [
         "--die-with-parent",
-        // Run as root (a container), bwrap would keep its capabilities, and a command could remount the root writable.
+        // Run as root (a container), bwrap would keep its capabilities, and a command could unmount or remount any
+        // read-only bind (a PATH folder, Vector's config) and write the folder under it. Workspace mode drops them
+        // all; otherwise root keeps only those over file ownership and processes (ROOT_CAPABILITIES).
         // No --new-session here: bwrap's namespace init must stay in the caller's process group, whose one SIGKILL then
         // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). Review checks and the shell
         // tool (for its own sandbox, Vector Local's, Web access None and unattended commands) start bwrap detached, in
         // a session of its own with no controlling terminal, so the command shares no terminal anyway. The MCP servers
         // and language servers offlineProgram wraps start attached, so it puts --new-session in front itself.
-        ...(workspace ? ["--cap-drop", "ALL"] : []),
+        ...(workspace ? ["--cap-drop", "ALL"] : process.getuid?.() === 0 ? ROOT_CAPABILITIES : []),
         "--unshare-ipc",
         "--unshare-uts",
         "--unshare-pid",
@@ -1152,15 +1176,76 @@ function localProtected() {
   ].map(canonical)
 }
 
-// The PATH folders inside or equal to one of `grants`, by canonical path, with those not made yet: a command could make
-// one and fill it.
+// The folders inside or equal to one of `grants` that decide what a PATH entry runs, by real path: the folder it names,
+// made or not (a command could make one and fill it), and the folder holding each link or file on the way to it. A link
+// in a cache is one a command could replace with a folder of its own, as with fnm's ~/.local/state/fnm_multishells/
+// <pid>_<time> link to the Node.js it chose, so the folder holding it is kept as a PATH folder is.
 function programFolders(searchPaths: readonly (string | undefined)[], grants: readonly string[]) {
   const folders = searchPaths
     .flatMap((searchPath) => searchPath?.split(path.delimiter) ?? [])
     .filter((entry) => path.isAbsolute(entry))
-    .map(canonical)
+    .flatMap((entry) => {
+      const route = searchRoute(entry)
+      return [...route.holders, ...(route.folder === undefined ? [] : [route.folder])]
+    })
     .filter((entry) => grants.some((grant) => containsOrSame(entry, grant)))
   return Array.from(new Set(folders))
+}
+
+// What a PATH entry resolves through, one part at a time as the kernel does: the folder it names (its real path as far
+// as it exists, then the parts not made yet), and the real folder holding each link or file met on the way. A file on
+// the way leaves the entry naming nothing, until a command replaces it with a folder. A path the engine may not inspect
+// (macOS keeps some behind TCC) is taken as it is written.
+function searchRoute(entry: string) {
+  const parts = entry.split(path.sep).filter(Boolean)
+  const holders: string[] = []
+  let current: string = path.sep
+  let links = 0
+  try {
+    while (parts.length > 0) {
+      const next = path.join(current, parts.shift()!)
+      const info = fs.lstatSync(next, { throwIfNoEntry: false })
+      if (!info) return { folder: path.join(next, ...parts), holders }
+      if (info.isDirectory()) {
+        current = next
+        continue
+      }
+      holders.push(current)
+      if (!info.isSymbolicLink() || ++links > 40) return { folder: undefined, holders }
+      const target = fs.readlinkSync(next)
+      parts.unshift(...target.split(path.sep).filter(Boolean))
+      if (path.isAbsolute(target)) current = path.sep
+    }
+    return { folder: current, holders }
+  } catch {
+    return { folder: canonical(entry), holders }
+  }
+}
+
+// A package cache that is itself on PATH keeps its data beside its programs, in folders it makes the first time it
+// needs them, which its read-only PATH folder would refuse: pnpm's home (PNPM_HOME, by default ~/.local/share/pnpm or
+// ~/Library/pnpm, both caches) holds its store and the pnpm versions a project's packageManager field switches to.
+// Those folders are made here, empty, where pnpm's home is a PATH folder of `programs` that lacks them, so they are
+// reopened as the ones already there are. Any other new entry at the top of such a folder is refused, as a new program
+// there is: only names known beforehand can be made writable while new programs stay out.
+const PNPM_FIRST_USE = ["store", ".tools"]
+
+function firstUseFolders(programs: readonly string[], home: string, envs: readonly NodeJS.ProcessEnv[]) {
+  const homes = new Set([
+    ...envs.flatMap((env) => (env.PNPM_HOME && path.isAbsolute(env.PNPM_HOME) ? [canonical(env.PNPM_HOME)] : [])),
+    canonical(path.join(home, ".local", "share", "pnpm")),
+    canonical(path.join(home, "Library", "pnpm")),
+  ])
+  programs
+    .filter((folder) => homes.has(folder) && fs.lstatSync(folder, { throwIfNoEntry: false })?.isDirectory())
+    .flatMap((folder) => PNPM_FIRST_USE.map((name) => path.join(folder, name)))
+    .filter((folder) => fs.lstatSync(folder, { throwIfNoEntry: false }) === undefined)
+    .forEach((folder) => {
+      // A folder that cannot be made costs that first install, never the command.
+      try {
+        fs.mkdirSync(folder)
+      } catch {}
+    })
 }
 
 // The real folders directly inside each existing PATH folder of `programs`, except one that holds a PATH folder or
@@ -1185,9 +1270,10 @@ function reopenedFolders(programs: readonly string[], kept: readonly string[]) {
  * between a PATH folder and the outermost grant holding it (bound itself, so fixed) is first bound onto itself: else a
  * command could move a parent aside and make a new PATH folder where it was. A PATH folder not made yet gets an empty
  * read-only folder where its first missing part goes (bwrap makes that folder on the host), so no command can make it.
- * Each existing one is then bound read-only and its `reopened` subfolders writable again. A link or a file on the way
- * could be swapped by a command for anything, so a PATH folder behind one gets nothing here: its canonical folder is
- * the one PATH reaches.
+ * Each existing one is then bound read-only and its `reopened` subfolders writable again. The folders come from
+ * programFolders by real path, so no link lies on the way from a grant to one, and the folder holding a link on a PATH
+ * entry's way is among them: bound read-only, it keeps the link from being replaced, which a mount on the link itself
+ * (bwrap follows it) could not.
  */
 function programMounts(programs: readonly string[], grants: readonly string[], reopened: readonly string[]) {
   const routes = programs.flatMap((folder) => {
