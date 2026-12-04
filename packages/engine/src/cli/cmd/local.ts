@@ -52,6 +52,7 @@ export const LocalCommand = cmd({
       .command(LocalCheckCommand)
       .command(LocalLogCommand)
       .command(LocalAllowCommand)
+      .command(LocalSiteCommand)
       .command(LocalConfirmCommand)
       .demandCommand(),
   async handler() {},
@@ -310,6 +311,34 @@ export const LocalAllowCommand = effectCmd({
   }),
 })
 
+export const LocalSiteCommand = effectCmd({
+  command: "site <pattern>",
+  describe:
+    "let web pages reach a site with Vector Local on (asks first), block one with --deny, or take one off with --remove",
+  instance: false,
+  builder: (yargs) =>
+    yargs
+      .positional("pattern", {
+        describe: "the site, such as docs.example.com, or *.example.com for every site under it",
+        type: "string",
+        demandOption: true,
+      })
+      .option("deny", { describe: "block the site instead", type: "boolean", default: false })
+      .option("remove", { describe: "take the site off the list", type: "boolean", default: false }),
+  handler: Effect.fn("Cli.local.site")(function* (args) {
+    describe(yield* change(siteChange(args.pattern, args)))
+  }),
+})
+
+/**
+ * The change `vector local site` asks for: a site web pages may reach, or with `deny` one they may not, added, or with
+ * `remove` taken off that list. A new site to reach and an unblocked site loosen Vector Local, so those ask first.
+ */
+export function siteChange(pattern: string, options: { readonly deny?: boolean; readonly remove?: boolean }) {
+  const list = options.remove ? { remove: [pattern.trim()] } : { add: [pattern.trim()] }
+  return { web_domains: options.deny ? { deny: list } : { allow: list } }
+}
+
 export const LocalConfirmCommand = effectCmd({
   command: "confirm",
   describe: "apply a change to your config that would loosen Vector Local and waits for you (asks first)",
@@ -368,6 +397,9 @@ function describe(status: {
   )
   if (policy.allow.length > 0)
     UI.println(`Allowed services: ${policy.allow.map((item) => `${item.source} (${item.reason})`).join(", ")}`)
+  if (policy.web_domains.allow.length > 0)
+    UI.println(`Sites web pages may reach: ${policy.web_domains.allow.join(", ")}`)
+  if (policy.web_domains.deny.length > 0) UI.println(`Blocked sites: ${policy.web_domains.deny.join(", ")}`)
   if (status.held)
     UI.println(
       `${UI.Style.TEXT_WARNING}A change to your config would loosen Vector Local: it ${status.held.changes.join(", ")}. It waits for you: run vector local confirm. A Vector that is already running applies that when it next starts, except the desktop app, which keeps a record of its own.${UI.Style.TEXT_NORMAL}`,

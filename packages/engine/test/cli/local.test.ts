@@ -214,6 +214,39 @@ describe("vector local", () => {
   )
 })
 
+describe("vector local site", () => {
+  cliIt.live(
+    "blocks a site at once, asks before web pages may reach one, and takes a site off a list",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        writeConfig(home, { local: { enabled: true, web_domains: { allow: ["docs.example.com"] } } })
+        const deny = yield* vector.spawn(["local", "site", "ads.example.com", "--deny"])
+        vector.expectExit(deny, 0)
+        expect(deny.stderr).toContain("Sites web pages may reach: docs.example.com")
+        expect(deny.stderr).toContain("Blocked sites: ads.example.com")
+        expect(readConfig(home).local.web_domains).toEqual({ allow: ["docs.example.com"], deny: ["ads.example.com"] })
+        // Letting web pages reach a site loosens Vector Local, so without a terminal to ask at nothing changes.
+        const allow = yield* vector.spawn(["local", "site", "*.example.org"])
+        vector.expectExit(allow, 1)
+        expect(allow.stderr).toContain("This change would loosen Vector Local, so it needs your answer at a terminal.")
+        expect(allow.stderr).toContain("It lets web pages reach *.example.org.")
+        expect(readConfig(home).local.web_domains.allow).toEqual(["docs.example.com"])
+        const removed = yield* vector.spawn(["local", "site", "docs.example.com", "--remove"])
+        vector.expectExit(removed, 0)
+        expect(readConfig(home).local.web_domains).toEqual({ allow: [], deny: ["ads.example.com"] })
+        // Unblocking a site loosens it too.
+        const unblock = yield* vector.spawn(["local", "site", "ads.example.com", "--deny", "--remove"])
+        vector.expectExit(unblock, 1)
+        expect(unblock.stderr).toContain("It stops blocking ads.example.com.")
+        const wrong = yield* vector.spawn(["local", "site", "https://docs.example.com/guide", "--deny"])
+        vector.expectExit(wrong, 1)
+        expect(wrong.stderr).toContain("is not a site name")
+        expect(readConfig(home).local.web_domains).toEqual({ allow: [], deny: ["ads.example.com"] })
+      }),
+    60_000,
+  )
+})
+
 describe("the account gate", () => {
   cliIt.live(
     "leaves every vector local command open, and keeps vector run --local behind it, on Vector Local from the start",

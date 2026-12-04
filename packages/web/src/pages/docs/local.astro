@@ -60,7 +60,10 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             <code>vector local detect</code> finds the model servers running on this computer, and <code>vector local
             setup &lt;address&gt;</code> reads a server you name, such as <code>http://10.0.0.5:8000</code>, and puts it
             on the list. <code>vector local check</code> checks every layer, as <strong>Run a check</strong> does in the
-            app. In the terminal UI, <code>/local</code> opens the same settings.
+            app. <code>vector local site &lt;site&gt;</code> lets web pages reach a site such as
+            <code>docs.example.com</code> or <code>*.example.com</code> (it asks first), <code>--deny</code> blocks one,
+            and <code>--remove</code> takes a site off either list. In the terminal UI, <code>/local</code> opens the same
+            settings.
           </p>
           <dl class="doc-rows">
             <div><dt>Ask</dt><dd>Research and the browser can read the sites you approve.</dd></div>
