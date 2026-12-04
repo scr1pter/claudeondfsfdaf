@@ -628,7 +628,9 @@ export function OwnerDashboard(props: {
             {(summary.unreadableSwitches ?? []).map((name) => (
               <SwitchRow
                 key={`${name}:unreadable`}
-                entry={{ name, value: "on", changedAt: 0 }}
+                // The runtime treats a record it cannot read as not on, so the row starts at the value that opens
+                // nothing (`no-new`, not `stop`, where the switch takes it, so it ends no running work either).
+                entry={{ name, value: name === "hosted" || name === "everywhere" ? "no-new" : "off", changedAt: 0 }}
                 unreadable
                 disabled={Boolean(props.pending)}
                 change={props.onMutation}

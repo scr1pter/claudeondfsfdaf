@@ -278,6 +278,17 @@ describe("private Codium owner frontend", () => {
     expect(row("remote")).not.toContain("Unreadable")
   })
 
+  test("EV-07/EV-08: an unreadable switch never shows On; its row starts at the value that opens and stops nothing", () => {
+    // Verifier, 2026-12-04 (lead ruling): the runtime treats a record it cannot read as not on, so a row that started
+    // at On would show a state the service is not in, and one Apply would open it. `no-new` (not `stop`) where the
+    // switch takes it, so applying the starting value never ends running work either.
+    const html = render({ ...summary, switches: [], unreadableSwitches: ["sales", "hosted", "everywhere"] })
+    const selected = (name: string) => switchOptions(html, name).find((option) => option.selected)?.value
+    expect(["sales", "hosted", "everywhere"].map(selected)).toEqual(["off", "no-new", "no-new"])
+    const row = new RegExp(`<form class="owner-switch"><label for="owner-switch-sales">.*?</form>`).exec(html)?.[0]
+    expect(row).toContain('<button class="owner-button" type="submit">Apply</button>')
+  })
+
   test("every switch offers exactly the values Codium's writeSwitch accepts", () => {
     // The page hand-codes its choices; this pins them to SWITCH_VALUES for every listed switch, so they cannot drift.
     const html = render({
