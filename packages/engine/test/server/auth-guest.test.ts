@@ -754,15 +754,29 @@ test("guests cannot run host commands or answer permission requests", async () =
       expect(legacy.status).toBe(403)
     }
     expect((await pending(owner)).length).toBe(2)
-    // The folder's Allow always answers are the owner's too: a guest neither lists nor forgets them.
+    // The folder's Allow always answers are the owner's too: once the owner allows its own request always, the owner
+    // lists that answer, and a guest neither lists nor forgets it.
+    const asked = all.find((item) => item.sessionID === ownerSession.id)!
+    const always = await call(at(`/permission/${asked.id}/reply`), {
+      method: "POST",
+      headers: owner,
+      body: JSON.stringify({ reply: "always" }),
+    })
+    expect(always.status).toBe(200)
+    const approved = (await (await call(at("/permission/approved"), { headers: owner })).json()) as Array<{
+      permission: string
+      pattern: string
+    }>
+    expect(approved.length).toBeGreaterThan(0)
     expect(await (await call(at("/permission/approved"), { headers: guest })).json()).toEqual([])
     const forget = await call(at("/permission/approved/forget"), {
       method: "POST",
       headers: guest,
-      body: JSON.stringify({ permission: "external_directory", pattern: "*" }),
+      body: JSON.stringify({ permission: approved[0].permission, pattern: approved[0].pattern }),
     })
     expect(forget.status).toBe(403)
-    for (const item of all) {
+    expect(await (await call(at("/permission/approved"), { headers: owner })).json()).toEqual(approved)
+    for (const item of all.filter((item) => item.id !== asked.id)) {
       const reply = await call(at(`/permission/${item.id}/reply`), {
         method: "POST",
         headers: owner,
