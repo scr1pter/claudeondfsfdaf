@@ -740,6 +740,14 @@ jobs:
           (cd packages/sdk/js && GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000) || status=1
           exit $status
 
+      # turbo has no test task for packages/cli either, so its suite (the api command's request checks and the
+      # migrate command's output) ran only on a branch that changed one of its files. It runs here on both systems.
+      - name: Run CLI tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        working-directory: packages/cli
+        run: GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000
+
       - name: Run HttpApi exerciser gates
         if: runner.os == 'Linux'
         working-directory: packages/engine

@@ -566,6 +566,34 @@ test("the test workflow runs the client and SDK suites on both unit lanes", asyn
   expect(step?.run).toContain("exit $status")
 })
 
+// turbo has no test task for packages/cli either, so the unit job runs its suite itself, on both systems. Without
+// this step its tests ran only on a branch that changed one of them.
+test("the test workflow runs the CLI suite on both unit lanes", async () => {
+  const workflow = Bun.YAML.parse(await read(".github/workflows/test.yml")) as {
+    jobs: {
+      unit: {
+        steps: Array<{
+          name?: string
+          if?: string
+          run?: string
+          "timeout-minutes"?: number
+          "working-directory"?: string
+        }>
+      }
+    }
+  }
+  const turbo = (await Bun.file(`${root}/turbo.json`).json()) as { tasks: Record<string, unknown> }
+  const cli = (await Bun.file(`${root}/packages/cli/package.json`).json()) as { name: string }
+  expect(Object.keys(turbo.tasks).filter((task) => task === "test" || task === `${cli.name}#test`)).toEqual([])
+  expect(workflow.jobs.unit.steps.find((item) => item.name === "Run CLI tests")).toEqual({
+    name: "Run CLI tests",
+    if: "${{ !cancelled() }}",
+    "timeout-minutes": 10,
+    "working-directory": "packages/cli",
+    run: "GITHUB_ACTIONS=false bun --no-env-file test --timeout 30000",
+  })
+})
+
 // The legacy SDK and packages/sdk/openapi.json are generated from the engine. Both CI lanes that check the generated
 // client also regenerate the legacy SDK and fail when the committed copy differs.
 test("CI fails when the legacy SDK or its OpenAPI document is not regenerated", async () => {
