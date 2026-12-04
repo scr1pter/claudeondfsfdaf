@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "Aktiver eller deaktiver flere arbejdsområder i sidebjælken",
   "command.session.undo": "Fortryd",
   "command.session.undo.description": "Fortryd den sidste besked",
+  "session.undo.messagesOnly": "Fortryd gendanner kun beskeder: fortryd af filer kræver en git-mappe",
   "command.session.redo": "Omgør",
   "command.session.redo.description": "Omgør den sidste fortrudte besked",
   "command.session.compact": "Komprimér session",

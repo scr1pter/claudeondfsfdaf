@@ -196,6 +196,9 @@ const layer: Layer.Layer<Service, never, FSUtil.Service | AppProcess.Service | C
         const remove = (file: string) => fs.remove(file).pipe(Effect.catch(() => Effect.void))
         const locked = <A, E, R>(fx: Effect.Effect<A, E, R>) => lock(state.gitdir).withPermits(1)(fx)
 
+        // Undo restores files only from these snapshots: none are taken outside a git folder, where undo rolls back
+        // messages only (the app and TUI say so), and they follow the repository's ignore rules, so ignored files such
+        // as .env are never restored.
         const enabled = Effect.fnUntraced(function* () {
           if (isolated) return false
           if (state.vcs !== "git") return false

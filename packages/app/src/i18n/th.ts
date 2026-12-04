@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "เปิดหรือปิดใช้งานพื้นที่ทำงานหลายรายการในแถบด้านข้าง",
   "command.session.undo": "ยกเลิก",
   "command.session.undo.description": "ยกเลิกข้อความล่าสุด",
+  "session.undo.messagesOnly": "การเลิกทำจะกู้คืนเฉพาะข้อความ: การเลิกทำไฟล์ต้องใช้โฟลเดอร์ git",
   "command.session.redo": "ทำซ้ำ",
   "command.session.redo.description": "ทำซ้ำข้อความที่ถูกยกเลิกล่าสุด",
   "command.session.compact": "บีบอัดเซสชัน",

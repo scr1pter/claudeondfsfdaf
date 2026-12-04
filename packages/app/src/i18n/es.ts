@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "Habilitar o deshabilitar múltiples espacios de trabajo en la barra lateral",
   "command.session.undo": "Deshacer",
   "command.session.undo.description": "Deshacer el último mensaje",
+  "session.undo.messagesOnly": "Deshacer solo restaura los mensajes: deshacer archivos necesita una carpeta git",
   "command.session.redo": "Rehacer",
   "command.session.redo.description": "Rehacer el último mensaje deshecho",
   "command.session.compact": "Compactar sesión",

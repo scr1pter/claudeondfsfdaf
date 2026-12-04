@@ -18,6 +18,9 @@ export const prerender = true
           <p>
             <strong>Move rewind forward</strong>, or <code>/redo</code>, brings back the next request and its changes. Rolled-back messages are listed above the composer, and <strong>Restore message</strong> on any of them brings the session forward to that point.
           </p>
+          <p>
+            File undo needs a git folder. In a folder that is not a git repository, rewinding rolls back the messages only and leaves the files as they are, and Vector says so. Files your repository ignores, such as <code>.env</code>, are never restored either.
+          </p>
 
           <h2 id="review">Review and merge</h2>
           <p>

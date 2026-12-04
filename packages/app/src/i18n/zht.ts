@@ -71,6 +71,7 @@ export const dict = {
   "command.workspace.toggle.description": "在側邊欄啟用或停用多個工作區",
   "command.session.undo": "復原",
   "command.session.undo.description": "復原上一則訊息",
+  "session.undo.messagesOnly": "復原僅還原訊息：復原檔案變更需要 git 資料夾",
   "command.session.redo": "重做",
   "command.session.redo.description": "重做上一則復原的訊息",
   "command.session.compact": "精簡工作階段",

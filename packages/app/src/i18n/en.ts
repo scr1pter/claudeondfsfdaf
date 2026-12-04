@@ -93,6 +93,7 @@ export const dict = {
   "command.workspace.toggle.description": "Enable or disable multiple workspaces in the sidebar",
   "command.session.undo": "Rewind code + chat",
   "command.session.undo.description": "Restore the files and conversation to before the last request",
+  "session.undo.messagesOnly": "Undo restores messages only: file undo needs a git folder",
   "command.session.redo": "Move rewind forward",
   "command.session.redo.description": "Restore the next code and conversation checkpoint",
   "command.session.compact": "Compact session",

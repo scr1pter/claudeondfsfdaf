@@ -67,6 +67,8 @@ export const dict = {
   "command.workspace.toggle.description": "Mehrere Arbeitsbereiche in der Seitenleiste aktivieren oder deaktivieren",
   "command.session.undo": "Rückgängig",
   "command.session.undo.description": "Letzte Nachricht rückgängig machen",
+  "session.undo.messagesOnly":
+    "Rückgängig stellt nur Nachrichten wieder her: Dateien rückgängig machen braucht einen Git-Ordner",
   "command.session.redo": "Wiederherstellen",
   "command.session.redo.description": "Letzte rückgängig gemachte Nachricht wiederherstellen",
   "command.session.compact": "Sitzung komprimieren",

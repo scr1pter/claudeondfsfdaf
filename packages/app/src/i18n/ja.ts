@@ -63,6 +63,7 @@ export const dict = {
   "command.workspace.toggle.description": "サイドバーでの複数のワークスペースの有効化・無効化",
   "command.session.undo": "元に戻す",
   "command.session.undo.description": "最後のメッセージを元に戻す",
+  "session.undo.messagesOnly": "元に戻せるのはメッセージだけです: ファイルを元に戻すには git フォルダーが必要です",
   "command.session.redo": "やり直す",
   "command.session.redo.description": "元に戻したメッセージをやり直す",
   "command.session.compact": "セッションを圧縮",

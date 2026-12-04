@@ -67,6 +67,7 @@ export const dict = {
   "command.workspace.toggle.description": "Omogući ili onemogući više radnih prostora u bočnoj traci",
   "command.session.undo": "Poništi",
   "command.session.undo.description": "Poništi posljednju poruku",
+  "session.undo.messagesOnly": "Poništavanje vraća samo poruke: poništavanje datoteka traži git folder",
   "command.session.redo": "Vrati",
   "command.session.redo.description": "Vrati posljednju poništenu poruku",
   "command.session.compact": "Sažmi sesiju",

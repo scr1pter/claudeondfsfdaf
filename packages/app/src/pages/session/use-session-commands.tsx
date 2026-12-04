@@ -22,6 +22,7 @@ import { useTabs } from "@/context/tabs"
 import { requireServerKey } from "@/utils/session-route"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
+import { undoDescriptionKey } from "./undo-scope"
 import { BACKGROUND_TASKS_COMMAND, backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useServerSDK } from "@/context/server-sdk"
@@ -418,7 +419,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     sessionCommand({
       id: "session.undo",
       title: language.t("command.session.undo"),
-      description: language.t("command.session.undo.description"),
+      description: language.t(undoDescriptionKey(sync().project)),
       slash: "undo",
       disabled: !params.id || visibleUserMessages().length === 0,
       onSelect: undo,

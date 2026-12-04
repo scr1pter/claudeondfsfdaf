@@ -63,6 +63,7 @@ export const dict = {
   "command.workspace.toggle.description": "Activer ou désactiver plusieurs espaces de travail dans la barre latérale",
   "command.session.undo": "Annuler",
   "command.session.undo.description": "Annuler le dernier message",
+  "session.undo.messagesOnly": "Annuler ne restaure que les messages : annuler les fichiers nécessite un dossier git",
   "command.session.redo": "Rétablir",
   "command.session.redo.description": "Rétablir le dernier message annulé",
   "command.session.compact": "Compacter la session",

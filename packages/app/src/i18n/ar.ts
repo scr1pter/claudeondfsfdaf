@@ -63,6 +63,7 @@ export const dict = {
   "command.workspace.toggle.description": "تمكين أو تعطيل مساحات العمل المتعددة في الشريط الجانبي",
   "command.session.undo": "تراجع",
   "command.session.undo.description": "تراجع عن الرسالة الأخيرة",
+  "session.undo.messagesOnly": "التراجع يستعيد الرسائل فقط: التراجع عن تغييرات الملفات يحتاج إلى مجلد git",
   "command.session.redo": "إعادة",
   "command.session.redo.description": "إعادة الرسالة التي تم التراجع عنها",
   "command.session.compact": "ضغط الجلسة",

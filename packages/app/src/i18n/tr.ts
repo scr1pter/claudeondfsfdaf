@@ -71,6 +71,8 @@ export const dict = {
   "command.workspace.toggle.description": "Kenar çubuğunda birden fazla çalışma alanını göster veya gizle",
   "command.session.undo": "Geri al",
   "command.session.undo.description": "Son mesajı geri al",
+  "session.undo.messagesOnly":
+    "Geri alma yalnızca mesajları geri yükler: dosyaları geri almak için bir git klasörü gerekir",
   "command.session.redo": "Yinele",
   "command.session.redo.description": "Son geri alınan mesajı yinele",
   "command.session.compact": "Oturumu sıkıştır",

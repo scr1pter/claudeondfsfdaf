@@ -7,7 +7,8 @@ import { useClipboard } from "../../context/clipboard"
 import type { PromptInfo } from "../../component/prompt/history"
 import { stripPromptPartIDs as strip } from "../../prompt/part"
 import { useToast } from "../../ui/toast"
-import { revertSession } from "./revert"
+import { useProject } from "../../context/project"
+import { revertDescription, revertSession } from "./revert"
 
 export function DialogMessage(props: {
   messageID: string
@@ -20,6 +21,7 @@ export function DialogMessage(props: {
   const route = useRoute()
   const clipboard = useClipboard()
   const toast = useToast()
+  const project = useProject()
 
   return (
     <DialogSelect
@@ -28,7 +30,7 @@ export function DialogMessage(props: {
         {
           title: "Revert",
           value: "session.revert",
-          description: "undo messages and file changes",
+          description: revertDescription(project.data.project.vcs),
           onSelect: async (dialog) => {
             const msg = message()
             if (!msg) return

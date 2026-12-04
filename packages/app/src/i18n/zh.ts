@@ -94,6 +94,7 @@ export const dict = {
 
   "command.session.undo": "撤销",
   "command.session.undo.description": "撤销上一条消息",
+  "session.undo.messagesOnly": "撤销仅恢复消息：撤销文件更改需要 git 文件夹",
   "command.session.redo": "重做",
   "command.session.redo.description": "重做上一条撤销的消息",
   "command.session.compact": "精简会话",

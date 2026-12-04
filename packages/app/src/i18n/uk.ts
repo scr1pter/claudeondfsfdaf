@@ -70,6 +70,8 @@ export const dict = {
   "command.workspace.toggle.description": "Увімкнути або вимкнути декілька робочих областей на бічній панелі",
   "command.session.undo": "Скасувати",
   "command.session.undo.description": "Скасувати останнє повідомлення",
+  "session.undo.messagesOnly":
+    "Скасування відновлює лише повідомлення: для скасування змін у файлах потрібна папка git",
   "command.session.redo": "Повторити",
   "command.session.redo.description": "Повторити останнє скасоване повідомлення",
   "command.session.compact": "Стиснути сесію",

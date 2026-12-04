@@ -9,6 +9,7 @@ export function SessionRevertDock(props: {
   items: { id: string; text: string }[]
   restoring?: string
   disabled?: boolean
+  note?: string
   onRestore: (id: string) => void
 }) {
   const language = useLanguage()
@@ -69,6 +70,10 @@ export function SessionRevertDock(props: {
           />
         </div>
       </div>
+
+      <Show when={props.note}>
+        <p class="px-3 pb-1 text-12-regular text-text-weak">{props.note}</p>
+      </Show>
 
       <Show when={store.collapsed}>
         <div class="h-5" aria-hidden="true" />
