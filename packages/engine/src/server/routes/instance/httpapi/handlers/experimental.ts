@@ -378,7 +378,8 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
         backgroundShells: true,
         vectorscopeSettings: true,
         vectorscopeRuns: localReviews,
-        // Owner data controls only; this does not advertise automatic review-context consumption.
+        // Owner data controls. A trusted local VectorScope review also reads the approved entries for its changed files
+        // while the owner allows use in reviews (VS-11).
         vectorscopeReviewMemoryControls: true,
         // The routes exist; the owner setting, the platform and a CI job are checked on every call.
         vectorscopeLocalFixes: true,

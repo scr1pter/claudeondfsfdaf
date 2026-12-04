@@ -100,6 +100,11 @@ import { ReviewSource } from "../../src/review/source"
 import { ReviewTrivial } from "../../src/review/trivial"
 import { ReviewService } from "../../src/review/service"
 import { ReviewLocalRun } from "../../src/review/local-run"
+import { ReviewMemoryScope } from "../../src/review/memory-scope"
+import { ReviewOwner } from "../../src/review/owner"
+import { ReviewStore } from "@vectordevai/core/brain/review-store"
+import { BrainReviewMemoryTable } from "@vectordevai/core/brain/sql"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { ReviewRequestStore } from "@vectordevai/core/review/request-store"
 import { ReviewLifecycle } from "../../src/review/lifecycle"
 import { MessageID, SessionID } from "../../src/session/schema"
@@ -232,6 +237,9 @@ const replacements = [
 const it = testEffect(LayerNode.compile(root, replacements))
 // Only genuine private Git snapshot integrations require this supported host.
 const linuxInstance = process.platform === "linux" ? it.instance : it.instance.skip
+// The owner's local review entry, with the services it gives each run.
+const owned = testEffect(LayerNode.compile(LayerNode.group([root, ReviewOwner.node]), replacements))
+const ownedLinux = process.platform === "linux" ? owned.instance : owned.instance.skip
 const windowsInstance = process.platform === "win32" ? it.instance : it.instance.skip
 
 const TIMEOUT = 30_000
@@ -6635,6 +6643,169 @@ describe("SF-26 local review context", () => {
         expect(failed.specialists.some((row) => row.detail === "Private review context could not be isolated.")).toBe(
           true,
         )
+      }),
+    { git: true },
+    90_000,
+  )
+})
+
+describe("VS-11 what the owner told VectorScope", () => {
+  it.instance(
+    "a trusted local VectorScope review weighs the owner's screened dismissal; a held place or another review gets none",
+    () =>
+      Effect.gen(function* () {
+        const { llm, directory } = yield* useServer()
+        const sessions = yield* Session.Service
+        const brain = yield* Brain.Service
+        const instruction = yield* Instruction.Service
+        const settings = yield* Config.Service
+        const owner = yield* sessions.create({ title: "Dismissal owner" }, "owner")
+        const place = yield* instruction.place()
+        expect(place.held).toBe(false)
+        const saved = yield* brain.dismissReview(place, {
+          text: "OWNER_DISMISSAL_MARKER: callers already check the index before calling last().",
+          paths: ["src/*.ts"],
+          sessionID: owner.id,
+        })
+        expect(saved.type).not.toBe("refused")
+        const service = { identity: "vectorscope" as const, instructionsFromContext: true as const }
+        const review = (overrides: Partial<Review.RunInput>) =>
+          Effect.gen(function* () {
+            yield* llm.reset
+            yield* llm.pushMatch(REVIEW, reply().tool("StructuredOutput", report()))
+            yield* Review.run(input(directory, { config: config({ security: "off" }), ...overrides }))
+            const bodies = yield* modelRequests(llm)
+            expect(bodies).toHaveLength(1)
+            return JSON.stringify(bodies)
+          })
+        const local = yield* review(service)
+        expect(local).toContain("Previous dismissal, to assess against the current code rather than treat as a rule")
+        expect(local).toContain("OWNER_DISMISSAL_MARKER")
+        // A review outside the local service, such as `vector review` (which can post) or CI, reads none.
+        expect(yield* review({})).not.toContain("OWNER_DISMISSAL_MARKER")
+        expect(yield* review({ ...service, trigger: "auto" })).not.toContain("OWNER_DISMISSAL_MARKER")
+        // Once the repository's settings are no longer trusted, its place is held and the note stays out.
+        yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, directory))
+        expect(yield* settings.trust()).toMatchObject({ trusted: false, settings: true })
+        expect((yield* instruction.place()).held).toBe(true)
+        expect(yield* review(service)).not.toContain("OWNER_DISMISSAL_MARKER")
+      }),
+    TIMEOUT,
+  )
+
+  ownedLinux(
+    "the owner's local run carries the owner's screened dismissal for its changed files",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* localOwnerFixture
+        yield* ownerSettings({
+          experimental: { vectorscope: true },
+          agent: { vectorscope: { model: "lmstudio/test-model" } },
+        })
+        const reviews = yield* ReviewOwner.Service
+        const jobs = yield* BackgroundJob.Service
+        const brain = yield* Brain.Service
+        const instruction = yield* Instruction.Service
+        const saved = yield* brain.dismissReview(yield* instruction.place(), {
+          text: "OWNER_DISMISSAL_MARKER: callers already check the length before calling last().",
+          paths: ["src/*.ts"],
+          sessionID: f.parent.id,
+        })
+        expect(saved.type).not.toBe("refused")
+        yield* f.llm.reset
+        yield* f.llm.pushMatch(REVIEW, reply().tool("StructuredOutput", report()))
+        const started = yield* reviews.start(f.parent.id, f.request)
+        yield* jobs.wait({ id: started.runID })
+        expect((yield* reviews.get(f.parent.id, started.runID)).status).toBe("completed")
+        const bodies = yield* modelRequests(f.llm)
+        expect(bodies).toHaveLength(1)
+        expect(JSON.stringify(bodies)).toContain("OWNER_DISMISSAL_MARKER")
+      }),
+    { git: true },
+    90_000,
+  )
+
+  ownedLinux(
+    "a local run reads approved review memory for its changed files only while the owner allows it and trusts the place",
+    () =>
+      Effect.gen(function* () {
+        const f = yield* localOwnerFixture
+        yield* ownerSettings({
+          experimental: { vectorscope: true },
+          agent: { vectorscope: { model: "lmstudio/test-model" } },
+        })
+        const reviews = yield* ReviewOwner.Service
+        const jobs = yield* BackgroundJob.Service
+        const brain = yield* BrainDatabase.Service
+        const settings = yield* Config.Service
+        const physical = yield* ReviewMemoryScope.git(f.source.worktree, f.source.directory)
+        const repository = f.parent.projectID
+        const scope = physical.binding.scope
+        const entry = (id: string, change: Partial<typeof BrainReviewMemoryTable.$inferInsert>) => ({
+          id,
+          repository_id: repository,
+          scope_id: scope,
+          kind: "preference" as const,
+          status: "active" as const,
+          visibility: "repository" as const,
+          body: "",
+          paths: ["src/*.ts"],
+          citations: [],
+          reason: "The owner asked for this.",
+          origin: "owner" as const,
+          approved_by: "fixture-owner",
+          approved_at: 2,
+          created_at: 1,
+          updated_at: 2,
+          ...change,
+        })
+        yield* brain.db.transaction((tx) =>
+          Effect.gen(function* () {
+            yield* ReviewStore.register(tx, repository, scope)
+            yield* ReviewStore.advance(tx, repository, scope, true)
+            yield* tx
+              .insert(BrainReviewMemoryTable)
+              .values([
+                entry("approved", { body: "APPROVED_MEMORY_MARKER: an empty list returns undefined here on purpose." }),
+                entry("proposed", {
+                  body: "PROPOSED_MEMORY_MARKER: waits for the owner.",
+                  status: "proposed",
+                  approved_by: null,
+                  approved_at: null,
+                }),
+                entry("private", { body: "PRIVATE_MEMORY_MARKER: kept out of reviews.", visibility: "private" }),
+                entry("unrelated", { body: "UNRELATED_MEMORY_MARKER: about the docs.", paths: ["docs/**"] }),
+              ])
+              .run()
+          }),
+        )
+        const allow = (enabled: boolean) =>
+          brain.db.transaction((tx) => ReviewStore.advance(tx, repository, scope, enabled))
+        const review = (requestID: string) =>
+          Effect.gen(function* () {
+            yield* f.llm.reset
+            yield* f.llm.pushMatch(REVIEW, reply().tool("StructuredOutput", report()))
+            const started = yield* reviews.start(f.parent.id, { ...f.request, requestID })
+            yield* jobs.wait({ id: started.runID })
+            expect((yield* reviews.get(f.parent.id, started.runID)).status).toBe("completed")
+            const bodies = yield* modelRequests(f.llm)
+            expect(bodies).toHaveLength(1)
+            return JSON.stringify(bodies)
+          })
+        const allowed = yield* review("memory_allowed")
+        expect(allowed).toContain("Approved review memory (preference)")
+        expect(allowed).toContain("APPROVED_MEMORY_MARKER")
+        expect(allowed).toContain("The owner asked for this.")
+        for (const marker of ["PROPOSED_MEMORY_MARKER", "PRIVATE_MEMORY_MARKER", "UNRELATED_MEMORY_MARKER"])
+          expect(allowed).not.toContain(marker)
+        yield* allow(false)
+        expect(yield* review("memory_disallowed")).not.toContain("APPROVED_MEMORY_MARKER")
+        yield* allow(true)
+        expect(yield* review("memory_allowed_again")).toContain("APPROVED_MEMORY_MARKER")
+        // Once the repository's settings are no longer trusted, its place is held and memory stays out.
+        yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, f.source.directory))
+        expect((yield* settings.trust()).trusted).toBe(false)
+        expect(yield* review("memory_held")).not.toContain("APPROVED_MEMORY_MARKER")
       }),
     { git: true },
     90_000,
