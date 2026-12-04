@@ -729,6 +729,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Воспроизводить звук когда требуется разрешение",
   "settings.general.sounds.errors.title": "Ошибки",
   "settings.general.sounds.errors.description": "Воспроизводить звук когда происходит ошибка",
+  "settings.notifications.advanced.title": "Дополнительно",
+  "settings.notifications.advanced.description":
+    "Выберите, какие оповещения присылают уведомления и какой звук играет каждое.",
+  "settings.notifications.advanced.permissions.title": "Уведомления о разрешениях",
+  "settings.notifications.advanced.sound.agent": "Звук агента",
+  "settings.notifications.advanced.sound.permissions": "Звук разрешений",
+  "settings.notifications.advanced.sound.errors": "Звук ошибок",
+  "settings.notifications.advanced.soundsOff":
+    "Звуковые эффекты выключены, поэтому оповещения не воспроизводят звук. Включите их, чтобы выбрать звук для каждого оповещения.",
 
   "settings.shortcuts.title": "Горячие клавиши",
   "settings.shortcuts.reset.button": "Сбросить к умолчаниям",

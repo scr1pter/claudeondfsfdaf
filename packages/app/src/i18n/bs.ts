@@ -728,6 +728,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Pusti zvuk kada je potrebna dozvola",
   "settings.general.sounds.errors.title": "Greške",
   "settings.general.sounds.errors.description": "Pusti zvuk kada dođe do greške",
+  "settings.notifications.advanced.title": "Napredno",
+  "settings.notifications.advanced.description":
+    "Odaberite koja upozorenja vas obavještavaju i koji zvuk svako reproducira.",
+  "settings.notifications.advanced.permissions.title": "Obavještenja o dozvolama",
+  "settings.notifications.advanced.sound.agent": "Zvuk agenta",
+  "settings.notifications.advanced.sound.permissions": "Zvuk dozvola",
+  "settings.notifications.advanced.sound.errors": "Zvuk grešaka",
+  "settings.notifications.advanced.soundsOff":
+    "Zvučni efekti su isključeni, pa nijedno upozorenje ne reproducira zvuk. Uključite ih da odaberete zvuk za svako upozorenje.",
 
   "settings.shortcuts.title": "Prečice na tastaturi",
   "settings.shortcuts.reset.button": "Vrati na podrazumijevano",

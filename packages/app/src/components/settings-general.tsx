@@ -10,42 +10,9 @@ import { usePlatform } from "@/context/platform"
 import { useUpdaterAction } from "./updater-action"
 import { useSettings } from "@/context/settings"
 import { decode64 } from "@/utils/base64"
-import { playSoundById, SOUND_OPTIONS } from "@/utils/sound"
+import { previewSound, SOUND_OPTIONS } from "@/utils/sound"
 import { SettingsList } from "./settings-list"
 import { useShellPicker } from "./settings-v2/shell-picker"
-
-let demoSoundState = {
-  cleanup: undefined as (() => void) | undefined,
-  timeout: undefined as NodeJS.Timeout | undefined,
-  run: 0,
-}
-
-// To prevent audio from overlapping/playing very quickly when navigating the settings menus,
-// delay the playback by 100ms during quick selection changes and pause existing sounds.
-const stopDemoSound = () => {
-  demoSoundState.run += 1
-  if (demoSoundState.cleanup) {
-    demoSoundState.cleanup()
-  }
-  clearTimeout(demoSoundState.timeout)
-  demoSoundState.cleanup = undefined
-}
-
-const playDemoSound = (id: string | undefined) => {
-  stopDemoSound()
-  if (!id) return
-
-  const run = ++demoSoundState.run
-  demoSoundState.timeout = setTimeout(() => {
-    void playSoundById(id).then((cleanup) => {
-      if (demoSoundState.run !== run) {
-        cleanup?.()
-        return
-      }
-      demoSoundState.cleanup = cleanup
-    })
-  }, 100)
-}
 
 export const SettingsGeneral: Component = () => {
   const language = useLanguage()
@@ -114,18 +81,18 @@ export const SettingsGeneral: Component = () => {
     label: (o: (typeof soundOptions)[number]) => language.t(o.label),
     onHighlight: (option: (typeof soundOptions)[number] | undefined) => {
       if (!option) return
-      playDemoSound(option.id === "none" ? undefined : option.id)
+      previewSound(option.id === "none" ? undefined : option.id)
     },
     onSelect: (option: (typeof soundOptions)[number] | undefined) => {
       if (!option) return
       if (option.id === "none") {
         setEnabled(false)
-        stopDemoSound()
+        previewSound(undefined)
         return
       }
       setEnabled(true)
       set(option.id)
-      playDemoSound(option.id)
+      previewSound(option.id)
     },
     variant: "secondary" as const,
     size: "small" as const,

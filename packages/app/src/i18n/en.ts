@@ -1251,6 +1251,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Play sound when a permission is required",
   "settings.general.sounds.errors.title": "Errors",
   "settings.general.sounds.errors.description": "Play sound when an error occurs",
+  "settings.notifications.advanced.title": "Advanced",
+  "settings.notifications.advanced.description": "Choose which alerts notify you and which sound each one plays.",
+  "settings.notifications.advanced.permissions.title": "Permission notifications",
+  "settings.notifications.advanced.sound.agent": "Agent sound",
+  "settings.notifications.advanced.sound.permissions": "Permission sound",
+  "settings.notifications.advanced.sound.errors": "Error sound",
+  "settings.notifications.advanced.soundsOff":
+    "Sound effects is off, so no alert plays a sound. Turn it on to choose a sound for each alert.",
 
   "settings.shortcuts.title": "Keyboard shortcuts",
   "settings.shortcuts.reset.button": "Reset to defaults",

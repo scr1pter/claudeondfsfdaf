@@ -1,6 +1,8 @@
 import { Component, For, Show, createResource, onCleanup } from "solid-js"
+import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
+import { previewSound, SOUND_OPTIONS } from "@/utils/sound"
 import { onCodiumChange } from "@/vector-account"
 import { Card, Page, SelectRow, ToggleRow } from "./parts/page"
 import {
@@ -19,6 +21,7 @@ import "./settings-v2.css"
 export const SettingsNotificationsV2: Component = () => {
   const settings = useSettings()
   const platform = usePlatform()
+  const language = useLanguage()
   const [codiumPlan, { refetch }] = createResource(
     () => (platform.vectorAccount?.codium ? true : false),
     () => platform.vectorAccount?.codium?.().catch(() => undefined),
@@ -26,6 +29,37 @@ export const SettingsNotificationsV2: Component = () => {
   onCleanup(onCodiumChange(() => void refetch()))
   const times = QUIET_TIMES.map((time) => ({ value: time, label: timeLabel(time) }))
   const quiet = () => settings.notifications.quietHours()
+  // "None" turns that alert's sound off and keeps the sound it had, as the stored preference always has.
+  const sounds = () => [
+    { value: "none", label: language.t("sound.option.none") },
+    ...SOUND_OPTIONS.map((sound) => ({ value: sound.id, label: language.t(sound.label) })),
+  ]
+  const categories = [
+    {
+      title: language.t("settings.notifications.advanced.sound.agent"),
+      description: language.t("settings.general.sounds.agent.description"),
+      enabled: settings.sounds.agentEnabled,
+      setEnabled: settings.sounds.setAgentEnabled,
+      sound: settings.sounds.agent,
+      setSound: settings.sounds.setAgent,
+    },
+    {
+      title: language.t("settings.notifications.advanced.sound.permissions"),
+      description: language.t("settings.general.sounds.permissions.description"),
+      enabled: settings.sounds.permissionsEnabled,
+      setEnabled: settings.sounds.setPermissionsEnabled,
+      sound: settings.sounds.permissions,
+      setSound: settings.sounds.setPermissions,
+    },
+    {
+      title: language.t("settings.notifications.advanced.sound.errors"),
+      description: language.t("settings.general.sounds.errors.description"),
+      enabled: settings.sounds.errorsEnabled,
+      setEnabled: settings.sounds.setErrorsEnabled,
+      sound: settings.sounds.errors,
+      setSound: settings.sounds.setErrors,
+    },
+  ]
 
   return (
     <div class="settings-v2-content-root">
@@ -53,6 +87,41 @@ export const SettingsNotificationsV2: Component = () => {
               checked={settings.notifications.soundEffects()}
               onChange={settings.notifications.setSoundEffects}
             />
+          </Card>
+          <Card
+            icon="settings-gear"
+            title={language.t("settings.notifications.advanced.title")}
+            description={language.t("settings.notifications.advanced.description")}
+          >
+            <ToggleRow
+              title={language.t("settings.notifications.advanced.permissions.title")}
+              description={language.t("settings.general.notifications.permissions.description")}
+              checked={settings.notifications.permissions()}
+              onChange={settings.notifications.setPermissions}
+            />
+            {/* Sound effects gates every sound below (context/settings.tsx), so with it off they would all read None. */}
+            <Show
+              when={settings.notifications.soundEffects()}
+              fallback={
+                <p class="settings-v2-row-description">{language.t("settings.notifications.advanced.soundsOff")}</p>
+              }
+            >
+              <For each={categories}>
+                {(category) => (
+                  <SelectRow
+                    title={category.title}
+                    description={category.description}
+                    options={sounds()}
+                    value={category.enabled() ? category.sound() : "none"}
+                    onChange={(id) => {
+                      category.setEnabled(id !== "none")
+                      if (id !== "none") category.setSound(id)
+                      previewSound(id === "none" ? undefined : id)
+                    }}
+                  />
+                )}
+              </For>
+            </Show>
           </Card>
           <Show when={phoneAlertsOffered(codiumPlan())}>
             <Card icon="share" title="Phone alerts" description={PHONE_ALERTS_DESCRIPTION}>

@@ -731,6 +731,13 @@ export const dict = {
   "settings.general.sounds.permissions.description": "当需要权限时播放声音",
   "settings.general.sounds.errors.title": "错误",
   "settings.general.sounds.errors.description": "发生错误时播放声音",
+  "settings.notifications.advanced.title": "高级",
+  "settings.notifications.advanced.description": "选择哪些提醒会通知你，以及每种提醒播放的声音。",
+  "settings.notifications.advanced.permissions.title": "权限通知",
+  "settings.notifications.advanced.sound.agent": "智能体声音",
+  "settings.notifications.advanced.sound.permissions": "权限声音",
+  "settings.notifications.advanced.sound.errors": "错误声音",
+  "settings.notifications.advanced.soundsOff": "音效已关闭，因此不会有提醒播放声音。打开后可为每种提醒选择声音。",
 
   "settings.shortcuts.title": "键盘快捷键",
   "settings.shortcuts.reset.button": "重置为默认值",

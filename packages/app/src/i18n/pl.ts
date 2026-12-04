@@ -663,6 +663,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Odtwórz dźwięk, gdy wymagane jest uprawnienie",
   "settings.general.sounds.errors.title": "Błędy",
   "settings.general.sounds.errors.description": "Odtwórz dźwięk, gdy wystąpi błąd",
+  "settings.notifications.advanced.title": "Zaawansowane",
+  "settings.notifications.advanced.description":
+    "Wybierz, które alerty wysyłają powiadomienia i jaki dźwięk odtwarza każdy z nich.",
+  "settings.notifications.advanced.permissions.title": "Powiadomienia o uprawnieniach",
+  "settings.notifications.advanced.sound.agent": "Dźwięk agenta",
+  "settings.notifications.advanced.sound.permissions": "Dźwięk uprawnień",
+  "settings.notifications.advanced.sound.errors": "Dźwięk błędów",
+  "settings.notifications.advanced.soundsOff":
+    "Efekty dźwiękowe są wyłączone, więc żaden alert nie odtwarza dźwięku. Włącz je, aby wybrać dźwięk dla każdego alertu.",
   "settings.shortcuts.title": "Skróty klawiszowe",
   "settings.shortcuts.reset.button": "Przywróć domyślne",
   "settings.shortcuts.reset.toast.title": "Zresetowano skróty",

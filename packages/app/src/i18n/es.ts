@@ -732,6 +732,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Reproducir sonido cuando se requiera un permiso",
   "settings.general.sounds.errors.title": "Errores",
   "settings.general.sounds.errors.description": "Reproducir sonido cuando ocurra un error",
+  "settings.notifications.advanced.title": "Avanzado",
+  "settings.notifications.advanced.description": "Elige qué avisos te notifican y qué sonido reproduce cada uno.",
+  "settings.notifications.advanced.permissions.title": "Notificaciones de permisos",
+  "settings.notifications.advanced.sound.agent": "Sonido del agente",
+  "settings.notifications.advanced.sound.permissions": "Sonido de permisos",
+  "settings.notifications.advanced.sound.errors": "Sonido de errores",
+  "settings.notifications.advanced.soundsOff":
+    "Los efectos de sonido están desactivados, así que ningún aviso reproduce sonido. Actívalos para elegir un sonido para cada aviso.",
 
   "settings.shortcuts.title": "Atajos de teclado",
   "settings.shortcuts.reset.button": "Restablecer a valores predeterminados",

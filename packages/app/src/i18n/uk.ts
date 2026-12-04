@@ -845,6 +845,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Відтворювати звук, коли потрібен дозвіл",
   "settings.general.sounds.errors.title": "Помилки",
   "settings.general.sounds.errors.description": "Відтворювати звук, коли виникає помилка",
+  "settings.notifications.advanced.title": "Додатково",
+  "settings.notifications.advanced.description": "Виберіть, які сповіщення надходять і який звук відтворює кожне.",
+  "settings.notifications.advanced.permissions.title": "Сповіщення про дозволи",
+  "settings.notifications.advanced.sound.agent": "Звук агента",
+  "settings.notifications.advanced.sound.permissions": "Звук дозволів",
+  "settings.notifications.advanced.sound.errors": "Звук помилок",
+  "settings.notifications.advanced.soundsOff":
+    "Звукові ефекти вимкнено, тому жодне сповіщення не відтворює звук. Увімкніть їх, щоб вибрати звук для кожного сповіщення.",
 
   "settings.shortcuts.title": "Скорочення клавіш",
   "settings.shortcuts.reset.button": "Скинути до стандартних",

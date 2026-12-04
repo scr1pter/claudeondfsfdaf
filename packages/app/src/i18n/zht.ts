@@ -711,6 +711,13 @@ export const dict = {
   "settings.general.sounds.permissions.description": "當需要權限時播放聲音",
   "settings.general.sounds.errors.title": "錯誤",
   "settings.general.sounds.errors.description": "發生錯誤時播放聲音",
+  "settings.notifications.advanced.title": "進階",
+  "settings.notifications.advanced.description": "選擇哪些提醒會通知你，以及每種提醒播放的聲音。",
+  "settings.notifications.advanced.permissions.title": "權限通知",
+  "settings.notifications.advanced.sound.agent": "代理程式聲音",
+  "settings.notifications.advanced.sound.permissions": "權限聲音",
+  "settings.notifications.advanced.sound.errors": "錯誤聲音",
+  "settings.notifications.advanced.soundsOff": "音效已關閉，因此不會有提醒播放聲音。開啟後可為每種提醒選擇聲音。",
 
   "settings.shortcuts.title": "鍵盤快速鍵",
   "settings.shortcuts.reset.button": "重設為預設值",

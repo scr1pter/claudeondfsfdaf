@@ -735,6 +735,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "İzin gerektiğinde ses çal",
   "settings.general.sounds.errors.title": "Hatalar",
   "settings.general.sounds.errors.description": "Hata oluştuğunda ses çal",
+  "settings.notifications.advanced.title": "Gelişmiş",
+  "settings.notifications.advanced.description":
+    "Hangi uyarıların size bildirim göndereceğini ve her birinin hangi sesi çalacağını seçin.",
+  "settings.notifications.advanced.permissions.title": "İzin bildirimleri",
+  "settings.notifications.advanced.sound.agent": "Ajan sesi",
+  "settings.notifications.advanced.sound.permissions": "İzin sesi",
+  "settings.notifications.advanced.sound.errors": "Hata sesi",
+  "settings.notifications.advanced.soundsOff":
+    "Ses efektleri kapalı, bu yüzden hiçbir uyarı ses çalmaz. Her uyarı için ses seçmek üzere açın.",
 
   "settings.shortcuts.title": "Klavye kısayolları",
   "settings.shortcuts.reset.button": "Varsayılanlara sıfırla",

@@ -675,6 +675,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Ton abspielen, wenn eine Berechtigung erforderlich ist",
   "settings.general.sounds.errors.title": "Fehler",
   "settings.general.sounds.errors.description": "Ton abspielen, wenn ein Fehler auftritt",
+  "settings.notifications.advanced.title": "Erweitert",
+  "settings.notifications.advanced.description":
+    "Wählen Sie, welche Hinweise Sie benachrichtigen und welchen Ton jeder abspielt.",
+  "settings.notifications.advanced.permissions.title": "Benachrichtigungen zu Berechtigungen",
+  "settings.notifications.advanced.sound.agent": "Agent-Ton",
+  "settings.notifications.advanced.sound.permissions": "Berechtigungs-Ton",
+  "settings.notifications.advanced.sound.errors": "Fehler-Ton",
+  "settings.notifications.advanced.soundsOff":
+    "Soundeffekte sind aus, daher spielt kein Hinweis einen Ton. Schalten Sie sie ein, um für jeden Hinweis einen Ton zu wählen.",
   "settings.shortcuts.title": "Tastenkombinationen",
   "settings.shortcuts.reset.button": "Auf Standard zurücksetzen",
   "settings.shortcuts.reset.toast.title": "Tastenkombinationen zurückgesetzt",

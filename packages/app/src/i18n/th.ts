@@ -719,6 +719,14 @@ export const dict = {
   "settings.general.sounds.permissions.description": "เล่นเสียงเมื่อต้องการสิทธิ์",
   "settings.general.sounds.errors.title": "ข้อผิดพลาด",
   "settings.general.sounds.errors.description": "เล่นเสียงเมื่อเกิดข้อผิดพลาด",
+  "settings.notifications.advanced.title": "ขั้นสูง",
+  "settings.notifications.advanced.description": "เลือกว่าการแจ้งเตือนใดจะแจ้งคุณ และแต่ละรายการเล่นเสียงใด",
+  "settings.notifications.advanced.permissions.title": "การแจ้งเตือนสิทธิ์",
+  "settings.notifications.advanced.sound.agent": "เสียงของเอเจนต์",
+  "settings.notifications.advanced.sound.permissions": "เสียงขอสิทธิ์",
+  "settings.notifications.advanced.sound.errors": "เสียงข้อผิดพลาด",
+  "settings.notifications.advanced.soundsOff":
+    "เอฟเฟกต์เสียงปิดอยู่ จึงไม่มีการแจ้งเตือนใดเล่นเสียง เปิดเพื่อเลือกเสียงสำหรับการแจ้งเตือนแต่ละรายการ",
 
   "settings.shortcuts.title": "ทางลัดแป้นพิมพ์",
   "settings.shortcuts.reset.button": "รีเซ็ตเป็นค่าเริ่มต้น",

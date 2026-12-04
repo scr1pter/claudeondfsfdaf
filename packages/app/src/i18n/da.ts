@@ -721,6 +721,15 @@ export const dict = {
   "settings.general.sounds.permissions.description": "Afspil lyd når en tilladelse er påkrævet",
   "settings.general.sounds.errors.title": "Fejl",
   "settings.general.sounds.errors.description": "Afspil lyd når der opstår en fejl",
+  "settings.notifications.advanced.title": "Avanceret",
+  "settings.notifications.advanced.description":
+    "Vælg, hvilke advarsler der giver besked, og hvilken lyd hver enkelt afspiller.",
+  "settings.notifications.advanced.permissions.title": "Notifikationer om tilladelser",
+  "settings.notifications.advanced.sound.agent": "Agentlyd",
+  "settings.notifications.advanced.sound.permissions": "Tilladelseslyd",
+  "settings.notifications.advanced.sound.errors": "Fejllyd",
+  "settings.notifications.advanced.soundsOff":
+    "Lydeffekter er slået fra, så ingen advarsel afspiller en lyd. Slå dem til for at vælge en lyd til hver advarsel.",
 
   "settings.shortcuts.title": "Tastaturgenveje",
   "settings.shortcuts.reset.button": "Nulstil til standard",
