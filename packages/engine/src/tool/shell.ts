@@ -2157,14 +2157,19 @@ export const ShellTool = Tool.define(
       // --quiet`, a build that logs to a file — reads as a clean run.
       if (code !== null && code !== 0) meta.push(`Command exited with code ${code}`)
       const raw = list.map((item) => item.text).join("")
-      // The opt-in sandbox keeps a linked worktree's shared git stores read-only, so say why a commit there failed.
+      // The opt-in sandbox and Vector Local's, at any Web access, keep a linked worktree's shared git stores read-only,
+      // so say why a commit there failed and what lifts it. An unattended run's own notice says it writes no Git
+      // metadata.
+      const local = offline?.type === "sandboxed" && offline.notice !== Sandbox.UNATTENDED_NOTICE
+      const opted = !offline && Sandbox.sandboxEnabled() && !ProcessIsolation.required()
       const linked =
-        !offline && Sandbox.sandboxEnabled() && !ProcessIsolation.required()
+        local || opted
           ? Sandbox.linkedWorktreeNotice({
               command: input.command,
               workspaceRoot: input.workspaceRoot,
               output: start + raw,
               code,
+              sandbox: local ? "local" : "shell",
             })
           : undefined
       if (linked) meta.push(linked)

@@ -290,6 +290,29 @@ describe("the shell sandbox while Vector Local is on", () => {
       }),
   )
 
+  // Vector Local's sandbox, like the opt-in one, keeps a linked worktree's shared objects and refs read-only, so a
+  // commit in an agent's own checkout fails. The tool says why, and what lifts it while Vector Local is on.
+  liveUnless(!linux || !starts)("a commit that fails in a linked worktree says why, and to turn Vector Local off", () =>
+    Effect.gen(function* () {
+      const main = yield* tmpdirScoped({ git: true })
+      const linked = path.join(yield* tmpdirScoped(), "linked")
+      expect(Bun.spawnSync(["git", "-C", main, "worktree", "add", "-q", "-b", "vector-task", linked]).exitCode).toBe(0)
+      yield* local("ask")
+      const tool = yield* shell().pipe(provideInstance(linked))
+      const result = yield* tool
+        .execute({ command: "git commit -q --allow-empty -m change" }, context("ses_sandbox_local_commit"))
+        .pipe(provideInstance(linked))
+      expect(result.metadata.sandbox).toBe(localNotice)
+      expect(result.metadata.exit).not.toBe(0)
+      expect(result.output).toContain("Read-only file system")
+      expect(result.output).toContain(
+        "Commits must run outside the sandbox. While Vector Local is on, its sandbox keeps the parent repository's objects and refs read-only in this linked worktree",
+      )
+      expect(result.output).toContain("Commit from your own terminal, or turn Vector Local off.")
+      expect(result.output).not.toContain("VECTOR_SHELL_SANDBOX")
+    }),
+  )
+
   liveUnless(!linux && process.platform !== "win32")(
     "where this computer has no sandbox a command runs as before, and nothing more is asked",
     () =>

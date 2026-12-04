@@ -718,15 +718,22 @@ test.skipIf(!bubblewrap)(
       expect(output).toContain("Read-only file system")
       expect(git(main, ["rev-list", "--count", "vector-task"])).toBe("1")
 
-      const notice = linkedWorktreeNotice({ command, workspaceRoot: linked, output, code: result.status })
+      const failed = { command, workspaceRoot: linked, output, code: result.status }
+      const notice = linkedWorktreeNotice({ ...failed, sandbox: "shell" })
       expect(notice).toContain("Commits must run outside the sandbox")
+      expect(notice).toContain("turn the sandbox off (VECTOR_SHELL_SANDBOX)")
+      // Under Vector Local's sandbox the shell sandbox's switch would not help: turning Vector Local off does.
+      const local = linkedWorktreeNotice({ ...failed, sandbox: "local" })
+      expect(local).toContain("Commits must run outside the sandbox")
+      expect(local).toContain("Commit from your own terminal, or turn Vector Local off.")
+      expect(local).not.toContain("VECTOR_SHELL_SANDBOX")
       // Only a failed git command in a linked worktree that hit the read-only stores gets it.
-      expect(linkedWorktreeNotice({ command, workspaceRoot: linked, output, code: 0 })).toBeUndefined()
-      expect(linkedWorktreeNotice({ command: "touch /x", workspaceRoot: linked, output, code: 1 })).toBeUndefined()
-      expect(linkedWorktreeNotice({ command, workspaceRoot: linked, output: "fatal: bad revision", code: 128 })).toBe(
-        undefined,
-      )
-      expect(linkedWorktreeNotice({ command, workspaceRoot: main, output, code: result.status })).toBeUndefined()
+      for (const sandbox of ["shell", "local"] as const) {
+        expect(linkedWorktreeNotice({ ...failed, sandbox, code: 0 })).toBeUndefined()
+        expect(linkedWorktreeNotice({ ...failed, sandbox, command: "touch /x", code: 1 })).toBeUndefined()
+        expect(linkedWorktreeNotice({ ...failed, sandbox, output: "fatal: bad revision", code: 128 })).toBeUndefined()
+        expect(linkedWorktreeNotice({ ...failed, sandbox, workspaceRoot: main })).toBeUndefined()
+      }
     } finally {
       fs.rmSync(main, { recursive: true, force: true })
       fs.rmSync(path.dirname(linked), { recursive: true, force: true })

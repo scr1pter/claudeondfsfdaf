@@ -1015,19 +1015,23 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
 }
 
 /**
- * What the shell tool adds after a git command fails in a linked worktree under the shell sandbox. The sandbox keeps
- * the parent repository's objects, refs and reflogs read-only there (linkedWorktreeMetadata), so a commit, a new branch
- * or any other ref update fails with a read-only file system error that does not say why. Undefined for any other run.
+ * What the shell tool adds after a git command fails in a linked worktree under the shell sandbox (`sandbox: "shell"`,
+ * VECTOR_SHELL_SANDBOX) or Vector Local's (`"local"`, at any Web access). Both keep the parent repository's objects,
+ * refs and reflogs read-only there (linkedWorktreeMetadata), so a commit, a new branch or any other ref update fails
+ * with a read-only file system error that does not say why. Undefined for any other run.
  */
 export function linkedWorktreeNotice(input: {
   command: string
   workspaceRoot: string
   output: string
   code: number | null
+  sandbox: "shell" | "local"
 }) {
   if (input.code === null || input.code === 0) return
   if (!/\bgit\b/.test(input.command) || !input.output.includes("Read-only file system")) return
   if (linkedWorktreeMetadata(input.workspaceRoot).readonly.length === 0) return
+  if (input.sandbox === "local")
+    return "Commits must run outside the sandbox. While Vector Local is on, its sandbox keeps the parent repository's objects and refs read-only in this linked worktree, so git cannot commit, create branches or move refs here. Commit from your own terminal, or turn Vector Local off."
   return "Commits must run outside the sandbox. The shell sandbox keeps the parent repository's objects and refs read-only in this linked worktree, so git cannot commit, create branches or move refs here while it is on. Commit from your own terminal, or turn the sandbox off (VECTOR_SHELL_SANDBOX)."
 }
 
