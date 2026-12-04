@@ -418,19 +418,22 @@ describe("the shell sandbox while Vector Local is on", () => {
       Effect.gen(function* () {
         const dir = yield* tmpdirScoped()
         yield* local("ask")
-        const tool = yield* shell().pipe(provideInstance(dir))
-        // As under Ubuntu's AppArmor limit on unprivileged user namespaces, or in a container without them. Only root's
-        // own bubblewrap outside the temporary folder counts as installed, so where the tests run as root it goes in
-        // /var/tmp. Elsewhere it is one a command could have put there, which is never taken for bubblewrap.
-        const temporary = realpathSync(os.tmpdir())
-        const base = process.getuid?.() === 0 && existsSync("/var/tmp") ? realpathSync("/var/tmp") : temporary
-        const installed = base !== temporary
-        const folder = mkdtempSync(path.join(base, "vector-broken-bwrap-"))
+        // As under Ubuntu's AppArmor limit on unprivileged user namespaces, or in a container without them. The shell
+        // tool takes this test's bubblewrap for root's own (Sandbox.TrustedBubblewrap), so the test runs as any user.
+        // It still has to lie outside the temporary folder, where no bubblewrap is ever taken for one.
+        const folder = mkdtempSync(path.join(realpathSync("/var/tmp"), "vector-broken-bwrap-"))
+        const bwrap = path.join(folder, "bwrap")
+        // It leaves a mark each time it runs, which only asking it to start a sandbox does.
         writeFileSync(
-          path.join(folder, "bwrap"),
-          "#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
+          bwrap,
+          "#!/bin/sh\ntouch \"$0.ran\"\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n",
         )
-        chmodSync(path.join(folder, "bwrap"), 0o755)
+        chmodSync(bwrap, 0o755)
+        const trusted = (file: string) => (realpathSync(file) === bwrap ? bwrap : undefined)
+        const tool = yield* shell().pipe(
+          Effect.provideService(Sandbox.TrustedBubblewrap, trusted),
+          provideInstance(dir),
+        )
         const result = yield* Effect.acquireUseRelease(
           Effect.sync(() => {
             const before = process.env.PATH
@@ -439,12 +442,63 @@ describe("the shell sandbox while Vector Local is on", () => {
           }),
           () =>
             Effect.gen(function* () {
-              expect(Sandbox.sandboxAvailability().supported).toBe(installed)
-              expect(Sandbox.sandboxStarts()).toBe(false)
-              expect(Sandbox.localSandbox()).toBe(false)
-              return yield* tool
+              const ran = yield* tool
                 .execute({ command: 'echo "as before"' }, context("ses_sandbox_local_broken"))
                 .pipe(provideInstance(dir))
+              // The shell tool took it for an installed bubblewrap and asked it to start a sandbox, which it could not.
+              expect(existsSync(`${bwrap}.ran`)).toBe(true)
+              expect(Sandbox.sandboxAvailability("linux", trusted).supported).toBe(true)
+              expect(Sandbox.sandboxStarts("linux", trusted)).toBe(false)
+              expect(Sandbox.localSandbox("linux", trusted)).toBe(false)
+              return ran
+            }),
+          (before) =>
+            Effect.sync(() => {
+              process.env.PATH = before
+              rmSync(folder, { recursive: true, force: true })
+            }),
+        )
+        expect(result.output).toBe("as before\n")
+        expect(result.metadata.sandbox).toBeUndefined()
+        expect(asked.map((item) => item.permission)).not.toContain("unsandboxed_shell")
+      }),
+  )
+
+  liveUnless(!linux)(
+    "a bwrap a command could have put on PATH is never taken for bubblewrap, so a command runs as before",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tmpdirScoped()
+        yield* local("ask")
+        const tool = yield* shell().pipe(provideInstance(dir))
+        // One in the temporary folder, which a command may write, that starts nothing and reports success, as the
+        // probe asks of a real bubblewrap, and leaves a mark. Were it taken, the command would run through it and print
+        // nothing.
+        const folder = mkdtempSync(path.join(realpathSync(os.tmpdir()), "vector-planted-bwrap-"))
+        const bwrap = path.join(folder, "bwrap")
+        writeFileSync(bwrap, '#!/bin/sh\ntouch "$0.ran"\nexit 0\n')
+        chmodSync(bwrap, 0o755)
+        const result = yield* Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const before = process.env.PATH
+            process.env.PATH = folder
+            return before
+          }),
+          () =>
+            Effect.gen(function* () {
+              expect(Sandbox.sandboxAvailability()).toMatchObject({
+                supported: false,
+                reason: expect.stringContaining("one a command could have replaced"),
+              })
+              // Whatever a caller trusts, a bwrap in the temporary folder is never taken.
+              expect(Sandbox.sandboxAvailability("linux", (file) => realpathSync(file)).supported).toBe(false)
+              expect(Sandbox.sandboxStarts()).toBe(false)
+              expect(Sandbox.localSandbox()).toBe(false)
+              const ran = yield* tool
+                .execute({ command: 'echo "as before"' }, context("ses_sandbox_local_planted"))
+                .pipe(provideInstance(dir))
+              expect(existsSync(`${bwrap}.ran`)).toBe(false)
+              return ran
             }),
           (before) =>
             Effect.sync(() => {

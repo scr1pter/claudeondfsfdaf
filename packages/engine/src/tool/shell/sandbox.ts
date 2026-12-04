@@ -5,6 +5,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
+import { Context } from "effect"
 import { AGENT_MARKER } from "@vectordevai/core/child-environment"
 import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { Flag } from "@vectordevai/core/flag/flag"
@@ -137,14 +138,14 @@ const CACHES = [
   "Library/Developer/Xcode/DerivedData",
 ]
 
-export function sandboxAvailability(platform: NodeJS.Platform = process.platform): Availability {
+export function sandboxAvailability(platform: NodeJS.Platform = process.platform, trusted = rootOnly): Availability {
   if (platform === "darwin") {
     if (fs.existsSync(SEATBELT)) return { supported: true, mechanism: "seatbelt" }
     return { supported: false, mechanism: "none", reason: `${SEATBELT} is missing, so seatbelt cannot be applied` }
   }
 
   if (platform === "linux") {
-    if (bubblewrap()) return { supported: true, mechanism: "bubblewrap" }
+    if (bubblewrap([], trusted)) return { supported: true, mechanism: "bubblewrap" }
     return {
       supported: false,
       mechanism: "none",
@@ -343,23 +344,34 @@ export function offlineRefusal(platform: NodeJS.Platform = process.platform, pro
  * as before, and so they do where bubblewrap is installed but cannot start a sandbox (an AppArmor rule against
  * unprivileged user namespaces, or a container without them), where it would fail every command.
  */
-export function localSandbox(platform: NodeJS.Platform = process.platform) {
-  return Egress.policy().enabled && sandboxStarts(platform)
+export function localSandbox(platform: NodeJS.Platform = process.platform, trusted = rootOnly) {
+  return Egress.policy().enabled && sandboxStarts(platform, trusted)
 }
 
 /** Whether this computer has a sandbox that starts: seatbelt on macOS, or a bubblewrap on Linux that can start one. */
-export function sandboxStarts(platform: NodeJS.Platform = process.platform) {
-  const availability = sandboxAvailability(platform)
+export function sandboxStarts(platform: NodeJS.Platform = process.platform, trusted = rootOnly) {
+  const availability = sandboxAvailability(platform, trusted)
   if (availability.mechanism !== "bubblewrap") return availability.supported
-  const binary = bubblewrap()
+  const binary = bubblewrap([], trusted)
   return binary !== null && bubblewrapStarts(binary)
 }
 
-// The first bubblewrap on PATH that no command could have put there, by its canonical path: root's own (rootOnly), and
-// outside every folder the sandbox lets a command write (the temporary folder, package caches, and `writable` for the
-// command at hand) and Vector's cache folder, which holds the binary folder core's which also searches. A bwrap planted
-// in one of those (~/.bun/bin, ~/.cargo/bin) would pass for the sandbox every later command is said to run in.
-function bubblewrap(writable: readonly string[] = []) {
+/**
+ * How the shell tool tells root's own bwrap on PATH (rootOnly) when it decides Vector Local's sandbox (localSandbox,
+ * local). The engine never provides another, and no setting, variable or file reaches it: only a test does, to stand a
+ * bubblewrap it made in for an installed one where the tests do not run as root. Whatever it trusts, a bwrap in a folder
+ * a command may write or in Vector's cache folder is never taken (bubblewrap), and every other caller keeps rootOnly.
+ */
+export const TrustedBubblewrap = Context.Reference<typeof rootOnly>("Sandbox.TrustedBubblewrap", {
+  defaultValue: () => rootOnly,
+})
+
+// The first bubblewrap on PATH that no command could have put there, by its canonical path: root's own (rootOnly, or
+// what `trusted` takes for it), and outside every folder the sandbox lets a command write (the temporary folder,
+// package caches, and `writable` for the command at hand) and Vector's cache folder, which holds the binary folder
+// core's which also searches. A bwrap planted in one of those (~/.bun/bin, ~/.cargo/bin) would pass for the sandbox
+// every later command is said to run in.
+function bubblewrap(writable: readonly string[] = [], trusted = rootOnly) {
   const home = canonical(os.homedir())
   const unsafe = [
     ...writable,
@@ -372,7 +384,7 @@ function bubblewrap(writable: readonly string[] = []) {
     .filter((folder) => path.isAbsolute(folder))
     .flatMap((folder) => {
       const named = Bun.which("bwrap", { PATH: folder })
-      const binary = named === null ? undefined : rootOnly(named)
+      const binary = named === null ? undefined : trusted(named)
       return binary !== undefined && !unsafe.some((entry) => containsOrSame(binary, entry)) ? [binary] : []
     })
   return found[0] ?? null
@@ -384,8 +396,8 @@ function bubblewrap(writable: readonly string[] = []) {
  * went missing) is refused, never run where it could write what decides Vector Local: a command in the sandbox can
  * cause that failure itself, as with a `.git` file in the checkout that Vector cannot read.
  */
-export function local(input: Omit<CommandInput, "allowNetwork">): Offline {
-  const wrapped = wrap(input)
+export function local(input: Omit<CommandInput, "allowNetwork">, trusted = rootOnly): Offline {
+  const wrapped = wrap(input, undefined, trusted)
   if (wrapped.sandboxed && wrapped.mechanism !== "none")
     return { type: "sandboxed", wrapped, notice: LOCAL_NOTICE[wrapped.mechanism] }
   const reason = wrapped.reason ?? "the sandbox could not be applied"
@@ -861,7 +873,7 @@ export function wrapCommand(input: CommandInput): Wrapped {
   return wrap(input)
 }
 
-function wrap(input: CommandInput, hostHome?: string): Wrapped {
+function wrap(input: CommandInput, hostHome?: string, trusted = rootOnly): Wrapped {
   const platform = input.platform ?? process.platform
 
   // Preserved verbatim from the pre-sandbox shell tool: PowerShell needs an
@@ -983,7 +995,7 @@ function wrap(input: CommandInput, hostHome?: string): Wrapped {
       }
     }
 
-    const bwrap = bubblewrap(writable)
+    const bwrap = bubblewrap(writable, trusted)
     if (!bwrap) return unwrapped("bubblewrap (bwrap) is gone from PATH, or lies in a folder this command may write")
     const visible = (file: string) =>
       hostHome === undefined || visibleWithPrivateHome(file, hostHome, input.workspaceRoot)

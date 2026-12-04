@@ -1209,17 +1209,23 @@ const RECALLED_SUMMARY =
 // The sandbox a command must run in, decided before the command is announced or run: an unattended session's, Web
 // access None's, or Vector Local's own while it is on and this computer has one (Sandbox.localSandbox), which keeps the
 // command from writing what decides Vector Local. Undefined where none is required; the user's own sandbox is cmd's.
-function requiredSandbox(input: {
-  shell: string
-  command: string
-  cwd: string
-  env: NodeJS.ProcessEnv
-  workspaceRoot: string
-  unattended: boolean
-}) {
+// `trusted` is how Vector Local's sandbox tells root's own bubblewrap (Sandbox.TrustedBubblewrap).
+function requiredSandbox(
+  input: {
+    shell: string
+    command: string
+    cwd: string
+    env: NodeJS.ProcessEnv
+    workspaceRoot: string
+    unattended: boolean
+  },
+  trusted: typeof Sandbox.rootOnly,
+) {
   if (input.unattended) return Sandbox.unattended(input)
   if (webNone()) return Sandbox.offline(input)
-  return Sandbox.localSandbox() && !ProcessIsolation.required() ? Sandbox.local(input) : undefined
+  return Sandbox.localSandbox(process.platform, trusted) && !ProcessIsolation.required()
+    ? Sandbox.local(input, trusted)
+    : undefined
 }
 
 // Whether Vector Local is on with Web access None, which it also is while the policy is still being resolved.
@@ -1943,6 +1949,7 @@ export const ShellTool = Tool.define(
     const permission = yield* ShellPermission
     // Background commands (5.H). A build that leaves them out refuses them.
     const jobs = yield* Effect.serviceOption(ShellJobs.Service)
+    const trusted = yield* Sandbox.TrustedBubblewrap
     const defaultTimeoutMs = flags.bashDefaultTimeoutMs ?? 2 * 60 * 1000
 
     const shellEnv = Effect.fn("ShellTool.shellEnv")(function* (ctx: Tool.Context, cwd: string) {
@@ -2011,7 +2018,7 @@ export const ShellTool = Tool.define(
         ).pipe(Effect.catch(() => Effect.void))
       })
 
-      const offline = requiredSandbox(input)
+      const offline = requiredSandbox(input, trusted)
       const notice = offline?.type === "sandboxed" ? offline.notice : undefined
       // The first command of a session in Vector Local's sandbox says what it limits, before its own output. A command
       // the sandbox refused says nothing of it, so the session's next command still does.
@@ -2220,7 +2227,7 @@ export const ShellTool = Tool.define(
       ctx: Tool.Context,
       shells: ShellJobs.Interface,
     ) {
-      const offline = requiredSandbox(input)
+      const offline = requiredSandbox(input, trusted)
       const notice = offline?.type === "sandboxed" ? offline.notice : undefined
       const first = notice !== undefined && !told.has(ctx.sessionID)
       if (first) told.add(ctx.sessionID)
