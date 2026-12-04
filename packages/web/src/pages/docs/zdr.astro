@@ -33,8 +33,9 @@ export const prerender = true
             refused.
           </p>
           <p>
-            In the terminal, set it in your own config file (see <a href="#config">The zdr key</a>), or run one
-            process with <code>VECTOR_ZDR=1</code> (see <a href="#environment">VECTOR_ZDR</a>).
+            In the terminal, run <code>vector zdr on</code> (see <a href="#cli">The vector zdr command</a>), set it in
+            your own config file (see <a href="#config">The zdr key</a>), or run one process with
+            <code>VECTOR_ZDR=1</code> (see <a href="#environment">VECTOR_ZDR</a>).
           </p>
           <p>
             Each model call is checked against the settings in effect when it is made, so a change applies from the next
@@ -141,13 +142,31 @@ export const prerender = true
             waiting for you to confirm. Until then, the stricter setting stays on.</em> It lists each change, such as
             <em>Turn off zero data retention</em> or <em>Add agreement with Anthropic</em>, with <strong>Confirm
             change</strong> and <strong>Discard</strong>, which writes the settings in effect back to your config
-            file. A Vector started by an agent cannot confirm a change.
+            file. In the terminal, <code>vector zdr status</code> lists the change, <code>vector zdr confirm</code>
+            applies it after you answer yes, and <code>vector zdr discard</code> drops it. A Vector started by an agent
+            cannot confirm a change.
           </p>
           <p>
             Vector keeps a copy of the settings in effect in its state folder, updated whenever a change applies. If
             your config file cannot be read or parsed, those settings stay in effect until it can. If you never turned zero data retention on on this
             computer, a config file Vector cannot read leaves it off.
           </p>
+
+          <h2 id="cli">The vector zdr command</h2>
+          <p>
+            <code>vector zdr</code> changes the same settings as Settings → Zero data retention, in your own config
+            file. What would loosen zero data retention asks you first at the terminal, and is refused in a Vector an
+            agent started.
+          </p>
+          <dl class="doc-rows">
+            <div><dt>vector zdr status</dt><dd>Whether it is on, web access, your agreements, any change waiting for you, how many models it keeps, and one row per provider. <code>--json</code> prints the same as JSON.</dd></div>
+            <div><dt>vector zdr on</dt><dd>Turns it on.</dd></div>
+            <div><dt>vector zdr off</dt><dd>Turns it off, after asking you.</dd></div>
+            <div><dt>vector zdr web on|off</dt><dd>Lets the agent use the web, after asking you, or stops it.</dd></div>
+            <div><dt>vector zdr attest &lt;provider&gt; --operator &lt;who&gt;</dt><dd>Records your agreement with a provider, after asking you. For a server on your network, give its host instead of the provider ID, such as <code>192.168.1.50</code>. Add <code>--project</code> where the provider needs one, <code>--region eu</code> or <code>us</code>, and <code>--extended-cache</code> when it covers OpenAI's 24-hour prompt cache. <code>--remove</code> takes the agreement back at once.</dd></div>
+            <div><dt>vector zdr confirm</dt><dd>Applies a change that waits for you, after asking you.</dd></div>
+            <div><dt>vector zdr discard</dt><dd>Drops a change that waits for you.</dd></div>
+          </dl>
 
           <h2 id="config">The zdr key</h2>
           <p>
@@ -159,7 +178,7 @@ export const prerender = true
           <dl class="doc-rows">
             <div><dt>enabled</dt><dd>On unless it is <code>false</code>. A <code>zdr</code> block without it is on.</dd></div>
             <div><dt>web</dt><dd>Off unless it is <code>true</code>.</dd></div>
-            <div><dt>attested</dt><dd>Your agreements. Each has an <code>id</code> (the provider ID, or a host for a server on your network), an <code>operator</code> (who processes the data) and <code>attestedAt</code> (the day you added it, such as <code>2026-12-04</code>). <code>attested[].project</code> is required for <code>google-vertex</code> and <code>google-vertex-anthropic</code> (the Google Cloud project ID) and for <code>azure</code> (the resource name). Optional: <code>region</code> (<code>eu</code> or <code>us</code>) and <code>extendedCache</code> (<code>true</code> when it covers OpenAI's 24-hour prompt cache). An entry Vector cannot read applies nowhere.</dd></div>
+            <div><dt>attested</dt><dd>Your agreements. Each has an <code>id</code> (the provider ID, or a host for a server on your network), an <code>operator</code> (who processes the data) and <code>attestedAt</code> (the day you added it, such as <code>2026-12-04</code>). <code>attested[].project</code> is required for <code>google-vertex</code> and <code>google-vertex-anthropic</code> (the Google Cloud project ID) and for <code>azure</code> and <code>azure-cognitive-services</code> (the resource name). Optional: <code>region</code> (<code>eu</code> or <code>us</code>) and <code>extendedCache</code> (<code>true</code> when it covers OpenAI's 24-hour prompt cache). An entry Vector cannot read applies nowhere.</dd></div>
           </dl>
 
           <h2 id="environment">VECTOR_ZDR</h2>
