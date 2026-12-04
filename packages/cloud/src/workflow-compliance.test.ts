@@ -601,6 +601,33 @@ test("the Linux unit lane runs the document OCR cases with the tools installed a
   expect(steps.find((item) => item.name === "Run unit tests")?.env).not.toHaveProperty("VECTOR_OCR_TESSERACT")
 })
 
+// packages/web has no test script, so turbo skips its tests; a script would also run them on Windows and macOS. The
+// Linux unit lane runs every website test file in its own Bun process, except the ones that need Redis, valkey or
+// Postgres, and each of those must be named, by path or glob, in a workflow that starts the service.
+test("the Linux unit lane runs every website test file a service workflow does not", async () => {
+  const workflow = Bun.YAML.parse(await read(".github/workflows/test.yml")) as {
+    jobs: { unit: { steps: Array<{ name?: string; if?: string; run?: string; "working-directory"?: string }> } }
+  }
+  const step = workflow.jobs.unit.steps.find((item) => item.name === "Run all website tests")
+  expect(step?.if).toBe("runner.os == 'Linux'")
+  expect(step?.["working-directory"]).toBe("packages/web")
+  expect(step?.run).toContain("for file in test/*.test.ts $(find src -name '*.test.ts' | sort); do")
+  expect(step?.run).toContain('GITHUB_ACTIONS=false bun test --timeout 30000 "$file" || {')
+  expect(step?.run).toContain("exit $status")
+  const skipped = [...(step?.run ?? "").matchAll(/test\/[\w-]+\.test\.ts/g)].map((match) => match[0])
+  expect(skipped.length).toBeGreaterThan(0)
+  const others = await Promise.all(
+    [...new Bun.Glob("*.yml").scanSync(`${root}/.github/workflows`)]
+      .filter((file) => file !== "test.yml")
+      .map((file) => read(`.github/workflows/${file}`)),
+  )
+  const named = others.flatMap((text) => [...text.matchAll(/test\/[\w*-]+\.test\.ts/g)].map((match) => match[0]))
+  for (const file of skipped) {
+    expect(existsSync(`${root}/packages/web/${file}`)).toBe(true)
+    expect(named.some((pattern) => new Bun.Glob(pattern).match(file))).toBe(true)
+  }
+})
+
 // Chocolatey's community feed answered 504 and 503 with nothing installed and exit 0 (jobs 133556510297 and
 // 133557296076). Windows jobs install ripgrep through one action that downloads a pinned, checksum-verified release
 // from GitHub with retries. This reads only the repository's own files.

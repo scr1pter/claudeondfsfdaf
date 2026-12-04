@@ -81,10 +81,10 @@ test("the research page's caps, limits and refusals are the engine's", () => {
   expect(ResearchPaywall.MESSAGE).toContain("Open the page yourself to read the rest with your own sign-in.")
   // The confidence rule is the one the report's hover gives.
   expect(ResearchConfidence.HOVER).toContain(
-    "at least two independent sites with quotes that support the claim, one of them a primary source, and nothing contradicting it",
+    "at least two sites with no known shared source lineage, quotes that support the claim, one primary source, and nothing contradicting it. Real-world independence is not verified.",
   )
   expect(page).toContain(
-    "Quotes that support the claim from at least two independent sites, one of them a primary source, and nothing contradicting it.",
+    "Quotes that support the claim from at least two sites with no known shared source lineage, one of them a primary source, and nothing contradicting it. Real-world independence is not verified.",
   )
   // The outbound check checks copied text; the page never says it prevents a leak.
   expect(page).toContain("Vector checks outgoing searches for text from your private files.")
@@ -107,8 +107,10 @@ test("the research page quotes the app's own words", async () => {
   const card = await read("packages/app/src/features/research/report-card.tsx")
   for (const action of [
     "Keep in brain",
-    "Export",
+    "Export Markdown",
     "Export JSON",
+    "Export Word",
+    "Export PDF",
     "Save to repository",
     "Keep this format",
     "Forget this research",
