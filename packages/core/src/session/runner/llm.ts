@@ -69,7 +69,7 @@ import { llmClient } from "../../effect/app-node-platform"
  *   - [x] Bound repeated identical tool calls through the spend guard.
  *
  * - Runtime context assembly
- *   - Track V1 runtime-context parity canonically in `specs/v2/session.md`.
+ *   - [ ] Reach V1 runtime-context parity (environment, instructions, reminders).
  *
  * - One provider turn
  *   - [x] Translate every projected V2 Session message variant into canonical
