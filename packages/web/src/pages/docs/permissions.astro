@@ -273,6 +273,11 @@ export const prerender = true
             <code>VECTOR_SHELL_SANDBOX</code> from 1.99.99. Releases before 1.99.99, such as desktop
             1.99.8 and npm CLI 1.99.7, do not read that name, so setting it there confines nothing.
           </p>
+          <p>
+            In a linked git worktree, such as an agent's own, the sandbox keeps the parent repository's objects and refs
+            read-only, so <code>git commit</code> and new branches fail there while it is on, and Vector says so after
+            the failed command. Commit from your own terminal, or with the sandbox off.
+          </p>
           <p class="note">
             It is opt-in and off by default, and Windows ships no equivalent, so on Windows Vector reports that it is
             running unconfined instead of implying protection it cannot provide.
