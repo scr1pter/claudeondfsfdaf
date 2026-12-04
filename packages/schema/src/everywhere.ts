@@ -271,6 +271,13 @@ export function isIssueKey(value: unknown): value is string {
   return typeof value === "string" && ISSUE_KEY_PATTERN.test(value)
 }
 
+/** Places as the tracker events identify them, preserving the native identifier's case. */
+export function isTrackerPlace(platform: PlatformId, value: unknown): value is string {
+  if (typeof value !== "string" || value.trim() !== value) return false
+  if (platform === "linear") return INSTALLATION_PATTERNS.linear.test(`linear:${value}`)
+  return platform === "jira" && /^[A-Za-z][A-Za-z0-9_]{0,9}$/.test(value)
+}
+
 export function isBranch(value: unknown): value is string {
   return typeof value === "string" && BRANCH_PATTERN.test(value)
 }
@@ -400,6 +407,10 @@ export const TIMING = {
   jiraEndMs: 50 * MINUTE,
   /** A dispatch whose start hook has not come by then fails (the ticket TTL). */
   dispatchStartMs: 900_000,
+  /** How long an Actions run's publish job may take after its run limit (the workflow's publish timeout). */
+  actionsPublishMs: 15 * MINUTE,
+  /** A Jira job with less run time than this left before its end takes no Actions route (EV-30). */
+  jiraActionsMinRunMs: 5 * MINUTE,
   /** How often a computer that wants jobs asks for waiting ones. */
   pendingEveryMs: 5 * MINUTE,
 } as const
@@ -1084,6 +1095,17 @@ export function decodeClaim(input: unknown): Decoded<Claim> {
     return {
       jid: matching(field(fields, "jid"), "jid", JOB_ID_PATTERN),
       device: matching(field(fields, "device"), "device", DEVICE_ID_PATTERN),
+    }
+  })
+}
+
+/** The GitHub thread proof uses the current device header, job id, and exact lease. */
+export function decodeGithubThreadCheck(input: unknown) {
+  return run(() => {
+    const fields = object(input, "github-thread", ["jid", "lease"])
+    return {
+      jid: matching(field(fields, "jid"), "jid", JOB_ID_PATTERN),
+      lease: matching(field(fields, "lease"), "lease", RANDOM_ID_PATTERN),
     }
   })
 }

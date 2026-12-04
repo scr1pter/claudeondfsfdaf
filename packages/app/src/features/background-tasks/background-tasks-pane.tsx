@@ -1162,7 +1162,11 @@ function AgentDetails(props: { agent: TaskAgent; tasks: BackgroundTasks }) {
             when={!editable() && continuable()}
             fallback={
               <>
-                <p>{taskMessageNote(editable())}</p>
+                <p>
+                  {editable()
+                    ? "Delivered at the next safe step. Your conversation stays open."
+                    : "Messaging is unavailable for this task. Your draft is kept."}
+                </p>
                 <button type="submit" disabled={!editable() || state.sending || !props.tasks.draft(props.agent).trim()}>
                   {state.sending ? "Sending…" : "Send message"}
                 </button>

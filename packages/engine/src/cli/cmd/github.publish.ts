@@ -642,7 +642,7 @@ export async function publishBundle(input: {
       schedule ??
       (fresh && botOwned(fresh, route, bots) && fresh.head.sha === route.baseSha && !stoppedDraft ? fresh : undefined)
     const ownsHead = owned !== undefined
-    const newBranch = `vector/${route.kind === "schedule" ? `schedule-${route.scheduleId}` : route.kind === "pr" ? `pr${route.pr}` : route.kind === "issue" ? `issue${route.issue}` : "dispatch"}-${route.runId}-${env.GITHUB_RUN_ATTEMPT || "1"}`
+    const newBranch = GithubAgents.resultBranch({ ...route, attempt: env.GITHUB_RUN_ATTEMPT || "1" })
     let branch = ownsHead ? owned.head.ref : newBranch
     let base = fresh ? (ownsHead ? fresh.base.ref : fresh.head.ref) : route.defaultBranch
     if (fresh && !ownsHead) draft = true

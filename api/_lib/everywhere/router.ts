@@ -97,7 +97,7 @@ async function actions(deps: Routing, job: JobRecord): Promise<boolean> {
   const prepared = await deps.ports.prepareCloud({
     jid: job.jid, source: job.platform, sponsor: job.sponsor,
     requestedBy: { platform: job.platform, userId: job.requester.userId },
-    repositoryId: job.repository.id, bodyReference: job.jid,
+    repositoryId: job.repository.id, bodyReference: job.jid, receivedAt: job.receivedAt,
   })
   if (!prepared) return false
   // Live visibility and both kill switches are checked again immediately before the fenced transition.

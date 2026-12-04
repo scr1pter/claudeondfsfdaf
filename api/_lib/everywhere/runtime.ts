@@ -6,6 +6,9 @@ import { createJobEvents } from "./events.js"
 import type { JobsContext } from "./jobs.js"
 import type { Platforms } from "./platform.js"
 import { safePorts } from "./ports.js"
+import { createGithubAdapter, type createGithubHandoff } from "./github/adapter.js"
+import { createAppStatusPort } from "./github/app-status.js"
+import type { GithubStatusPort } from "./github/status.js"
 import { createSlackAdapter, type SlackDeps } from "./slack/adapter.js"
 import { createSlackRoutes } from "./slack/routes.js"
 import { createLinearAdapter, type LinearDeps } from "./linear/adapter.js"
@@ -36,26 +39,44 @@ export function productionPlatformDeps() {
 
 /**
  * VE-31: the GitHub handoff's verifier (R-A5's `handoff` audience, loaded on first use), @vector's binding and the
- * ports an offer needs (the route's safePorts default never offers). None while the flag is off, so the route answers
- * 501 before any read (VE-10). The binding says laptopFirst false until Q13/R-A6, so every production handoff answers
- * handled:false. Building them does no I/O.
+ * ports an offer needs (the route's safePorts default never offers), and R-C5's App status port where the App is
+ * switched on for this server. None while the flag is off, so the route answers 501 before any read (VE-10). The binding says
+ * laptopFirst false until Q13/R-A6, so every production handoff answers handled:false. Building them does no I/O.
  */
-export function productionHandoffDeps(config: EverywhereConfig = readConfig()) {
+export function productionHandoffDeps(config: EverywhereConfig = readConfig(), env: AppEnv = process.env): NonNullable<Parameters<typeof createGithubHandoff>[0]> {
   if (!config.enabled) return {}
-  return { verify: createHandoffVerifier(), binding: createHandoffBinding(), ports: productionPorts(config) }
+  const status = appStatusPort(env)
+  return { verify: createHandoffVerifier(), binding: createHandoffBinding(), ports: productionPorts(config), ...(status ? { status } : {}) }
 }
 
-export function configuredPlatforms(deps: SlackDeps & Partial<Pick<LinearDeps, "privateResult" | "sleep">>): Platforms {
+/** `githubStatus` is read only when GitHub is listed with the flag on (R-C5's App port, or none). */
+export function configuredPlatforms(deps: SlackDeps & Partial<Pick<LinearDeps, "privateResult" | "sleep">> & {
+  readonly githubStatus?: () => GithubStatusPort | undefined
+}): Platforms {
   const config = deps.config()
   return {
     ...(config.enabled && config.platforms.has("slack") && config.slack ? { slack: createSlackAdapter(deps) } : {}),
     ...(config.enabled && config.platforms.has("linear") && config.linear ? { linear: createLinearAdapter(deps) } : {}),
     ...(config.enabled && config.platforms.has("jira") && config.jira ? { jira: createJiraAdapter(deps).adapter } : {}),
+    ...(config.enabled && config.platforms.has("github") ? { github: createGithubAdapter({ context: deps.context, status: deps.githubStatus?.() }) } : {}),
   }
 }
 
 export function productionPlatforms(): Platforms {
-  return configuredPlatforms(productionPlatformDeps())
+  return configuredPlatforms({ ...productionPlatformDeps(), githubStatus: () => appStatusPort(process.env) })
+}
+
+type AppEnv = Readonly<Record<string, string | undefined>>
+
+/**
+ * R-C5: Vector's App writes GitHub status comments only where the App is switched on for this server. This is
+ * githubAppConfiguration's first check, repeated here so that no everywhere route loads github-app.js (with jose and
+ * github-oidc.js) at cold start. No I/O. The port checks every App setting on its first call; without them each post
+ * fails `not-installed` (quiet for progress, retried by the outbox for a result).
+ */
+function appStatusPort(env: AppEnv) {
+  if (env.VECTOR_GITHUB_APP_ENABLED !== "true" || (env.VERCEL_ENV && env.VERCEL_ENV !== "production")) return undefined
+  return createAppStatusPort()
 }
 
 export function productionContext(): JobsContext {

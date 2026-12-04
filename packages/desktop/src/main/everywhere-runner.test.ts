@@ -293,7 +293,7 @@ test("Vector Local and disallowed training models decline with their reason befo
   }
 })
 
-test("Vector Local declines laptop jobs before any claim, whatever it allows, until the GitHub calls are labelled", async () => {
+test("Vector Local declines laptop jobs before any claim until the production GitHub ports are wired", async () => {
   const refusing = [
     LOCAL_ON,
     LocalPolicy.PENDING,
@@ -305,8 +305,8 @@ test("Vector Local declines laptop jobs before any claim, whatever it allows, un
     allowing(JOB_SOURCES, "network"),
     // A company lock that leaves `allow` to nobody drops the user's entries.
     LocalPolicy.resolve({ managed: { enabled: true, lock: true }, global: { allow: entries(JOB_SOURCES) } }),
-    // All three allowed, by the user and by the company: desktop github-api.ts is unlabelled, so the github need
-    // refuses whenever Vector Local is on until EV-21 labels it, and the job is never claimed only to be held.
+    // All three allowed, by the user and by the company: the GitHub ports still need their production authority.
+    // The job is never claimed only to be held.
     allowing(JOB_SOURCES),
     LocalPolicy.resolve({ managed: { enabled: true, allow: entries(JOB_SOURCES) } }),
   ]
@@ -873,6 +873,39 @@ test("a lost acknowledgement of a held result replays that exact result with its
   expect(f.calls.some((call) => ["push", "open-pr"].includes(call.kind))).toBe(false)
   expect(await f.ledger.inspect()).toMatchObject({ jobs: [], pending: [] })
 })
+
+for (const outcome of ["held", "needs-approval"] as const) {
+  test(`a lost early ${outcome} acknowledgement replays the original result`, async () => {
+    const f = fixture()
+    if (outcome === "needs-approval") f.ask()
+    const attempts: Settle[] = []
+    const runner = createEverywhereRunner({
+      ...f.deps,
+      safeWorktree: outcome === "held" ? undefined : f.deps.safeWorktree,
+      jobs: {
+        ...f.deps.jobs,
+        settle: async (result) => {
+          attempts.push(structuredClone(result))
+          if (attempts.length === 1) throw new Error("Fixture acknowledgement lost")
+        },
+      },
+    })
+    expect(await runner.offer("fixture-offer")).toBe(true)
+    const expected: Settle = {
+      jid: f.job.jid,
+      lease: f.job.lease.id,
+      ...(outcome === "held"
+        ? {
+            outcome,
+            summary: "This computer cannot yet create an unattended worktree safely. No changes were pushed.",
+          }
+        : { outcome, summary: "Fixed retry handling.", needs: ["external_directory"] }),
+    }
+    expect(attempts).toEqual([expected, expected])
+    expect(f.calls.some((call) => ["commit", "push", "open-pr"].includes(call.kind))).toBe(false)
+    expect(await f.ledger.inspect()).toMatchObject({ jobs: [], pending: [] })
+  })
+}
 
 for (const action of ["stop", "lost"] as const) {
   test(`a server ${action} answered to pushing keeps the committed branch on the computer and settles held`, async () => {
