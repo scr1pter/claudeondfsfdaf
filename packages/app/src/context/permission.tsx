@@ -8,6 +8,7 @@ import { useServerSync } from "./server-sync"
 import { usePlatform } from "./platform"
 import { useParams } from "@solidjs/router"
 import { decode64 } from "@/utils/base64"
+import { trackAutoAnswer } from "./auto-answers"
 import {
   acceptKey,
   directoryAcceptKey,
@@ -23,7 +24,7 @@ type PermissionRespondFn = (input: {
   permissionID: string
   response: "once" | "always" | "reject"
   directory?: string
-}) => void
+}) => Promise<boolean>
 
 function isNonAllowRule(rule: unknown) {
   if (!rule) return false
@@ -125,13 +126,16 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       }
     }
 
-    const respond: PermissionRespondFn = (input) => {
+    const respond: PermissionRespondFn = (input) =>
       serverSDK()
         .client.permission.respond(input)
-        .catch(() => {
-          responded.delete(input.permissionID)
-        })
-    }
+        .then(
+          () => true,
+          () => {
+            responded.delete(input.permissionID)
+            return false
+          },
+        )
 
     function respondOnce(permission: PermissionRequest, directory?: string) {
       const now = Date.now()
@@ -139,8 +143,8 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
       responded.delete(permission.id)
       responded.set(permission.id, now)
       pruneResponded(now)
-      if (hit) return
-      respond({
+      if (hit) return Promise.resolve(true)
+      return respond({
         sessionID: permission.sessionID,
         permissionID: permission.id,
         response: "once",
@@ -178,9 +182,12 @@ export const { use: usePermission, provider: PermissionProvider } = createSimple
     }
 
     function autoRespond(permission: PermissionRequest, directory?: string) {
-      void willAutoRespond(permission, directory).then((answer) => {
-        if (answer) respondOnce(permission, directory)
-      })
+      // Shared before the desktop is asked about a phone's turn, so a helper's phone alert waits for this answer
+      // however long it takes (helper-phone-alert.ts).
+      trackAutoAnswer(
+        permission.id,
+        willAutoRespond(permission, directory).then((answer) => answer && respondOnce(permission, directory)),
+      )
     }
 
     function bumpEnableVersion(sessionID: string, directory?: string) {

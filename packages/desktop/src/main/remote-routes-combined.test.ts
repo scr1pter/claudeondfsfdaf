@@ -42,13 +42,15 @@ function setup(
   answer: (request: EngineRequest) => Promise<EngineAnswer | undefined> | EngineAnswer | undefined = () => undefined,
 ) {
   const requests: EngineRequest[] = []
-  const turns = createRemoteTurns()
+  const engine = async (request: EngineRequest) => {
+    requests.push(request)
+    if (request.path === "/project") return { status: 200, body: PROJECTS }
+    return (await answer(request)) ?? { status: 200, body: { ok: true } }
+  }
+  // As remote-link.ts wires them: the holds read the same engine the routes send to.
+  const turns = createRemoteTurns(engine)
   const routes = createRemoteRoutes({
-    engine: async (request) => {
-      requests.push(request)
-      if (request.path === "/project") return { status: 200, body: PROJECTS }
-      return (await answer(request)) ?? { status: 200, body: { ok: true } }
-    },
+    engine,
     // Outside the recorded engine, so every recorded request is one the phone's request caused.
     directories: async () => projectDirectories(PROJECTS),
     approvals: createPasskeyApprovals({ origin: "https://remote.vectordev.ai" }),
@@ -419,6 +421,56 @@ describe("helpers a phone's turn starts", () => {
     await prompt(ask, "ses_root")
     expect(turns.has(["ses_root"])).toBe(true)
     turns.observe(deleted("ses_root"))
+    expect(turns.size).toBe(0)
+  })
+
+  test("a helper started while the engine's event stream was down is held once the stream is back", async () => {
+    const mark = Date.now()
+    const child = (id: string, parentID: string, created: number, subagent?: Record<string, unknown>) => ({
+      id,
+      parentID,
+      time: { created, updated: created },
+      metadata: subagent ? { subagent } : {},
+    })
+    const children: Record<string, unknown[]> = {
+      ses_root: [
+        // Created by the phone's turn; its session.created fell in the outage.
+        child("ses_missed", "ses_root", mark + 1),
+        // Started before the turn and resumed by it.
+        child("ses_resumed", "ses_root", mark - 60_000, { status: "running", startedAt: mark + 2 }),
+        // Started before the turn and still running on its own, or created by the turn and already ended.
+        child("ses_earlier", "ses_root", mark - 60_000, { status: "running", startedAt: mark - 60_000 }),
+        child("ses_ended", "ses_root", mark + 3, { status: "completed", startedAt: mark + 3 }),
+      ],
+      ses_missed: [child("ses_grandchild", "ses_missed", mark + 4, { status: "queued", startedAt: mark + 4 })],
+    }
+    const read = Promise.withResolvers<void>()
+    const { ask, turns, requests } = setup((request) => {
+      const id = /^\/session\/([^/]+)\/children$/.exec(request.path)?.[1]
+      if (!id) return undefined
+      // The last read: every hold it follows from is set by now.
+      if (id === "ses_grandchild") read.resolve()
+      return { status: 200, body: children[id] ?? [] }
+    })
+    await prompt(ask, "ses_root")
+    turns.observe({ type: "server.connected", properties: {} })
+    await read.promise
+    expect(requests.filter((request) => request.path.endsWith("/children"))).toEqual([
+      { method: "GET", path: "/session/ses_root/children", query: { directory: "/repo" } },
+      { method: "GET", path: "/session/ses_missed/children", query: { directory: "/repo" } },
+      { method: "GET", path: "/session/ses_resumed/children", query: { directory: "/repo" } },
+      { method: "GET", path: "/session/ses_grandchild/children", query: { directory: "/repo" } },
+    ])
+    turns.observe(idle("ses_root"))
+    expect(turns.has(["ses_missed", "ses_root"])).toBe(true)
+    expect(turns.has(["ses_resumed", "ses_root"])).toBe(true)
+    expect(turns.has(["ses_grandchild", "ses_missed", "ses_root"])).toBe(true)
+    expect(turns.has(["ses_earlier", "ses_root"])).toBe(false)
+    expect(turns.has(["ses_ended", "ses_root"])).toBe(false)
+    // Held as inherited, so the helpers' own ends release them.
+    turns.observe(idle("ses_missed"))
+    turns.observe(updated("ses_resumed", "ses_root", { status: "completed" }))
+    turns.observe(updated("ses_grandchild", "ses_missed", { status: "cancelled" }))
     expect(turns.size).toBe(0)
   })
 

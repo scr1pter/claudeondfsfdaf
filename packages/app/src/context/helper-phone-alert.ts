@@ -1,3 +1,4 @@
+import { autoAnswered } from "./auto-answers"
 import { alertTitle, type PhoneAlert } from "./phone-alerts"
 
 const record = (value: unknown) =>
@@ -29,23 +30,34 @@ export function helperPhoneAlert(value: unknown, now: number) {
   const interrupted = record(lifecycle.interruption)
   const event =
     waiting && (waiting.kind === "permission" || waiting.kind === "question") && typeof waiting.since === "number"
-      ? { at: waiting.since, label: "A helper needs you", waiting: true }
+      ? {
+          at: waiting.since,
+          label: "A helper needs you",
+          waiting: true,
+          requestID: typeof waiting.requestID === "string" ? waiting.requestID : undefined,
+        }
       : interrupted &&
           interrupted.resumedAt === undefined &&
           interrupted.dismissedAt === undefined &&
           typeof interrupted.at === "number"
-        ? { at: interrupted.at, label: "A helper was interrupted", waiting: false }
+        ? { at: interrupted.at, label: "A helper was interrupted", waiting: false, requestID: undefined }
         : undefined
   if (!event || !Number.isFinite(event.at) || event.at > now || now - event.at > 5 * 60_000) return undefined
-  return { parent, label: event.label, waiting: event.waiting, key: `${helper.id}:${event.at}:${event.label}` }
+  return {
+    parent,
+    label: event.label,
+    waiting: event.waiting,
+    requestID: event.requestID,
+    key: `${helper.id}:${event.at}:${event.label}`,
+  }
 }
 
 type Session = { title?: string | null; parentID?: string; internal?: string }
 
 // How long a helper's wait must stand before the phones hear of it. A request auto-accept answers is gone well within
 // it: the engine clears the helper's `waiting` once the request is answered, and that cleared state would otherwise
-// have reached the phone as a "needs you" nobody needed (Track B B09). An interruption is never answered that way, so
-// it goes at once.
+// have reached the phone as a "needs you" nobody needed (Track B B09). An answer that lands later is caught by
+// auto-answers.ts instead. An interruption is never answered that way, so it goes at once.
 const SETTLE_MS = 3_000
 
 /**
@@ -81,6 +93,7 @@ export function createHelperPhoneAlerts(input: {
     sent.add(notice.key)
     if (sent.size > 500) sent.delete(sent.values().next().value!)
     if (notice.waiting) await new Promise((resolve) => setTimeout(resolve, input.settleMs ?? SETTLE_MS))
+    if (notice.requestID && (await autoAnswered(notice.requestID))) return
     if (latest.get(id) !== notice.key) return
     latest.delete(id)
     if (input.disposed()) return
