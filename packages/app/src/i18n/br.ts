@@ -279,6 +279,19 @@ export const dict = {
   "mcp.status.failed": "falhou",
   "mcp.status.needs_auth": "precisa de autenticação",
   "mcp.auth.clickToAuthenticate": "Clique para autenticar",
+  "mcp.signIn.title": "Entrar em {{name}}",
+  "mcp.signIn.steps":
+    "O Vector abriu a página de login no seu navegador. Depois que você aprovar, o navegador vai para uma página que não carrega, porque o motor do Vector roda em outro computador. Copie o endereço completo dessa página na barra de endereços e cole aqui.",
+  "mcp.signIn.field": "Endereço da página que não carregou",
+  "mcp.signIn.openAgain": "Abrir a página de login de novo",
+  "mcp.signIn.finish": "Concluir login",
+  "mcp.signIn.problem.invalid":
+    "Isto não é um endereço da web. Cole o endereço completo da barra de endereços do navegador.",
+  "mcp.signIn.problem.declined": "O login não foi aprovado. Abra a página de login de novo para tentar outra vez.",
+  "mcp.signIn.problem.missing":
+    "Este endereço não tem código de login. Cole o endereço da página para onde o navegador foi depois que você aprovou.",
+  "mcp.signIn.problem.state":
+    "Este endereço é de outro login. Abra a página de login de novo e cole o endereço mais recente.",
   "mcp.status.disabled": "desabilitado",
   "dialog.fork.empty": "Nenhuma mensagem para bifurcar",
   "dialog.directory.search.placeholder": "Buscar pastas",

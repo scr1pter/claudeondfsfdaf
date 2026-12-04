@@ -296,6 +296,16 @@ export const dict = {
   "mcp.status.failed": "失敗",
   "mcp.status.needs_auth": "需要授權",
   "mcp.auth.clickToAuthenticate": "點擊以進行授權",
+  "mcp.signIn.title": "登入 {{name}}",
+  "mcp.signIn.steps":
+    "Vector 已在你的瀏覽器中開啟登入頁面。核准後，瀏覽器會前往一個無法載入的頁面，因為 Vector 的引擎在另一台電腦上執行。請從網址列複製該頁面的完整網址並貼到這裡。",
+  "mcp.signIn.field": "未能載入的頁面網址",
+  "mcp.signIn.openAgain": "重新開啟登入頁面",
+  "mcp.signIn.finish": "完成登入",
+  "mcp.signIn.problem.invalid": "這不是網址。請貼上瀏覽器網址列中的完整網址。",
+  "mcp.signIn.problem.declined": "登入未獲核准。請重新開啟登入頁面再試一次。",
+  "mcp.signIn.problem.missing": "此網址中沒有登入代碼。請貼上核准後瀏覽器前往的頁面網址。",
+  "mcp.signIn.problem.state": "此網址來自另一次登入。請重新開啟登入頁面並貼上最新的網址。",
   "mcp.status.disabled": "已停用",
 
   "dialog.fork.empty": "沒有可用於分支的訊息",

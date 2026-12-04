@@ -279,6 +279,20 @@ export const dict = {
   "mcp.status.failed": "失敗",
   "mcp.status.needs_auth": "認証が必要",
   "mcp.auth.clickToAuthenticate": "クリックして認証",
+  "mcp.signIn.title": "{{name}} にサインイン",
+  "mcp.signIn.steps":
+    "Vector がブラウザでサインインページを開きました。承認すると、Vector のエンジンが別のコンピューターで動いているため、ブラウザは読み込まれないページに移動します。そのページの完全なアドレスをアドレスバーからコピーして、ここに貼り付けてください。",
+  "mcp.signIn.field": "読み込まれなかったページのアドレス",
+  "mcp.signIn.openAgain": "サインインページをもう一度開く",
+  "mcp.signIn.finish": "サインインを完了",
+  "mcp.signIn.problem.invalid":
+    "これはウェブアドレスではありません。ブラウザのアドレスバーから完全なアドレスを貼り付けてください。",
+  "mcp.signIn.problem.declined":
+    "サインインは承認されませんでした。もう一度試すには、サインインページをもう一度開いてください。",
+  "mcp.signIn.problem.missing":
+    "このアドレスにはサインインコードがありません。承認後にブラウザが移動したページのアドレスを貼り付けてください。",
+  "mcp.signIn.problem.state":
+    "このアドレスは別のサインインのものです。サインインページをもう一度開き、最新のアドレスを貼り付けてください。",
   "mcp.status.disabled": "無効",
   "dialog.fork.empty": "フォーク元のメッセージがありません",
   "dialog.directory.search.placeholder": "フォルダを検索",

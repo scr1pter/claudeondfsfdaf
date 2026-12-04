@@ -298,6 +298,18 @@ export const dict = {
   "mcp.status.failed": "mislykkedes",
   "mcp.status.needs_auth": "kræver godkendelse",
   "mcp.auth.clickToAuthenticate": "Klik for at godkende",
+  "mcp.signIn.title": "Log ind på {{name}}",
+  "mcp.signIn.steps":
+    "Vector åbnede login-siden i din browser. Når du har godkendt, går browseren til en side, der ikke indlæses, fordi Vectors motor kører på en anden computer. Kopiér hele adressen på den side fra adresselinjen, og indsæt den her.",
+  "mcp.signIn.field": "Adressen på siden, der ikke blev indlæst",
+  "mcp.signIn.openAgain": "Åbn login-siden igen",
+  "mcp.signIn.finish": "Afslut login",
+  "mcp.signIn.problem.invalid": "Det er ikke en webadresse. Indsæt hele adressen fra browserens adresselinje.",
+  "mcp.signIn.problem.declined": "Login blev ikke godkendt. Åbn login-siden igen for at prøve igen.",
+  "mcp.signIn.problem.missing":
+    "Denne adresse har ingen login-kode. Indsæt adressen på den side, browseren gik til, efter du godkendte.",
+  "mcp.signIn.problem.state":
+    "Denne adresse er fra et andet login. Åbn login-siden igen, og indsæt den nyeste adresse.",
   "mcp.status.disabled": "deaktiveret",
 
   "dialog.fork.empty": "Ingen beskeder at forgrene fra",

@@ -280,6 +280,19 @@ export const dict = {
   "mcp.status.failed": "échoué",
   "mcp.status.needs_auth": "nécessite auth",
   "mcp.auth.clickToAuthenticate": "Cliquez pour vous authentifier",
+  "mcp.signIn.title": "Se connecter à {{name}}",
+  "mcp.signIn.steps":
+    "Vector a ouvert la page de connexion dans votre navigateur. Après votre accord, le navigateur affiche une page qui ne se charge pas, car le moteur de Vector tourne sur un autre ordinateur. Copiez l'adresse complète de cette page depuis la barre d'adresse et collez-la ici.",
+  "mcp.signIn.field": "Adresse de la page qui ne s'est pas chargée",
+  "mcp.signIn.openAgain": "Rouvrir la page de connexion",
+  "mcp.signIn.finish": "Terminer la connexion",
+  "mcp.signIn.problem.invalid":
+    "Ce n'est pas une adresse web. Collez l'adresse complète depuis la barre d'adresse du navigateur.",
+  "mcp.signIn.problem.declined": "La connexion n'a pas été approuvée. Rouvrez la page de connexion pour réessayer.",
+  "mcp.signIn.problem.missing":
+    "Cette adresse ne contient pas de code de connexion. Collez l'adresse de la page où le navigateur est allé après votre accord.",
+  "mcp.signIn.problem.state":
+    "Cette adresse provient d'une autre connexion. Rouvrez la page de connexion et collez l'adresse la plus récente.",
   "mcp.status.disabled": "désactivé",
   "dialog.fork.empty": "Aucun message à partir duquel bifurquer",
   "dialog.directory.search.placeholder": "Rechercher des dossiers",

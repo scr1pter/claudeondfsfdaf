@@ -279,6 +279,18 @@ export const dict = {
   "mcp.status.failed": "실패",
   "mcp.status.needs_auth": "인증 필요",
   "mcp.auth.clickToAuthenticate": "클릭하여 인증",
+  "mcp.signIn.title": "{{name}}에 로그인",
+  "mcp.signIn.steps":
+    "Vector가 브라우저에서 로그인 페이지를 열었습니다. 승인하면 Vector 엔진이 다른 컴퓨터에서 실행 중이므로 브라우저가 로드되지 않는 페이지로 이동합니다. 주소 표시줄에서 그 페이지의 전체 주소를 복사해 여기에 붙여 넣으세요.",
+  "mcp.signIn.field": "로드되지 않은 페이지의 주소",
+  "mcp.signIn.openAgain": "로그인 페이지 다시 열기",
+  "mcp.signIn.finish": "로그인 완료",
+  "mcp.signIn.problem.invalid": "웹 주소가 아닙니다. 브라우저 주소 표시줄의 전체 주소를 붙여 넣으세요.",
+  "mcp.signIn.problem.declined": "로그인이 승인되지 않았습니다. 다시 시도하려면 로그인 페이지를 다시 여세요.",
+  "mcp.signIn.problem.missing":
+    "이 주소에는 로그인 코드가 없습니다. 승인한 후 브라우저가 이동한 페이지의 주소를 붙여 넣으세요.",
+  "mcp.signIn.problem.state":
+    "이 주소는 다른 로그인의 것입니다. 로그인 페이지를 다시 열고 가장 최근 주소를 붙여 넣으세요.",
   "mcp.status.disabled": "비활성화됨",
   "dialog.fork.empty": "분기할 메시지 없음",
   "dialog.directory.search.placeholder": "폴더 검색",

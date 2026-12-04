@@ -280,6 +280,19 @@ export const dict = {
   "mcp.status.failed": "niepowodzenie",
   "mcp.status.needs_auth": "wymaga autoryzacji",
   "mcp.auth.clickToAuthenticate": "Kliknij, aby się uwierzytelnić",
+  "mcp.signIn.title": "Zaloguj się do {{name}}",
+  "mcp.signIn.steps":
+    "Vector otworzył stronę logowania w przeglądarce. Po zatwierdzeniu przeglądarka przejdzie na stronę, która się nie wczyta, ponieważ silnik Vectora działa na innym komputerze. Skopiuj pełny adres tej strony z paska adresu i wklej go tutaj.",
+  "mcp.signIn.field": "Adres strony, która się nie wczytała",
+  "mcp.signIn.openAgain": "Otwórz ponownie stronę logowania",
+  "mcp.signIn.finish": "Dokończ logowanie",
+  "mcp.signIn.problem.invalid": "To nie jest adres internetowy. Wklej pełny adres z paska adresu przeglądarki.",
+  "mcp.signIn.problem.declined":
+    "Logowanie nie zostało zatwierdzone. Otwórz ponownie stronę logowania, aby spróbować jeszcze raz.",
+  "mcp.signIn.problem.missing":
+    "Ten adres nie zawiera kodu logowania. Wklej adres strony, na którą przeglądarka przeszła po zatwierdzeniu.",
+  "mcp.signIn.problem.state":
+    "Ten adres pochodzi z innego logowania. Otwórz ponownie stronę logowania i wklej najnowszy adres.",
   "mcp.status.disabled": "wyłączone",
   "dialog.fork.empty": "Brak wiadomości do rozwidlenia",
   "dialog.directory.search.placeholder": "Szukaj folderów",

@@ -285,6 +285,20 @@ export const dict = {
   "mcp.status.failed": "fehlgeschlagen",
   "mcp.status.needs_auth": "benötigt Authentifizierung",
   "mcp.auth.clickToAuthenticate": "Zum Authentifizieren klicken",
+  "mcp.signIn.title": "Bei {{name}} anmelden",
+  "mcp.signIn.steps":
+    "Vector hat die Anmeldeseite in Ihrem Browser geöffnet. Nach Ihrer Zustimmung wechselt der Browser zu einer Seite, die nicht lädt, weil die Engine von Vector auf einem anderen Computer läuft. Kopieren Sie die vollständige Adresse dieser Seite aus der Adressleiste und fügen Sie sie hier ein.",
+  "mcp.signIn.field": "Adresse der Seite, die nicht geladen wurde",
+  "mcp.signIn.openAgain": "Anmeldeseite erneut öffnen",
+  "mcp.signIn.finish": "Anmeldung abschließen",
+  "mcp.signIn.problem.invalid":
+    "Das ist keine Webadresse. Fügen Sie die vollständige Adresse aus der Adressleiste des Browsers ein.",
+  "mcp.signIn.problem.declined":
+    "Die Anmeldung wurde nicht genehmigt. Öffnen Sie die Anmeldeseite erneut, um es noch einmal zu versuchen.",
+  "mcp.signIn.problem.missing":
+    "Diese Adresse enthält keinen Anmeldecode. Fügen Sie die Adresse der Seite ein, zu der der Browser nach Ihrer Zustimmung gewechselt ist.",
+  "mcp.signIn.problem.state":
+    "Diese Adresse gehört zu einer anderen Anmeldung. Öffnen Sie die Anmeldeseite erneut und fügen Sie die neueste Adresse ein.",
   "mcp.status.disabled": "deaktiviert",
   "dialog.fork.empty": "Keine Nachrichten zum Abzweigen vorhanden",
   "dialog.directory.search.placeholder": "Ordner durchsuchen",

@@ -302,6 +302,18 @@ export const dict = {
   "mcp.status.failed": "mislyktes",
   "mcp.status.needs_auth": "trenger autentisering",
   "mcp.auth.clickToAuthenticate": "Klikk for å autentisere",
+  "mcp.signIn.title": "Logg på {{name}}",
+  "mcp.signIn.steps":
+    "Vector åpnet påloggingssiden i nettleseren. Når du har godkjent, går nettleseren til en side som ikke lastes, fordi Vectors motor kjører på en annen datamaskin. Kopier hele adressen til den siden fra adressefeltet, og lim den inn her.",
+  "mcp.signIn.field": "Adressen til siden som ikke ble lastet",
+  "mcp.signIn.openAgain": "Åpne påloggingssiden igjen",
+  "mcp.signIn.finish": "Fullfør pålogging",
+  "mcp.signIn.problem.invalid": "Dette er ikke en nettadresse. Lim inn hele adressen fra nettleserens adressefelt.",
+  "mcp.signIn.problem.declined": "Påloggingen ble ikke godkjent. Åpne påloggingssiden igjen for å prøve på nytt.",
+  "mcp.signIn.problem.missing":
+    "Denne adressen har ingen påloggingskode. Lim inn adressen til siden nettleseren gikk til etter at du godkjente.",
+  "mcp.signIn.problem.state":
+    "Denne adressen er fra en annen pålogging. Åpne påloggingssiden igjen, og lim inn den nyeste adressen.",
   "mcp.status.disabled": "deaktivert",
 
   "dialog.fork.empty": "Ingen meldinger å forgrene fra",

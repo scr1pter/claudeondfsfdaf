@@ -299,6 +299,20 @@ export const dict = {
   "mcp.status.failed": "fallido",
   "mcp.status.needs_auth": "necesita auth",
   "mcp.auth.clickToAuthenticate": "Haz clic para autenticar",
+  "mcp.signIn.title": "Iniciar sesión en {{name}}",
+  "mcp.signIn.steps":
+    "Vector abrió la página de inicio de sesión en tu navegador. Después de aprobar, el navegador irá a una página que no carga, porque el motor de Vector se ejecuta en otro equipo. Copia la dirección completa de esa página desde la barra de direcciones y pégala aquí.",
+  "mcp.signIn.field": "Dirección de la página que no cargó",
+  "mcp.signIn.openAgain": "Abrir de nuevo la página de inicio de sesión",
+  "mcp.signIn.finish": "Terminar el inicio de sesión",
+  "mcp.signIn.problem.invalid":
+    "Esto no es una dirección web. Pega la dirección completa de la barra de direcciones del navegador.",
+  "mcp.signIn.problem.declined":
+    "El inicio de sesión no se aprobó. Abre de nuevo la página de inicio de sesión para volver a intentarlo.",
+  "mcp.signIn.problem.missing":
+    "Esta dirección no tiene código de inicio de sesión. Pega la dirección de la página a la que fue el navegador después de aprobar.",
+  "mcp.signIn.problem.state":
+    "Esta dirección es de otro inicio de sesión. Abre de nuevo la página de inicio de sesión y pega la dirección más reciente.",
   "mcp.status.disabled": "deshabilitado",
 
   "dialog.fork.empty": "No hay mensajes desde donde bifurcar",

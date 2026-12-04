@@ -318,6 +318,16 @@ export const dict = {
   "mcp.status.failed": "失败",
   "mcp.status.needs_auth": "需要授权",
   "mcp.auth.clickToAuthenticate": "点击进行授权",
+  "mcp.signIn.title": "登录 {{name}}",
+  "mcp.signIn.steps":
+    "Vector 已在你的浏览器中打开登录页面。批准后，浏览器会跳转到一个无法加载的页面，因为 Vector 的引擎运行在另一台计算机上。请从地址栏复制该页面的完整地址并粘贴到这里。",
+  "mcp.signIn.field": "未能加载的页面地址",
+  "mcp.signIn.openAgain": "重新打开登录页面",
+  "mcp.signIn.finish": "完成登录",
+  "mcp.signIn.problem.invalid": "这不是网址。请粘贴浏览器地址栏中的完整地址。",
+  "mcp.signIn.problem.declined": "登录未获批准。请重新打开登录页面再试一次。",
+  "mcp.signIn.problem.missing": "此地址中没有登录代码。请粘贴批准后浏览器跳转到的页面地址。",
+  "mcp.signIn.problem.state": "此地址来自另一次登录。请重新打开登录页面并粘贴最新的地址。",
   "mcp.status.disabled": "已禁用",
 
   "dialog.fork.empty": "没有可用于分叉的消息",

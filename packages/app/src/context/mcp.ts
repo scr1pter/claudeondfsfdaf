@@ -1,5 +1,8 @@
 import { useMutation } from "@tanstack/solid-query"
+import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
+import { usePlatform } from "@/context/platform"
+import { ServerConnection, useServer } from "@/context/server"
 import { useSync } from "@/context/sync"
 import { showToast } from "@/utils/toast"
 import type { McpLocalConfig, McpRemoteConfig, McpStatus } from "@vectordevai/sdk/v2/client"
@@ -56,9 +59,22 @@ export function useMcpAdd() {
 export function useMcpToggle() {
   const sync = useSync()
   const language = useLanguage()
+  const server = useServer()
+  const platform = usePlatform()
+  const dialog = useDialog()
 
   return useMutation(() => ({
-    mutationFn: sync().mcp.toggle,
+    mutationFn: async (name: string) => {
+      if (sync().data.mcp?.[name]?.status !== "needs_auth" || ServerConnection.local(server.current))
+        return sync().mcp.toggle(name)
+      // An engine on another computer would open the sign-in page there and wait for the browser to come back to that
+      // computer, so the page opens here and the person pastes back the address it ends on.
+      const { askMcpSignIn } = await import("@/components/dialog-mcp-sign-in")
+      return sync().mcp.signIn(name, {
+        open: (url) => platform.openLink(url),
+        ask: (url, state) => askMcpSignIn(dialog, { name, url, state }),
+      })
+    },
     onError: (error) =>
       showToast({
         variant: "error",

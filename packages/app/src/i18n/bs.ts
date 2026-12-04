@@ -300,6 +300,18 @@ export const dict = {
   "mcp.status.failed": "neuspjelo",
   "mcp.status.needs_auth": "potrebna autentifikacija",
   "mcp.auth.clickToAuthenticate": "Kliknite za autentifikaciju",
+  "mcp.signIn.title": "Prijava na {{name}}",
+  "mcp.signIn.steps":
+    "Vector je otvorio stranicu za prijavu u vašem pregledniku. Nakon što odobrite, preglednik ide na stranicu koja se ne učitava, jer Vectorov motor radi na drugom računaru. Kopirajte punu adresu te stranice iz adresne trake i zalijepite je ovdje.",
+  "mcp.signIn.field": "Adresa stranice koja se nije učitala",
+  "mcp.signIn.openAgain": "Ponovo otvori stranicu za prijavu",
+  "mcp.signIn.finish": "Završi prijavu",
+  "mcp.signIn.problem.invalid": "Ovo nije web adresa. Zalijepite punu adresu iz adresne trake preglednika.",
+  "mcp.signIn.problem.declined": "Prijava nije odobrena. Ponovo otvorite stranicu za prijavu da pokušate opet.",
+  "mcp.signIn.problem.missing":
+    "Ova adresa nema kod za prijavu. Zalijepite adresu stranice na koju je preglednik otišao nakon što ste odobrili.",
+  "mcp.signIn.problem.state":
+    "Ova adresa je iz druge prijave. Ponovo otvorite stranicu za prijavu i zalijepite najnoviju adresu.",
   "mcp.status.disabled": "onemogućeno",
 
   "dialog.fork.empty": "Nema poruka za fork",

@@ -304,6 +304,18 @@ export const dict = {
   "mcp.status.failed": "başarısız",
   "mcp.status.needs_auth": "kimlik doğrulama gerekli",
   "mcp.auth.clickToAuthenticate": "Kimlik doğrulamak için tıklayın",
+  "mcp.signIn.title": "{{name}} için oturum aç",
+  "mcp.signIn.steps":
+    "Vector oturum açma sayfasını tarayıcınızda açtı. Onayladıktan sonra tarayıcı yüklenmeyen bir sayfaya gider, çünkü Vector'ın motoru başka bir bilgisayarda çalışıyor. Bu sayfanın tam adresini adres çubuğundan kopyalayıp buraya yapıştırın.",
+  "mcp.signIn.field": "Yüklenmeyen sayfanın adresi",
+  "mcp.signIn.openAgain": "Oturum açma sayfasını yeniden aç",
+  "mcp.signIn.finish": "Oturum açmayı bitir",
+  "mcp.signIn.problem.invalid": "Bu bir web adresi değil. Tarayıcının adres çubuğundaki tam adresi yapıştırın.",
+  "mcp.signIn.problem.declined": "Oturum açma onaylanmadı. Yeniden denemek için oturum açma sayfasını yeniden açın.",
+  "mcp.signIn.problem.missing":
+    "Bu adreste oturum açma kodu yok. Onayladıktan sonra tarayıcının gittiği sayfanın adresini yapıştırın.",
+  "mcp.signIn.problem.state":
+    "Bu adres başka bir oturum açmaya ait. Oturum açma sayfasını yeniden açın ve en yeni adresi yapıştırın.",
   "mcp.status.disabled": "devre dışı",
 
   "dialog.fork.empty": "Dallandırılacak mesaj yok",

@@ -42,3 +42,46 @@ export async function addMcp(input: {
   await input.refresh()
   return input.status()
 }
+
+/**
+ * Sign-in for a server on an engine that runs on another computer. The engine would open the sign-in page on its own
+ * computer and wait for the browser to come back to that computer's loopback address, so instead this computer opens
+ * the page, and the person pastes back the address the browser could not load, which carries the code (`ask`).
+ * Nothing is sent when they cancel.
+ */
+export async function signInMcp(input: {
+  mcp: Pick<VectorClient["mcp"], "auth" | "connect">
+  name: string
+  open: (url: string) => void
+  ask: (url: string, state: string) => Promise<string | undefined>
+  refresh: () => Promise<void>
+}) {
+  const started = (await input.mcp.auth.start({ name: input.name })).data
+  if (!started?.authorizationUrl) {
+    // The server already accepts the sign-in this engine saved.
+    await input.mcp.connect({ name: input.name })
+    await input.refresh()
+    return
+  }
+  input.open(started.authorizationUrl)
+  const code = await input.ask(started.authorizationUrl, started.oauthState)
+  if (code === undefined) return
+  const status = (await input.mcp.auth.callback({ name: input.name, code })).data
+  await input.refresh()
+  if (status?.status === "failed") throw new Error(status.error)
+}
+
+/**
+ * The authorization code in the address a sign-in sent the browser to, or why there is none: not an address, the
+ * server reported an error (the person declined), no code, or the state of a different sign-in.
+ */
+export function redirectCode(pasted: string, state: string) {
+  const text = pasted.trim()
+  if (!URL.canParse(text)) return { problem: "invalid" } as const
+  const params = new URL(text).searchParams
+  if (params.has("error")) return { problem: "declined" } as const
+  const code = params.get("code")
+  if (!code) return { problem: "missing" } as const
+  if (params.get("state") !== state) return { problem: "state" } as const
+  return { code }
+}

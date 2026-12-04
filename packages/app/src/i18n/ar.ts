@@ -275,6 +275,17 @@ export const dict = {
   "mcp.status.failed": "فشل",
   "mcp.status.needs_auth": "يحتاج إلى مصادقة",
   "mcp.auth.clickToAuthenticate": "انقر للمصادقة",
+  "mcp.signIn.title": "تسجيل الدخول إلى {{name}}",
+  "mcp.signIn.steps":
+    "فتح Vector صفحة تسجيل الدخول في متصفحك. بعد موافقتك، ينتقل المتصفح إلى صفحة لا يتم تحميلها، لأن محرك Vector يعمل على جهاز كمبيوتر آخر. انسخ العنوان الكامل لتلك الصفحة من شريط العناوين والصقه هنا.",
+  "mcp.signIn.field": "عنوان الصفحة التي لم يتم تحميلها",
+  "mcp.signIn.openAgain": "افتح صفحة تسجيل الدخول مرة أخرى",
+  "mcp.signIn.finish": "إنهاء تسجيل الدخول",
+  "mcp.signIn.problem.invalid": "هذا ليس عنوان ويب. الصق العنوان الكامل من شريط عناوين المتصفح.",
+  "mcp.signIn.problem.declined": "لم تتم الموافقة على تسجيل الدخول. افتح صفحة تسجيل الدخول مرة أخرى للمحاولة من جديد.",
+  "mcp.signIn.problem.missing":
+    "لا يحتوي هذا العنوان على رمز تسجيل دخول. الصق عنوان الصفحة التي انتقل إليها المتصفح بعد موافقتك.",
+  "mcp.signIn.problem.state": "هذا العنوان من عملية تسجيل دخول أخرى. افتح صفحة تسجيل الدخول مرة أخرى والصق أحدث عنوان.",
   "mcp.status.disabled": "معطل",
   "dialog.fork.empty": "لا توجد رسائل للتفرع منها",
   "dialog.directory.search.placeholder": "البحث في المجلدات",

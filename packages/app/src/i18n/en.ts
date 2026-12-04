@@ -378,6 +378,18 @@ export const dict = {
   "mcp.status.needs_client_registration": "needs registration",
   "mcp.status.disabled": "disabled",
   "mcp.auth.clickToAuthenticate": "Click to authenticate",
+  "mcp.signIn.title": "Sign in to {{name}}",
+  "mcp.signIn.steps":
+    "Vector opened the sign-in page in your browser. After you approve, the browser goes to a page that does not load, because Vector's engine runs on another computer. Copy that page's full address from the address bar and paste it here.",
+  "mcp.signIn.field": "Address of the page that did not load",
+  "mcp.signIn.openAgain": "Open the sign-in page again",
+  "mcp.signIn.finish": "Finish sign-in",
+  "mcp.signIn.problem.invalid": "This is not a web address. Paste the full address from the browser's address bar.",
+  "mcp.signIn.problem.declined": "The sign-in was not approved. Open the sign-in page again to try again.",
+  "mcp.signIn.problem.missing":
+    "This address has no sign-in code. Paste the address of the page the browser went to after you approved.",
+  "mcp.signIn.problem.state":
+    "This address is from a different sign-in. Open the sign-in page again and paste the newest address.",
 
   "dialog.fork.empty": "No messages to fork from",
 

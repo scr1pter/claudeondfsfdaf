@@ -151,6 +151,8 @@ export const createDirSyncContext = (
       remove: (name: string) => serverSync.mcp.remove(directory, name),
       refresh: () => serverSync.mcp.refresh(directory),
       toggle: (name: string) => serverSync.mcp.toggle(directory, name),
+      signIn: (name: string, prompt: Parameters<typeof serverSync.mcp.signIn>[2]) =>
+        serverSync.mcp.signIn(directory, name, prompt),
     },
     absolute,
     get directory() {
