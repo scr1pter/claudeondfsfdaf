@@ -175,6 +175,11 @@ export const dict = {
     "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "يبقى {{provider}} في القائمة ما دام ملف الإعدادات يحتوي على provider.{{id}} أو كان أحد متغيرات البيئة التي يقرؤها مضبوطًا، مثل {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} مُعدّ على هذا الكمبيوتر",
+  "provider.disconnect.toast.computer.description":
+    "يبقى {{provider}} في القائمة ما دام Vector يجد بيانات اعتماده على هذا الكمبيوتر.",
+  "provider.disconnect.toast.computer.envDescription":
+    "يبقى {{provider}} في القائمة ما دام Vector يجد بيانات اعتماده على هذا الكمبيوتر، مثل أحد متغيرات البيئة التي يقرؤها: {{env}}.",
   "model.tag.latest": "الأحدث",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

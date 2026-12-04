@@ -211,6 +211,11 @@ export const dict = {
     "只要你的配置文件中有 provider.{{id}}，{{provider}} 就会保留在列表中。",
   "provider.disconnect.toast.configured.envDescription":
     "只要你的配置文件中有 provider.{{id}}，或设置了它读取的某个环境变量（例如 {{env}}），{{provider}} 就会保留在列表中。",
+  "provider.disconnect.toast.computer.title": "{{provider}} 是在这台电脑上设置的",
+  "provider.disconnect.toast.computer.description":
+    "只要 Vector 在这台电脑上找到它的凭据，{{provider}} 就会保留在列表中。",
+  "provider.disconnect.toast.computer.envDescription":
+    "只要 Vector 在这台电脑上找到它的凭据（例如它读取的环境变量：{{env}}），{{provider}} 就会保留在列表中。",
 
   "model.tag.latest": "最新",
   "model.provider.anthropic": "Anthropic",

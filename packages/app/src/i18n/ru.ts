@@ -191,6 +191,11 @@ export const dict = {
     "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} остаётся в списке, пока в вашем файле конфигурации есть provider.{{id}} или задана переменная окружения, которую он читает, например {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} настроен на этом компьютере",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} остаётся в списке, пока Vector находит его учётные данные на этом компьютере.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} остаётся в списке, пока Vector находит его учётные данные на этом компьютере, например переменную окружения, которую он читает: {{env}}.",
   "model.tag.latest": "Последняя",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

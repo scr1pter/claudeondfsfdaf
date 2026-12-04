@@ -189,6 +189,11 @@ export const dict = {
     "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}}",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}} หรือมีการตั้งค่าตัวแปรสภาพแวดล้อมที่ผู้ให้บริการนี้อ่าน เช่น {{env}}",
+  "provider.disconnect.toast.computer.title": "{{provider}} ถูกตั้งค่าไว้บนคอมพิวเตอร์เครื่องนี้",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} จะยังอยู่ในรายการตราบที่ Vector พบข้อมูลรับรองของผู้ให้บริการนี้บนคอมพิวเตอร์เครื่องนี้",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} จะยังอยู่ในรายการตราบที่ Vector พบข้อมูลรับรองของผู้ให้บริการนี้บนคอมพิวเตอร์เครื่องนี้ เช่น ตัวแปรสภาพแวดล้อมที่ผู้ให้บริการนี้อ่าน: {{env}}",
 
   "model.tag.latest": "ล่าสุด",
   "model.provider.anthropic": "Anthropic",

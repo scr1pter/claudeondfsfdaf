@@ -179,6 +179,11 @@ export const dict = {
     "설정 파일에 provider.{{id}} 항목이 있는 동안 {{provider}}는 목록에 남습니다.",
   "provider.disconnect.toast.configured.envDescription":
     "설정 파일에 provider.{{id}} 항목이 있거나 {{provider}}가 읽는 환경 변수({{env}} 등)가 설정되어 있는 동안 {{provider}}는 목록에 남습니다.",
+  "provider.disconnect.toast.computer.title": "{{provider}}는 이 컴퓨터에 설정되어 있습니다",
+  "provider.disconnect.toast.computer.description":
+    "Vector가 이 컴퓨터에서 {{provider}}의 자격 증명을 찾는 동안 {{provider}}는 목록에 남습니다.",
+  "provider.disconnect.toast.computer.envDescription":
+    "Vector가 이 컴퓨터에서 {{provider}}의 자격 증명({{env}} 등 읽는 환경 변수)을 찾는 동안 {{provider}}는 목록에 남습니다.",
   "model.tag.latest": "최신",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

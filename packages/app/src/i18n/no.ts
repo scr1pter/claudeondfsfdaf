@@ -193,6 +193,11 @@ export const dict = {
     "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}, eller en miljøvariabel den leser er satt, for eksempel {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} er satt opp på denne datamaskinen",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} blir stående i listen så lenge Vector finner påloggingsinformasjonen på denne datamaskinen.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} blir stående i listen så lenge Vector finner påloggingsinformasjonen på denne datamaskinen, for eksempel en miljøvariabel den leser: {{env}}.",
 
   "model.tag.latest": "Nyeste",
   "model.provider.anthropic": "Anthropic",

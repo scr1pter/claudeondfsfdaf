@@ -179,6 +179,11 @@ export const dict = {
     "{{provider}} reste dans la liste tant que votre fichier de configuration contient provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} reste dans la liste tant que votre fichier de configuration contient provider.{{id}} ou qu'une variable d'environnement qu'il lit est définie, par exemple {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} est configuré sur cet ordinateur",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} reste dans la liste tant que Vector trouve ses identifiants sur cet ordinateur.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} reste dans la liste tant que Vector trouve ses identifiants sur cet ordinateur, par exemple une variable d'environnement qu'il lit : {{env}}.",
   "model.tag.latest": "Dernier",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

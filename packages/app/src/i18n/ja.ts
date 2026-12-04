@@ -179,6 +179,11 @@ export const dict = {
     "設定ファイルに provider.{{id}} がある限り、{{provider}} は一覧に残ります。",
   "provider.disconnect.toast.configured.envDescription":
     "設定ファイルに provider.{{id}} があるか、{{provider}} が読む環境変数 ({{env}} など) が設定されている限り、{{provider}} は一覧に残ります。",
+  "provider.disconnect.toast.computer.title": "{{provider}} はこのコンピューターで設定されています",
+  "provider.disconnect.toast.computer.description":
+    "Vector がこのコンピューターで {{provider}} の認証情報を見つける限り、{{provider}} は一覧に残ります。",
+  "provider.disconnect.toast.computer.envDescription":
+    "Vector がこのコンピューターで {{provider}} の認証情報 ({{env}} など、読み取る環境変数) を見つける限り、{{provider}} は一覧に残ります。",
   "model.tag.latest": "最新",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

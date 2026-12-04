@@ -180,6 +180,11 @@ export const dict = {
     "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} pozostaje na liście, dopóki Twój plik konfiguracyjny zawiera provider.{{id}} lub ustawiona jest zmienna środowiskowa, którą odczytuje, na przykład {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} jest skonfigurowany na tym komputerze",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} pozostaje na liście, dopóki Vector znajduje jego dane uwierzytelniające na tym komputerze.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} pozostaje na liście, dopóki Vector znajduje jego dane uwierzytelniające na tym komputerze, na przykład zmienną środowiskową, którą odczytuje: {{env}}.",
   "model.tag.latest": "Najnowszy",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

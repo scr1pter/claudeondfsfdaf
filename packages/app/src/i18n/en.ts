@@ -222,6 +222,11 @@ export const dict = {
     "{{provider}} stays listed while your config file has provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} stays listed while your config file has provider.{{id}} or an environment variable it reads is set, such as {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} is set up on this computer",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} stays listed while Vector finds its credentials on this computer.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} stays listed while Vector finds its credentials on this computer, such as an environment variable it reads: {{env}}.",
 
   "model.tag.latest": "Latest",
   "model.provider.anthropic": "Anthropic",

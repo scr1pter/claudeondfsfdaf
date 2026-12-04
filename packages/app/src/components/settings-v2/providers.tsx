@@ -132,7 +132,7 @@ export const SettingsProvidersV2: Component = () => {
       client: serverSdk().client,
       providerID,
       name,
-      configured: source(item) === "config",
+      source: source(item),
       env: item.env,
       t: language.t,
     })

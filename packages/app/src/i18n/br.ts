@@ -179,6 +179,11 @@ export const dict = {
     "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}} ou uma variável de ambiente que ele lê estiver definida, como {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} está configurado neste computador",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} continua na lista enquanto o Vector encontrar as credenciais dele neste computador.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} continua na lista enquanto o Vector encontrar as credenciais dele neste computador, como uma variável de ambiente que ele lê: {{env}}.",
   "model.tag.latest": "Mais recente",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

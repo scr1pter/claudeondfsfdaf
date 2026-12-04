@@ -191,6 +191,11 @@ export const dict = {
     "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} ostaje na listi dok vaša konfiguracijska datoteka ima provider.{{id}} ili je postavljena neka varijabla okruženja koju čita, na primjer {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} je podešen na ovom računaru",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} ostaje na listi dok Vector pronalazi njegove pristupne podatke na ovom računaru.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} ostaje na listi dok Vector pronalazi njegove pristupne podatke na ovom računaru, na primjer varijablu okruženja koju čita: {{env}}.",
 
   "model.tag.latest": "Najnovije",
   "model.provider.anthropic": "Anthropic",

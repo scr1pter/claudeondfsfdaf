@@ -184,6 +184,11 @@ export const dict = {
     "{{provider}} bleibt in der Liste, solange deine Konfigurationsdatei provider.{{id}} enthält.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} bleibt in der Liste, solange deine Konfigurationsdatei provider.{{id}} enthält oder eine Umgebungsvariable gesetzt ist, die er liest, zum Beispiel {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} ist auf diesem Computer eingerichtet",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} bleibt in der Liste, solange Vector seine Zugangsdaten auf diesem Computer findet.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} bleibt in der Liste, solange Vector seine Zugangsdaten auf diesem Computer findet, zum Beispiel eine Umgebungsvariable, die er liest: {{env}}.",
   "model.tag.latest": "Neueste",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",

@@ -194,6 +194,11 @@ export const dict = {
     "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}}.",
   "provider.disconnect.toast.configured.envDescription":
     "{{provider}} залишається в списку, доки ваш файл конфігурації містить provider.{{id}} або задано змінну середовища, яку він читає, наприклад {{env}}.",
+  "provider.disconnect.toast.computer.title": "{{provider}} налаштовано на цьому комп'ютері",
+  "provider.disconnect.toast.computer.description":
+    "{{provider}} залишається в списку, доки Vector знаходить його облікові дані на цьому комп'ютері.",
+  "provider.disconnect.toast.computer.envDescription":
+    "{{provider}} залишається в списку, доки Vector знаходить його облікові дані на цьому комп'ютері, наприклад змінну середовища, яку він читає: {{env}}.",
 
   "model.tag.latest": "Остання",
   "model.provider.anthropic": "Anthropic",

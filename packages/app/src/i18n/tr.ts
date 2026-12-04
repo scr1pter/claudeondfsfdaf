@@ -195,6 +195,11 @@ export const dict = {
     "Yapılandırma dosyanızda provider.{{id}} olduğu sürece {{provider}} listede kalır.",
   "provider.disconnect.toast.configured.envDescription":
     "Yapılandırma dosyanızda provider.{{id}} olduğu ya da okuduğu bir ortam değişkeni (örneğin {{env}}) ayarlı olduğu sürece {{provider}} listede kalır.",
+  "provider.disconnect.toast.computer.title": "{{provider}} bu bilgisayarda ayarlı",
+  "provider.disconnect.toast.computer.description":
+    "Vector bu bilgisayarda kimlik bilgilerini bulduğu sürece {{provider}} listede kalır.",
+  "provider.disconnect.toast.computer.envDescription":
+    "Vector bu bilgisayarda kimlik bilgilerini (örneğin okuduğu bir ortam değişkeni: {{env}}) bulduğu sürece {{provider}} listede kalır.",
 
   "model.tag.latest": "En yeni",
   "model.provider.anthropic": "Anthropic",
