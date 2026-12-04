@@ -65,7 +65,10 @@ export function createJiraRoutes(deps: JiraDeps) {
     // must describe that observed state and must not claim the computer stopped.
     if (!JIRA_TERMINAL.has(task.record.state) && ctx().now - task.record.createdAt >= 50 * 60_000) {
       const job = await jiraTaskJob(ctx(), task)
-      await terminal(task, "COMPLETED", renderEnd(job?.state === "running" ? "jira-running" : "jira-waiting", "jira"), job)
+      // EV-30: an Actions run is still going on GitHub, also when the sweep ended its job before this post went out.
+      const actions = job?.ending === "jira-actions-running" || (job?.state === "running" && job.route === "actions")
+      const ending = actions ? "jira-actions-running" : job?.state === "running" ? "jira-running" : "jira-waiting"
+      await terminal(task, "COMPLETED", renderEnd(ending, "jira"), job)
     }
     if (task.record.account) {
       const ended = await sweepAccount(ctx(), task.record.account, { stop: await deps.ports.switch("everywhere") === "stop" })

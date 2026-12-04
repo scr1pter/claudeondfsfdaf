@@ -112,6 +112,28 @@ function decimalId(value: string | number) {
 export const THREAD_PATTERN = /^(?:[1-9]\d{0,9}|dispatch-[1-9]\d{0,19}|schedule-[0-9a-f]{8})$/
 
 export const BRANCH_PREFIX = "vector"
+
+// The fresh branch a publish job pushes a run's result to (github.publish.ts). The hosted API derives the same name
+// for a dispatch run, so it can find the pull request that run opened (EV-25).
+export function resultBranch(route: {
+  kind: "issue" | "pr" | "dispatch" | "schedule"
+  pr?: number
+  issue?: number
+  scheduleId?: string
+  runId: string
+  attempt: string
+}) {
+  const head =
+    route.kind === "schedule"
+      ? `schedule-${route.scheduleId}`
+      : route.kind === "pr"
+        ? `pr${route.pr}`
+        : route.kind === "issue"
+          ? `issue${route.issue}`
+          : "dispatch"
+  return `${BRANCH_PREFIX}/${head}-${route.runId}-${route.attempt}`
+}
+
 export const BUNDLE_DIR = "vector-out"
 export const BUNDLE_FILES = ["patch.diff", "summary.json"] as const
 export const SESSION_FILE = "session.vsa"

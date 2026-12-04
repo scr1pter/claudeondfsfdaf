@@ -310,11 +310,14 @@ export class FakeGithub {
   readonly refs = new Map<string, string>()
   readonly commits = new Map<string, { tree: string; parents: string[] }>()
   readonly writes: { method: string; path: string; body?: Json }[] = []
+  /** Issue and pull request comments (R-C5's status comments), by `<repositoryId>#<number>`. */
+  readonly comments = new Map<string, Json[]>()
   readonly requests: { method: string; path: string }[] = []
   readonly failures: { match: RegExp; status?: number; times: number }[] = []
   down = false
   private serial = 0
   private nextPull = 900
+  private nextComment = 5000
 
   constructor(private readonly clock: () => number) {}
 
@@ -472,7 +475,7 @@ export class FakeGithub {
     if (!url.pathname.startsWith(`${prefix}/`)) return this.json({ message: "Not Found" }, 404)
     const rest = url.pathname.slice(prefix.length)
     if (method !== "GET") {
-      const needs = rest.startsWith("/pulls") ? "pull_requests" : "contents"
+      const needs = rest.startsWith("/pulls") ? "pull_requests" : rest.startsWith("/issues") ? "issues" : "contents"
       if (!can(needs)) return this.json({ message: "Resource not accessible by integration" }, 403)
       this.writes.push({ method, path: rest, ...(body ? { body } : {}) })
     }
@@ -543,6 +546,32 @@ export class FakeGithub {
       return this.json(created, 201)
     }
     if (/^\/pulls\/\d+\/merge$/.test(rest)) return this.json({ merged: true })
+    const issueComments = /^\/issues\/(\d+)\/comments$/.exec(rest)
+    if (issueComments && method === "GET") {
+      if (!token.permissions.issues) return this.json({ message: "Resource not accessible by integration" }, 403)
+      return this.json(this.comments.get(`${repoId}#${issueComments[1]}`) ?? [])
+    }
+    if (issueComments && method === "POST") {
+      const created = {
+        id: ++this.nextComment,
+        body: body?.body,
+        user: { login: `${APP_SLUG}[bot]`, type: "Bot" },
+        performed_via_github_app: { id: Number(APP_ID), slug: APP_SLUG },
+      }
+      const key = `${repoId}#${issueComments[1]}`
+      this.comments.set(key, [...(this.comments.get(key) ?? []), created])
+      return this.json(created, 201)
+    }
+    const oneComment = /^\/issues\/comments\/(\d+)$/.exec(rest)
+    if (oneComment && method === "PATCH") {
+      const found = [...this.comments.entries()]
+        .filter(([key]) => key.startsWith(`${repoId}#`))
+        .flatMap(([, list]) => list)
+        .find((comment) => comment.id === Number(oneComment[1]))
+      if (!found) return this.json({ message: "Not Found" }, 404)
+      found.body = body?.body
+      return this.json(found)
+    }
     const ref = /^\/git\/ref\/heads\/(.+)$/.exec(rest)
     if (ref && method === "GET") {
       const branch = ref[1]!.split("/").map(decodeURIComponent).join("/")

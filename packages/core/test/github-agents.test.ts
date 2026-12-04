@@ -206,6 +206,20 @@ describe("threads and artifacts", () => {
   })
 })
 
+describe("result branches", () => {
+  // EV-25: the publish job pushes a fresh result here, and the hosted API looks for a dispatch run's pull request here.
+  test("each route kind names its own branch under the prefix, ending in the run id and attempt", () => {
+    expect(GithubAgents.resultBranch({ kind: "dispatch", runId: "1000", attempt: "2" })).toBe("vector/dispatch-1000-2")
+    expect(GithubAgents.resultBranch({ kind: "issue", issue: 17, runId: "1000", attempt: "1" })).toBe(
+      "vector/issue17-1000-1",
+    )
+    expect(GithubAgents.resultBranch({ kind: "pr", pr: 9, runId: "1000", attempt: "1" })).toBe("vector/pr9-1000-1")
+    expect(GithubAgents.resultBranch({ kind: "schedule", scheduleId: "daily", runId: "1000", attempt: "1" })).toBe(
+      "vector/schedule-daily-1000-1",
+    )
+  })
+})
+
 describe("credentials", () => {
   test("secret-shaped names match by suffix", () => {
     const secrets = [

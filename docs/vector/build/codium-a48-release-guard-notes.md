@@ -24,6 +24,13 @@ the tests run the routes against a fake GitHub API and A46's own Worker code in 
 
 Edits to `api/_lib/model-plan-*.ts`: none.
 
+_2026-11-27 note (EV-31-RC5-status-port, Vector everywhere):_ the App tokens now have a fourth kind, `status` (Issues
+write, Metadata read). Besides `revert`, it is the only kind that can write, and only two paths: `POST
+/issues/{n}/comments` and `PATCH /issues/comments/{id}`, with no GraphQL. Its tokens are audited in their own log,
+`ops:status-audit:<account>` (`githubStatusAuditKey`, the same 200 entries and 90 days), so a busy job's status posts
+never push Release Guard's entries out of `ops:audit:<account>`; account erasure deletes both. See
+`vector-everywhere-deviations.md`, "2026-11-27, EV-31-RC5-status-port".
+
 ## Interfaces for later packages
 
 - **A50** (ops UI and crons): the screens read `/api/ops/incidents` and `/api/ops/releases`. Undo's `pull-request` gives
