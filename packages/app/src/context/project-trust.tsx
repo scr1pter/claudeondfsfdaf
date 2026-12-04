@@ -19,7 +19,7 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
       Persist.global("project-trust"),
       createStore({ answers: {} as Record<string, ProjectTrustAnswer> }),
     )
-    // Bumped by every approval so each open project reads its status again, wherever the approval came from.
+    // Bumped by every approval and revoke so each open project reads its status again, wherever it came from.
     const [version, setVersion] = createSignal(0)
     // Workspaces with a trust dialog open, so two views of one project never ask at once.
     const asking = new Set<string>()
@@ -67,6 +67,21 @@ export const { use: useProjectTrust, provider: ProjectTrustProvider } = createSi
         batch(() => {
           setVersion((value) => value + 1)
           remember(scope, status.workspace, "trusted")
+        })
+        return status
+      },
+      // Withdraws trust through the engine, which reloads the repository's open folders without its settings once no
+      // work runs in them. Resolves to the engine's new status, or undefined when it could not withdraw it. The answer
+      // becomes "Not now", so no open project asks about it again at once; trusting it again is in Settings.
+      async revoke(client: VectorClient, scope: ServerScope) {
+        const status = await client.config.trust
+          .revoke()
+          .then((result) => projectTrustStatus(result.data))
+          .catch(() => undefined)
+        if (!status || status.trusted) return status
+        batch(() => {
+          setVersion((value) => value + 1)
+          remember(scope, status.workspace, "dismissed")
         })
         return status
       },

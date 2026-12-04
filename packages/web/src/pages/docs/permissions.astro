@@ -150,6 +150,14 @@ export const prerender = true
             rather than in the repository, so they stay after a restart. A trusted repository can add allow rules, but
             it cannot lift a deny in your own settings.
           </p>
+          <p>
+            To stop trusting a repository, open Settings, <strong>Repository trust</strong> and choose
+            <strong>Stop trusting</strong>. Vector reloads the repository's open folders without its settings, each once
+            the work running there ends, and the app does not ask you to trust it again; you can trust it again in the
+            same place. In a terminal outside Vector, <code>vector trust revoke</code> in the repository does the same,
+            but a Vector that is already running keeps the settings until it restarts. Like
+            <code>vector trust approve</code>, it arrives with the next CLI release.
+          </p>
 
           <h2 id="prompt-files">Prompt files</h2>
           <p>
