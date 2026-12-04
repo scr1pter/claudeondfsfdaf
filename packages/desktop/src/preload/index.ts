@@ -255,6 +255,11 @@ const api: ElectronAPI = {
     ipcRenderer.on("computer-screenshots-removed", handler)
     return () => ipcRenderer.removeListener("computer-screenshots-removed", handler)
   },
+  onEngineExited: (cb) => {
+    const handler = () => cb()
+    ipcRenderer.on("engine-exited", handler)
+    return () => ipcRenderer.removeListener("engine-exited", handler)
+  },
 
   openDirectoryPicker: (opts) => ipcRenderer.invoke("open-directory-picker", opts),
   openFilePicker: (opts) => ipcRenderer.invoke("open-file-picker", opts),

@@ -17,7 +17,7 @@ import { checkAppExists, resolveAppPath } from "./apps"
 import { CHANNEL } from "./constants"
 import { createDeepLinkQueue, launchDeepLinks, relaunchOptions } from "./deep-link-queue"
 import { registerIpcHandlers, sendDeepLinks, sendMenuCommand } from "./ipc"
-import { forwardInitializationFailure, sidecarHealthy } from "./initialization"
+import { forwardInitializationFailure, reportEngineExit, sidecarHealthy } from "./initialization"
 import { exportDebugLogs, initCrashReporter, initLogging, startNetLog, write as writeLog } from "./logging"
 import { parseMarkdown } from "./markdown"
 import { createMenu } from "./menu"
@@ -33,6 +33,7 @@ import {
   getLastFocusedWindow,
   getMainWindow,
   getMainWindows,
+  isTrustedRendererUrl,
   registerRendererProtocol,
   setRelaunchHandler,
   setAppQuitting,
@@ -555,6 +556,8 @@ const main = Effect.gen(function* () {
     if (sidecarsStopping) return yield* Effect.interrupt
 
     logger.log("spawning sidecar", { url })
+    // Set once the first health check passes: an exit after that is the engine stopping while Vector runs.
+    const engine = { healthy: false }
     const { listener, health } = yield* Effect.promise(() =>
       spawnLocalServer(hostname, port, password, {
         userDataPath: app.getPath("userData"),
@@ -569,6 +572,13 @@ const main = Effect.gen(function* () {
           writeLog("utility", "sidecar exited", { code }, "warn")
           hands?.engineExit()
           if (hands) void computerLifecycle.retire(hands)
+          // killSidecar clears server first, so a renderer's Restart is not reported as the engine stopping.
+          const reported = reportEngineExit(
+            { healthy: engine.healthy, stopping: sidecarsStopping !== undefined, stoppedOnPurpose: server === null },
+            getMainWindows,
+            isTrustedRendererUrl,
+          )
+          if (reported) logger.error("engine stopped while Vector was running", { code })
         },
       }),
     ).pipe(
@@ -597,6 +607,7 @@ const main = Effect.gen(function* () {
         if (hands) void computerLifecycle.retire(hands)
       },
     )
+    engine.healthy = healthy
     if (sidecarsStopping) return yield* Effect.interrupt
 
     // The engine's Vector Local against the app's, and the app's own requests into the engine's network log.

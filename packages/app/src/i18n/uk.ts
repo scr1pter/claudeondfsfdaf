@@ -320,6 +320,7 @@ export const dict = {
 
   "app.server.unreachable": "Не вдалося досягти {{server}}",
   "app.server.retrying": "Автоматичне повторення...",
+  "app.engine.stopped": "Рушій Vector зупинився.",
   "app.server.otherServers": "Інші сервери",
 
   "dialog.server.title": "Сервери",

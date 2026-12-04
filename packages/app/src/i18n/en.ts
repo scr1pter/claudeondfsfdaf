@@ -391,6 +391,7 @@ export const dict = {
 
   "app.server.unreachable": "Could not reach {{server}}",
   "app.server.retrying": "Retrying automatically...",
+  "app.engine.stopped": "Vector's engine stopped.",
   "app.server.otherServers": "Other servers",
 
   "dialog.server.title": "Servers",

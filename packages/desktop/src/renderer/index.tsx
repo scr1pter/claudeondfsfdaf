@@ -202,6 +202,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     onComputerScreenshotsRemoved: window.api.onComputerScreenshotsRemoved
       ? (cb) => window.api.onComputerScreenshotsRemoved(cb)
       : undefined,
+    onEngineExited: (cb) => window.api.onEngineExited(cb),
     version: pkg.version,
     windowID: windowState.id,
 

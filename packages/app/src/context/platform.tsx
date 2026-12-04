@@ -269,6 +269,10 @@ type PlatformBase = {
    * here; the listener decodes it with ComputerScreenshotHistory.decode.
    */
   onComputerScreenshotsRemoved?(cb: (removal: unknown) => void): () => void
+
+  /** Desktop only: the built-in engine stopped while Vector was running (not while it quits or restarts). */
+  onEngineExited?(cb: () => void): () => void
+
   /** Bug reports this computer sent and what became of each (desktop only); the report ids stay in the main process. */
   reports?: ReportsPlatform
 

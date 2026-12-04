@@ -989,6 +989,7 @@ export type ElectronAPI = {
   onComputerOpen: (cb: (href: string) => void) => () => void
   /** The built-in engine deleted computer screenshots; the app decodes the selection and refreshes its history (D23). */
   onComputerScreenshotsRemoved: (cb: (removal: unknown) => void) => () => void
+  onEngineExited: (cb: () => void) => () => void
 
   openDirectoryPicker: (opts?: {
     multiple?: boolean
