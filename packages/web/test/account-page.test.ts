@@ -97,7 +97,10 @@ test("the CLI section offers to sign out every terminal and app, and says a GitH
   expect(html).toContain('<h3 class="acct-subhead">Sign out all terminals and apps</h3>')
   expect(html).toContain(">Sign out all terminals and apps</button>")
   expect(html).toContain("<code>VECTOR_CLI_TOKEN</code> secret on GitHub, which then stops working in your workflows")
-  expect(html).toContain("<code>vector logout</code> signs out just the terminal you run it in.")
+  // `vector logout` revokes its token, so a copy saved as the GitHub secret stops too.
+  expect(html).toContain(
+    "<code>vector logout</code> signs out the terminal you run it in and stops its token, so a copy of that token saved as a <code>VECTOR_CLI_TOKEN</code> secret stops working too.",
+  )
   // Nothing is signed out until the second click confirms it.
   expect(html).not.toContain(">Sign out everywhere</button>")
 })

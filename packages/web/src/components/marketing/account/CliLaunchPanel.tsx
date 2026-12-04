@@ -121,7 +121,8 @@ export function CliLaunchPanel(props: { accessToken: string; previewToken?: stri
       <p className="acct-fine">
         Stops every CLI token made before now: terminals signed in to this account, the desktop app, and a token saved
         as a <code>VECTOR_CLI_TOKEN</code> secret on GitHub, which then stops working in your workflows. Each one has to
-        sign in again. <code>vector logout</code> signs out just the terminal you run it in.
+        sign in again. <code>vector logout</code> signs out the terminal you run it in and stops its token, so a copy of
+        that token saved as a <code>VECTOR_CLI_TOKEN</code> secret stops working too.
       </p>
       <div className="acct-actions">
         {signOut === "confirm" ? (
