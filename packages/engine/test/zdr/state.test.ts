@@ -1,0 +1,277 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import fs from "fs"
+import os from "os"
+import path from "path"
+import { ChildEnvironment } from "@vectordevai/core/child-environment"
+import { Global } from "@vectordevai/core/global"
+import { Config } from "@/config/config"
+import { Provider } from "@/provider/provider"
+import { ReviewRoutes } from "@/review/route"
+import { ZdrState } from "@/zdr/state"
+
+// Zero data retention's switch, read from real config files in this process's own config and state folders (the
+// preload's temporary XDG folders). A fresh start is a real child process with folders of its own.
+
+const AGREEMENT = { id: "anthropic", operator: "Anthropic", attestedAt: "2026-12-04" }
+const ON = { enabled: true, web: false, attested: [] }
+const OFF = { enabled: false, web: false, attested: [] }
+const ENVIRONMENT = [ChildEnvironment.AGENT_MARKER, "VECTOR_ZDR", "VECTOR_CONFIG_CONTENT", "VECTOR_AGENT_CONFIG"]
+
+const configFile = () => path.join(Global.Path.config, "vector.json")
+const write = (value: unknown) => {
+  fs.mkdirSync(Global.Path.config, { recursive: true })
+  fs.writeFileSync(configFile(), typeof value === "string" ? value : JSON.stringify(value))
+}
+const turnOn = () => {
+  write({ zdr: { enabled: true } })
+  expect(ZdrState.refresh()).toEqual(ON)
+}
+
+const saved = new Map<string, string | undefined>()
+beforeEach(() => {
+  ENVIRONMENT.forEach((key) => {
+    saved.set(key, process.env[key])
+    delete process.env[key]
+  })
+})
+afterEach(() => {
+  ENVIRONMENT.forEach((key) => delete process.env[key])
+  // Back to off, as the owner confirms it, so the next test and this process's other calls start from nothing.
+  write({})
+  ZdrState.refresh()
+  expect(ZdrState.confirm()).toEqual({ policy: OFF })
+  ENVIRONMENT.forEach((key) => {
+    const value = saved.get(key)
+    if (value !== undefined) process.env[key] = value
+  })
+})
+
+describe("ZdrState in a running Vector", () => {
+  test("turning it on applies at once and is recorded; a hand edit to off is held", () => {
+    turnOn()
+    expect(JSON.parse(fs.readFileSync(ZdrState.confirmedFile(), "utf8"))).toEqual({ zdr: ON })
+    write({ zdr: { enabled: false } })
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(ZdrState.status().held).toEqual(["Turn off zero data retention"])
+    // An agreement or the web added by hand waits too, while what tightens applies.
+    write({ zdr: { enabled: true, web: true, attested: [AGREEMENT] } })
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(ZdrState.status().held).toEqual(["Add agreement with Anthropic", "Let the agent use the web"])
+  })
+
+  test("confirm is refused under the agent marker, and the owner's confirm applies the files", () => {
+    turnOn()
+    write({ zdr: { enabled: false } })
+    ZdrState.refresh()
+    process.env[ChildEnvironment.AGENT_MARKER] = "0"
+    expect(ZdrState.confirm()).toEqual({ refused: ZdrState.AGENT_REFUSAL })
+    expect(ZdrState.current()).toEqual(ON)
+    delete process.env[ChildEnvironment.AGENT_MARKER]
+    expect(ZdrState.confirm()).toEqual({ policy: OFF })
+    expect(ZdrState.status().held).toEqual([])
+  })
+
+  test("a config Vector cannot read keeps the last confirmed policy", () => {
+    turnOn()
+    for (const text of ['{ "zdr": { "enabled": false, } oops', "[]"]) {
+      write(text)
+      expect(ZdrState.refresh()).toEqual(ON)
+      expect(ZdrState.status().unreadable).toEqual([configFile()])
+    }
+  })
+
+  test("VECTOR_ZDR raises it, and nothing in the environment lowers it", () => {
+    write({})
+    expect(ZdrState.refresh()).toEqual(OFF)
+    process.env.VECTOR_ZDR = "1"
+    expect(ZdrState.current()).toEqual(ON)
+    turnOn()
+    process.env.VECTOR_ZDR = "0"
+    expect(ZdrState.current()).toEqual(ON)
+  })
+
+  test("VECTOR_CONFIG_CONTENT and the config-path overrides cannot lower it", () => {
+    turnOn()
+    const override = path.join(Global.Path.state, "zdr-override.json")
+    fs.writeFileSync(override, JSON.stringify({ zdr: { enabled: false } }))
+    try {
+      process.env.VECTOR_CONFIG_CONTENT = JSON.stringify({ zdr: { enabled: false } })
+      process.env.VECTOR_AGENT_CONFIG = override
+      expect(ZdrState.refresh()).toEqual(ON)
+      expect(ZdrState.status().held).toEqual([])
+    } finally {
+      fs.rmSync(override, { force: true })
+    }
+  })
+
+  test("the config watcher refreshes it", async () => {
+    const stop = Config.watchLocal()
+    try {
+      write({ zdr: { enabled: true } })
+      const deadline = Date.now() + 5_000
+      while (!ZdrState.current().enabled && Date.now() < deadline) await Bun.sleep(20)
+      expect(ZdrState.current()).toEqual(ON)
+    } finally {
+      stop()
+    }
+  })
+
+  test("children carry VECTOR_ZDR=1 while it is on, whatever their source says", () => {
+    expect(ChildEnvironment.untrustedChildEnvironment({ KEPT: "1" }).VECTOR_ZDR).toBeUndefined()
+    turnOn()
+    expect(ChildEnvironment.untrustedChildEnvironment({ KEPT: "1", vector_zdr: "0" })).toMatchObject({
+      KEPT: "1",
+      VECTOR_ZDR: "1",
+    })
+    write({})
+    ZdrState.refresh()
+    ZdrState.confirm()
+    expect(ChildEnvironment.untrustedChildEnvironment({ KEPT: "1" }).VECTOR_ZDR).toBeUndefined()
+  })
+
+  test("hold refuses every model call while it is on, with or without a session", () => {
+    const call = (session?: string) =>
+      ReviewRoutes.hold({
+        session: () => (session === undefined ? undefined : { id: session }),
+        model: model("anthropic/claude-test"),
+        options: {},
+        destinations: () => ["https://api.anthropic.com/v1/messages"],
+      })
+    expect(call()).toBeUndefined()
+    turnOn()
+    expect(call()).toEqual({ refusal: "unchecked-request" })
+    expect(call("ses_unregistered")).toEqual({ refusal: "unchecked-request" })
+  })
+
+  test("a change is heard, and discard writes the confirmed policy back into the config", () => {
+    const heard: unknown[] = []
+    const stop = ZdrState.subscribe((policy) => heard.push(policy))
+    try {
+      turnOn()
+      write({ $schema: "https://vectordev.ai/config.json", zdr: { enabled: false, attested: [AGREEMENT] } })
+      ZdrState.refresh()
+      expect(ZdrState.discard()).toEqual({ policy: ON })
+      expect(JSON.parse(fs.readFileSync(configFile(), "utf8"))).toEqual({
+        $schema: "https://vectordev.ai/config.json",
+        zdr: ON,
+      })
+      expect(ZdrState.status().held).toEqual([])
+      expect(heard).toEqual([ON])
+      // With nothing held, discard leaves the files as they are.
+      write({ zdr: { enabled: true } })
+      expect(ZdrState.discard()).toEqual({ policy: ON })
+      expect(JSON.parse(fs.readFileSync(configFile(), "utf8"))).toEqual({ zdr: { enabled: true } })
+    } finally {
+      stop()
+    }
+  })
+})
+
+describe("ZdrState at the start of a Vector", () => {
+  const start = (input: { config?: string; confirmed?: string }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "vector-zdr-start-"))
+    const folders = {
+      XDG_CONFIG_HOME: path.join(root, "config"),
+      XDG_STATE_HOME: path.join(root, "state"),
+      XDG_DATA_HOME: path.join(root, "data"),
+      XDG_CACHE_HOME: path.join(root, "cache"),
+    }
+    const config = path.join(folders.XDG_CONFIG_HOME, "vector")
+    const state = path.join(folders.XDG_STATE_HOME, "vector")
+    try {
+      fs.mkdirSync(config, { recursive: true })
+      fs.mkdirSync(state, { recursive: true })
+      if (input.config !== undefined) fs.writeFileSync(path.join(config, "vector.json"), input.config)
+      const confirmed = confirmedFileFor(config, state)
+      if (input.confirmed !== undefined) fs.writeFileSync(confirmed, input.confirmed)
+      const child = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          `const { ZdrState } = await import(${JSON.stringify(path.join(import.meta.dir, "../../src/zdr/state.ts"))}); process.stdout.write(JSON.stringify(ZdrState.status()))`,
+        ],
+        { cwd: root, env: { PATH: process.env.PATH, HOME: root, ...folders }, stdout: "pipe", stderr: "pipe" },
+      )
+      if (child.exitCode !== 0) throw new Error(child.stderr.toString())
+      const status = JSON.parse(child.stdout.toString()) as ReturnType<typeof ZdrState.status>
+      return { policy: status.policy, held: status.held, recorded: fs.existsSync(confirmed) }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  test("with no zdr key and nothing confirmed it is off, and nothing is recorded", () => {
+    expect(start({})).toEqual({ policy: OFF, held: [], recorded: false })
+    expect(start({ config: JSON.stringify({ model: "test/model" }) })).toEqual({
+      policy: OFF,
+      held: [],
+      recorded: false,
+    })
+  })
+
+  test("a config Vector cannot read, with nothing confirmed, leaves it off", () => {
+    expect(start({ config: '{ "zdr": { "enabled": true, } oops' })).toEqual({ policy: OFF, held: [], recorded: false })
+  })
+
+  test("once a confirmed state exists, a config Vector cannot read keeps it", () => {
+    const confirmed = JSON.stringify({ zdr: ON })
+    expect(start({ config: '{ "zdr": oops', confirmed })).toEqual({ policy: ON, held: [], recorded: true })
+  })
+
+  test("an edit to off made while Vector was closed is held", () => {
+    const confirmed = JSON.stringify({ zdr: ON })
+    expect(start({ config: JSON.stringify({ zdr: { enabled: false } }), confirmed })).toEqual({
+      policy: ON,
+      held: ["Turn off zero data retention"],
+      recorded: true,
+    })
+  })
+
+  test("a confirmed copy Vector cannot read reads as on, with no agreements", () => {
+    expect(start({ confirmed: "not json" })).toEqual({
+      policy: ON,
+      held: ["Turn off zero data retention"],
+      recorded: true,
+    })
+  })
+})
+
+// The confirmed copy's path for another start's folders: the path this process uses, with its folders swapped in.
+function confirmedFileFor(config: string, state: string) {
+  const previous = { config: Global.Path.config, state: Global.Path.state }
+  const paths = Global.Path as { config: string; state: string }
+  paths.config = config
+  paths.state = state
+  try {
+    return ZdrState.confirmedFile()
+  } finally {
+    paths.config = previous.config
+    paths.state = previous.state
+  }
+}
+
+function model(name: string): Provider.Model {
+  const ref = Provider.parseModel(name)
+  const modalities = { text: true, audio: false, image: false, video: false, pdf: false }
+  return {
+    id: ref.modelID,
+    providerID: ref.providerID,
+    api: { id: ref.modelID, url: "https://api.anthropic.com/v1", npm: "@ai-sdk/anthropic" },
+    name,
+    capabilities: {
+      temperature: true,
+      reasoning: false,
+      attachment: false,
+      toolcall: true,
+      input: modalities,
+      output: modalities,
+      interleaved: false,
+    },
+    cost: { input: 1, output: 2, cache: { read: 0, write: 0 } },
+    limit: { context: 128_000, output: 8_000 },
+    status: "active",
+    options: {},
+    headers: {},
+    release_date: "2025-01-01",
+  }
+}

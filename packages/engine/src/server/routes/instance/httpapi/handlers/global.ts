@@ -20,6 +20,7 @@ import { configLocked } from "./config"
 import { SessionAudience } from "@vectordevai/core/session/audience"
 import { RequestOwner } from "@vectordevai/server/request-owner"
 import { SessionAudienceHttp } from "@vectordevai/server/session-audience"
+import { ZdrState } from "@/zdr/state"
 
 function eventData(data: unknown): Sse.Event {
   return {
@@ -115,6 +116,14 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const config = yield* Config.Service
     const installation = yield* Installation.Service
     const bridge = yield* EffectBridge.make()
+    // A change to zero data retention, made here or by hand, reloads the idle instances, as a config update does, so
+    // their providers, models and tools are built under the policy now in effect.
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        ZdrState.subscribe(() => bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))),
+      ),
+      (stop) => Effect.sync(stop),
+    )
 
     const health = Effect.fn("GlobalHttpApi.health")(function* () {
       return { healthy: true as const, version: InstallationVersion }

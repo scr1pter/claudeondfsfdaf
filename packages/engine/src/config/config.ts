@@ -38,6 +38,8 @@ import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { ConfigParse } from "./parse"
 import { ConfigSchema } from "./schema"
 import { ConfigPaths } from "./paths"
+import { ConfigUserFiles } from "./user-files"
+import { ZdrState } from "@/zdr/state"
 import { ConfigImport } from "./import-settings"
 import { GlobalBus } from "@/bus/global"
 import { TuiEvent } from "@/server/tui-event"
@@ -97,6 +99,9 @@ export function projectExecutableConfig(config: Info, trusted: boolean, base: In
   // VS-23d (SF-15): the review block is yours alone, trusted or not. A repository can attest no zero data retention
   // route; it raises review privacy and holdback in .vector/review.json, which mergeReviewConfig reads as such.
   delete next.review
+  // Zero data retention is yours alone too: a repository can neither turn it off nor add an agreement, trusted or not.
+  // ZdrState reads only the user's own config files, so this only keeps a repository's copy out of the merged config.
+  delete next.zdr
   // Vector everywhere is this computer's own consent to take jobs started from elsewhere and the folders they may use,
   // so a repository's config can never turn it on, add itself or change its limits, trusted or not.
   delete next.everywhere
@@ -617,10 +622,8 @@ export class Service extends Context.Service<Service, Interface>()("@vector/Conf
 
 export const use = serviceUse(Service)
 
-// Machine-local config layer inside .vector directories. Runtime MCP installs (and their
-// tokens/headers) are written here instead of the committable vector.json, so the files
-// must stay gitignored.
-const LOCAL_CONFIG_FILES = ["vector.local.json", "vector.local.jsonc"]
+// Machine-local config layer inside .vector directories (ConfigUserFiles says why they stay gitignored).
+const LOCAL_CONFIG_FILES = ConfigUserFiles.LOCAL_CONFIG_FILES
 // How many repository files the ignored budget.run notice remembers having told the user about.
 const IGNORED_BUDGETS_KEPT = 200
 
@@ -737,8 +740,6 @@ export type LocalChange =
       readonly changes: readonly string[]
     }
 
-const LOCAL_GLOBAL_FILES = ["config.json", "vector.json", "vector.jsonc"]
-const LOCAL_DIRECTORY_FILES = ["vector.json", "vector.jsonc", ...LOCAL_CONFIG_FILES]
 // A local block Vector cannot decode keeps Vector Local on, with no web, until it is fixed.
 const LOCAL_FAIL_CLOSED: ConfigLocalV1.Info = { enabled: true, web: "none" }
 const LOCAL_WEB_LABELS: Record<LocalMode.Web, string> = { ask: "Ask", network: "Your network only", none: "None" }
@@ -894,11 +895,7 @@ export function localPending() {
  * desktop and the CLI, which read different config folders, never hold back each other's settings.
  */
 export function localConfirmedFile() {
-  const key = createHash("sha256")
-    .update(JSON.stringify([Global.Path.config, localFiles().desktop ?? ""]))
-    .digest("hex")
-    .slice(0, 16)
-  return path.join(Global.Path.state, `local-confirmed-${key}.json`)
+  return path.join(Global.Path.state, `local-confirmed-${ConfigUserFiles.key()}.json`)
 }
 
 /**
@@ -982,7 +979,7 @@ export function confirmingLocal(block: ConfigLocalV1.Info | undefined) {
  * files Vector cannot read or whose local block it cannot decode, which a change must not write over.
  */
 export function localUserBlock(): { readonly block?: ConfigLocalV1.Info; readonly unreadable: readonly string[] } {
-  const blocks = localFiles()
+  const blocks = ConfigUserFiles.files()
     .user.map(localFile)
     .filter((item) => item !== undefined)
   const unreadable = blocks.filter((item) => item.unreadable).map((item) => item.source)
@@ -1346,7 +1343,7 @@ function pinKey(pin: LocalMode.Pin) {
 
 function readLocalSources() {
   const managed = ConfigManaged.read()
-  const files = localFiles()
+  const files = ConfigUserFiles.files()
   const managedBlocks = [
     ...managed.files.map(localFile),
     ...managed.policies.map((policy) => localBlock(policy.text, policy.source)),
@@ -1414,56 +1411,6 @@ function readLocalSources() {
         : []),
     ],
   }
-}
-
-/**
- * The config files Vector Local reads. `user`: the user's own, in the order the config loader merges them, which set
- * it. `overrides`: VECTOR_AGENT_CONFIG, and a VECTOR_AGENT_CONFIG_DIR that is not the desktop's own config folder
- * (the desktop names itself with VECTOR_CLIENT=desktop), which may only tighten it. `ignored`: either of those inside
- * the repository Vector started in, which the repository's .envrc can name, and which is not read at all.
- */
-function localFiles() {
-  const repository = startRepository()
-  const inside = (file: string) => repository !== undefined && ConfigPaths.projectContains(file, repository)
-  const agentConfig = localPath(Flag.VECTOR_AGENT_CONFIG)
-  const agentDirectory = localPath(Flag.VECTOR_AGENT_CONFIG_DIR)
-  const directoryFiles = agentDirectory ? LOCAL_DIRECTORY_FILES.map((file) => path.join(agentDirectory, file)) : []
-  const desktop =
-    agentDirectory && Flag.VECTOR_CLIENT === "desktop" && !inside(agentDirectory) ? agentDirectory : undefined
-  return {
-    desktop,
-    user: [
-      ...LOCAL_GLOBAL_FILES.map((file) => path.join(Global.Path.config, file)),
-      ...(desktop ? directoryFiles : []),
-    ],
-    overrides: [
-      ...(agentConfig && !inside(agentConfig) ? [agentConfig] : []),
-      ...(agentDirectory && !desktop && !inside(agentDirectory) ? directoryFiles : []),
-    ],
-    ignored: [agentConfig, agentDirectory].filter((item): item is string => item !== undefined && inside(item)),
-  }
-}
-
-// The folder Vector started in and the git worktree above it, leaving out a folder that holds the user's home: the
-// desktop starts in the filesystem root, and a home folder is not a repository.
-function startRepository() {
-  const directory = process.cwd()
-  if (FSUtil.contains(directory, Global.Path.home)) return undefined
-  const worktree = gitRoot(directory)
-  return { directory, worktree: worktree && !FSUtil.contains(worktree, Global.Path.home) ? worktree : undefined }
-}
-
-function gitRoot(directory: string): string | undefined {
-  if (existsSync(path.join(directory, ".git"))) return directory
-  const parent = path.dirname(directory)
-  if (parent === directory) return undefined
-  return gitRoot(parent)
-}
-
-// A path an environment variable names, spelled as the config loader spells it (ConfigPaths.environmentPath).
-function localPath(input: string | undefined) {
-  if (!input) return undefined
-  return path.resolve(FSUtil.windowsPath(input))
 }
 
 // A file's text, undefined when it does not exist, or null when the file system refuses to read it (no permission, a
@@ -1685,10 +1632,14 @@ function startLocalWatchers() {
   const timer: { current?: ReturnType<typeof setTimeout> } = {}
   const schedule = () => {
     clearTimeout(timer.current)
-    timer.current = setTimeout(refreshLocal, 50)
+    // Zero data retention is read from the same user config files.
+    timer.current = setTimeout(() => {
+      ZdrState.refresh()
+      refreshLocal()
+    }, 50)
     timer.current.unref?.()
   }
-  const user = localFiles().user
+  const user = ConfigUserFiles.files().user
   const targets = [...new Set([...user.map((file) => path.dirname(file)), ...ConfigManaged.directories()])]
   const names = new Set([...user.map((file) => path.basename(file)), "vector.json", "vector.jsonc"])
   const watchers = targets.flatMap((directory) => {
@@ -2192,12 +2143,13 @@ const layer = Layer.effect(
         // the company's policy (refreshLocal), so no source's local block reaches the merged config. A repository's is
         // never read, and the policy this instance reports says so; VECTOR_CONFIG_CONTENT's and the config-path
         // overrides' only tightened it.
-        const localConfig = localFiles()
+        const localConfig = ConfigUserFiles.files()
         const localSources = new Set([Global.Path.config, ...managed.files, ...localConfig.user])
         const userSources = new Set([Global.Path.config, ...localConfig.user])
         // Keys only those files set, even under a company lock: Vector everywhere's block is the user's own consent to
-        // take jobs started from elsewhere. merge() and the company policy loop below leave out every other copy.
-        const userOnly = ["everywhere"] as const
+        // take jobs started from elsewhere, and zero data retention's is the user's own as well (ZdrState reads it from
+        // those files directly). merge() and the company policy loop below leave out every other copy.
+        const userOnly = ["everywhere", "zdr"] as const
         const startOverrides = new Set(["VECTOR_CONFIG_CONTENT", ...localConfig.overrides])
         const localDirectory = localConfig.desktop ?? Global.Path.config
         let repositoryLocal = false
@@ -2849,6 +2801,8 @@ const layer = Layer.effect(
       if (changed) yield* invalidate()
       // What an update tightens in Vector Local applies now, and what it loosens is held for the owner, as by hand.
       if (changed) refreshLocal()
+      // So does zero data retention: a change that tightens it applies now, and one that loosens it waits.
+      if (changed) ZdrState.refresh()
       return { info: next, changed }
     })
 

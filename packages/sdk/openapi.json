@@ -38873,6 +38873,15 @@
         },
         "additionalProperties": false
       },
+      "ZdrConfig": {
+        "type": "object",
+        "properties": {
+          "enabled": {},
+          "web": {},
+          "attested": {}
+        },
+        "additionalProperties": false
+      },
       "ConfigWithLocks": {
         "type": "object",
         "properties": {
@@ -39468,6 +39477,9 @@
           },
           "review": {
             "$ref": "#/components/schemas/GlobalReviewConfig"
+          },
+          "zdr": {
+            "$ref": "#/components/schemas/ZdrConfig"
           },
           "experimental": {
             "type": "object",
@@ -40112,6 +40124,9 @@
           },
           "review": {
             "$ref": "#/components/schemas/GlobalReviewConfig"
+          },
+          "zdr": {
+            "$ref": "#/components/schemas/ZdrConfig"
           },
           "experimental": {
             "type": "object",

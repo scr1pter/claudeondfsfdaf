@@ -58,6 +58,7 @@ import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
 import { Effect, Option, Schema } from "effect"
 import type { Provider } from "@/provider/provider"
 import type { SessionID } from "@/session/schema"
+import { ZdrState } from "@/zdr/state"
 
 // The route settings a review runs under: `privacy` and `zdrAttested`, from mergeReviewConfig's trusted sources.
 export interface Policy {
@@ -431,6 +432,9 @@ export function hold(input: {
   readonly destinations: () => readonly string[]
   readonly origins?: () => ZdrOrigins.Resolved
 }): Held | undefined {
+  // Zero data retention is on for this computer (ZdrState). Until every call is decided under its route rules, every
+  // model call is refused here before anything is read or sent, so no build fails open.
+  if (ZdrState.current().enabled) return { refusal: "unchecked-request" }
   // No review is running and no "zdr" review has ended in this process: nothing to hold, and the header is not read.
   if (!sessions.size && !released.size) return undefined
   const session = input.session()

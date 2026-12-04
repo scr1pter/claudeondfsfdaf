@@ -2396,6 +2396,12 @@ export type GlobalReviewConfig = {
   zdrAttested?: unknown
 }
 
+export type ZdrConfig = {
+  enabled?: unknown
+  web?: unknown
+  attested?: unknown
+}
+
 export type ConfigWithLocks = {
   $schema?: string
   shell?: string
@@ -2581,6 +2587,7 @@ export type ConfigWithLocks = {
   research?: ResearchConfig
   connect?: ConnectConfig
   review?: GlobalReviewConfig
+  zdr?: ZdrConfig
   experimental?: {
     vectorscope?: boolean
     disable_paste_summary?: boolean
@@ -2782,6 +2789,7 @@ export type Config = {
   research?: ResearchConfig
   connect?: ConnectConfig
   review?: GlobalReviewConfig
+  zdr?: ZdrConfig
   experimental?: {
     vectorscope?: boolean
     disable_paste_summary?: boolean
