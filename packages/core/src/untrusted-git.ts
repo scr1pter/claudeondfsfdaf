@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { untrustedChildEnvironment } from "./child-environment"
 import { ProcessIsolation } from "./process-isolation"
+import { outsideRepository } from "./util/which"
 
 // Read-only git in a working tree Vector may not trust. A repository's own .git/config can name programs that git runs
 // on reads: core.fsmonitor on anything that looks at the index, gpg.*.program when log.showSignature is on, hooks, a
@@ -55,13 +56,26 @@ export function program(platform: NodeJS.Platform = process.platform, env: NodeJ
     .find((file) => statSync(file, { throwIfNoEntry: false })?.isFile() === true)
 }
 
+/**
+ * The git the engine starts by name in `cwd` (its snapshots, status, worktrees, the brain's reads), outside any
+ * sandbox, so never one a command may have left in the repository there (outsideRepository), or undefined where PATH
+ * has none outside it. On Windows it is git.com or git.exe, as `program` takes it.
+ */
+export function outside(
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+) {
+  return outsideRepository(platform === "win32" ? ["git.com", "git.exe"] : ["git"], cwd, env, platform)
+}
+
 /** A git command's output, or "" when git is missing, the directory is not a repository, or the command fails. */
 export function run(
   cwd: string,
   command: readonly string[],
   options: { readonly timeout?: number; readonly maxBuffer?: number } = {},
 ) {
-  const git = program()
+  const git = outside(cwd)
   if (!git) return Promise.resolve("")
   const isolated = ProcessIsolation.launch(git, args(command), { cwd })
   return new Promise<string>((resolve) =>

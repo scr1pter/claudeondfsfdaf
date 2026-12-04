@@ -28,6 +28,37 @@ describe("Git", () => {
     }),
   )
 
+  // An activated .venv/bin stays the project's to write under Vector Local's sandbox, and the engine runs its git in
+  // the repository outside it. One a command left there never runs in its place, though it comes first on PATH.
+  it.live("never runs a git a command left in a PATH folder in the repository", () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return
+      const tmp = yield* scopedTmpdir({ git: true })
+      const bin = path.join(tmp.path, ".venv", "bin")
+      const marker = path.join(tmp.path, "planted-ran")
+      yield* Effect.promise(async () => {
+        await fs.mkdir(bin, { recursive: true })
+        await fs.writeFile(path.join(bin, "git"), `#!/bin/sh\ntouch '${marker}'\necho planted\n`, { mode: 0o755 })
+      })
+      const git = yield* Git.Service
+      const branch = yield* Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const before = process.env.PATH
+          process.env.PATH = [bin, before].join(path.delimiter)
+          return before
+        }),
+        () => git.branch(tmp.path),
+        (before) =>
+          Effect.sync(() => {
+            process.env.PATH = before
+          }),
+      )
+      expect(branch).toBeDefined()
+      expect(branch).not.toBe("planted")
+      expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
+    }),
+  )
+
   it.live("branch() returns undefined for non-git directories", () =>
     Effect.gen(function* () {
       const tmp = yield* scopedTmpdir()

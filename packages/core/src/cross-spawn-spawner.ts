@@ -28,6 +28,7 @@ import { untrustedChildEnvironment } from "./child-environment"
 import { OwnedProcess } from "./owned-process"
 import { ProcessIsolation } from "./process-isolation"
 import { taskkill, taskkillArgs } from "./windows-system"
+import { UntrustedGit } from "./untrusted-git"
 import { makeGlobalNode } from "./effect/app-node"
 import { filesystem, path } from "./effect/app-node-platform"
 
@@ -231,6 +232,22 @@ export function captureOutput(proc: Pick<NodeChildProcess.ChildProcess, "stdout"
   }
 }
 
+// The engine's own git (its snapshots, status, worktrees) is started by name and runs outside any sandbox, in a
+// repository an agent may write. A git found in a PATH folder there, or through a relative entry, would run in its
+// place, so it is the one UntrustedGit.outside takes, or none. A hosted or native child finds its own inside its
+// isolation, and a shell command line is the shell tool's, which the sandbox wraps.
+function program(command: ChildProcess.StandardCommand, opts: NodeChildProcess.SpawnOptions) {
+  if (command.command !== "git" || opts.shell || ProcessIsolation.required()) return command.command
+  // As cross-spawn looks a name up: on the child's PATH, or this process's where the child has none.
+  const search = opts.env?.PATH ?? opts.env?.Path ?? process.env.PATH ?? process.env.Path
+  const git = UntrustedGit.outside(typeof opts.cwd === "string" ? opts.cwd : process.cwd(), { PATH: search })
+  if (git !== undefined) return git
+  throw Object.assign(new Error("git is not on PATH outside the repository it runs in"), {
+    code: "ENOENT",
+    syscall: "spawn git",
+  })
+}
+
 export const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -430,7 +447,7 @@ export const make = Effect.gen(function* () {
             throw new Error(ProcessIsolation.REFUSAL)
           return { ...selected, cancellation: "native-owner" as const, release: nativeStopPolicy(command.options) }
         }
-        const selected = ProcessIsolation.launch(command.command, command.args, {
+        const selected = ProcessIsolation.launch(program(command, opts), command.args, {
           cwd: typeof opts.cwd === "string" ? opts.cwd : undefined,
           shell: opts.shell,
           env: opts.env,
