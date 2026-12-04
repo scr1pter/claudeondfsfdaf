@@ -696,6 +696,17 @@ export const dict = {
   "settings.permissions.description": "Controle quais ferramentas o servidor pode usar por padrão.",
   "settings.permissions.section.tools": "Ferramentas",
   "settings.permissions.toast.updateFailed.title": "Falha ao atualizar permissões",
+  "settings.permissions.page.description":
+    "A regra de cada ferramenta para o agente {{agent}} nesta pasta, vinda das suas configurações e dos padrões do Vector. Para mudar uma regra, edite permission no seu arquivo de configurações.",
+  "settings.permissions.approved.title": "Permitido sempre",
+  "settings.permissions.approved.description":
+    "O que você respondeu com Permitir sempre nesta pasta. Fica permitido até você fechar o Vector. Remova um item para que volte a perguntar.",
+  "settings.permissions.approved.empty": "Nada está permitido sempre nesta pasta ainda.",
+  "settings.permissions.approved.remove": "Remover",
+  "settings.permissions.approved.removeFailed": "Não foi possível remover. Tente de novo.",
+  "settings.permissions.noFolder": "Abra um repositório para ver as permissões dele.",
+  "settings.permissions.loadFailed": "Não foi possível ler as permissões desta pasta.",
+  "settings.permissions.rules.specific": "Exceções:",
   "settings.permissions.action.allow": "Permitir",
   "settings.permissions.action.ask": "Perguntar",
   "settings.permissions.action.deny": "Negar",

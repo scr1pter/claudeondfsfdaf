@@ -684,6 +684,17 @@ export const dict = {
   "settings.permissions.description": "تحكم في الأدوات التي يمكن للخادم استخدامها بشكل افتراضي.",
   "settings.permissions.section.tools": "الأدوات",
   "settings.permissions.toast.updateFailed.title": "فشل تحديث الأذونات",
+  "settings.permissions.page.description":
+    "قاعدة كل أداة لوكيل {{agent}} في هذا المجلد، من إعداداتك وافتراضيات Vector. لتغيير قاعدة، عدّل permission في ملف إعداداتك.",
+  "settings.permissions.approved.title": "مسموح دائمًا",
+  "settings.permissions.approved.description":
+    "ما أجبت عنه بـ «السماح دائمًا» في هذا المجلد. يبقى مسموحًا حتى تغلق Vector. أزل أحدها ليُطلب منك مجددًا.",
+  "settings.permissions.approved.empty": "لا شيء مسموح دائمًا في هذا المجلد بعد.",
+  "settings.permissions.approved.remove": "إزالة",
+  "settings.permissions.approved.removeFailed": "تعذرت الإزالة. حاول مرة أخرى.",
+  "settings.permissions.noFolder": "افتح مستودعًا لرؤية أذوناته.",
+  "settings.permissions.loadFailed": "تعذرت قراءة أذونات هذا المجلد.",
+  "settings.permissions.rules.specific": "استثناءات:",
   "settings.permissions.action.allow": "سماح",
   "settings.permissions.action.ask": "سؤال",
   "settings.permissions.action.deny": "رفض",

@@ -23,6 +23,11 @@ export const prerender = true
             as sensitive browser and computer actions and Vector Cloud changes: for them <strong>always</strong> counts
             as once.
           </p>
+          <p>
+            Settings, <strong>Permissions</strong> lists what you allowed always in the folder you are working in, and
+            <strong>Remove</strong> makes Vector ask about it again. The page also shows each tool's rule for the Build
+            agent there. To change a rule, edit <code>permission</code> in your settings file.
+          </p>
           <p class="note is-caution">
             For unattended runs the terminal agent takes <code>--auto</code> (also spelled <code>--yolo</code> or <code>--dangerously-skip-permissions</code>). It auto-approves anything not explicitly denied — deny rules still hold. It is off by default, and it is the flag to think twice about.
           </p>

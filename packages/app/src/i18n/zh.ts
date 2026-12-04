@@ -769,6 +769,17 @@ export const dict = {
   "settings.permissions.description": "控制服务器默认可以使用哪些工具。",
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新权限失败",
+  "settings.permissions.page.description":
+    "此文件夹中 {{agent}} 智能体的每个工具规则，来自你的设置和 Vector 的默认值。要更改规则，请编辑设置文件中的 permission。",
+  "settings.permissions.approved.title": "始终允许",
+  "settings.permissions.approved.description":
+    "你在此文件夹中回答“始终允许”的项目。在你退出 Vector 之前它们一直被允许。移除某项后会再次询问。",
+  "settings.permissions.approved.empty": "此文件夹中还没有始终允许的项目。",
+  "settings.permissions.approved.remove": "移除",
+  "settings.permissions.approved.removeFailed": "无法移除，请重试。",
+  "settings.permissions.noFolder": "打开一个仓库以查看其权限。",
+  "settings.permissions.loadFailed": "无法读取此文件夹的权限。",
+  "settings.permissions.rules.specific": "例外：",
   "settings.permissions.action.allow": "允许",
   "settings.permissions.action.ask": "询问",
   "settings.permissions.action.deny": "拒绝",

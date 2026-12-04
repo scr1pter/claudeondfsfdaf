@@ -763,6 +763,17 @@ export const dict = {
   "settings.permissions.description": "Kontroliši koje alate server smije koristiti po defaultu.",
   "settings.permissions.section.tools": "Alati",
   "settings.permissions.toast.updateFailed.title": "Neuspjelo ažuriranje dozvola",
+  "settings.permissions.page.description":
+    "Pravilo svakog alata za agenta {{agent}} u ovom folderu, iz vaših postavki i zadanih vrijednosti Vectora. Da promijenite pravilo, uredite permission u datoteci postavki.",
+  "settings.permissions.approved.title": "Uvijek dozvoljeno",
+  "settings.permissions.approved.description":
+    "Ono za šta ste odgovorili Uvijek dozvoli u ovom folderu. Ostaje dozvoljeno dok ne zatvorite Vector. Uklonite stavku da bi vas ponovo pitao.",
+  "settings.permissions.approved.empty": "U ovom folderu još ništa nije uvijek dozvoljeno.",
+  "settings.permissions.approved.remove": "Ukloni",
+  "settings.permissions.approved.removeFailed": "Uklanjanje nije uspjelo. Pokušajte ponovo.",
+  "settings.permissions.noFolder": "Otvorite repozitorij da vidite njegove dozvole.",
+  "settings.permissions.loadFailed": "Dozvole za ovaj folder nije moguće pročitati.",
+  "settings.permissions.rules.specific": "Izuzeci:",
 
   "settings.permissions.action.allow": "Dozvoli",
   "settings.permissions.action.ask": "Pitaj",

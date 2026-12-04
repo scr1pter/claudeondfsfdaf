@@ -1288,6 +1288,17 @@ export const dict = {
   "settings.permissions.description": "Control what tools the server can use by default.",
   "settings.permissions.section.tools": "Tools",
   "settings.permissions.toast.updateFailed.title": "Failed to update permissions",
+  "settings.permissions.page.description":
+    "Each tool's rule for the {{agent}} agent in this folder, from your settings and Vector's defaults. To change a rule, edit permission in your settings file.",
+  "settings.permissions.approved.title": "Allowed always",
+  "settings.permissions.approved.description":
+    "What you answered Allow always for in this folder. It stays allowed until Vector quits. Remove one to be asked again.",
+  "settings.permissions.approved.empty": "Nothing is allowed always in this folder yet.",
+  "settings.permissions.approved.remove": "Remove",
+  "settings.permissions.approved.removeFailed": "Could not remove it. Try again.",
+  "settings.permissions.noFolder": "Open a repository to see its permissions.",
+  "settings.permissions.loadFailed": "Could not read the permissions for this folder.",
+  "settings.permissions.rules.specific": "Exceptions:",
 
   "settings.permissions.action.allow": "Allow",
   "settings.permissions.action.ask": "Ask",

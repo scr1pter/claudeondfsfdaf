@@ -756,6 +756,17 @@ export const dict = {
   "settings.permissions.description": "Styr hvilke værktøjer serveren kan bruge som standard.",
   "settings.permissions.section.tools": "Værktøjer",
   "settings.permissions.toast.updateFailed.title": "Kunne ikke opdatere tilladelser",
+  "settings.permissions.page.description":
+    "Hvert værktøjs regel for agenten {{agent}} i denne mappe, fra dine indstillinger og Vectors standarder. Rediger permission i din indstillingsfil for at ændre en regel.",
+  "settings.permissions.approved.title": "Altid tilladt",
+  "settings.permissions.approved.description":
+    "Det, du svarede Tillad altid til i denne mappe. Det forbliver tilladt, indtil du lukker Vector. Fjern et punkt for at blive spurgt igen.",
+  "settings.permissions.approved.empty": "Intet er altid tilladt i denne mappe endnu.",
+  "settings.permissions.approved.remove": "Fjern",
+  "settings.permissions.approved.removeFailed": "Kunne ikke fjerne det. Prøv igen.",
+  "settings.permissions.noFolder": "Åbn et repository for at se dets tilladelser.",
+  "settings.permissions.loadFailed": "Kunne ikke læse tilladelserne for denne mappe.",
+  "settings.permissions.rules.specific": "Undtagelser:",
 
   "settings.permissions.action.allow": "Tillad",
   "settings.permissions.action.ask": "Spørg",

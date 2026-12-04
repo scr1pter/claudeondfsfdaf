@@ -746,6 +746,17 @@ export const dict = {
   "settings.permissions.description": "控制伺服器預設可以使用哪些工具。",
   "settings.permissions.section.tools": "工具",
   "settings.permissions.toast.updateFailed.title": "更新權限失敗",
+  "settings.permissions.page.description":
+    "此資料夾中 {{agent}} 代理的每個工具規則，來自你的設定和 Vector 的預設值。要變更規則，請編輯設定檔中的 permission。",
+  "settings.permissions.approved.title": "永遠允許",
+  "settings.permissions.approved.description":
+    "你在此資料夾中回答「永遠允許」的項目。在你結束 Vector 之前都會保持允許。移除某項後會再次詢問。",
+  "settings.permissions.approved.empty": "此資料夾中還沒有永遠允許的項目。",
+  "settings.permissions.approved.remove": "移除",
+  "settings.permissions.approved.removeFailed": "無法移除，請再試一次。",
+  "settings.permissions.noFolder": "開啟一個儲存庫以查看其權限。",
+  "settings.permissions.loadFailed": "無法讀取此資料夾的權限。",
+  "settings.permissions.rules.specific": "例外：",
 
   "settings.permissions.action.allow": "允許",
   "settings.permissions.action.ask": "詢問",

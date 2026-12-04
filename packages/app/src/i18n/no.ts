@@ -762,6 +762,17 @@ export const dict = {
   "settings.permissions.description": "Kontroller hvilke verktøy serveren kan bruke som standard.",
   "settings.permissions.section.tools": "Verktøy",
   "settings.permissions.toast.updateFailed.title": "Kunne ikke oppdatere tillatelser",
+  "settings.permissions.page.description":
+    "Hvert verktøys regel for agenten {{agent}} i denne mappen, fra innstillingene dine og Vectors standarder. For å endre en regel, rediger permission i innstillingsfilen din.",
+  "settings.permissions.approved.title": "Alltid tillatt",
+  "settings.permissions.approved.description":
+    "Det du svarte Tillat alltid på i denne mappen. Det forblir tillatt til du avslutter Vector. Fjern ett for å bli spurt igjen.",
+  "settings.permissions.approved.empty": "Ingenting er alltid tillatt i denne mappen ennå.",
+  "settings.permissions.approved.remove": "Fjern",
+  "settings.permissions.approved.removeFailed": "Kunne ikke fjerne det. Prøv igjen.",
+  "settings.permissions.noFolder": "Åpne et repository for å se tillatelsene.",
+  "settings.permissions.loadFailed": "Kunne ikke lese tillatelsene for denne mappen.",
+  "settings.permissions.rules.specific": "Unntak:",
 
   "settings.permissions.action.allow": "Tillat",
   "settings.permissions.action.ask": "Spør",

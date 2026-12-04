@@ -4,7 +4,7 @@ import { filterSettingsGroups, isSettingsTab, settingsGroups, settingsItemCount 
 
 describe("settings registry", () => {
   test("keeps every settings page reachable", () => {
-    expect(settingsItemCount(settingsGroups)).toBe(21)
+    expect(settingsItemCount(settingsGroups)).toBe(22)
     expect(settingsGroups.flatMap((group) => group.items.map((item) => item.value))).toEqual([
       "account",
       "roadmap",
@@ -23,11 +23,20 @@ describe("settings registry", () => {
       "models",
       "servers",
       "trust",
+      "permissions",
       "shortcuts",
       "notifications",
       "accessibility",
       "about",
     ])
+  })
+
+  test("finds the Permissions page by what it lists", () => {
+    for (const query of ["allow always", "approvals", "permissions"])
+      expect(filterSettingsGroups(query).flatMap((group) => group.items.map((item) => item.value))).toEqual([
+        "permissions",
+      ])
+    expect(isSettingsTab("permissions")).toBe(true)
   })
 
   test("finds desktop app control by its name and dedicated vocabulary", () => {

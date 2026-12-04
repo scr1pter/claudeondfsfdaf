@@ -689,6 +689,17 @@ export const dict = {
   "settings.permissions.description": "서버가 기본적으로 사용할 수 있는 도구를 제어합니다.",
   "settings.permissions.section.tools": "도구",
   "settings.permissions.toast.updateFailed.title": "권한 업데이트 실패",
+  "settings.permissions.page.description":
+    "이 폴더에서 {{agent}} 에이전트의 각 도구 규칙으로, 설정과 Vector 기본값에서 정해집니다. 규칙을 바꾸려면 설정 파일의 permission을 편집하세요.",
+  "settings.permissions.approved.title": "항상 허용됨",
+  "settings.permissions.approved.description":
+    "이 폴더에서 '항상 허용'으로 답한 항목입니다. Vector를 종료할 때까지 허용됩니다. 다시 묻게 하려면 항목을 제거하세요.",
+  "settings.permissions.approved.empty": "이 폴더에서 항상 허용된 항목이 아직 없습니다.",
+  "settings.permissions.approved.remove": "제거",
+  "settings.permissions.approved.removeFailed": "제거하지 못했습니다. 다시 시도하세요.",
+  "settings.permissions.noFolder": "권한을 보려면 저장소를 여세요.",
+  "settings.permissions.loadFailed": "이 폴더의 권한을 읽지 못했습니다.",
+  "settings.permissions.rules.specific": "예외:",
   "settings.permissions.action.allow": "허용",
   "settings.permissions.action.ask": "묻기",
   "settings.permissions.action.deny": "거부",

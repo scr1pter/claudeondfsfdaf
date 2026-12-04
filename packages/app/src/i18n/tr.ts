@@ -773,6 +773,17 @@ export const dict = {
   "settings.permissions.description": "Sunucunun varsayılan olarak hangi araçları kullanabileceğini kontrol edin.",
   "settings.permissions.section.tools": "Araçlar",
   "settings.permissions.toast.updateFailed.title": "İzinler güncellenemedi",
+  "settings.permissions.page.description":
+    "Bu klasörde {{agent}} ajanı için her aracın kuralı; ayarlarınızdan ve Vector varsayılanlarından gelir. Bir kuralı değiştirmek için ayar dosyanızdaki permission alanını düzenleyin.",
+  "settings.permissions.approved.title": "Her zaman izinli",
+  "settings.permissions.approved.description":
+    "Bu klasörde Her zaman izin ver dediğiniz şeyler. Vector'dan çıkana kadar izinli kalır. Yeniden sorulması için birini kaldırın.",
+  "settings.permissions.approved.empty": "Bu klasörde henüz her zaman izinli bir şey yok.",
+  "settings.permissions.approved.remove": "Kaldır",
+  "settings.permissions.approved.removeFailed": "Kaldırılamadı. Yeniden deneyin.",
+  "settings.permissions.noFolder": "İzinlerini görmek için bir depo açın.",
+  "settings.permissions.loadFailed": "Bu klasörün izinleri okunamadı.",
+  "settings.permissions.rules.specific": "İstisnalar:",
 
   "settings.permissions.action.allow": "İzin Ver",
   "settings.permissions.action.ask": "Sor",

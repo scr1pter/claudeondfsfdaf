@@ -707,6 +707,17 @@ export const dict = {
   "settings.permissions.description": "Steuern Sie, welche Tools der Server standardmäßig verwenden darf.",
   "settings.permissions.section.tools": "Tools",
   "settings.permissions.toast.updateFailed.title": "Berechtigungen konnten nicht aktualisiert werden",
+  "settings.permissions.page.description":
+    "Die Regel jedes Werkzeugs für den Agenten {{agent}} in diesem Ordner, aus deinen Einstellungen und den Standards von Vector. Um eine Regel zu ändern, bearbeite permission in deiner Einstellungsdatei.",
+  "settings.permissions.approved.title": "Immer erlaubt",
+  "settings.permissions.approved.description":
+    "Wofür du in diesem Ordner Immer erlauben gewählt hast. Es bleibt erlaubt, bis du Vector beendest. Entferne einen Eintrag, damit wieder gefragt wird.",
+  "settings.permissions.approved.empty": "In diesem Ordner ist noch nichts immer erlaubt.",
+  "settings.permissions.approved.remove": "Entfernen",
+  "settings.permissions.approved.removeFailed": "Konnte nicht entfernt werden. Versuche es erneut.",
+  "settings.permissions.noFolder": "Öffne ein Repository, um seine Berechtigungen zu sehen.",
+  "settings.permissions.loadFailed": "Die Berechtigungen für diesen Ordner konnten nicht gelesen werden.",
+  "settings.permissions.rules.specific": "Ausnahmen:",
   "settings.permissions.action.allow": "Erlauben",
   "settings.permissions.action.ask": "Fragen",
   "settings.permissions.action.deny": "Verweigern",

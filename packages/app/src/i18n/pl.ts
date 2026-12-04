@@ -694,6 +694,17 @@ export const dict = {
   "settings.permissions.description": "Kontroluj, jakich narzędzi serwer może używać domyślnie.",
   "settings.permissions.section.tools": "Narzędzia",
   "settings.permissions.toast.updateFailed.title": "Nie udało się zaktualizować uprawnień",
+  "settings.permissions.page.description":
+    "Reguła każdego narzędzia dla agenta {{agent}} w tym folderze, z Twoich ustawień i domyślnych wartości Vectora. Aby zmienić regułę, edytuj permission w pliku ustawień.",
+  "settings.permissions.approved.title": "Zawsze dozwolone",
+  "settings.permissions.approved.description":
+    "To, na co odpowiedziałeś Zezwalaj zawsze w tym folderze. Pozostaje dozwolone do zamknięcia Vectora. Usuń pozycję, aby znów pytał.",
+  "settings.permissions.approved.empty": "W tym folderze nic nie jest jeszcze zawsze dozwolone.",
+  "settings.permissions.approved.remove": "Usuń",
+  "settings.permissions.approved.removeFailed": "Nie udało się usunąć. Spróbuj ponownie.",
+  "settings.permissions.noFolder": "Otwórz repozytorium, aby zobaczyć jego uprawnienia.",
+  "settings.permissions.loadFailed": "Nie udało się odczytać uprawnień tego folderu.",
+  "settings.permissions.rules.specific": "Wyjątki:",
   "settings.permissions.action.allow": "Zezwól",
   "settings.permissions.action.ask": "Pytaj",
   "settings.permissions.action.deny": "Odmów",

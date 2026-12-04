@@ -753,6 +753,17 @@ export const dict = {
   "settings.permissions.description": "ควบคุมเครื่องมือที่เซิร์ฟเวอร์สามารถใช้โดยค่าเริ่มต้น",
   "settings.permissions.section.tools": "เครื่องมือ",
   "settings.permissions.toast.updateFailed.title": "ไม่สามารถอัปเดตสิทธิ์",
+  "settings.permissions.page.description":
+    "กฎของแต่ละเครื่องมือสำหรับเอเจนต์ {{agent}} ในโฟลเดอร์นี้ จากการตั้งค่าของคุณและค่าเริ่มต้นของ Vector หากต้องการเปลี่ยนกฎ ให้แก้ไข permission ในไฟล์การตั้งค่าของคุณ",
+  "settings.permissions.approved.title": "อนุญาตเสมอแล้ว",
+  "settings.permissions.approved.description":
+    "สิ่งที่คุณตอบว่าอนุญาตเสมอในโฟลเดอร์นี้ จะยังคงอนุญาตจนกว่าคุณจะปิด Vector ลบรายการออกเพื่อให้ถามอีกครั้ง",
+  "settings.permissions.approved.empty": "ยังไม่มีสิ่งใดที่อนุญาตเสมอในโฟลเดอร์นี้",
+  "settings.permissions.approved.remove": "ลบ",
+  "settings.permissions.approved.removeFailed": "ลบไม่สำเร็จ ลองอีกครั้ง",
+  "settings.permissions.noFolder": "เปิดที่เก็บเพื่อดูสิทธิ์ของมัน",
+  "settings.permissions.loadFailed": "อ่านสิทธิ์ของโฟลเดอร์นี้ไม่ได้",
+  "settings.permissions.rules.specific": "ข้อยกเว้น:",
 
   "settings.permissions.action.allow": "อนุญาต",
   "settings.permissions.action.ask": "ถาม",

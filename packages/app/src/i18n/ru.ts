@@ -764,6 +764,17 @@ export const dict = {
   "settings.permissions.description": "Контролируйте какие инструменты сервер может использовать по умолчанию.",
   "settings.permissions.section.tools": "Инструменты",
   "settings.permissions.toast.updateFailed.title": "Не удалось обновить разрешения",
+  "settings.permissions.page.description":
+    "Правило каждого инструмента для агента {{agent}} в этой папке — из ваших настроек и значений Vector по умолчанию. Чтобы изменить правило, отредактируйте permission в файле настроек.",
+  "settings.permissions.approved.title": "Разрешено всегда",
+  "settings.permissions.approved.description":
+    "То, на что вы ответили «Разрешить всегда» в этой папке. Это остаётся разрешённым, пока вы не закроете Vector. Удалите пункт, чтобы вас снова спрашивали.",
+  "settings.permissions.approved.empty": "В этой папке пока ничего не разрешено всегда.",
+  "settings.permissions.approved.remove": "Удалить",
+  "settings.permissions.approved.removeFailed": "Не удалось удалить. Попробуйте ещё раз.",
+  "settings.permissions.noFolder": "Откройте репозиторий, чтобы увидеть его разрешения.",
+  "settings.permissions.loadFailed": "Не удалось прочитать разрешения этой папки.",
+  "settings.permissions.rules.specific": "Исключения:",
 
   "settings.permissions.action.allow": "Разрешить",
   "settings.permissions.action.ask": "Спрашивать",

@@ -883,6 +883,17 @@ export const dict = {
   "settings.permissions.description": "Керуйте тим, які інструменти сервер може використовувати за замовчуванням.",
   "settings.permissions.section.tools": "Інструменти",
   "settings.permissions.toast.updateFailed.title": "Не вдалося оновити дозволи",
+  "settings.permissions.page.description":
+    "Правило кожного інструмента для агента {{agent}} у цій теці — з ваших налаштувань і типових значень Vector. Щоб змінити правило, відредагуйте permission у файлі налаштувань.",
+  "settings.permissions.approved.title": "Дозволено завжди",
+  "settings.permissions.approved.description":
+    "Те, на що ви відповіли «Дозволяти завжди» в цій теці. Це лишається дозволеним, доки ви не закриєте Vector. Видаліть пункт, щоб вас знову питали.",
+  "settings.permissions.approved.empty": "У цій теці ще нічого не дозволено завжди.",
+  "settings.permissions.approved.remove": "Видалити",
+  "settings.permissions.approved.removeFailed": "Не вдалося видалити. Спробуйте ще раз.",
+  "settings.permissions.noFolder": "Відкрийте репозиторій, щоб побачити його дозволи.",
+  "settings.permissions.loadFailed": "Не вдалося прочитати дозволи цієї теки.",
+  "settings.permissions.rules.specific": "Винятки:",
 
   "settings.permissions.action.allow": "Дозволити",
   "settings.permissions.action.ask": "Запитувати",
