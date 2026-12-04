@@ -379,7 +379,7 @@ test("default-off memory needs explicit preview/consent, then owner preferences 
   const state = await engine(page, { enabled: false })
   await open(page)
   await expect(
-    panel(page).getByText("Use in supported reviews is off. Stored entries are not included in reviews yet.", {
+    panel(page).getByText("Use in supported reviews is off.", {
       exact: true,
     }),
   ).toBeVisible()

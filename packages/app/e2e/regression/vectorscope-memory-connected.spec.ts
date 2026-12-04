@@ -146,7 +146,9 @@ test("actual connected view requires its generated owner probe, keeps cleanup wh
   const state = await engine(page)
   await open(page)
   await expect(panel(page)).toContainText(ownerEntry.text)
-  await expect(panel(page)).toContainText("Stored entries are not included in reviews yet.")
+  await expect(panel(page)).toContainText(
+    "Local VectorScope reviews can use approved repository entries for the files they review while use in reviews is allowed.",
+  )
   expect(state.requests.slice(0, 3).map((request) => request.path)).toEqual([
     "/global/config",
     "/experimental/capabilities",

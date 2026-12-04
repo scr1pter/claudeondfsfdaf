@@ -128,8 +128,9 @@ export function ReviewMemoryView(props: {
       <div>
         <h2 class="text-[19px] font-semibold">Review memory for this repository</h2>
         <p class="mt-2 text-sm text-[color:var(--vx-text-subtle)]">
-          Store and manage repository preferences, checks and approved review outcomes on this engine. Stored entries
-          are not included in reviews yet. No GitHub sign-in is required.
+          Store and manage repository preferences, checks and approved review outcomes on this engine. Local VectorScope
+          reviews can use approved repository entries for the files they review while use in reviews is allowed. No
+          GitHub sign-in is required.
         </p>
       </div>
       <Show when={props.state.message}>
@@ -172,8 +173,8 @@ export function ReviewMemoryView(props: {
             </details>
             <p role="status">
               {read().state.enabled
-                ? "Use of approved entries in supported reviews is allowed. Stored entries are not included in reviews yet."
-                : "Use in supported reviews is off. Stored entries are not included in reviews yet."}
+                ? "Use of approved entries in supported reviews is allowed."
+                : "Use in supported reviews is off."}
             </p>
             <div class="flex flex-wrap gap-2">
               <Button
@@ -285,7 +286,7 @@ export function ReviewMemoryView(props: {
                     <p class="text-xs">
                       {entry.visibility === "private"
                         ? "Private entry, excluded from supported reviews."
-                        : "Repository entry. Stored entries are not included in reviews yet."}
+                        : "Repository entry, used in supported reviews once approved and allowed."}
                     </p>
                     <div class="flex gap-2">
                       <Show when={entry.status === "proposed"}>
@@ -398,8 +399,8 @@ export function ReviewMemoryView(props: {
               {(current) => (
                 <p>
                   {current().payload.enabled
-                    ? "Allow approved entries from this repository in supported reviews. Stored entries are not included in reviews yet."
-                    : "Disallow use of stored entries in reviews. Stored entries remain available to manage. Stored entries are not included in reviews yet."}
+                    ? "Allow approved entries from this repository in supported reviews."
+                    : "Disallow use of stored entries in reviews. Stored entries remain available to manage."}
                 </p>
               )}
             </Show>
@@ -410,7 +411,7 @@ export function ReviewMemoryView(props: {
                     New owner {current().payload.kind}.{" "}
                     {current().payload.visibility === "private"
                       ? "Store privately, excluded from supported reviews."
-                      : "Store as an approved repository entry. Stored entries are not included in reviews yet."}
+                      : "Store as an approved repository entry."}
                   </p>
                   <EntryText entry={current().payload} />
                 </>
@@ -421,7 +422,7 @@ export function ReviewMemoryView(props: {
                 <>
                   <p>
                     Approve this complete proposed outcome for use in supported reviews when allowed by your repository
-                    setting. Stored entries are not included in reviews yet.
+                    setting.
                   </p>
                   <EntryText entry={current().payload.entry} />
                 </>
@@ -462,8 +463,8 @@ export function ReviewMemoryView(props: {
                   </section>
                   <p>
                     Confirmation removes approval from this same outcome. It must be approved again to be eligible for
-                    supported reviews when review use is allowed. Stored entries are not included in reviews yet. Your
-                    reason replaces its stored reason; the earlier reason is shown here for this confirmation.
+                    supported reviews when review use is allowed. Your reason replaces its stored reason; the earlier
+                    reason is shown here for this confirmation.
                   </p>
                 </>
               )}
