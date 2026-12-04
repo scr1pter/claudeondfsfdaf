@@ -213,7 +213,7 @@ describe("Settings → Accessibility", () => {
 const BACKGROUND = "settings.general.background.row.title"
 
 describe("Settings → General: what Vector does when its last window closes", () => {
-  function desktop(read: Promise<string>, save: (mode: string) => Promise<void>) {
+  function desktop(read: Promise<string | undefined>, save: (mode: string) => Promise<void>) {
     return { platform: "desktop", os: "windows", getBackgroundMode: () => read, setBackgroundMode: save }
   }
   const select = (page: ReturnType<typeof mount>) => page.row(BACKGROUND)?.querySelector("select") ?? undefined
@@ -264,6 +264,22 @@ describe("Settings → General: what Vector does when its last window closes", (
     )
     expect(select(page)?.value).toBe("auto")
     expect(page.row(BACKGROUND)?.textContent).toContain("settings.general.background.auto.description")
+  })
+
+  // Without a tray, Vector quits or stays as it did before background mode whatever the choice, and each choice's
+  // description promises a tray, so main answers no choice and the card stays away.
+  test("a desktop whose tray could not start has no Background card", async () => {
+    const read = Promise.resolve(undefined)
+    const page = mount(
+      desktop(read, async () => {}),
+      "general",
+    )
+    await until(() => page.host.textContent?.includes("Terminal") === true)
+    await read
+    // The card waits for main's answer, so give its render a turn after the read.
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    expect(page.row(BACKGROUND)).toBeUndefined()
+    expect(page.host.textContent).not.toContain("settings.general.background.title")
   })
 
   test("the web app, which has no window to keep running, has no Background card", async () => {

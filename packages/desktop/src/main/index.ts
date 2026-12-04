@@ -499,6 +499,8 @@ const main = Effect.gen(function* () {
     setUsageSharing: (enabled) => getStore(USAGE_STORE).set("enabled", enabled),
     // The tray's status line says what the choice means now.
     backgroundModeChanged: () => void updateTray(),
+    // Settled once at startup by createTray below, which runs before Vector opens its first window.
+    hasTray: () => trayReady,
   })
   registerWslIpcHandlers(wslServers)
   // Automatic checks wait for the first run's answer; Vector Local's own rules apply inside the updater.

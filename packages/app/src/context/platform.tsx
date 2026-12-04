@@ -333,8 +333,11 @@ type PlatformBase = {
   /** Turn the daily usage counts check-in on or off (desktop only) */
   setUsageSharing?(enabled: boolean): Promise<void>
 
-  /** What Vector does when its last window closes (desktop only): see BackgroundMode */
-  getBackgroundMode?(): Promise<BackgroundMode>
+  /**
+   * What Vector does when its last window closes (desktop only): see BackgroundMode. Nothing when this computer has no
+   * tray, where the choice has no effect.
+   */
+  getBackgroundMode?(): Promise<BackgroundMode | undefined>
 
   /** Save what Vector does when its last window closes (desktop only) */
   setBackgroundMode?(mode: BackgroundMode): Promise<void>

@@ -59,40 +59,45 @@ const PinchZoomRow: Component = () => {
   )
 }
 
-// Its own component so only the desktop's General page asks main for the stored choice (background-mode.ts).
+// Its own component so only the desktop's General page asks main for the stored choice (background-mode.ts). Main
+// answers nothing when its tray could not start: every choice then describes a tray that is not there, and none of
+// them changes what happens when the last window closes.
 const BackgroundModeCard: Component<{ announce: (message: string) => void }> = (props) => {
   const language = useLanguage()
   const platform = usePlatform()
-  const [mode, { mutate }] = createResource(
-    () => Promise.resolve(platform.getBackgroundMode?.() ?? "auto").catch(() => "auto" as const),
-    { initialValue: "auto" },
+  const [mode, { mutate }] = createResource(() =>
+    Promise.resolve(platform.getBackgroundMode?.()).catch(() => "auto" as const),
   )
   return (
-    <Card
-      icon="window-cursor"
-      title={language.t("settings.general.background.title")}
-      description={language.t("settings.general.background.description")}
-    >
-      <SelectRow
-        title={language.t("settings.general.background.row.title")}
-        description={language.t(`settings.general.background.${mode.latest}.description`)}
-        options={[
-          { value: "auto", label: language.t("settings.general.background.option.auto") },
-          { value: "always", label: language.t("settings.general.background.option.always") },
-          { value: "never", label: language.t("settings.general.background.option.never") },
-        ]}
-        value={mode.latest}
-        onChange={(value) => {
-          const previous = mode.latest
-          const next = value === "always" || value === "never" ? value : "auto"
-          mutate(next)
-          void Promise.resolve(platform.setBackgroundMode?.(next)).catch(() => {
-            mutate(previous)
-            props.announce(language.t("settings.general.background.saveFailed"))
-          })
-        }}
-      />
-    </Card>
+    <Show when={mode.latest}>
+      {(current) => (
+        <Card
+          icon="window-cursor"
+          title={language.t("settings.general.background.title")}
+          description={language.t("settings.general.background.description")}
+        >
+          <SelectRow
+            title={language.t("settings.general.background.row.title")}
+            description={language.t(`settings.general.background.${current()}.description`)}
+            options={[
+              { value: "auto", label: language.t("settings.general.background.option.auto") },
+              { value: "always", label: language.t("settings.general.background.option.always") },
+              { value: "never", label: language.t("settings.general.background.option.never") },
+            ]}
+            value={current()}
+            onChange={(value) => {
+              const previous = current()
+              const next = value === "always" || value === "never" ? value : "auto"
+              mutate(next)
+              void Promise.resolve(platform.setBackgroundMode?.(next)).catch(() => {
+                mutate(previous)
+                props.announce(language.t("settings.general.background.saveFailed"))
+              })
+            }}
+          />
+        </Card>
+      )}
+    </Show>
   )
 }
 

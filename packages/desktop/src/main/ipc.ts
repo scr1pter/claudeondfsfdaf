@@ -260,6 +260,7 @@ type Deps = {
   getUsageSharing: () => boolean
   setUsageSharing: (enabled: boolean) => void
   backgroundModeChanged: () => void
+  hasTray: () => boolean
 }
 
 // A research browser's key: its run and its agent's session, as the bridge validated them.
@@ -1174,7 +1175,9 @@ export function registerIpcHandlers(deps: Deps) {
   })
   handle("get-usage-sharing", () => deps.getUsageSharing())
   handle("set-usage-sharing", (_event: IpcMainInvokeEvent, enabled: boolean) => deps.setUsageSharing(enabled === true))
-  handle("get-background-mode", () => getBackgroundModePreference())
+  // Without a tray, Vector does what it did before background mode whatever the choice (window-all-closed in index.ts),
+  // so there is no choice to offer.
+  handle("get-background-mode", () => (deps.hasTray() ? getBackgroundModePreference() : undefined))
   handle("set-background-mode", async (_event: IpcMainInvokeEvent, value: unknown) => {
     const preference = parseBackgroundModePreference(value)
     if (!preference) throw new Error("Vector rejected an unknown background mode.")
