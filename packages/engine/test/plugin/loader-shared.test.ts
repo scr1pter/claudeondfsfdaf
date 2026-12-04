@@ -7,6 +7,7 @@ import { pathToFileURL } from "url"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Config } from "@/config/config"
+import { GlobalBus, type GlobalEvent } from "@/bus/global"
 import { disposeAllInstances, provideInstance, testInstanceStoreLayer, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
@@ -94,6 +95,36 @@ describe("plugin.loader.shared", () => {
         Effect.gen(function* () {
           yield* load(tmp.path)
           expect(yield* Effect.promise(() => fs.readFile(tmp.extra.mark, "utf8"))).toBe("called")
+        }),
+    ),
+  )
+
+  it.live("tells the user when a file:// plugin throws while it starts", () =>
+    withTmp(
+      async (dir) => {
+        const file = path.join(dir, "plugin.ts")
+        await Bun.write(
+          file,
+          ["export default async () => {", '  throw new Error("init exploded")', "}", ""].join("\n"),
+        )
+        await Bun.write(path.join(dir, "vector.json"), JSON.stringify({ plugin: [pathToFileURL(file).href] }, null, 2))
+        return { spec: pathToFileURL(file).href }
+      },
+      (tmp) =>
+        Effect.gen(function* () {
+          const messages: string[] = []
+          const listener = (event: GlobalEvent) => {
+            if (event.payload?.type !== "session.error") return
+            messages.push(String(event.payload.properties?.error?.data?.message ?? ""))
+          }
+          GlobalBus.on("event", listener)
+          yield* Effect.addFinalizer(() => Effect.sync(() => GlobalBus.off("event", listener)))
+          yield* load(tmp.path)
+          // The error is published from a forked fiber, so it can land just after the load returns.
+          for (let attempt = 0; attempt < 100 && messages.length === 0; attempt++) yield* Effect.sleep("10 millis")
+          expect(messages).toHaveLength(1)
+          expect(messages[0]).toContain(`Failed to load plugin ${tmp.extra.spec}`)
+          expect(messages[0]).toContain("init exploded")
         }),
     ),
   )
