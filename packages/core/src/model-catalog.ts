@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "node:fs"
 import path from "path"
 import { Context, Deferred, Duration, Effect, Layer, Option, Ref, Schedule, Schema } from "effect"
 import type { FileSystem } from "effect"
@@ -75,6 +76,46 @@ export function managedCatalog() {
 // The catalog file Vector reads instead of the cache and the mirror: the company's, else VECTOR_MODELS_PATH.
 function localFile() {
   return managed.file ?? Flag.VECTOR_MODELS_PATH
+}
+
+// Each catalog file's answer to `readable`, kept while the file's size and modification time stay as they were.
+const checked = new Map<string, { readonly stamp: string; readonly readable: boolean }>()
+
+/**
+ * Whether Vector can load the catalog file `file`: a file it can read, holding JSON that decodes as a catalog, as the
+ * first get() decodes it. Where it cannot, that load falls back to the catalog this build carries, which the engine's
+ * config says in Vector Local's warnings.
+ */
+export function readable(file: string) {
+  const stamp = fileStamp(file)
+  if (stamp === undefined) return false
+  const known = checked.get(file)
+  if (known?.stamp === stamp) return known.readable
+  const result = decodes(file)
+  checked.set(file, { stamp, readable: result })
+  return result
+}
+
+// The file's size and modification time, or undefined where it is not a file Vector can look at.
+function fileStamp(file: string) {
+  try {
+    const info = statSync(file)
+    return info.isFile() ? `${info.mtimeMs}:${info.size}` : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Whether the file reads and decodes as a catalog: decodeCatalog throws on one it refuses.
+function decodes(file: string) {
+  try {
+    const json = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(readFileSync(file, "utf8"))
+    if (Option.isNone(json)) return false
+    ModelCatalog.decodeCatalog(json.value, () => undefined)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export function mirrorURL(value: string | undefined) {

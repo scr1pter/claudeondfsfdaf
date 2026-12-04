@@ -1451,7 +1451,9 @@ function readLocalSources() {
             `Ignored local.recommend in your company's policy: ${recommend}. Vector suggests models from its own examples.`,
           ]
         : []),
-      ...(catalog && !existsSync(catalog)
+      // A file that is missing, cannot be read or is not a catalog Vector can decode, as the catalog's first load
+      // would find it.
+      ...(catalog && !ModelCatalog.readable(catalog)
         ? [
             `Vector could not read the model catalog your company's policy names at ${catalog}, so it uses the catalog this build carries.`,
           ]

@@ -1615,6 +1615,26 @@ describe("the model catalog file the company's policy names", () => {
     expect(ModelCatalog.managedCatalog()).toBeUndefined()
     rmSync(path.join(managedDirectory, "..", "user-catalog.json"), { force: true })
   })
+
+  test("a file that is there but is not a catalog Vector can read is named in the warnings too", () => {
+    const file = path.join(managedDirectory, "models.json")
+    writeManaged({ local: { catalog_path: "models.json" } })
+    const warning = `Vector could not read the model catalog your company's policy names at ${file}, so it uses the catalog this build carries.`
+    // Not JSON, JSON that is not a catalog, and a folder in its place: each falls back to the catalog this build
+    // carries when the catalog loads, so each says so.
+    for (const text of ["not json", JSON.stringify({ lmstudio: { id: "other" } }), JSON.stringify([1])]) {
+      writeFileSync(file, text)
+      expect(Config.refreshLocal().warnings).toContain(warning)
+    }
+    rmSync(file)
+    mkdirSync(file)
+    expect(Config.refreshLocal().warnings).toContain(warning)
+    rmSync(file, { recursive: true })
+    // An empty catalog is one a company may mean: no catalog models at all.
+    writeFileSync(file, "{}")
+    expect(Config.refreshLocal().warnings).not.toContain(warning)
+    rmSync(file)
+  })
 })
 
 describe("what counts as loosening", () => {
