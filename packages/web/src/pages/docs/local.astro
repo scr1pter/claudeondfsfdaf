@@ -138,6 +138,10 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             no network at all, and without bubblewrap Vector does not run them. Either way they can write only in this
             repository, the working folder, temporary folders and package caches.
           </p>
+          <p>
+            <a href="/docs/zdr">Zero data retention</a> is a separate setting. It lets model calls go to cloud providers
+            you have a zero data retention agreement with, refuses the rest, and does not cover shell commands either.
+          </p>
 
           <h2 id="log">What Vector sent</h2>
           <p>

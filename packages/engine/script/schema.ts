@@ -64,9 +64,9 @@ function withRetired(schema: JsonSchema) {
   return schema
 }
 
-// VS-23d (SF-15): the user config's `review` block ships hidden until the owner decides it is user-facing (I-14, Q16),
-// and so does zero data retention's `zdr` block until its docs ship. Vector decodes both, but the published schema
-// leaves them out, so an editor offers no completion for them. Un-hiding one is removing it here and regenerating. A
+// VS-23d (SF-15): the user config's `review` block ships hidden until the owner decides it is user-facing (I-14, Q16).
+// Vector decodes it, but the published schema leaves it out, so an editor offers no completion for it. Un-hiding it is
+// removing it here and regenerating, as zero data retention's `zdr` block was once its docs shipped (/docs/zdr). A
 // generator that no longer produces any part fails here, not silently.
 function withHidden(schema: JsonSchema) {
   const defs = schema.$defs
@@ -74,13 +74,10 @@ function withHidden(schema: JsonSchema) {
   if (!isRecord(defs) || !isRecord(config) || !isRecord(config.properties))
     throw new Error("schema generator lost Config")
   if (!config.properties.review) throw new Error("schema generator lost Config.review")
-  if (!config.properties.zdr) throw new Error("schema generator lost Config.zdr")
   if (!defs.GlobalReviewConfig) throw new Error("schema generator lost GlobalReviewConfig")
-  if (!defs.ZdrConfig) throw new Error("schema generator lost ZdrConfig")
-  const { review: _, zdr: __, ...properties } = config.properties
+  const { review: _, ...properties } = config.properties
   config.properties = properties
   delete defs.GlobalReviewConfig
-  delete defs.ZdrConfig
   return schema
 }
 

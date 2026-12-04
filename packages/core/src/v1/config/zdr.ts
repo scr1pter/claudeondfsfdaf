@@ -11,8 +11,7 @@ import type { DeepMutable } from "../../schema"
 // Every value is read loosely, on purpose, like the review block: a value the strict config decoder refused would
 // fail the load of the whole user config. ZdrPolicy.read reads each one fail-closed instead: `enabled` is on unless it
 // is exactly false, `web` is off unless it is exactly true, and an agreement it cannot read applies nowhere. A `zdr`
-// that is not an object still fails the load. The block ships hidden: the published config.json leaves it out (engine
-// script/schema.ts) until its docs ship.
+// that is not an object still fails the load. The published config.json lists it, and /docs/zdr describes it.
 
 export const Info = Schema.Struct({
   enabled: Schema.optional(Schema.Unknown).annotate({

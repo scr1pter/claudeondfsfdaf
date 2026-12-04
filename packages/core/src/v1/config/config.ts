@@ -319,10 +319,9 @@ export const Info = Schema.Struct({
     description:
       "Review settings of yours rather than a repository's: privacy and holdback only raise what a repository asks, and zdrAttested lists the routes you attest keep no data. Read from your user config only.",
   }),
-  // Hidden until its docs ship. The published config.json leaves it out (engine script/schema.ts).
   zdr: Schema.optional(ConfigZdrV1.Info).annotate({
     description:
-      "Not available in Vector 1.99.120 or earlier, which rejects this key. Zero data retention for every model call: Vector sends a call only to a route your own agreements cover. Read from your user config only.",
+      "Not available in Vector 1.99.120 or earlier, which rejects this key. Zero data retention for every model call: Vector sends a call only to a route your own agreements cover. Read from your user config only, see https://vectordev.ai/docs/zdr",
   }),
   experimental: Schema.optional(
     Schema.Struct({

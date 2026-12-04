@@ -141,6 +141,12 @@ export const docsNav: DocGroup[] = [
         blurb: `${release111.since} run Vector's AI features on model servers you or your company host, with a log of what Vector sent.`,
       },
       {
+        id: "zdr",
+        title: "Zero data retention",
+        blurb:
+          "Send model calls only to providers you have told Vector keep no data from your account, and refuse any call Vector cannot check.",
+      },
+      {
         id: "cloud-services",
         title: "Vector Cloud",
         blurb: "Deployments, domains, databases and logs through your own Vercel and Supabase accounts.",

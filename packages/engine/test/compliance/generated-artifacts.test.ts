@@ -65,6 +65,21 @@ test("the published config schema leaves out the hidden review block that Vector
   ).toEqual(review)
 })
 
+// Zero data retention's `zdr` block ships with its docs (/docs/zdr), so the published schema lists it and its
+// definition, while the review block above stays hidden.
+test("the published config schema lists the zdr block, marked unavailable in earlier versions", async () => {
+  const root = path.resolve(import.meta.dir, "../../../..")
+  const schema = await Bun.file(path.join(root, "packages/web/public/config.json")).json()
+  const zdr = schema.$defs.Config.properties.zdr
+  expect(zdr.$ref).toBe("#/$defs/ZdrConfig")
+  expect(zdr.description).toStartWith("Not available in Vector 1.99.120 or earlier, which rejects this key.")
+  expect(Object.keys(schema.$defs.ZdrConfig.properties)).toEqual(["enabled", "web", "attested"])
+  const block = { enabled: true, web: false, attested: [{ id: "anthropic", operator: "Anthropic" }] }
+  expect(
+    Schema.decodeUnknownSync(ConfigV1.Info)({ zdr: block }, { errors: "all", onExcessProperty: "error" }).zdr,
+  ).toEqual(block)
+})
+
 function difference(file: string, expected: Buffer, actual: Buffer) {
   const before = expected.toString("utf8").split("\n")
   const after = actual.toString("utf8").split("\n")
