@@ -979,8 +979,8 @@ export async function startIncidentFix(
 // ── Erasure (P5) ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Deletes every incident, snooze, fix claim, event id and App audit entry of the account, and its Release Guard records
- * and revert claims, in both Stripe modes (account deletion, A57; the ops provisioner on `closing`).
+ * Deletes every incident, snooze, fix claim, event id and App audit entry (both logs) of the account, and its Release
+ * Guard records and revert claims, in both Stripe modes (account deletion, A57; the ops provisioner on `closing`).
  */
 export async function eraseAccountOpsRecords(account: string, fetcher: typeof fetch = fetch, now = Date.now()) {
   for (const mode of ["live", "test"] as const) {
@@ -991,6 +991,8 @@ export async function eraseAccountOpsRecords(account: string, fetcher: typeof fe
       index,
       opsEventsKey(account, mode),
       codiumKeyIn(mode, "ops", "audit", account),
+      // R-C5's status tokens (github-app-server.ts githubStatusAuditKey).
+      codiumKeyIn(mode, "ops", "status-audit", account),
       fixDayKey(account, utcDay(now), mode),
       fixDayKey(account, utcDay(now - 86_400_000), mode),
     ]

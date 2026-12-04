@@ -6,7 +6,7 @@ import { captureControl } from "../../../api/_lib/everywhere/control"
 import { createJobEvents } from "../../../api/_lib/everywhere/events"
 import { claimDelivery } from "../../../api/_lib/everywhere/dedupe"
 import { eraseEverywhereAccount, eraseInstallation } from "../../../api/_lib/everywhere/erase"
-import { createState, findLink, linkBySignIn, installationAuthority, issueLinkCode, readInstallSnapshot, readInstallState, readLinkSnapshot, recordInstall, redeemLinkCode, removeMapping, setMapping, setMappingByWord, unlink } from "../../../api/_lib/everywhere/identity"
+import { checkInstallAuthority, createState, findLink, linkBySignIn, installationAuthority, issueLinkCode, readInstallSnapshot, readInstallState, readLinkSnapshot, recordInstall, redeemLinkCode, removeMapping, setMapping, setMappingByWord, unlink } from "../../../api/_lib/everywhere/identity"
 import { createIntake } from "../../../api/_lib/everywhere/intake"
 import { createJob, jobEraser, offerJob, openReply, readJob, readJobBody, recordSeen, sweepAccount, CREATE_JOB_SCRIPT } from "../../../api/_lib/everywhere/jobs"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
@@ -61,6 +61,63 @@ test("missing account authority and any upstream tombstone bytes fail before dur
   expect(await getValue(f.store, everywhereKeys.install(f.trigger.installation))).toBeUndefined()
 })
 
+test("the read-only installation authority check sees changes to each guard at the store boundary", async () => {
+  const f = await ready()
+  const installation = f.trigger.installation
+  const store = testEverywhereStore(f.fake.fetch)
+  const context = { ...f.context(), store }
+  const snapshot = (await readInstallSnapshot(store, installation))!
+  const before = state(f)
+  await checkInstallAuthority(context, installation, snapshot)
+  expect(state(f)).toBe(before)
+
+  const install = everywhereKeys.install(installation)
+  const hold = everywhereKeys.installHold(installation, installationAuthority(snapshot))
+  const closed = everywhereKeys.accountClosed(f.account)
+  const { tombstoneKey } = (await testAccountAuthority(f.account))!
+  for (const [key, value] of [
+    [install, `${snapshot.raw} `],
+    [hold, "held"],
+    [closed, "closed"],
+    [tombstoneKey, "deleting"],
+  ] as const) {
+    const concurrent: Store = async (command) => {
+      if (command[0] === "EVAL") f.fake.send(["SET", key, value])
+      return store(command)
+    }
+    await expect(checkInstallAuthority({ ...context, store: concurrent }, installation, snapshot))
+      .rejects.toMatchObject({ code: "EVERYWHERE_AUTHORITY_CHANGED" })
+    f.fake.send(key === install ? ["SET", key, snapshot.raw] : ["DEL", key])
+  }
+
+  f.fake.send(["SADD", tombstoneKey, "unexpected-type"])
+  await expect(checkInstallAuthority(context, installation, snapshot)).rejects.toMatchObject({ code: "PERSISTENT_STORE_UNAVAILABLE" })
+})
+
+test("the read-only installation authority check requires the fixed success reply", async () => {
+  const f = await ready()
+  const installation = f.trigger.installation
+  const store = testEverywhereStore(f.fake.fetch)
+  const context = { ...f.context(), store }
+  const snapshot = (await readInstallSnapshot(store, installation))!
+  for (const reply of [null, true, 1, ["current"], "current ", { current: true }]) {
+    const malformed: Store = async (command) => command[0] === "EVAL" ? reply : store(command)
+    await expect(checkInstallAuthority({ ...context, store: malformed }, installation, snapshot))
+      .rejects.toMatchObject({ code: "PERSISTENT_STORE_UNAVAILABLE" })
+  }
+
+  const unavailable: Store = async (command) => {
+    if (command[0] !== "EVAL") return store(command)
+    f.fake.down = true
+    try {
+      return await store(command)
+    } finally {
+      f.fake.down = false
+    }
+  }
+  await expect(checkInstallAuthority({ ...context, store: unavailable }, installation, snapshot)).rejects.toMatchObject({ code: "PERSISTENT_STORE_UNAVAILABLE" })
+})
+
 test("the account tombstone is checked inside Lua after a slow authority lookup", async () => {
   const f = routerFixture(), barrier = pause()
   const context = { ...f.context(), accountAuthority: async (account: string) => { await barrier.stop(); return testAccountAuthority(account) } }
@@ -74,7 +131,7 @@ test("the account tombstone is checked inside Lua after a slow authority lookup"
 
 test("native intake cannot spend an old link after unlink and relink during repository resolution", async () => {
   const f = await ready(), barrier = pause(), other = randomUUID()
-  f.ports.repository = async (fullName) => { await barrier.stop(); return { id: 101, fullName, shared: false } }
+  f.ports.repository = async ({ fullName }) => { await barrier.stop(); return { id: 101, fullName, shared: false } }
   const jid = createJobId(f.fake.clock.now)
   const pending = f.intake().process(f.parsed, { jid, platform: "slack", installation: f.trigger.installation, shared: false, reply: f.parsed.reply })
   await barrier.wait
@@ -91,7 +148,7 @@ test("native intake cannot spend an old link after unlink and relink during repo
 test("account deletion on a foreign installation fences a slow sponsored admission", async () => {
   const f = await ready(), sponsor = randomUUID(), barrier = pause()
   expect((await f.link(sponsor)).ok).toBe(true)
-  f.ports.repository = async (fullName) => { await barrier.stop(); return { id: 101, fullName, shared: false } }
+  f.ports.repository = async ({ fullName }) => { await barrier.stop(); return { id: 101, fullName, shared: false } }
   const jid = createJobId(f.fake.clock.now)
   const pending = f.intake().process(f.parsed, { jid, platform: "slack", installation: f.trigger.installation, shared: false, reply: f.parsed.reply }).catch((error: unknown) => error)
   await barrier.wait
@@ -372,7 +429,7 @@ test("an absent mapping snapshot cannot borrow a later mapping to admit a job", 
   const f = await ready(), key = everywhereKeys.repo(f.trigger.installation, f.parsed.place), barrier = pause()
   await f.store(["DEL", key])
   let once = true, repositoryCalls = 0
-  f.ports.repository = async (fullName) => { repositoryCalls++; return { id: 101, fullName, shared: false } }
+  f.ports.repository = async ({ fullName }) => { repositoryCalls++; return { id: 101, fullName, shared: false } }
   const store: Store = async (command) => {
     const result = await f.store(command)
     if (once && command[0] === "GET" && command[1] === key) { once = false; await barrier.stop() }

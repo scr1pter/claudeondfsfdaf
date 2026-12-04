@@ -8,7 +8,7 @@ import { randomBytes } from "node:crypto"
 import { jobEraser } from "./jobs.js"
 import { eraseJiraTaskAccount, eraseJiraTaskInstallation } from "./jira/task-store.js"
 import { everywhereKeys, userIdValid } from "./keys.js"
-import { deleteKeys, everywhereStore, getValue, removeMembers, setMembers, type Store } from "./store.js"
+import { deleteKeys, everywhereStore, getValue, removeMembers, setMembers, storeUnavailable, type Store } from "./store.js"
 
 /*
  * Erasing (contract E13). Slack `app_uninstalled` and `tokens_revoked`, Linear's revocation, a disconnect on
@@ -141,6 +141,73 @@ export async function eraseInstallation(
       ctx.now, ctx.accountAuthority,
     )
   return { installed: record !== undefined, links: first.links + late.links, mappings: first.mappings + late.mappings }
+}
+
+/**
+ * How old a closing must be before the sweep takes it over. A live closer is done well within this: it is far above
+ * the native revoke's fetch timeout and the function's maxDuration, so a closing this old has a closer that died or
+ * stalled. Taking over early is still safe (the record stays an uncertain barrier the closer can confirm), but rare.
+ */
+export const CLOSING_STALE_MS = 15 * 60_000
+const CLOSING_SWEEP_LIMIT = 25
+
+export type ClosingSwept = { readonly finished: number; readonly scrubbed: number; readonly uncertain: number }
+
+/**
+ * Process-death reconciliation (EV-native-reconciliation): the sweep's pass over the oldest stale closings, at most
+ * 25. A closing whose revoke is still pending is scrubbed to its token-free uncertain marker; a confirmed one, or
+ * one with no revoke, finishes its delete, index entry and audit; an index entry with no closing record is removed.
+ * It never sends a native revoke, and never finalizes an uncertain marker: that needs a qualified native signal (a
+ * lead and owner gate). Markers, and entries it cannot settle, move to the back of the index, so they cannot fill
+ * every page and starve later closings.
+ */
+export async function sweepClosing(ctx: EraseContext): Promise<ClosingSwept> {
+  const index = everywhereKeys.closingInstalls()
+  // A wrong-typed index fails this read, so a corrupt index stops the pass before any cleanup.
+  const found = await ctx.store(["ZRANGEBYSCORE", index, "-inf", ctx.now - CLOSING_STALE_MS, "LIMIT", 0, CLOSING_SWEEP_LIMIT])
+  if (found !== null && found !== undefined && !Array.isArray(found)) throw storeUnavailable()
+  // eraseInstallation already never revokes a record that is closing; dropping the revoker keeps that true here even
+  // if the record changes between this read and its own.
+  const local = { ...ctx, revoke: undefined }
+  const swept = { finished: 0, scrubbed: 0, uncertain: 0 }
+  for (const installation of (Array.isArray(found) ? found : []).filter((member): member is string => typeof member === "string")) {
+    const outcome = await reconcileClosing(local, installation).catch((error: unknown) => {
+      if (!(error instanceof ApiError)) throw error
+      console.error("Vector everywhere: a closing could not be reconciled", { code: error.code })
+      return "kept" as const
+    })
+    if (outcome === "finished" || outcome === "scrubbed" || outcome === "uncertain") swept[outcome]++
+    if (outcome === "kept" || outcome === "uncertain") await ctx.store(["ZADD", index, "XX", ctx.now, installation])
+  }
+  return swept
+}
+
+async function reconcileClosing(ctx: EraseContext, installation: string) {
+  const platform = installationPlatform(installation)
+  // A member this deployment cannot read may belong to a newer one; it stays for that deployment.
+  if (!platform) return "kept"
+  const snapshot = await readInstallState(ctx.store, installation)
+  const closing = snapshot?.record.closing
+  if (!snapshot || !closing) {
+    // Exact absence, or the exact record that is not closing. A record that does not decode here fails the proof.
+    await authorizedCommands(ctx.store, [{ key: everywhereKeys.install(installation), value: snapshot?.raw }],
+      [["ZREM", everywhereKeys.closingInstalls(), installation]])
+    return "removed"
+  }
+  if (closing.revocation === "uncertain" && scrubbed(snapshot.record)) {
+    console.error("Vector everywhere: a native revocation is unresolved", { platform, code: "native-pending" })
+    return "uncertain"
+  }
+  // The decoder admits only erase reasons, so the record's reason is one.
+  const reason = closing.reason as EraseReason
+  const erased = await eraseInstallation(ctx, installation, reason,
+    { expected: snapshot, ...(reason === "account-deleted" ? { deletedAccount: snapshot.record.connector } : {}) })
+  return erased.nativePending ? "scrubbed" : "finished"
+}
+
+/** The token-free marker eraseInstallation leaves while a native revoke is unresolved. */
+function scrubbed(record: InstallRecord) {
+  return !record.tokenEnc && !record.botUserId && !record.forgeInstallationId && !record.scopes.length
 }
 
 /** An installation's live jobs, links and mappings, each found through its index. */

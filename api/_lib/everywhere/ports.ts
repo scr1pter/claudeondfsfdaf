@@ -27,7 +27,12 @@ export type Ports = {
     readonly codiumMode?: boolean
   } | undefined>
   readonly visibility?: (repositoryId: number) => Promise<"public" | "private" | "internal" | undefined>
-  readonly repository?: (fullName: string) => Promise<Repository | undefined>
+  readonly repository?: (input: {
+    readonly fullName: string
+    readonly account: string
+    /** The immutable repository id from a previously selected mapping. */
+    readonly id?: number
+  }) => Promise<Repository | undefined>
   /**
    * Whether this platform's jobs may run in Actions: it is an enabled run source (R-C8/R-A8). Absent, none may. Routing
    * reads no binding or visibility for a platform that may not.
@@ -41,6 +46,8 @@ export type Ports = {
     readonly requestedBy: { readonly platform: string; readonly userId: string }
     readonly repositoryId: number
     readonly bodyReference: string
+    /** When the job was received: a Jira run's limit counts down from it to the Jira deadline (EV-30). */
+    readonly receivedAt: number
   }) => Promise<PreparedDispatch | undefined>
   readonly github?: {
     comment(repositoryId: number, issue: number, body: string): Promise<{ id: number }>

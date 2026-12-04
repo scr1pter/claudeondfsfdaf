@@ -11,12 +11,14 @@ import {
   CREATE_JOB_SCRIPT,
   RECEIVED_STALE_MS,
   TRANSITION_SCRIPT,
+  attachPullRequest,
   cancelJob,
   claimJob,
   clearSummary,
   createJob,
   declineJob,
   dispatchJob,
+  dueOf,
   encodeJobRecord,
   eraseAccountJobs,
   eraseInstallationJobs,
@@ -38,6 +40,7 @@ import {
   startDispatched,
   sweepAccount,
   sweepDue,
+  sweepPullRequests,
   type ActionsOutcome,
   type ActionsRunEnd,
   type JobRecord,
@@ -873,9 +876,9 @@ describe("timeouts", () => {
 })
 
 describe("the Actions settle (EV-30)", () => {
-  /** A Slack job dispatched with its own ticket and, unless `start` is false, started as run `rid`. */
-  async function actionsJob(rid: string, start = true) {
-    const job = await created()
+  /** A Slack job (or `input`'s) dispatched with its own ticket and, unless `start` is false, started as run `rid`. */
+  async function actionsJob(rid: string, start = true, input: NewJob = slackJob()) {
+    const job = await created(input)
     const ticket = `ticket-hash-${randomBytes(8).toString("hex")}`
     expect((await dispatchJob(ctx(), job.jid, { ticketHash: ticket })).ok).toBe(true)
     if (start) expect((await startDispatched(ctx(), ticket, rid, job.jid)).ok).toBe(true)
@@ -1110,6 +1113,73 @@ describe("the Actions settle (EV-30)", () => {
     ).toEqual([[later.jid, "failed", "failed"]])
   })
 
+  test("A10 (EV-30): a Jira Actions run is due 50 minutes after intake and ends jira-actions-running then, with no grace", async () => {
+    const jira = () =>
+      slackJob({
+        platform: "jira",
+        installation: JIRA,
+        requester: { userId: "5b10a2844c20165700ede21g", account: ALICE },
+      })
+    const open = await actionsJob("run-a10-open", true, jira())
+    const ended = await actionsJob("run-a10-ended", true, jira())
+    const unread = await actionsJob("run-a10-unread", true, jira())
+    // Another sponsor's, as a sponsor has at most three live jobs.
+    const slack = await actionsJob(
+      "run-a10-slack",
+      true,
+      slackJob({ installation: SLACK_OTHER, sponsor: BOB, requester: { userId: "U0BOB0001", account: BOB } }),
+    )
+    const receivedAt = open.job.receivedAt
+    // A Slack run keeps the longest run's due time; a Jira run is due at the Jira end.
+    for (const run of [open, ended, unread])
+      expect(dueOf((await readJob(store, run.jid))!)).toBe(run.job.receivedAt + TIMING.jiraEndMs)
+    const started = (await readJob(store, slack.jid))!
+    expect(dueOf(started)).toBe(started.startedAt! + ACTIONS_OVERDUE_MS)
+
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const runEnd: ActionsRunEnd = async (_account, rid) => {
+        if (rid === "run-a10-unread") throw storeUnavailable()
+        return rid === "run-a10-ended" ? "changes" : undefined
+      }
+      fake.clock.now = receivedAt + TIMING.jiraEndMs - 1
+      expect(await sweepDue(ctx(), { runEnd })).toEqual([])
+      fake.clock.now = receivedAt + TIMING.jiraEndMs
+      const swept = await sweepDue(ctx(), { runEnd })
+      expect(
+        Object.fromEntries(swept.map((entry) => [entry.job.jid, [entry.job.state, entry.job.outcome, entry.ending]])),
+      ).toEqual({
+        [open.jid]: ["expired", "expired", "jira-actions-running"],
+        // A run the cron read as ended is settled with its outcome, as any overdue run is.
+        [ended.jid]: ["settled", "changes", undefined],
+        // A failed read waits no grace: the Jira job cannot outlive its 50 minutes.
+        [unread.jid]: ["expired", "expired", "jira-actions-running"],
+      })
+      expect(await readJob(store, open.jid)).toMatchObject({ state: "expired", ending: "jira-actions-running" })
+      expect(await state(slack.jid)).toBe("running")
+      expect(fake.read(everywhereKeys.jobBody(open.jid))).toBeUndefined()
+      // A late settle hook finds the job ended and posts nothing more.
+      expect(await settleDispatched(ctx(), open.jid, { rid: "run-a10-open", outcome: "changes" })).toMatchObject({
+        ok: false,
+        state: "expired",
+      })
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  test("A11 (EV-30): an account's own sweep ends a Jira Actions run at its due time without waiting for the cron", async () => {
+    const run = await actionsJob("run-a11", true, slackJob({
+      platform: "jira",
+      installation: JIRA,
+      requester: { userId: "5b10a2844c20165700ede21g", account: ALICE },
+    }))
+    fake.clock.now = run.job.receivedAt + TIMING.jiraEndMs
+    expect((await sweepAccount(ctx(), ALICE)).map((entry) => [entry.job.jid, entry.job.state, entry.ending])).toEqual([
+      [run.jid, "expired", "jira-actions-running"],
+    ])
+  })
+
   test("A7 (E8): a late laptop claim gets 409 after the dispatch, after the start and after the settle", async () => {
     const run = await actionsJob("run-a7", false)
     const claim = () => claimJob(ctx(), { account: ALICE, jid: run.jid, device: device() })
@@ -1145,6 +1215,201 @@ describe("the Actions settle (EV-30)", () => {
       errors.mockRestore()
     }
   })
+})
+
+describe("the pull request link (EV-25)", () => {
+  const BRANCH = "vector/dispatch-4242-1"
+  const PR = "https://github.com/acme/app/pull/7"
+
+  /** A Slack job dispatched, started as run `rid` and settled with `branch` (null: none), as the listener settles it. */
+  async function settledRun(rid: string, branch: string | null = BRANCH) {
+    const job = await created()
+    const ticket = `ticket-hash-${randomBytes(8).toString("hex")}`
+    expect((await dispatchJob(ctx(), job.jid, { ticketHash: ticket })).ok).toBe(true)
+    expect((await startDispatched(ctx(), ticket, rid, job.jid)).ok).toBe(true)
+    const settled = await settleDispatched(ctx(), job.jid, { rid, outcome: "changes", branch: branch ?? undefined })
+    if (!settled.ok) throw new Error("settle refused")
+    return settled.job
+  }
+
+  test("P1: a settle with a branch keeps the run's window past the job's end; one without, or with another branch, has none", async () => {
+    const job = await settledRun("run-p1")
+    expect(fake.read(everywhereKeys.runPr("run-p1"))?.value).toBe(BRANCH)
+    expect(fake.pttl(everywhereKeys.runPr("run-p1"))).toBe(KEEP_MS.runPr)
+    // Scored by when the sweep may next ask about it: the next sweep. The window itself is `run:<rid>:pr`'s TTL.
+    expect(Number(await store(["ZSCORE", everywhereKeys.jobsPrs(), job.jid]))).toBe(fake.clock.now)
+    // The settle's own result is unchanged: no link, no branch, one queued reply.
+    expect(job.result).toBeUndefined()
+    expect(members(everywhereKeys.jobsPosts())).toEqual([job.jid])
+    expect(fake.read(everywhereKeys.runSettle("run-p1"))).toBeUndefined()
+    const plain = await settledRun("run-p1b", null)
+    const odd = await settledRun("run-p1c", "vector/ve-0123456789ab")
+    for (const rid of ["run-p1b", "run-p1c"]) expect(fake.read(everywhereKeys.runPr(rid))).toBeUndefined()
+    expect(members(everywhereKeys.jobsPrs())).toEqual([job.jid])
+    expect([plain.result, odd.result]).toEqual([undefined, undefined])
+  })
+
+  test("P2: attachPullRequest links only that run's settled Actions job of its repository, once, and queues one post", async () => {
+    const job = await settledRun("run-p2")
+    await clearPosts(job.jid)
+    const laptop = await claimed()
+    const running = await created()
+    const mark = fake.commands.length
+    expect(await attachPullRequest(ctx(), "vej_bad", { rid: "run-p2", prUrl: PR })).toEqual({ ok: false, code: "not-found" })
+    expect(await attachPullRequest(ctx(), job.jid, { rid: "run-p2", prUrl: "https://example.com/pull/7" })).toEqual({
+      ok: false,
+      code: "not-found",
+    })
+    expect(fake.commands.length).toBe(mark)
+    for (const [jid, input] of [
+      [job.jid, { rid: "run-other", prUrl: PR }],
+      [job.jid, { rid: "run-p2", prUrl: "https://github.com/acme/other/pull/7" }],
+      [laptop.jid, { rid: "run-p2", prUrl: PR }],
+      [running.jid, { rid: "run-p2", prUrl: PR }],
+    ] as const)
+      expect(await attachPullRequest(ctx(), jid, input)).toMatchObject({ ok: false, code: "wrong-state" })
+    expect(members(everywhereKeys.jobsPosts())).toEqual([])
+
+    fake.clock.advance(60_000)
+    const first = await attachPullRequest(ctx(), job.jid, { rid: "run-p2", prUrl: PR })
+    expect(first).toMatchObject({ ok: true, fresh: true, job: { state: "settled", result: { prUrl: PR } } })
+    expect((await readJob(store, job.jid))?.result).toEqual({ prUrl: PR })
+    expect(Number(await store(["ZSCORE", everywhereKeys.jobsPosts(), job.jid]))).toBe(fake.clock.now)
+    expect(fake.read(everywhereKeys.runPr("run-p2"))).toBeUndefined()
+    expect(members(everywhereKeys.jobsPrs())).toEqual([])
+
+    // A second link, another one included, answers as the first did and writes nothing.
+    await clearPosts(job.jid)
+    const writes = fake.commands.length
+    expect(
+      await attachPullRequest(ctx(), job.jid, { rid: "run-p2", prUrl: "https://github.com/acme/app/pull/8" }),
+    ).toMatchObject({ ok: true, fresh: false, job: { result: { prUrl: PR } } })
+    expect(fake.commands.slice(writes).filter((command) => command[0] !== "GET")).toEqual([])
+    expect(members(everywhereKeys.jobsPosts())).toEqual([])
+    expect((await readJob(store, laptop.jid))?.result).toBeUndefined()
+
+    // A laptop record that carries the run's rid and window is still not an Actions job, so it gets no link.
+    const twin = await settledRun("run-p2l")
+    await clearPosts(twin.jid)
+    await store(["SET", everywhereKeys.job(twin.jid), encodeJobRecord({ ...twin, route: "laptop" })])
+    expect(await attachPullRequest(ctx(), twin.jid, { rid: "run-p2l", prUrl: PR })).toMatchObject({
+      ok: false,
+      code: "wrong-state",
+    })
+    expect((await readJob(store, twin.jid))?.result).toBeUndefined()
+    expect(members(everywhereKeys.jobsPosts())).toEqual([])
+  })
+
+  test("P3: no link once the window ended, and none while a post of the job holds its lock", async () => {
+    const late = await settledRun("run-p3")
+    fake.clock.advance(KEEP_MS.runPr)
+    expect(await attachPullRequest(ctx(), late.jid, { rid: "run-p3", prUrl: PR })).toMatchObject({
+      ok: false,
+      code: "wrong-state",
+    })
+    expect((await readJob(store, late.jid))?.result).toBeUndefined()
+
+    const posting = await settledRun("run-p3b")
+    await store(["SET", everywhereKeys.jobPostLock(posting.jid), "1", "PX", 60_000])
+    expect(await attachPullRequest(ctx(), posting.jid, { rid: "run-p3b", prUrl: PR })).toMatchObject({
+      ok: false,
+      code: "posting",
+    })
+    expect((await readJob(store, posting.jid))?.result).toBeUndefined()
+    fake.clock.advance(60_000)
+    expect(await attachPullRequest(ctx(), posting.jid, { rid: "run-p3b", prUrl: PR })).toMatchObject({ ok: true, fresh: true })
+  })
+
+  test("P4: the sweep asks about live windows only, attaches what it finds, and keeps a job whose read failed", async () => {
+    const found = await settledRun("run-p4")
+    const failed = await settledRun("run-p4b")
+    const none = await settledRun("run-p4c")
+    const asked: string[] = []
+    const errors = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const find = async (job: JobRecord, branch: string) => {
+        asked.push(`${job.jid} ${branch}`)
+        if (job.jid === failed.jid) throw new Error("GitHub down")
+        return job.jid === found.jid ? PR : undefined
+      }
+      expect(await sweepPullRequests(ctx(), find)).toBe(1)
+      expect(asked.sort()).toEqual([found.jid, failed.jid, none.jid].map((jid) => `${jid} ${BRANCH}`).sort())
+      expect((await readJob(store, found.jid))?.result).toEqual({ prUrl: PR })
+      expect(members(everywhereKeys.jobsPrs()).sort()).toEqual([failed.jid, none.jid].sort())
+
+      // A job erased or linked meanwhile leaves the index without a read; past the window nothing is asked.
+      await store(["DEL", everywhereKeys.runPr("run-p4c")])
+      asked.length = 0
+      expect(await sweepPullRequests(ctx(), find)).toBe(0)
+      expect(asked).toEqual([`${failed.jid} ${BRANCH}`])
+      expect(members(everywhereKeys.jobsPrs())).toEqual([failed.jid])
+      fake.clock.advance(KEEP_MS.runPr)
+      asked.length = 0
+      const reads = fake.commands.length
+      expect(await sweepPullRequests(ctx(), find)).toBe(0)
+      expect(asked).toEqual([])
+      expect(members(everywhereKeys.jobsPrs())).toEqual([])
+      // Not asked about for a whole window, so it left the index unread: an index GitHub cannot keep up with stays bounded.
+      expect(fake.commands.slice(reads).filter((command) => command.includes(everywhereKeys.job(failed.jid)))).toEqual([])
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  test("P6: watched jobs that keep answering none move behind the others, so a newer settle is still asked about", async () => {
+    const watched: JobRecord[] = []
+    for (let index = 0; index < 21; index++) {
+      watched.push(await settledRun(`run-p6-${index}`))
+      fake.clock.advance(1)
+    }
+    const asked: string[] = []
+    const find = async (job: JobRecord) => {
+      asked.push(job.jid)
+      return undefined
+    }
+    expect(await sweepPullRequests(ctx(), find)).toBe(0)
+    expect(asked).toEqual(watched.slice(0, 20).map((job) => job.jid))
+    fake.clock.advance(60_000)
+    asked.length = 0
+    expect(await sweepPullRequests(ctx(), find)).toBe(0)
+    // The one left over is asked first, then the rest in the order they were last asked.
+    expect(asked).toEqual([watched[20]!.jid, ...watched.slice(0, 19).map((job) => job.jid)])
+    expect(members(everywhereKeys.jobsPrs())).toHaveLength(21)
+  })
+
+  test("P7: the sweep starts no ask once its time is spent, and the jobs it left are asked first next minute", async () => {
+    const watched: JobRecord[] = []
+    for (const rid of ["run-p7a", "run-p7b", "run-p7c"]) {
+      watched.push(await settledRun(rid))
+      fake.clock.advance(1)
+    }
+    const asked: string[] = []
+    // A slow GitHub: each ask takes 15 s.
+    const find = async (job: JobRecord) => {
+      asked.push(job.jid)
+      fake.clock.advance(15_000)
+      return undefined
+    }
+    const until = fake.clock.now + 20_000
+    expect(await sweepPullRequests(ctx(), find, { until, now: () => fake.clock.now })).toBe(0)
+    expect(asked).toEqual(watched.slice(0, 2).map((job) => job.jid))
+    fake.clock.advance(60_000)
+    asked.length = 0
+    expect(await sweepPullRequests(ctx(), find, { until: fake.clock.now + 20_000, now: () => fake.clock.now })).toBe(0)
+    expect(asked).toEqual([watched[2]!.jid, watched[0]!.jid])
+  })
+
+  test("P5 (E13): erasing the account removes the window and the index entry", async () => {
+    const job = await settledRun("run-p5")
+    await eraseAccountJobs(ctx(), ALICE)
+    expect(fake.read(everywhereKeys.runPr("run-p5"))).toBeUndefined()
+    expect(members(everywhereKeys.jobsPrs())).not.toContain(job.jid)
+  })
+
+  /** Marks the job's reply as posted, as the outbox does after a post. */
+  async function clearPosts(jid: string) {
+    await store(["ZREM", everywhereKeys.jobsPosts(), jid])
+  }
 })
 
 describe("one bad record or one failed step", () => {
@@ -1696,6 +1961,46 @@ describe.skipIf(!process.env.VECTOR_TEST_REDIS_URL)("against a real Redis", () =
     expect(await real(["ZSCORE", everywhereKeys.jobsPosts(), jid])).not.toBeNull()
     expect(Number(await real(["EXISTS", everywhereKeys.runSettle(rid)]))).toBe(0)
     await real(["ZREM", everywhereKeys.jobsPosts(), jid])
+  })
+
+  test("EV-25: a pull request link is fenced, attached once and queued once on Redis, and waits for a post's lock", async () => {
+    const sponsor = randomUUID()
+    const context = realCtx()
+    const input = isolatedSlackJob(sponsor)
+    await seedJobAuthority(context, input)
+    const verdict = await createJob(context, input)
+    if (!verdict.ok) throw new Error("not created")
+    const jid = verdict.job.jid
+    const ticket = `ticket-hash-real-${randomUUID()}`
+    const rid = `run-real-${randomBytes(6).toString("hex")}`
+    const real = testEverywhereStore(redis.fetch)
+    const prUrl = "https://github.com/acme/app/pull/7"
+    expect((await dispatchJob(realCtx(), jid, { ticketHash: ticket })).ok).toBe(true)
+    expect((await startDispatched(realCtx(), ticket, rid, jid)).ok).toBe(true)
+    const branch = "vector/dispatch-4242-1"
+    expect((await settleDispatched(realCtx(), jid, { rid, outcome: "changes", branch })).ok).toBe(true)
+    try {
+      expect(await real(["GET", everywhereKeys.runPr(rid)])).toBe(branch)
+      const ttl = Number(await real(["PTTL", everywhereKeys.runPr(rid)]))
+      expect(ttl).toBeGreaterThan(KEEP_MS.runPr - 60_000)
+      expect(ttl).toBeLessThanOrEqual(KEEP_MS.runPr)
+      await real(["ZREM", everywhereKeys.jobsPosts(), jid])
+      await real(["SET", everywhereKeys.jobPostLock(jid), "1", "PX", 60_000])
+      expect(await attachPullRequest(realCtx(), jid, { rid, prUrl })).toMatchObject({ ok: false, code: "posting" })
+      expect(await real(["ZSCORE", everywhereKeys.jobsPosts(), jid])).toBeNull()
+      await real(["DEL", everywhereKeys.jobPostLock(jid)])
+      const attached = await Promise.all(Array.from({ length: 6 }, () => attachPullRequest(realCtx(), jid, { rid, prUrl })))
+      expect(attached.filter((each) => each.ok && each.fresh)).toHaveLength(1)
+      expect(attached.every((each) => each.ok)).toBe(true)
+      expect((await readJob(real, jid))?.result).toEqual({ prUrl })
+      expect(await real(["ZSCORE", everywhereKeys.jobsPosts(), jid])).not.toBeNull()
+      expect(Number(await real(["EXISTS", everywhereKeys.runPr(rid)]))).toBe(0)
+      expect(await real(["ZSCORE", everywhereKeys.jobsPrs(), jid])).toBeNull()
+    } finally {
+      await real(["ZREM", everywhereKeys.jobsPosts(), jid])
+      await real(["ZREM", everywhereKeys.jobsPrs(), jid])
+      await real(["DEL", everywhereKeys.runPr(rid), everywhereKeys.jobPostLock(jid)])
+    }
   })
 
   test("the lease timeout and the body erase hold on Redis", async () => {
