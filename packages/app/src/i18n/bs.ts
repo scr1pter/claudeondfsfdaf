@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Dozvole",
   "command.category.workspace": "Radni prostor",
   "command.category.settings": "Postavke",
+  "command.category.app": "Aplikacija",
+  "command.window.new": "Novi prozor",
+  "command.app.restart": "Ponovo pokreni Vector",
 
   "theme.scheme.system": "Sistem",
   "theme.scheme.light": "Svijetlo",

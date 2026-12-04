@@ -19,6 +19,9 @@ export const dict = {
   "command.category.workspace": "工作區",
 
   "command.category.settings": "設定",
+  "command.category.app": "應用程式",
+  "command.window.new": "新增視窗",
+  "command.app.restart": "重新啟動 Vector",
   "theme.scheme.system": "系統",
   "theme.scheme.light": "淺色",
   "theme.scheme.dark": "深色",

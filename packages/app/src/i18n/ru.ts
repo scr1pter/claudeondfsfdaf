@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "Разрешения",
   "command.category.workspace": "Рабочее пространство",
   "command.category.settings": "Настройки",
+  "command.category.app": "Приложение",
+  "command.window.new": "Новое окно",
+  "command.app.restart": "Перезапустить Vector",
 
   "theme.scheme.system": "Системная",
   "theme.scheme.light": "Светлая",

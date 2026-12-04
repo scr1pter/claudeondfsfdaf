@@ -14,6 +14,9 @@ export const dict = {
   "command.category.permissions": "สิทธิ์",
   "command.category.workspace": "พื้นที่ทำงาน",
   "command.category.settings": "การตั้งค่า",
+  "command.category.app": "แอป",
+  "command.window.new": "หน้าต่างใหม่",
+  "command.app.restart": "รีสตาร์ท Vector",
 
   "theme.scheme.system": "ระบบ",
   "theme.scheme.light": "สว่าง",

@@ -15,6 +15,9 @@ export const dict = {
   "command.category.workspace": "Arbejdsområde",
 
   "command.category.settings": "Indstillinger",
+  "command.category.app": "App",
+  "command.window.new": "Nyt vindue",
+  "command.app.restart": "Genstart Vector",
   "theme.scheme.system": "System",
   "theme.scheme.light": "Lys",
   "theme.scheme.dark": "Mørk",

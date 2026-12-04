@@ -18,6 +18,9 @@ export const dict = {
   "command.category.permissions": "İzinler",
   "command.category.workspace": "Çalışma Alanı",
   "command.category.settings": "Ayarlar",
+  "command.category.app": "Uygulama",
+  "command.window.new": "Yeni pencere",
+  "command.app.restart": "Vector'ı yeniden başlat",
 
   "theme.scheme.system": "Sistem",
   "theme.scheme.light": "Açık",
