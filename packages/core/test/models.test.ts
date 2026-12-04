@@ -570,6 +570,42 @@ describe("ModelCatalog Service", () => {
     }),
   )
 
+  it.live("the catalog file a company's policy names is read in place of the cache and the mirror", () =>
+    Effect.gen(function* () {
+      yield* writeCache(fixture)
+      const file = path.join(directory, "company-models.json")
+      yield* Effect.promise(() => Bun.write(file, JSON.stringify(fixture2)))
+      // It wins over VECTOR_MODELS_PATH too: the company's policy says which catalog Vector uses.
+      Flag.VECTOR_MODELS_PATH = path.join(directory, "explicit.json")
+      yield* Effect.promise(() => Bun.write(Flag.VECTOR_MODELS_PATH!, JSON.stringify(fixture)))
+      ModelCatalog.useManagedCatalog(file)
+      const state = yield* Ref.make(initialState)
+      const result = yield* provided(
+        state,
+        ModelCatalog.Service.use((service) => Effect.andThen(service.refresh(true), service.get())),
+        true,
+      ).pipe(Effect.ensuring(Effect.sync(() => ModelCatalog.useManagedCatalog(undefined))))
+      expect(result).toEqual(fixture2)
+      expect((yield* Ref.get(state)).calls).toEqual([])
+      expect(ModelCatalog.managedCatalog()).toBeUndefined()
+    }),
+  )
+
+  it.live("a catalog file the company's policy names that cannot be read fetches nothing in its place", () =>
+    Effect.gen(function* () {
+      ModelCatalog.useManagedCatalog(path.join(directory, "missing.json"))
+      const state = yield* Ref.make(initialState)
+      const result = yield* provided(
+        state,
+        ModelCatalog.Service.use((service) => Effect.andThen(service.refresh(true), service.get())),
+        true,
+      ).pipe(Effect.ensuring(Effect.sync(() => ModelCatalog.useManagedCatalog(undefined))))
+      // No bundled snapshot is injected here, so nothing is left to load.
+      expect(result).toEqual({})
+      expect((yield* Ref.get(state)).calls).toEqual([])
+    }),
+  )
+
   it.live("cached snapshots exclude unsupported provider IDs", () =>
     Effect.gen(function* () {
       yield* writeCache({ ...fixture, "unsupported-fixture": { ...fixture.lmstudio, id: "unsupported-fixture" } })

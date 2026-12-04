@@ -924,6 +924,9 @@ export function refreshLocal() {
   localState.pending = next.pending
   localState.confirmed = next.confirmed
   localState.recommend = next.recommend
+  // The model catalog loads once, so a catalog file the company's policy names or stops naming applies at the next
+  // start.
+  ModelCatalog.useManagedCatalog(next.catalog)
   saveLocalConfirmed(next.confirmed.user)
   // Children inherit the floor of the policy in effect, and the agent marker: every untrusted child of this process
   // may be the agent or a program it started.
@@ -1204,6 +1207,7 @@ function evaluateLocal() {
     retainDays: retention(sources.managed, (sources.failed ? confirmed : effect).user),
     // Only the company's policy sets it (LocalPolicy strips it from the user's block); it changes no decision.
     recommend: sources.managed?.recommend,
+    catalog: sources.catalog,
   }
 }
 
@@ -1369,8 +1373,20 @@ function readLocalSources() {
     undecodable(managedBlocks) || managedUnread.length > 0 ? LOCAL_FAIL_CLOSED : mergeLocalBlocks(managedBlocks)
   // A recommendation table Vector cannot use falls back to the bundled one, never silently.
   const recommend = LocalRecommend.problem(company?.recommend)
+  // The model catalog file the company's policy names, which the last policy to name one decides. A relative path is
+  // read from the folder of the file that names it (the managed folder for the macOS profile and the Windows policy
+  // key), as local.ca.files is.
+  const named = company === LOCAL_FAIL_CLOSED ? undefined : managedBlocks.findLast((item) => item.block?.catalog_path)
+  const catalog =
+    named?.block?.catalog_path === undefined
+      ? undefined
+      : path.resolve(
+          managed.files.includes(named.source) ? path.dirname(named.source) : ConfigManaged.directories()[0]!,
+          named.block.catalog_path,
+        )
   return {
     managed: company,
+    catalog,
     user: undecodable(userBlocks) ? LOCAL_FAIL_CLOSED : mergeLocalBlocks(userBlocks),
     failed: undecodable(userBlocks),
     // While a user file cannot be read, the block in effect stays the one to compare with.
@@ -1410,6 +1426,11 @@ function readLocalSources() {
       ...(recommend
         ? [
             `Ignored local.recommend in your company's policy: ${recommend}. Vector suggests models from its own examples.`,
+          ]
+        : []),
+      ...(catalog && !existsSync(catalog)
+        ? [
+            `Vector could not read the model catalog your company's policy names at ${catalog}, so it uses the catalog this build carries.`,
           ]
         : []),
     ],

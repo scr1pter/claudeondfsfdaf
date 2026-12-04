@@ -58,6 +58,25 @@ const offline = (mirror: string) =>
   LocalPolicy.decide(Egress.policy(), { purpose: LOCAL_SOURCE.purpose, url: mirror, source: LOCAL_SOURCE.id })
     .decision !== "allow"
 
+// The model catalog file the company's policy names (`local.catalog_path`), which the engine's config sets as it
+// resolves Vector Local. While one is named Vector reads it, as it reads VECTOR_MODELS_PATH, and downloads no catalog.
+const managed: { file?: string } = {}
+
+/** Sets the catalog file the company's policy names, already resolved to an absolute path, or none. */
+export function useManagedCatalog(file: string | undefined) {
+  managed.file = file
+}
+
+/** The catalog file the company's policy names, if it names one. */
+export function managedCatalog() {
+  return managed.file
+}
+
+// The catalog file Vector reads instead of the cache and the mirror: the company's, else VECTOR_MODELS_PATH.
+function localFile() {
+  return managed.file ?? Flag.VECTOR_MODELS_PATH
+}
+
 export function mirrorURL(value: string | undefined) {
   const url = URL.parse(value || DEFAULT_MIRROR)
   if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
@@ -163,9 +182,10 @@ const layer = Layer.effect(
 
     const loadFromDisk = Effect.gen(function* () {
       // Taken before the read, so a file replaced in between no longer matches when a refresh checks it.
-      const info = yield* fs.stat(Flag.VECTOR_MODELS_PATH ?? filepath)
-      const catalog = yield* fs.readJson(Flag.VECTOR_MODELS_PATH ?? filepath).pipe(Effect.flatMap(decode))
-      if (Flag.VECTOR_MODELS_PATH !== undefined) return catalog
+      const file = localFile()
+      const info = yield* fs.stat(file ?? filepath)
+      const catalog = yield* fs.readJson(file ?? filepath).pipe(Effect.flatMap(decode))
+      if (file !== undefined) return catalog
       // Every entry of the cached mirror text is one this build skips. Report it here, because a refresh that found the
       // mirror unchanged before this load never decoded the text. Left unrecorded, so the next refresh takes the full
       // path, which fails the same way without a second warning.
@@ -177,7 +197,7 @@ const layer = Layer.effect(
       return catalog
     }).pipe(
       Effect.catch(() => {
-        if (Flag.VECTOR_MODELS_PATH === undefined) {
+        if (localFile() === undefined) {
           return fs.remove(filepath, { force: true }).pipe(Effect.ignore, Effect.as(undefined))
         }
         return Effect.succeed(undefined)
@@ -240,14 +260,7 @@ const layer = Layer.effect(
       const snapshot = yield* loadSnapshot
       if (snapshot) return snapshot
       // A desktop first run holds the fetch until the person has chosen how to run models; the refresh below runs then.
-      if (
-        !source ||
-        Flag.VECTOR_MODELS_PATH ||
-        Flag.VECTOR_DISABLE_MODELS_FETCH ||
-        offline(source) ||
-        StartupHold.held()
-      )
-        return {}
+      if (!source || localFile() || Flag.VECTOR_DISABLE_MODELS_FETCH || offline(source) || StartupHold.held()) return {}
       // Flock is cross-process: concurrent Vector CLIs can race on this cache file.
       // A failed fetch degrades to an empty catalog so configured and custom providers still resolve.
       return yield* Effect.scoped(
@@ -268,14 +281,7 @@ const layer = Layer.effect(
     const get = (): Effect.Effect<Record<string, Provider>> => Effect.uninterruptible(cachedGet)
 
     const refresh = Effect.fn("ModelCatalog.refresh")(function* (force = false) {
-      if (
-        !source ||
-        Flag.VECTOR_MODELS_PATH ||
-        Flag.VECTOR_DISABLE_MODELS_FETCH ||
-        offline(source) ||
-        StartupHold.held()
-      )
-        return
+      if (!source || localFile() || Flag.VECTOR_DISABLE_MODELS_FETCH || offline(source) || StartupHold.held()) return
       if (!force && (yield* fresh())) return
       yield* Effect.scoped(
         Effect.gen(function* () {

@@ -214,9 +214,17 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             not read the mirror yet. Setting <code>"autoupdate": false</code> stops the terminal's own automatic
             upgrades.
           </p>
+          <h3 id="catalog">A model catalog of your own</h3>
+          <p>
+            <code>local.catalog_path</code> names a model catalog file, in the format of Vector's own
+            <code>https://vectordev.ai/models/api.json</code>, for Vector in a terminal and the desktop app's engine to read
+            instead of downloading one. A relative path is read from the folder of the file that names it. Only your
+            policy can name one, and it applies whether Vector Local is on or not. Vector reads it when it starts. If it
+            cannot read the file, it uses the catalog it was built with, says so in Vector Local's warnings, and downloads
+            nothing in its place.
+          </p>
           <p class="note">
-            <code>local.models_dir</code> and <code>local.catalog_path</code>, for the memory-search and dictation model
-            files and a model catalog of your own, are read in a later release.
+            <code>local.models_dir</code>, for the memory-search and dictation model files, is not read yet.
           </p>
 
           <h3 id="samples">Samples</h3>

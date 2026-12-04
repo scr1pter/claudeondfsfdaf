@@ -12,6 +12,7 @@ import { Global } from "@vectordevai/core/global"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { ConfigManaged } from "@vectordevai/core/config/managed"
 import { Egress } from "@vectordevai/core/local-mode/egress"
+import { ModelCatalog } from "@vectordevai/core/model-catalog"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 import { Config } from "@/config/config"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
@@ -1498,6 +1499,32 @@ describe("cloud AI services the model catalog lists", () => {
     )
     expect(next.pending).toBe(null)
   }, 30_000)
+})
+
+describe("the model catalog file the company's policy names", () => {
+  test("is read from the policy's folder in place of downloading one, and only the company's policy names it", () => {
+    writeFileSync(path.join(managedDirectory, "..", "user-catalog.json"), "{}")
+    // The user's own config cannot name one: catalog_path is the company's.
+    writeGlobal({ catalog_path: path.join(managedDirectory, "..", "user-catalog.json") })
+    expect(Config.refreshLocal().warnings.join(" ")).toContain("catalog_path")
+    expect(ModelCatalog.managedCatalog()).toBeUndefined()
+    writeManaged({ local: { catalog_path: "models.json" } })
+    writeFileSync(path.join(managedDirectory, "models.json"), "{}")
+    // Naming a catalog does not turn Vector Local on.
+    expect(Config.refreshLocal().enabled).toBe(false)
+    expect(ModelCatalog.managedCatalog()).toBe(path.join(managedDirectory, "models.json"))
+    const absolute = path.join(managedDirectory, "elsewhere", "catalog.json")
+    writeManaged({ local: { catalog_path: absolute } })
+    // A file Vector cannot read leaves the catalog this build carries, and says so; nothing is downloaded instead.
+    expect(Config.refreshLocal().warnings).toContain(
+      `Vector could not read the model catalog your company's policy names at ${absolute}, so it uses the catalog this build carries.`,
+    )
+    expect(ModelCatalog.managedCatalog()).toBe(absolute)
+    rmSync(path.join(managedDirectory, "vector.json"))
+    Config.refreshLocal()
+    expect(ModelCatalog.managedCatalog()).toBeUndefined()
+    rmSync(path.join(managedDirectory, "..", "user-catalog.json"), { force: true })
+  })
 })
 
 describe("what counts as loosening", () => {
