@@ -1,0 +1,246 @@
+{
+  "sdk": "@ai-sdk/mistral",
+  "format": "mistral",
+  "model": "mistral-medium-2604",
+  "requests": [
+    {
+      "call": "turn",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "mistral-medium-2604",
+        "max_tokens": 4096,
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "reasoning_effort": "high",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are Vector, a coding agent."
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Fix the typo in README.md."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": "I'll read it first.",
+            "tool_calls": [
+              {
+                "id": "call-1",
+                "type": "function",
+                "function": {
+                  "name": "read",
+                  "arguments": "{\"path\":\"README.md\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "name": "read",
+            "tool_call_id": "call-1",
+            "content": "# Vectr"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Go ahead."
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "read",
+              "description": "Read a file.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "edit",
+              "description": "Replace text in a file.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "old": {
+                    "type": "string"
+                  },
+                  "new": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "old",
+                  "new"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "tool_choice": "auto",
+        "stream": true
+      }
+    },
+    {
+      "call": "required",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "mistral-medium-2604",
+        "max_tokens": 4096,
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Read README.md."
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "read",
+              "description": "Read a file.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "edit",
+              "description": "Replace text in a file.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "old": {
+                    "type": "string"
+                  },
+                  "new": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "old",
+                  "new"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        ],
+        "tool_choice": "any",
+        "stream": true
+      }
+    },
+    {
+      "call": "object",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "mistral-medium-2604",
+        "max_tokens": 1024,
+        "response_format": {
+          "type": "json_schema",
+          "json_schema": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "files": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "files"
+              ],
+              "additionalProperties": false
+            },
+            "strict": false,
+            "name": "files"
+          }
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Name three files to read."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "title",
+      "path": "/v1/chat/completions",
+      "body": {
+        "model": "mistral-medium-2604",
+        "max_tokens": 64,
+        "messages": [
+          {
+            "role": "system",
+            "content": "Write a short title for this conversation."
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Fix the typo in README.md."
+              }
+            ]
+          }
+        ],
+        "stream": true
+      }
+    }
+  ]
+}
