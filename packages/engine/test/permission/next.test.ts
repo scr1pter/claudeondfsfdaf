@@ -1233,6 +1233,77 @@ it.instance(
 )
 
 it.instance(
+  "an always approval outlives a reload of its folder",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      const store = yield* InstanceStore.Service
+      const permission = yield* Permission.Service
+      const fiber = yield* ask({
+        id: PermissionV1.ID.make("per_keep"),
+        sessionID: SessionID.make("session_keep"),
+        permission: "bash",
+        patterns: ["ls"],
+        metadata: {},
+        always: ["ls"],
+        ruleset: [],
+      }).pipe(Effect.forkScoped)
+      yield* waitForPending(1)
+      yield* reply({ requestID: PermissionV1.ID.make("per_keep"), reply: "always" })
+      yield* Fiber.join(fiber)
+
+      // A settings change, a trust approval or a prompt-file approval reloads the folder.
+      yield* store.reload({ directory: test.directory })
+
+      expect(yield* permission.approved()).toEqual([{ permission: "bash", pattern: "ls", action: "allow" }])
+      expect(
+        yield* ask({
+          sessionID: SessionID.make("session_keep_after"),
+          permission: "bash",
+          patterns: ["ls"],
+          metadata: {},
+          always: [],
+          ruleset: [],
+        }),
+      ).toBeUndefined()
+    }),
+  { git: true },
+)
+
+it.live("an always approval stays with its own folder", () =>
+  Effect.gen(function* () {
+    const one = yield* tmpdirScoped({ git: true })
+    const two = yield* tmpdirScoped({ git: true })
+    const store = yield* InstanceStore.Service
+    const permission = yield* Permission.Service
+    const fiber = yield* store
+      .provide(
+        { directory: one },
+        ask({
+          id: PermissionV1.ID.make("per_own_folder"),
+          sessionID: SessionID.make("session_own_folder"),
+          permission: "bash",
+          patterns: ["ls"],
+          metadata: {},
+          always: ["ls"],
+          ruleset: [],
+        }),
+      )
+      .pipe(Effect.forkScoped)
+    yield* store.provide({ directory: one }, waitForPending(1))
+    yield* store.provide(
+      { directory: one },
+      reply({ requestID: PermissionV1.ID.make("per_own_folder"), reply: "always" }),
+    )
+    yield* Fiber.join(fiber)
+    yield* store.reload({ directory: one })
+
+    expect(yield* store.provide({ directory: two }, permission.approved())).toEqual([])
+    expect(yield* store.provide({ directory: one }, permission.approved())).toHaveLength(1)
+  }),
+)
+
+it.instance(
   "reply - fails for unknown requestID",
   () =>
     Effect.gen(function* () {

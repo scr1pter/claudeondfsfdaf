@@ -33,7 +33,10 @@ export interface Interface {
   readonly list: () => Effect.Effect<ReadonlyArray<PermissionV1.Request>>
   /** Nonstarting preflight for internal unattended work; an absent implementation always refuses that work. */
   readonly canAllow?: (input: PermissionV1.AskInput) => Effect.Effect<boolean>
-  /** The allow rules "always" replies added in this instance. A computer permission's reply is never among them. */
+  /**
+   * The allow rules "always" replies added for this instance's folder since Vector started. A computer permission's
+   * reply is never among them.
+   */
   readonly approved: () => Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
 }
 
@@ -69,12 +72,16 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const events = yield* EventV2Bridge.Service
+    // "Allow always" lasts until Vector quits. The rules are kept here by folder rather than in the instance state, so
+    // a folder that reloads (a settings change, a trust or prompt-file approval) keeps them.
+    const approvals = new Map<string, PermissionV1.Rule[]>()
     const state = yield* InstanceState.make<State>(
       Effect.fn("Permission.state")(function* (ctx) {
-        void ctx
+        const approved = approvals.get(ctx.directory) ?? []
+        approvals.set(ctx.directory, approved)
         const state = {
           pending: new Map<PermissionV1.ID, PendingEntry>(),
-          approved: [],
+          approved,
         }
 
         yield* Effect.addFinalizer(() =>
