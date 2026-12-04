@@ -45,6 +45,8 @@ render(() => {
     owner: query.get("owner") === "guest" ? "guest" : "owner",
     connected: true,
     capability: query.get("capability") !== "0",
+    // An engine from before VS-11 (?context=0) stores entries but its reviews read none.
+    reviewContext: query.get("context") !== "0",
   })
   const response = async (method, route, body, signal, schema) => {
     const result = await fetch(`/fixture/review-memory${route}`, {
@@ -109,6 +111,7 @@ render(() => {
             owner: state.owner,
             connected: state.connected,
             capability: state.capability,
+            reviewContext: state.reviewContext,
             api,
           }}
           events={events}

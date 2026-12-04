@@ -14,7 +14,10 @@ export interface ReviewMemoryEvents {
   listen(changed: () => void): () => void
 }
 
-/** Owner data controls, mounted once through the connected adapter. Model consumption remains unavailable. */
+/**
+ * Owner data controls, mounted once through the connected adapter. The panel says reviews use approved entries only when
+ * the engine reports that its local reviews read them; an older engine stores entries but uses none.
+ */
 export function ReviewMemoryPanel(props: { selection: ReviewMemorySelection; events?: ReviewMemoryEvents }) {
   const [state, setState] = createStore({ value: emptyReviewMemory() })
   const controller = reviewMemoryController({
@@ -34,7 +37,14 @@ export function ReviewMemoryPanel(props: { selection: ReviewMemorySelection; eve
     onCleanup(() => unsubscribe?.())
   })
   onCleanup(() => controller.dispose())
-  return <ReviewMemoryView state={state.value} controller={controller} directory={props.selection.directory} />
+  return (
+    <ReviewMemoryView
+      state={state.value}
+      controller={controller}
+      directory={props.selection.directory}
+      reviewContext={props.selection.reviewContext === true}
+    />
+  )
 }
 
 function EntryText(props: {
@@ -85,7 +95,10 @@ export function ReviewMemoryView(props: {
   state: ReviewMemoryViewState
   directory: string
   controller: ReturnType<typeof reviewMemoryController>
+  /** The engine's local reviews read approved entries. Without it, every review-use line says entries are not used. */
+  reviewContext: boolean
 }) {
+  const notYet = () => (props.reviewContext ? "" : " Stored entries are not included in reviews yet.")
   const canPrepare = () =>
     props.state.status === "ready" &&
     !!props.state.read &&
@@ -128,9 +141,11 @@ export function ReviewMemoryView(props: {
       <div>
         <h2 class="text-[19px] font-semibold">Review memory for this repository</h2>
         <p class="mt-2 text-sm text-[color:var(--vx-text-subtle)]">
-          Store and manage repository preferences, checks and approved review outcomes on this engine. Local VectorScope
-          reviews can use approved repository entries for the files they review while use in reviews is allowed. No
-          GitHub sign-in is required.
+          Store and manage repository preferences, checks and approved review outcomes on this engine.{" "}
+          {props.reviewContext
+            ? "Local VectorScope reviews can use approved repository entries for the files they review while use in reviews is allowed."
+            : "Stored entries are not included in reviews yet."}{" "}
+          No GitHub sign-in is required.
         </p>
       </div>
       <Show when={props.state.message}>
@@ -175,6 +190,7 @@ export function ReviewMemoryView(props: {
               {read().state.enabled
                 ? "Use of approved entries in supported reviews is allowed."
                 : "Use in supported reviews is off."}
+              {notYet()}
             </p>
             <div class="flex flex-wrap gap-2">
               <Button
@@ -286,7 +302,9 @@ export function ReviewMemoryView(props: {
                     <p class="text-xs">
                       {entry.visibility === "private"
                         ? "Private entry, excluded from supported reviews."
-                        : "Repository entry, used in supported reviews once approved and allowed."}
+                        : props.reviewContext
+                          ? "Repository entry, used in supported reviews once approved and allowed."
+                          : "Repository entry. Stored entries are not included in reviews yet."}
                     </p>
                     <div class="flex gap-2">
                       <Show when={entry.status === "proposed"}>
@@ -401,6 +419,7 @@ export function ReviewMemoryView(props: {
                   {current().payload.enabled
                     ? "Allow approved entries from this repository in supported reviews."
                     : "Disallow use of stored entries in reviews. Stored entries remain available to manage."}
+                  {notYet()}
                 </p>
               )}
             </Show>
@@ -411,7 +430,7 @@ export function ReviewMemoryView(props: {
                     New owner {current().payload.kind}.{" "}
                     {current().payload.visibility === "private"
                       ? "Store privately, excluded from supported reviews."
-                      : "Store as an approved repository entry."}
+                      : `Store as an approved repository entry.${notYet()}`}
                   </p>
                   <EntryText entry={current().payload} />
                 </>
@@ -422,7 +441,7 @@ export function ReviewMemoryView(props: {
                 <>
                   <p>
                     Approve this complete proposed outcome for use in supported reviews when allowed by your repository
-                    setting.
+                    setting.{notYet()}
                   </p>
                   <EntryText entry={current().payload.entry} />
                 </>
@@ -463,8 +482,8 @@ export function ReviewMemoryView(props: {
                   </section>
                   <p>
                     Confirmation removes approval from this same outcome. It must be approved again to be eligible for
-                    supported reviews when review use is allowed. Your reason replaces its stored reason; the earlier
-                    reason is shown here for this confirmation.
+                    supported reviews when review use is allowed.{notYet()} Your reason replaces its stored reason; the
+                    earlier reason is shown here for this confirmation.
                   </p>
                 </>
               )}

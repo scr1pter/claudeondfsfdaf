@@ -40724,6 +40724,9 @@
           "vectorscopeReviewMemoryControls": {
             "type": "boolean"
           },
+          "vectorscopeReviewMemoryContext": {
+            "type": "boolean"
+          },
           "vectorscopeLocalFixes": {
             "type": "boolean"
           },

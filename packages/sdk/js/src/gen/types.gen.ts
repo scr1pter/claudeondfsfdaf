@@ -2980,6 +2980,7 @@ export type ExperimentalCapabilities = {
   vectorscopeSettings?: boolean
   vectorscopeRuns?: boolean
   vectorscopeReviewMemoryControls?: boolean
+  vectorscopeReviewMemoryContext?: boolean
   vectorscopeLocalFixes?: boolean
   codeReviewAfterTask?: boolean
   connections?: boolean

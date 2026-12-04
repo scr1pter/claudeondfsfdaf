@@ -37,6 +37,7 @@ async function engine(page: Page, mode: "owner" | "guest" | "html" | "malformed"
     requests: [] as { method: string; path: string; directory: string | null; body?: unknown }[],
     enabled: true,
     capability: true,
+    context: true,
     generation: 0,
     allowed: false,
     previews: new Map<string, ReviewMemoryControl.Preview>(),
@@ -66,7 +67,12 @@ async function engine(page: Page, mode: "owner" | "guest" | "html" | "malformed"
     }
     if (path === "/experimental/capabilities")
       return route.fulfill({
-        json: { vectorscopeReviewMemoryControls: state.capability, vectorscopeRuns: false, vectorscopeSettings: false },
+        json: {
+          vectorscopeReviewMemoryControls: state.capability,
+          vectorscopeReviewMemoryContext: state.context,
+          vectorscopeRuns: false,
+          vectorscopeSettings: false,
+        },
       })
     if (path === "/experimental/review-memory" && request.method() === "GET") {
       const second = url.pathname.startsWith("/fixture/review-memory-connected/second/")
@@ -174,6 +180,18 @@ test("actual connected view requires its generated owner probe, keeps cleanup wh
   if (!confirmed || typeof confirmed !== "object") throw new Error("Missing actual SDK confirmation body")
   expect(Object.keys(confirmed).sort()).toEqual(["approvedSha256", "previewId"])
   expect(state.generation).toBe(1)
+})
+
+// An engine from before VS-11 reports the memory controls without vectorscopeReviewMemoryContext: its reviews read none.
+test("an engine that does not report review-memory use says stored entries are not included in reviews", async ({
+  page,
+}) => {
+  const state = await engine(page)
+  state.context = false
+  await open(page)
+  await expect(panel(page)).toContainText(ownerEntry.text)
+  await expect(panel(page)).toContainText("Stored entries are not included in reviews yet.")
+  await expect(panel(page)).not.toContainText("Local VectorScope reviews can use approved repository entries")
 })
 
 for (const mode of ["guest", "html", "malformed"] as const)

@@ -55,6 +55,11 @@ describe("engine capabilities", () => {
     expect(
       parseCapabilities({ vectorscopeRuns: true, vectorscopeSettings: true }).vectorscopeReviewMemoryControls,
     ).toBe(false)
+    // An engine that reports memory controls but not their use in reviews is one whose reviews read no memory.
+    expect(parseCapabilities({ vectorscopeReviewMemoryContext: true }).vectorscopeReviewMemoryContext).toBe(true)
+    for (const value of [undefined, null, false, 1, "true", {}, []])
+      expect(parseCapabilities({ vectorscopeReviewMemoryContext: value }).vectorscopeReviewMemoryContext).toBe(false)
+    expect(parsed.vectorscopeReviewMemoryContext).toBe(false)
     // SF-10b: the desktop's fix actions appear only on an engine that sent exactly true (SF-10a's routes exist).
     expect(parseCapabilities({ vectorscopeLocalFixes: true }).vectorscopeLocalFixes).toBe(true)
     for (const value of [undefined, null, false, 1, "true", {}, []])

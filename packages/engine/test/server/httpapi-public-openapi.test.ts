@@ -74,7 +74,7 @@ function isBuiltInEndpointError(name: string) {
 }
 
 describe("PublicApi OpenAPI v2 errors", () => {
-  test("registers owner review-memory controls without advertising review-context consumption", () => {
+  test("registers owner review-memory controls and the separate review-memory use capability", () => {
     const spec = OpenApi.fromApi(PublicApi) as OpenApiSpec
     const instance = OpenApi.fromApi(InstanceHttpApi) as OpenApiSpec
     const operations = Object.entries(spec.paths).flatMap(([path, item]) =>
@@ -103,7 +103,8 @@ describe("PublicApi OpenAPI v2 errors", () => {
     const capability = spec.components.schemas.ExperimentalCapabilities
     expect(capability?.properties?.vectorscopeReviewMemoryControls).toEqual({ type: "boolean" })
     expect(capability?.required).not.toContain("vectorscopeReviewMemoryControls")
-    expect(capability?.properties).not.toHaveProperty("vectorscopeReviewMemoryContext")
+    expect(capability?.properties?.vectorscopeReviewMemoryContext).toEqual({ type: "boolean" })
+    expect(capability?.required).not.toContain("vectorscopeReviewMemoryContext")
   })
 
   test("registers the owner local fix routes with owner refusals, and their optional capability", () => {

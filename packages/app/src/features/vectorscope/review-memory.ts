@@ -34,6 +34,8 @@ export interface ReviewMemorySelection {
   owner: "owner" | "guest" | "unknown"
   connected: boolean
   capability?: boolean
+  /** The engine's local reviews read approved entries (`vectorscopeReviewMemoryContext`). It only changes the copy. */
+  reviewContext?: boolean
   api: ReviewMemoryTransport
 }
 export interface ReviewMemoryDraft {
