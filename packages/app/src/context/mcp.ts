@@ -65,7 +65,13 @@ export function useMcpToggle() {
 
   return useMutation(() => ({
     mutationFn: async (name: string) => {
-      if (sync().data.mcp?.[name]?.status !== "needs_auth" || ServerConnection.local(server.current))
+      // A WSL engine runs on this computer too: it opens the sign-in page in this computer's browser, and the browser
+      // comes back to it through localhost.
+      if (
+        sync().data.mcp?.[name]?.status !== "needs_auth" ||
+        server.current?.type === "sidecar" ||
+        ServerConnection.local(server.current)
+      )
         return sync().mcp.toggle(name)
       // An engine on another computer would open the sign-in page there and wait for the browser to come back to that
       // computer, so the page opens here and the person pastes back the address it ends on.

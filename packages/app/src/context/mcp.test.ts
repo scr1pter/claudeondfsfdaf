@@ -169,6 +169,7 @@ describe("useMcpAdd", () => {
 
 describe("useMcpToggle", () => {
   const LOCAL = { type: "sidecar", variant: "base", http: { url: "http://127.0.0.1:4096" } }
+  const WSL = { type: "sidecar", variant: "wsl", distro: "Ubuntu", http: { url: "http://127.0.0.1:4097" } }
   const REMOTE = { type: "http", http: { url: "https://build-box.example.com" } }
   const reset = (server: object, pasted?: string) => {
     requests.length = 0
@@ -207,6 +208,20 @@ describe("useMcpToggle", () => {
 
   test("lets the engine on this computer sign in itself", async () => {
     reset(LOCAL, "abc")
+    const view = mount()
+    try {
+      await view.toggle.mutateAsync("x")
+      expect(requests).toEqual(["POST /mcp/x/auth/authenticate"])
+      expect(opened).toEqual([])
+      expect(asked).toEqual([])
+    } finally {
+      view.dispose()
+    }
+  })
+
+  // A WSL engine opens the page in this computer's browser, which comes back to it through localhost.
+  test("lets a WSL engine on this computer sign in itself", async () => {
+    reset(WSL, "abc")
     const view = mount()
     try {
       await view.toggle.mutateAsync("x")
