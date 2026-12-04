@@ -1222,8 +1222,8 @@ const cmd = Effect.fn("ShellTool.cmd")(function* (
   offline: Sandbox.Offline | undefined,
 ) {
   // With Vector Local's Web access None the command runs in the sandbox with no network but this computer's, whatever
-  // VECTOR_SHELL_SANDBOX says, and is never run unwrapped (Sandbox.offline). Windows has no sandbox: there it runs as
-  // below, and its notice says so. An unattended session's command arrives here as Sandbox.unattended decided it.
+  // VECTOR_SHELL_SANDBOX says, and is never run unwrapped (Sandbox.offline), so on Windows, which has no sandbox, it is
+  // refused. An unattended session's command arrives here as Sandbox.unattended decided it.
   if (offline?.type === "refused") return yield* Effect.die(new Error(offline.message))
   if (offline?.type === "sandboxed") {
     yield* Effect.logInfo("shell tool sandbox", {

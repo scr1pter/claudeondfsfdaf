@@ -24,7 +24,7 @@ import { Session } from "@/session/session"
 
 // Vector Local's Web access None for the commands the agent runs (section 4.3.5): on macOS and Linux every command runs
 // in the sandbox with no network but this computer's, whatever VECTOR_SHELL_SANDBOX says, and one the sandbox cannot
-// wrap is refused rather than run unwrapped. Windows has no sandbox and says so. The engine suite's strict guard does
+// wrap is refused rather than run unwrapped, and so is every command on Windows, which has none. The engine suite's strict guard does
 // not cover a child's own sockets, so every address a command here tries is one that cannot leave this computer or
 // reach anyone: loopback, and TEST-NET-1 (192.0.2.0/24, never routed) standing in for example.com.
 
@@ -211,14 +211,19 @@ describe("the shell sandbox under Vector Local's Web access None", () => {
     }),
   )
 
-  liveUnless(process.platform !== "win32")("on Windows a command runs and says it is not network-filtered", () =>
+  liveUnless(process.platform !== "win32")("on Windows a command is refused before anything is asked", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped()
+      const marker = path.join(dir, "ran")
       yield* local("none")
       const tool = yield* shell().pipe(provideInstance(dir))
-      const result = yield* tool.execute({ command: "echo windows" }, context()).pipe(provideInstance(dir))
-      expect(result.output).toStartWith(`${Sandbox.WINDOWS_UNFILTERED}\n\n`)
-      expect(result.metadata.sandbox).toBe(Sandbox.WINDOWS_UNFILTERED)
+      const result = yield* tool
+        .execute({ command: `echo ran > "${marker}"` }, context())
+        .pipe(provideInstance(dir), Effect.exit)
+      expect(Exit.isFailure(result)).toBe(true)
+      expect(String(Exit.isFailure(result) ? result.cause : "")).toContain("Windows has no such sandbox")
+      expect(asked).toEqual([])
+      expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
     }),
   )
 })
@@ -248,13 +253,15 @@ describe("Sandbox.offline", () => {
     expect(Sandbox.offline({ ...input(), platform: "freebsd" }).type).toBe("refused")
   })
 
-  test("runs a command on Windows as it is, saying it is not network-filtered", () => {
+  test("refuses a command on Windows, which has no sandbox, saying how to run it", () => {
+    const message =
+      "Vector did not run this command. With Web access None in Vector Local, commands run only inside Vector's sandbox, and Windows has no such sandbox. Change Web access in Vector Local to run commands without the sandbox."
     expect(Sandbox.offline({ ...input(), platform: "win32" })).toEqual({
-      type: "unfiltered",
-      notice: Sandbox.WINDOWS_UNFILTERED,
+      type: "refused",
+      message,
+      reason: "Windows has no such sandbox",
     })
-    expect(Sandbox.WINDOWS_UNFILTERED).toStartWith("Commands the agent runs are not network-filtered on Windows.")
-    expect(Sandbox.offlineRefusal("win32")).toBeUndefined()
+    expect(Sandbox.offlineRefusal("win32")).toBe(message)
   })
 
   test.skipIf(!sandbox.supported)("wraps a command with no network and no proxy to carry it", () => {

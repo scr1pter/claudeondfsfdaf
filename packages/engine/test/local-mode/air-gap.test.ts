@@ -52,15 +52,15 @@ cliIt.live(
       vector.expectExit(result, 0)
       expect(result.stdout).toContain("all done")
 
-      // The model sees the sandbox notice, Windows' unfiltered notice, or a refusal on another unsupported platform.
+      // The model sees the sandbox notice, or a refusal where there is no sandbox (Windows, Linux without bwrap).
       const hits = yield* llm.hits
       expect(hits.length).toBe(2)
       const told = JSON.stringify(hits[1]!.body)
-      if (sandbox.supported)
+      if (sandbox.supported) {
         expect(told).toContain(Sandbox.OFFLINE_NOTICE[sandbox.mechanism as "seatbelt" | "bubblewrap"])
-      if (process.platform === "win32") expect(told).toContain(Sandbox.WINDOWS_UNFILTERED)
-      if (sandbox.supported || process.platform === "win32") expect(told).toContain("inside the sandbox")
-      if (!sandbox.supported && process.platform !== "win32") expect(told).toContain("Vector did not run this command")
+        expect(told).toContain("inside the sandbox")
+      }
+      if (!sandbox.supported) expect(told).toContain("Vector did not run this command")
 
       // Everything the run let through went to this computer or to the listed model server.
       const events = logged(home)

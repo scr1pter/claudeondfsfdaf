@@ -28,7 +28,7 @@ type Hosted = NonNullable<ProviderListResponse["hosted"]>[number]
 export const NAME = "Vector Local"
 export const SUBTITLE = "Run Vector's AI features on model servers you or your company host."
 export const DEFINITION =
-  "With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research, memory search and the helpers that write titles and summaries use only the model servers on your list. Vector blocks its own requests to vectordev.ai and to AI services that are not on your list, unless you allow one, and the network log shows the requests Vector's engine and windows make or block. Web pages and searches you approve still reach those sites unless you set Web access to None. Programs the agent runs, such as git or npm, make their own connections; with Web access None the shell sandbox blocks them on macOS and Linux."
+  "With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research, memory search and the helpers that write titles and summaries use only the model servers on your list. Vector blocks its own requests to vectordev.ai and to AI services that are not on your list, unless you allow one, and the network log shows the requests Vector's engine and windows make or block. Web pages and searches you approve still reach those sites unless you set Web access to None. Programs the agent runs, such as git or npm, make their own connections; with Web access None the shell sandbox blocks them on macOS and Linux, and on Windows Vector does not run them."
 export const LOCKED = "Set by your company. Ask your administrator to change it."
 export const LOOSENING = "This change would loosen Vector Local. Apply it?"
 export const AGENT =
@@ -43,7 +43,7 @@ export const SHARED_MACHINE = "Another user on this computer could run a server 
 export const COST =
   "Local models have no per-token price in Vector. Your hardware and power costs are not counted. Step and loop limits still apply."
 export const PROGRAMS =
-  "Commands the agent runs make their own connections. With Web access None, the shell sandbox blocks them on macOS and Linux. Windows has no such block."
+  "Commands the agent runs make their own connections. With Web access None, the shell sandbox blocks them on macOS and Linux. Windows has no such sandbox, so there Vector does not run them."
 export const ADMIN = "Vector Local is a policy inside Vector, not a firewall. Pair it with your network controls."
 export const RESTART =
   "Vector Local was turned on after Vector started. Chromium keeps looking up the names pages link to, and keeps QUIC on, until you restart Vector."
@@ -69,7 +69,7 @@ export const NOT_COVERED: readonly { title: string; body: string }[] = [
   { title: "Sites you approve", body: "They receive the requests you approved. That is the point of research." },
   {
     title: "Programs the agent starts",
-    body: "Shell commands, stdio MCP servers and language servers make their own connections. With Web access None, the shell sandbox blocks the agent's shell commands on macOS and Linux; MCP servers and language servers run outside it, and Windows has no such block.",
+    body: "Shell commands, stdio MCP servers and language servers make their own connections. With Web access None, the shell sandbox blocks the agent's shell commands on macOS and Linux, and on Windows Vector does not run them; MCP servers and language servers run outside it.",
   },
   {
     title: "Model servers that forward requests",

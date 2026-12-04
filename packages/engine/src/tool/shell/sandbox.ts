@@ -242,26 +242,26 @@ const RESOLVER = "/run/systemd/resolve"
 // computer does not carry its requests out.
 const PROXY_VARIABLES = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY"]
 
-export const WINDOWS_UNFILTERED =
-  "Commands the agent runs are not network-filtered on Windows. Vector Local's Web access is None, but a command can still reach the network."
+// Windows ships no sandbox Vector can run a command in, so with Web access None a command there is refused, as on
+// Linux without bubblewrap.
+const WINDOWS_REASON = "Windows has no such sandbox"
 const WRITES = "they can write only in this repository, the working folder, temporary folders and package caches"
 export const OFFLINE_NOTICE: Record<"seatbelt" | "bubblewrap", string> = {
   seatbelt: `Vector Local's Web access is None, so the commands the agent runs go through Vector's sandbox: they can reach servers on this computer only, and ${WRITES}.`,
   bubblewrap: `Vector Local's Web access is None, so the commands the agent runs go through Vector's sandbox: they reach no network, not even servers on this computer, and ${WRITES}.`,
 }
 
-/** How a command runs with Web access None: in the sandbox, as it is where no sandbox exists (Windows), or not at all. */
+/** How a command runs with Web access None: in the sandbox, or not at all. */
 export type Offline =
   | { readonly type: "sandboxed"; readonly wrapped: Wrapped; readonly notice: string }
-  | { readonly type: "unfiltered"; readonly notice: string }
   // `reason` is the sandbox's own why, without the shell tool's wording around it.
   | { readonly type: "refused"; readonly message: string; readonly reason?: string }
 
 /**
  * A command under Vector Local's Web access None (section 4.3.5): on macOS and Linux it runs in the sandbox with no
  * network but this computer's, whatever VECTOR_SHELL_SANDBOX says, and a command the sandbox cannot wrap (bwrap is
- * missing, the profile could not be built) is refused rather than run unwrapped. Windows has no sandbox, so there a
- * command runs as it is, and the notice says it is not network-filtered.
+ * missing, the profile could not be built) is refused rather than run unwrapped. Windows has no sandbox, so there every
+ * command is refused.
  */
 export function offline(input: Omit<CommandInput, "allowNetwork">): Offline {
   return offlineCommand(input)
@@ -269,9 +269,8 @@ export function offline(input: Omit<CommandInput, "allowNetwork">): Offline {
 
 function offlineCommand(input: Omit<CommandInput, "allowNetwork">, hostHome?: string): Offline {
   const platform = input.platform ?? process.platform
-  if (platform === "win32") return { type: "unfiltered", notice: WINDOWS_UNFILTERED }
-  const missing = offlineRefusal(platform)
-  if (missing) return { type: "refused", message: missing, reason: sandboxAvailability(platform).reason }
+  const missing = offlineUnavailable(platform)
+  if (missing !== undefined) return { type: "refused", message: refusal(platform, missing), reason: missing }
   const env = Object.fromEntries(
     Object.entries(input.env).filter(([key]) => !PROXY_VARIABLES.includes(key.toUpperCase())),
   )
@@ -283,12 +282,18 @@ function offlineCommand(input: Omit<CommandInput, "allowNetwork">, hostHome?: st
 
 /**
  * Why a command cannot run with Web access None on this platform, before anything about it is asked: no sandbox is
- * there to run it in. Undefined where one is, and on Windows, which has none to require.
+ * there to run it in. Undefined where one is.
  */
 export function offlineRefusal(platform: NodeJS.Platform = process.platform) {
-  if (platform === "win32") return undefined
+  const missing = offlineUnavailable(platform)
+  return missing === undefined ? undefined : refusal(platform, missing)
+}
+
+// The sandbox's own why there is no sandbox to run a command in, or undefined where there is one.
+function offlineUnavailable(platform: NodeJS.Platform) {
+  if (platform === "win32") return WINDOWS_REASON
   const availability = sandboxAvailability(platform)
-  return availability.supported ? undefined : refusal(platform, availability.reason)
+  return availability.supported ? undefined : (availability.reason ?? "the sandbox could not be applied")
 }
 
 function refusal(platform: NodeJS.Platform, reason = "the sandbox could not be applied") {
@@ -367,9 +372,7 @@ export function unattendedBootstrap() {
  * An unattended command uses the namespace, the seccomp program, and the descriptor check together. A platform or
  * command the sandbox cannot wrap gets the same fixed refusal.
  */
-export function unattended(
-  input: Omit<Parameters<typeof wrapCommand>[0], "allowNetwork" | "writes">,
-): Exclude<Offline, { type: "unfiltered" }> {
+export function unattended(input: Omit<Parameters<typeof wrapCommand>[0], "allowNetwork" | "writes">): Offline {
   const binary = unattendedBinary(input.platform)
   const bootstrap = unattendedBootstrap()
   const seccomp = UnattendedSeccomp.filter()
