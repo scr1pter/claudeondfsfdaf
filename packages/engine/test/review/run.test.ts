@@ -103,6 +103,7 @@ import { ReviewLocalRun } from "../../src/review/local-run"
 import { ReviewMemoryScope } from "../../src/review/memory-scope"
 import { ReviewOwner } from "../../src/review/owner"
 import { ReviewStore } from "@vectordevai/core/brain/review-store"
+import { ReviewMemory } from "@vectordevai/core/brain/review-memory"
 import { BrainReviewMemoryTable } from "@vectordevai/core/brain/sql"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { ReviewRequestStore } from "@vectordevai/core/review/request-store"
@@ -6684,11 +6685,67 @@ describe("VS-11 what the owner told VectorScope", () => {
         // A review outside the local service, such as `vector review` (which can post) or CI, reads none.
         expect(yield* review({})).not.toContain("OWNER_DISMISSAL_MARKER")
         expect(yield* review({ ...service, trigger: "auto" })).not.toContain("OWNER_DISMISSAL_MARKER")
+        // Nor does an untrusted run, such as a pull request's, or one in offline diagnostics, which the owner's review
+        // settings can turn on for a local run.
+        expect(yield* review({ ...service, trust: "untrusted" })).not.toContain("OWNER_DISMISSAL_MARKER")
+        expect(
+          yield* review({ ...service, config: config({ security: "off", diagnostics: "offline" }) }),
+        ).not.toContain("OWNER_DISMISSAL_MARKER")
         // Once the repository's settings are no longer trusted, its place is held and the note stays out.
         yield* Effect.promise(() => WorkspaceTrust.forget(Global.Path.state, directory))
         expect(yield* settings.trust()).toMatchObject({ trusted: false, settings: true })
         expect((yield* instruction.place()).held).toBe(true)
         expect(yield* review(service)).not.toContain("OWNER_DISMISSAL_MARKER")
+      }),
+    TIMEOUT,
+  )
+
+  it.instance(
+    "a review-memory read that fails keeps the owner's dismissal",
+    () =>
+      Effect.gen(function* () {
+        const { llm, directory } = yield* useServer()
+        const sessions = yield* Session.Service
+        const brain = yield* Brain.Service
+        const instruction = yield* Instruction.Service
+        const owner = yield* sessions.create({ title: "Dismissal owner" }, "owner")
+        // A local run's review session is a child of the owner's conversation, so the run also reads review memory.
+        const parent = yield* sessions.create({ title: "Local review", parentID: owner.id })
+        const saved = yield* brain.dismissReview(yield* instruction.place(), {
+          text: "OWNER_DISMISSAL_MARKER: callers already check the index before calling last().",
+          paths: ["src/*.ts"],
+          sessionID: owner.id,
+        })
+        expect(saved.type).not.toBe("refused")
+        // The read fails here on every host: where the host cannot verify the repository's physical scope it fails
+        // before the store is asked, and elsewhere the store fails.
+        const failed = () => Effect.die(new Error("REVIEW_MEMORY_FIXTURE_FAILURE"))
+        const memory: ReviewMemory.Interface = {
+          inspect: failed,
+          configure: failed,
+          record: failed,
+          propose: failed,
+          approve: failed,
+          reopen: failed,
+          forget: failed,
+          erase: failed,
+          eraseReview: failed,
+          context: failed,
+          current: failed,
+        }
+        yield* llm.pushMatch(REVIEW, reply().tool("StructuredOutput", report()))
+        const outcome = yield* Review.run(
+          input(directory, {
+            identity: "vectorscope",
+            instructionsFromContext: true,
+            parentID: parent.id,
+            config: config({ security: "off" }),
+          }),
+        ).pipe(Effect.provideService(ReviewMemory.Service, memory))
+        expect(outcome.partial).toBeUndefined()
+        const bodies = yield* modelRequests(llm)
+        expect(bodies).toHaveLength(1)
+        expect(JSON.stringify(bodies)).toContain("OWNER_DISMISSAL_MARKER")
       }),
     TIMEOUT,
   )
