@@ -179,7 +179,9 @@ export const TuiApi = HttpApi.make("tui")
           OpenApi.annotations({
             identifier: "tui.control.next",
             summary: "Get next TUI request",
-            description: "Retrieve the next TUI request from the queue for processing.",
+            description:
+              "Deprecated and reserved. Nothing sends TUI control requests yet, so this request waits and does not return. It is kept so existing SDK calls still work.",
+            deprecated: true,
           }),
         ),
         HttpApiEndpoint.post("controlResponse", TuiPaths.controlResponse, {
@@ -190,7 +192,9 @@ export const TuiApi = HttpApi.make("tui")
           OpenApi.annotations({
             identifier: "tui.control.response",
             summary: "Submit TUI response",
-            description: "Submit a response to the TUI request queue to complete a pending request.",
+            description:
+              "Deprecated and reserved. Nothing reads these responses yet. It is kept so existing SDK calls still work.",
+            deprecated: true,
           }),
         ),
       )
