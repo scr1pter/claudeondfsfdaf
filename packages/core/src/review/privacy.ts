@@ -62,7 +62,7 @@ export type ReviewPrivacy = NonNullable<ReviewConfig["privacy"]>
 //   decision lists an attestation with `verify: "api"`, which nothing can check yet (Q20), an OpenAI one included;
 // - "durable-cache" covers an explicit Google cache. Detecting project-wide caching still needs the metadata call Q20 decides.
 // Zero data retention for everything (core zdr/copy.ts words each one for the person who asked) adds eight more, which
-// nothing gives yet:
+// core zdr/origins.ts and zdr/body.ts give:
 // - "destination-unresolved": a variable the provider's address needs, such as its region or project, is not set;
 // - "forwarding-provider": the provider sends requests through its own code, so where they go cannot be told;
 // - "subscription-sign-in" and "gateway": a subscription sign-in, or a gateway that passes requests on to another
@@ -70,7 +70,8 @@ export type ReviewPrivacy = NonNullable<ReviewConfig["privacy"]>
 // - "unchecked-request": a kind of request, path or field no body check covers yet;
 // - "account-unpinned" and "account-mismatch": an agreement that names no project where requests are checked against
 //   one, or a request that goes to another project;
-// - "web-access-off": a provider-side web search or fetch while the owner has not let the agent use the web.
+// - "web-access-off": a provider-side web search or fetch while the owner has not let the agent use the web, given
+//   only where a caller passes `web: false`, which none does yet.
 export const ROUTE_REFUSALS = [
   "free-model",
   "router-or-preset",

@@ -178,6 +178,24 @@ export function accountRefusal(
     : "account-mismatch"
 }
 
+/**
+ * The agreement a `zdrAttested` entry makes for a request to `url` when the entry is that request's own Azure resource
+ * host (`myres.openai.azure.com`, with or without a port): the host is the resource, as an agreement's `project` names
+ * it, for accountRefusal. Undefined for a request to any other host, and for any other entry, a Google Vertex host
+ * included, since a Vertex host names no project.
+ */
+export function hostAgreement(
+  url: unknown,
+  entry: string,
+): { readonly id: string; readonly project: string } | undefined {
+  if (typeof url !== "string" || !URL.canParse(url)) return undefined
+  const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "")
+  const resource = AZURE_HOST.exec(host)?.[1]
+  return resource && entry.trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "") === host
+    ? { id: "azure", project: resource }
+    : undefined
+}
+
 type Rules = {
   // The endpoint the path must end with, as decoded segments.
   readonly endpoint: (segments: readonly string[]) => boolean

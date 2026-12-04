@@ -123,7 +123,7 @@ describe("the refusal vocabulary", () => {
       // check yet (Q20).
       "attestation-unverified",
       // Zero data retention for everything: where a request would go, who sends it, the account it reaches, and web
-      // access. Nothing gives them yet.
+      // access, which core zdr/origins.ts and zdr/body.ts give.
       "destination-unresolved",
       "forwarding-provider",
       "subscription-sign-in",

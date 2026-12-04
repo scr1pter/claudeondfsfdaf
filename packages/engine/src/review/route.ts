@@ -102,10 +102,15 @@ export interface Registered {
 }
 
 // What the transport does with a model call (hold): refuse it, or send it on a route of this kind, with the agreements
-// the route rests on (sendBody pins a Google Vertex or Azure request to the project one names).
+// the route rests on (sendBody pins a Google Vertex or Azure request to the project one names) and the text entries
+// that are a destination's own Azure resource host, which name that resource (ZdrBody.hostAgreement).
 export type Held =
   | { readonly refusal: RouteRefusal }
-  | { readonly kind: RouteKind; readonly attestations?: readonly ZdrAttestation[] }
+  | {
+      readonly kind: RouteKind
+      readonly attestations?: readonly ZdrAttestation[]
+      readonly hosts?: readonly string[]
+    }
 
 // What the session runtime does with a model call (turn): refuse it, or send it on the AI SDK runtime, whose fetch is
 // provider.ts's and holds it.
@@ -133,8 +138,9 @@ export class Refused extends Error {
 
 /**
  * The refusal the model alone decides, before any provider lookup: Vector Codium, a free model, a router or preset,
- * the web plugin's `:online` variant, or a model whose provider requires retention. Undefined when only where its
- * requests go can decide, and under privacy "standard".
+ * the web plugin's `:online` variant, a model that searches the web by design (ZdrBody.pluginRefusal), or a model
+ * whose provider requires retention. Undefined when only where its requests go can decide, and under privacy
+ * "standard".
  */
 export function modelRefusal(subject: Subject, policy: Policy): RouteRefusal | undefined {
   // The model's names and cost kind alone: without a destination nothing else can decide.
@@ -142,7 +148,8 @@ export function modelRefusal(subject: Subject, policy: Policy): RouteRefusal | u
     routeModel({ providerID: subject.providerID, modelID: subject.modelID, costKind: subject.costKind }),
     policy,
   )
-  return decision.allowed || decision.refusal === "unknown-destination" ? undefined : decision.refusal
+  if (!decision.allowed && decision.refusal !== "unknown-destination") return decision.refusal
+  return policy.privacy === "standard" ? undefined : ZdrBody.pluginRefusal({ modelID: subject.modelID })
 }
 
 /**
@@ -151,7 +158,9 @@ export function modelRefusal(subject: Subject, policy: Policy): RouteRefusal | u
  * requests go (Provider.origins) and the line its requests wait in. The model's own refusals come first, so admission
  * never looks up a free or Codium model; then what Provider.origins or a provider's own fetch refuses (decideWith). A
  * route that privacy.ts allows is refused while any attestation it lists sets `verify: "api"` (verified). The result
- * carries what it was decided on (`decidedOn`), which the session registry keeps for the transport (hold).
+ * carries what it was decided on (`decidedOn`), which the session registry keeps for the transport (hold). What the
+ * transport would refuse on every call is refused here too: a model sent as one that searches the web by design, and a
+ * Google Vertex or Azure route that nothing pins to an account ("account-unpinned").
  */
 export const decide = Effect.fn("ReviewRoutes.decide")(function* (
   provider: Provider.Interface,
@@ -169,6 +178,8 @@ export const decide = Effect.fn("ReviewRoutes.decide")(function* (
     subject.found ??
     Option.getOrUndefined(yield* provider.getModel(subject.providerID, subject.modelID).pipe(Effect.option))
   if (!found) return { decision: { allowed: false, refusal: "unknown-destination" } }
+  const plugin = ZdrBody.pluginRefusal({ modelID: found.api.id })
+  if (plugin) return { decision: { allowed: false, refusal: plugin } }
   // getProvider indexes the loaded providers by ID, so an unknown one is undefined, whatever its type says.
   const info = yield* provider.getProvider(found.providerID)
   const origins = yield* provider.origins(found)
@@ -179,9 +190,24 @@ export const decide = Effect.fn("ReviewRoutes.decide")(function* (
     origins,
     line: yield* provider.line(found),
   })
+  const decision = decideWith(decidedOn, sourceRefusal(info?.options, origins), policy)
+  // Whether a request names the right project needs its full URL, which only the transport has; that nothing can name
+  // one does not.
+  const unpinned =
+    decision.allowed &&
+    decidedOn.destinations.some(
+      (url) =>
+        accountRefusal({
+          kind: decision.kind,
+          npm: found.api.npm,
+          url,
+          attestations: decision.attestations,
+          hosts: policy.attested.filter((entry) => typeof entry === "string"),
+        }) === "account-unpinned",
+    )
   return {
     key: keyOf(found),
-    decision: decideWith(decidedOn, sourceRefusal(info?.options, origins), policy),
+    decision: unpinned ? { allowed: false, refusal: "account-unpinned" } : decision,
     decidedOn,
   }
 })
@@ -458,7 +484,16 @@ export function hold(input: {
   if (!decision.allowed) return { refusal: decision.refusal }
   const refusal = attempt(id, input.model)
   if (refusal) return { refusal }
-  return decision.attestations ? { kind: decision.kind, attestations: decision.attestations } : { kind: decision.kind }
+  const hosts = entry.policy.attested.flatMap((item) =>
+    typeof item === "string" && [...seen.destinations, ...destinations].some((url) => ZdrBody.hostAgreement(url, item))
+      ? [item]
+      : [],
+  )
+  return {
+    kind: decision.kind,
+    ...(decision.attestations ? { attestations: decision.attestations } : {}),
+    ...(hosts.length ? { hosts } : {}),
+  }
 }
 
 /**
@@ -484,6 +519,7 @@ export function sendBody(input: {
   readonly request: boolean
   readonly modelID: string
   readonly attestations?: readonly ZdrAttestation[]
+  readonly hosts?: readonly string[]
 }): { readonly body: string } | { readonly refusal: RouteRefusal } {
   if (input.request || typeof input.body !== "string") return { refusal: "unreadable-body" }
   // A body that is not JSON reads as undefined, which every check below refuses as "unreadable-body".
@@ -517,16 +553,25 @@ export function sendBody(input: {
   return { body: input.body }
 }
 
-// An attested route to Google Vertex or Azure goes to the project one of its agreements names; without an agreement
-// object (a text entry) nothing names one, so ZdrBody.accountRefusal decides on none.
+// An attested route to Google Vertex or Azure goes to the project one of its agreements names, or to an Azure
+// resource's own host that a text entry (`hosts`) or an agreement without a project lists as its ID, which names that
+// resource (ZdrBody.hostAgreement). Without either (a text entry for the provider) nothing names one, so
+// ZdrBody.accountRefusal decides on none.
 function accountRefusal(input: {
   readonly kind: RouteKind
   readonly npm: string
-  readonly url: string
-  readonly attestations?: readonly ZdrAttestation[]
+  readonly url: unknown
+  readonly attestations?: readonly ZdrAttestation[] | undefined
+  readonly hosts?: readonly string[] | undefined
 }): RouteRefusal | undefined {
   if (input.kind !== "attested-provider" && input.kind !== "attested-host") return undefined
-  const refusals = (input.attestations?.length ? input.attestations : [undefined]).map((attestation) =>
+  const attestations = input.attestations ?? []
+  const named = [
+    ...(input.hosts ?? []),
+    ...attestations.filter((attestation) => !attestation.project?.trim()).map((attestation) => attestation.id),
+  ].flatMap((entry) => ZdrBody.hostAgreement(input.url, entry) ?? [])
+  const agreements = [...attestations, ...named]
+  const refusals = (agreements.length ? agreements : [undefined]).map((attestation) =>
     ZdrBody.accountRefusal(input.url, attestation, input.npm),
   )
   return refusals.includes(undefined) ? undefined : refusals[0]

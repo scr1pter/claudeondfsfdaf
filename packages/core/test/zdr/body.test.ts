@@ -458,6 +458,36 @@ describe("ZdrBody.anthropicWebRefusal", () => {
   })
 })
 
+describe("ZdrBody.hostAgreement", () => {
+  const url = "https://acme.cognitiveservices.azure.com/openai/v1/chat/completions"
+
+  test("an Azure resource's own host, listed by name, names the resource", () => {
+    for (const entry of [
+      "acme.cognitiveservices.azure.com",
+      " ACME.cognitiveservices.azure.com:443 ",
+      "acme.cognitiveservices.azure.com.",
+    ])
+      expect(ZdrBody.hostAgreement(url, entry), entry).toEqual({ id: "azure", project: "acme" })
+    expect(
+      ZdrBody.accountRefusal(url, ZdrBody.hostAgreement(url, "acme.cognitiveservices.azure.com"), "@ai-sdk/azure"),
+    ).toBe(undefined)
+  })
+
+  test("names nothing for another host, a provider ID, a Google Vertex host or a URL it cannot read", () => {
+    for (const entry of [
+      "acme.openai.azure.com",
+      "other.cognitiveservices.azure.com",
+      "azure",
+      "cognitiveservices.azure.com",
+    ])
+      expect(ZdrBody.hostAgreement(url, entry), entry).toBeUndefined()
+    const vertex = "https://us-central1-aiplatform.googleapis.com/v1/projects/acme/locations/us-central1"
+    expect(ZdrBody.hostAgreement(vertex, "us-central1-aiplatform.googleapis.com")).toBeUndefined()
+    expect(ZdrBody.hostAgreement("not a url", "acme.cognitiveservices.azure.com")).toBeUndefined()
+    expect(ZdrBody.hostAgreement(undefined, "acme.cognitiveservices.azure.com")).toBeUndefined()
+  })
+})
+
 describe("ZdrBody.accountRefusal", () => {
   const VERTEX = "https://us-east5-aiplatform.googleapis.com/v1/projects/acme-prod/locations/us-east5"
   const CLAUDE = `${VERTEX}/publishers/anthropic/models/claude-sonnet-4-5:streamRawPredict`

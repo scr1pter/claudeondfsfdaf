@@ -234,6 +234,14 @@ describe("ReviewRoutes.routeModel with the route rules", () => {
     expect(ReviewRoutes.modelRefusal({ providerID: "anthropic", modelID: "claude-fable-5" }, policy)).toBe(
       "retention-required-model",
     )
+    // Groq's Compound systems search the web by design, whatever the route.
+    expect(ReviewRoutes.modelRefusal({ providerID: "groq", modelID: "groq/compound" }, policy)).toBe("plugins")
+    expect(
+      ReviewRoutes.modelRefusal(
+        { providerID: "groq", modelID: "groq/compound" },
+        { privacy: "standard", attested: [] },
+      ),
+    ).toBeUndefined()
     // Only where its requests go can decide the rest, and "standard" decides nothing.
     expect(ReviewRoutes.modelRefusal({ providerID: "acme", modelID: "coder" }, policy)).toBeUndefined()
     expect(
@@ -361,6 +369,40 @@ describe("ReviewRoutes.decide", () => {
         allowed: true,
         kind: "attested-provider",
       })
+    }),
+  )
+
+  it.effect("refuses at admission what the transport would refuse on every call", () =>
+    Effect.gen(function* () {
+      // A model sent as one that searches the web by design, though its own ID does not say so.
+      const compound = model("groq/search", { npm: "@ai-sdk/groq", id: "groq/compound" })
+      const groq = { models: [compound], origins: { sent: "https://api.groq.com/openai/v1" }, asked: [] }
+      expect((yield* decide("groq/search", zdr(["groq", "api.groq.com"]), groq)).decision).toEqual(refusal("plugins"))
+      // An Azure resource's own host, listed by name, names the resource, so the route is pinned to it.
+      const azure = model("azure-cognitive-services/gpt", { npm: "@ai-sdk/azure" })
+      const sent = "https://beta.cognitiveservices.azure.com/openai"
+      const resource = { models: [azure], origins: { sent, own: [new URL(sent).origin] }, asked: [] }
+      expect(
+        (yield* decide("azure-cognitive-services/gpt", zdr(["beta.cognitiveservices.azure.com"]), resource)).decision,
+      ).toEqual({ allowed: true, kind: "attested-host" })
+      // An agreement in text for the provider, or another resource's host, names no resource.
+      expect(
+        (yield* decide("azure-cognitive-services/gpt", zdr(["azure-cognitive-services"]), resource)).decision,
+      ).toEqual(refusal("account-unpinned"))
+      // A Google Vertex host names no project.
+      const vertex = model("google-vertex/gemini", { npm: "@ai-sdk/google-vertex" })
+      const regional = "https://us-central1-aiplatform.googleapis.com/v1/projects/acme-prod/locations/us-central1"
+      const google = { models: [vertex], origins: { sent: regional }, asked: [] }
+      expect(
+        (yield* decide("google-vertex/gemini", zdr(["us-central1-aiplatform.googleapis.com"]), google)).decision,
+      ).toEqual(refusal("account-unpinned"))
+      expect(
+        (yield* decide(
+          "google-vertex/gemini",
+          zdr([{ id: "us-central1-aiplatform.googleapis.com", operator: "Google Cloud", project: "acme-prod" }]),
+          google,
+        )).decision,
+      ).toMatchObject({ allowed: true, kind: "attested-host" })
     }),
   )
 
@@ -1172,6 +1214,31 @@ describe("ReviewRoutes.sendBody", () => {
     expect(send({ ...azure, attestations: [{ ...resource, project: "gamma" }] })).toEqual({
       refusal: "account-mismatch",
     })
+    // An Azure resource's own host, listed by name in text or as an agreement's ID, names the resource.
+    const host = {
+      ...azure,
+      kind: "attested-host" as const,
+      url: "https://beta.cognitiveservices.azure.com/openai/v1/responses",
+    }
+    const stored = { body: JSON.stringify({ model: "review-deployment", input: [], store: false }) }
+    expect(send(host)).toEqual({ refusal: "account-unpinned" })
+    expect(send({ ...host, hosts: ["beta.cognitiveservices.azure.com"] })).toEqual(stored)
+    expect(send({ ...host, hosts: ["BETA.cognitiveservices.azure.com:443"] })).toEqual(stored)
+    expect(
+      send({ ...host, attestations: [{ id: "beta.cognitiveservices.azure.com", operator: "Microsoft" }] }),
+    ).toEqual(stored)
+    // Another resource's host names another resource, an agreement's own project wins over its ID, and a Google Vertex
+    // host names no project.
+    expect(send({ ...host, hosts: ["gamma.cognitiveservices.azure.com"] })).toEqual({ refusal: "account-unpinned" })
+    expect(
+      send({
+        ...host,
+        attestations: [{ id: "beta.cognitiveservices.azure.com", operator: "Microsoft", project: "gamma" }],
+      }),
+    ).toEqual({ refusal: "account-mismatch" })
+    expect(
+      send({ ...vertex, kind: "attested-host", url: pinned, hosts: ["us-central1-aiplatform.googleapis.com"] }),
+    ).toEqual({ refusal: "account-unpinned" })
     // On this computer nothing pins an account, as before.
     expect(
       send({ ...vertex, kind: "loopback", url: "http://127.0.0.1:1234/v1/publishers/google/models/x:generateContent" }),

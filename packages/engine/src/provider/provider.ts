@@ -2768,6 +2768,7 @@ const layer = Layer.effect(
               request: input instanceof Request,
               modelID: model.api.id,
               ...(held.attestations ? { attestations: held.attestations } : {}),
+              ...(held.hosts ? { hosts: held.hosts } : {}),
             })
             if ("refusal" in checked) throw new ReviewRoutes.Refused(checked.refusal)
             opts.body = checked.body
