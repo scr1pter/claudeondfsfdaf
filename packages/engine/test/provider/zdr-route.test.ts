@@ -1649,6 +1649,9 @@ it.instance(
       expect(yield* provider.defaultModel()).toEqual(acme)
       expect(Object.keys(yield* provider.list())).toContain(planID)
       expect((yield* provider.getModel(codium.providerID, codium.modelID)).id).toBe(codium.modelID)
+      // Built while it is off, which zero data retention then refuses before anything is sent.
+      const acmeModel = yield* provider.getModel(acme.providerID, acme.modelID)
+      const acmeLanguage = yield* provider.getLanguage(acmeModel)
 
       setZdr({ enabled: true })
       // What is listed is what is Ready now: the model servers on this computer, never Vector Codium or a free model.
@@ -1660,7 +1663,8 @@ it.instance(
       const notice = {
         id: "acme",
         reason: "not-zdr" as const,
-        message: `acme: ${ZdrCopy.withheld("unattested-provider", { provider: "acme" })}`,
+        // The provider as configured names it ("Server"), not its ID.
+        message: `acme: ${ZdrCopy.withheld("unattested-provider", { provider: "Server" })}`,
       }
       expect(yield* provider.unavailable()).toContainEqual(notice)
       // Choosing one fails before a stream starts, with why; admission refuses it for that reason.
@@ -1675,6 +1679,22 @@ it.instance(
         message: `${planID}: ${ZdrCopy.withheld("codium-unaccepted", { provider: planID })}`,
       })
       expect(yield* provider.zdrRefusal!(codium.providerID, codium.modelID)).toBe("codium-unaccepted")
+      // A model chosen before it was turned on is refused with the same words, whether its SDK is built now or was
+      // built before, naming the provider as configured.
+      const named = ZdrCopy.message("unattested-provider", { provider: "Server" })
+      expect(yield* provider.zdrContext!(acme.providerID, acme.modelID)).toEqual({ provider: "Server" })
+      const died = yield* provider.getLanguage(acmeModel).pipe(Effect.exit)
+      const defect = Exit.isFailure(died) ? Cause.squash(died.cause) : undefined
+      refusedGlobally(defect, "unattested-provider")
+      expect(String(defect)).toBe(`ZdrRouteRefused: ${named}`)
+      const sent = yield* Effect.promise(() =>
+        acmeLanguage.doStream({ prompt: PROMPT }).then(
+          () => undefined,
+          (error: unknown) => error,
+        ),
+      )
+      refusedGlobally(sent, "unattested-provider")
+      expect(String(sent)).toBe(`ZdrRouteRefused: ${named}`)
       // No helper runs on a model it keeps off, nor on Vector Codium: the caller takes the conversation's own model.
       expect(yield* provider.getSmallModel(loop.providerID, loop.modelID)).toBeUndefined()
       expect(yield* provider.getSmallModel(planID)).toBeUndefined()

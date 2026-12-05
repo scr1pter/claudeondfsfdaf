@@ -136,7 +136,10 @@ describe("zero data retention's admission on the session routes", () => {
         expect(answer.status).toBe(400)
         const body = (yield* answer.json) as Record<string, unknown>
         expect(body).toMatchObject({ _tag: "InvalidRequestError", kind: "ZeroDataRetention", field: "model" })
-        expect(body.message).toBe(ZdrCopy.message("unattested-provider", { provider: "acme" }))
+        // The provider as configured names it ("Acme"), not its ID.
+        expect(body.message).toBe(
+          "Not sent: zero data retention is on, and Vector has no record that your agreement with Acme covers zero data retention. Nothing left this computer. Add it in Settings › Zero data retention, or pick a model marked Ready.",
+        )
       }
       const database = yield* Database.Service
       const rows = yield* database.db.select().from(MessageTable).where(eq(MessageTable.session_id, id)).all()

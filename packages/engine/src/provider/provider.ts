@@ -1593,6 +1593,11 @@ export interface Interface {
    */
   readonly zdrRefusal?: (providerID: ProviderV2.ID, modelID: ModelV2.ID) => Effect.Effect<RouteRefusal | undefined>
   /**
+   * What zero data retention's refusal of the model is worded with (ZdrCopy): its provider's name as its owner sees it,
+   * also for a model it keeps off, and what is missing. A provider it cannot find is named by its ID.
+   */
+  readonly zdrContext?: (providerID: ProviderV2.ID, modelID: ModelV2.ID) => Effect.Effect<ZdrCopy.Context>
+  /**
    * Zero data retention's answer for every model the providers list, those it keeps off included, under the agreements
    * in effect. While it is off, each is decided as it would be if it were on, so the settings tab can show what it
    * would keep.
@@ -2618,11 +2623,12 @@ const layer = Layer.effect(
             destinations: () => [...origins(), input instanceof Request ? input.url : String(input)],
             origins: () => originsOf(model, s, envs),
             line: () => lineOf(model, s, envs),
+            ...(provider ? { name: provider.name } : {}),
           })
         const refused = (held: ReviewRoutes.Held, fallback: ReviewRoutes.Refused["refusal"]) =>
           "refusal" in held
             ? new ReviewRoutes.Refused(held.refusal, held.site, held.context)
-            : new ReviewRoutes.Refused(fallback, held.site, { provider: model.providerID })
+            : new ReviewRoutes.Refused(fallback, held.site, { provider: provider?.name ?? model.providerID })
         if (model.providerID === planID) {
           const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible")
           const plan = ModelPlans.createFetch({
@@ -2867,7 +2873,9 @@ const layer = Layer.effect(
               ...(held.web === undefined ? {} : { web: held.web }),
             })
             if ("refusal" in checked)
-              throw new ReviewRoutes.Refused(checked.refusal, held.site, { provider: model.providerID })
+              throw new ReviewRoutes.Refused(checked.refusal, held.site, {
+                provider: provider?.name ?? model.providerID,
+              })
             opts.body = checked.body
             // Every origin the call reaches must be one hold allowed, and a redirect's target is not, so a held call
             // follows none: with Vector Local off, Egress.fetch sends these options as they are.
@@ -3110,7 +3118,9 @@ const layer = Layer.effect(
       // it, for the reason it is kept off: nothing is sent.
       const withheld = vectorRefusal(model.providerID) ?? s.zdr.refusals.get(key)
       if (withheld)
-        return yield* Effect.die(new ReviewRoutes.Refused(withheld, "global", { provider: model.providerID }))
+        return yield* Effect.die(
+          new ReviewRoutes.Refused(withheld, "global", yield* zdrContext(model.providerID, model.id)),
+        )
       const provider = s.providers[model.providerID]
       const cached = s.models.get(key)
       ProcessIsolation.assertExternalValueAllowed(cached)
@@ -3219,6 +3229,17 @@ const layer = Layer.effect(
       return (yield* providerState).zdr.refusals.get(`${providerID}/${modelID}`)
     })
 
+    // While zero data retention is on, the state holds every model's words, those it keeps off included, whose provider
+    // may be gone from the list; otherwise the listed provider names itself.
+    const zdrContext = Effect.fn("Provider.zdrContext")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
+      const s = yield* providerState
+      return (
+        s.zdr.routes.find((route) => route.providerID === providerID && route.modelID === modelID)?.context ?? {
+          provider: s.providers[providerID]?.name ?? providerID,
+        }
+      )
+    })
+
     // The state is built under the policy in effect (providerState), so while zero data retention is on it already
     // holds every model's answer; while it is off, each model listed is decided now, as it would be under the
     // agreements.
@@ -3261,7 +3282,7 @@ const layer = Layer.effect(
             name: model.name,
             ...(refusal ? { refusal } : {}),
             ...(agreement ? { agreement } : {}),
-            context: { provider: id, ...(detail ? { detail } : {}) },
+            context: { provider: item.name, ...(detail ? { detail } : {}) },
           }
         }),
       )
@@ -3557,6 +3578,7 @@ const layer = Layer.effect(
       preconnect,
       origins,
       zdrRefusal,
+      zdrContext,
       zdrRoutes,
       closest,
       getSmallModel,

@@ -212,17 +212,19 @@ test("a prompt naming a model zero data retention refuses is not sent, and says 
   expect(await userMessages(archived.session!)).toHaveLength(1)
 })
 
-test("a refusal names the provider as its owner sees it", async () => {
-  // Repro: with zero data retention on, send a prompt naming office/office-model (a provider named "Office server" in
-  // config, on 192.168.1.50) through POST /session/{id}/prompt_async. The refusal reads "office is on a server on your
-  // network that you haven't added", and GET /zdr's `why` for Anthropic reads "your agreement with anthropic". ZdrCopy
-  // fills {provider} with "the provider's name as the person sees it", but the engine passes the provider ID
-  // (provider.ts decideZdr's context, session/prompt.ts's ZdrCopy.message calls).
-  test.fail(true, "bug: zero data retention refusals name the provider by its ID, not its name")
+test("a refusal names the provider as its owner sees it", async ({ model }) => {
+  // The provider is "Office server" in config, with the ID office: the refusal and the engine's why both use the name.
   const office = await prompt(archived.session!, "office", "office-model", "Ask the office server")
+  expect(office.status).toBe(400)
   expect(office.body.message).toBe(
     "Not sent: zero data retention is on, and Office server is on a server on your network that you haven't added. Nothing left this computer. Add the server in Settings › Zero data retention, or pick a model marked Ready.",
   )
+  const status = await zdr()
+  expect(status.models.find((item) => item.modelID === "office-model")?.why).toBe(
+    "Office server is on a server on your network that you haven't added.",
+  )
+  await model.settle()
+  expect(await model.hits(), "requests that reached the model server").toEqual([])
 })
 
 test("reopening a conversation on a model zero data retention withholds holds Send with the reason", async ({
@@ -462,7 +464,7 @@ type Status = {
   enabled: boolean
   held: string[]
   attested: Record<string, unknown>[]
-  models: { providerID: string; modelID: string; status: string }[]
+  models: { providerID: string; modelID: string; status: string; why?: string }[]
 }
 
 /** Zero data retention as the engine holds it. */

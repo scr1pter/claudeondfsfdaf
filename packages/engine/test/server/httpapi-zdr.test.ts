@@ -218,7 +218,7 @@ describe("the zero data retention API", () => {
       status: "needs-agreement",
       refusal: "unattested-provider",
       short: "Needs your agreement",
-      why: ZdrCopy.why("unattested-provider", { provider: "anthropic" }),
+      why: "Vector has no record that your agreement with Anthropic covers zero data retention.",
       fix: ZdrCopy.COPY["unattested-provider"].fix,
     })
     // Reading it changed nothing.

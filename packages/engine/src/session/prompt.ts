@@ -1900,7 +1900,7 @@ const layer = Layer.effect(
         )
         const refused = decided.find((result) => !result.decision.allowed)
         if (refused && !refused.decision.allowed) {
-          const message = ZdrCopy.message(refused.decision.refusal, { provider: refused.item.providerID })
+          const message = ZdrCopy.message(refused.decision.refusal, yield* zdrContext(provider, refused.item))
           yield* events.publish(Session.Event.Error, {
             sessionID: input.sessionID,
             error: new NamedError.Unknown({ message }).toObject(),
@@ -4856,7 +4856,7 @@ const layer = Layer.effect(
           ? yield* provider.zdrRefusal(taskModel.providerID, taskModel.modelID)
           : undefined
         if (kept) {
-          const message = ZdrCopy.message(kept, { provider: taskModel.providerID })
+          const message = ZdrCopy.message(kept, yield* zdrContext(provider, taskModel))
           yield* events.publish(Session.Event.Error, {
             sessionID: input.sessionID,
             error: new NamedError.Unknown({ message }).toObject(),
@@ -5839,6 +5839,13 @@ export function carriedOf(
   )
   const procedures = found ? parts.filter((part) => SessionMemory.skill(part) !== undefined).length : 0
   return { personal: own.size, documents: cards.size + passages, repository: repository.size + listed + procedures }
+}
+
+// What a zero data retention refusal of the model is worded with: its provider's name as its owner sees it, which a
+// provider it keeps off entirely no longer lists (Provider.zdrContext).
+function zdrContext(provider: Provider.Interface, model: { providerID: ProviderV2.ID; modelID: ModelV2.ID }) {
+  if (!provider.zdrContext) return Effect.succeed({ provider: model.providerID })
+  return provider.zdrContext(model.providerID, model.modelID)
 }
 
 export * as SessionPrompt from "./prompt"

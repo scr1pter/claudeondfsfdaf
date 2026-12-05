@@ -1301,6 +1301,16 @@ describe("ReviewRoutes under zero data retention for this computer", () => {
     }
     expect(hold(undefined)).toEqual(refused)
     expect(hold("ses_globaltestunregistered")).toEqual(refused)
+    // The provider's fetch passes its name, which the refusal is worded with.
+    expect(
+      ReviewRoutes.hold({
+        session: () => undefined,
+        model: anthropic,
+        options: {},
+        destinations: () => ["https://api.anthropic.com/v1/messages"],
+        name: "Anthropic",
+      }),
+    ).toEqual({ ...refused, context: { provider: "Anthropic" } })
     setZdr({ enabled: true, attested: [ANTHROPIC] })
     expect(hold(undefined)).toEqual(ALLOWED)
     expect(hold("ses_globaltestunregistered")).toEqual(ALLOWED)

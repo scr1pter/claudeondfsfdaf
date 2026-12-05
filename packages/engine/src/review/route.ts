@@ -551,6 +551,8 @@ type HoldInput = {
   readonly origins?: () => ZdrOrigins.Resolved
   /** The line the model's requests wait in at a server (Provider.line), which says whether a server passes them on. */
   readonly line?: () => Provider.Line | undefined
+  /** The provider's name as its owner sees it, which a refusal names (ZdrCopy's {provider}); its ID without one. */
+  readonly name?: string
 }
 
 // Zero data retention for this computer: the call decided as admission decides a "zdr" review's model (decide), on
@@ -559,7 +561,7 @@ type HoldInput = {
 function globalHold(input: HoldInput, policy: ZdrPolicy.Info): Held {
   const origins = input.origins?.()
   const context = {
-    provider: input.model.providerID,
+    provider: input.name ?? input.model.providerID,
     ...(origins && "refusal" in origins && origins.detail ? { detail: origins.detail } : {}),
   }
   const plugin =

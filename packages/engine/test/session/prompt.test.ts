@@ -6292,7 +6292,8 @@ it.instance(
       const refused = zdrRefusal(
         yield* prompt.prompt({ sessionID: chat.id, model: acme, noReply: true, parts }).pipe(Effect.exit),
       )
-      expect(refused?.message).toBe(ZdrCopy.message(refused!.code, { provider: "acme" }))
+      // Worded with the provider's name as configured ("Acme"), not its ID.
+      expect(refused?.message).toBe(ZdrCopy.message(refused!.code, { provider: "Acme" }))
       // A subtask part runs a subagent on the model it names, so that model is decided too.
       expect(
         zdrRefusal(
