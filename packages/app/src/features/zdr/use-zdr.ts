@@ -49,6 +49,9 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     /** Zero data retention as the engine holds it, or undefined while unread, unsupported or refused. */
     status: () => read.latest?.data,
     loading: () => read.loading,
+    /** Whether the app knows what zero data retention says: read, refused or failed, or the engine has none. */
+    settled: () =>
+      serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || read.latest !== undefined),
     guest: () => read.latest?.status === 401 || read.latest?.status === 403,
     /** What went wrong reading it, when the engine answered something other than a status or a guest's refusal. */
     failure: () => {

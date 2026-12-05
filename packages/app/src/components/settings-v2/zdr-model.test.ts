@@ -12,6 +12,7 @@ import {
   providerRows,
   readyNow,
   refusalOf,
+  withheld,
 } from "./zdr-model"
 
 const ready = (providerID: string, modelID: string): ZdrModel => ({
@@ -159,6 +160,18 @@ describe("zero data retention in the composer", () => {
     )
     expect(refusalOf(status({ enabled: false }), false, undefined)).toBeUndefined()
     expect(refusalOf(status({ enabled: false }), true, undefined)).toStartWith("Not sent:")
+  })
+
+  test("a saved model it keeps off stays the choice, so Send is held with why; one gone for another reason does not", () => {
+    // A conversation's own model that needs an agreement, or that nothing can admit, free or not.
+    expect(withheld(status(), { providerID: "anthropic", modelID: "claude" })).toBe(true)
+    expect(withheld(status(), { providerID: "vector", modelID: "free-1" })).toBe(true)
+    // Ready, or not decided by the engine (removed from the config, or its provider is gone): not kept.
+    expect(withheld(status(), { providerID: "ollama", modelID: "llama" })).toBe(false)
+    expect(withheld(status(), { providerID: "archive", modelID: "gone" })).toBe(false)
+    // Off, or not read yet: the ordinary "saved model unavailable" fallback applies.
+    expect(withheld(status({ enabled: false }), { providerID: "anthropic", modelID: "claude" })).toBe(false)
+    expect(withheld(undefined, { providerID: "anthropic", modelID: "claude" })).toBe(false)
   })
 
   test("Ready now offers up to three Ready models, never the selected one", () => {

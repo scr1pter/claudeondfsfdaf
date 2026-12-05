@@ -137,6 +137,20 @@ export function refusalOf(
   return message(found)
 }
 
+/**
+ * Zero data retention is on and keeps the model off the engine's list ("not-zdr"): the engine decided it, and it is not
+ * Ready. A saved choice of one stays the choice, so the composer holds Send and says why instead of moving the
+ * conversation to another model. A model the engine did not decide is gone for another reason.
+ */
+export function withheld(status: Pick<ZdrStatus, "enabled" | "models"> | undefined, model: ModelKey) {
+  return (
+    status?.enabled === true &&
+    status.models.some(
+      (item) => item.providerID === model.providerID && item.modelID === model.modelID && item.status !== "ready",
+    )
+  )
+}
+
 /** "Not sent: zero data retention is on, and {why} Nothing left this computer. {fix}" for a model the engine refused. */
 export function message(model: Pick<ZdrModel, "refusal" | "why" | "fix">) {
   if (model.why && model.fix)

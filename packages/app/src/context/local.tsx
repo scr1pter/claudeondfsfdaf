@@ -14,6 +14,8 @@ import { createStore } from "solid-js/store"
 import { useModels } from "@/context/models"
 import { useProviders } from "@/hooks/use-providers"
 import { hostedServer } from "@/features/local/local-model"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
+import { withheld } from "@/components/settings-v2/zdr-model"
 import { Persist, persisted } from "@/utils/persist"
 import {
   cycleModelVariant,
@@ -79,6 +81,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     const providers = useProviders(() => sdk().directory)
     const models = useModels()
     const language = useLanguage()
+    const zdr = useZdrStatus({ directory: () => sdk().directory })
 
     const id = createMemo(() => params.id || undefined)
     // Deep research is a mode of the composer, not an agent to pick: the research lead is left out by name.
@@ -127,7 +130,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
     // A Vector choice stays on the shared allowance, even when the user's own OpenRouter account lists the same model.
     const resolveSelection = (saved: ModelKey) => renamedModel(saved)
 
-    const freeSelection = (model: ModelKey) => isFreeModelRef(model)
+    // A free model, or one zero data retention keeps off the engine's list, stays the choice when the list can't resolve
+    // it: the transport refuses the free model it no longer offers, and the composer holds Send and says why zero data
+    // retention keeps the other off, instead of moving the conversation to another model.
+    const keptSelection = (model: ModelKey) => isFreeModelRef(model) || withheld(zdr.status(), model)
 
     // Saved choices follow a provider rename, so they keep working with their carried-over credential.
     const firstModel = (...items: Array<() => ModelKey | undefined>) => {
@@ -135,7 +141,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         const saved = item()
         if (!saved) continue
         const model = resolveSelection(saved)
-        if (validModel(model) || freeSelection(model)) return model
+        if (validModel(model) || keptSelection(model)) return model
       }
     }
 
@@ -184,13 +190,13 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       if (!configured) return
       const [providerID, ...rest] = configured.split("/")
       const model = resolveSelection({ providerID, modelID: rest.join("/") })
-      if (validModel(model) || freeSelection(model)) return model
+      if (validModel(model) || keptSelection(model)) return model
     }
 
     const recentModel = () => {
       for (const item of models.recent.list()) {
         const model = resolveSelection(item)
-        if (validModel(model) || freeSelection(model)) return model
+        if (validModel(model) || keptSelection(model)) return model
       }
     }
 
@@ -281,8 +287,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       return models.find(item)
     }
 
+    // A model zero data retention keeps off is not unavailable: it stays the choice and the composer's banner says why,
+    // so nothing is said until GET /zdr has answered.
     createEffect(() => {
-      if (!sync().data.provider_ready || !savedReady() || !models.ready()) return
+      if (!sync().data.provider_ready || !savedReady() || !models.ready() || !zdr.settled()) return
       const configured = sync().data.config.model?.split("/")
       const previous = unavailableModel(
         [
@@ -291,7 +299,7 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
           configured ? { providerID: configured[0], modelID: configured.slice(1).join("/") } : undefined,
           ...models.recent.list(),
         ],
-        validModel,
+        (model) => validModel(model) || withheld(zdr.status(), model),
         (providerID) =>
           providers.all().has(providerID) ||
           providerID in (sync().data.config.provider ?? {}) ||
@@ -360,8 +368,8 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       ready: models.ready,
       current,
       /**
-       * The saved choice even when the connected list can't resolve it, such as a free model zero data retention
-       * hides, so the composer can say why it is held.
+       * The saved choice even when the connected list can't resolve it, such as a model zero data retention keeps off,
+       * so the composer can say why it is held.
        */
       selected: currentSelection,
       /** The model server the engine says the current model's requests go to, when someone hosts it. */

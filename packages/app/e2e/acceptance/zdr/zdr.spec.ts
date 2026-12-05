@@ -229,14 +229,8 @@ test("reopening a conversation on a model zero data retention withholds holds Se
   page,
   model,
 }) => {
-  // Repro: with zero data retention off, choose Archive › Mythos Preview (a model that requires retention, on a server
-  // on this computer) and send a prompt. Turn zero data retention on in Settings, then reopen that conversation. The
-  // plan (user story 6) has Send held with the banner "Not sent: zero data retention is on, and this model requires
-  // 30-day data retention. ...". Instead the composer switches the conversation to Test Model, Send stays on, and the
-  // only notice is the generic toast "Saved model unavailable: archive/mythos-preview is unavailable. Vector selected
-  // scripted/test-model. Check its pricing before continuing.", which never says zero data retention is why. The app's
-  // model selection (context/local.tsx, `selected`) keeps a saved choice zero data retention hides only for a free model.
-  test.fail(true, "bug: a conversation's non-free model that zero data retention withholds is silently replaced")
+  // User story 6: the conversation keeps its model, which zero data retention keeps off the engine's list, instead of
+  // moving to another one with the generic "Saved model unavailable" notice; the banner says why and offers a Ready one.
   expect(archived.url, "the first test's conversation on Mythos Preview").toBeDefined()
   await page.goto(archived.url!)
   await waitForIdle(page)
@@ -244,12 +238,18 @@ test("reopening a conversation on a model zero data retention withholds holds Se
   await expect(banner).toContainText(MYTHOS_REFUSAL)
   await expect(banner.getByRole("button", { name: "Use Test Model" })).toBeVisible()
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled()
+  await expect(page.getByText("Saved model unavailable")).toHaveCount(0)
   await composer(page).click()
   await page.keyboard.type("Summarize the archive again")
   await page.keyboard.press("Enter")
   await expect(page.getByText(MYTHOS_REFUSAL).first()).toBeVisible()
   await model.settle()
   expect(await model.hits(), "requests that reached the model server").toEqual([])
+  expect(await userMessages(archived.session!)).toHaveLength(1)
+  // One click moves the conversation to the Ready model the banner offers.
+  await banner.getByRole("button", { name: "Use Test Model" }).click()
+  await expect(banner).toHaveCount(0)
+  await expect(page.locator('[data-action="prompt-model"]').first()).toContainText("Test Model")
 })
 
 test("a Ready model on this computer answers, and the conversation stays under zero data retention", async ({
