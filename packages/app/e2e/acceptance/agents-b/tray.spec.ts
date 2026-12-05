@@ -136,8 +136,8 @@ test("Run scheduled task now runs the next automation and notifies when it is do
 test("Background mode Never quits with the last window when nothing is running, and Always stays resident", async ({
   desktop,
 }) => {
-  // The decision honours the preference, but nothing in Vector can set it: this sets it in the desktop's store as a
-  // setting would (no settings control or IPC channel exists).
+  // Settings > General's Background card saves the preference through the desktop's set-background-mode channel, which
+  // calls setBackgroundModePreference; the stand-in calls it the same way.
   const stand = await desktop.start()
   await stand.call("/background/preference", { value: "always" })
   expect(await stand.call<Closing>("/app/window-all-closed")).toMatchObject({

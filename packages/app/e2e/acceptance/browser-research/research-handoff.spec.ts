@@ -118,13 +118,6 @@ test("the build agent's research tool runs a research lead and gets its cited an
 })
 
 test("the build session offers the Sources tab for the research it delegated", async ({ page, model }) => {
-  test.fail(
-    true,
-    "known: research#Sources tab for research the build agent delegated. Repro: a build session whose research tool " +
-      "ran a research lead; open the side panel (the header's Changes button): no Sources tab, since hasResearch in " +
-      "session-side-panel.tsx counts only the session's own research_* parts and the build session holds only the " +
-      "`research` tool part.",
-  )
   await delegate(page, model)
   await page.getByRole("button", { name: "Toggle review" }).filter({ visible: true }).first().click()
   await expect(page.getByRole("button", { name: "Close review panel" })).toBeVisible()

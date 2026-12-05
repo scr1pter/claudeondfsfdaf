@@ -232,14 +232,10 @@ test("OpenRouter offers its own sign-in and an API key; the key connects it and 
   await restore()
 })
 
-// Known bug (settings-ui#Providers: Disconnect). Repro: start the engine with GCP_PROJECT set (Google Cloud's own
-// variable, which the Vertex loader reads; the catalog's variables for Vertex are GOOGLE_VERTEX_*). Settings > Providers
-// & keys lists "Vertex" with a Custom tag and a Disconnect button. Click Disconnect: the app says "Vertex disconnected /
-// Vertex models are no longer available", but GET /provider still lists google-vertex as connected and the row comes
-// back, because nothing was saved to remove (app src/components/provider-disconnect.ts treats every non-config source
-// as removable; engine src/provider/provider.ts's google-vertex loader autoloads from the variable).
+// GCP_PROJECT (Google Cloud's own variable, which the Vertex loader reads; the catalog's variables for Vertex are
+// GOOGLE_VERTEX_*) connects Vertex with a Custom tag and nothing saved, so Disconnect has nothing to remove and Vertex
+// stays listed: the notice must not say it is gone.
 test("Disconnect on a provider Vector found from the environment does not claim it is gone", async ({ page }) => {
-  test.fail(true, "bug: Disconnect on an autoloaded provider (Vertex from GCP_PROJECT) reports success but it stays connected")
   await restartEngine({ env: { GCP_PROJECT: "acceptance-project" } })
   const before = await providerList()
   expect(before.connected).toContain("google-vertex")
@@ -249,7 +245,7 @@ test("Disconnect on a provider Vector found from the environment does not claim 
   const settings = await openSettings(page, "Providers & keys")
   const row = connectedRow(settings, "Vertex")
   await expect(row).toBeVisible()
-  // A fix may instead offer no Disconnect here, as for a provider from an environment variable the catalog names.
+  // The row may instead offer no Disconnect, as for a provider from an environment variable the catalog names.
   const disconnect = row.getByRole("button", { name: "Disconnect" })
   if ((await disconnect.count()) === 0) return
   await disconnect.click()

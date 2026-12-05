@@ -223,10 +223,6 @@ test("after Vector was closed for days, a daily automation catches up with one r
 })
 
 test("the session an automation opens is named after the automation", async ({ model, desktop }) => {
-  // bug: scheduled-agents.ts opens each run's session with no title, so every automation's session reads "New
-  // session - <time>" and the user cannot tell which automation wrote it. Repro: create an automation titled
-  // "Weekly cleanup", let it run, GET /session/<results[0].sessionId>: title is "New session - ...".
-  test.fail(true, "bug: an automation's session keeps the default title instead of the automation's name")
   const project = await newProject("automations-title")
   const task = token("cleanup")
   await model.queue({ match: task, text: "Cleaned up." })

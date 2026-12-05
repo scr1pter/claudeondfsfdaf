@@ -226,17 +226,13 @@ test.describe("the opt-in shell sandbox", () => {
     expect(result).not.toContain("SECRET-KEY-MATERIAL")
   })
 
-  // Repro: VECTOR_SHELL_SANDBOX=1, a linked worktree of a project (git worktree add), and a bash command there that
-  // runs git add and git commit. The sandbox binds the parent repository's objects and refs read-only, so git fails
-  // with "unable to create temporary file: Read-only file system" and exit code 128, and that raw error is all the model
-  // and the user get. The owner's decision for this preview keeps the parent repository read-only and adds a clear
-  // notice that commits in a linked worktree must run outside the sandbox (packages/engine/src/tool/shell/sandbox.ts,
-  // linkedWorktreeMetadata); the notice is not there yet.
+  // The sandbox binds a linked worktree's shared objects and refs read-only, so git commit there fails with "Read-only
+  // file system"; the parent repository stays read-only on purpose, and the shell tool's result adds a notice that
+  // commits in a linked worktree must run outside the sandbox.
   test("git in a linked worktree inside the sandbox is refused with a notice to commit outside it", async ({
     page,
     model,
   }) => {
-    test.fail(true, "bug: a sandboxed git commit in a linked worktree fails with no notice that says why")
     const main = await newProject("shell-sandbox-git")
     const worktree = `${main}-wt`
     const git = (cwd: string, ...args: string[]) =>

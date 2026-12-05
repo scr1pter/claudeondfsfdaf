@@ -100,11 +100,8 @@ test("each step records its own snapshot and patch, a shell command's changes in
 })
 
 test("undo in a folder without git says that it restores messages only", async ({ page, model }) => {
-  // Known claim state-git#Undo: without git the engine takes no snapshots (snapshot/index.ts enabled() needs vcs
-  // "git"), so undo only removes messages and leaves the agent's files. The decided fix is a notice in the app's
-  // Revert/undo that file undo needs a git folder. Repro: open a folder with no .git, let the agent write a file, run
-  // /undo: the file stays and nothing says so.
-  test.fail(true, "bug: undo in a folder without git leaves the agent's files and does not say that it restores messages only")
+  // Without git the engine takes no snapshots (snapshot/index.ts enabled() needs vcs "git"), so undo only removes
+  // messages and leaves the agent's files; the rolled back messages dock says so.
   const project = await newProject("snapshots-no-git")
   await rm(path.join(project, ".git"), { recursive: true, force: true })
   await twoStepTurn(page, model, project)

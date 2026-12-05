@@ -103,12 +103,13 @@ test("the session header's Status popover lists the configured plugins", async (
   await expect(panel).toContainText("acceptance-broken.js")
 })
 
-// Known claim extensibility#Plugin init-failure reporting: when a plugin's init throws, the engine only logs it (the
-// Session.Event.Error is commented out in plugin/index.ts), so the user is never told.
+// Known claim extensibility#Plugin init-failure reporting: when a plugin's init throws, the engine logs it and publishes
+// a session error "Failed to load plugin <spec>: <message>" (plugin/index.ts publishPluginError), but the app never
+// shows it, so the user is never told.
 // Repro: put a plugin whose default export throws in the `plugin` config, start the engine and open a project: the
 // engine log says "failed to load plugin", the app shows nothing, and the plugin's tools are silently missing.
 test("a configured plugin that fails to start is reported to the user", async ({ page, model }) => {
-  test.fail(true, "bug: a plugin whose init throws is only logged; the app never says it failed")
+  test.fail(true, "bug: the app never says that a plugin whose init throws failed to load")
   const project = await newProject("plugin-broken")
   await openProject(page, project)
   await enterSession(page)
