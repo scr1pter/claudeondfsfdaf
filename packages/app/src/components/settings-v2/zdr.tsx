@@ -244,7 +244,9 @@ export function SettingsZdrV2() {
                           )}
                         </Show>
                       </div>
-                      <p data-slot="local-muted">{row.reason}</p>
+                      <Show when={row.reason}>
+                        <p data-slot="local-muted">{row.reason}</p>
+                      </Show>
                     </div>
                   )}
                 </For>

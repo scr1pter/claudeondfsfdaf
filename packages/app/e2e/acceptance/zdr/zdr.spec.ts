@@ -98,8 +98,15 @@ test("turning zero data retention on in Settings, after adding an agreement", as
   ).toBeVisible()
   await expect(row(pane, "Scripted")).toContainText("Ready")
   await expect(row(pane, "Scripted")).toContainText("Runs on this computer.")
-  await expect(row(pane, "Anthropic")).toContainText("Needs your agreement")
-  await expect(row(pane, "Office server")).toContainText("Needs your agreement")
+  // The badge says "Needs your agreement" once, and the line under it says why.
+  await expect(row(pane, "Anthropic").getByText("Needs your agreement", { exact: true })).toHaveCount(1)
+  await expect(row(pane, "Anthropic")).toContainText(
+    "Vector has no record that your agreement with Anthropic covers zero data retention.",
+  )
+  await expect(row(pane, "Office server").getByText("Needs your agreement", { exact: true })).toHaveCount(1)
+  await expect(row(pane, "Office server")).toContainText(
+    "Office server is on a server on your network that you haven't added.",
+  )
   await expect(row(pane, "Archive")).toContainText("Not available")
   await expect(row(pane, "Archive")).toContainText("Requires retention")
 

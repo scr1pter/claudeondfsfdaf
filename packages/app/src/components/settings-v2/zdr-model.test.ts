@@ -81,7 +81,13 @@ describe("zero data retention settings", () => {
     const rows = providerRows(status(), (id) => ({ ollama: "Ollama", vector: "Vector", anthropic: "Anthropic" })[id]!)
     expect(rows.map((row) => [row.id, row.tag, row.reason, row.agreement])).toEqual([
       ["ollama", "ready", "Runs on this computer.", false],
-      ["anthropic", "needs-agreement", "Needs your agreement", true],
+      // The badge says "Needs your agreement", so the line under it says why instead of saying it again.
+      [
+        "anthropic",
+        "needs-agreement",
+        "Vector has no record that your agreement with Anthropic covers zero data retention.",
+        true,
+      ],
       ["vector", "not-available", "Free model", false],
     ])
     const attested = providerRows(
@@ -103,6 +109,13 @@ describe("zero data retention settings", () => {
     )
     expect(refused[0]).toMatchObject({ tag: "needs-agreement", agreement: true, host: "192.168.1.50" })
     expect(refused[0]!.attested).toBeUndefined()
+    // Its why, from the engine, says what the badge does not; without one, the badge says it alone.
+    expect(refused[0]!.reason).toBe("")
+    const why = providerRows(
+      status({ models: [{ ...lan, why: "office is on a server on your network that you haven't added." }] }),
+      () => "Ollama",
+    )
+    expect(why[0]!.reason).toBe("Office is on a server on your network that you haven't added.")
     // Ready by the host's agreement: it says so, and Remove takes away that agreement, not the provider's.
     const admitted = providerRows(
       status({

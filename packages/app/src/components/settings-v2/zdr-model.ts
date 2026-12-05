@@ -69,8 +69,9 @@ export type ProviderRow = {
 
 /**
  * One row per provider. A provider with a Ready model is Ready; else one an agreement could admit needs it; else nothing
- * can. Its reason is the short word for its first refused model, or what makes it Ready. Its agreement is the one the
- * engine says admits it, or would: a server on your network is named by its host.
+ * can. Its reason is the short word for its first refused model, or what makes it Ready. A short word the tag already
+ * says ("Needs your agreement") gives way to the engine's why, so the row never says it twice. Its agreement is the one
+ * the engine says admits it, or would: a server on your network is named by its host.
  */
 export function providerRows(status: Pick<ZdrStatus, "models" | "attested">, name: (id: string) => string) {
   const byProvider = Map.groupBy(status.models, (model) => model.providerID)
@@ -85,6 +86,8 @@ export function providerRows(status: Pick<ZdrStatus, "models" | "attested">, nam
           ? "needs-agreement"
           : "not-available"
       const refused = models.find((model) => model.status === tag && model.refusal)
+      const short = refused?.short ?? (refused?.refusal ? ZdrCopy.short(refused.refusal) : TAG[tag])
+      const why = refused?.why ?? ""
       return {
         id,
         name: name(id),
@@ -94,7 +97,9 @@ export function providerRows(status: Pick<ZdrStatus, "models" | "attested">, nam
             ? attested
               ? `Your agreement${attested.attestedAt ? `, added ${attested.attestedAt}` : ""}.`
               : "Runs on this computer."
-            : (refused?.short ?? (refused?.refusal ? ZdrCopy.short(refused.refusal) : TAG[tag])),
+            : short === TAG[tag]
+              ? why.charAt(0).toUpperCase() + why.slice(1)
+              : short,
         ...(attested ? { attested } : {}),
         agreement: !attested && tag === "needs-agreement",
         ...(host ? { host } : {}),
