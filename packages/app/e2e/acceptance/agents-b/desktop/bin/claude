@@ -1,0 +1,19 @@
+#!/bin/sh
+# A stand-in for Claude Code's command line, as Vector calls it: --version, `auth status`, and a headless run that
+# prints stream-json, fresh or resuming its one conversation. Every call is logged, one argument per line, to
+# $AGENTS_B_DESKTOP_STATE/cli.log.
+log="$AGENTS_B_DESKTOP_STATE/cli.log"
+{
+  echo "--- claude cwd=$(pwd)"
+  for arg in "$@"; do echo "arg: $arg"; done
+} >>"$log"
+case "$1" in
+  --version) echo "2.1.215 (Claude Code)"; exit 0 ;;
+  auth) echo '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0 ;;
+esac
+reply="Fake Claude Code wrote claude-note.txt."
+[ "$1" = "--resume" ] && reply="Fake Claude Code continued session $2."
+echo "$reply" >>claude-note.txt
+echo '{"type":"system","subtype":"init","session_id":"fake-claude-session-1","model":"fake"}'
+echo "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_1\",\"content\":[{\"type\":\"text\",\"text\":\"$reply\"}]},\"session_id\":\"fake-claude-session-1\"}"
+echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$reply\",\"session_id\":\"fake-claude-session-1\"}"
