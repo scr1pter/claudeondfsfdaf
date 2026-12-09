@@ -72,8 +72,10 @@ export type Filter = {
 
 export type LogOptions = { readonly directory: string; readonly retainDays?: number }
 
+// Request and body types here avoid the DOM lib's RequestInfo and BodyInit names: packages that typecheck this file
+// without the DOM lib, such as cloud, don't have them.
 /** The fetch a labelled request's hops go through. */
-export type Send = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+export type Send = (input: string | URL | globalThis.Request, init?: RequestInit) => Promise<Response>
 
 /** One download of a source (`download`): whether a one-time grant answered one of its asks, and whether it is open. */
 export type Download = { readonly source: string; granted: boolean; open: boolean }
@@ -212,7 +214,7 @@ function join() {
   if (state.channel) return
   const channel = new BroadcastChannel(CHANNEL)
   ;(channel as { unref?: () => void }).unref?.()
-  channel.onmessage = (event: MessageEvent<Message>) => receive(event.data)
+  channel.onmessage = (event: { data: Message }) => receive(event.data)
   state.channel = channel
   post({ kind: "ask" })
 }
@@ -381,7 +383,7 @@ export function checking<T>(source: string, origin: string | URL, run: () => Pro
  */
 export async function fetch(
   source: string,
-  input: RequestInfo | URL,
+  input: string | URL | globalThis.Request,
   init: FetchInit = {},
   send: Send = (target, options) => globalThis.fetch(target, options),
 ): Promise<Response> {
@@ -690,7 +692,7 @@ function proxyRefusal(url: URL): LocalPolicy.Verdict {
 }
 
 // A body's size in bytes when it is known without reading it: text, bytes, a Blob or form fields.
-function bodySize(body: BodyInit | null | undefined) {
+function bodySize(body: RequestInit["body"]) {
   if (typeof body === "string") return Buffer.byteLength(body)
   if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body.byteLength
   if (body instanceof Blob) return body.size
@@ -745,7 +747,7 @@ export interface Interface {
   readonly decide: (request: Request) => Effect.Effect<Decided>
   readonly fetch: (
     source: string,
-    input: RequestInfo | URL,
+    input: string | URL | globalThis.Request,
     init?: FetchInit,
   ) => Effect.Effect<Response, EgressGuard.EgressBlocked | Error>
   readonly grant: (source: string, options?: { readonly once: boolean }) => Effect.Effect<void>
