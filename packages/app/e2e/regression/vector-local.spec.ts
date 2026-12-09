@@ -184,6 +184,20 @@ async function setup(
     /\/local\/detect(?:\?|$)/,
     owner(() => [server]),
   )
+  // This computer's memory, which the wizard reads once Add has added a server found on it. 20 GB holds qwen3:30b but
+  // not qwen3:8b beside it, so titles and summaries keep the larger model.
+  await page.route(
+    /\/local\/recommend(?:\?|$)/,
+    owner(() => ({
+      hardware: { summary: "24 GB unified memory", kind: "unified", total: 24e9, usable: 20e9 },
+      tier: "24gb",
+      summary: "",
+      label: "",
+      date: "2026-10-23",
+      roles: {},
+      alternatives: [],
+    })),
+  )
   await page.route(/\/local\/servers(?:\?|$)/, async (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>
     state.servers.push(body)
