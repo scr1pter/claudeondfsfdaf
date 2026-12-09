@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
-import { access, readFile, readdir } from "node:fs/promises"
-import { dirname, extname, join } from "node:path"
+import { access, readFile, readdir, stat } from "node:fs/promises"
+import { delimiter, dirname, extname, join } from "node:path"
 import util from "node:util"
 
 const execFilePromise = util.promisify(execFile)
@@ -11,14 +11,30 @@ const exists = (path: string) =>
     .catch(() => false)
 
 export function checkAppExists(appName: string) {
-  if (process.platform === "win32") return true
-  if (process.platform === "linux") return true
+  // Only an app that "open-path" can launch: on Windows a resolved .exe, on Linux an executable on PATH.
+  if (process.platform === "win32") return resolveWindowsAppPath(appName).then((path) => /\.exe$/i.test(path ?? ""))
+  if (process.platform === "linux") return onPath(appName)
   return checkMacosApp(appName)
 }
 
 export function resolveAppPath(appName: string) {
   if (process.platform !== "win32") return appName
   return resolveWindowsAppPath(appName)
+}
+
+async function onPath(command: string) {
+  const found = await Promise.all(
+    (process.env.PATH ?? "")
+      .split(delimiter)
+      .filter(Boolean)
+      .map((directory) =>
+        stat(join(directory, command)).then(
+          (info) => info.isFile() && (info.mode & 0o111) !== 0,
+          () => false,
+        ),
+      ),
+  )
+  return found.includes(true)
 }
 
 async function checkMacosApp(appName: string) {

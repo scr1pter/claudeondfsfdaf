@@ -707,7 +707,7 @@ export function CloudWorkspaces() {
                       <p className="cw-muted cw-padding">
                         {workspace.state === "running"
                           ? "Your saved chats will appear here."
-                          : "Start the workspace to open its chats."}
+                          : idleWorkspace(workspace.state).chats}
                       </p>
                     )}
                   </div>
@@ -863,7 +863,7 @@ export function CloudWorkspaces() {
                             Pause
                           </button>
                         ) : (
-                          workspace.state !== "creating" && (
+                          idleWorkspace(workspace.state).start && (
                             <button
                               className="cw-primary"
                               type="button"
@@ -988,18 +988,8 @@ export function CloudWorkspaces() {
                     {workspace.state !== "running" ? (
                       <div className="cw-empty">
                         <Cloud size={30} />
-                        <h2>
-                          {workspace.state === "creating"
-                            ? "Preparing your workspace…"
-                            : workspace.state === "stopped"
-                              ? "Your workspace is paused."
-                              : "The workspace needs attention."}
-                        </h2>
-                        <p>
-                          {workspace.state === "creating"
-                            ? "Your repository is being prepared. This page will update when it is ready."
-                            : "Start the workspace to load its saved chats and continue coding."}
-                        </p>
+                        <h2>{idleWorkspace(workspace.state).heading}</h2>
+                        <p>{idleWorkspace(workspace.state).detail}</p>
                       </div>
                     ) : (
                       <>
@@ -1348,6 +1338,33 @@ function Question(props: {
       </div>
     </form>
   )
+}
+
+/**
+ * What a workspace that is not running shows, and whether it offers Start. The host refuses to start a workspace whose
+ * setup failed ("error"): deleting it and creating a new one is the only way on, so that is what the console says.
+ */
+export function idleWorkspace(state: CloudWorkspace["state"]) {
+  if (state === "error")
+    return {
+      start: false,
+      heading: "Setup did not finish.",
+      detail: "Delete this workspace and create a new one.",
+      chats: "Delete this workspace and create a new one.",
+    }
+  if (state === "creating")
+    return {
+      start: false,
+      heading: "Preparing your workspace…",
+      detail: "Your repository is being prepared. This page will update when it is ready.",
+      chats: "Start the workspace to open its chats.",
+    }
+  return {
+    start: true,
+    heading: "Your workspace is paused.",
+    detail: "Start the workspace to load its saved chats and continue coding.",
+    chats: "Start the workspace to open its chats.",
+  }
 }
 
 function modelKey(model?: CloudModel) {

@@ -783,3 +783,65 @@ test("the host's whole-number usage passes through, a workspace without it still
   state.override = { workspace: { ...workspace, usage: { model: 25, time: 0, modelCalls: 1 } } }
   expect((await send({ body: { action: "stop", workspaceId: WORKSPACE } })).status).toBe(503)
 })
+
+// The host's refusals carry fixed guidance written in packages/cloud-workspaces/src/service.ts that says what to do next,
+// such as deleting a workspace whose setup failed. The gateway passes that guidance on for the codes it knows, and keeps
+// any other refusal generic: an unknown code or a message that is not text. The next test covers a 5xx and a not-found.
+test("the host's guidance for a refused request reaches the browser for the codes the gateway knows", async () => {
+  for (const [status, code, message] of [
+    [409, "WORKSPACE_NOT_READY", "This workspace did not finish setup. Delete it and create a new workspace."],
+    [409, "WORKSPACE_STOPPED", "Start this workspace to continue its chats."],
+    [409, "WORKSPACE_LIMIT_REACHED", "Your cloud workspace preview limit has been reached."],
+    [
+      409,
+      "GITHUB_PUBLICATION_FAILED",
+      "GitHub refused this token. Use a token that can push a branch and open a pull request in this repository.",
+    ],
+    [403, "ACCOUNT_CLOSED", "This account's cloud workspaces are closed."],
+  ] as const) {
+    state.upstreamStatus = status
+    state.override = { error: { code, message } }
+    const result = await send({ body: { action: "start", workspaceId: WORKSPACE } })
+    expect({ status: result.status, body: result.body }).toEqual({ status, body: { error: { code, message } } })
+  }
+  state.upstreamStatus = 409
+  state.override = { error: { code: "UNLISTED_CODE", message: "fixture-private-detail" } }
+  const unknown = await send({ body: { action: "start", workspaceId: WORKSPACE } })
+  expect(unknown.status).toBe(409)
+  expect(JSON.stringify(unknown.body)).not.toContain("fixture-private")
+  state.override = { error: { code: "WORKSPACE_NOT_READY", message: { private: "fixture-private-detail" } } }
+  const malformed = await send({ body: { action: "start", workspaceId: WORKSPACE } })
+  expect(malformed.status).toBe(409)
+  expect(JSON.stringify(malformed.body)).not.toContain("fixture-private")
+})
+
+// The host answers 502 with ENGINE_REQUEST_FAILED when a workspace's engine fails, and 404 with MODEL_UNAVAILABLE, both
+// codes the gateway passes on from a refusal. A 5xx or a not-found body is still never read, whatever code it carries.
+test("a known code in a host 5xx or not-found answer keeps the generic message", async () => {
+  for (const [status, code] of [
+    [500, "WORKSPACE_NOT_READY"],
+    [502, "ENGINE_REQUEST_FAILED"],
+    [503, "WORKSPACE_BUSY"],
+    [404, "MODEL_UNAVAILABLE"],
+  ] as const) {
+    state.upstreamStatus = status
+    state.override = { error: { code, message: "fixture-private-detail" } }
+    const result = await send({ body: { action: "start", workspaceId: WORKSPACE } })
+    expect({ status: result.status, body: result.body }).toEqual(
+      status === 404
+        ? {
+            status: 404,
+            body: { error: { code: "WORKSPACE_NOT_FOUND", message: "This workspace could not be found." } },
+          }
+        : {
+            status: 503,
+            body: {
+              error: {
+                code: "WORKSPACE_SERVICE_UNAVAILABLE",
+                message: "Cloud workspaces are temporarily unavailable. Please try again.",
+              },
+            },
+          },
+    )
+  }
+})

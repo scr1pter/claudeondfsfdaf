@@ -31,6 +31,7 @@ import { SyncApi } from "./groups/sync"
 import { TuiApi } from "./groups/tui"
 import { WorkspaceApi } from "./groups/workspace"
 import { makeApi } from "@vectordevai/protocol/api"
+import { makeEventSchema } from "@vectordevai/protocol/groups/event"
 import { LocationMiddleware } from "@vectordevai/server/location"
 import { SessionLocationMiddleware } from "@vectordevai/server/middleware/session-location"
 import { GlobalApi } from "./groups/global"
@@ -51,6 +52,12 @@ const EventSchema = Schema.Union([
     .toArray(),
   InstanceDisposed,
 ]).annotate({ identifier: "Event" })
+
+// What GET /api/event sends from this engine: the latest version of every event it publishes, as ServerApi documents
+// them. Picked from the manifest's list rather than read from Latest's map, so each entry keeps its own schema type.
+export const ServerEventSchema = makeEventSchema(
+  EventManifest.Definitions.filter((definition) => EventManifest.Latest.get(definition.type) === definition),
+)
 
 export const ServerApi = makeApi({
   definitions: EventManifest.Latest.values().toArray(),

@@ -85,8 +85,15 @@ describe("browser bridge input", () => {
         ref: "ref_2",
         expectOrigin: "https://shop.example.com",
         expectLabel: "Pay now",
+        expectNames: ["✓", "Pay now"],
+        expectCookieBanner: false,
       }),
-    ).toMatchObject({ expectOrigin: "https://shop.example.com", expectLabel: "Pay now" })
+    ).toMatchObject({
+      expectOrigin: "https://shop.example.com",
+      expectLabel: "Pay now",
+      expectNames: ["✓", "Pay now"],
+      expectCookieBanner: false,
+    })
     for (const command of ["switchTab", "closeTab"])
       expect(parseBrowserAgentInput({ contextId: "ses_1", command, tabId: "tab_12" })).toMatchObject({
         command,
@@ -117,6 +124,13 @@ describe("browser bridge input", () => {
     expect(() =>
       parseBrowserAgentInput({ contextId: "ses_1", command: "click", selector: "#a", expectLabel: "x".repeat(301) }),
     ).toThrow("Invalid browser expectLabel.")
+    for (const expectNames of ["Pay now", Array(301).fill("a"), ["x".repeat(301)], [7]])
+      expect(() =>
+        parseBrowserAgentInput({ contextId: "ses_1", command: "click", selector: "#a", expectNames }),
+      ).toThrow("Invalid browser expectNames.")
+    expect(() =>
+      parseBrowserAgentInput({ contextId: "ses_1", command: "click", selector: "#a", expectCookieBanner: "yes" }),
+    ).toThrow("Invalid browser expectCookieBanner.")
     expect(() =>
       parseBrowserAgentInput({ contextId: "ses_1", command: "click", selector: "#a", settle: "no" }),
     ).toThrow("Invalid browser settle.")

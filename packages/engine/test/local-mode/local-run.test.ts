@@ -1926,6 +1926,13 @@ describe("Vector's own installs under Vector Local", () => {
       setLocal({ enabled: true })
       expect(await Gopls.spawn(dir, {} as never, flags)).toBeUndefined()
       expect(await Bun.file(ran).exists()).toBe(false)
+      // Allowed once, as POST /local/grant does: the installer runs once, and the next install asks again.
+      Egress.grant("lsp-install", { once: true })
+      await Gopls.spawn(dir, {} as never, flags)
+      await Gopls.spawn(dir, {} as never, flags)
+      expect((await Bun.file(ran).text()).trim().split("\n")).toHaveLength(1)
+      expect(Egress.granted("lsp-install")).toBe(false)
+      await rm(ran, { force: true })
       // Allowed with Web access Ask: the installer runs.
       setLocal({ enabled: true, allow: [allowed] })
       await Gopls.spawn(dir, {} as never, flags)

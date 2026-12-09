@@ -106,8 +106,9 @@ import { lazy } from "@/util/lazy"
 import { CorsConfig, isAllowedCorsOrigin, type CorsOptions } from "@vectordevai/server/cors"
 import { serveUIEffect } from "@/server/shared/ui"
 import { ServerAuth } from "@/server/auth"
-import { InstanceHttpApi, RootHttpApi } from "./api"
+import { InstanceHttpApi, RootHttpApi, ServerEventSchema } from "./api"
 import { Api } from "@vectordevai/server/api"
+import { EventSchema } from "@vectordevai/server/event-schema"
 import { PublicApi } from "./public"
 import {
   authorizationLayer,
@@ -233,6 +234,7 @@ const instanceRoutes = instanceApiRoutes.pipe(
 )
 const serverRoutes = HttpApiBuilder.layer(Api).pipe(
   Layer.provide(handlers),
+  Layer.provide(Layer.succeed(EventSchema)(ServerEventSchema)),
   Layer.provide(PluginPtyEnvironment.layer),
   Layer.provide([serverHttpApiAuthLayer, v2SchemaErrorLayer]),
 )

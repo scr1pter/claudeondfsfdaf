@@ -54,8 +54,9 @@ export const GlobTool = Tool.define(
 
           const limit = 100
           // One over the limit distinguishes "exactly limit files matched" from
-          // "more than we are showing"; only the first limit are reported.
-          const files = yield* ripgrep.glob({ cwd: search, pattern: params.pattern, limit: limit + 1 })
+          // "more than we are showing"; only the first limit are reported. Hidden folders such as .github are
+          // searched, as grep searches them; ripgrep.glob always leaves .git out.
+          const files = yield* ripgrep.glob({ cwd: search, pattern: params.pattern, limit: limit + 1, hidden: true })
           // Preserve the existing glob ask; filtering reports hard read denials
           // without granting an ask or changing ordinary non-review listings.
           const admitted = yield* filterReadListing(ctx, ins.worktree, files, (file) => path.resolve(search, file.path))

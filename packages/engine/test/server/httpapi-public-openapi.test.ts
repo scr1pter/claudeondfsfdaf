@@ -342,6 +342,7 @@ describe("PublicApi OpenAPI v2 errors", () => {
       ["post", "/session/{sessionID}/revert", ["SessionBusyError", "ConflictError"]],
       ["post", "/session/{sessionID}/unrevert", ["SessionBusyError", "ConflictError"]],
       ["delete", "/session/{sessionID}/message/{messageID}", ["SessionBusyError"]],
+      ["delete", "/session/{sessionID}/message/{messageID}/part/{partID}", ["SessionBusyError"]],
     ] as const) {
       expect(componentNames(spec.paths[path]?.[method]?.responses?.["409"]).sort()).toEqual([...expected].sort())
     }

@@ -23,6 +23,7 @@ import {
   type SupabaseContext,
   type SupabaseOptions,
 } from "./cloud-supabase-api"
+import { cloudFetch } from "./cloud-fetch"
 
 // The database side of a linked Supabase project beyond applying migrations:
 // what is applied, writing a new migration, rolling the latest one back with
@@ -126,7 +127,7 @@ export async function migrationStatus(
 ) {
   const report = await applyCloudMigrations(
     { projectPath: input.projectPath, taskId: input.taskId, directory: input.directory, dryRun: true },
-    options.request ?? fetch,
+    options.request ?? cloudFetch,
   )
   if (!report.ok || !report.migrations) return report
   const discovery = await discoverMigrations(input.directory)

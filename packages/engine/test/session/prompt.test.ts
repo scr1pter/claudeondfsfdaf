@@ -4642,6 +4642,8 @@ noLLMServer.instance(
 
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) {
+        // A failure the HTTP routes answer with its message, not a defect they report as a server error.
+        expect(exit.cause.reasons.some(Cause.isFailReason)).toBe(true)
         const err = Cause.squash(exit.cause)
         expect(err).not.toBeInstanceOf(TypeError)
         expect(NamedError.Unknown.isInstance(err)).toBe(true)
@@ -4762,6 +4764,7 @@ noLLMServer.instance(
 
       expect(Exit.isFailure(exit)).toBe(true)
       if (Exit.isFailure(exit)) {
+        expect(exit.cause.reasons.some(Cause.isFailReason)).toBe(true)
         const err = Cause.squash(exit.cause)
         expect(err).not.toBeInstanceOf(TypeError)
         expect(NamedError.Unknown.isInstance(err)).toBe(true)
@@ -4770,6 +4773,44 @@ noLLMServer.instance(
           expect(err.data.message).toContain("init")
         }
       }
+    }),
+  30_000,
+)
+
+// This harness's MCP servers answer every resource read with nothing.
+noLLMServer.instance(
+  "an MCP resource that reads as nothing is saved as a failed read",
+  () =>
+    Effect.gen(function* () {
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      const session = yield* sessions.create({})
+      const result = yield* prompt.prompt({
+        sessionID: session.id,
+        noReply: true,
+        parts: [
+          { type: "text", text: "summarize @notes" },
+          {
+            type: "file",
+            mime: "text/plain",
+            filename: "notes",
+            url: "docs://notes",
+            source: {
+              type: "resource",
+              clientName: "docs",
+              uri: "docs://notes",
+              text: { value: "@notes", start: 10, end: 16 },
+            },
+          },
+        ],
+      })
+
+      expect(result.parts.map((part) => (part.type === "text" ? part.text : part.type))).toEqual([
+        "summarize @notes",
+        "Reading MCP resource: notes (docs://notes)",
+        "Failed to read MCP resource notes: Resource not found: docs/docs://notes",
+      ])
+      expect(yield* sessions.messages({ sessionID: session.id })).toHaveLength(1)
     }),
   30_000,
 )

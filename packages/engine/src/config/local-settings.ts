@@ -328,6 +328,8 @@ function allowProblem(request: {
     return `${source.id} sends your work outside the servers you listed, so Vector Local keeps it off.`
   if (source.local === "not-covered")
     return `${source.id} is not a request Vector makes itself, so there is nothing for Vector Local to allow.`
+  if (source.purpose === "updates")
+    return "Vector Local keeps automatic update checks off whatever you allow. A check you start asks each time, and a company mirror is allowed."
   if (!request.reason.trim()) return `Say why you allow ${source.id}; Vector Local shows the reason beside it.`
   if (request.reason.length > 500) return "Keep the reason under 500 characters."
   const host = (request.hosts ?? []).find((item) => !HOST_PATTERN.test(item.trim()))
@@ -432,7 +434,13 @@ export async function check(input: {
       enabled: false,
       result: "off",
       rows: [
-        { layer: "switch", status: "warn", title: "Vector Local is off", detail: "Turn it on with vector local on." },
+        // Shared by the terminal, the TUI and the app, so it names no one place to turn it on.
+        {
+          layer: "switch",
+          status: "warn",
+          title: "Vector Local is off",
+          detail: "Nothing is enforced while it is off.",
+        },
       ],
     }
   const held = Config.localPending()

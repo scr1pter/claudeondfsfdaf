@@ -650,7 +650,7 @@ export type FirstRunHold = ReturnType<typeof createFirstRunHold>
  */
 export function createFirstRunHold(held: boolean) {
   const answered = Promise.withResolvers<void>()
-  const status = { held }
+  const status: { held: boolean; check?: () => Promise<void> } = { held }
   if (!held) answered.resolve()
   return {
     held: () => status.held,
@@ -661,6 +661,12 @@ export function createFirstRunHold(held: boolean) {
       status.held = false
       answered.resolve()
       return true
+    },
+    /** Asks now whether the person has answered, when something watches the hold (`watchFirstRun`). */
+    check: () => status.check?.() ?? Promise.resolve(),
+    /** What `check` asks with, set by `watchFirstRun` while it watches. */
+    watch(check: (() => Promise<void>) | undefined) {
+      status.check = check
     },
   }
 }
@@ -738,7 +744,8 @@ export function firstRun() {
 /**
  * While the hold holds, asks every 15 seconds whether the person has chosen how to run models: a model connected (an
  * API key, a model server, or free models after signing in to Vector), or Vector Local turned on. It never gives up on
- * its own. Returns the function that stops asking.
+ * its own. `hold.check()` asks at once in between (a send, Vector Local changing), joining an ask already under way.
+ * Returns the function that stops asking.
  */
 export function watchFirstRun(
   hold: FirstRunHold,
@@ -747,8 +754,11 @@ export function watchFirstRun(
     readonly interval?: number
   },
 ) {
-  const status: { timer?: ReturnType<typeof setTimeout>; stopped: boolean } = { stopped: false }
-  const check = async () => {
+  const status: { timer?: ReturnType<typeof setTimeout>; stopped: boolean; asking?: Promise<void> } = {
+    stopped: false,
+  }
+  const ask = async () => {
+    clearTimeout(status.timer)
     status.timer = undefined
     if (status.stopped || !hold.held()) return
     if (await input.answered().catch(() => false)) return void hold.answer()
@@ -756,10 +766,16 @@ export function watchFirstRun(
     status.timer = setTimeout(() => void check(), input.interval ?? FIRST_RUN_CHECK)
     status.timer.unref?.()
   }
+  const check = () =>
+    (status.asking ??= ask().finally(() => {
+      status.asking = undefined
+    }))
+  hold.watch(check)
   void check()
   return () => {
     status.stopped = true
     clearTimeout(status.timer)
+    hold.watch(undefined)
   }
 }
 
@@ -857,6 +873,20 @@ export function duringUpdateCheck<T>(
   run: () => Promise<T>,
 ) {
   return egressFilter.allowing(fromPartition(UPDATER, UPDATER_OPTIONS), origins, run)
+}
+
+/**
+ * Vector Local as the app's windows ask for it. While the first run holds, it first asks whether the person has
+ * answered, so a send right after connecting a model, signing in or turning Vector Local on is not refused until the
+ * next 15-second check. It waits for that answer at most `wait` ms; an engine that is slow to answer leaves the hold.
+ */
+export async function checkedDesktopLocalStatus(wait = 3_000) {
+  if (state.hold.held()) {
+    const timer = Promise.withResolvers<void>()
+    const timeout = setTimeout(timer.resolve, wait)
+    await Promise.race([state.hold.check(), timer.promise]).finally(() => clearTimeout(timeout))
+  }
+  return desktopLocalStatus()
 }
 
 /** Vector Local as the app's windows see it. */

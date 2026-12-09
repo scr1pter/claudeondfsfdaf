@@ -6,7 +6,7 @@ import { Switch } from "@vectordevai/ui/v2/switch-v2"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useGlobal } from "@/context/global"
-import { useServer } from "@/context/server"
+import { ServerConnection, useServer } from "@/context/server"
 import { usePlatform } from "@/context/platform"
 import { sessionHref } from "@/utils/session-route"
 import { LocalMemoryPanel } from "@/features/memory/local-memory-panel"
@@ -48,6 +48,7 @@ import {
   originLabel,
   pinnable,
   rejectable,
+  remoteMemoryFile,
   savedNotice,
   summary,
   undoable,
@@ -138,22 +139,26 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
     setNotice(message)
   }
   // Every change goes through the engine, which applies the same checks to the user's edits as to the agent's. What
-  // the page says afterwards can depend on what the engine answered.
+  // the page says afterwards can depend on what the engine answered, and whether it took the change.
   const act = async <T,>(
     run: (current: VectorClient) => Promise<{ error?: unknown; data?: T }>,
     done: string | ((data: T | undefined) => string),
   ) => {
     const current = client()
-    if (!current) return
+    if (!current) return false
     const result = await run(current).catch((cause: unknown) => ({ error: cause, data: undefined }))
     if (result.error) {
       setNotice("")
       setError(errorMessage(result.error))
-      return
+      return false
     }
     say(typeof done === "string" ? done : done(result.data))
     refresh()
+    return true
   }
+  // The desktop's file panel edits this computer's MEMORY.md, which only the built-in server reads. Any other server,
+  // a localhost `vector serve` included, reads the one in its own config folder.
+  const localMemoryFile = () => !server.current || ServerConnection.builtin(server.current)
 
   const entries = (): readonly MemoryEntryView[] => list.latest?.entries ?? []
   const files = (): MemoryFiles | undefined => list.latest?.files
@@ -166,9 +171,10 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
           <h2 class="settings-v2-page-title">What Vector remembers</h2>
           <p class="settings-v2-page-subtitle">
             The rules you and your team wrote, what you told Vector about yourself, what it learned while working, and
-            the documents you gave it. It is stored locally by default. Features you choose can send selected context
-            to your model, an owner-started GitHub run, or an encrypted backup when those features are available. A request carries your rules and only the
-            memory that bears on it, so memory saves tokens instead of adding them, and a greeting carries none.
+            the documents you gave it. It is stored locally by default. Features you choose can send selected context to
+            your model, an owner-started GitHub run, or an encrypted backup when those features are available. A request
+            carries your rules and only the memory that bears on it, so memory saves tokens instead of adding them, and
+            a greeting carries none.
           </p>
         </div>
       </div>
@@ -236,8 +242,13 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
       </Show>
 
       <Show when={tab() === "memory"}>
-        <SettingsMemoryBrain client={client} directory={directory()} settings={settings.latest}
-          onSettings={(next) => setSettings(next)} onReview={() => setTab("documents")} />
+        <SettingsMemoryBrain
+          client={client}
+          directory={directory()}
+          settings={settings.latest}
+          onSettings={(next) => setSettings(next)}
+          onReview={() => setTab("documents")}
+        />
         <div class="settings-v2-card settings-v2-card--wide">
           <div class="settings-v2-card-head">
             <div class="settings-v2-card-copy">
@@ -388,7 +399,21 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
         </div>
 
         <Show when={scope() === "personal"}>
-          <LocalMemoryPanel />
+          <Show
+            when={localMemoryFile()}
+            fallback={
+              <div class="settings-v2-card settings-v2-card--wide">
+                <div class="settings-v2-card-head">
+                  <div class="settings-v2-card-copy">
+                    <h3 class="settings-v2-card-title">Your memory file</h3>
+                    <p class="settings-v2-card-description">{remoteMemoryFile(files()?.memory)}</p>
+                  </div>
+                </div>
+              </div>
+            }
+          >
+            <LocalMemoryPanel />
+          </Show>
         </Show>
 
         <TransferCard
@@ -409,7 +434,7 @@ export function SettingsMemoryV2(props: { repositoryPath?: string; sessionDirect
 
 function RecentlyLearned(props: {
   entries: readonly MemoryEntryView[]
-  act: (run: (current: VectorClient) => Promise<{ error?: unknown }>, done: string) => Promise<void>
+  act: (run: (current: VectorClient) => Promise<{ error?: unknown }>, done: string) => Promise<boolean>
 }) {
   const [all, setAll] = createSignal(false)
   const shown = () => (all() ? props.entries : props.entries.slice(0, RECENT))
@@ -476,7 +501,7 @@ function RecentlyLearned(props: {
 
 function AddMemory(props: {
   scope: Scope
-  onAdd: (input: { kind: "preference" | "decision" | "lesson" | "fact"; text: string }) => Promise<void>
+  onAdd: (input: { kind: "preference" | "decision" | "lesson" | "fact"; text: string }) => Promise<boolean>
 }) {
   const [text, setText] = createSignal("")
   const [kind, setKind] = createSignal<"preference" | "decision" | "lesson" | "fact">("lesson")
@@ -484,9 +509,10 @@ function AddMemory(props: {
   const submit = async () => {
     if (!text().trim() || busy()) return
     setBusy(true)
-    await props.onAdd({ kind: props.scope === "personal" ? "preference" : kind(), text: text().trim() })
+    const saved = await props.onAdd({ kind: props.scope === "personal" ? "preference" : kind(), text: text().trim() })
     setBusy(false)
-    setText("")
+    // What the engine refused, such as a secret or something forgotten here, stays in the box to change.
+    if (saved) setText("")
   }
   return (
     <form
@@ -529,7 +555,7 @@ function MemoryRow(props: {
   entry: MemoryEntryView
   files?: MemoryFiles
   root?: string
-  act: (run: (current: VectorClient) => Promise<{ error?: unknown }>, done: string) => Promise<void>
+  act: (run: (current: VectorClient) => Promise<{ error?: unknown }>, done: string) => Promise<boolean>
 }) {
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
@@ -599,8 +625,8 @@ function MemoryRow(props: {
             size="small"
             disabled={!draft().trim()}
             onClick={async () => {
-              await update({ text: draft() }, "Saved your edit.")
-              setEditing(false)
+              // A refused edit keeps the editor open with the draft.
+              if (await update({ text: draft() }, "Saved your edit.")) setEditing(false)
             }}
           >
             Save
@@ -714,7 +740,7 @@ function MemoryRow(props: {
 function EraseCard(props: {
   scope: Scope
   directory?: string
-  act: (run: (current: VectorClient) => Promise<{ error?: unknown }>, done: string) => Promise<void>
+  act: (run: (current: VectorClient) => Promise<{ error?: unknown }>, done: string) => Promise<boolean>
 }) {
   const [confirming, setConfirming] = createSignal<"repository" | "personal" | "all" | "research" | undefined>()
   const what = (scope: "repository" | "personal" | "all" | "research") =>
@@ -1035,7 +1061,7 @@ function ResearchRunDetail(props: {
 type Act = <T>(
   run: (current: VectorClient) => Promise<{ error?: unknown; data?: T }>,
   done: string | ((data: T | undefined) => string),
-) => Promise<void>
+) => Promise<boolean>
 
 // Settings > Memory > About you (section 6.5): what Vector learned about how the user works, grouped by facet, each
 // with the words it came from and the session it was learned in. Undo in its first week, then Forget; a switch per
@@ -1100,16 +1126,17 @@ function AboutYou(props: {
   }
   const act: Act = async (run, done) => {
     const current = props.client()
-    if (!current) return
+    if (!current) return false
     const result = await run(current).catch((cause: unknown) => ({ error: cause, data: undefined }))
     if (result.error) {
       setNotice("")
       setError(errorMessage(result.error))
-      return
+      return false
     }
     setError("")
     setNotice(typeof done === "string" ? done : done(result.data))
     setVersion((value) => value + 1)
+    return true
   }
   const shown = (group: AboutGroup) => (all()[group.value] ? group.entries : group.entries.slice(0, RECENT))
   // A kind turned off, or when a model may help, as the engine keeps it; the page shows what it answered.
@@ -1414,8 +1441,8 @@ function AboutRow(props: {
             size="small"
             disabled={!draft().trim()}
             onClick={async () => {
-              await update({ text: draft() }, "Saved your edit.")
-              setEditing(false)
+              // A refused edit keeps the editor open with the draft.
+              if (await update({ text: draft() }, "Saved your edit.")) setEditing(false)
             }}
           >
             Save

@@ -66,12 +66,7 @@ import {
   latestRootSession,
   sortedRootSessions,
 } from "./layout/helpers"
-import {
-  collectNewSessionDeepLinks,
-  collectOpenProjectDeepLinks,
-  deepLinkEvent,
-  drainPendingDeepLinks,
-} from "./layout/deep-links"
+import { collectNewSessionDeepLinks, collectOpenProjectDeepLinks, takeDeepLinks } from "./layout/deep-links"
 import { createInlineEditorController } from "./layout/inline-editor"
 import {
   LocalWorkspace,
@@ -1023,8 +1018,6 @@ export default function LegacyLayout(props: ParentProps) {
   }
 
   const handleDeepLinks = (urls: string[]) => {
-    if (!server.isLocal()) return
-
     for (const directory of collectOpenProjectDeepLinks(urls)) {
       void openProject(directory)
     }
@@ -1042,16 +1035,11 @@ export default function LegacyLayout(props: ParentProps) {
     }
   }
 
+  // With the new layout on, every route renders inside it and it opens deep links; this shell then only redirects an
+  // old URL, and a second listener would open each link twice.
   onMount(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ urls: string[] }>).detail
-      const urls = detail?.urls ?? []
-      if (urls.length === 0) return
-      handleDeepLinks(urls)
-    }
-
-    handleDeepLinks(drainPendingDeepLinks(window))
-    makeEventListener(window, deepLinkEvent, handler as EventListener)
+    if (settings.general.newLayoutDesigns()) return
+    onCleanup(takeDeepLinks(window, { platform, server, open: handleDeepLinks }))
   })
 
   async function renameProject(project: LocalProject, next: string) {

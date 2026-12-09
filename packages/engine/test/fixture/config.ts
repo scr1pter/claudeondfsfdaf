@@ -20,7 +20,7 @@ export function make(overrides: Partial<Config.Interface> = {}) {
     researchDomains: () => Effect.succeed({ prefer: [], avoid: [] }),
     localPolicy: () => Effect.succeed(Config.local()),
     trust: () => Effect.succeed({ workspace: "", fingerprint: "", trusted: false, ignored: false, settings: false }),
-    approve: () => Effect.void,
+    approve: () => Effect.succeed(true),
     inheritTrust: () => Effect.succeed(false),
     ...overrides,
   })

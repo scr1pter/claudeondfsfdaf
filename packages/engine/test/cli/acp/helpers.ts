@@ -11,9 +11,13 @@ import {
   type AcpClient,
 } from "./acp-test-client"
 
-export function createAcpClient(input: Pick<CliFixture, "vector">, env?: Record<string, string>) {
+export function createAcpClient(input: Pick<CliFixture, "vector">, env?: Record<string, string>, extraArgs?: string[]) {
   return Effect.gen(function* () {
-    return createJsonRpcAcpClient(yield* input.vector.acp(env ? { env } : undefined))
+    return createJsonRpcAcpClient(
+      yield* input.vector.acp(
+        env || extraArgs ? { ...(env ? { env } : {}), ...(extraArgs ? { extraArgs } : {}) } : undefined,
+      ),
+    )
   })
 }
 

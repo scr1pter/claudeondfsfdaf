@@ -70,6 +70,8 @@ function settings(
   }
 }
 
+const available = { available: true, backend: "local-macos" }
+
 const ready = (patch: Partial<ComputerSettings.View> = {}): ComputerSettings.View => ({
   settings: settings(),
   status: { available: true, backend: "local-macos" },
@@ -280,6 +282,13 @@ describe("screenshot retention", () => {
   })
 })
 
+test("Settings links to How Hands works only once vectordev.ai publishes the page", async () => {
+  // The page lives in the web package; until Hands ships it is an unrouted draft, so a link would open a 404.
+  const page = new URL(`../../../../web/src/pages/docs/${Hands.DOCS}.astro`, import.meta.url)
+  const published = await Bun.file(page).exists()
+  expect(ComputerSettings.DOCS_URL).toBe(published ? `https://vectordev.ai/docs/${Hands.DOCS}` : undefined)
+})
+
 describe("app lists", () => {
   test("always-allowed rows are cleaned and dated only when the date is real", () => {
     expect(
@@ -347,7 +356,7 @@ describe("app lists", () => {
         { key: "builtin:custom", name: "Custom\u0000App", reason: "user", removable: true },
       ],
     })
-    const rows = ComputerSettings.blockedRows(resolved)
+    const rows = ComputerSettings.blockedRows(resolved, available)
     expect(rows.never.map((group) => group.id)).toEqual(["terminal", "vector", "security", "passwords", "remote"])
     expect(rows.never.every((group) => !("keys" in group))).toBe(true)
     expect(rows.defaults).toEqual([
@@ -376,9 +385,42 @@ describe("app lists", () => {
     ])
     expect(rows.yours).toEqual([{ key: "app:macos:com.example.game", name: "Game", addedAt: 5, editable: true }])
 
-    const locked = ComputerSettings.blockedRows({ ...resolved, locked: ["unblocked", "blocked"] })
+    const locked = ComputerSettings.blockedRows({ ...resolved, locked: ["unblocked", "blocked"] }, available)
     expect(locked.defaults.every((row) => !row.editable)).toBe(true)
     expect(locked.yours.every((row) => !row.editable)).toBe(true)
+  })
+
+  test("Block an app… searches only while Hands is on, because main lists no apps before consent", () => {
+    const search = (resolved: Computer.ResolvedComputerSettings) => {
+      const rows = ComputerSettings.blockedRows(resolved, available)
+      return { search: rows.search, note: rows.searchOff }
+    }
+    expect(search(settings())).toEqual({ search: true, note: undefined })
+    const off = { search: false, note: "computer.settings.blocked.searchOff" } as const
+    expect(search(settings({ prefs: { enabled: false } }))).toEqual(off)
+    expect(search(settings({ prefs: { consentedAt: undefined } }))).toEqual(off)
+    // The company locks the switch, so the note names the company rather than asking for a switch nobody can turn on.
+    const company = { search: false, note: "computer.availability.company" } as const
+    expect(search(settings({ policy: { enabled: false } }))).toEqual(company)
+    expect(search(settings({ prefs: { enabled: false }, policy: { enabled: false } }))).toEqual(company)
+  })
+
+  test("Block an app… does not search while main runs Hands' limited runtime, which lists no apps", () => {
+    const search = (status: Parameters<typeof ComputerSettings.blockedRows>[1]) => {
+      const rows = ComputerSettings.blockedRows(settings(), status)
+      return { search: rows.search, note: rows.searchOff }
+    }
+    // Hands on and consented, but main fell back to the limited runtime: an elevated Vector, an unsupported release,
+    // a helper that would not start.
+    const unavailable = { search: false, note: "computer.settings.blocked.unavailable" } as const
+    for (const reason of ["elevated", "unsupported_os", "helper_missing"] as const)
+      expect(search({ available: false, reason, backend: "local-windows" })).toEqual(unavailable)
+    expect(search(undefined)).toEqual(unavailable)
+    // The full runtime still lists apps while it waits for permissions.
+    expect(search({ available: false, reason: "permissions", backend: "local-macos" })).toEqual({
+      search: true,
+      note: undefined,
+    })
   })
 
   test("allowing and re-blocking a default row changes only removable keys", () => {

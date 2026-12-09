@@ -1,5 +1,6 @@
 export * as Egress from "./egress"
 
+import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { isMainThread, threadId } from "node:worker_threads"
 import { Context, Effect, Layer } from "effect"
@@ -74,10 +75,15 @@ export type LogOptions = { readonly directory: string; readonly retainDays?: num
 /** The fetch a labelled request's hops go through. */
 export type Send = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
+/** One download of a source (`download`): whether a one-time grant answered one of its asks, and whether it is open. */
+export type Download = { readonly source: string; granted: boolean; open: boolean }
+
 /** Unlabelled blocks and the blocks a user caused are told once per source in this window. */
 export const NOTICE_WINDOW = 10 * 60 * 1000
 
 const ZERO: LocalMode.Carried = { personal: 0, documents: 0, repository: 0 }
+/** The tool a search engine's results page is opened for, which the desktop names on its log line. */
+export const SEARCH_TOOL = "research_search"
 const WEB = new Set<LocalMode.Purpose>(["web-page", "browser", "research-reader", "research-browser"])
 
 type Totals = {
@@ -126,6 +132,8 @@ type State = {
   noticed: Map<string, number>
   /** One-time grants left by source; Infinity for a grant that lasts while this process runs. */
   grants: Map<string, number>
+  /** The downloads running now (`download`), which `revoke` reaches. */
+  downloads: Set<Download>
   /** Origins a source may read while the owner checks a server there (`checking`), counted by "source origin". */
   checks: Map<string, number>
   totals: Map<string, Totals>
@@ -134,7 +142,8 @@ type State = {
 // One state per thread, shared by every copy of this module a bundle or a test loads, as the guard reads it.
 const KEY = Symbol.for("vector.egress.state")
 const CHANNEL = "vector.egress"
-const holder = globalThis as unknown as { [KEY]?: State }
+const DOWNLOAD = Symbol.for("vector.egress.download")
+const holder = globalThis as unknown as { [KEY]?: State; [DOWNLOAD]?: AsyncLocalStorage<Download | undefined> }
 const state: State = (holder[KEY] ??= {
   policy: LocalPolicy.OFF,
   version: [0, threadId],
@@ -145,9 +154,12 @@ const state: State = (holder[KEY] ??= {
   noticeListeners: new Set(),
   noticed: new Map(),
   grants: new Map(),
+  downloads: new Set(),
   checks: new Map(),
   totals: new Map(),
 })
+// The download the code running now belongs to (`within`), shared by every copy of this module like the state.
+const running = (holder[DOWNLOAD] ??= new AsyncLocalStorage<Download | undefined>())
 
 export function policy() {
   return state.policy
@@ -261,10 +273,11 @@ export function decide(request: Request): Decided {
     source: request.source,
     manual: request.manual,
   })
-  // A one-time grant answers one ask: a download, or a manual update check the user confirmed. A server the owner is
-  // checking (`checking`) is read where allowing the source would let it be.
+  // A one-time grant answers one ask, or every ask of the download it answered (`download`): a model or tool download,
+  // or a manual update check the user confirmed. A server the owner is checking (`checking`) is read where allowing
+  // the source would let it be.
   const final =
-    verdict.decision === "ask" && take(request.source)
+    verdict.decision === "ask" && answered(request.source)
       ? { ...verdict, decision: "allow" as const, reason: "You allowed this once." }
       : verdict.decision !== "allow" && verdict.allowable && state.checks.has(checkKey(request.source, request.url))
         ? { ...verdict, decision: "allow" as const, rule: "allowed-source" as const, reason: CHECKING }
@@ -299,9 +312,47 @@ export function grant(source: string, options: { readonly once: boolean } = { on
   state.grants.set(source, options.once ? left + 1 : Number.POSITIVE_INFINITY)
 }
 
-/** Takes back what `grant` let through for `source`, so its next ask asks again. */
+/** Whether a grant is waiting to answer `source`'s next ask. */
+export function granted(source: string) {
+  return (state.grants.get(source) ?? 0) > 0
+}
+
+/** Takes back what `grant` let through for `source`, so its next ask asks again, in a download running now too. */
 export function revoke(source: string) {
   state.grants.delete(source)
+  state.downloads.forEach((item) => {
+    if (item.source === source) item.granted = false
+  })
+}
+
+/**
+ * Opens one download of `source`, which may take several requests and redirects (a model's files, a release asset
+ * GitHub sends on to its asset host, an install's registry and git host). The asks made `within` it are its own: a
+ * one-time grant that answers one of them answers every later one until it is closed, so one Allow once lets the whole
+ * download through, and only that download. Another download of `source` running at the same time asks for itself.
+ */
+export function download(source: string): Download {
+  const opened = { source, granted: false, open: true }
+  state.downloads.add(opened)
+  return opened
+}
+
+/** Closes a download `download` opened: an ask still made within it asks again. */
+export function close(opened: Download) {
+  opened.open = false
+  opened.granted = false
+  state.downloads.delete(opened)
+}
+
+/** Runs `run` within `opened`, or within no download, whatever it runs in now. */
+export function within<T>(opened: Download | undefined, run: () => T): T {
+  return running.run(opened, run)
+}
+
+/** Runs `run` as one download of `source` (see `download`), closed once it settles. */
+export function downloading<T>(source: string, run: () => Promise<T>): Promise<T> {
+  const opened = download(source)
+  return within(opened, () => Promise.resolve().then(run)).finally(() => close(opened))
 }
 
 /**
@@ -318,9 +369,7 @@ export function checking<T>(source: string, origin: string | URL, run: () => Pro
     if (left > 0) return void state.checks.set(key, left)
     state.checks.delete(key)
   }
-  return Promise.resolve()
-    .then(run)
-    .finally(done)
+  return Promise.resolve().then(run).finally(done)
 }
 
 /**
@@ -614,16 +663,17 @@ function count(key: string, event: LocalMode.Event, agent: string | undefined) {
     return
   }
   if (event.purpose === "inference") totals.model_calls[event.origin] = (totals.model_calls[event.origin] ?? 0) + 1
+  // A search is a search engine's results page the research browser opened for research_search (the desktop labels
+  // it with the tool), or a request to a search server, as an earlier version logged one.
+  const search = event.purpose === "web-search" || (event.tool === SEARCH_TOOL && event.resource === "page")
+  if (search) totals.searches += 1
   if (WEB.has(event.purpose)) {
     // What a page loaded (an image, a script, a frame) is another host it reached, not a page read; a page's own
-    // origin is not one of the other hosts.
-    if (event.resource !== "subresource") {
-      totals.pages += 1
-      totals.pageOrigins.add(event.origin)
-    }
+    // origin, and a search's, is not one of the other hosts.
+    if (event.resource !== "subresource" && !search) totals.pages += 1
+    if (event.resource !== "subresource") totals.pageOrigins.add(event.origin)
     totals.hosts.add(event.origin)
   }
-  if (event.purpose === "web-search") totals.searches += 1
   totals.carried.personal += event.carried.personal
   totals.carried.documents += event.carried.documents
   totals.carried.repository += event.carried.repository
@@ -663,6 +713,17 @@ const CHECKING = "You asked Vector to read this server."
 
 function checkKey(source: string | undefined, input: string | URL) {
   return `${source ?? ""} ${originOf(input)}`
+}
+
+// Whether the user answered an ask of `source`: a one-time grant left, or one that answered an earlier ask of the open
+// download of `source` this ask is made within. Another download's grant never answers it.
+function answered(source: string) {
+  const now = running.getStore()
+  const current = now?.source === source && now.open ? now : undefined
+  if (current?.granted) return true
+  if (!take(source)) return false
+  if (current) current.granted = true
+  return true
 }
 
 function take(source: string) {

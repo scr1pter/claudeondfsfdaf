@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Connect } from "@vectordevai/schema/connect"
+import type { RemoteRequest } from "./client"
 import {
   applyApprovalEvent,
   applyConnectAskEvent,
@@ -24,6 +25,7 @@ import {
   permissionView,
   phoneName,
   questionView,
+  readComputerSessions,
   refusalText,
   relayAllowed,
   remoteNotice,
@@ -162,6 +164,40 @@ describe("sessions", () => {
       ["ses_b", "New", "busy"],
       ["ses_a", "Old", "idle"],
     ])
+  })
+
+  test("reads each project's sessions in its worktree and in each of its sandboxes", async () => {
+    // As the computer answers: the engine lists a session only under the folder it runs in.
+    const sessions: Record<string, unknown[]> = {
+      "/repo": [{ id: "ses_main", title: "Main", time: { updated: 1 } }],
+      "/repo-sandbox": [{ id: "ses_box", title: "In a sandbox", time: { updated: 5 } }],
+    }
+    const asked: RemoteRequest[] = []
+    const read = await readComputerSessions(async (input) => {
+      asked.push(input)
+      if (input.path === "/project")
+        return { status: 200, body: [{ id: "prj_1", worktree: "/repo", sandboxes: ["/repo-sandbox"] }] }
+      if (input.path === "/session/status")
+        return { status: 200, body: input.directory === "/repo-sandbox" ? { ses_box: { type: "busy" } } : {} }
+      return { status: 200, body: sessions[input.directory ?? ""] ?? [] }
+    })
+    expect(read.rows.map((row) => [row.id, row.directory, row.status])).toEqual([
+      ["ses_box", "/repo-sandbox", "busy"],
+      ["ses_main", "/repo", "idle"],
+    ])
+    expect(read.projects.map((item) => item.id)).toEqual(["prj_1"])
+    expect(asked.filter((input) => input.path === "/session").map((input) => input.directory)).toEqual([
+      "/repo",
+      "/repo-sandbox",
+    ])
+  })
+
+  test("reads the first eight projects the computer lists, which it lists most recently opened first", async () => {
+    const listed = Array.from({ length: 10 }, (_, index) => ({ id: `prj_${index}`, worktree: `/repo-${index}` }))
+    const read = await readComputerSessions(async (input) =>
+      input.path === "/project" ? { status: 200, body: listed } : { status: 200, body: [] },
+    )
+    expect(read.projects.map((item) => item.id)).toEqual(listed.slice(0, 8).map((item) => item.id))
   })
 
   test("follows session events without asking the computer", () => {

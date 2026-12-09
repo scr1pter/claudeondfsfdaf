@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bu
 import { createRequire } from "node:module"
 import { resolveTemplate } from "@solid-primitives/i18n"
 import { Hands } from "@vectordevai/schema/hands"
+import type { McpStatus } from "@vectordevai/sdk/v2/client"
 import type { JSX } from "solid-js"
 import { dict } from "../i18n/en"
 import { ServerScope } from "../utils/server-scope"
@@ -36,6 +37,9 @@ const notice = t("computer.community.installed", { name: Hands.NAME })
 let Plugins: typeof DialogSelectPlugins
 let desktop: ReturnType<typeof desktopStorage>
 const cleanups: (() => void)[] = []
+// What useMcpAdd resolves with: the status the engine reported for the server once it tried to start it.
+const installs: unknown[] = []
+const installed: { status: McpStatus | undefined } = { status: undefined }
 
 beforeAll(async () => {
   Bun.plugin({
@@ -67,7 +71,13 @@ beforeAll(async () => {
     }),
   }))
   mock.module("@/context/mcp", () => ({
-    useMcpAdd: () => ({ isPending: false, mutateAsync: async () => undefined }),
+    useMcpAdd: () => ({
+      isPending: false,
+      mutateAsync: async (input: unknown) => {
+        installs.push(input)
+        return installed.status
+      },
+    }),
     useMcpToggle: () => ({ isPending: false, mutate: () => undefined }),
     useMcpRemove: () => ({ isPending: false, mutate: () => undefined }),
   }))
@@ -159,5 +169,39 @@ describe("plugins dialog community notice on the desktop's asynchronous storage"
     dismiss!.click()
     expect(view.notice()).toBeNull()
     await until(() => desktop.values.get(noticeKey) === JSON.stringify({ dismissed: true }))
+  })
+})
+
+describe("plugins dialog token form", () => {
+  // GitHub asks for a token, and no server by its name is stored, as the engine stores nothing for a refused add.
+  async function submitToken(token: string) {
+    installs.length = 0
+    mount({})
+    desktop.release()
+    const row = () => document.querySelector('[data-plugin="github"]')
+    const form = () => row()?.querySelector<HTMLFormElement>("#plugin-token-form-github") ?? null
+    ;[...row()!.querySelectorAll("button")].find((button) => button.textContent === "Connect…")!.click()
+    const input = form()!.querySelector("input")!
+    input.value = token
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+    form()!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    await until(() => installs.length === 1)
+    await settle()
+    return { form, token: () => form()?.querySelector("input")?.value }
+  }
+
+  test("an install the engine refuses keeps the form open with the token typed, so it can be corrected", async () => {
+    installed.status = { status: "failed", error: "GitHub refused this token." }
+    const view = await submitToken("ghp_mistyped")
+    expect(installs).toMatchObject([{ name: "github", secrets: { token: "ghp_mistyped" } }])
+    expect(view.form()).not.toBeNull()
+    expect(view.token()).toBe("ghp_mistyped")
+  })
+
+  test("an install that connects closes the form", async () => {
+    installed.status = { status: "connected" }
+    const view = await submitToken("ghp_example")
+    expect(installs).toMatchObject([{ name: "github", secrets: { token: "ghp_example" } }])
+    expect(view.form()).toBeNull()
   })
 })

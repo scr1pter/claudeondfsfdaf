@@ -15,8 +15,8 @@ import { Sandbox } from "../../src/tool/shell/sandbox"
 // server through VECTOR_LOCAL_POLICY. The verify workflow's air-gap job runs this file where the machine has no network
 // at all, so a part of Vector that still needed the network would fail there.
 //
-// Not yet here, until the phases that add them land: `vector local on|check` (L6) and `vector run --local` (L6) and
-// `--research --scope brain` (R4). `--agent research` stands in for the last.
+// `--agent research` stands in for `--research` here. `vector local on|check` and `vector run --local` are covered by
+// test/cli/local.test.ts, and `--research --scope brain` by test/cli/run-research.test.ts, though not without a network.
 
 const sandbox = Sandbox.sandboxAvailability()
 

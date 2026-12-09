@@ -1,6 +1,7 @@
 import { VECTOR_USER_AGENT } from "./user-agent"
 import { getDatabase, redactCloudLog } from "./cloud-console"
 import { getSupabaseManagementToken } from "./cloud-connections"
+import { cloudFetch } from "./cloud-fetch"
 
 // The two Supabase surfaces Vector drives for a linked project: the Management
 // API (api.supabase.com, the user's personal or OAuth token) and the project's
@@ -50,7 +51,7 @@ export type SupabaseContext = {
 }
 
 export async function managementToken(options: SupabaseOptions = {}) {
-  const token = await getSupabaseManagementToken(options.request ?? fetch).catch(() => undefined)
+  const token = await getSupabaseManagementToken(options.request ?? cloudFetch).catch(() => undefined)
   if (!token) {
     throw new SupabaseSetupError(
       "Supabase is not connected on this machine.",
@@ -79,7 +80,7 @@ export async function supabaseContext(
     projectName: database.projectName ?? database.projectRef,
     projectUrl: database.url,
     token,
-    request: options.request ?? fetch,
+    request: options.request ?? cloudFetch,
     secrets: [token],
   }
 }

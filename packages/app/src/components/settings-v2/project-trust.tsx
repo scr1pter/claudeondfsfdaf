@@ -8,6 +8,7 @@ import { useServer } from "@/context/server"
 import type { ServerScope } from "@/utils/server-scope"
 import {
   projectTrustFolders,
+  projectTrustRefusal,
   projectTrustSummary,
   uniqueTrustWorkspaces,
   type ProjectTrustFolder,
@@ -102,9 +103,9 @@ function ProjectTrustCard(props: {
     if (busy()) return
     setBusy(true)
     setError("")
-    const approved = await trust.approve(props.entry.client, props.entry.scope)
+    const status = await trust.approve(props.entry.client, props.entry.scope)
     setBusy(false)
-    if (!approved) setError("Vector could not save the approval. Try again in a moment.")
+    if (!status?.trusted) setError(projectTrustRefusal(status, name()))
   }
 
   return (

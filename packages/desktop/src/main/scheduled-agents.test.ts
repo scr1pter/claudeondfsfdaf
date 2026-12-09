@@ -138,6 +138,55 @@ describe("advanceSchedule — recurrence arithmetic", () => {
     expect(report).toEqual({ weekday: 1, month: 10, day: 2, hours: 9 })
   })
 
+  test("daily moves on exactly one calendar day near midnight across both clock changes", () => {
+    // The days around a change are 23 or 25 hours long. Stepping 24 hours from
+    // 00:30 on the fall-back day landed on the same slot again, so the task
+    // re-ran forever; from 23:30 before spring forward it skipped a day.
+    const times = ["00:00", "00:30", "00:59", "09:00", "23:00", "23:59"]
+    const report = inNewYork(`
+      const local = (date) => date && new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+      return [[2, 7], [2, 8], [9, 31], [10, 1]].flatMap(([month, day]) =>
+        ${JSON.stringify(times)}.map((time) => {
+          const slot = new Date(2026, month, day, Number(time.slice(0, 2)), Number(time.slice(3)), 0, 0)
+          const advanced = advanceSchedule({ kind: "daily", time }, slot, new Date(slot.getTime() + 600000))
+          return local(slot) + " -> " + local(advanced?.next) + " skipped " + advanced?.skipped
+        }),
+      )
+    `)
+    expect(report).toEqual(
+      [
+        ["2026-03-07", "2026-03-08"],
+        ["2026-03-08", "2026-03-09"],
+        ["2026-10-31", "2026-11-01"],
+        ["2026-11-01", "2026-11-02"],
+      ].flatMap(([day, next]) => times.map((time) => `${day}T${time} -> ${next}T${time} skipped 0`)),
+    )
+  })
+
+  test("weekly and weekdays near midnight still find their day across a clock change", () => {
+    // A week that crosses a change is 167 or 169 hours, so 24-hour steps missed
+    // the target day; a weekly task then got no next run and silently stopped.
+    const report = inNewYork(`
+      const local = (date) => date && new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+      return [
+        [{ kind: "weekly", weekday: 0, time: "23:30" }, new Date(2026, 2, 1, 23, 30)],
+        [{ kind: "weekly", weekday: 0, time: "00:30" }, new Date(2026, 10, 1, 0, 30)],
+        [{ kind: "weekly", weekday: 6, time: "00:30" }, new Date(2026, 9, 31, 0, 30)],
+        [{ kind: "weekly", weekday: 1, time: "00:30" }, new Date(2026, 9, 26, 0, 30)],
+        [{ kind: "weekdays", time: "23:30" }, new Date(2026, 2, 6, 23, 30)],
+        [{ kind: "weekdays", time: "00:30" }, new Date(2026, 9, 30, 0, 30)],
+      ].map(([recurrence, slot]) => local(advanceSchedule(recurrence, slot, slot)?.next) ?? "none")
+    `)
+    expect(report).toEqual([
+      "2026-03-08T23:30",
+      "2026-11-08T00:30",
+      "2026-11-07T00:30",
+      "2026-11-02T00:30",
+      "2026-03-09T23:30",
+      "2026-11-02T00:30",
+    ])
+  })
+
   test("weekly picks the right weekday, a whole week on", () => {
     const slot = new Date(2026, 7, 17, 9, 0, 0, 0)
     expect(slot.getDay()).toBe(1)

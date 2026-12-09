@@ -12,7 +12,8 @@ const fields = {
   location: Schema.optional(Location.Ref),
 }
 
-const schema = <const Definitions extends ReadonlyArray<Definition>>(definitions: Definitions) =>
+/** The event union a server's stream sends for these definitions, with `server.connected` always among them. */
+export const makeEventSchema = <const Definitions extends ReadonlyArray<Definition>>(definitions: Definitions) =>
   Schema.Union([
     ...definitions,
     ...(definitions.some((definition) => definition.type === "server.connected")
@@ -27,7 +28,7 @@ const schema = <const Definitions extends ReadonlyArray<Definition>>(definitions
   ]).annotate({ identifier: "V2Event" })
 
 const make = <const Definitions extends ReadonlyArray<Definition>>(definitions: Definitions) => {
-  const EventSchema = schema(definitions)
+  const EventSchema = makeEventSchema(definitions)
   return {
     schema: EventSchema,
     group: HttpApiGroup.make("server.event")

@@ -12,6 +12,8 @@ import { modelDisplayName } from "@/utils/provider-brand"
 import { MIN_CONTEXT } from "@vectordevai/core/review/plan"
 import {
   readVectorScope,
+  VECTORSCOPE_CARD_DESCRIPTION,
+  VECTORSCOPE_ENABLE_DESCRIPTION,
   vectorScopeDraft,
   vectorScopeKey,
   vectorScopeLocked,
@@ -124,17 +126,14 @@ export function SettingsVectorScopeV2(props: {
       <div class="settings-v2-card-head" style={{ "grid-template-columns": "1fr" }}>
         <div class="settings-v2-card-copy">
           <h3 class="settings-v2-card-title">VectorScope</h3>
-          <p class="settings-v2-card-description">
-            Choose the model for new VectorScope reviews. These settings are separate from Review and Security
-            subagents.
-          </p>
+          <p class="settings-v2-card-description">{VECTORSCOPE_CARD_DESCRIPTION}</p>
         </div>
       </div>
       <div class="settings-v2-card-body">
         <div class="settings-v2-row-modern">
           <div class="settings-v2-row-copy">
             <div class="settings-v2-row-title">Enable reviews</div>
-            <div class="settings-v2-row-description">Turning reviews off prevents new VectorScope reviews.</div>
+            <div class="settings-v2-row-description">{VECTORSCOPE_ENABLE_DESCRIPTION}</div>
           </div>
           <Switch
             checked={!state.draft.disabled}

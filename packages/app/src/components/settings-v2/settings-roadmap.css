@@ -78,7 +78,7 @@
   margin-top: 4px;
   padding: 1px 8px;
   border-radius: 999px;
-  background: var(--settings-line, var(--vx-line));
+  background: var(--vx-track);
   color: var(--settings-text);
   font-size: 11px;
 }
@@ -114,7 +114,7 @@
   height: 4px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--settings-line, var(--vx-line));
+  background: var(--vx-track);
 }
 
 .settings-roadmap-bar span {

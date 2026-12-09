@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { readVectorScope, vectorScopeKey, vectorScopeLocked, vectorScopePatch } from "./vectorscope-model"
+import {
+  readVectorScope,
+  VECTORSCOPE_CARD_DESCRIPTION,
+  VECTORSCOPE_ENABLE_DESCRIPTION,
+  vectorScopeKey,
+  vectorScopeLocked,
+  vectorScopePatch,
+} from "./vectorscope-model"
 
 describe("owner VectorScope settings", () => {
   test("waits for saved config and keeps the service choice independent of generic Review", () => {
@@ -39,5 +46,17 @@ describe("owner VectorScope settings", () => {
     expect(vectorScopeKey({ model: "a/b", variant: "", disabled: false })).not.toBe(
       vectorScopeKey({ model: "a", variant: "b", disabled: false }),
     )
+  })
+})
+
+describe("the VectorScope card's copy", () => {
+  // agent.vectorscope is read only for the VectorScope service's own reviews (ReviewModel.resolveReviewModel). The
+  // Pull requests review and `vector review` resolve the Review subagent's model and do not check its switch, so the
+  // card must not promise to govern them.
+  test("names the reviews it governs and the ones it does not", () => {
+    expect(VECTORSCOPE_CARD_DESCRIPTION).toContain("Local reviews and Code review after each task")
+    expect(VECTORSCOPE_CARD_DESCRIPTION).toContain("Pull request reviews and the vector review command")
+    expect(VECTORSCOPE_ENABLE_DESCRIPTION).toContain("Pull request reviews and vector review still run")
+    expect(`${VECTORSCOPE_CARD_DESCRIPTION} ${VECTORSCOPE_ENABLE_DESCRIPTION}`).not.toContain("new VectorScope reviews")
   })
 })

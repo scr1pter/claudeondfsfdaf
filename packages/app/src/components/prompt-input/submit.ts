@@ -1,6 +1,7 @@
 import { completionPolicy } from "@/features/judge/verified-completion"
 import type { Message, Session } from "@vectordevai/sdk/v2/client"
 import { showToast } from "@/utils/toast"
+import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { Binary } from "@vectordevai/core/util/binary"
 import { getFilename } from "@vectordevai/core/util/path"
@@ -1518,7 +1519,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
           sync().set("session_status", session.id, { type: "idle" })
         }
         if (err instanceof ComputerSendGate.Refusal) showComputerRefusal(err, language.t, input.openComputerSetup)
-        else
+        // A prompt the engine refused is also the session's error, which the notifications show.
+        else if (showSessionErrorOnce("reply", session.id, errorMessage(err)))
           showToast({
             title: language.t("prompt.toast.promptSendFailed.title"),
             description: errorMessage(err),

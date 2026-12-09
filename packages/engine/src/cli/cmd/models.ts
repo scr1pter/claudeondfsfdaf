@@ -75,6 +75,9 @@ export const ModelsCommand = effectCmd({
 
     const provider = yield* Provider.Service
     const providers = yield* provider.list()
+    // With Vector Local on, a provider whose every model would send requests off the model server list is not listed,
+    // so say why it is off rather than leave it out or call it missing.
+    const off = (yield* provider.unavailable()).filter((item) => item.reason === "off-in-local")
 
     // Both copies of a model are listed, the shared one first: a vector/… selector keeps the shared allowance even
     // while an OpenRouter account is connected, and an openrouter/… one runs on that account.
@@ -120,12 +123,15 @@ export const ModelsCommand = effectCmd({
 
     if (args.provider) {
       const providerID = ProviderV2.ID.make(args.provider)
+      const notice = off.find((item) => item.id === providerID)
+      if (notice) return yield* fail(notice.message)
       if (!providers[providerID]) return yield* fail(`Provider not found: ${args.provider}`)
       print(providerID, args.verbose)
       return
     }
 
     const ids = Object.keys(providers).sort((a, b) => a.localeCompare(b))
+    off.forEach((item) => UI.println(item.message))
 
     for (const providerID of ids) print(ProviderV2.ID.make(providerID), args.verbose)
   }),

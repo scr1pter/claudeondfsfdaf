@@ -15,7 +15,7 @@ import {
   chipTitle,
   citedNote,
   confidenceOf,
-  formatPreference,
+  keepFormatChanges,
   ownerOnly,
   reportMarkdown,
   reportPath,
@@ -257,15 +257,16 @@ function ResearchReportCard(props: ToolProps & { plain?: ToolComponent }) {
               data-slot="research-button"
               disabled={busy()}
               onClick={() =>
-                act(
-                  () =>
-                    sdk().client.memory.create({
-                      kind: "preference",
-                      scope: "personal",
-                      text: formatPreference(data()?.run.plan?.format),
-                    }),
-                  "Vector will keep this format for research",
-                )
+                act(async () => {
+                  const client = sdk().client
+                  const listed = await client.memory.list({ scope: "personal", filter: "active" })
+                  const changes = keepFormatChanges(listed.data?.entries ?? [], data()?.run.plan?.format)
+                  if (changes.create)
+                    await client.memory.create({ kind: "preference", scope: "personal", text: changes.create })
+                  if (changes.update)
+                    await client.memory.update({ memoryID: changes.update.id, text: changes.update.text })
+                  await Promise.all(changes.supersede.map((change) => client.memory.update(change)))
+                }, "Vector will keep this format for research")
               }
             >
               Keep this format

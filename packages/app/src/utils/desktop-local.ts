@@ -22,6 +22,23 @@ export async function desktopLocal(): Promise<DesktopLocal | undefined> {
   return (await globalThis.window?.api?.vectorLocal?.status().catch(() => undefined)) ?? undefined
 }
 
+/**
+ * Vector Local in this desktop app once it shows the engine's switch (`enabled`). Desktop main applies a change to the
+ * engine's Vector Local when its own local.updated arrives, which may come after the app's, so a read that does not
+ * show it yet is tried again a few times. The last read is returned either way: main may hold a stricter switch of its
+ * own.
+ */
+export async function desktopLocalAfter(
+  enabled: boolean,
+  options: { readonly tries?: number; readonly wait?: number } = {},
+): Promise<DesktopLocal | undefined> {
+  const local = await desktopLocal()
+  const tries = options.tries ?? 5
+  if (!local || local.enabled === enabled || tries <= 1) return local
+  await new Promise((resolve) => setTimeout(resolve, options.wait ?? 200))
+  return desktopLocalAfter(enabled, { ...options, tries: tries - 1 })
+}
+
 /** Whether the app may make a request of its own for `source` now: no first-run hold, and Vector Local allows it. */
 export function mayFetch(local: DesktopLocal | undefined, source: string) {
   if (!local) return true

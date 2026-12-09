@@ -151,6 +151,50 @@ describe("tool.webfetch", () => {
     ),
   )
 
+  it.instance("the time a person takes to answer does not count against the fetch's time limit", () =>
+    withFetch(
+      () => new Response("dev server up", { headers: { "content-type": "text/plain" } }),
+      () =>
+        Effect.gen(function* () {
+          const info = yield* WebFetchTool
+          const tool = yield* info.init()
+          // Each of the two asks takes 0.6 s to answer, together longer than the 1 s limit.
+          const result = yield* tool.execute(
+            { url: "http://localhost:3000/health", format: "text", timeout: 1 },
+            { ...ctx, ask: (input) => ctx.ask(input).pipe(Effect.andThen(Effect.sleep("600 millis"))) },
+          )
+
+          expect(result.output).toEqual(page("http://localhost:3000/health", "dev server up"))
+          expect(permissionRequests.map((request) => request.permission)).toEqual(["webfetch", "private_network"])
+          expect(requests.map((request) => request.url)).toEqual(["http://localhost:3000/health"])
+        }),
+    ),
+  )
+
+  it.instance("a site that stops sending still runs out of time after the person answers", () =>
+    withFetch(
+      () => new Response(new ReadableStream({ start: () => {} }), { headers: { "content-type": "text/plain" } }),
+      (url) =>
+        Effect.gen(function* () {
+          const info = yield* WebFetchTool
+          const tool = yield* info.init()
+          const started = Date.now()
+          const exit = yield* Effect.exit(
+            tool.execute(
+              { url: url.toString(), format: "text", timeout: 1 },
+              { ...ctx, ask: (input) => ctx.ask(input).pipe(Effect.andThen(Effect.sleep("600 millis"))) },
+            ),
+          )
+
+          expect(Exit.isFailure(exit)).toBe(true)
+          expect(String(Exit.isFailure(exit) ? exit.cause : "")).toContain("Request timed out")
+          // The 1 s limit counted from the answer, not from the ask.
+          expect(Date.now() - started).toBeGreaterThanOrEqual(1500)
+          expect(requests).toHaveLength(1)
+        }),
+    ),
+  )
+
   it.instance("authorizes every public redirect destination", () =>
     withFetch(
       (request) =>

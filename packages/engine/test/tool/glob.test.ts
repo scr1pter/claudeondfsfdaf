@@ -108,6 +108,22 @@ describe("tool.glob", () => {
     }),
   )
 
+  it.instance("lists files inside hidden folders, but never inside .git", () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      yield* Effect.promise(() => Bun.write(path.join(test.directory, "visible.yml"), "a: 1\n"))
+      yield* Effect.promise(() => Bun.write(path.join(test.directory, ".github", "workflows", "ci.yml"), "a: 1\n"))
+      yield* Effect.promise(() => Bun.write(path.join(test.directory, ".git", "hooks", "hook.yml"), "a: 1\n"))
+      const info = yield* GlobTool
+      const glob = yield* info.init()
+
+      const named = yield* glob.execute({ pattern: ".github/workflows/*.yml" }, ctx)
+      expect(named.output.split("\n")).toEqual([path.join(".github", "workflows", "ci.yml")])
+      const all = yield* glob.execute({ pattern: "**/*.yml" }, ctx)
+      expect(all.output.split("\n").toSorted()).toEqual([path.join(".github", "workflows", "ci.yml"), "visible.yml"])
+    }),
+  )
+
   it.instance("rejects exact file paths", () =>
     Effect.gen(function* () {
       const test = yield* TestInstance

@@ -1204,6 +1204,126 @@ describe("Brain evidence", () => {
     expect(result?.active).toContain(result?.learned)
   })
 
+  test("an entry the user replaces with another in use is not put away, so the agent may say it again or nearly it", async () => {
+    const result = await run({}, ({ brain, place }) =>
+      Effect.gen(function* () {
+        const write = (text: string, origin: "user" | "agent", supersedes?: string) =>
+          brain.propose(place, {
+            kind: "preference",
+            text,
+            scope: "repository",
+            origin,
+            ...(origin === "agent" ? { sessionID: "ses_replace" } : {}),
+            ...(supersedes ? { supersedes } : {}),
+            evidence: origin === "user" ? { type: "user" } : { type: "message", quote: text, verified: true },
+          })
+        const table = yield* write("Always write research reports as a table", "agent")
+        const memo = yield* write("Always write research reports as a memo", "user")
+        const lesson = yield* brain.propose(place, {
+          kind: "lesson",
+          text: "Integration tests need the local queue running.",
+          scope: "repository",
+          origin: "user",
+        })
+        if (table.type === "refused" || memo.type === "refused" || lesson.type === "refused") return undefined
+        // Only another entry in use, of the same kind and scope, replaces one.
+        const refused = [
+          yield* brain.update(place, table.entry.id, { supersededBy: table.entry.id }, "user"),
+          yield* brain.update(place, table.entry.id, { supersededBy: "m0none" }, "user"),
+          yield* brain.update(place, table.entry.id, { supersededBy: lesson.entry.id }, "user"),
+        ]
+        const replaced = yield* brain.update(place, table.entry.id, { supersededBy: memo.entry.id }, "user")
+        // Words most of which are the replaced entry's, then its own words, each replacing the one in use.
+        const report = yield* write("Always write research reports as a report", "agent", memo.entry.id)
+        if (report.type === "refused") return { refused, replaced, report }
+        const again = yield* write("Always write research reports as a table", "agent", report.entry.id)
+        const active = (yield* brain.list(place, {})).filter((entry) => entry.kind === "preference")
+        return { refused, replaced, report, again, active: active.map((entry) => entry.text) }
+      }),
+    )
+    expect(result?.refused.map((item) => item?.type === "refused" && item.reason)).toEqual([
+      "not-found",
+      "not-found",
+      "not-found",
+    ])
+    expect(result?.replaced?.type === "refused" ? undefined : result?.replaced?.entry).toMatchObject({
+      status: "superseded",
+      supersededBy: expect.any(String),
+    })
+    expect(result?.report.type).toBe("superseded")
+    expect(result?.again?.type).toBe("superseded")
+    expect(result?.active).toEqual(["Always write research reports as a table"])
+  })
+
+  test("a replacement retires only an entry in use, and never with an action as well, so it puts nothing away", async () => {
+    const result = await run({}, ({ brain, place }) =>
+      Effect.gen(function* () {
+        const table = yield* brain.propose(place, {
+          kind: "preference",
+          text: "Always write research reports as a table",
+          scope: "repository",
+          origin: "agent",
+          sessionID: "ses_replace",
+          evidence: { type: "message", quote: "Always write research reports as a table", verified: true },
+        })
+        const memo = yield* brain.propose(place, {
+          kind: "preference",
+          text: "Always write research reports as a memo",
+          scope: "repository",
+          origin: "user",
+          evidence: { type: "user" },
+        })
+        if (table.type === "refused" || memo.type === "refused") return undefined
+        // Archived or undone as well, the entry would be put away by the user after all.
+        const combined = yield* Effect.forEach(["archive", "undo"] as const, (action) =>
+          brain.update(place, table.entry.id, { supersededBy: memo.entry.id, action }, "user"),
+        )
+        const kept = (yield* brain.get(place, table.entry.id, { personal: false }))?.entry
+        const replaced = yield* brain.update(place, table.entry.id, { supersededBy: memo.entry.id }, "user")
+        // Replaced already, it is not replaced again.
+        const again = yield* brain.update(place, table.entry.id, { supersededBy: memo.entry.id }, "user")
+        return { combined, kept, replaced, again }
+      }),
+    )
+    expect(result?.combined.map((item) => item?.type === "refused" && item.reason)).toEqual(["not-found", "not-found"])
+    expect(result?.kept?.status).toBe("active")
+    expect(result?.replaced?.type === "refused" ? undefined : result?.replaced?.entry).toMatchObject({
+      status: "superseded",
+    })
+    expect(result?.again).toMatchObject({ type: "refused", reason: "not-found" })
+  })
+
+  test("what the owner chose is not stopped by words close to what they took back, only by the same words", async () => {
+    const result = await run({}, ({ brain, place }) =>
+      Effect.gen(function* () {
+        // A format the owner ticked Always for on a plan card, or one Vector read in what they typed.
+        const always = (text: string, chosen: boolean) =>
+          brain.propose(place, {
+            kind: "preference",
+            text,
+            scope: "personal",
+            facet: "format",
+            origin: "agent",
+            evidence: { type: "message", quote: text, verified: true },
+            learner: true,
+            chosen,
+            sessionID: "ses_chosen",
+          })
+        const table = yield* always("Always write research reports as a table", true)
+        if (table.type === "refused") return undefined
+        yield* brain.update(place, table.entry.id, { action: "undo" }, "user")
+        return {
+          read: yield* always("Always write research reports as a report", false),
+          chosen: yield* always("Always write research reports as a report", true),
+          same: yield* always("Always write research reports as a table", true),
+        }
+      }),
+    )
+    expect(result?.read).toMatchObject({ type: "refused", reason: "forgotten" })
+    expect(result?.chosen).toMatchObject({ type: "added", entry: { status: "active" } })
+    expect(result?.same).toMatchObject({ type: "refused", reason: "forgotten" })
+  })
+
   test("replacing an entry the user put away does not bring it back, the user's own or the agent's", async () => {
     const result = await run({}, ({ brain, place }) =>
       Effect.gen(function* () {

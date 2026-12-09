@@ -344,6 +344,8 @@ function attempt(input: Input, options: Options) {
       "Accept-Language": "en-US,en;q=0.9",
     }),
   )
+  // The time limit is the site's: it stands still while the person answers an ask.
+  const clock = WebFetchRequest.timer(options.timeout ?? TIMEOUT)
   return Effect.gen(function* () {
     // Each try starts over. `reached`: the current hop is on the user's network; `left`: an earlier hop was public.
     const state = { hops: 0, reached: false, left: false, private: false }
@@ -356,7 +358,7 @@ function attempt(input: Input, options: Options) {
         state.hops += 1
         state.reached = false
         if (metadata(hostOf(url))) return yield* new Unsafe({ reason: METADATA })
-        yield* options.authorize(url).pipe(Effect.mapError((cause) => new Refused({ cause })))
+        yield* clock.pause(options.authorize(url)).pipe(Effect.mapError((cause) => new Refused({ cause })))
         if ((input.typed && hostOf(url) === hostOf(input.url)) || !options.robots) return
         if (!(yield* options.robots.check(url))) return yield* new RobotsDenied({ url })
       })
@@ -368,7 +370,7 @@ function attempt(input: Input, options: Options) {
         state.reached = true
         if (!input.typed || state.left) return yield* new Unsafe({ reason: PRIVATE_FOUND })
         if (!options.authorizePrivate) return yield* new Unsafe({ reason: PRIVATE_ASK })
-        yield* options.authorizePrivate(url).pipe(Effect.mapError((cause) => new Refused({ cause })))
+        yield* clock.pause(options.authorizePrivate(url)).pipe(Effect.mapError((cause) => new Refused({ cause })))
         state.private = true
       })
     const resolve = options.resolver ?? ((hostname: string) => lookup(hostname, { all: true, verbatim: true }))
@@ -399,11 +401,9 @@ function attempt(input: Input, options: Options) {
     } satisfies Fetched as Fetched
   }).pipe(
     Effect.scoped,
-    Effect.timeoutOrElse({
-      duration: options.timeout ?? TIMEOUT,
-      orElse: () =>
-        Effect.succeed<Fetched>({ type: "failed", final: input.url, reason: "The site did not answer in time." }),
-    }),
+    clock.limit(() =>
+      Effect.succeed<Fetched>({ type: "failed", final: input.url, reason: "The site did not answer in time." }),
+    ),
   )
 }
 

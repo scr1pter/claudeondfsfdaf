@@ -17,6 +17,7 @@ import { VECTOR_DOWNLOADS } from "./update-feed"
 import { companyCertificates, trustCompanyCertificates } from "./local-certificates"
 import {
   answeredByEngine,
+  checkedDesktopLocalStatus,
   connectDesktopLocal,
   createFirstRunHold,
   createUpdateGate,
@@ -572,6 +573,70 @@ describe("the first-run hold", () => {
     // Answered, it stops asking.
     expect(asked.count).toBe(count)
     stop()
+  })
+
+  test("asks at once when the app's windows read the status, so a send right after the answer goes", async () => {
+    const values = new Map<string, unknown>()
+    const store = {
+      get: (key: string) => values.get(key),
+      set: (key: string, value: unknown) => values.set(key, value),
+    }
+    const userData = folder()
+    const folders = {
+      config: path.join(userData, "config"),
+      managed: [path.join(userData, "managed")],
+      ...trusted(userData),
+    }
+    const hold = startFirstRun({ userData, store, reported: false, folders })
+    expect(hold.held()).toBe(true)
+    // Asked every 15 seconds, as in the app, so only a read of the status asks in between.
+    const asked = { count: 0, answer: false }
+    const stop = watchFirstRun(hold, {
+      answered: async () => {
+        asked.count++
+        return asked.answer
+      },
+    })
+    try {
+      await settle()
+      expect(asked.count).toBe(1)
+      expect((await checkedDesktopLocalStatus()).held).toBe(true)
+      expect(asked.count).toBe(2)
+      // The person connects a model, and sends at once.
+      asked.answer = true
+      expect((await checkedDesktopLocalStatus()).held).toBe(false)
+      expect(asked.count).toBe(3)
+      // Answered, a read asks nothing.
+      expect((await checkedDesktopLocalStatus()).held).toBe(false)
+      expect(asked.count).toBe(3)
+    } finally {
+      stop()
+      hold.answer()
+    }
+  })
+
+  test("an engine slow to answer leaves the hold, and the status still comes back in a moment", async () => {
+    const values = new Map<string, unknown>()
+    const store = {
+      get: (key: string) => values.get(key),
+      set: (key: string, value: unknown) => values.set(key, value),
+    }
+    const userData = folder()
+    const folders = {
+      config: path.join(userData, "config"),
+      managed: [path.join(userData, "managed")],
+      ...trusted(userData),
+    }
+    const hold = startFirstRun({ userData, store, reported: false, folders })
+    const stop = watchFirstRun(hold, { answered: () => new Promise<boolean>(() => {}) })
+    try {
+      const started = Date.now()
+      expect((await checkedDesktopLocalStatus(20)).held).toBe(true)
+      expect(Date.now() - started).toBeLessThan(2_000)
+    } finally {
+      stop()
+      hold.answer()
+    }
   })
 
   test("holds the usage check-in and automatic update checks until the answer, and remembers the answer", async () => {

@@ -224,6 +224,20 @@ describe("tool.edit", () => {
       }),
     )
 
+    it.instance("the tool description quotes the errors the edit really gives", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const filepath = path.join(test.directory, "file.txt")
+        yield* put(filepath, "foo bar foo")
+        const tool = yield* init()
+
+        const missing = yield* fail({ filePath: filepath, oldString: "not in file", newString: "replacement" })
+        const repeated = yield* fail({ filePath: filepath, oldString: "foo", newString: "baz" })
+        expect(tool.description).toContain(`"${missing.message}"`)
+        expect(tool.description).toContain(`"${repeated.message}"`)
+      }),
+    )
+
     it.instance("rejects loose block-anchor matches and leaves content unchanged", () =>
       Effect.gen(function* () {
         const test = yield* TestInstance

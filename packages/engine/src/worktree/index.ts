@@ -930,8 +930,15 @@ const layer: Layer.Layer<
         })
 
       if (!entry?.path) {
+        // Clones of one repository share a project, so a second clone the user opened shows up as a workspace. It is no
+        // worktree of this checkout, and only a folder inside Vector's own worktree folders is deleted; any other is
+        // only dropped from the list.
+        const roots = yield* Effect.forEach(["worktree", "task-worktree"], (folder) =>
+          canonical(pathSvc.join(Global.Path.data, folder, ctx.project.id)),
+        )
+        const owned = roots.some((root) => root !== directory && FSUtil.contains(root, directory))
         const directoryExists = yield* fs.exists(directory).pipe(Effect.orDie)
-        if (directoryExists) {
+        if (owned && directoryExists) {
           yield* stopFsmonitor(directory, expectedBranch !== undefined)
           yield* cleanDirectory(directory)
         }
@@ -961,15 +968,20 @@ const layer: Layer.Layer<
       yield* cleanDirectory(entry.path)
 
       const branch = expectedBranch ?? entry.branch?.replace(/^refs\/heads\//, "")
-      if (branch) {
-        const deleted = yield* removeGit(["branch", "-D", branch], { cwd: ctx.worktree })
-        if (deleted.code !== 0) {
-          return yield* new RemoveFailedError({
-            message: deleted.stderr || deleted.text || "Failed to delete worktree branch",
-          })
-        }
-      }
-
+      // Only a branch Vector made goes with its checkout: a worktree the user made keeps the user's own branch.
+      if (!branch || (!expectedBranch && !branch.startsWith("vector/"))) return true
+      // A workspace's commits live only on its branch, and the delete dialog can only see uncommitted files. -d keeps a
+      // branch whose commits are not merged, so they can still be found. A task's branch is discarded on purpose.
+      const deleted = yield* removeGit(["branch", expectedBranch ? "-D" : "-d", branch], { cwd: ctx.worktree })
+      if (deleted.code === 0) return true
+      if (expectedBranch)
+        return yield* new RemoveFailedError({
+          message: deleted.stderr || deleted.text || "Failed to delete worktree branch",
+        })
+      yield* Effect.logInfo("kept a workspace branch with commits that are not merged", {
+        branch,
+        stderr: deleted.stderr,
+      })
       return true
     })
     const removeForTask = Effect.fn("Worktree.removeForTask")(function* (info: Info & { branch: string }) {

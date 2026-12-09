@@ -6,6 +6,7 @@ import {
   getCloudProviderRuntimeAuth,
   type CloudProviderProjectLink,
 } from "./cloud-connections"
+import { cloudFetch } from "./cloud-fetch"
 
 // The Vercel REST API (https://vercel.com/docs/rest-api). Every call runs with
 // the token the user connected in Vector and, for a team, `teamId`, which every
@@ -127,7 +128,7 @@ export async function vercelResponse(
     "user-agent": VECTOR_USER_AGENT,
   })
   if (options.body !== undefined) headers.set("content-type", "application/json")
-  return (options.request ?? fetch)(url.toString(), {
+  return (options.request ?? cloudFetch)(url.toString(), {
     method: options.method ?? "GET",
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),

@@ -1,5 +1,6 @@
 import { Billing } from "@vectordevai/schema/billing"
 import { Brain } from "@vectordevai/core/brain/brain"
+import type { BrainSchema } from "@vectordevai/core/brain/schema"
 import { Database } from "@vectordevai/core/database/database"
 import { ResearchEstimate } from "@vectordevai/core/research/estimate"
 import { ResearchPlan } from "@vectordevai/core/research/plan"
@@ -13,7 +14,7 @@ import { isFreeModel } from "@vectordevai/schema/free-model"
 import { MemoryEvent } from "@vectordevai/schema/memory-event"
 import { Research } from "@vectordevai/schema/research"
 import type { TaskSize } from "@vectordevai/schema/task-size"
-import { Cause, Effect, Option, Schema } from "effect"
+import { Cause, Effect, Schema } from "effect"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Config } from "@/config/config"
 import { RuntimeFlags } from "@/effect/runtime-flags"
@@ -418,22 +419,21 @@ export const ResearchPlanTool = Tool.define<
               .filter(Boolean),
           ),
         ]
-        const format = kept
-          .filter((entry) => entry.text.startsWith(ALWAYS.format))
-          .map((entry) => decodeFormat(entry.text.slice(ALWAYS.format.length).trim()))
-          .find(Option.isSome)
+        // The newest kept format, pinned or not: the user's latest choice is the one they mean.
+        const format = Research.keptFormat(newestKeptFormat(kept)?.text ?? "")
         return {
           prefer_domains: sites("prefer_domains"),
           avoid_domains: sites("avoid_domains"),
-          ...(format ? { format: format.value } : {}),
+          ...(format ? { format } : {}),
         } satisfies Learned
       })
     }
 
     // The plan card's "Always" boxes (section 6.3): the user asked Vector to keep the sites or the format they chose for
     // every research run, so each becomes their preference in use, with its own words as the evidence of what they
-    // ticked. A later choice adds sites to the ones kept, newest first, or replaces the format. Nothing is kept from a
-    // session an invited guest has acted in, and what Settings > Memory turned off the brain refuses.
+    // ticked. A later choice adds sites to the ones kept, newest first, or replaces the format, whether Vector or the
+    // report card's "Keep this format" kept it. Nothing is kept from a session an invited guest has acted in, and what
+    // Settings > Memory turned off the brain refuses.
     function keep(input: {
       readonly always: readonly (keyof typeof ALWAYS)[]
       readonly plan: Research.Plan
@@ -444,10 +444,13 @@ export const ResearchPlanTool = Tool.define<
       return Effect.gen(function* () {
         if (input.always.length === 0 || (yield* guests.marked(input.sessionID))) return
         const kept = (yield* brain.list(input.place, { scope: "personal" })).filter(
-          (entry) => entry.kind === "preference" && entry.origin === "agent" && entry.status === "active",
+          (entry) => entry.kind === "preference" && entry.status === "active",
         )
         const results = yield* Effect.forEach(input.always, (field) => {
-          const previous = kept.find((entry) => entry.text.startsWith(ALWAYS[field]))
+          const previous =
+            field === "format"
+              ? newestKeptFormat(kept.filter((entry) => entry.origin === "agent" || entry.origin === "user"))
+              : kept.find((entry) => entry.origin === "agent" && entry.text.startsWith(ALWAYS[field]))
           const text = alwaysText(field, input.plan, previous?.text)
           if (!text || text === previous?.text) return Effect.succeed(undefined)
           return brain.propose(input.place, {
@@ -458,6 +461,8 @@ export const ResearchPlanTool = Tool.define<
             origin: "agent",
             evidence: { type: "message", quote: text, verified: true },
             learner: true,
+            // What the user ticked is their own choice: putting away one format or site list does not stop another.
+            chosen: true,
             sessionID: input.sessionID,
             ...(previous ? { supersedes: previous.id } : {}),
           })
@@ -581,20 +586,26 @@ function marks(plan: Research.Plan, kept: Learned): Learned | undefined {
   }
 }
 
-const decodeFormat = Schema.decodeUnknownOption(Research.Format)
 const NOTHING_KEPT: Learned = {}
+
+// The most recently written preference that keeps a format, in either wording.
+function newestKeptFormat(entries: readonly BrainSchema.Entry[]) {
+  return entries
+    .filter((entry) => Research.keptFormat(entry.text) !== undefined)
+    .toSorted((left, right) => right.updatedAt - left.updatedAt)[0]
+}
 
 // What each of the plan card's "Always" boxes keeps: the preference's words before the sites or the format.
 const ALWAYS = {
   prefer_domains: "Always prefer these sites as research sources: ",
   avoid_domains: "Never use these sites as research sources: ",
-  format: "Always write research reports as a ",
+  format: Research.KEEP_FORMAT,
 } as const
 
 // The preference an "Always" box writes: the plan's sites before the ones kept already, as many as one memory holds, or
 // the plan's format. Nothing when the plan has none.
 function alwaysText(field: keyof typeof ALWAYS, plan: Research.Plan, previous?: string) {
-  if (field === "format") return plan.format ? `${ALWAYS.format}${plan.format}` : undefined
+  if (field === "format") return plan.format ? Research.keepFormat(plan.format) : undefined
   const sites = [
     ...new Set([
       ...(plan[field] ?? []).map((site) => site.trim().toLowerCase()),

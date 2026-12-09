@@ -187,6 +187,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} frakoblet",
   "provider.disconnect.toast.disconnected.description": "Modeller fra {{provider}} er ikke lenger tilgjengelige.",
+  "provider.disconnect.toast.keyRemoved.title": "Den lagrede {{provider}}-nøkkelen din er fjernet",
+  "provider.disconnect.toast.configured.title": "{{provider}} er satt opp i konfigurasjonsfilen din",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} blir stående i listen så lenge konfigurasjonsfilen din har provider.{{id}}, eller en miljøvariabel den leser er satt, for eksempel {{env}}.",
 
   "model.tag.latest": "Nyeste",
   "model.provider.anthropic": "Anthropic",
@@ -555,6 +561,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Lukk terminal",
+  "terminal.createFailed.title": "Kunne ikke åpne en terminal",
   "terminal.agent": "Åpnet av en agent",
   "terminal.exited": "avsluttet {{code}}",
   "terminal.ended": "avsluttet",
@@ -784,7 +791,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Doom Loop",
   "settings.permissions.tool.doom_loop.description": "Oppdager gjentatte verktøykall med identisk input",
   "settings.permissions.tool.terminal.description":
-    "Lese, vente på, endre størrelse på eller lukke en terminal agenten ikke åpnet: din eller en annen økts",
+    "Lese, vente på, endre størrelse på, gi nytt navn til eller lukke en terminal agenten ikke åpnet, din eller en annen økts, eller stoppe programmet i den. Tillat alltid gjelder alt dette for den terminalen",
   "settings.permissions.tool.terminal_input.description":
     "Skrive tekst eller trykke på taster i en terminal. En linje som sendes, sjekkes også som shell-kommandoen den er",
   "session.permission.terminal.name": "Terminal",
@@ -792,9 +799,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Vent på utdata",
   "session.permission.terminal.action.resize": "Endre størrelsen",
   "session.permission.terminal.action.close": "Lukk den og avslutt prosessen",
+  "session.permission.terminal.action.rename": "Gi den nytt navn",
+  "session.permission.terminal.action.signal": "Send et signal til programmet",
+  "session.permission.terminal.rename": "Gi den nytt navn: «{{title}}»",
+  "session.permission.terminal.signal.interrupt": "Avbryt programmet, slik Ctrl+C gjør",
+  "session.permission.terminal.signal.terminate": "Avslutt programmet",
+  "session.permission.terminal.signal.kill": "Drep programmet med en gang",
   "session.permission.terminal.text": "Tekst som skrives",
   "session.permission.terminal.enter": "Trykker deretter Enter",
   "session.permission.terminal.keys": "Taster som trykkes",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Kjør en shell-kommando utenfor shell-sandkassen. Tillat alltid lar hver senere kommando som ikke kan kjøres i sandkassen, kjøre utenfor den uten å spørre",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Åpne en terminal utenfor shell-sandkassen. Spør hver gang",
+  "session.permission.unsandboxed.command": "Kommando",
 
   "session.delete.failed.title": "Kunne ikke slette sesjon",
   "session.delete.title": "Slett sesjon",

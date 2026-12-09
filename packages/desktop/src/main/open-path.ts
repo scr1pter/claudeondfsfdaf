@@ -29,7 +29,8 @@ const commands: Record<OpenPathApplication, Partial<Record<NodeJS.Platform, stri
   xcode: { darwin: "Xcode" },
   "android-studio": { darwin: "Android Studio" },
   powershell: { win32: "powershell" },
-  "sublime-text": { darwin: "Sublime Text", win32: "Sublime Text", linux: "Sublime Text" },
+  // macOS opens the app bundle by name; elsewhere Sublime Text's command is subl (subl.exe on Windows).
+  "sublime-text": { darwin: "Sublime Text", win32: "subl", linux: "subl" },
 }
 
 export function requireOpenPathApplication(value: unknown) {
