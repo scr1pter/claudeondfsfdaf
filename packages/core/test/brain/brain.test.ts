@@ -82,6 +82,97 @@ Teammate note: run migrations before seeding.
 `
 
 describe("owner review dismissals", () => {
+  test("review-only SQL reads retain only current screened owner notes from the exact repository", async () => {
+    await run({}, ({ brain, db, place }) =>
+      Effect.gen(function* () {
+        const saved = yield* brain.dismissReview(place, {
+          text: "This optional parser response is intentionally empty.",
+          paths: ["parser.ts"],
+          sessionID: "ses_owner",
+        })
+        if (saved.type === "refused") throw new Error(saved.message)
+        const original = yield* db
+          .select()
+          .from(BrainEntryTable)
+          .where(eq(BrainEntryTable.id, saved.entry.id))
+          .get()
+          .pipe(Effect.orDie)
+        if (!original) throw new Error("The owner dismissal was not persisted")
+        const variants: [string, Partial<typeof BrainEntryTable.$inferInsert>][] = [
+          ["other-repository", { repository_id: "another-repository" }],
+          ["personal-repository", { repository_id: "" }],
+          ["personal-scope", { scope: "personal" }],
+          ["agent", { origin: "agent" }],
+          ["import", { origin: "import" }],
+          ["file", { origin: "file" }],
+          ["fact", { kind: "fact" }],
+          ["proposed", { status: "proposed" }],
+          ["archived", { status: "archived" }],
+          ["quarantined", { status: "quarantined" }],
+          ["superseded-status", { status: "superseded" }],
+          ["private", { private: true }],
+          ["held", { hold_reason: "guest" }],
+          ["stale", { stale: true }],
+          ["superseded-link", { superseded_by: saved.entry.id }],
+          ["credential-after-truncation", { body: `${"A harmless legacy note. ".repeat(60)}ghp_${"a".repeat(40)}` }],
+        ]
+        yield* db
+          .insert(BrainEntryTable)
+          .values(variants.map(([id, change]) => ({ ...original, ...change, id })))
+          .run()
+          .pipe(Effect.orDie)
+        expect(yield* brain.reviewDismissals(place)).toEqual([saved.entry])
+      }),
+    )
+  })
+
+  test("review-only SQL reads are bounded and ordered by newest note then id", async () => {
+    await run({}, ({ brain, db, place }) =>
+      Effect.gen(function* () {
+        const saved = yield* brain.dismissReview(place, {
+          text: "A safe review note.",
+          paths: ["parser.ts"],
+          sessionID: "ses_owner",
+        })
+        if (saved.type === "refused") throw new Error(saved.message)
+        const original = yield* db
+          .select()
+          .from(BrainEntryTable)
+          .where(eq(BrainEntryTable.id, saved.entry.id))
+          .get()
+          .pipe(Effect.orDie)
+        if (!original) throw new Error("The owner dismissal was not persisted")
+        yield* db.delete(BrainEntryTable).where(eq(BrainEntryTable.id, original.id)).run().pipe(Effect.orDie)
+        yield* db
+          .insert(BrainEntryTable)
+          .values(
+            Array.from({ length: Brain.LIMIT.repository + 2 }, (_, index) => ({
+              ...original,
+              id: `bounded-${String(index).padStart(4, "0")}`,
+              updated_at: Math.floor(index / 2),
+            })),
+          )
+          .run()
+          .pipe(Effect.orDie)
+        const notes = yield* brain.reviewDismissals(place)
+        expect(notes).toHaveLength(Brain.LIMIT.repository)
+        expect(notes.slice(0, 2).map((note) => note.id)).toEqual(["bounded-0300", "bounded-0301"])
+        expect(notes.at(-1)?.id).toBe("bounded-0003")
+      }),
+    )
+  })
+
+  test("held and personal places do not even query review dismissal SQL", async () => {
+    await run({}, ({ brain, db, place }) =>
+      Effect.gen(function* () {
+        yield* db.run("DROP TABLE brain_entry").pipe(Effect.orDie)
+        expect(yield* brain.reviewDismissals({ ...place, held: true })).toEqual([])
+        expect(yield* brain.reviewDismissals({ ...place, repository: "" })).toEqual([])
+        expect(yield* brain.reviewDismissals({ ...place, repository: "  " })).toEqual([])
+      }),
+    )
+  })
+
   test("an owner dismissal writes only active repository review context and stays out of coding digests", async () => {
     await run({}, ({ brain, place }) =>
       Effect.gen(function* () {
@@ -246,6 +337,39 @@ describe("Brain digest", () => {
 })
 
 describe("Brain recall and attach", () => {
+  test("outward recall and replay include only imports that the owner put into use", async () => {
+    await run({}, ({ brain, place }) =>
+      Effect.gen(function* () {
+        const proposal = { kind: "lesson", scope: "repository" } as const
+        const promotedByAgent = "Check the retry order with a bounded parser fixture."
+        const approvedByOwner = "Test retry order using a deterministic clock."
+        const proposed = yield* brain.propose(place, { ...proposal, origin: "import", text: promotedByAgent })
+        const active = yield* brain.propose(place, { ...proposal, origin: "agent", text: promotedByAgent })
+        expect(active.type).toBe("promoted")
+        if (proposed.type === "refused" || active.type === "refused")
+          throw new Error("The import fixture did not activate")
+        expect(active.entry).toMatchObject({ id: proposed.entry.id, status: "active", origin: "import" })
+        const approved = yield* brain.propose(place, { ...proposal, origin: "import", text: approvedByOwner })
+        if (approved.type === "refused") throw new Error("The owner approval fixture did not import")
+        yield* brain.update(place, approved.entry.id, { action: "approve" }, "user")
+
+        const input = { query: "retry order test fixture", budget: 300, personal: true }
+        const shown = yield* brain.recall(place, { ...input, audience: "outward" })
+        expect(shown.ids).toEqual([approved.entry.id])
+        expect(shown.text).toContain(approvedByOwner)
+        const ids = [approved.entry.id, proposed.entry.id]
+        const replayed = yield* brain.lines(place, ids, { personal: true, audience: "outward" })
+        expect([...replayed.keys()]).toEqual([approved.entry.id])
+        const other = yield* brain.lines({ ...place, repository: "other-repo" }, ids, {
+          personal: true,
+          audience: "outward",
+        })
+        expect(other.size).toBe(0)
+        expect((yield* brain.recall(place, input)).text).toContain(promotedByAgent)
+      }),
+    )
+  })
+
   test("memory about a file attaches when it is read, once, and a scoped rule is already in the digest", async () => {
     const result = await run({ ".vector/RULES.md": RULES }, ({ brain, place, root }) =>
       Effect.gen(function* () {
@@ -1078,6 +1202,126 @@ describe("Brain evidence", () => {
     expect(result?.again.type === "refused" ? "" : result?.again.entry.status).toBe("archived")
     expect(result?.active).not.toContain(result?.mine)
     expect(result?.active).toContain(result?.learned)
+  })
+
+  test("an entry the user replaces with another in use is not put away, so the agent may say it again or nearly it", async () => {
+    const result = await run({}, ({ brain, place }) =>
+      Effect.gen(function* () {
+        const write = (text: string, origin: "user" | "agent", supersedes?: string) =>
+          brain.propose(place, {
+            kind: "preference",
+            text,
+            scope: "repository",
+            origin,
+            ...(origin === "agent" ? { sessionID: "ses_replace" } : {}),
+            ...(supersedes ? { supersedes } : {}),
+            evidence: origin === "user" ? { type: "user" } : { type: "message", quote: text, verified: true },
+          })
+        const table = yield* write("Always write research reports as a table", "agent")
+        const memo = yield* write("Always write research reports as a memo", "user")
+        const lesson = yield* brain.propose(place, {
+          kind: "lesson",
+          text: "Integration tests need the local queue running.",
+          scope: "repository",
+          origin: "user",
+        })
+        if (table.type === "refused" || memo.type === "refused" || lesson.type === "refused") return undefined
+        // Only another entry in use, of the same kind and scope, replaces one.
+        const refused = [
+          yield* brain.update(place, table.entry.id, { supersededBy: table.entry.id }, "user"),
+          yield* brain.update(place, table.entry.id, { supersededBy: "m0none" }, "user"),
+          yield* brain.update(place, table.entry.id, { supersededBy: lesson.entry.id }, "user"),
+        ]
+        const replaced = yield* brain.update(place, table.entry.id, { supersededBy: memo.entry.id }, "user")
+        // Words most of which are the replaced entry's, then its own words, each replacing the one in use.
+        const report = yield* write("Always write research reports as a report", "agent", memo.entry.id)
+        if (report.type === "refused") return { refused, replaced, report }
+        const again = yield* write("Always write research reports as a table", "agent", report.entry.id)
+        const active = (yield* brain.list(place, {})).filter((entry) => entry.kind === "preference")
+        return { refused, replaced, report, again, active: active.map((entry) => entry.text) }
+      }),
+    )
+    expect(result?.refused.map((item) => item?.type === "refused" && item.reason)).toEqual([
+      "not-found",
+      "not-found",
+      "not-found",
+    ])
+    expect(result?.replaced?.type === "refused" ? undefined : result?.replaced?.entry).toMatchObject({
+      status: "superseded",
+      supersededBy: expect.any(String),
+    })
+    expect(result?.report.type).toBe("superseded")
+    expect(result?.again?.type).toBe("superseded")
+    expect(result?.active).toEqual(["Always write research reports as a table"])
+  })
+
+  test("a replacement retires only an entry in use, and never with an action as well, so it puts nothing away", async () => {
+    const result = await run({}, ({ brain, place }) =>
+      Effect.gen(function* () {
+        const table = yield* brain.propose(place, {
+          kind: "preference",
+          text: "Always write research reports as a table",
+          scope: "repository",
+          origin: "agent",
+          sessionID: "ses_replace",
+          evidence: { type: "message", quote: "Always write research reports as a table", verified: true },
+        })
+        const memo = yield* brain.propose(place, {
+          kind: "preference",
+          text: "Always write research reports as a memo",
+          scope: "repository",
+          origin: "user",
+          evidence: { type: "user" },
+        })
+        if (table.type === "refused" || memo.type === "refused") return undefined
+        // Archived or undone as well, the entry would be put away by the user after all.
+        const combined = yield* Effect.forEach(["archive", "undo"] as const, (action) =>
+          brain.update(place, table.entry.id, { supersededBy: memo.entry.id, action }, "user"),
+        )
+        const kept = (yield* brain.get(place, table.entry.id, { personal: false }))?.entry
+        const replaced = yield* brain.update(place, table.entry.id, { supersededBy: memo.entry.id }, "user")
+        // Replaced already, it is not replaced again.
+        const again = yield* brain.update(place, table.entry.id, { supersededBy: memo.entry.id }, "user")
+        return { combined, kept, replaced, again }
+      }),
+    )
+    expect(result?.combined.map((item) => item?.type === "refused" && item.reason)).toEqual(["not-found", "not-found"])
+    expect(result?.kept?.status).toBe("active")
+    expect(result?.replaced?.type === "refused" ? undefined : result?.replaced?.entry).toMatchObject({
+      status: "superseded",
+    })
+    expect(result?.again).toMatchObject({ type: "refused", reason: "not-found" })
+  })
+
+  test("what the owner chose is not stopped by words close to what they took back, only by the same words", async () => {
+    const result = await run({}, ({ brain, place }) =>
+      Effect.gen(function* () {
+        // A format the owner ticked Always for on a plan card, or one Vector read in what they typed.
+        const always = (text: string, chosen: boolean) =>
+          brain.propose(place, {
+            kind: "preference",
+            text,
+            scope: "personal",
+            facet: "format",
+            origin: "agent",
+            evidence: { type: "message", quote: text, verified: true },
+            learner: true,
+            chosen,
+            sessionID: "ses_chosen",
+          })
+        const table = yield* always("Always write research reports as a table", true)
+        if (table.type === "refused") return undefined
+        yield* brain.update(place, table.entry.id, { action: "undo" }, "user")
+        return {
+          read: yield* always("Always write research reports as a report", false),
+          chosen: yield* always("Always write research reports as a report", true),
+          same: yield* always("Always write research reports as a table", true),
+        }
+      }),
+    )
+    expect(result?.read).toMatchObject({ type: "refused", reason: "forgotten" })
+    expect(result?.chosen).toMatchObject({ type: "added", entry: { status: "active" } })
+    expect(result?.same).toMatchObject({ type: "refused", reason: "forgotten" })
   })
 
   test("replacing an entry the user put away does not bring it back, the user's own or the agent's", async () => {

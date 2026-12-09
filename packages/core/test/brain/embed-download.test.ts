@@ -9,6 +9,8 @@ import { BrainEmbed } from "@vectordevai/core/brain/embed"
 import { BrainEmbedManifest } from "@vectordevai/core/brain/embed-manifest"
 import { BrainWorker } from "@vectordevai/core/brain/worker/host"
 import { Global } from "@vectordevai/core/global"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { tmpdir } from "../fixture/tmpdir"
 import { added, text, withKnowledge } from "./fixture/knowledge"
 import * as Fixture from "./fixture/onnx"
@@ -277,6 +279,62 @@ describe("downloading the search model", () => {
     })
     expect(result.outcome).toMatchObject({ ok: true, status: { state: "ready" } })
     expect(result.requests.map((request) => request.url)).toContain("/cdn/model_quantized.onnx")
+  }, 60_000)
+
+  test("with Vector Local on, one Allow once lets every file and redirect of the download through", async () => {
+    await using tmp = await tmpdir()
+    // Addresses on the internet that never resolve, answered here with the fixture's files: each sends its file on to a
+    // CDN, as Hugging Face does.
+    const sent: string[] = []
+    const fetch: typeof globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = new URL(input instanceof Request ? input.url : String(input))
+        sent.push(url.host)
+        if (url.host === "models.example.invalid")
+          return new Response(null, {
+            status: 302,
+            headers: { location: `https://cdn.example.invalid${url.pathname}` },
+          })
+        const file = FILES[url.pathname.slice(1) as keyof typeof FILES]
+        return file ? new Response(file) : new Response(null, { status: 404 })
+      },
+      { preconnect: () => {} },
+    )
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    try {
+      Egress.grant("embedding-model", { once: true })
+      const outcome = await Effect.runPromise(
+        Effect.gen(function* () {
+          const embed = yield* BrainEmbed.Service
+          return yield* embed.download().pipe(
+            Effect.map((status) => ({ ok: true as const, status })),
+            Effect.catch((error) => Effect.succeed({ ok: false as const, error })),
+          )
+        }).pipe(
+          // In the fiber's context, where each labelled request reads the fetch it sends through.
+          Effect.provideService(FetchHttpClient.Fetch, fetch),
+          Effect.provide(
+            layerFor(path.join(tmp.path, "models"), {
+              fetch,
+              sources: [
+                {
+                  name: "huggingface",
+                  url: (_, file) => `https://models.example.invalid/${file.name}`,
+                  hosts: ["models.example.invalid", "cdn.example.invalid"],
+                },
+              ],
+            }),
+          ),
+        ),
+      )
+      expect(outcome).toMatchObject({ ok: true, status: { state: "ready", source: "huggingface" } })
+      expect(sent).toEqual(Object.keys(FILES).flatMap(() => ["models.example.invalid", "cdn.example.invalid"]))
+      // The grant answered that download only: the next one asks again.
+      expect(Egress.decide({ source: "embedding-model", url: "https://models.example.invalid/x" }).decision).toBe("ask")
+    } finally {
+      Egress.configure(LocalPolicy.OFF)
+      await Egress.erase()
+    }
   }, 60_000)
 
   test("starts nothing where downloads are off, as in tests and CI, and says to install from a folder", async () => {

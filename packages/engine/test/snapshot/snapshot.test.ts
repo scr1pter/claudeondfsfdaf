@@ -11,6 +11,7 @@ import { Hash } from "@vectordevai/core/util/hash"
 import { Snapshot } from "../../src/snapshot"
 import {
   disposeAllInstances,
+  disposeAllInstancesEffect,
   provideInstance,
   testInstanceStoreLayer,
   TestInstance,
@@ -225,6 +226,350 @@ it.instance(
   { git: true },
 )
 
+// An untracked file over the size limit stays out of the snapshot's tree. Once a step shrank it, the patch listed it
+// as added and revert deleted it as "not in the snapshot", so undo removed a file the user had before the step.
+it.instance(
+  "revert keeps a large untracked file that existed before the step",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    yield* write(`${tmp.path}/data.csv`, "x".repeat(3 * 1024 * 1024))
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(before).toBeTruthy()
+    yield* write(`${tmp.path}/data.csv`, "agent replaced the data")
+    yield* snapshot.revert([yield* snapshot.patch(before!)])
+    expect(yield* readText(`${tmp.path}/data.csv`)).toBe("agent replaced the data")
+  }),
+  { git: true },
+)
+
+it.instance(
+  "batched revert keeps a large untracked file and restores the rest",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    yield* write(`${tmp.path}/data.csv`, "x".repeat(3 * 1024 * 1024))
+    const snapshot = yield* Snapshot.Service
+    const before = yield* snapshot.track()
+    expect(before).toBeTruthy()
+    yield* write(`${tmp.path}/data.csv`, "agent replaced the data")
+    yield* write(`${tmp.path}/b.txt`, "MODIFIED")
+    const patch = yield* snapshot.patch(before!)
+    expect(patch.files).toContain(fwd(tmp.path, "b.txt"))
+    yield* snapshot.revert([patch])
+    expect(yield* readText(`${tmp.path}/b.txt`)).toBe(tmp.extra.bContent)
+    expect(yield* readText(`${tmp.path}/data.csv`)).toBe("agent replaced the data")
+  }),
+  { git: true },
+)
+
+// Undo can come after a restart, so what a snapshot left out for size must outlive the process that took it.
+it.live(
+  "revert keeps a large untracked file after the instance reloads",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    yield* write(`${dir}/data.csv`, "x".repeat(3 * 1024 * 1024))
+    const patch = yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* write(`${dir}/data.csv`, "agent replaced the data")
+      return yield* snapshot.patch(before!)
+    }).pipe(provideInstance(dir))
+    yield* disposeAllInstancesEffect
+    yield* Snapshot.Service.use((snapshot) => snapshot.revert([patch])).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/data.csv`)).toBe("agent replaced the data")
+  }),
+)
+
+// A tree is the same with or without a large untracked file on disk. The record of what a tree left out only grew, so
+// once the large file was deleted, a small file of that name a later step created survived undo.
+it.instance(
+  "revert deletes a file the step created where a large file of that name was deleted before the step",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    yield* write(`${tmp.path}/data.csv`, "x".repeat(3 * 1024 * 1024))
+    const earlier = yield* snapshot.track()
+    yield* rm(`${tmp.path}/data.csv`)
+    const before = yield* snapshot.track()
+    expect(before).toBe(earlier)
+    yield* write(`${tmp.path}/data.csv`, "a small file the step made")
+    const patch = yield* snapshot.patch(before!)
+    expect(patch.files).toEqual([fwd(tmp.path, "data.csv")])
+    yield* snapshot.revert([patch])
+    expect(yield* exists(`${tmp.path}/data.csv`)).toBe(false)
+    expect(yield* readText(`${tmp.path}/a.txt`)).toBe(tmp.extra.aContent)
+  }),
+  { git: true },
+)
+
+it.instance(
+  "batched revert deletes a file the step created where a large file of that name was deleted before the step",
+  Effect.gen(function* () {
+    const tmp = yield* bootstrap()
+    const snapshot = yield* Snapshot.Service
+    yield* write(`${tmp.path}/data.csv`, "x".repeat(3 * 1024 * 1024))
+    const earlier = yield* snapshot.track()
+    yield* rm(`${tmp.path}/data.csv`)
+    const before = yield* snapshot.track()
+    expect(before).toBe(earlier)
+    yield* write(`${tmp.path}/data.csv`, "a small file the step made")
+    yield* write(`${tmp.path}/b.txt`, "MODIFIED")
+    const patch = yield* snapshot.patch(before!)
+    expect([...patch.files].sort()).toEqual([fwd(tmp.path, "b.txt"), fwd(tmp.path, "data.csv")].sort())
+    yield* snapshot.revert([patch])
+    expect(yield* exists(`${tmp.path}/data.csv`)).toBe(false)
+    expect(yield* readText(`${tmp.path}/b.txt`)).toBe(tmp.extra.bContent)
+  }),
+  { git: true },
+)
+
+// Every folder of a worktree shares one shadow repo and one record per tree, but a folder's track lists only that
+// folder. With nothing new there it writes the same tree, and replacing the record with its own empty list made undo of
+// a step at the worktree root delete a large file that was there before the step.
+it.live(
+  "revert keeps a large untracked file when another folder of the worktree tracked during the step",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const frontend = path.join(dir, "frontend")
+    yield* write(`${frontend}/app.ts`, "initial")
+    yield* exec(dir, ["git", "add", "."])
+    yield* exec(dir, ["git", "commit", "-m", "init"])
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    const before = yield* Snapshot.Service.use((snapshot) => snapshot.track()).pipe(provideInstance(dir))
+    expect(before).toBeTruthy()
+    expect(yield* Snapshot.Service.use((snapshot) => snapshot.track()).pipe(provideInstance(frontend))).toBe(before)
+    yield* write(`${dir}/data/app.db`, "agent replaced the data")
+    yield* write(`${dir}/b.txt`, "a file the step made")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const patch = yield* snapshot.patch(before!)
+      expect([...patch.files].sort()).toEqual([fwd(dir, "b.txt"), fwd(dir, "data", "app.db")].sort())
+      // One file goes through single(), both together through the batched path.
+      yield* snapshot.revert([{ hash: patch.hash, files: [fwd(dir, "data", "app.db")] }])
+      expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+      yield* snapshot.revert([patch])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+    expect(yield* exists(`${dir}/b.txt`)).toBe(false)
+  }),
+)
+
+// A folder's track still replaces what the record says about that folder, so a large file deleted there before the
+// step does not keep a small file of that name the step created.
+it.live(
+  "subdirectory revert deletes a file the step created where a large file of that name was deleted before the step",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const frontend = path.join(dir, "frontend")
+    yield* write(`${frontend}/app.ts`, "initial")
+    yield* exec(dir, ["git", "add", "."])
+    yield* exec(dir, ["git", "commit", "-m", "init"])
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* write(`${frontend}/cache.bin`, "x".repeat(3 * 1024 * 1024))
+    const earlier = yield* Snapshot.Service.use((snapshot) => snapshot.track()).pipe(provideInstance(dir))
+    expect(earlier).toBeTruthy()
+    yield* rm(`${frontend}/cache.bin`)
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBe(earlier)
+      yield* write(`${frontend}/cache.bin`, "a small file the step made")
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files).toEqual([fwd(frontend, "cache.bin")])
+      yield* snapshot.revert([patch])
+    }).pipe(provideInstance(frontend))
+    expect(yield* exists(`${frontend}/cache.bin`)).toBe(false)
+    yield* write(`${dir}/data/app.db`, "agent replaced the data")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      yield* snapshot.revert([yield* snapshot.patch(earlier!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+  }),
+)
+
+// A track whose listing failed staged nothing and so wrote the same tree, and its empty list then replaced the record
+// of what that tree left out.
+it.live(
+  "revert keeps a large untracked file when a track could not list the worktree",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const home = yield* scopedGitTmpdir()
+    yield* write(`${dir}/data.csv`, "x".repeat(3 * 1024 * 1024))
+    // An invalid diff setting makes `git diff-files` fail while `git write-tree` still succeeds.
+    const config = `${home}/broken.gitconfig`
+    yield* write(config, "[diff]\n\twsErrorHighlight = bogus\n")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      expect(yield* withGitConfigGlobal(config, snapshot.track())).toBe(before)
+      yield* write(`${dir}/data.csv`, "agent replaced the data")
+      yield* snapshot.revert([yield* snapshot.patch(before!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/data.csv`)).toBe("agent replaced the data")
+  }),
+)
+
+// A global setting that makes `git add` of a *.fail file fail, as a listed temp file deleted before the add does, while
+// listing and `git write-tree` still succeed.
+const failingAddConfig = Effect.fn("SnapshotTest.failingAddConfig")(function* (home: string) {
+  yield* write(`${home}/attributes`, "*.fail filter=broken\n")
+  yield* write(
+    `${home}/broken.gitconfig`,
+    // Git reads a backslash in a config value as an escape, so a Windows path goes in with forward slashes.
+    `[core]\n\tattributesFile = ${home.replaceAll("\\", "/")}/attributes\n[filter "broken"]\n\tclean = false\n\trequired = true\n`,
+  )
+  return `${home}/broken.gitconfig`
+})
+
+// A track whose add failed staged nothing and so wrote the opening tree, and the list it made then replaced the record
+// of what that tree left out: the large file, small by then, was missing from it.
+it.live(
+  "revert keeps a large untracked file that shrank when a closing track could not stage",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* write(`${dir}/data/app.db`, "agent replaced the data")
+      yield* write(`${dir}/b.txt`, "a file the step made")
+      yield* write(`${dir}/temp.fail`, "a temp file")
+      expect(yield* withGitConfigGlobal(config, snapshot.track())).toBe(before)
+      yield* rm(`${dir}/temp.fail`)
+      const patch = yield* snapshot.patch(before!)
+      expect([...patch.files].sort()).toEqual([fwd(dir, "b.txt"), fwd(dir, "data", "app.db")].sort())
+      // One file goes through single(), both together through the batched path.
+      yield* snapshot.revert([{ hash: patch.hash, files: [fwd(dir, "data", "app.db")] }])
+      expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+      yield* snapshot.revert([patch])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+    expect(yield* exists(`${dir}/b.txt`)).toBe(false)
+  }),
+)
+
+// After a failed add the tree can also be one no track has recorded yet, here the first one, so the track still records
+// the large files it found rather than nothing.
+it.live(
+  "revert keeps a large untracked file that shrank when the first track could not stage",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* write(`${dir}/temp.fail`, "a temp file")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* withGitConfigGlobal(config, snapshot.track())
+      expect(before).toBeTruthy()
+      yield* rm(`${dir}/temp.fail`)
+      yield* write(`${dir}/data/app.db`, "agent replaced the data")
+      yield* snapshot.revert([yield* snapshot.patch(before!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/data/app.db`)).toBe("agent replaced the data")
+  }),
+)
+
+// A track whose add failed keeps only the entries still on disk: a large file deleted before the step protects nothing,
+// and kept in the record it made undo keep a new file of that name that the step created.
+it.live(
+  "revert deletes a file the step created where a large file was deleted before a track that could not stage",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* rm(`${dir}/data/app.db`)
+      yield* write(`${dir}/temp.fail`, "a temp file")
+      const opening = yield* withGitConfigGlobal(config, snapshot.track())
+      expect(opening).toBe(before)
+      yield* rm(`${dir}/temp.fail`)
+      yield* write(`${dir}/data/app.db`, "a small file the step created")
+      yield* snapshot.revert([yield* snapshot.patch(opening!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* exists(`${dir}/data/app.db`)).toBe(false)
+  }),
+)
+
+// A link to a large file counts as large. Once its target is gone the link is still there, so a track that could not
+// stage keeps it in the record, and undo keeps the user's link.
+nonWindowsIt(
+  "revert keeps a link to a large file whose target was removed before a track that could not stage",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const outside = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${outside}/model.bin`, "x".repeat(3 * 1024 * 1024))
+    yield* Effect.promise(() => fs.symlink(`${outside}/model.bin`, `${dir}/model.bin`, "file"))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* rm(`${outside}/model.bin`)
+      yield* write(`${dir}/temp.fail`, "a temp file")
+      expect(yield* withGitConfigGlobal(config, snapshot.track())).toBe(before)
+      yield* rm(`${dir}/temp.fail`)
+      yield* snapshot.revert([yield* snapshot.patch(before!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* Effect.promise(() => fs.readlink(`${dir}/model.bin`))).toBe(`${outside}/model.bin`)
+  }),
+)
+
+// A recorded entry whose folder became a file is gone: the track still writes its tree rather than failing, and undo
+// deletes a file of that name that the step then created.
+it.live(
+  "a track that could not stage drops a recorded file whose folder became a file",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    const config = yield* failingAddConfig(yield* scopedGitTmpdir())
+    yield* write(`${dir}/data/app.db`, "x".repeat(3 * 1024 * 1024))
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* rm(`${dir}/data`)
+      yield* write(`${dir}/data`, "now a file")
+      yield* write(`${dir}/temp.fail`, "a temp file")
+      const opening = yield* withGitConfigGlobal(config, snapshot.track())
+      expect(opening).toBe(before)
+      yield* rm(`${dir}/temp.fail`)
+      yield* rm(`${dir}/data`)
+      yield* write(`${dir}/data/app.db`, "a small file the step created")
+      yield* snapshot.revert([yield* snapshot.patch(opening!)])
+    }).pipe(provideInstance(dir))
+    expect(yield* exists(`${dir}/data/app.db`)).toBe(false)
+  }),
+)
+
+// The exclude patterns written for large files are escaped: unescaped, /big[1].log also matched big1.log, which then
+// never entered a snapshot, so undo could not bring it back.
+it.live(
+  "a large file whose name holds glob characters does not keep another file out of the snapshot",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    yield* write(`${dir}/big[1].log`, "x".repeat(3 * 1024 * 1024))
+    yield* write(`${dir}/big1.log`, "the user's small log")
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* write(`${dir}/big1.log`, "the agent rewrote it")
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files).toContain(fwd(dir, "big1.log"))
+      yield* snapshot.revert([patch])
+    }).pipe(provideInstance(dir))
+    expect(yield* readText(`${dir}/big1.log`)).toBe("the user's small log")
+    expect(yield* exists(`${dir}/big[1].log`)).toBe(true)
+  }),
+)
+
 it.instance(
   "nested directory revert",
   withTrackedSnapshot(({ tmp, snapshot, before }) =>
@@ -253,6 +598,69 @@ it.instance(
     }),
   ),
   { git: true },
+)
+
+// Without -z git C-quotes a name holding a double quote, a backslash or a control character, so the patch listed
+// '"say \"hi\".txt"', undo missed the real file and still reported success. Windows forbids these names.
+nonWindowsIt(
+  "patch, diffFull and batched revert handle names git would quote",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    yield* write(`${dir}/keep.txt`, "keep")
+    yield* exec(dir, ["git", "add", "."])
+    yield* exec(dir, ["git", "commit", "-m", "init"])
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      yield* write(path.join(dir, 'old "notes".txt'), "IRREPLACEABLE")
+      yield* write(path.join(dir, "old\\back.txt"), "ALSO IRREPLACEABLE")
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      const created = ['say "hi".txt', "back\\slash.txt", "tab\tname.txt"]
+      yield* Effect.forEach(created, (name) => write(path.join(dir, name), "NEW"))
+      yield* write(path.join(dir, 'old "notes".txt'), "changed")
+      yield* write(path.join(dir, "old\\back.txt"), "changed")
+      const after = yield* snapshot.track()
+      const diffs = yield* snapshot.diffFull(before!, after!)
+      expect(diffs.map((item) => [item.file, item.status]).sort()).toEqual(
+        [
+          ...created.map((name) => [name, "added"]),
+          ['old "notes".txt', "modified"],
+          ["old\\back.txt", "modified"],
+        ].sort(),
+      )
+      expect(diffs.find((item) => item.file === 'say "hi".txt')?.patch).toContain("+NEW")
+      const patch = yield* snapshot.patch(before!)
+      expect([...patch.files].sort()).toEqual(
+        [...created, 'old "notes".txt', "old\\back.txt"].map((name) => path.join(dir, name)).sort(),
+      )
+      yield* snapshot.revert([patch])
+      for (const name of created) expect(yield* exists(path.join(dir, name))).toBe(false)
+      expect(yield* readText(path.join(dir, 'old "notes".txt'))).toBe("IRREPLACEABLE")
+      expect(yield* readText(path.join(dir, "old\\back.txt"))).toBe("ALSO IRREPLACEABLE")
+    }).pipe(provideInstance(dir))
+  }),
+)
+
+nonWindowsIt(
+  "single-file revert restores a name git would quote",
+  Effect.gen(function* () {
+    const dir = yield* scopedGitTmpdir()
+    yield* write(`${dir}/keep.txt`, "keep")
+    yield* exec(dir, ["git", "add", "."])
+    yield* exec(dir, ["git", "commit", "-m", "init"])
+    yield* Effect.gen(function* () {
+      const snapshot = yield* Snapshot.Service
+      const file = path.join(dir, 'old "notes".txt')
+      yield* write(file, "IRREPLACEABLE")
+      const before = yield* snapshot.track()
+      expect(before).toBeTruthy()
+      yield* write(file, "changed")
+      const patch = yield* snapshot.patch(before!)
+      expect(patch.files).toEqual([file])
+      yield* snapshot.revert([patch])
+      expect(yield* readText(file)).toBe("IRREPLACEABLE")
+    }).pipe(provideInstance(dir))
+  }),
 )
 
 it.instance(
@@ -1232,7 +1640,13 @@ const shadowGitdirFor = (worktree: string) =>
     for (const project of projects) {
       if (!project.isDirectory()) continue
       const dir = path.join(root, project.name, Hash.fast(worktree))
-      if (await fs.stat(dir).then(() => true).catch(() => false)) return dir
+      if (
+        await fs
+          .stat(dir)
+          .then(() => true)
+          .catch(() => false)
+      )
+        return dir
     }
     return undefined
   })
@@ -1355,9 +1769,7 @@ it.instance(
       // A hash the object store has never seen stands in for a collected
       // snapshot: from git's side both are simply unreadable.
       const missing = "0".repeat(40)
-      const result = yield* Effect.exit(
-        snapshot.revert([{ hash: missing, files: [fwd(tmp.path, "precious.txt")] }]),
-      )
+      const result = yield* Effect.exit(snapshot.revert([{ hash: missing, files: [fwd(tmp.path, "precious.txt")] }]))
 
       expect(result._tag).toBe("Failure")
       // The whole point: the file is still there and still has its contents.

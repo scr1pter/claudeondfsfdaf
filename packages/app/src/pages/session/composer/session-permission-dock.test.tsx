@@ -116,7 +116,7 @@ function sensitive(): PermissionRequest {
   }
 }
 
-function mount(request = app(), onDecide?: (reply: string) => Promise<boolean>) {
+function mount(request = app(), onDecide?: (reply: "once" | "always" | "reject") => Promise<boolean>) {
   const composer = document.createElement("textarea")
   composer.value = "hello"
   document.body.append(composer)
@@ -382,6 +382,111 @@ function controller(request = app()) {
     return { state: createController(), ...contexts }
   })
 }
+
+describe("Connect permission dock", () => {
+  const write: PermissionRequest = {
+    ...app("write-request"),
+    permission: "connect_write",
+    patterns: ["fixture.ts"],
+    always: [],
+    metadata: { runID: "cr_fixture", description: "Merge this fix.", diff: "-before\n+after" },
+  }
+
+  test("shows the merge patch and confirms only a deliberate Allow once for the displayed request", async () => {
+    const state = controller(write)
+    const view = mount(write, (reply) => Promise.resolve(state.state.decide(reply, write.id) ?? false))
+    expect(view.host.textContent).toContain("Merge this fix.")
+    expect(view.host.querySelector("pre")?.textContent).toBe("-before\n+after")
+    expect(state.modern).not.toHaveBeenCalled()
+    expect(state.state.decide("once", "earlier-request")).toBeUndefined()
+    expect(state.state.decide("always", write.id)).toBeUndefined()
+    expect(state.legacy).not.toHaveBeenCalled()
+
+    pointer(view.button("Allow once"))
+    await Promise.resolve()
+    expect(state.modern).toHaveBeenCalledTimes(1)
+    expect(state.modern).toHaveBeenCalledWith(
+      { requestID: write.id, reply: "once", confirm: true },
+      { throwOnError: true },
+    )
+  })
+
+  test("offers only Deny for a missing write preview or cloud scope", async () => {
+    for (const request of [
+      { ...write, metadata: { ...write.metadata, diff: "" } },
+      { ...write, permission: "connect_cloud" },
+    ]) {
+      const state = controller(request)
+      const view = mount(request)
+      expect(view.button("Allow once")).toBeUndefined()
+      expect(view.button("Deny")).toBeDefined()
+      expect(state.state.decide("once", request.id)).toBeUndefined()
+      expect(state.modern).not.toHaveBeenCalled()
+      expect(await state.state.decide("reject", request.id)).toBe(true)
+      expect(state.modern).toHaveBeenCalledTimes(1)
+      expect(state.modern).toHaveBeenCalledWith({ requestID: request.id, reply: "reject" }, { throwOnError: true })
+      expect(state.legacy).not.toHaveBeenCalled()
+    }
+  })
+})
+
+describe("terminal and sandbox permission dock", () => {
+  test("a signal or rename on another terminal names what it would do, and that Allow always covers it", () => {
+    for (const [signal, line] of [
+      ["interrupt", "Interrupt its program, as Ctrl+C does"],
+      ["terminate", "Terminate its program"],
+      ["kill", "Kill its program at once"],
+    ]) {
+      const view = mount({
+        ...app(`signal-${signal}`),
+        permission: "terminal",
+        patterns: ["other:pty_1"],
+        always: ["other:pty_1"],
+        metadata: { action: "signal", id: "pty_1", title: "zsh", signal },
+      })
+      expect(view.host.textContent).toContain("Terminal: zsh (pty_1)")
+      expect(view.host.textContent).toContain(line)
+      expect(view.host.textContent).toContain("Allow always covers all of these for that terminal")
+    }
+    const rename = mount({
+      ...app("rename"),
+      permission: "terminal",
+      patterns: ["other:pty_1"],
+      always: ["other:pty_1"],
+      metadata: { action: "rename", id: "pty_1", title: "zsh", rename: "dev server" },
+    })
+    expect(rename.host.textContent).toContain("Rename it to “dev server”")
+  })
+
+  test("an ask to run outside the shell sandbox shows the command and the reason, not the bare platform", () => {
+    const view = mount({
+      ...app("unsandboxed-shell"),
+      permission: "unsandboxed_shell",
+      patterns: ["linux"],
+      always: ["linux"],
+      metadata: { command: "npm test", platform: "linux", reason: "bwrap is not installed." },
+    })
+    expect(view.host.textContent).toContain("Run a shell command outside the shell sandbox")
+    expect(view.host.querySelector("pre")?.textContent).toBe("npm test")
+    expect(view.host.textContent).toContain("bwrap is not installed.")
+    expect(view.host.querySelector("code")).toBeNull()
+    // The always pattern is the platform alone, so the one command on screen is not what Allow always approves.
+    expect(view.button("Allow always")).toBeDefined()
+    expect(view.host.textContent).toContain(
+      "Allow always lets every later command that cannot be sandboxed run outside it without asking",
+    )
+    const terminal = mount({
+      ...app("unsandboxed-terminal"),
+      permission: "unsandboxed_terminal",
+      patterns: ["darwin"],
+      always: [],
+      metadata: { command: "zsh", platform: "darwin", reason: "Terminals run outside the shell sandbox." },
+    })
+    expect(terminal.host.textContent).toContain("Open a terminal outside the shell sandbox. It asks every time")
+    expect(terminal.host.querySelector("pre")?.textContent).toBe("zsh")
+    expect(terminal.button("Allow always")).toBeUndefined()
+  })
+})
 
 describe("Hands permission controller", () => {
   test("keeps only computer asks composable, while the pending decision still blocks execution", () => {

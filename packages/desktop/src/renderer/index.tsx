@@ -270,12 +270,12 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     vectorAccount: window.api.vectorAccount,
     reports: window.api.reports,
     remote: window.api.remote,
+    everywherePreferences: window.api.everywherePreferences,
     vault: window.api.vault,
     ops: window.api.ops,
     hosted: window.api.hosted,
-    phoneAlerts: {
-      send: async (alert) => void (await window.api.phoneAlerts.send(alert)),
-    },
+    // The main process's answer says whether the alert went (remote-notify.ts); sendPhoneAlert reads it.
+    phoneAlerts: window.api.phoneAlerts,
     serverCredentials: window.api.serverCredentials,
 
     exportDebugLogs: () => window.api.exportDebugLogs(),
@@ -286,6 +286,8 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
       await window.api.killSidecar().catch(() => undefined)
       window.api.relaunch()
     },
+
+    deepLinksHandled: (urls) => window.api.deepLinksHandled(urls),
 
     notify: async (title, description, href, options) => {
       const focused = await window.api.getWindowFocused().catch(() => document.hasFocus())

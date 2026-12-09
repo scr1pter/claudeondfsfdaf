@@ -9,6 +9,7 @@ import {
   canAlwaysAllowPermission,
   cloudPermissionDetails,
   computerPermissionDetails,
+  terminalPermissionDetails,
   workflowAsk,
   workflowPlanLines,
   type WorkflowAsk,
@@ -24,7 +25,7 @@ import { getScrollAcceleration } from "../../util/scroll"
 import { useTuiConfig } from "../../config"
 import { VECTOR_BASE_MODE, useBindings, useCommandShortcut } from "../../keymap"
 import { usePathFormatter } from "../../context/path-format"
-import { connectedConsent, connectedDiff } from "./connect-presentation"
+import { canApproveOnce, connectedConsent, connectedWriteDetails, oneTimePermissionReply } from "./connect-presentation"
 
 type PermissionStage = "permission" | "always" | "reject"
 
@@ -213,6 +214,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
   })
   const pathFormatter = usePathFormatter()
   const computer = createMemo(() => computerPermissionDetails(props.request))
+  const terminalAlways = createMemo(() => terminalPermissionDetails(props.request)?.always)
   const canAlways = createMemo(
     () =>
       (computer()?.canAlways ??
@@ -244,6 +246,7 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
           body={
             <Switch>
               <Match when={computer()}>{(details) => <TextBody title={details().alwaysDescription} />}</Match>
+              <Match when={terminalAlways()}>{(description) => <TextBody title={description()} />}</Match>
               <Match when={props.request.always.length === 1 && props.request.always[0] === "*"}>
                 <TextBody title={"This will allow " + props.request.permission + " until Vector is restarted."} />
               </Match>
@@ -312,6 +315,25 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                 icon: "◇",
                 title: workflow.plan ? `Run workflow ${sanitizeTerminalText(workflow.plan.title)}` : "Run a workflow",
                 body: <WorkflowBody ask={workflow} patterns={props.request.patterns ?? []} />,
+              }
+            }
+
+            const terminal = terminalPermissionDetails(props.request)
+            if (terminal) {
+              return {
+                icon: "#",
+                title: terminal.title,
+                body: (
+                  <box paddingLeft={1} flexDirection="column" gap={1}>
+                    <For each={terminal.lines}>
+                      {(line) => (
+                        <text fg={theme.text} wrapMode="word">
+                          {line}
+                        </text>
+                      )}
+                    </For>
+                  </box>
+                ),
               }
             }
 
@@ -476,9 +498,10 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
               }
             }
 
-            const connected = connectedConsent(permission, props.request.metadata)
+            const write = connectedWriteDetails(props.request)
+            const connected =
+              permission === "connect_write" ? write?.description : connectedConsent(permission, props.request.metadata)
             if (connected !== undefined) {
-              const diff = connectedDiff(permission, props.request.metadata)
               return {
                 icon: "↔",
                 title:
@@ -489,9 +512,15 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                       : "Connected review",
                 body: (
                   <box paddingLeft={1} flexDirection="column" gap={1}>
-                    <text fg={theme.text}>{connected}</text>
-                    <Show when={diff}>
-                      <EditBody request={{ ...props.request, metadata: { ...props.request.metadata, diff } }} />
+                    <text fg={theme.text} wrapMode="word">
+                      {connected}
+                    </text>
+                    <Show when={write?.diff}>
+                      {(diff) => (
+                        <EditBody
+                          request={{ ...props.request, metadata: { ...props.request.metadata, diff: diff() } }}
+                        />
+                      )}
                     </Show>
                   </box>
                 ),
@@ -544,7 +573,9 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
               header={header()}
               body={current.body}
               options={{
-                ...(computer()?.canApprove === false ? {} : { once: computer()?.primaryLabel ?? "Allow once" }),
+                ...(computer()?.canApprove === false || !canApproveOnce(props.request)
+                  ? {}
+                  : { once: computer()?.primaryLabel ?? "Allow once" }),
                 ...(canAlways() ? { always: computer() ? "Always allow" : "Allow always" } : {}),
                 reject: computer() ? "Deny" : "Reject",
               }}
@@ -569,10 +600,11 @@ function PermissionRequestPrompt(props: { request: PermissionRequest; directory?
                   })
                   return
                 }
-                if (computer()?.canApprove === false) return
+                if (option !== "once" || computer()?.canApprove === false) return
+                const reply = oneTimePermissionReply(props.request)
+                if (!reply) return
                 void sdk.client.permission.reply({
-                  reply: "once",
-                  requestID: props.request.id,
+                  ...reply,
                   directory: props.directory,
                   workspace: project.workspace.current(),
                 })

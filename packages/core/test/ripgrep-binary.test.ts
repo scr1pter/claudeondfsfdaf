@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
+import { FetchHttpClient } from "effect/unstable/http"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { RipgrepBinary } from "@vectordevai/core/ripgrep/binary"
 
 test("ripgrep preparation retries after its first caller is interrupted", async () => {
@@ -80,6 +83,59 @@ test("ripgrep preparation deduplicates success while a waiting caller cancels", 
       Effect.timeout("3 seconds"),
     ),
   )
+})
+
+test("with Vector Local on, one Allow once lets the release and GitHub's redirect to its asset host through", async () => {
+  const sent: string[] = []
+  const written: (string | Uint8Array)[] = []
+  // GitHub, answered here: the release redirects to its asset host, which sends the archive.
+  const fetch: typeof globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      sent.push(url.host)
+      if (url.host === "github.com")
+        return new Response(null, {
+          status: 302,
+          headers: { location: `https://release-assets.githubusercontent.com${url.pathname}` },
+        })
+      return new Response("archive")
+    },
+    { preconnect: () => {} },
+  )
+  // No ripgrep on this computer, and writing the archive ends the preparation: the download is what is checked.
+  const stop = new Error("the archive was written")
+  const filesystem = Layer.effect(
+    FSUtil.Service,
+    Effect.map(FSUtil.Service, (fs) =>
+      FSUtil.Service.of({
+        ...fs,
+        isFile: () => Effect.succeed(false),
+        ensureDir: () => Effect.void,
+        writeWithDirs: (_path, content) =>
+          Effect.sync(() => written.push(content)).pipe(Effect.andThen(Effect.die(stop))),
+      }),
+    ),
+  ).pipe(Layer.provide(LayerNode.compile(FSUtil.node)))
+  Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+  try {
+    Egress.grant("ripgrep-download", { once: true })
+    const exit = await Effect.runPromise(
+      Effect.gen(function* () {
+        const binary = yield* RipgrepBinary.Service
+        return yield* Effect.exit(binary.filepath)
+      }).pipe(
+        Effect.provideService(FetchHttpClient.Fetch, fetch),
+        Effect.provide(LayerNode.compile(RipgrepBinary.node, [[FSUtil.node, filesystem]])),
+        Effect.timeout("3 seconds"),
+      ),
+    )
+    expect(sent).toEqual(["github.com", "release-assets.githubusercontent.com"])
+    expect(written.map((content) => new TextDecoder().decode(content as Uint8Array))).toEqual(["archive"])
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe(stop)
+  } finally {
+    Egress.configure(LocalPolicy.OFF)
+    await Egress.erase()
+  }
 })
 
 function withFileLookup(isFile: FSUtil.Interface["isFile"]) {

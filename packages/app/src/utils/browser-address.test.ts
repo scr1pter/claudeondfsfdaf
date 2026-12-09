@@ -10,6 +10,16 @@ describe("resolveBrowserAddress", () => {
   test("opens local development servers over http", () => {
     expect(resolveBrowserAddress("localhost:5173/app")).toBe("http://localhost:5173/app")
     expect(resolveBrowserAddress("127.0.0.1:3000")).toBe("http://127.0.0.1:3000")
+    expect(resolveBrowserAddress("localhost:3000?tab=1")).toBe("http://localhost:3000?tab=1")
+  })
+
+  test("opens dev hosts under .localhost, .local and .test over http, as plain dev servers serve them", () => {
+    expect(resolveBrowserAddress("app.localhost:3000")).toBe("http://app.localhost:3000")
+    expect(resolveBrowserAddress("api.app.localhost/health")).toBe("http://api.app.localhost/health")
+    expect(resolveBrowserAddress("my-app.local:8080")).toBe("http://my-app.local:8080")
+    expect(resolveBrowserAddress("myapp.test:3000#top")).toBe("http://myapp.test:3000#top")
+    expect(resolveBrowserAddress("https://myapp.test")).toBe("https://myapp.test")
+    expect(resolveBrowserAddress("localhost.example.com")).toBe("https://localhost.example.com")
   })
 
   test("opens domain-like input as a website", () => {

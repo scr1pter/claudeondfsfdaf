@@ -33,6 +33,7 @@ import { it } from "./effect"
 
 const vectorRoot = path.resolve(import.meta.dir, "../../")
 const cliEntry = path.join(vectorRoot, "src/index.ts")
+const noInputTerminal = path.join(vectorRoot, "test/fixture/no-input-terminal.ts")
 
 export const testModelID = "lmstudio/test-model"
 
@@ -188,6 +189,11 @@ export type VectorCli = {
   // stopped as GitHub cancels one: SIGTERM first, so the CLI's own finalizers
   // stop what it started, then SIGKILL after a grace period (see below).
   readonly actionsStep: (args: string[], opts?: SpawnOpts) => Effect.Effect<RunResult>
+  // The CLI with stdout on a pseudo-terminal, so it has a terminal to draw on, but none to read from: stdin is closed
+  // and it runs in a session of its own, with no controlling terminal, as under `setsid` with stdin from /dev/null.
+  // stdout is what reached the terminal by the time the CLI exited; stderr is kept apart in a file. POSIX only, as
+  // Bun's pseudo-terminals are.
+  readonly spawnWithoutInputTerminal: (args: string[], opts?: Omit<SpawnOpts, "stdin">) => Effect.Effect<RunResult>
   // Convenience assertion. Dumps captured stderr/stdout on mismatch so CI
   // failures are debuggable without re-running locally.
   readonly expectExit: (result: RunResult, expected: number, label?: string) => void
@@ -344,6 +350,48 @@ export function withCliFixture<A, E>(
         stderr: normalizeLines(yield* Effect.promise(() => step.stderr)),
         durationMs: Date.now() - start,
         timedOut: step.exitCode === undefined,
+      }
+    })
+
+    const spawnWithoutInputTerminal = Effect.fn("vector.spawnWithoutInputTerminal")(function* (
+      args: string[],
+      opts?: Omit<SpawnOpts, "stdin">,
+    ) {
+      const start = Date.now()
+      const stderr = path.join(home, `terminal-${Date.now()}.err`)
+      const decoder = new TextDecoder()
+      const output: string[] = []
+      const exitCode = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const proc = yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              Bun.spawn(["bun", noInputTerminal, stderr, "bun", "run", "--conditions=browser", cliEntry, ...args], {
+                cwd: opts?.cwd ?? home,
+                env: { ...process.env, ...env, ...opts?.env },
+                terminal: { data: (_terminal, data) => output.push(decoder.decode(data, { stream: true })) },
+              }),
+            ),
+            (child) =>
+              Effect.promise(async () => {
+                child.kill()
+                await child.exited
+                child.terminal?.close()
+              }).pipe(Effect.ignore),
+          )
+          return yield* Effect.promise(() => proc.exited).pipe(
+            Effect.timeoutOrElse({
+              duration: Duration.millis(opts?.timeoutMs ?? 30_000),
+              orElse: () => Effect.succeed(undefined),
+            }),
+          )
+        }),
+      )
+      return {
+        exitCode: exitCode ?? -1,
+        stdout: normalizeLines(output.join("")),
+        stderr: normalizeLines(yield* Effect.promise(() => readText(stderr))),
+        durationMs: Date.now() - start,
+        timedOut: exitCode === undefined,
       }
     })
 
@@ -621,7 +669,18 @@ export function withCliFixture<A, E>(
       } satisfies AcpHandle
     })
 
-    const vector: VectorCli = { run, startRun, pipe, serve, acp, spawn, actionsStep, expectExit, parseJsonEvents }
+    const vector: VectorCli = {
+      run,
+      startRun,
+      pipe,
+      serve,
+      acp,
+      spawn,
+      actionsStep,
+      spawnWithoutInputTerminal,
+      expectExit,
+      parseJsonEvents,
+    }
 
     return yield* fn({ llm, home, vector })
     // FetchHttpClient is provided so test bodies can `yield* HttpClient.HttpClient`

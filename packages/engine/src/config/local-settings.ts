@@ -9,6 +9,7 @@ import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 import { LocalHardware } from "@vectordevai/core/local-mode/hardware"
 import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { LocalProbe } from "@vectordevai/core/local-mode/probe"
+import { LocalRecommend } from "@vectordevai/core/local-mode/recommend"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { ModelV2 } from "@vectordevai/core/model"
 import { PositiveInt } from "@vectordevai/core/schema"
@@ -187,6 +188,14 @@ export function status(policy: LocalMode.Policy = Config.local()): Status {
   }
 }
 
+/**
+ * What to install for `usable` bytes of memory, from the company's table (`local.recommend` in its policy) when Vector
+ * can use it, else the bundled examples. GET /local/recommend and `vector local setup` both answer with it.
+ */
+export function recommendation(usable: number) {
+  return LocalRecommend.recommend({ usable, table: LocalRecommend.table(Config.localRecommend()) })
+}
+
 /** The local block keys a company lock keeps from the user: always the switch, and the keys `user_may` leaves out. */
 export function locked(policy: LocalMode.Policy) {
   if (!policy.lock) return []
@@ -319,6 +328,8 @@ function allowProblem(request: {
     return `${source.id} sends your work outside the servers you listed, so Vector Local keeps it off.`
   if (source.local === "not-covered")
     return `${source.id} is not a request Vector makes itself, so there is nothing for Vector Local to allow.`
+  if (source.purpose === "updates")
+    return "Vector Local keeps automatic update checks off whatever you allow. A check you start asks each time, and a company mirror is allowed."
   if (!request.reason.trim()) return `Say why you allow ${source.id}; Vector Local shows the reason beside it.`
   if (request.reason.length > 500) return "Keep the reason under 500 characters."
   const host = (request.hosts ?? []).find((item) => !HOST_PATTERN.test(item.trim()))
@@ -423,7 +434,13 @@ export async function check(input: {
       enabled: false,
       result: "off",
       rows: [
-        { layer: "switch", status: "warn", title: "Vector Local is off", detail: "Turn it on with vector local on." },
+        // Shared by the terminal, the TUI and the app, so it names no one place to turn it on.
+        {
+          layer: "switch",
+          status: "warn",
+          title: "Vector Local is off",
+          detail: "Nothing is enforced while it is off.",
+        },
       ],
     }
   const held = Config.localPending()

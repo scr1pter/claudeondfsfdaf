@@ -215,6 +215,12 @@ export type Proposal = {
    * never are: a subagent's quote comes from the task its launching agent wrote.
    */
   readonly learner?: boolean
+  /**
+   * The owner chose these words themselves, as a box they ticked on a plan card says, rather than Vector reading them
+   * in what they typed. Words close to what they put away do not stop such a write: "as a report" is a new choice, not
+   * "as a table" said again. The same words they took back still do.
+   */
+  readonly chosen?: boolean
   readonly sessionID?: string
   /** Entries this session's current request message may still make active, counted by the caller. */
   readonly since?: number
@@ -256,6 +262,12 @@ export type Change = {
   readonly pinned?: boolean
   /** Files a preference or a term under another facet. */
   readonly facet?: BrainSchema.Facet
+  /**
+   * Another learned entry in use, of the same kind and scope, takes this one's place, as a newer choice replaces an
+   * older one. Unlike archive, nothing is put away, so Vector may learn these words again. Only an entry in use is
+   * replaced, and never with an action as well.
+   */
+  readonly supersededBy?: string
   /** undo: the user takes back what Vector learned. It is put away as theirs to bring back, and not learned again. */
   readonly action?: "approve" | "reject" | "archive" | "restore" | "undo"
 }
@@ -332,6 +344,17 @@ export type Consolidation = {
 
 export interface Interface {
   readonly sync: (place: Place) => Effect.Effect<void>
+  /** Read a fresh reviewer's outward context without mirroring sources or counting them as used. */
+  readonly previewReviewContext?: (
+    place: Place,
+    input: {
+      personal: boolean
+      query: string
+      files: readonly string[]
+      kinds: readonly HabitKind[]
+      wrap: (lines: readonly string[]) => string
+    },
+  ) => Effect.Effect<{ digest?: string; recall?: string } | undefined>
   /** `documents`: the line about the repository's documents, which goes in with the memory index. */
   readonly digest: (
     place: Place,
@@ -394,6 +417,7 @@ export interface Interface {
       readonly query: string
       readonly files?: readonly string[]
       readonly personal: boolean
+      readonly audience?: Audience
       readonly exclude?: ReadonlySet<string>
     },
   ) => Effect.Effect<readonly Candidate[]>
@@ -411,6 +435,7 @@ export interface Interface {
       readonly files?: readonly string[]
       readonly budget: number
       readonly personal: boolean
+      readonly audience?: Audience
       readonly exclude?: ReadonlySet<string>
       readonly sessionID?: string
       /** The request message it is for, so outcome credit can find what reached it. */
@@ -437,12 +462,14 @@ export interface Interface {
   readonly lines: (
     place: Place,
     ids: readonly string[],
-    options: { readonly personal: boolean },
+    options: { readonly personal: boolean; readonly audience?: Audience },
   ) => Effect.Effect<ReadonlyMap<string, string>>
   readonly list: (
     place: Place,
     input: { readonly filter?: Filter; readonly query?: string; readonly scope?: BrainSchema.Scope },
   ) => Effect.Effect<BrainSchema.Entry[]>
+  /** Repository owner dismissals only, without file sync, personal recall or usage writes. */
+  readonly reviewDismissals: (place: Place) => Effect.Effect<BrainSchema.Entry[]>
   readonly propose: (place: Place, proposal: Proposal) => Effect.Effect<WriteResult>
   /** Owner-click review context only. Ordinary learned proposals cannot write this kind or choose this origin. */
   readonly dismissReview: (
@@ -805,8 +832,9 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       kinds?: readonly HabitKind[]
       facets?: readonly BrainSchema.Facet[]
     },
+    snapshot = false,
   ) {
-    yield* sync(place)
+    if (!snapshot) yield* sync(place)
     const outward = options.audience === "outward"
     const kinds = new Set<string>(["rule", ...(options.kinds ?? [...HABIT_KINDS, "failure"])])
     const facets = options.facets ? new Set(options.facets) : undefined
@@ -883,6 +911,51 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     return { text, ids: [...shown], tokens: Token.estimate(text), personal }
   })
 
+  const activationSteps = Effect.fnUntraced(function* (ids: readonly string[]) {
+    if (ids.length === 0) return new Map<string, { actor: string; action: string; at: number }>()
+    const steps = yield* db
+      .select({
+        entry: BrainEventTable.entry_id,
+        actor: BrainEventTable.actor,
+        action: BrainEventTable.action,
+        at: BrainEventTable.at,
+      })
+      .from(BrainEventTable)
+      .where(
+        and(
+          inArray(BrainEventTable.entry_id, [...ids]),
+          inArray(BrainEventTable.action, ["added", "superseded", "promoted", "restored", "approved"]),
+        ),
+      )
+      .orderBy(asc(BrainEventTable.id))
+      .all()
+      .pipe(Effect.orDie)
+    return new Map(steps.map((step) => [step.entry, step]))
+  })
+
+  const outwardRows = Effect.fnUntraced(function* (place: Place, rows: readonly Row[]) {
+    const candidates = rows.filter(
+      (row) =>
+        row.repository_id === place.repository &&
+        row.scope === "repository" &&
+        (row.origin === "user" || row.origin === "import") &&
+        !row.tier0 &&
+        !row.pinned &&
+        !row.stale &&
+        row.kind !== "fact" &&
+        row.kind !== "review" &&
+        row.kind !== "skill" &&
+        BrainPrivate.screened({ kind: row.kind, text: row.body, private: row.private }),
+    )
+    // An import can also be promoted by an agent repeating it. Only an owner putting it into use qualifies here.
+    const steps = yield* activationSteps(candidates.filter((row) => row.origin === "import").map((row) => row.id))
+    return candidates.filter((row) => {
+      if (row.origin === "user") return true
+      const step = steps.get(row.id)
+      return step?.actor === "user" && (step.action === "approved" || step.action === "restored")
+    })
+  })
+
   const recallable = Effect.fnUntraced(function* (place: Place, personal: boolean, exclude: ReadonlySet<string>) {
     return (yield* visibleRows(place, personal, ["active"])).filter(
       (row) => !row.tier0 && !row.pinned && !row.stale && row.kind !== "review" && !exclude.has(row.id),
@@ -891,10 +964,24 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
 
   const candidates = Effect.fn("Brain.candidates")(function* (
     place: Place,
-    input: { query: string; files?: readonly string[]; personal: boolean; exclude?: ReadonlySet<string> },
+    input: {
+      query: string
+      files?: readonly string[]
+      personal: boolean
+      audience?: Audience
+      exclude?: ReadonlySet<string>
+    },
   ) {
-    yield* sync(place)
-    const rows = yield* recallable(place, input.personal, input.exclude ?? new Set())
+    const outward = input.audience === "outward"
+    if (!outward) yield* sync(place)
+    const visible = yield* recallable(place, input.personal && !outward, input.exclude ?? new Set())
+    // Scoped notes require a real file read. Naming a path in the request does not grant that authority.
+    const rows = outward
+      ? yield* outwardRows(
+          place,
+          visible.filter((row) => row.paths.length === 0),
+        )
+      : visible
     const files = (input.files ?? []).map((file) => BrainPaths.relative(place.root, file))
     const query = BrainLexical.terms([input.query, ...files].join(" "))
     const now = Date.now()
@@ -947,6 +1034,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       files?: readonly string[]
       budget: number
       personal: boolean
+      audience?: Audience
       exclude?: ReadonlySet<string>
       sessionID?: string
       requestID?: string
@@ -999,7 +1087,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
   const lines = Effect.fn("Brain.lines")(function* (
     place: Place,
     ids: readonly string[],
-    options: { personal: boolean },
+    options: { personal: boolean; audience?: Audience },
   ) {
     if (ids.length === 0) return new Map<string, string>()
     const rows = yield* db
@@ -1008,13 +1096,20 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .where(
         and(
           inArray(BrainEntryTable.id, [...ids]),
-          visible(place, options.personal),
+          visible(place, options.personal && options.audience !== "outward"),
           eq(BrainEntryTable.status, "active"),
         ),
       )
       .all()
       .pipe(Effect.orDie)
-    return new Map(rows.map((row) => [row.id, line(row)]))
+    const eligible =
+      options.audience === "outward"
+        ? yield* outwardRows(
+            place,
+            rows.filter((row) => row.paths.length === 0),
+          )
+        : rows
+    return new Map(eligible.map((row) => [row.id, line(row)]))
   })
 
   const attach = Effect.fn("Brain.attach")(function* (
@@ -1057,9 +1152,10 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       requestID?: string
       tier: "brief" | "review"
     },
+    snapshot = false,
   ) {
     if (input.budget <= 0 || input.kinds.length === 0) return { ids: [], tokens: 0 }
-    yield* sync(place)
+    if (!snapshot) yield* sync(place)
     const exclude = input.exclude ?? new Set<string>()
     const facets = input.facets ? new Set(input.facets) : undefined
     const wrap = input.wrap ?? ((lines: readonly string[]) => recallText(lines))
@@ -1115,9 +1211,52 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     const text = wrap(picked.map(line))
     const tokens = Token.estimate(text)
     const ids = picked.map((row) => row.id)
-    yield* used(ids, input.sessionID, input.tier, tokens, input.requestID)
+    if (!snapshot) yield* used(ids, input.sessionID, input.tier, tokens, input.requestID)
     return { text, ids, tokens, personal: ids, shared: "" }
   })
+
+  const previewReviewContext: NonNullable<Interface["previewReviewContext"]> = Effect.fnUntraced(
+    function* (place, input) {
+      // mirror() compares these same metadata before it reads or rewrites an entry. A stale mirror cannot
+      // predict what the first real review will read, so leave it to normal synchronization.
+      const sources = mirrors(place)
+      const rows = new Map(
+        (yield* db
+          .select()
+          .from(BrainSourceTable)
+          .where(
+            inArray(
+              BrainSourceTable.path,
+              sources.map((source) => source.path),
+            ),
+          )
+          .all()
+          .pipe(Effect.orDie)).map((row) => [row.path, row]),
+      )
+      for (const source of sources) {
+        const stat = yield* Effect.promise(() => statFollowing(source))
+        const known = rows.get(source.path)
+        if (
+          stat?.isFile()
+            ? !known ||
+              stat.size !== known.size ||
+              Math.round(stat.mtimeMs) !== known.mtime ||
+              source.held !== known.held
+            : known
+        )
+          return
+      }
+      const context = yield* digest(
+        place,
+        { audience: "outward", personal: input.personal, index: false, kinds: input.kinds },
+        true,
+      )
+      const recall = input.personal
+        ? yield* habits(place, { ...input, budget: HABITS.review, audience: "outward", tier: "review" }, true)
+        : undefined
+      return { digest: context.text, recall: recall?.text }
+    },
+  )
 
   const posting = Effect.fn("Brain.posting")(function* (place: Place, input: { sessionIDs: readonly string[] }) {
     yield* sync(place)
@@ -1243,24 +1382,8 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     const rows = (yield* visibleRows(place, true, ["active"])).filter(
       (row) => row.origin === "agent" && (!scope || row.scope === scope),
     )
-    if (rows.length === 0) return []
-    const steps = yield* db
-      .select({ entry: BrainEventTable.entry_id, actor: BrainEventTable.actor, at: BrainEventTable.at })
-      .from(BrainEventTable)
-      .where(
-        and(
-          inArray(
-            BrainEventTable.entry_id,
-            rows.map((row) => row.id),
-          ),
-          inArray(BrainEventTable.action, ["added", "superseded", "promoted", "restored", "approved"]),
-        ),
-      )
-      .orderBy(asc(BrainEventTable.id))
-      .all()
-      .pipe(Effect.orDie)
     // In id order, so each entry keeps its latest step.
-    const latest = new Map(steps.map((step) => [step.entry, step]))
+    const latest = yield* activationSteps(rows.map((row) => row.id))
     return rows
       .flatMap((row) => {
         const step = latest.get(row.id)
@@ -1298,6 +1421,32 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       .filter((row) => ranked.has(row.id) || row.body.toLowerCase().includes(query) || row.id === query)
       .toSorted((a, b) => (ranked.get(a.id) ?? 1e9) - (ranked.get(b.id) ?? 1e9) || byPlace(a, b))
       .map(toEntry)
+  })
+
+  const reviewDismissals = Effect.fn("Brain.reviewDismissals")(function* (place: Place) {
+    if (place.held || !place.repository.trim()) return []
+    // The generic list synchronizes personal and repository mirrors. A review-only read must not visit those files.
+    const rows = yield* db
+      .select()
+      .from(BrainEntryTable)
+      .where(
+        and(
+          eq(BrainEntryTable.repository_id, place.repository),
+          eq(BrainEntryTable.scope, "repository"),
+          eq(BrainEntryTable.kind, "review"),
+          eq(BrainEntryTable.origin, "user"),
+          eq(BrainEntryTable.status, "active"),
+          eq(BrainEntryTable.private, false),
+          eq(BrainEntryTable.stale, false),
+          isNull(BrainEntryTable.hold_reason),
+          isNull(BrainEntryTable.superseded_by),
+        ),
+      )
+      .orderBy(desc(BrainEntryTable.updated_at), asc(BrainEntryTable.id))
+      .limit(LIMIT.repository)
+      .all()
+      .pipe(Effect.orDie)
+    return rows.map(toEntry).filter(BrainPrivate.screened)
   })
 
   // --- Writing ----------------------------------------------------------------------------------------------------
@@ -1773,8 +1922,9 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       return outcome(toEntry({ ...exact, ...next }))
     }
 
-    // Nor does the agent learn again a close rewording of what the user undid, put away or forgot.
-    if (agent && (yield* reworded(repository, peers, { body: text, terms: words })))
+    // Nor does the agent learn again a close rewording of what the user undid, put away or forgot, unless the user
+    // chose these words themselves.
+    if (agent && !proposal.chosen && (yield* reworded(repository, peers, { body: text, terms: words })))
       return refuse("forgotten", "The user took out a memory that says this, so it was not saved again.")
 
     // Another wording of a known entry. Similar words are not the same fact ("Run the web tests from packages/web" and
@@ -2092,6 +2242,12 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     // The agent changes only what it learned itself; what the user wrote or a file says is theirs to change.
     if (actor === "agent" && row.origin !== "agent")
       return refuse("user-entry", `${row.id} is the user's own; ask them to change it in Settings > Memory.`)
+    // A replacement retires only an entry in use, and on its own: archived or undone as well, it would be put away after
+    // all.
+    if (change.supersededBy !== undefined && row.status !== "active")
+      return refuse("not-found", `${row.id} is not in use, so nothing replaces it.`)
+    if (change.supersededBy !== undefined && change.action !== undefined)
+      return refuse("not-found", `Replace ${row.id} or ${change.action} it, not both.`)
     const now = Date.now()
     if (change.text !== undefined) {
       if (!learned)
@@ -2169,11 +2325,38 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
       yield* forgetRow(row)
       return { type: "merged" as const, entry: toEntry({ ...row, status: "archived" }) }
     }
-    if ((change.action === "archive" || change.action === "restore" || change.action === "undo") && !learned)
+    if (
+      (change.action === "archive" ||
+        change.action === "restore" ||
+        change.action === "undo" ||
+        change.supersededBy !== undefined) &&
+      !learned
+    )
       return refuse(
         "file-entry",
         `${row.id} comes from ${row.source_file ? path.basename(row.source_file) : "a file"}; edit that file.`,
       )
+    // A replacement retires the entry as one written for it would: it points to its replacement, and what the user put
+    // away (archived) is not, so it never stops Vector learning the same or similar words again.
+    if (change.supersededBy !== undefined) {
+      const by = yield* find(place, change.supersededBy, true)
+      if (
+        !by ||
+        by.id === row.id ||
+        by.status !== "active" ||
+        by.kind !== row.kind ||
+        by.repository_id !== row.repository_id ||
+        !LEARNED.includes(by.origin)
+      )
+        return refuse("not-found", `No other memory ${change.supersededBy} like ${row.id} is in use to replace it.`)
+      yield* db
+        .update(BrainEntryTable)
+        .set({ status: "superseded", superseded_by: by.id, updated_at: now })
+        .where(eq(BrainEntryTable.id, id))
+        .run()
+        .pipe(Effect.orDie)
+      yield* event(row, "replaced", actor, { by: by.id })
+    }
     if (change.action === "archive" && row.status === "active") {
       yield* db
         .update(BrainEntryTable)
@@ -2881,6 +3064,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     sync,
     digest,
     habits,
+    previewReviewContext,
     posting,
     candidates,
     used: (ids, input) => used(ids, input.sessionID, input.tier, input.tokens, input.requestID),
@@ -2891,6 +3075,7 @@ function make(db: BrainDatabase.Database, dirs: { readonly data: string; readonl
     get,
     lines,
     list,
+    reviewDismissals,
     propose,
     dismissReview,
     update,

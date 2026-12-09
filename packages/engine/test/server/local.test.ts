@@ -19,6 +19,7 @@ import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 import { useManagedPolicyFixture } from "../fixture/managed-policy"
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { LocalServers } from "../../../core/test/fixture/local-servers/serve"
+import bundled from "../../../core/src/local-mode/recommend-table.json"
 
 // The Local API over a real listener with an owner and an invited guest: every /local route is the owner's, a change
 // that loosens Vector Local needs `confirm` and writes nothing without it, a held change applies only as the owner saw
@@ -265,6 +266,8 @@ describe("the Local API", () => {
     await turnOn()
     const cases: (readonly [unknown, string])[] = [
       [{ allow: { add: [{ source: "cloud-inference", reason: "Faster" }] } }, "keeps it off"],
+      // No entry turns automatic update checks on, so none is saved for them.
+      [{ allow: { add: [{ source: "updates", reason: "Stay current" }] } }, "keeps automatic update checks off"],
       [{ allow: { add: [{ source: "no-such-source", reason: "Why not" }] } }, "no service called no-such-source"],
       [{ allow: { add: [{ source: "github", reason: "  " }] } }, "Say why you allow github"],
       [{ endpoints: { add: ["http://user:secret@127.0.0.1:8000"] } }, "no user name or password"],
@@ -616,7 +619,10 @@ describe("the Local API", () => {
         asked.status,
         JSON.stringify({
           body: refusal,
-          studioPaths: studio.hits().slice(-12).map((hit) => hit.path.split("?")[0]!.slice(0, 128)),
+          studioPaths: studio
+            .hits()
+            .slice(-12)
+            .map((hit) => hit.path.split("?")[0]!.slice(0, 128)),
           local: { enabled: policy.enabled, endpoints: policy.endpoints.slice(0, 8).map((item) => item.origin) },
         }),
       ).toBe(409)
@@ -737,6 +743,8 @@ describe("the Local API", () => {
       result: "off",
       rows: [{ layer: "switch", title: "Vector Local is off" }],
     })
+    // The app and the TUI show this row too, where the terminal's command is not how to turn it on.
+    expect(report.rows[0]?.detail).toBe("Nothing is enforced while it is off.")
   })
 
   test("Check models runs a listed model with the role's tools and records the result in the user's config", async () => {
@@ -809,6 +817,44 @@ describe("the Local API", () => {
 
       const unknown = await send("POST", "/local/check", { model: "nowhere/model" })
       expect([unknown.status, (await json<Refusal>(unknown)).data.code]).toEqual([400, "invalid"])
+    } finally {
+      await fake.close()
+    }
+  })
+
+  test("Check models records the result in the default vector.jsonc for a server that does not report its version", async () => {
+    // LM Studio's API does not report its version, so the recorded check has none: the first check of a model writes
+    // an entry the config file does not have yet.
+    const fake = await LocalServers.serve("lmstudio", { routes: { "POST /v1/chat/completions": LocalServers.chat() } })
+    try {
+      const read = await json<Read>(await send("POST", "/local/probe", { url: fake.origin }))
+      expect(read.server).toMatchObject({ kind: "lmstudio" })
+      expect(read.server?.version ?? null).toBeNull()
+      await providers({
+        "lmstudio-test": {
+          npm: "@ai-sdk/openai-compatible",
+          name: "LM Studio (test)",
+          options: { baseURL: `${fake.origin}/v1` },
+          models: { "qwen2.5-coder-7b-instruct": { name: "qwen2.5-coder-7b-instruct", tool_call: true } },
+        },
+      })
+      expect(GLOBAL_FILES.filter((file) => existsSync(file)).map((file) => path.basename(file))).toEqual([
+        "vector.jsonc",
+      ])
+      await turnOn({ endpoints: { add: [fake.origin] }, pins: { [fake.origin]: read.server!.pin } })
+      const response = await send("POST", "/local/check", {
+        model: "lmstudio-test/qwen2.5-coder-7b-instruct",
+        confirmed: true,
+      })
+      expect(response.status).toBe(200)
+      const checked = (await json<Report>(response)).model
+      expect(checked?.model).toBe("qwen2.5-coder-7b-instruct")
+      expect(checked?.server_version ?? null).toBeNull()
+      const recorded = (written()?.checked as Record<string, Record<string, unknown>> | undefined)?.[
+        "lmstudio-test/qwen2.5-coder-7b-instruct"
+      ]
+      expect(recorded).toMatchObject({ result: checked?.result })
+      expect(recorded).not.toHaveProperty("server_version")
     } finally {
       await fake.close()
     }
@@ -926,6 +972,37 @@ describe("the Local API", () => {
     expect(suggested.label).toContain("Check each model's licence")
     expect(suggested.hardware.summary).toStartWith("This computer has")
     expect(Object.keys(suggested.roles).sort()).toEqual(["agent", "judge", "research", "review", "small", "subagent"])
+  })
+
+  test("model suggestions come from the company's table, and one Vector cannot use falls back with a warning", async () => {
+    const managed = process.env.VECTOR_TEST_MANAGED_CONFIG_DIR!
+    // One tier from 0 GB, so whatever memory this computer has, the company's tier is the one suggested.
+    const tier = { id: "all", min_gb: 0, summary: "Our server.", roles: { agent: "glm-4.6" }, alternatives: [] }
+    const company = { ...bundled, label: "Company models. Check each model's licence.", tiers: [tier] }
+    const write = (recommend: unknown) =>
+      writeFileSync(path.join(managed, "vector.json"), JSON.stringify({ local: { recommend } }))
+    mkdirSync(managed, { recursive: true })
+    write(company)
+    const restore = useManagedPolicyFixture(managed)
+    try {
+      Config.refreshLocal()
+      const suggested = await json<{ label: string; tier: string; roles: Record<string, { key: string } | null> }>(
+        await send("GET", "/local/recommend"),
+      )
+      expect(suggested).toMatchObject({ label: "Company models. Check each model's licence.", tier: "all" })
+      expect(suggested.roles.agent?.key).toBe("glm-4.6")
+      // A tier naming a model the table lacks: the bundled examples, and the policy says why.
+      write({ ...company, tiers: [{ ...tier, roles: { agent: "missing" } }] })
+      Config.refreshLocal()
+      expect((await json<{ label: string }>(await send("GET", "/local/recommend"))).label).toBe(bundled.label)
+      expect(Config.local().warnings).toContain(
+        "Ignored local.recommend in your company's policy: a tier names a model the table does not have. Vector suggests models from its own examples.",
+      )
+    } finally {
+      rmSync(managed, { recursive: true, force: true })
+      restore()
+      Config.refreshLocal()
+    }
   })
 
   test("the owner's event stream hears when Vector Local changes", async () => {

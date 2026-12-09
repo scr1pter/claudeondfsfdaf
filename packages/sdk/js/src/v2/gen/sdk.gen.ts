@@ -444,6 +444,20 @@ import type {
   QuestionReplyErrors,
   QuestionReplyResponses,
   QuestionV2Reply,
+  ReviewFixCancelErrors,
+  ReviewFixCancelResponses,
+  ReviewFixControlExecute,
+  ReviewFixControlFixId,
+  ReviewFixControlPrepare,
+  ReviewFixControlRequest,
+  ReviewFixExecuteErrors,
+  ReviewFixExecuteResponses,
+  ReviewFixListErrors,
+  ReviewFixListResponses,
+  ReviewFixPrepareErrors,
+  ReviewFixPrepareResponses,
+  ReviewFixPreviewErrors,
+  ReviewFixPreviewResponses,
   ReviewGetErrors,
   ReviewGetResponses,
   ReviewListErrors,
@@ -3014,7 +3028,7 @@ export class Trust extends HeyApiClient {
   /**
    * Get project trust
    *
-   * Whether the project's own config and .vector content are trusted, and whether they are being ignored until they are.
+   * Whether the project's own config and .vector content are trusted, and whether they are being ignored: until they are trusted, and after an approval until the work running in the folder ends and it reloads.
    */
   public get<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -3044,7 +3058,7 @@ export class Trust extends HeyApiClient {
   /**
    * Trust project
    *
-   * Approve the project's config and .vector content as they are now, so Vector loads them. Any later change to anything that can run needs approval again.
+   * Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.
    */
   public approve<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -3371,7 +3385,7 @@ export class Worktree extends HeyApiClient {
   /**
    * Remove worktree
    *
-   * Remove a git worktree and delete its branch.
+   * Remove a git worktree. Its branch is deleted only when Vector created it and its commits are merged. A folder Git does not list as a worktree is deleted only inside Vector's own worktree folders; any other is left on disk.
    */
   public remove<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -6986,7 +7000,7 @@ export class Memory extends HeyApiClient {
   /**
    * Change a memory entry
    *
-   * Edit, pin or unpin, approve or reject a held entry, archive or restore. `undo` takes back what Vector learned: it is archived as your decision and Vector does not learn it again. A learned skill is refused with reason `skill-entry`: change it under /memory/skills.
+   * Edit, pin or unpin, approve or reject a held entry, archive or restore. `supersededBy` names another entry in use, of the same kind and scope, that replaces this one: unlike archive, it is not put away, so Vector may learn its words again. `undo` takes back what Vector learned: it is archived as your decision and Vector does not learn it again. A learned skill is refused with reason `skill-entry`: change it under /memory/skills.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
@@ -6996,6 +7010,7 @@ export class Memory extends HeyApiClient {
       text?: string
       pinned?: boolean
       facet?: "format" | "workflow" | "vocabulary" | "tooling" | "sources" | "style"
+      supersededBy?: string
       action?: "approve" | "reject" | "archive" | "restore" | "undo"
     },
     options?: Options<never, ThrowOnError>,
@@ -7011,6 +7026,7 @@ export class Memory extends HeyApiClient {
             { in: "body", key: "text" },
             { in: "body", key: "pinned" },
             { in: "body", key: "facet" },
+            { in: "body", key: "supersededBy" },
             { in: "body", key: "action" },
           ],
         },
@@ -8222,6 +8238,195 @@ export class Question extends HeyApiClient {
   }
 }
 
+export class Fix extends HeyApiClient {
+  /**
+   * List the conversation's open fixes
+   *
+   * Owner-only and experimental. The fixes this engine holds for the conversation, for reconnection.
+   */
+  public list<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<ReviewFixListResponses, ReviewFixListErrors, ThrowOnError>({
+      url: "/experimental/session/{sessionID}/review/fix",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Prepare a local fix
+   *
+   * Owner-only and experimental. Places a fix checkout detached at the conversation branch's exact head and re-verifies every file of the client's patch. The engine does not verify the findings the fix names. Nothing is applied, committed or pushed and no command runs.
+   */
+  public prepare<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      directory?: string
+      workspace?: string
+      reviewFixControlPrepare?: ReviewFixControlPrepare
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { key: "reviewFixControlPrepare", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<ReviewFixPrepareResponses, ReviewFixPrepareErrors, ThrowOnError>({
+      url: "/experimental/session/{sessionID}/review/fix",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Offer one fix step
+   *
+   * Owner-only and experimental. Builds the exact apply, checks, commit or push operation and a single-use approval offer bound to the owner, the head, the patch digest and the operation, expiring after five minutes. Nothing runs.
+   */
+  public preview<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      fixID: ReviewFixControlFixId
+      directory?: string
+      workspace?: string
+      reviewFixControlRequest?: ReviewFixControlRequest
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "path", key: "fixID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { key: "reviewFixControlRequest", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<ReviewFixPreviewResponses, ReviewFixPreviewErrors, ThrowOnError>({
+      url: "/experimental/session/{sessionID}/review/fix/{fixID}/preview",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Approve and run one offered fix step
+   *
+   * Owner-only and experimental. Approves exactly the offered step, spending its offer, and runs it once after the executor re-verifies the head and files.
+   */
+  public execute<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      fixID: ReviewFixControlFixId
+      directory?: string
+      workspace?: string
+      reviewFixControlExecute?: ReviewFixControlExecute
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "path", key: "fixID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { key: "reviewFixControlExecute", map: "body" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<ReviewFixExecuteResponses, ReviewFixExecuteErrors, ThrowOnError>({
+      url: "/experimental/session/{sessionID}/review/fix/{fixID}/execute",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Cancel a local fix
+   *
+   * Owner-only. Stops a running check or push and removes the fix checkout; a commit on its new branch is kept.
+   */
+  public cancel<ThrowOnError extends boolean = false>(
+    parameters: {
+      sessionID: string
+      fixID: ReviewFixControlFixId
+      directory?: string
+      workspace?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "path", key: "fixID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<ReviewFixCancelResponses, ReviewFixCancelErrors, ThrowOnError>({
+      url: "/experimental/session/{sessionID}/review/fix/{fixID}/cancel",
+      ...options,
+      ...params,
+    })
+  }
+}
+
 export class Review2 extends HeyApiClient {
   /**
    * Read the local review target
@@ -8396,6 +8601,11 @@ export class Review2 extends HeyApiClient {
       ...options,
       ...params,
     })
+  }
+
+  private _fix?: Fix
+  get fix(): Fix {
+    return (this._fix ??= new Fix({ client: this.client }))
   }
 }
 
@@ -8592,6 +8802,7 @@ export class Permission extends HeyApiClient {
       workspace?: string
       reply?: "once" | "always" | "reject"
       message?: string
+      confirm?: true
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -8605,6 +8816,7 @@ export class Permission extends HeyApiClient {
             { in: "query", key: "workspace" },
             { in: "body", key: "reply" },
             { in: "body", key: "message" },
+            { in: "body", key: "confirm" },
           ],
         },
       ],
@@ -9771,7 +9983,7 @@ export class Session2 extends HeyApiClient {
   /**
    * Send async message
    *
-   * Create and send a new message to a session asynchronously, starting the session if needed and returning immediately.
+   * Create and send a new message to a session asynchronously, starting the session if needed. Replies once the message is accepted, without waiting for the AI response; a messageID up to 5 seconds ahead of the server's clock holds the reply until the clock reaches it. A refused message, such as one for an agent that does not exist, answers 400 with the reason.
    */
   public promptAsync<ThrowOnError extends boolean = false>(
     parameters: {
@@ -10997,6 +11209,7 @@ export class Permission2 extends HeyApiClient {
       requestID: string
       reply?: PermissionV2Reply
       message?: string
+      confirm?: true
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -11009,6 +11222,7 @@ export class Permission2 extends HeyApiClient {
             { in: "path", key: "requestID" },
             { in: "body", key: "reply" },
             { in: "body", key: "message" },
+            { in: "body", key: "confirm" },
           ],
         },
       ],
@@ -11381,6 +11595,7 @@ export class Session3 extends HeyApiClient {
       delivery?: "steer" | "queue"
       resume?: boolean
       budget?: RunBudget
+      tightenBudget?: boolean
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -11395,6 +11610,7 @@ export class Session3 extends HeyApiClient {
             { in: "body", key: "delivery" },
             { in: "body", key: "resume" },
             { in: "body", key: "budget" },
+            { in: "body", key: "tightenBudget" },
           ],
         },
       ],

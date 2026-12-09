@@ -22,7 +22,8 @@ export function parallelSessionCreateRequest(input: ParallelSessionScopeInput) {
     body: {
       // Parallel workspaces are complete sessions, not child/subagent
       // sessions. The task relationship stays in Vector metadata so each
-      // workspace retains the normal agent surface and subagent tools.
+      // workspace keeps the normal agent surface. They run on the V2 engine,
+      // which has no subagents yet, so no judge or researcher runs in one.
       title: input.workspaceName,
       model:
         input.provider && input.model && !input.provider.startsWith("Current ")

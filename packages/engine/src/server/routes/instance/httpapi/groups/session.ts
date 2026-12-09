@@ -401,7 +401,7 @@ export const SessionApi = HttpApi.make("session")
             identifier: "session.prompt_async",
             summary: "Send async message",
             description:
-              "Create and send a new message to a session asynchronously, starting the session if needed and returning immediately.",
+              "Create and send a new message to a session asynchronously, starting the session if needed. Replies once the message is accepted, without waiting for the AI response; a messageID up to 5 seconds ahead of the server's clock holds the reply until the clock reaches it. A refused message, such as one for an agent that does not exist, answers 400 with the reason.",
           }),
         ),
         HttpApiEndpoint.post("command", SessionPaths.command, {
@@ -461,7 +461,7 @@ export const SessionApi = HttpApi.make("session")
           query: WorkspaceRoutingQuery,
           payload: PermissionResponsePayload,
           success: described(Schema.Boolean, "Permission processed successfully"),
-          error: [HttpApiError.BadRequest, ApiNotFoundError, PermissionNotFoundError],
+          error: [HttpApiError.BadRequest, ApiNotFoundError, PermissionNotFoundError, ConflictError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "permission.respond",
@@ -487,7 +487,7 @@ export const SessionApi = HttpApi.make("session")
           params: { sessionID: SessionID, messageID: MessageID, partID: PartID },
           query: WorkspaceRoutingQuery,
           success: described(Schema.Boolean, "Successfully deleted part"),
-          error: [HttpApiError.BadRequest, ApiNotFoundError],
+          error: [HttpApiError.BadRequest, ApiNotFoundError, SessionBusyError],
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "part.delete",

@@ -14,10 +14,12 @@ import { isFreeModel, isFreeModelRef } from "@vectordevai/schema/free-model"
 import { Billing } from "@vectordevai/schema/billing"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { PermissionV1 } from "@vectordevai/core/v1/permission"
+import { createHash } from "node:crypto"
 import path from "path"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import os from "os"
 import { SessionID, MessageID, PartID } from "./schema"
+import { Identifier } from "@/id/id"
 import { MessageV2 } from "./message-v2"
 import { SessionRevert } from "./revert"
 import { Session } from "./session"
@@ -26,6 +28,7 @@ import { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { ProviderTransform } from "@/provider/transform"
 import { LLMRequestPrep } from "./llm/request"
+import { reviewRequestProjection } from "./review-request-size"
 
 import { type Tool as AITool, tool, jsonSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
@@ -42,6 +45,7 @@ import { ComputerGeneric } from "@/computer/generic"
 import { Computer } from "@vectordevai/schema/computer"
 import { assertExternalDirectoryEffect, readPatterns } from "@/tool/external-directory"
 import type { Tool } from "@/tool/tool"
+import { ReviewMcp } from "@/review/mcp"
 import { MCP } from "../mcp"
 import { LSP } from "@/lsp/lsp"
 import { ulid } from "ulid"
@@ -93,8 +97,14 @@ import { BrainKnowledge } from "@vectordevai/core/brain/knowledge"
 import { BrainLearn } from "@vectordevai/core/brain/learn"
 import { BrainSkill } from "@vectordevai/core/brain/skill"
 import type { BrainSchema } from "@vectordevai/core/brain/schema"
-import { UNATTENDED_KEY } from "@vectordevai/core/everywhere/frame"
+import { UNATTENDED_KEY, UNATTENDED_SHELL_KEY, UNATTENDED_SHELL_OFFLINE } from "@vectordevai/core/everywhere/frame"
+import { JOB_ID_PATTERN } from "@vectordevai/schema/everywhere"
 import { ownerBlock, scopeOf, scopeQuery, PINNED_SESSION_PREFIX } from "@vectordevai/core/review/prompt"
+import { REVIEW_LENSES } from "@vectordevai/core/review/types"
+import { holdbackText } from "@vectordevai/core/review/holdback"
+import { holdsBack } from "@vectordevai/core/review/permission"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
+import { ReviewRoutes } from "@/review/route"
 import { Git } from "@/git"
 import { DOCUMENTS as MEMORY_DOCUMENTS } from "@/tool/memory"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
@@ -143,16 +153,61 @@ const MAX_MCP_RESOURCE_BLOB_BYTES = 10 * 1024 * 1024
 const MAX_INSTRUCTION_SNAPSHOTS = 256
 // Vectorscope's reviewers and its judge run as hidden sessions named `vectorscope.<pass>`.
 const VECTORSCOPE = "vectorscope."
+// VS-34 (holdback "secrets"): a review session whose stored rules are holdback's, read as session/tools.ts reads them.
+const holdsReviewBack = (session: { readonly internal?: string; readonly permission?: readonly PermissionV1.Rule[] }) =>
+  session.internal?.startsWith(VECTORSCOPE) === true && holdsBack(session.permission)
 // Agents whose output leaves the machine or reaches the web: research workers and the research judge.
 const OUTWARD_AGENTS = new Set(["researcher", "research-judge"])
 
-/** A pinned review cannot substitute ambient files or a lossy summary for its admitted context. */
+/**
+ * A review session that cannot go on with what it was given: a pinned review cannot substitute ambient files or a lossy
+ * summary for its admitted context, and a "zdr" review never summarises its history (VS-23c). `next` says what to do.
+ */
 export class ReviewContextUnavailable extends Error {
-  constructor(reason: string) {
-    super(`Review incomplete: ${reason} Start a fresh review with the pinned context.`)
+  constructor(reason: string, next = "Start a fresh review with the pinned context.") {
+    super(`Review incomplete: ${reason} ${next}`)
     this.name = "ReviewContextUnavailable"
   }
 }
+/**
+ * Why a prompt, command or shell command was refused before anything was saved: an unknown agent or command, a
+ * may-train free model for a sender who cannot accept its notice, or a message ID the session could never answer. The
+ * HTTP routes answer with its message.
+ */
+export type Refusal = InstanceType<typeof NamedError.Unknown>
+// A client's message ID at most this far ahead of the server's clock waits for it; one further ahead is refused.
+const MESSAGE_CLOCK_SKEW_MS = 5_000
+
+/**
+ * A run takes its user message as answered once a reply sorts after it (MessageV2.latest), and every reply gets the
+ * server's own ascending ID. A message stored under an ID that sorts after the server's would be answered again on
+ * every step until the clock caught up, or forever. A client's ID a moment ahead waits for the clock before anything is
+ * saved; any other ID that sorts after the server's is refused, with what the sender can do about it.
+ */
+const awaitMessageClock = Effect.fn("SessionPrompt.awaitMessageClock")(function* (messageID: MessageID | undefined) {
+  if (!messageID || messageID <= MessageID.ascending()) return
+  if (!/^msg_[0-9a-f]{12}/.test(messageID))
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `Message ID ${messageID} was not made from a time like the server's IDs and sorts after them, so the message was not sent. Leave messageID out.`,
+      }),
+    )
+  const ahead = Identifier.timestamp(messageID) - Date.now()
+  // An ID made before the time field last wrapped (Identifier.timestamp) reads as past yet sorts after newer ones.
+  if (ahead < 0)
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `Message ID ${messageID} has an earlier date than the server's clock but sorts after the IDs the server makes now, so the message was not sent. Check this device's date and time, then send again.`,
+      }),
+    )
+  if (ahead > MESSAGE_CLOCK_SKEW_MS)
+    return yield* Effect.fail(
+      new NamedError.Unknown({
+        message: `This device's clock is more than ${MESSAGE_CLOCK_SKEW_MS / 1000} seconds ahead of the server's, so the message was not sent. Check the date and time on this device and on the server, then send again.`,
+      }),
+    )
+  yield* Effect.sleep(ahead + 1)
+})
 // The kinds of the owner's own entries that say how they work (section 6.4a): their rules, preferences, decisions,
 // lessons and terms.
 const HOW_YOU_WORK = new Set<string>([...Brain.HABIT_KINDS, "rule", "term"])
@@ -251,6 +306,22 @@ const FAST_EXECUTION_SYSTEM_PROMPT = [
   "Begin validation as soon as its dependencies are ready and avoid redundant narration, but never skip tests or silently lower quality.",
 ].join(" ")
 
+function sessionSystem(
+  environment: string[],
+  instructions: string[],
+  mcp?: string,
+  skills?: string,
+  executionMode?: SessionV1.User["executionMode"],
+) {
+  return [
+    ...environment,
+    ...instructions,
+    ...(mcp ? [mcp] : []),
+    ...(skills ? [skills] : []),
+    ...(executionMode === "fast" ? [FAST_EXECUTION_SYSTEM_PROMPT] : []),
+  ]
+}
+
 function mcpResourceBase64Size(value: string) {
   const trimmed = value.replace(/\s/g, "")
   const padding = trimmed.endsWith("==") ? 2 : trimmed.endsWith("=") ? 1 : 0
@@ -275,7 +346,18 @@ export class FreeModelsResumeError extends Schema.TaggedErrorClass<FreeModelsRes
   message: Schema.String,
 }) {}
 
+export interface ReviewFirstRequest {
+  readonly session: NonNullable<Session.CreateInput>
+  readonly prompt: Omit<PromptInput, "sessionID">
+  readonly route: ReviewRoutes.Registered
+  readonly conditional?: { pass: "verify" | "judge"; candidateLimit: number; maxSerializedTextChars?: number }
+}
+
 export interface Interface {
+  /** Locally size the fresh review helper's model-visible request, before creating or admitting a session. */
+  readonly reviewFirstRequest?: (
+    input: ReviewFirstRequest,
+  ) => Effect.Effect<{ promptTokens: number; cached?: boolean } | undefined>
   /** Reuse prompt model selection for owner actions without admitting a prompt or changing a free selection. */
   readonly currentModel: (
     sessionID: SessionID,
@@ -287,14 +369,19 @@ export interface Interface {
   }>
   readonly awaitTitles: () => Effect.Effect<void>
   readonly cancel: (sessionID: SessionID) => Effect.Effect<void>
-  readonly prompt: (input: PromptInput, options?: PromptOptions) => Effect.Effect<SessionV1.WithParts, Image.Error>
+  /** The owner-authenticated create handler records eligible jobs in this engine process. */
+  readonly recordScreenedRecallJob?: (session: Session.Info) => Effect.Effect<void>
+  readonly prompt: (
+    input: PromptInput,
+    options?: PromptOptions,
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
   readonly loop: (input: LoopInput) => Effect.Effect<SessionV1.WithParts>
   readonly resumeFreeModels: (
     input: ResumeFreeModelsInput,
     options?: Pick<PromptOptions, "refuseTrainingFreeModels">,
   ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | FreeModelsResumeError>
-  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError>
-  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error>
+  readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError | Refusal>
+  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
   readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
   /**
    * Whether the session may run now. An isolated task, or a descendant of one whose work was retired, runs only
@@ -379,6 +466,49 @@ const layer = Layer.effect(
     // Request messages whose recall already ran in this process, so a message that recalled nothing is not scored again
     // on every step.
     const recallsTried = new Set<MessageID>()
+    type ScreenedRequest = {
+      readonly messageID: MessageID
+      readonly promptDigest: string
+      recall?: { readonly id: PartID; readonly ids: readonly string[]; readonly newest?: boolean }
+    }
+    const screenedJobs = new Map<
+      SessionID,
+      {
+        readonly projectID: Session.Info["projectID"]
+        readonly directory: string
+        readonly createdAt: number
+        readonly jobID: string
+        request?: ScreenedRequest
+      }
+    >()
+    const screenedJobID = (session: Session.Info) => {
+      const job = session.metadata?.[UNATTENDED_KEY]
+      if (
+        session.parentID ||
+        session.internal ||
+        session.metadata?.[UNATTENDED_SHELL_KEY] !== UNATTENDED_SHELL_OFFLINE ||
+        !isRecord(job) ||
+        job.by !== "everywhere" ||
+        typeof job.jid !== "string" ||
+        !JOB_ID_PATTERN.test(job.jid)
+      )
+        return
+      return job.jid
+    }
+    const screenedPromptDigest = (message: SessionV1.WithParts) =>
+      createHash("sha256").update(SessionMemory.asked(message)).digest("hex")
+    const recordScreenedRecallJob = (session: Session.Info) =>
+      Effect.sync(() => {
+        const jobID = screenedJobID(session)
+        if (!jobID) return
+        screenedJobs.set(session.id, {
+          projectID: session.projectID,
+          directory: session.directory,
+          createdAt: session.time.created,
+          jobID,
+        })
+        if (screenedJobs.size > MAX_INSTRUCTION_SNAPSHOTS) screenedJobs.delete(screenedJobs.keys().next().value!)
+      })
     // The model learner a finished run left reading its session's last message, which the session's next run cancels.
     const learners = new Map<SessionID, Fiber.Fiber<void>>()
     // The skill drafter a finished run left wording its skill, cancelled the same way.
@@ -452,7 +582,13 @@ const layer = Layer.effect(
             ? Effect.die(
                 new Error("Workflow runs cannot receive prompts or commands; resume them with the workflow tool."),
               )
-            : TaskPlace.within(sessionID)(effect),
+            : ReviewMcp.restrictedFamily(session, sessions.get).pipe(
+                Effect.andThen((restricted) =>
+                  TaskPlace.within(sessionID)(
+                    restricted ? Effect.provideService(effect, ReviewMcp.Restricted, true) : effect,
+                  ),
+                ),
+              ),
         ),
       )
     const admit: Interface["admit"] = (sessionID) =>
@@ -1681,7 +1817,7 @@ const layer = Layer.effect(
         const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
         const error = new NamedError.Unknown({ message: `Agent not found: "${agentName}".${hint}` })
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-        throw error
+        return yield* Effect.fail(error)
       }
 
       const model = input.model ?? (yield* currentModel(input.sessionID, ag.model))
@@ -1702,9 +1838,11 @@ const layer = Layer.effect(
         if (chosen.some((item) => item && freeModelMayTrain(item))) {
           const error = new NamedError.Unknown({ message: FREE_MODEL_TRAINING_OWNER_ONLY })
           yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-          throw error
+          return yield* Effect.fail(error)
         }
       }
+      // Past every refusal; reading the parts may still wait, on a file part's permission request.
+      if (options?.accepted) yield* options.accepted
       const same = ag.model && model.providerID === ag.model.providerID && model.modelID === ag.model.modelID
       const full =
         !input.variant && ag.variant && same
@@ -1766,6 +1904,16 @@ const layer = Layer.effect(
       )(function* (part) {
         if (part.type === "file") {
           if (part.source?.type === "resource") {
+            if (yield* ReviewMcp.restrictedFamily(current, sessions.get))
+              return [
+                {
+                  messageID: info.id,
+                  sessionID: input.sessionID,
+                  type: "text",
+                  synthetic: true,
+                  text: ReviewMcp.unavailable,
+                },
+              ]
             const { clientName, uri } = part.source
             yield* Effect.logInfo("mcp resource", { clientName, uri, mime: part.mime })
             const pieces: Draft<SessionV1.Part>[] = [
@@ -1780,7 +1928,17 @@ const layer = Layer.effect(
             const exit = yield* mcp.readResource(clientName, uri).pipe(Effect.exit)
             if (Exit.isSuccess(exit)) {
               const content = exit.value
-              if (!content) throw new Error(`Resource not found: ${clientName}/${uri}`)
+              // A read that returns nothing is reported like one that fails, so the message is still saved and sent.
+              if (!content) {
+                pieces.push({
+                  messageID: info.id,
+                  sessionID: input.sessionID,
+                  type: "text",
+                  synthetic: true,
+                  text: `Failed to read MCP resource ${part.filename}: Resource not found: ${clientName}/${uri}`,
+                })
+                return pieces
+              }
               const items = Array.isArray(content.contents) ? content.contents : [content.contents]
               for (const c of items) {
                 if (!c || typeof c !== "object") continue
@@ -2225,6 +2383,7 @@ const layer = Layer.effect(
 
     const prompt: Interface["prompt"] = (input, options) => executing(input.sessionID, promptHere(input, options))
     const promptHere = Effect.fn("SessionPrompt.prompt")(function* (input: PromptInput, options?: PromptOptions) {
+      yield* awaitMessageClock(input.messageID)
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
       // Read before the message exists: a prompt sent while a run is going joins that run.
       const joined = (yield* status.get(input.sessionID)).type !== "idle"
@@ -2269,6 +2428,12 @@ const layer = Layer.effect(
         yield* sessions.setPermission({ sessionID: session.id, permission: permissions })
       }
 
+      const screenedJob = screenedJobs.get(session.id)
+      const screenedRequest: ScreenedRequest | undefined =
+        screenedJob && human && !input.noReply && options?.screenedRecallOwner === true
+          ? { messageID: message.info.id, promptDigest: screenedPromptDigest(message) }
+          : undefined
+      if (screenedJob) screenedJob.request = screenedRequest
       if (input.noReply === true) return message
       let quieted = false
       const replyLoop = () =>
@@ -2315,6 +2480,11 @@ const layer = Layer.effect(
             return yield* replyLoop()
           })
         }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (screenedJob && screenedJob.request === screenedRequest) screenedJob.request = undefined
+          }),
+        ),
       )
       // A prompt sent while the session is busy joins the run already going, and that run can end without reading it:
       // a rejected permission, a content filter or a provider error ends the loop where it is. It is answered now,
@@ -2558,6 +2728,29 @@ const layer = Layer.effect(
         // replace the exact base instructions supplied by the owning service.
         if (pinnedReview && tasks.some((task) => task.type === "compaction"))
           throw new ReviewContextUnavailable("Compaction would discard the provided review context.")
+        // VS-23d (SF-15): a recorded review hold still requires a live ZDR policy after cache eviction or restart.
+        // The desktop's HTTP prompt can adopt the policy. A command or summary cannot.
+        const recordedHold = session.metadata?.[ReviewSessionAdmission.ZDR_METADATA] === true
+        if (
+          session.internal?.startsWith(VECTORSCOPE) &&
+          (recordedHold
+            ? !ReviewRoutes.zdr(sessionID)
+            : !ReviewRoutes.known(sessionID) &&
+              (reviewScope(msgs).privacy === "zdr" ||
+                ReviewRoutes.serverPolicy((yield* config.getGlobal()).review).privacy === "zdr"))
+        )
+          throw new ReviewContextUnavailable(
+            'This review\'s privacy is "zdr", and no review holds this session to a zero data retention route, so nothing was sent.',
+            "Start a new review.",
+          )
+        // VS-23c (SF-12b): a "zdr" review's history is never summarised. The summary would be one more request, on the
+        // compaction agent's model or the pass's, that is not one of the pass's own turns (ReviewRoutes.turn refuses it
+        // as well). An overflow, a step that ends in "compact" and a pending compaction task all come back here first.
+        if (tasks.some((task) => task.type === "compaction") && ReviewRoutes.zdr(sessionID))
+          throw new ReviewContextUnavailable(
+            'This review\'s privacy is "zdr", so its history is never summarised, and nothing more was sent.',
+            "Review fewer files at once, or use a model with a larger context.",
+          )
         if (pinnedReview && reviewScope(msgs).instructions !== "provided")
           throw new ReviewContextUnavailable("The provided review context is no longer available.")
         if (resumed && lastUser.id === resumed.parentID)
@@ -2852,22 +3045,42 @@ const layer = Layer.effect(
         // A role whose output leaves the machine gets back only what it was given to start with: what the memory tool
         // found for it is not filled in from the owner's personal memory or private documents.
         const audience = audienceOf(session, agent.name)
+        const outwardRoot = audience === "outward" && !session.parentID && !session.internal
+        const screenedJob = outwardRoot ? screenedJobs.get(sessionID) : undefined
+        const screenedMessage = screenedJob?.request && msgs.find((message) => message.info.id === lastUser.id)
+        const screenedRequest =
+          screenedJob?.projectID === session.projectID &&
+          screenedJob.directory === session.directory &&
+          screenedJob.createdAt === session.time.created &&
+          screenedJob.jobID === screenedJobID(session) &&
+          screenedJob.request?.messageID === lastUser.id &&
+          screenedMessage &&
+          screenedJob.request.promptDigest === screenedPromptDigest(screenedMessage)
+            ? screenedJob.request
+            : undefined
+        const holdback = holdsReviewBack(session)
         // Attachments the user marked to remember become documents while this request runs, never at admission. A
         // session a guest is in keeps none.
         if (!guest && !session.parentID && !session.internal)
           msgs = yield* keepAttached({ sessionID, msgs, user: lastUser })
         // Tier 1 recall: once per request message on the main agent, from what the user wrote and attached, within the
         // budget its size allows. It is saved on the message, so later steps send the same bytes and the cache holds.
-        // An outward role gets none: recall is not screened (its entries and document cards take no audience), and what
-        // it brings is saved on the message. The gate covers every outward role, not only unattended sessions, so a
-        // sized outward root role added later gets no recall either (vector-everywhere-deviations.md, EV-14 (b)).
-        if (!quick && sized && sized.tier !== "chat" && !session.parentID && !session.internal && audience === "owner")
+        // A laptop's screened recall is held for its admitted request only and never stored in the transcript.
+        if (
+          !quick &&
+          sized &&
+          sized.tier !== "chat" &&
+          !session.parentID &&
+          !session.internal &&
+          (audience === "owner" || screenedRequest)
+        )
           msgs = yield* recallFor({
             sessionID,
             msgs,
             user: lastUser,
             tier: sized.tier,
             personal,
+            screenedRequest,
             habits: research(lastUser),
           })
         // A subagent starts with how the owner works, and one a Thorough request launched with a brief besides, saved
@@ -2889,10 +3102,47 @@ const layer = Layer.effect(
               query: (sized?.users ?? SessionMemory.request(msgs)).map(SessionMemory.typed).join("\n"),
               first: !msgs.some((message) => message.info.role === "assistant" && message.info.agent !== "quick"),
             })
-        msgs = yield* withheldRecall(sessionID, msgs, personal, audience)
+        if (outwardRoot)
+          msgs = msgs.map((message) => ({
+            ...message,
+            parts: message.parts.filter((part) => !SessionMemory.recall(part)),
+          }))
+        msgs = yield* withheldRecall(sessionID, msgs, { personal, audience, holdback })
+        // The screened notes carry no recall mark (they are never saved), so the network log counts them here.
+        const screened: string[] = []
+        if (screenedRequest?.recall && screenedJobs.get(sessionID)?.request === screenedRequest) {
+          const recall = screenedRequest.recall
+          const place = yield* instruction.place()
+          const eligible = yield* brain.lines(place, recall.ids, { personal: false, audience: "outward" })
+          const text = Brain.recallText(
+            recall.ids.flatMap((id) => eligible.get(id) ?? []),
+            { newest: recall.newest },
+          )
+          if (text && screenedJobs.get(sessionID)?.request === screenedRequest) {
+            screened.push(...recall.ids.filter((id) => eligible.has(id)))
+            msgs = msgs.map((message) =>
+              message.info.id !== lastUser.id
+                ? message
+                : {
+                    ...message,
+                    parts: [
+                      ...message.parts,
+                      {
+                        id: recall.id,
+                        messageID: message.info.id,
+                        sessionID,
+                        type: "text",
+                        synthetic: true,
+                        text,
+                      },
+                    ],
+                  },
+            )
+          }
+        }
         // What the request carries out of the brain, for Vector Local's network log; counted only while it is on.
         const carried = Egress.policy().enabled
-          ? carriedOf(msgs, personal, personal && audience === "owner", learned.length)
+          ? carriedOf(msgs, personal, personal && audience === "owner", learned.length + screened.length)
           : undefined
         // What this agent may launch here: a general or specialist turned off is missing from the list, Plan mode or a
         // child session denies one by permission, and a subagent's own session is told not to start general Subagents
@@ -3205,11 +3455,14 @@ const layer = Layer.effect(
                       : {}),
                   },
                 ).pipe(Effect.orDie),
-            quick || pinnedReview ? Effect.succeed(undefined) : sys.mcp(agent, rules),
+            quick || pinnedReview ? Effect.succeed(undefined) : sys.mcp(agent, rules, session.internal),
             // The quick lane sends this request's own messages; autocomplete only the newest one, below.
             MessageV2.toModelMessagesEffect(history, model, { dropMedia }),
           ])
-          const instructions = snapshot.instructions
+          // Under holdback "secrets" (the session's stored rules, as the tools read them) a review session's instruction
+          // files and Brain digest are redacted as the read tool redacts loaded instructions: a credential in AGENTS.md
+          // is still a credential.
+          const instructions = holdback ? snapshot.instructions.map(holdbackText) : snapshot.instructions
           if (tools.memory && snapshot.documents)
             tools.memory = { ...tools.memory, description: `${tools.memory.description}\n${MEMORY_DOCUMENTS.trim()}` }
           const system = [
@@ -3224,11 +3477,7 @@ const layer = Layer.effect(
                   ...(stillWorking ? [stillWorking] : []),
                 ]
               : []),
-            ...env.session,
-            ...instructions,
-            ...(mcpInstructions ? [mcpInstructions] : []),
-            ...(skills ? [skills] : []),
-            ...(lastUser.executionMode === "fast" ? [FAST_EXECUTION_SYSTEM_PROMPT] : []),
+            ...sessionSystem(env.session, instructions, mcpInstructions, skills, lastUser.executionMode),
           ]
           const format = lastUser.format ?? { type: "text" as const }
           if (
@@ -4019,6 +4268,7 @@ const layer = Layer.effect(
       user: SessionV1.User
       tier: TaskSize.Tier
       personal: boolean
+      screenedRequest?: ScreenedRequest
       habits?: boolean
     }) {
       const message = input.msgs.find((item) => item.info.id === input.user.id)
@@ -4030,26 +4280,33 @@ const layer = Layer.effect(
       const place = yield* instruction.place()
       // What the request touches seeds recall over code links: the files of the last messages and the working tree's
       // changes, read once for the request.
-      const changed = yield* git.status(place.root).pipe(
-        Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
-        Effect.catchCause(() => Effect.succeed([] as string[])),
-      )
+      const changed = input.screenedRequest
+        ? []
+        : yield* git.status(place.root).pipe(
+            Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),
+            Effect.catchCause(() => Effect.succeed([] as string[])),
+          )
       const result = yield* knowledge.recall(place, {
         query,
         files: SessionMemory.files(message),
-        seeds: SessionMemory.workingSet(input.msgs, place.root, changed),
+        ...(!input.screenedRequest ? { seeds: SessionMemory.workingSet(input.msgs, place.root, changed) } : {}),
         tier: input.tier,
         // Once Run Guard has warned, document context is halved.
         tight: (yield* guard.snapshot(input.sessionID))?.warned === true,
-        personal: input.personal,
+        personal: input.personal && !input.screenedRequest,
+        ...(input.screenedRequest ? { audience: "outward" as const } : {}),
         exclude:
-          input.habits && input.personal
+          input.habits && input.personal && !input.screenedRequest
             ? new Set([...SessionMemory.injected(input.msgs), ...(yield* notHabits(place))])
             : SessionMemory.injected(input.msgs),
         sessionID: input.sessionID,
         requestID: message.info.id,
       })
       if (!result.text) return input.msgs
+      if (input.screenedRequest) {
+        input.screenedRequest.recall = { id: PartID.ascending(), ids: result.ids, newest: result.newest }
+        return input.msgs
+      }
       // Only the repository's lines are saved with the message; personal ones are filled in for each request below.
       const part = yield* sessions.updatePart({
         id: PartID.ascending(),
@@ -4096,8 +4353,7 @@ const layer = Layer.effect(
     const withheldRecall = Effect.fn("SessionPrompt.withheldRecall")(function* (
       sessionID: SessionID,
       msgs: SessionV1.WithParts[],
-      personal: boolean,
-      audience: Brain.Audience = "owner",
+      { personal, audience, holdback }: { personal: boolean; audience: Brain.Audience; holdback: boolean },
     ) {
       // What a tool found (memory search and reads, linked files' pointers) is filled in from personal memory and
       // private documents only for a role whose output stays in the session.
@@ -4211,15 +4467,18 @@ const layer = Layer.effect(
           const recall = SessionMemory.recall(part)
           if (part.type === "text" && recall && (recall.cards.length > 0 || (personal && recall.personal.length > 0))) {
             const lines = recall.ids.flatMap((id) => cards.get(id) ?? memory.get(id) ?? [])
+            if (recall.review) {
+              // Recall renders scope paths as well as screened note text. Use the estimator's redaction on the block.
+              const text = ownerBlock(lines)
+              return [{ ...part, text: holdback ? holdbackText(text) : text }]
+            }
             return [
               {
                 ...part,
-                text: recall.review
-                  ? ownerBlock(lines)
-                  : Brain.recallText(lines, {
-                      newest: recall.newest,
-                      documents: recall.ids.some((id) => cards.has(id)),
-                    }),
+                text: Brain.recallText(lines, {
+                  newest: recall.newest,
+                  documents: recall.ids.some((id) => cards.has(id)),
+                }),
               },
             ]
           }
@@ -4419,27 +4678,31 @@ const layer = Layer.effect(
 
     const shell: Interface["shell"] = (input) => executing(input.sessionID, shellHere(input))
     const shellHere = Effect.fn("SessionPrompt.shell")(function* (input: ShellInput) {
+      // Before the command runs, which a refused message ID must not.
+      yield* awaitMessageClock(input.messageID)
       const ready = yield* Latch.make()
       return yield* state.startShell(input.sessionID, lastAssistant(input.sessionID), shellImpl(input, ready), ready)
     })
 
     const command: Interface["command"] = (input) => executing(input.sessionID, commandHere(input))
     const commandHere = Effect.fn("SessionPrompt.command")(function* (input: CommandInput) {
+      // Before the template's shell snippets run, which a refused message ID must not.
+      yield* awaitMessageClock(input.messageID)
       yield* Effect.logInfo("command", {
         "session.id": input.sessionID,
         command: input.command,
         agent: input.agent,
       })
-      const cmd = yield* commands.get(input.command)
+      const currentSession = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+      const cmd = yield* commands.get(input.command, currentSession.internal)
       if (!cmd) {
-        const available = (yield* commands.list()).map((c) => c.name)
+        const available = (yield* commands.list(currentSession.internal)).map((c) => c.name)
         const hint = available.length ? ` Available commands: ${available.join(", ")}` : ""
         const error = new NamedError.Unknown({ message: `Command not found: "${input.command}".${hint}` })
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-        throw error
+        return yield* Effect.fail(error)
       }
       const agentName = cmd.agent ?? input.agent
-      const currentSession = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
       const agent = !agentName
         ? yield* agents.defaultInfo()
         : currentSession.internal
@@ -4453,7 +4716,7 @@ const layer = Layer.effect(
         const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
         const error = new NamedError.Unknown({ message: `Agent not found: "${agentName}".${hint}` })
         yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-        throw error
+        return yield* Effect.fail(error)
       }
       const messageID = input.messageID ?? MessageID.ascending()
 
@@ -4612,10 +4875,216 @@ const layer = Layer.effect(
       return result
     })
 
+    const reviewFirstRequest = Effect.fn("SessionPrompt.reviewFirstRequest")(
+      function* ({ session, prompt, route, conditional }: ReviewFirstRequest) {
+        const part = prompt.parts[0]
+        const format = prompt.format
+        const rules = session.permission
+        const name = prompt.agent
+        const lensSession = REVIEW_LENSES.some(
+          (lens) =>
+            session.internal === `vectorscope.lens.${lens}` ||
+            session.internal === `${PINNED_SESSION_PREFIX}lens.${lens}`,
+        )
+        if (
+          !session.internal ||
+          (!lensSession && !/^vectorscope\.(?:bound\.)?(?:review|security|verify|judge)$/.test(session.internal)) ||
+          !name ||
+          !["review", "security", "vectorscope"].includes(name) ||
+          route.agent !== name ||
+          !prompt.model ||
+          format?.type !== "json_schema" ||
+          prompt.parts.length !== 1 ||
+          part?.type !== "text" ||
+          part.ignored ||
+          part.synthetic ||
+          prompt.size ||
+          prompt.noReply ||
+          prompt.secondOpinion ||
+          prompt.judge ||
+          isComputerMention(part.metadata?.[Computer.MENTION_KEY]) ||
+          !rules ||
+          rules[0]?.permission !== "*" ||
+          rules[0]?.pattern !== "*" ||
+          rules[0]?.action !== "deny" ||
+          rules
+            .slice(1)
+            .some(
+              (rule) =>
+                !["read", "grep", "glob", "list", "bash", "external_directory", "StructuredOutput"].includes(
+                  rule.permission,
+                ),
+            )
+        )
+          return
+        const scope = scopeOf(part.metadata)
+        const pinned = session.internal.startsWith(PINNED_SESSION_PREFIX)
+        if (
+          pinned !== (scope?.instructions === "provided") ||
+          (!route.decision?.allowed && route.decision !== undefined)
+        )
+          return
+        if (
+          conditional &&
+          (!session.internal.endsWith("." + conditional.pass) ||
+            !Number.isSafeInteger(conditional.candidateLimit) ||
+            conditional.candidateLimit < 0 ||
+            conditional.maxSerializedTextChars === undefined ||
+            !Number.isSafeInteger(conditional.maxSerializedTextChars) ||
+            conditional.maxSerializedTextChars < JSON.stringify(part.text).length)
+        )
+          return
+
+        const settings = yield* config.get()
+        if (!flags.pure && settings.plugin_origins?.length) return
+        if (flags.experimentalNativeLlm && route.policy.privacy !== "zdr") return
+        const info = provider.reviewProvider && (yield* provider.reviewProvider(prompt.model.providerID))
+        const model = info?.models[prompt.model.modelID]
+        if (!info || !model || model.api.npm === "gitlab-ai-provider") return
+        const hooks = plugin.reviewRequestHooks && (yield* plugin.reviewRequestHooks())
+        const defs = registry.reviewDefinitions && (yield* registry.reviewDefinitions())
+        if (!hooks || !defs) return
+
+        const agent = yield* agents.helper(name, pinned ? { reviewedPrompt: true } : undefined)
+        if (!agent) return
+        const same = agent.model?.providerID === model.providerID && agent.model?.modelID === model.id
+        const variant =
+          prompt.variant ?? (same && agent.variant && model.variants?.[agent.variant] ? agent.variant : undefined)
+        // A request-shaped user message only in memory. No session, registry entry, guard, transcript, or assistant is created.
+        const sessionID = SessionID.descending()
+        const user: SessionV1.User = {
+          id: MessageID.ascending(),
+          sessionID,
+          role: "user",
+          time: { created: Date.now() },
+          agent: name,
+          model: { ...prompt.model, variant },
+          tools: prompt.tools,
+          system: prompt.system,
+          executionMode: prompt.executionMode,
+          format,
+        }
+        const parts: SessionV1.Part[] = [{ ...part, id: PartID.ascending(), messageID: user.id, sessionID }]
+        const tools: Record<string, AITool> = Object.fromEntries(
+          defs.map((def) => {
+            const { description, schema } = SessionTools.definition(model, def)
+            return [def.id, { description, inputSchema: jsonSchema(schema) }]
+          }),
+        )
+        tools.StructuredOutput = createStructuredOutputTool({
+          schema: format.schema,
+          retryCount: format.retryCount,
+          model,
+          onSuccess() {},
+        })
+        const offered = Object.keys(LLMRequestPrep.resolveTools({ tools, agent, permission: rules, user }))
+        const nested = session.parentID !== undefined
+        const subagents = {
+          ...SystemPrompt.subagentAvailability({
+            agents: yield* agents.list(),
+            permission: agent.permission,
+            session: rules,
+            agent: name,
+            nested,
+          }),
+          ...(nested ? { fork: false } : {}),
+          teammates: offered.includes("send_teammate_message"),
+        }
+        const env = yield* sys.environment(model, {
+          subagents,
+          tools: offered,
+          nested,
+          workspace: !pinned,
+          date: user.time.created,
+        })
+        const instructions: string[] = []
+        let skills: string | undefined
+        // The real review session uses the empty MCP catalog, including zero-tool instructions and resource tools.
+        if (!pinned) {
+          if (
+            settings.instructions?.some((source) => /^https?:\/\//.test(source)) ||
+            (settings.skills?.urls?.length && !Permission.disabled(["skill"], agent.permission).has("skill"))
+          )
+            return
+          if (!brain.previewReviewContext) return
+          const place = yield* instruction.place()
+          const paths = scope?.paths ?? []
+          const memory = yield* brain.previewReviewContext(place, {
+            personal: !freeModelMayTrain(model) && !(session.parentID && (yield* guests.marked(session.parentID))),
+            kinds: habitsOf(session, name, scope).kinds,
+            query: scopeQuery(paths),
+            files: paths.map((file) => path.join(place.root, file)),
+            wrap: ownerBlock,
+          })
+          if (!memory) return
+          // Redacted under holdback as the session's own request redacts them, so this estimate matches what is sent.
+          const held = holdsReviewBack(session) ? holdbackText : (text: string) => text
+          instructions.push(...(yield* instruction.system()).map(held))
+          if (memory.digest) instructions.push(held(memory.digest))
+          if (memory.recall)
+            parts.push({
+              type: "text",
+              synthetic: true,
+              id: PartID.ascending(),
+              messageID: user.id,
+              sessionID,
+              text: held(memory.recall),
+            })
+          skills = yield* sys.skills(agent, { learned: [] })
+        }
+        const messages = yield* MessageV2.toModelMessagesEffect([{ info: user, parts }], model)
+        if ((agent.steps ?? Infinity) <= 1) messages.push({ role: "assistant", content: MAX_STEPS_PROMPT })
+        const system = [
+          ...sessionSystem(env.session, instructions, undefined, skills, user.executionMode),
+          STRUCTURED_OUTPUT_SYSTEM_PROMPT,
+        ]
+        // Only auth *kind* changes model input. Evaluate the possible shapes without consulting any credentials.
+        const authKinds: Array<Pick<Auth.Info, "type"> | undefined> =
+          model.providerID === "openai" ? [undefined, { type: "oauth" }] : [undefined]
+        let largest: { promptTokens: number; cached?: boolean } | undefined
+        for (const kind of authKinds) {
+          const prepared = yield* LLMRequestPrep.prepare({
+            user,
+            agent,
+            provider: info,
+            model,
+            permission: rules,
+            sessionID,
+            parentSessionID: session.parentID,
+            explore: subagents.permitted?.includes("explore"),
+            stableSystem: env.stable,
+            system,
+            messages,
+            tools,
+            isWorkflow: false,
+            modelInputOnly: true,
+            purpose: "review",
+            ...(pinned ? { pinnedContext: true } : {}),
+            auth: kind,
+            flags,
+            plugin: hooks,
+          })
+          const estimate = yield* reviewRequestProjection({
+            prepared,
+            model,
+            ...(conditional && conditional.maxSerializedTextChars !== undefined
+              ? { conditional: { text: part.text, maxSerializedTextChars: conditional.maxSerializedTextChars } }
+              : {}),
+          })
+          if (!estimate) return
+          if (!largest || estimate.promptTokens > largest.promptTokens) largest = estimate
+        }
+        return largest
+      },
+      Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.succeed(undefined))),
+    )
+
     return Service.of({
+      reviewFirstRequest,
       currentModel,
       awaitTitles,
       cancel,
+      recordScreenedRecallJob,
       prompt,
       loop,
       resumeFreeModels,
@@ -4998,6 +5467,8 @@ export const PromptInput = Schema.Struct({
 export type PromptInput = Schema.Schema.Type<typeof PromptInput>
 
 export type PromptOptions = {
+  /** Set only from the V1 HTTP credential principal. Other forwarded-request restrictions still apply. */
+  readonly screenedRecallOwner?: boolean
   /**
    * Whether a file:// part's URL is one the user attached themselves (the app's composer, `vector run -f`, a command
    * from their own config). Those are read without asking; every other file part, including all of them when this is
@@ -5020,6 +5491,12 @@ export type PromptOptions = {
    * so no search goes to a paid service on the owner's key, or past the scope the owner chose, because a guest said so.
    */
   readonly dropResearchOptions?: boolean
+  /**
+   * Runs once the prompt has passed the checks that refuse one before it is saved (a Refusal), before its parts are
+   * read, which can wait on a permission request. prompt_async answers its request then, so a refused prompt, such as
+   * one for an agent that does not exist, fails the request instead of being reported only as an event.
+   */
+  readonly accepted?: Effect.Effect<unknown>
 }
 
 export class LoopInput extends Schema.Class<LoopInput>("SessionPrompt.LoopInput")({
@@ -5254,7 +5731,8 @@ export const node = LayerNode.make({
  * document cards and passages, and the repository's own memory lines, learned skills listed and learned skills' steps
  * included. Counted from the recall, memory-tool and skill parts the request fills in (withheldRecall), so nothing is
  * read; `found` is whether what a tool found is filled in from personal memory and private documents, and `listed` how
- * many learned skills the system prompt lists.
+ * many repository items the caller adds: the learned skills the system prompt lists, plus the screened notes an
+ * owner-authenticated laptop job's request carries, which are read outside withheldRecall.
  */
 export function carriedOf(
   msgs: readonly SessionV1.WithParts[],

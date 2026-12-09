@@ -17,6 +17,8 @@ import { PlaybookClient } from "@/orchestration/playbooks"
 import { HostedFollow } from "@/hosted/follow"
 import { CloudBrain } from "@/brain/run-bundle"
 import { ReviewOwner } from "@/review/owner"
+import { ReviewSessionAdmissionLive } from "@/review/session-admission"
+import { ReviewFixOwner } from "@/review/fix-owner"
 import { ReviewMemoryOwner } from "@/review/memory-owner"
 import { ConnectOwner } from "@/connect/owner"
 import { TaskNotify } from "@/task/notify"
@@ -30,6 +32,8 @@ import { ComputerAvailability } from "@/computer/availability"
 import { ComputerPrune } from "@/computer/prune"
 import { ComputerProtection } from "@/computer/protection"
 import { Config } from "@/config/config"
+import { EverywherePreferences } from "@/config/everywhere-preferences"
+import { EverywhereSession } from "@/server/everywhere-session"
 import { Workspace } from "@/control-plane/workspace"
 import { Env } from "@/env"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -102,8 +106,9 @@ import { lazy } from "@/util/lazy"
 import { CorsConfig, isAllowedCorsOrigin, type CorsOptions } from "@vectordevai/server/cors"
 import { serveUIEffect } from "@/server/shared/ui"
 import { ServerAuth } from "@/server/auth"
-import { InstanceHttpApi, RootHttpApi } from "./api"
+import { InstanceHttpApi, RootHttpApi, ServerEventSchema } from "./api"
 import { Api } from "@vectordevai/server/api"
+import { EventSchema } from "@vectordevai/server/event-schema"
 import { PublicApi } from "./public"
 import {
   authorizationLayer,
@@ -229,6 +234,7 @@ const instanceRoutes = instanceApiRoutes.pipe(
 )
 const serverRoutes = HttpApiBuilder.layer(Api).pipe(
   Layer.provide(handlers),
+  Layer.provide(Layer.succeed(EventSchema)(ServerEventSchema)),
   Layer.provide(PluginPtyEnvironment.layer),
   Layer.provide([serverHttpApiAuthLayer, v2SchemaErrorLayer]),
 )
@@ -310,6 +316,9 @@ const app = LayerNode.group([
   TaskManager.node,
   WorkflowOwner.node,
   ReviewOwner.node,
+  // The V2 session routes (server package) read a review session's privacy through this port.
+  ReviewSessionAdmissionLive.node,
+  ReviewFixOwner.node,
   SessionCodeReview.node,
   ReviewMemoryOwner.node,
   ConnectOwner.node,
@@ -360,6 +369,8 @@ const app = LayerNode.group([
 
 export function createRoutes(
   corsOptions?: CorsOptions & { readonly guardedHostname?: string },
+  everywherePreferencesPath?: string,
+  attachEverywhereSession?: EverywhereSession.Attach,
 ): Layer.Layer<never, EffectConfig.ConfigError, RouteRequirements> {
   const locationServiceMapV2 = buildLocationServiceMap([[Teams.node, VectorTeams.node]])
 
@@ -369,6 +380,9 @@ export function createRoutes(
     ptyConnectApiRoutes,
     instanceRoutes,
     serverRoutes,
+    attachEverywhereSession
+      ? Layer.effectDiscard(Effect.map(EverywhereSession.make, attachEverywhereSession))
+      : Layer.empty,
     docRoute,
     uiRoute,
   ).pipe(
@@ -384,6 +398,7 @@ export function createRoutes(
       HttpServer.layerServices,
     ]),
     Layer.provide(Layer.succeed(CorsConfig)(corsOptions)),
+    Layer.provide(Layer.succeed(EverywherePreferences.StatePath)(everywherePreferencesPath)),
     Layer.provideMerge(Observability.layer),
 
     Layer.provide(sessionLocationLayer),

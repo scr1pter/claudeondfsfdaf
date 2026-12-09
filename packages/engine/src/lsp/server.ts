@@ -15,7 +15,6 @@ import { spawn } from "./launch"
 import { Npm } from "@vectordevai/core/npm"
 import type { RuntimeFlags } from "@/effect/runtime-flags"
 import { Egress } from "@vectordevai/core/local-mode/egress"
-import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 
 const NPM_REGISTRY = "https://registry.npmjs.org/"
 
@@ -25,15 +24,13 @@ function noDownload(flags: RuntimeFlags.Info, reaches = NPM_REGISTRY) {
 
 // With Vector Local on, a language server is installed (go install, gem install, dotnet tool install, npm, a download)
 // only when Vector Local lets lsp-install reach the registry the installer uses (`reaches`): the user allowed the source
-// for it, or it is on this computer or on the list, and Web access None comes first. A download that runs is decided
-// and logged again as lsp-install; Vector does not see the package managers' own connections, so they start only when
-// allowed. A server installed from npm earlier is used as it is (Npm.whichAs).
+// for it or allowed it once, or it is on this computer or on the list, and Web access None comes first. The decision is
+// logged as lsp-install, and a download that runs is decided and logged again; Vector does not see the package
+// managers' own connections, so they start only when allowed. An install runs as one download (LSP's `schedule`), so
+// one Allow once answers its decision and every download after it. A server installed from npm earlier is used as it
+// is (Npm.whichAs).
 function localBlocked(reaches = NPM_REGISTRY) {
-  const policy = Egress.policy()
-  return (
-    policy.enabled &&
-    LocalPolicy.decide(policy, { purpose: "lsp-install", url: reaches, source: "lsp-install" }).decision !== "allow"
-  )
+  return Egress.policy().enabled && Egress.decide({ source: "lsp-install", url: reaches }).decision !== "allow"
 }
 
 // A language server download, decided and logged as lsp-install while Vector Local is on.
@@ -740,7 +737,7 @@ export const CSharp: Info = {
   root: NearestRoot([".slnx", ".sln", ".csproj", "global.json"]),
   extensions: [".cs", ".csx"],
   async spawn(root, _ctx, flags) {
-    const bin = await getRoslynLanguageServer(noDownload(flags, "https://api.nuget.org/"))
+    const bin = await getRoslynLanguageServer(() => noDownload(flags, "https://api.nuget.org/"))
     if (!bin) return
 
     return {
@@ -756,7 +753,7 @@ export const Razor: Info = {
   root: NearestRoot([".slnx", ".sln", ".csproj", "global.json"]),
   extensions: [".razor", ".cshtml"],
   async spawn(root, _ctx, flags) {
-    const bin = await getRoslynLanguageServer(noDownload(flags, "https://api.nuget.org/"))
+    const bin = await getRoslynLanguageServer(() => noDownload(flags, "https://api.nuget.org/"))
     if (!bin) return
 
     const razor = await findVscodeRazorExtension()
@@ -785,7 +782,8 @@ export const Razor: Info = {
 
 let roslynLanguageServerInstall: Promise<string | undefined> | undefined
 
-async function getRoslynLanguageServer(disableLspDownload: boolean) {
+// Whether to install is asked only when Roslyn is not installed, so an installed one takes no Allow once.
+async function getRoslynLanguageServer(disableLspDownload: () => boolean) {
   const existing = which("roslyn-language-server")
   if (existing) return existing
 
@@ -798,12 +796,12 @@ async function getRoslynLanguageServer(disableLspDownload: boolean) {
   return roslynLanguageServerInstall
 }
 
-async function installRoslynLanguageServer(disableLspDownload: boolean) {
+async function installRoslynLanguageServer(disableLspDownload: () => boolean) {
   if (!which("dotnet")) {
     return
   }
 
-  if (disableLspDownload) return
+  if (disableLspDownload()) return
   const proc = Process.spawn(["dotnet", "tool", "install", "--global", "roslyn-language-server", "--prerelease"], {
     env: untrustedChildEnvironment(),
     exactEnv: true,

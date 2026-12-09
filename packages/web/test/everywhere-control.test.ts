@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, expect, test } from "bun:test"
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { drainAfter } from "../../../api/_lib/everywhere/after"
-import { eraseEverywhereAccount, eraseInstallation } from "../../../api/_lib/everywhere/erase"
+import { CLOSING_STALE_MS, eraseEverywhereAccount, eraseInstallation, sweepClosing } from "../../../api/_lib/everywhere/erase"
 import { installationAuthority, readInstallSnapshot, readInstallState, recordInstall, unlink } from "../../../api/_lib/everywhere/identity"
 import { cancelJob, openReply } from "../../../api/_lib/everywhere/jobs"
 import { createSlackAdapter } from "../../../api/_lib/everywhere/slack/adapter"
@@ -12,6 +12,7 @@ import { revokeLinear } from "../../../api/_lib/everywhere/linear/install"
 import { createSlackRoutes } from "../../../api/_lib/everywhere/slack/routes"
 import { createLinearWebhook } from "../../../api/_lib/everywhere/linear/routes"
 import { linearOptions } from "../../../api/_lib/everywhere/linear/selection"
+import type { Store } from "../../../api/_lib/everywhere/store"
 import { RouteHarness } from "./lib/everywhere-account"
 import { installFetchGuard } from "./lib/everywhere-fetch-guard"
 import { FakeLinear, linearFixture } from "./lib/everywhere-linear"
@@ -249,6 +250,62 @@ test("a suspended revoker cannot start after another cleanup scrubs its generati
     expect(callbacks).toBe(1)
     expect((await readInstallState(f.store, f.installation))?.raw).toBe(marker.raw)
   }
+})
+
+test("the closing sweep scrubs a held revoke's generation, and the closer's confirmation still finishes the delete", async () => {
+  const f = await readySlack(), barrier = pause()
+  slack.answer = async (method) => { if (method === "auth.revoke") await barrier.stop(); return undefined }
+  const pending = eraseInstallation({ ...f.context(), revoke: (installation, record, beforeRequest) => revokeSlack(installation, record, f.context().keys, slack.fetch, beforeRequest) }, f.installation, "disconnected")
+  await barrier.entered
+  expect((await readInstallState(f.store, f.installation))?.record.closing?.revocation).toBe("pending")
+  const revokes = slack.calls.length
+  f.fake.clock.advance(CLOSING_STALE_MS)
+  expect(await sweepClosing(f.context())).toEqual({ finished: 0, scrubbed: 1, uncertain: 0 })
+  expect(slack.calls).toHaveLength(revokes)
+  const marker = (await readInstallState(f.store, f.installation))!
+  expect(marker.record.tokenEnc).toBeUndefined()
+  expect(marker.record.closing?.revocation).toBe("uncertain")
+  await expect(f.reconnect()).rejects.toMatchObject({ code: "EVERYWHERE_INSTALLATION_CLOSING" })
+  barrier.release()
+  expect((await pending).nativePending).toBeUndefined()
+  expect(await readInstallState(f.store, f.installation)).toBeUndefined()
+  expect(await f.store(["ZSCORE", everywhereKeys.closingInstalls(), f.installation])).toBeNull()
+  expect(await sweepClosing(f.context())).toEqual({ finished: 0, scrubbed: 0, uncertain: 0 })
+  expect(slack.calls).toHaveLength(revokes)
+  await f.reconnect()
+  slack.answer = undefined
+})
+
+test("a closer that finishes while the sweep holds its uncertain marker leaves no closing index entry behind", async () => {
+  const f = await readySlack(), barrier = pause()
+  slack.answer = async (method) => { if (method === "auth.revoke") await barrier.stop(); return undefined }
+  const pending = eraseInstallation({ ...f.context(), revoke: (installation, record, beforeRequest) => revokeSlack(installation, record, f.context().keys, slack.fetch, beforeRequest) }, f.installation, "disconnected")
+  await barrier.entered
+  f.fake.clock.advance(CLOSING_STALE_MS)
+  expect(await sweepClosing(f.context())).toEqual({ finished: 0, scrubbed: 1, uncertain: 0 })
+  f.fake.clock.advance(CLOSING_STALE_MS)
+  // The next pass reads the marker, then the held closer confirms and deletes before the pass moves the marker aside.
+  let held = true
+  const racing: Store = async (command) => {
+    const answer = await f.store(command)
+    if (held && command[0] === "GET" && command[1] === everywhereKeys.install(f.installation)) {
+      held = false
+      barrier.release()
+      expect((await pending).nativePending).toBeUndefined()
+    }
+    return answer
+  }
+  const errors = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    expect(await sweepClosing({ ...f.context(), store: racing })).toEqual({ finished: 0, scrubbed: 0, uncertain: 1 })
+  } finally {
+    errors.mockRestore()
+  }
+  expect(held).toBe(false)
+  expect(await readInstallState(f.store, f.installation)).toBeUndefined()
+  expect(await f.store(["ZSCORE", everywhereKeys.closingInstalls(), f.installation])).toBeNull()
+  await f.reconnect()
+  slack.answer = undefined
 })
 
 test("account deletion scrubs an unresolved native revoke without needing active-account authority", async () => {

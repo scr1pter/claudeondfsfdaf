@@ -164,6 +164,21 @@ function withCreatedWorktree(
   )
 }
 
+// The capabilities read the host's platform on each call; this runs a call as if on another one.
+const withPlatform = <A, E, R>(platform: typeof process.platform, self: Effect.Effect<A, E, R>) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const original = Object.getOwnPropertyDescriptor(process, "platform")
+      Object.defineProperty(process, "platform", { ...original, value: platform })
+      return original
+    }),
+    () => self,
+    (original) =>
+      Effect.sync(() => {
+        if (original) Object.defineProperty(process, "platform", original)
+      }),
+  )
+
 afterEach(async () => {
   await disposeAllInstances()
   await resetDatabase()
@@ -176,10 +191,33 @@ describe("experimental HttpApi", () => {
       const response = yield* request("/experimental/capabilities", tmp.directory)
       expect(response.status).toBe(200)
       const capabilities = yield* response.json
-      expect(capabilities).toMatchObject({ vectorscopeReviewMemoryControls: true, codeReviewAfterTask: true })
+      expect(capabilities).toMatchObject({
+        vectorscopeReviewMemoryControls: true,
+        codeReviewAfterTask: process.platform === "linux",
+      })
       expect(capabilities).not.toHaveProperty("vectorscopeReviewMemoryContext")
     }),
   )
+
+  // A local review reads the checkout through the pinned-directory adapter, which only Linux has: elsewhere every one,
+  // and every review after a task, is refused before it starts, so the engine offers neither.
+  for (const platform of ["linux", "darwin", "win32"] as const) {
+    it.instance(`capabilities offer local reviews and review after a task only where they can run (${platform})`, () =>
+      withPlatform(
+        platform,
+        Effect.gen(function* () {
+          const tmp = yield* TestInstance
+          const capabilities = yield* json(yield* request(ExperimentalPaths.capabilities, tmp.directory))
+          expect(capabilities).toMatchObject({
+            vectorscopeRuns: platform === "linux",
+            codeReviewAfterTask: platform === "linux",
+            vectorscopeSettings: true,
+            vectorscopeReviewMemoryControls: true,
+          })
+        }),
+      ),
+    )
+  }
 
   it.instance("capabilities explain that computer use needs a desktop bridge", () =>
     withComputerBridge(

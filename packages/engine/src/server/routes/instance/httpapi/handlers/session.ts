@@ -14,6 +14,7 @@ import { Session } from "@/session/session"
 import { SessionCompaction } from "@/session/compaction"
 import { MessageV2 } from "@/session/message-v2"
 import { SessionPrompt } from "@/session/prompt"
+import { Image } from "@/image/image"
 import { SessionRevert } from "@/session/revert"
 import { SessionRunState } from "@/session/run-state"
 import { SessionStatus } from "@/session/status"
@@ -22,7 +23,12 @@ import { SessionSummary } from "@/session/summary"
 import { Todo } from "@/session/todo"
 import { UnattendedShell } from "@/session/unattended-shell"
 import { ModelV2 } from "@vectordevai/core/model"
+import { ModelCatalog } from "@vectordevai/core/model-catalog"
+import { scopeOf } from "@vectordevai/core/review/prompt"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { Provider } from "@/provider/provider"
+import { ReviewRoutes } from "@/review/route"
+import { storedZdr } from "@/review/session-admission"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { freeModelMayTrain, FREE_MODEL_TRAINING_OWNER_ONLY } from "@vectordevai/core/free-model-choice"
 import { MessageID, PartID, SessionID } from "@/session/schema"
@@ -31,9 +37,10 @@ import { Database } from "@vectordevai/core/database/database"
 import { PartTable } from "@vectordevai/core/session/sql"
 import { eq } from "drizzle-orm"
 import { isDeepStrictEqual } from "node:util"
-import { Cause, Effect, Option, Schema, Scope } from "effect"
+import { Cause, Deferred, Effect, Option, Schema, Scope } from "effect"
 import * as Stream from "effect/Stream"
 import { InstanceState } from "@/effect/instance-state"
+import { isRecord } from "@/util/record"
 import { HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiBuilder, HttpApiError, HttpApiSchema } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../api"
@@ -51,7 +58,7 @@ import {
   SummarizePayload,
   UpdatePayload,
 } from "../groups/session"
-import { InvalidRequestError, PermissionNotFoundError, notFound } from "../errors"
+import { ConflictError, InvalidRequestError, PermissionNotFoundError, notFound } from "../errors"
 import * as SessionError from "./session-errors"
 import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { ForbiddenError } from "@vectordevai/protocol/errors"
@@ -73,6 +80,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const shareSvc = yield* SessionShare.Service
     const publicSharing = yield* PublicSessionShare.Service
     const config = yield* Config.Service
+    const database = yield* Database.Service
     const promptSvc = yield* SessionPrompt.Service
     const revertSvc = yield* SessionRevert.Service
     const compactSvc = yield* SessionCompaction.Service
@@ -136,6 +144,13 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         return
       return yield* new ForbiddenError({ message: "Only the server owner can allow tools in a session" })
     })
+
+    // A prompt, command or shell command refused before anything was saved answers with why (SessionPrompt.Refusal);
+    // an image the engine could not read stays a plain bad request.
+    const refused = (error: unknown) =>
+      NamedError.Unknown.isInstance(error)
+        ? new InvalidRequestError({ message: error.data.message })
+        : new HttpApiError.BadRequest({})
 
     const get = Effect.fn("SessionHttpApi.get")(function* (ctx: { params: { sessionID: SessionID } }) {
       return yield* requireSession(ctx.params.sessionID)
@@ -240,6 +255,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           ),
         )
       yield* SessionAudienceHttp.admit(created.id, owner)
+      if (owner && promptSvc.recordScreenedRecallJob && (yield* RequestOwner.authenticated))
+        yield* promptSvc.recordScreenedRecallJob(created)
       return created
     })
 
@@ -370,7 +387,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
           command: Command.Default.INIT,
           arguments: "",
         })
-        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+        .pipe(Effect.mapError(refused))
       return true
     })
 
@@ -441,9 +458,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     // guest never accepted the free-model training notice, so the owner's acceptance does not carry a guest's prompt to
     // a model that may train. Where research searches is the owner's choice too.
     const promptOptions = Effect.gen(function* () {
+      const screenedRecallOwner = yield* RequestOwner.authenticated
       return (yield* RequestOwner.owner)
-        ? { userFile: () => true }
-        : { tightenBudget: true, refuseTrainingFreeModels: true, dropResearchOptions: true }
+        ? { userFile: () => true, screenedRecallOwner }
+        : { tightenBudget: true, refuseTrainingFreeModels: true, dropResearchOptions: true, screenedRecallOwner }
     })
 
     // An isolated task, or a descendant of a retired one, is refused here with a client error before anything is
@@ -451,17 +469,80 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     const admitted = (sessionID: SessionID) =>
       promptSvc.admit(sessionID).pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
 
+    const recordReviewHold = (sessionID: SessionID) =>
+      database.db
+        .transaction(
+          () =>
+            Effect.gen(function* () {
+              const { metadata } = yield* session.get(sessionID)
+              if (metadata?.[ReviewSessionAdmission.ZDR_METADATA] === true) return
+              yield* session.setMetadata({
+                sessionID,
+                metadata: { ...metadata, [ReviewSessionAdmission.ZDR_METADATA]: true },
+              })
+            }),
+          { behavior: "immediate" },
+        )
+        .pipe(Effect.orDie)
+
+    // VS-23d (SF-15): the desktop creates and prompts its review sessions over HTTP, so no Review.run holds them. The
+    // prompt of a `vectorscope.*` session records a hold when the server's policy, the prompt's review scope, or a
+    // prior prompt requires "zdr". It adopts a fresh hold using the user config's attestations alone, for the prompt's
+    // agent and model. The transport and session runtime refuse an unattested route before anything is sent.
+    const holdReview = Effect.fn("SessionHttpApi.holdReview")(function* (
+      info: Session.Info,
+      payload: typeof PromptPayload.Type,
+    ) {
+      if (!ReviewSessionAdmission.isReviewSession(info.internal)) return
+      if (ReviewRoutes.zdr(info.id)) {
+        yield* recordReviewHold(info.id)
+        return
+      }
+      const server = ReviewRoutes.serverPolicy((yield* config.getGlobal()).review)
+      const asked = payload.parts.some((part) => part.type === "text" && scopeOf(part.metadata)?.privacy === "zdr")
+      if (server.privacy !== "zdr" && !asked && !(yield* storedZdr(database, info.id).pipe(Effect.orDie))) return
+      yield* recordReviewHold(info.id)
+      const model = payload.model
+      // Where the catalog ships the provider, which an attestation of the provider ID covers, as model.ts reads it.
+      // Without the catalog service it is unknown, so an attestation of the provider ID covers no host.
+      const catalog = yield* Effect.serviceOption(ModelCatalog.Service)
+      const catalogOrigins =
+        model && Option.isSome(catalog)
+          ? ReviewRoutes.shippedOrigins({
+              catalog: yield* catalog.value.get(),
+              configured: Object.hasOwn((yield* config.get()).provider ?? {}, model.providerID),
+              providerID: model.providerID,
+              modelID: model.modelID,
+            })
+          : undefined
+      yield* ReviewRoutes.adopt(provider, {
+        sessionID: info.id,
+        policy: { privacy: "zdr", attested: server.attested },
+        ...(payload.agent ? { agent: payload.agent } : {}),
+        ...(model
+          ? {
+              subject: {
+                providerID: model.providerID,
+                modelID: model.modelID,
+                ...(catalogOrigins ? { catalogOrigins } : {}),
+              },
+            }
+          : {}),
+      })
+    })
+
     const prompt = Effect.fn("SessionHttpApi.prompt")(function* (ctx: {
       params: { sessionID: SessionID }
       payload: typeof PromptPayload.Type
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
+      yield* holdReview(info, ctx.payload)
       const message = yield* promptSvc
         .prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }, yield* promptOptions)
-        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+        .pipe(Effect.mapError(refused))
       return HttpServerResponse.stream(Stream.make(JSON.stringify(message)).pipe(Stream.encodeText), {
         contentType: "application/json",
       })
@@ -471,22 +552,45 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID }
       payload: typeof PromptPayload.Type
     }) {
-      yield* requireSession(ctx.params.sessionID)
+      const info = yield* requireSession(ctx.params.sessionID)
       yield* requireOwnerToAllow({ tools: ctx.payload.tools })
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
-      yield* promptSvc.prompt({ ...ctx.payload, sessionID: ctx.params.sessionID }, yield* promptOptions).pipe(
-        Effect.catchCause((cause) =>
-          Effect.gen(function* () {
-            yield* Effect.logError("prompt_async failed", { sessionID: ctx.params.sessionID, cause })
-            yield* events.publish(Session.Event.Error, {
-              sessionID: ctx.params.sessionID,
-              error: new NamedError.Unknown({ message: Cause.pretty(cause) }).toObject(),
-            })
-          }),
-        ),
-        Effect.forkIn(scope, { startImmediately: true }),
-      )
+      yield* holdReview(info, ctx.payload)
+      // The reply waits until the prompt is past the checks that refuse one (SessionPrompt.Refusal), not for its parts,
+      // whose reading may wait on a permission request. A refused prompt, such as one for an agent that does not exist,
+      // fails this request, so the sender is not left waiting for a run that never starts.
+      const acceptance = yield* Deferred.make<void, Image.Error | SessionPrompt.Refusal>()
+      yield* promptSvc
+        .prompt(
+          { ...ctx.payload, sessionID: ctx.params.sessionID },
+          { ...(yield* promptOptions), accepted: Deferred.succeed(acceptance, undefined) },
+        )
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.gen(function* () {
+              if (yield* Deferred.failCause(acceptance, cause)) return
+              yield* Effect.logError("prompt_async failed", { sessionID: ctx.params.sessionID, cause })
+              // The logs keep the stack; the session's error says only what went wrong.
+              const error = Cause.squash(cause)
+              const data = error instanceof NamedError ? error.toObject().data : undefined
+              yield* events.publish(Session.Event.Error, {
+                sessionID: ctx.params.sessionID,
+                error: new NamedError.Unknown({
+                  message:
+                    isRecord(data) && typeof data.message === "string"
+                      ? data.message
+                      : error instanceof Error
+                        ? error.message
+                        : String(error),
+                }).toObject(),
+              })
+            }),
+          ),
+          Effect.ensuring(Deferred.interrupt(acceptance)),
+          Effect.forkIn(scope, { startImmediately: true }),
+        )
+      yield* Deferred.await(acceptance).pipe(Effect.mapError(refused))
       return HttpApiSchema.NoContent.make()
     })
 
@@ -520,7 +624,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
       return yield* promptSvc
         .command({ ...ctx.payload, sessionID: ctx.params.sessionID })
-        .pipe(Effect.mapError(() => new HttpApiError.BadRequest({})))
+        .pipe(Effect.mapError(refused))
     })
 
     const shell = Effect.fn("SessionHttpApi.shell")(function* (ctx: {
@@ -537,7 +641,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       if (unattended) return yield* new ForbiddenError({ message: UnattendedShell.USER_SHELL })
       yield* admitted(ctx.params.sessionID)
       yield* SessionAudienceHttp.admit(ctx.params.sessionID, yield* RequestOwner.owner)
-      return yield* SessionError.mapBusy(promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }))
+      return yield* promptSvc.shell({ ...ctx.payload, sessionID: ctx.params.sessionID }).pipe(
+        Effect.catchTag("SessionBusyError", (error) => SessionError.mapBusy(Effect.fail(error))),
+        Effect.catchIf(NamedError.Unknown.isInstance, (error) => Effect.fail(refused(error))),
+      )
     })
 
     const revert = Effect.fn("SessionHttpApi.revert")(function* (ctx: {
@@ -559,6 +666,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     }) {
       yield* requireSession(ctx.params.sessionID)
       yield* permissionSvc.reply({ requestID: ctx.params.permissionID, reply: ctx.payload.response }).pipe(
+        Effect.catchTag(
+          "Permission.ConfirmationRequiredError",
+          (error) => new ConflictError({ resource: error.requestID, message: error.message }),
+        ),
         Effect.catchTag("Permission.NotFoundError", (error) =>
           Effect.fail(
             new PermissionNotFoundError({
@@ -584,6 +695,8 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       params: { sessionID: SessionID; messageID: MessageID; partID: PartID }
     }) {
       yield* requireSession(ctx.params.sessionID)
+      // A run writes its parts whole again as it goes, so one removed meanwhile would come back or lose its result.
+      yield* SessionError.mapBusy(runState.assertNotBusy(ctx.params.sessionID))
       yield* session.removePart(ctx.params)
       return true
     })
@@ -604,7 +717,6 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       // Step usage and its Codium flag are the engine's record (its processor writes through Session.updatePart, not
       // this route). The projector keeps a stored part's message and session, so a part is edited where it is stored,
       // and an edit never moves a step's figures between the own and Codium totals or certifies Codium tokens as own.
-      const database = yield* Database.Service
       const row = yield* database.db
         .select()
         .from(PartTable)

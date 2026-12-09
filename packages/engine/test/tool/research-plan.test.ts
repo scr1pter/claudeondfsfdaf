@@ -8,6 +8,7 @@ import { ResearchStore } from "@vectordevai/core/research/store"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
 import { MemoryEvent } from "@vectordevai/schema/memory-event"
+import { Research } from "@vectordevai/schema/research"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { Question } from "../../src/question"
 import { Session } from "@/session/session"
@@ -272,6 +273,171 @@ it.instance(
       const [planned] = yield* calls(second.id, "research_plan")
       expect(metadataOf(planned)).toMatchObject({ approved: true, answer: "start" })
       expect(metadataOf(planned).card).toBeUndefined()
+    }),
+  90_000,
+)
+
+// What POST /memory (MemoryHttpApi.create) proposes for the report card's Keep this format: the user's own personal
+// preference.
+const keptByButton = (text: string) =>
+  Effect.gen(function* () {
+    const brain = yield* Brain.Service
+    const instruction = yield* Instruction.Service
+    const result = yield* brain.propose(yield* instruction.place(), {
+      kind: "preference",
+      text,
+      scope: "personal",
+      origin: "user",
+      evidence: { type: "user" },
+    })
+    if (result.type === "refused") throw new Error(result.message)
+    return result.entry
+  })
+
+it.instance(
+  "a format kept with the report card's Keep this format sets the next plan's, in the words it once used too, and the newest wins over a pinned one",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const asked = yield* answer(["Start", "Start"])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      // What the button saved before it used research_plan's words, then pinned in Settings > Memory.
+      const before = yield* keptByButton("Write Deep research results as a memo.")
+      yield* brain.update(yield* instruction.place(), before.id, { pinned: true }, "user")
+      const first = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: first.id, agent: "research", text: "Research how much heat pumps save." })
+      yield* Effect.sleep(5)
+      yield* keptByButton(Research.keepFormat("table"))
+      const second = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: second.id, agent: "research", text: "Research how loud heat pumps are." })
+
+      expect(asked[0]).toContain("Format: memo (from your preferences)")
+      expect(asked[1]).toContain("Format: table (from your preferences)")
+      const [later] = yield* calls(second.id, "research_plan")
+      expect(metadataOf(later)).toMatchObject({ plan: { format: "table" }, learned: { format: "table" } })
+    }),
+  90_000,
+)
+
+it.instance(
+  "ticking Always for a format replaces the one Keep this format kept, so only one format stays in use",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const card = `vector-plan:${JSON.stringify({ action: "start", plan: { format: "table" }, always: ["format"] })}`
+      yield* answer([card])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      const memo = yield* keptByButton(Research.keepFormat("memo"))
+      yield* brain.update(yield* instruction.place(), memo.id, { pinned: true }, "user")
+      const session = yield* sessions.create({ title: "Research" })
+      yield* test.llm.tool("research_plan", plan())
+      yield* test.llm.text("Done.")
+      yield* send({ sessionID: session.id, agent: "research", text: "Research how much heat pumps save." })
+
+      const formats = (yield* brain.list(yield* instruction.place(), { scope: "personal", filter: "all" }))
+        .filter((entry) => Research.keptFormat(entry.text) !== undefined)
+        .map((entry) => [entry.text, entry.origin, entry.status])
+        .toSorted((a, b) => String(a[0]).localeCompare(String(b[0])))
+      expect(formats).toEqual([
+        ["Always write research reports as a memo", "user", "superseded"],
+        ["Always write research reports as a table", "agent", "active"],
+      ])
+    }),
+  90_000,
+)
+
+it.instance(
+  "Keep this format retires the older kept formats without putting them away, so the plan card's Always box can choose any format again",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const card = (format: Research.Format) =>
+        `vector-plan:${JSON.stringify({ action: "start", plan: { format }, always: ["format"] })}`
+      yield* answer([card("report"), card("table")])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      const place = yield* instruction.place()
+      // What an earlier plan card's Always box kept, as research_plan keeps it, then a click of the report card's
+      // button from before it replaced the format kept already.
+      const table = yield* brain.propose(place, {
+        kind: "preference",
+        text: Research.keepFormat("table"),
+        scope: "personal",
+        facet: "format",
+        origin: "agent",
+        evidence: { type: "message", quote: Research.keepFormat("table"), verified: true },
+        learner: true,
+        sessionID: "ses_earlier",
+      })
+      if (table.type === "refused") throw new Error(table.message)
+      yield* Effect.sleep(5)
+      const memo = yield* keptByButton(Research.keepFormat("memo"))
+      // Keep this format on a brief: what the button sends to PATCH /memory/:id (MemoryHttpApi.update, as the user).
+      // The newest kept format takes the new words and replaces the older one.
+      yield* brain.update(place, memo.id, { text: Research.keepFormat("brief") }, "user")
+      yield* brain.update(place, table.entry.id, { supersededBy: memo.id }, "user")
+      const inUse = Effect.gen(function* () {
+        return (yield* brain.list(place, { scope: "personal" }))
+          .filter((entry) => entry.status === "active" && Research.keptFormat(entry.text) !== undefined)
+          .map((entry) => entry.text)
+      })
+      expect(yield* inUse).toEqual([Research.keepFormat("brief")])
+
+      // Always for "report", whose words share most of the retired format's, then for the retired format itself.
+      for (const format of ["report", "table"] as const) {
+        const session = yield* sessions.create({ title: "Research" })
+        yield* test.llm.tool("research_plan", plan())
+        yield* test.llm.text("Done.")
+        yield* send({ sessionID: session.id, agent: "research", text: "Research how much heat pumps save." })
+        expect(yield* inUse).toEqual([Research.keepFormat(format)])
+      }
+    }),
+  90_000,
+)
+
+it.instance(
+  "after the user undoes a format the plan card's Always box kept, ticking Always for another format puts it in use, though most of its words are the same",
+  () =>
+    Effect.gen(function* () {
+      const test = yield* setup()
+      const card = (format: Research.Format) =>
+        `vector-plan:${JSON.stringify({ action: "start", plan: { format }, always: ["format"] })}`
+      yield* answer([card("table"), card("report")])
+      const brain = yield* Brain.Service
+      const instruction = yield* Instruction.Service
+      const sessions = yield* Session.Service
+      const place = yield* instruction.place()
+      const research = Effect.gen(function* () {
+        const session = yield* sessions.create({ title: "Research" })
+        yield* test.llm.tool("research_plan", plan())
+        yield* test.llm.text("Done.")
+        yield* send({ sessionID: session.id, agent: "research", text: "Research how much heat pumps save." })
+      })
+      const inUse = Effect.gen(function* () {
+        return (yield* brain.list(place, { scope: "personal" }))
+          .filter((entry) => entry.status === "active" && Research.keptFormat(entry.text) !== undefined)
+          .map((entry) => entry.text)
+      })
+      yield* research
+      const table = (yield* brain.list(place, { scope: "personal" })).find(
+        (entry) => entry.text === Research.keepFormat("table"),
+      )
+      if (!table) throw new Error("the Always box kept no format")
+      // Undo on the Learned line the Always box announced: what the app sends to PATCH /memory/:id, as the user.
+      yield* brain.update(place, table.id, { action: "undo" }, "user")
+      expect(yield* inUse).toEqual([])
+
+      yield* research
+      expect(yield* inUse).toEqual([Research.keepFormat("report")])
     }),
   90_000,
 )

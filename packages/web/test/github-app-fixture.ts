@@ -30,6 +30,7 @@ export async function githubAppFixture(input: { store?: typeof persistentStore }
     owner,
     default_branch: "main",
     private: false,
+    visibility: undefined as string | undefined,
     archived: false,
     disabled: false,
   }
@@ -99,6 +100,9 @@ export async function githubAppFixture(input: { store?: typeof persistentStore }
     workflowEncoding: "base64",
     workflowBase64: undefined as string | undefined,
     workflowReads: [] as string[],
+    // EV-25: the pulls listing a pull-requests-read token sees, and each listing's query.
+    pulls: [] as unknown[],
+    pullQueries: [] as string[],
     botId: 9000,
     cache: new Map<string, { value: string; until: number }>(),
     clock: Date.now(),
@@ -175,6 +179,8 @@ export async function githubAppFixture(input: { store?: typeof persistentStore }
         const purpose =
           Object.keys(body.permissions).length === 1 && body.permissions.metadata === "read"
             ? "attachment"
+            : Object.keys(body.permissions).length === 2 && body.permissions.pull_requests === "read"
+              ? "pulls"
             : body.permissions.actions === "read"
               ? "validation"
               : body.permissions.actions === "write"
@@ -227,12 +233,19 @@ export async function githubAppFixture(input: { store?: typeof persistentStore }
         state.dispatches.push(await request.json())
         return new Response(null, { status: state.dispatchStatus })
       }
-      expect(["validation", "attachment"]).toContain(token.purpose)
+      expect(["validation", "attachment", "pulls"]).toContain(token.purpose)
+      const repositoryRoute = `/repos/${state.repository.full_name}`
+      if (token.purpose === "pulls") {
+        expect(route === repositoryRoute || route === `${repositoryRoute}/pulls`).toBe(true)
+        if (route === repositoryRoute) return Response.json(state.repository)
+        state.pullQueries.push(new URL(request.url).search)
+        return Response.json(state.pulls)
+      }
       if (token.purpose === "attachment")
         expect(
-          route === "/repos/fixture-owner/project" || route.startsWith("/user/") || route.includes("/collaborators/"),
+          route === repositoryRoute || route.startsWith("/user/") || route.includes("/collaborators/"),
         ).toBe(true)
-      if (route === "/repos/fixture-owner/project") return Response.json(state.repository)
+      if (route === repositoryRoute) return Response.json(state.repository)
       if (route === "/repos/fixture-owner/project/actions/runs/1000") return Response.json(state.run)
       if (route === "/repos/fixture-owner/project/actions/artifacts/55")
         return state.artifact ? Response.json(state.artifact) : new Response(null, { status: 404 })

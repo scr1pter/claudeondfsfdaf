@@ -1,6 +1,6 @@
 export * as Research from "./research"
 
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import { define, inventory } from "./event"
 import { NonNegativeInt, optional, PositiveInt } from "./schema"
 
@@ -19,6 +19,21 @@ export type Scope = typeof Scope.Type
 
 export const Format = Schema.Literals(["brief", "report", "table", "memo"]).annotate({ identifier: "ResearchFormat" })
 export type Format = typeof Format.Type
+
+// The personal preference that keeps a report format for every run. The plan card's Always box and the report card's
+// "Keep this format" both write it and replace the one kept before, and `research_plan` applies the newest.
+export const KEEP_FORMAT = "Always write research reports as a "
+export const keepFormat = (format: Format) => `${KEEP_FORMAT}${format}`
+// The words "Keep this format" saved before it used KEEP_FORMAT's. A preference saved so still keeps its format.
+const KEPT_BEFORE = "Write Deep research results as a "
+const decodeFormat = Schema.decodeUnknownOption(Format)
+
+/** The format a kept-format preference keeps, in either wording; undefined for any other text. */
+export function keptFormat(text: string) {
+  const prefix = [KEEP_FORMAT, KEPT_BEFORE].find((item) => text.startsWith(item))
+  if (prefix === undefined) return undefined
+  return Option.getOrUndefined(decodeFormat(text.slice(prefix.length).trim().replace(/\.$/, "")))
+}
 
 // Where each sub-question stands. A plan call that only changes these never asks the user again.
 export const SubquestionStatus = Schema.Literals(["open", "answered", "dropped"]).annotate({

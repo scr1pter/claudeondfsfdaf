@@ -9,8 +9,9 @@ import {
   createAccountApi,
   type AccountApiDeps,
 } from "../../../api/_lib/everywhere/account-api"
+import { createRepositoryPort } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { AUDIT_CODES, AUDIT_EVENTS, appendAudit } from "../../../api/_lib/everywhere/audit"
-import { readConfig, type OfferKey } from "../../../api/_lib/everywhere/config"
+import { ENV_NAMES, readConfig, type OfferKey } from "../../../api/_lib/everywhere/config"
 import type { InstallRevoker, JobEraser } from "../../../api/_lib/everywhere/erase"
 import {
   CODE_ALPHABET,
@@ -23,6 +24,7 @@ import {
   listMappings,
   recordInstall,
   redeemLinkCode,
+  setMapping,
   unlink,
   type IdentityContext,
   type LinkActor,
@@ -54,6 +56,7 @@ import {
   type Settle,
 } from "../../../packages/schema/src/everywhere"
 import { ENDINGS, WITHHELD } from "../../../packages/schema/src/everywhere-policy"
+import { githubAppFixture } from "./github-app-fixture"
 import {
   AUDIT_LIMIT,
   EVERYWHERE_AUDIT_CODES,
@@ -87,6 +90,7 @@ import {
   readMappings,
   readOAuthReturn,
   signInPath,
+  takeInstallIntent,
   takeOAuthReturn,
   type EverywhereAccountModel,
   type EverywhereAuth,
@@ -105,6 +109,7 @@ import {
   type TestAccount,
 } from "./lib/everywhere-account"
 import { installFetchGuard } from "./lib/everywhere-fetch-guard"
+import { BINDING_KEY, bindingFields, bindingStore } from "./lib/everywhere-cloud-agents"
 import { seedJobAuthority } from "./lib/everywhere-job-authority"
 import { FakeLinear } from "./lib/everywhere-linear"
 import { FakeSlack } from "./lib/everywhere-slack"
@@ -118,6 +123,7 @@ import {
 } from "./lib/everywhere-store"
 import { missingAccountAuthority } from "../../../api/_lib/everywhere/authority"
 import { tombstoneKey } from "../../../api/_lib/codium-tombstone"
+import { safeReturnPath } from "../src/lib/account-client"
 
 // As in account-page.test.ts: this package's tsconfig compiles JSX for Solid, and Astro builds the React islands
 // itself, so the everywhere components are compiled here with React's automatic runtime.
@@ -410,6 +416,37 @@ describe("signed out, the root and the sign-in link", () => {
       expect(signInPath(outside)).toBe("/login?returnTo=%2Feverywhere")
   })
 
+  test("a signed-out job link carries only the selected job through account sign-in", async () => {
+    const job = forgedJob()
+    const focus = focusJob(`?job=${job.jid}&code=C0DE&state=S7A7E`)
+    const b = browser(forgedHistory({ jobs: [job], capped: false, skipped: 0 }), { activity: true })
+    await b.model.setSession(undefined)
+    const login = new URL(hrefs(renderFocused(b.model, focus))[0]!, "https://vectordev.ai")
+    const returned = safeReturnPath(login.searchParams.get("returnTo"))
+    expect(login.pathname).toBe("/login")
+    expect(returned).toBe(`/everywhere?job=${job.jid}`)
+    expect(login.href).not.toContain("C0DE")
+    expect(login.href).not.toContain("S7A7E")
+    expect(b.calls).toEqual([])
+
+    await b.model.setSession(as(alice))
+    const returnedFocus = focusJob(new URL(returned, login).search)
+    expect(renderFocused(b.model, returnedFocus)).toContain(
+      `<li id="job-${job.jid}" class="everywhere-job everywhere-focus" aria-current="true">`,
+    )
+  })
+
+  test("sign-in only carries a valid job on the everywhere account page", () => {
+    const job = forgedJob()
+    expect(signInPath("/everywhere?code=C0DE#state=S7A7E", job.jid)).toBe(
+      `/login?returnTo=%2Feverywhere%3Fjob%3D${job.jid}`,
+    )
+    expect(signInPath("/everywhere/", job.jid)).toBe(`/login?returnTo=%2Feverywhere%2F%3Fjob%3D${job.jid}`)
+    expect(signInPath("/everywhere", "vej_bad&returnTo=//evil.example")).toBe("/login?returnTo=%2Feverywhere")
+    expect(signInPath("/everywhere/link", job.jid)).toBe("/login?returnTo=%2Feverywhere%2Flink")
+    expect(signInPath("//evil.example/everywhere", job.jid)).toBe("/login?returnTo=%2Feverywhere")
+  })
+
   test("a session the server refuses asks to sign in again, ending the browser's session first", async () => {
     const ghost = testAccount("ghost@example.com")
     const b = browser()
@@ -420,9 +457,10 @@ describe("signed out, the root and the sign-in link", () => {
     expect(html).toContain(EVERYWHERE_COPY.expiredButton)
     // A link to /login would bounce straight back while Supabase still holds the refused session.
     expect(html).not.toContain("href=")
-    await b.model.signInAgain("/everywhere?code=C0DE")
+    const job = forgedJob()
+    await b.model.signInAgain("/everywhere?code=C0DE", job.jid)
     expect(b.signOuts).toEqual(["local"])
-    expect(b.navigations).toEqual(["/login?returnTo=%2Feverywhere"])
+    expect(b.navigations).toEqual([`/login?returnTo=%2Feverywhere%3Fjob%3D${job.jid}`])
     // The same account with a token the server accepts recovers without a reload.
     const renewed = accounts.add({ ...ghost, token: `session-${randomBytes(18).toString("base64url")}` })
     await b.model.setSession(as(renewed))
@@ -1128,6 +1166,131 @@ describe("repository mappings", () => {
     expect(html).toContain("Channel C0123")
   })
 
+  test("only the server dates a tracker mark and account responses keep their existing shape", async () => {
+    await install(JIRA, alice)
+    const input = {
+      installation: JIRA,
+      place: "ENG",
+      repositories: [{ fullName: "acme/api", id: 7 }],
+      privateSetAt: fake.clock.now + 100_000,
+    }
+    const edited = await harness.call("PUT", EVERYWHERE_ROUTES.repos, { token: alice.token, body: input })
+    expect(edited.status).toBe(200)
+    expect((await listMappings(ctx().store, JIRA))[0]).not.toHaveProperty("privateSetAt")
+
+    fake.clock.advance(5_000)
+    const marked = await harness.call("PUT", EVERYWHERE_ROUTES.repos, {
+      token: alice.token,
+      body: { ...input, private: true },
+    })
+    expect(marked.status).toBe(200)
+    expect(marked.body.mapping).not.toHaveProperty("privateSetAt")
+    expect((await listMappings(ctx().store, JIRA))[0]).toMatchObject({ privateSetAt: fake.clock.now })
+    const listed = await harness.call("GET", EVERYWHERE_ROUTES.repos, {
+      token: alice.token,
+      query: { installation: JIRA },
+    })
+    expect(listed.body.mappings).toEqual([marked.body.mapping])
+  })
+
+  test("a connector can add a repository from the tracker controls using the installed Vector session", async () => {
+    await using fixture = await githubAppFixture()
+    const { repositoryId, app, state } = fixture
+    const verified = { fullName: "fixture-owner/project", id: Number(repositoryId) }
+    state.repository.private = true
+    state.repository.visibility = "private"
+    await install(LINEAR, alice)
+    await install(JIRA, alice)
+    const prior = { fullName: "acme/other", id: 21 }
+    await map(LINEAR, TEAM, [prior], true)
+    const bindings = bindingStore(() => bindingFields({ repositoryId, account: alice.id }))
+    const lookup = createRepositoryPort({
+      app,
+      store: async (command) =>
+        command[3] === `vector:cloud-agents:bindings:${alice.id}` ? [repositoryId] : bindings.store(command),
+    })
+    const proofs: unknown[] = []
+    const mappingDeps: Partial<AccountApiDeps> = {
+      repository: async (input) => {
+        proofs.push(input)
+        return lookup(input)
+      },
+    }
+    mountAccount(createAccountApi(deps(mappingDeps)))
+    const body: { installation: string; place: string; addRepository: string } = {
+      installation: LINEAR,
+      place: TEAM,
+      addRepository: verified.fullName.toUpperCase(),
+    }
+    const put = (fields: typeof body, token: string = alice.token) =>
+      harness.call("PUT", EVERYWHERE_ROUTES.repos, { token, body: fields })
+    expect((await harness.call("PUT", EVERYWHERE_ROUTES.repos)).status).toBe(401)
+    expect((await harness.call("PUT", EVERYWHERE_ROUTES.repos, {
+      token: alice.token, headers: { origin: "https://example.invalid" },
+    })).status).toBe(403)
+    expect((await put(body, bob.token)).status).toBe(404)
+    expect((await put({ ...body, place: "ENG" }, alice.token)).status).toBe(400)
+    expect((await harness.call("PUT", EVERYWHERE_ROUTES.repos, {
+      token: alice.token, body: { ...body, repositories: [verified] },
+    })).status).toBe(400)
+    mountAccount(createAccountApi(deps({ ...mappingDeps, env: { ...env, [ENV_NAMES.platforms]: "slack,jira" } })))
+    expect((await put(body, alice.token)).status).toBe(404)
+    expect(proofs).toEqual([])
+    expect(state.requests).toEqual([])
+    mountAccount(createAccountApi(deps(mappingDeps)))
+
+    const b = browser()
+    await b.model.setSession(as(alice))
+    const html = render(b.model)
+    expect(html).toContain(EVERYWHERE_COPY.linearTeamId)
+    expect(html).toContain(EVERYWHERE_COPY.jiraProjectKey)
+    expect(count(html, EVERYWHERE_COPY.addRepository)).toBe(2)
+    expect(html).not.toContain("<form")
+
+    await b.model.addTrackerRepository(LINEAR, TEAM, ` ${body.addRepository} `)
+    expect(ready(b.model).notice).toBe("saved")
+    expect(ready(b.model).mappings[LINEAR]).toEqual([
+      expect.objectContaining({ place: TEAM, repositories: [prior, verified], private: true }),
+    ])
+    const request = b.calls.find((call) => call.path === EVERYWHERE_ROUTES.repos && call.init.method === "PUT")
+    expect(JSON.parse(String(request?.init.body))).toEqual(body)
+    expect(headers(request!).authorization).toBe(`Bearer ${alice.token}`)
+    expect(proofs).toEqual([{ account: alice.id, fullName: body.addRepository, id: undefined }])
+    expect(b.navigations).toEqual([])
+    const savedTeam = await put(body, alice.token)
+    expect(savedTeam.body.mapping.repositories).toEqual([prior, verified])
+    expect(savedTeam.body.mapping).not.toHaveProperty("privateSetAt")
+
+    await b.model.addTrackerRepository(JIRA, "Eng", "acme/unbound")
+    expect(ready(b.model).problem).toBe("repository-unverified")
+    expect(ready(b.model).mappings[JIRA]).toEqual([])
+    const jira = { installation: JIRA, place: "Eng_1", addRepository: verified.fullName }
+    expect((await put({ ...jira, place: "../ENG" }, alice.token)).status).toBe(400)
+    await b.model.addTrackerRepository(JIRA, jira.place, jira.addRepository)
+    expect(ready(b.model).mappings[JIRA]).toEqual([
+      expect.objectContaining({ place: jira.place, repositories: [verified], private: false }),
+    ])
+    expect(state.minted).toHaveLength(3)
+
+    const newer = { id: 22, fullName: "fixture-owner/newer" }
+    mountAccount(createAccountApi(deps({
+      repository: async (input) => {
+        const proof = await lookup(input)
+        expect((await setMapping(ctx(), {
+          account: alice.id, installation: JIRA, place: jira.place, repositories: [newer],
+        })).ok).toBe(true)
+        return proof
+      },
+    })))
+    const stale = await put(jira, alice.token)
+    expect([stale.status, stale.body.error.code]).toEqual([409, "EVERYWHERE_AUTHORITY_CHANGED"])
+    const [saved] = await listMappings(ctx().store, JIRA)
+    expect(saved?.repositories).toEqual([newer])
+    expect(fixture.tokens.size).toBe(0)
+    await b.model.setSession(as(bob))
+    expect(render(b.model)).not.toContain(EVERYWHERE_COPY.addRepository)
+  })
+
   test("a repository whose id is not known yet is listed and its mapping can be removed, but it is never sent back", async () => {
     await install(SLACK, alice)
     await map(SLACK, "C0456", [
@@ -1665,6 +1828,14 @@ describe("the OAuth landing (PUB-8)", () => {
       `platform=slack&code=&state=${STATE}`,
       `platform=slack&code=${"c".repeat(1025)}&state=${STATE}`,
       "code=only",
+      "platform=linear&error=other",
+      "platform=linear&error=server_error",
+      "platform=linear&error=access_denied&error=access_denied",
+      "platform=linear&error=access_denied&error_description=provider-details",
+      `platform=linear&error=access_denied&state=${STATE}`,
+      `platform=linear&code=A&state=${STATE}&error=access_denied`,
+      "platform=jira&error=access_denied",
+      "error=access_denied",
     ]
     for (const hash of malformed) {
       const page = standIn(`/everywhere#${hash}`)
@@ -1672,7 +1843,10 @@ describe("the OAuth landing (PUB-8)", () => {
       // Stripped all the same: a malformed code never stays in the address bar either.
       expect(page.replaced).toEqual(["/everywhere"])
     }
-    expect(readOAuthReturn(`#platform=slack&code=${"c".repeat(1024)}&state=${STATE}`)?.code).toHaveLength(1024)
+    expect(readOAuthReturn(`#platform=slack&code=${"c".repeat(1024)}&state=${STATE}`)).toMatchObject({
+      code: "c".repeat(1024),
+    })
+    expect(readOAuthReturn("#platform=slack&error=access_denied")).toEqual({ platform: "slack", cancelled: true })
     expect(readOAuthReturn(`platform=slack&code=x&state=${STATE}`)).toEqual({
       platform: "slack",
       code: "x",
@@ -1962,6 +2136,139 @@ describe("the OAuth landing (PUB-8)", () => {
     expect(b.model.state().landing).toEqual({ kind: "failed", problem: "expired-state" })
     await b.model.setSession(as(aliceRefreshed))
     expect(finishes(b.calls)).toHaveLength(1)
+  })
+})
+
+// EV-23: a person who cancels at Slack or Linear, and an install that starts in a platform's directory (spec 3.8).
+describe("cancelled sign-ins and directory installs", () => {
+  test.each(["slack", "linear"] as const)(
+    "a cancelled %s sign-in returns to a fixed notice without using the state or exchanging a code",
+    async (platform) => {
+      const exchanged: string[] = []
+      const refuse = (input: RequestInfo | URL) => {
+        exchanged.push(String(input))
+        throw new Error("A cancellation must not contact the platform")
+      }
+      mountNative(Object.assign(async (input: RequestInfo | URL) => refuse(input), { preconnect: refuse }))
+      const { state } = await startState(alice, (model) => model.startInstall(platform))
+      const before = fake.commands.length
+      const query = new URLSearchParams({ error: "access_denied", state, error_description: "provider explanation" })
+      const response = await fetch(`${harness.origin}/api/${platform}/oauth?${query}`, { redirect: "manual" })
+      expect(response.status).toBe(303)
+      const location = response.headers.get("location")!
+      expect(location).toBe(`/everywhere#platform=${platform}&error=access_denied`)
+      expect(fake.commands).toHaveLength(before)
+      const page = standIn(location)
+      const back = takeOAuthReturn(page.place)
+      expect(back).toEqual({ platform, cancelled: true })
+      expect(page.replaced).toEqual(["/everywhere"])
+
+      const b = browser()
+      await b.model.finishOAuth(back!)
+      await b.model.setSession(as(alice))
+      expect(finishes(b.calls)).toEqual([])
+      expect(b.model.state().landing).toEqual({ kind: "failed", problem: "cancelled" })
+      expect(render(b.model)).toContain(EVERYWHERE_COPY.landing.problem.cancelled)
+      // The state was not used up: it simply expires.
+      expect(fake.read(everywhereKeys.state(state))?.kind).toBe("string")
+      expect(exchanged).toEqual([])
+    },
+  )
+
+  test("the sign-in link keeps only an install of Slack or Linear on the everywhere page", () => {
+    expect(signInPath("/everywhere", undefined, "slack")).toBe("/login?returnTo=%2Feverywhere%3Finstall%3Dslack")
+    expect(signInPath("/everywhere/?code=C0DE&state=S7A7E#platform=slack", undefined, "linear")).toBe(
+      "/login?returnTo=%2Feverywhere%2F%3Finstall%3Dlinear",
+    )
+    expect(signInPath("/everywhere/link", undefined, "linear")).toBe("/login?returnTo=%2Feverywhere%2Flink")
+    expect(signInPath("//evil.example/everywhere", undefined, "slack")).toBe("/login?returnTo=%2Feverywhere")
+    const job = forgedJob()
+    expect(
+      safeReturnPath(
+        new URL(signInPath("/everywhere", job.jid, "slack"), "https://vectordev.ai").searchParams.get("returnTo"),
+      ),
+    ).toBe(`/everywhere?job=${job.jid}&install=slack`)
+  })
+
+  test("takeInstallIntent strips ?install from the address and keeps the rest", () => {
+    const job = `vej_${"0".repeat(22)}`
+    const page = standIn(`/everywhere?install=slack&job=${job}`)
+    expect(takeInstallIntent(page.place)).toBe("slack")
+    expect(page.replaced).toEqual([`/everywhere?job=${job}`])
+    expect(page.states).toEqual([{ kept: true }])
+    // The reload finds nothing to start again.
+    expect(takeInstallIntent(page.place)).toBeUndefined()
+    expect(page.replaced).toHaveLength(1)
+    expect(takeInstallIntent(standIn("/everywhere?install=linear").place)).toBe("linear")
+    for (const url of ["/everywhere?install=jira", "/everywhere?install=slack&install=slack", "/everywhere?install="]) {
+      const odd = standIn(url)
+      expect(takeInstallIntent(odd.place)).toBeUndefined()
+      expect(odd.replaced).toEqual(["/everywhere"])
+    }
+    const plain = standIn(`/everywhere?job=${job}`)
+    expect(takeInstallIntent(plain.place)).toBeUndefined()
+    expect(plain.replaced).toEqual([])
+  })
+
+  test("an install intent starts once after the session is ready, never while signed out or off", async () => {
+    const b = browser()
+    b.model.installOnReady("slack")
+    await b.model.setSession(undefined)
+    expect(b.calls).toEqual([])
+    expect(b.navigations).toEqual([])
+    // Signed out, the sign-in link carries the intent and no landing problem is shown.
+    const html = render(b.model)
+    expect(html).toContain('href="/login?returnTo=%2Feverywhere%3Finstall%3Dslack"')
+    expect(b.model.state().landing).toBeUndefined()
+
+    await b.model.setSession(as(alice))
+    expect(b.calls.filter((call) => call.init.method === "POST").map((call) => call.path)).toEqual([
+      EVERYWHERE_ROUTES.installs,
+    ])
+    expect(b.navigations).toHaveLength(1)
+    expect(new URL(b.navigations[0]!).origin + new URL(b.navigations[0]!).pathname).toBe(EVERYWHERE_AUTHORIZE.slack)
+    // Not again for a renewed token, another account or a later refresh.
+    await b.model.setSession(as(aliceRefreshed))
+    await b.model.setSession(as(bob))
+    await b.model.refresh()
+    expect(b.navigations).toHaveLength(1)
+    expect(render(b.model)).not.toContain("install%3Dslack")
+
+    const ready = browser()
+    await ready.model.setSession(as(alice))
+    await ready.model.installOnReady("linear")
+    await ready.model.refresh()
+    expect(ready.navigations).toHaveLength(1)
+    expect(new URL(ready.navigations[0]!).origin + new URL(ready.navigations[0]!).pathname).toBe(
+      EVERYWHERE_AUTHORIZE.linear,
+    )
+
+    // A first load that failed holds the intent; Try again starts it once the lists load.
+    let failures = 1
+    const retried = browser((route, init) =>
+      route === EVERYWHERE_ROUTES.installs && init.method === "GET" && failures-- > 0
+        ? Promise.resolve(Response.json({ error: { code: "EVERYWHERE_UNAVAILABLE" } }, { status: 503 }))
+        : loopback(route, init),
+    )
+    retried.model.installOnReady("slack")
+    await retried.model.setSession(as(alice))
+    expect(retried.model.state()).toMatchObject({ kind: "ready", loaded: false, problem: "unavailable" })
+    expect(retried.navigations).toEqual([])
+    await retried.model.refresh()
+    await retried.model.refresh()
+    expect(retried.calls.filter((call) => call.init.method === "POST").map((call) => call.path)).toEqual([
+      EVERYWHERE_ROUTES.installs,
+    ])
+    expect(retried.navigations).toHaveLength(1)
+
+    env = {}
+    harness.use(createAccountApi(deps()))
+    const off = browser()
+    off.model.installOnReady("slack")
+    await off.model.setSession(as(alice))
+    expect(off.model.state().kind).toBe("off")
+    expect(off.calls.filter((call) => call.init.method === "POST")).toEqual([])
+    expect(off.navigations).toEqual([])
   })
 })
 
@@ -2414,6 +2721,143 @@ describe("the jobs", () => {
     const html = render(b.model)
     expect(html).not.toContain(CHANNEL_SUMMARY)
     expect(html).toContain(EVERYWHERE_COPY.sharedSummary)
+  })
+
+  test("GitHub history links require the requester's current repository binding", async () => {
+    const generation = 9
+    const input: NewJob = {
+      platform: "github",
+      installation: "github:600",
+      kind: "mention",
+      requester: { userId: "790", account: alice.id },
+      sponsor: alice.id,
+      repository: { id: 4242, fullName: "acme/app", shared: false },
+      shared: false,
+      task: "",
+      context: [],
+      reply: { ref: "sealed-reference-only", statusCommentId: 623_452, githubBindingGeneration: generation },
+    }
+    const addJob = async (extra: Partial<NewJob>) => {
+      const created = await createJob(jobsCtx(), { ...input, ...extra })
+      if (!created.ok) throw new Error(`createJob refused: ${created.code}`)
+      return created.job
+    }
+    const issue = await addJob({
+      github: { kind: "issue", number: 72, actorId: 790, event: "issue_comment", commentId: 414 },
+    })
+    const pull = await addJob({
+      github: { kind: "pr", number: 73, actorId: 790, event: "issue_comment", commentId: 415 },
+    })
+    const legacy = await addJob({ github: { kind: "issue", number: 74 } })
+    expect((await refuseJob(jobsCtx(), legacy.jid, "not-mapped")).ok).toBe(true)
+    const unproven = await addJob({
+      github: { kind: "issue", number: 77, actorId: 790, event: "issue_comment", commentId: 418 },
+      reply: { ref: "legacy-reference-only" },
+    })
+    expect((await refuseJob(jobsCtx(), unproven.jid, "not-mapped")).ok).toBe(true)
+    const sponsored = await addJob({
+      requester: { userId: "790", account: bob.id },
+      github: { kind: "issue", number: 76, actorId: 790, event: "issue_comment", commentId: 417 },
+    })
+    const other = await addJob({
+      requester: { userId: "791", account: bob.id },
+      sponsor: bob.id,
+      github: { kind: "pr", number: 75, actorId: 791, event: "issue_comment", commentId: 416 },
+    })
+    fake.send(["ZADD", everywhereKeys.jobHistory(alice.id), fake.clock.now + 1, other.jid])
+
+    const original = bindingFields({
+      account: alice.id,
+      repositoryId: "4242",
+      with: { repository: "acme/app", generation: String(generation), boundAt: String(fake.clock.now) },
+    })
+    let binding: Record<string, string> | "down" | undefined = original
+    const reads: string[][] = []
+    const fetchBinding = async (url: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      if (String(url) !== FAKE_KV_URL) return fetch(url, init)
+      const command: string[] = JSON.parse(String(init?.body))
+      reads.push(command)
+      expect(command[0]).toBe("EVAL")
+      expect(command[2]).toBe("1")
+      if (command[3] === `vector:cloud-agents:bindings:${alice.id}`) return Response.json({ result: ["4242"] })
+      expect(command[3]).toBe(`${BINDING_KEY}4242`)
+      if (binding === "down") return new Response(null, { status: 503 })
+      return Response.json({ result: [binding ? Object.entries(binding).flat() : []] })
+    }
+    const fetcher: typeof fetch = Object.assign(fetchBinding, { preconnect: () => {} })
+    mountAccount(createAccountApi(deps({ fetcher })))
+    const history = () => harness.call("GET", EVERYWHERE_ROUTES.history, { token: alice.token })
+    const answer = await history()
+    expect(answer.status).toBe(200)
+    expect(reads).toHaveLength(2)
+    const rows = new Map(answer.body.jobs.map((row: { jid: string; threadUrl?: string }) => [row.jid, row]))
+    expect([...rows.keys()].sort()).toEqual([issue.jid, pull.jid, legacy.jid, unproven.jid, sponsored.jid].sort())
+    expect(rows.get(issue.jid)).toMatchObject({ threadUrl: "https://github.com/acme/app/issues/72" })
+    expect(rows.get(pull.jid)).toMatchObject({ threadUrl: "https://github.com/acme/app/pull/73" })
+    expect(rows.get(legacy.jid)).not.toHaveProperty("threadUrl")
+    expect(rows.get(unproven.jid)).not.toHaveProperty("threadUrl")
+    expect(rows.get(sponsored.jid)).not.toHaveProperty("threadUrl")
+    expect(answer.text).not.toMatch(/replyEnc|statusCommentId|commentId|requester|actorId|githubBindingGeneration|sealed-reference-only|legacy-reference-only/)
+
+    const b = browser(loopback, { activity: true })
+    await b.model.setSession(as(alice))
+    const html = render(b.model)
+    expect(html).toContain(
+      '<a href="https://github.com/acme/app/issues/72" rel="noopener noreferrer">GitHub thread</a>',
+    )
+    expect(html).toContain('<a href="https://github.com/acme/app/pull/73" rel="noopener noreferrer">GitHub thread</a>')
+
+    for (const unavailable of [
+      undefined,
+      "down" as const,
+      { ...original, account: bob.id },
+      { ...original, suspended: "binder-left" },
+      { ...original, repository: "acme/renamed" },
+      { ...original, installationId: "601" },
+      { ...original, binderGithubId: "791" },
+      { ...original, generation: String(generation + 1) },
+      { ...original, generation: String(generation + 1), boundAt: String(fake.clock.now + 1) },
+    ]) {
+      binding = unavailable
+      const withoutLink = await history()
+      expect(withoutLink.status).toBe(200)
+      expect(withoutLink.body.jobs).toHaveLength(5)
+      expect(withoutLink.text).not.toContain("threadUrl")
+    }
+
+    const readCount = reads.length
+    binding = original
+    env = everywhereEnv("slack")
+    mountAccount(createAccountApi(deps({ fetcher })))
+    const disabled = await history()
+    expect(disabled.status).toBe(200)
+    expect(disabled.body.jobs).toHaveLength(5)
+    expect(disabled.text).not.toContain("threadUrl")
+    expect(reads).toHaveLength(readCount)
+  })
+
+  test("the history keeps jobs while discarding noncanonical or differently scoped thread links", async () => {
+    const github = { platform: "github", installation: "github:600" }
+    const url = "https://github.com/acme/app/issues/72"
+    const rows = [
+      forgedJob({ ...github, threadUrl: "https://github.com/ACME/App/issues/72" }),
+      forgedJob({ threadUrl: url }),
+      ...[
+        "javascript:alert(1)",
+        "https://github.com.evil.example/acme/app/issues/72",
+        "https://github.com/elsewhere/app/issues/72",
+        "https://user@github.com/acme/app/issues/72",
+        "https://github.com/acme/app/issues/72?extra=yes",
+        "https://github.com/acme/app/pull/73#reply",
+        "https://github.com/acme/app/issues/9007199254740992",
+        "https://github.com/acme/app/issues/072",
+        url + "\n",
+      ].map((threadUrl) => forgedJob({ ...github, threadUrl })),
+    ]
+    const read = readJobs({ jobs: rows, capped: false, skipped: 0 })
+    expect(read?.items).toHaveLength(rows.length)
+    expect(read?.items.map((job) => job.threadUrl).filter(Boolean)).toEqual(["https://github.com/ACME/App/issues/72"])
+    expect(read?.skipped).toBe(0)
   })
 
   test("each job's platform, route, state, outcome, reason, ending and pull request link", async () => {

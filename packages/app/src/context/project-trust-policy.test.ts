@@ -4,6 +4,7 @@ import { dict } from "../i18n/en"
 import {
   projectTrustAnswer,
   projectTrustHostDecides,
+  projectTrustJobCheckout,
   projectTrustParent,
   projectTrustPrompt,
   projectTrustRecord,
@@ -143,6 +144,14 @@ describe("projectTrustPrompt", () => {
     expect(projectTrustPrompt({ ignored: false, settings: true }, "trusted")).toBeUndefined()
   })
 
+  // Approving a repository while work runs in it loads its settings once that work ends; until then the engine reports
+  // it trusted with its settings still ignored. Asking then would ask about a repository the user just trusted.
+  test("never asks for a trusted repository whose settings wait for its running work to end", () => {
+    expect(projectTrustPrompt({ trusted: true, ignored: true, settings: true }, "trusted")).toBeUndefined()
+    expect(projectTrustPrompt({ trusted: true, ignored: true, settings: true }, undefined)).toBeUndefined()
+    expect(projectTrustPrompt({ trusted: false, ignored: true, settings: true }, "trusted")).toBe("changed")
+  })
+
   test("never asks while the status is unknown", () => {
     expect(projectTrustPrompt(undefined, undefined)).toBeUndefined()
   })
@@ -213,10 +222,20 @@ describe("projectTrustHostDecides", () => {
     expect(projectTrustHostDecides({ ...ignored, approvable: false })).toBe(true)
   })
 
+  test("says nothing about a Vector everywhere job's checkout, which nobody can trust", () => {
+    const workspace = "/home/me/.local/share/vector/everywhere-worktree/prj_1/job_1"
+    expect(projectTrustHostDecides({ ...ignored, approvable: false, workspace })).toBe(false)
+    expect(projectTrustJobCheckout({ ...ignored, approvable: false, workspace })).toBe(true)
+    expect(projectTrustJobCheckout({ ...ignored, approvable: false, workspace: "/work/app" })).toBe(false)
+    expect(projectTrustJobCheckout({ ...ignored, approvable: true, workspace })).toBe(false)
+    expect(projectTrustJobCheckout(undefined)).toBe(false)
+  })
+
   test("says nothing to the owner, about a trusted repository, or about one with no settings of its own", () => {
     expect(projectTrustHostDecides({ ...ignored, approvable: true })).toBe(false)
     expect(projectTrustHostDecides({ ignored: false, settings: true, approvable: false })).toBe(false)
     expect(projectTrustHostDecides({ ignored: true, settings: false, approvable: false })).toBe(false)
+    expect(projectTrustHostDecides({ trusted: true, ignored: true, settings: true, approvable: false })).toBe(false)
     expect(projectTrustHostDecides(undefined)).toBe(false)
   })
 })

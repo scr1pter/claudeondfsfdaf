@@ -41,6 +41,12 @@ export const BANNER = "Vector is using your computer"
 /** The docs slug. */
 export const DOCS = "vector-hands"
 
+/**
+ * Whether vectordev.ai publishes the page at DOCS. Until Hands ships it is an unrouted draft, so the app shows no link
+ * to it; moving the page back to the routed docs means setting this to true.
+ */
+export const DOCS_PUBLISHED = false
+
 /** The engine tool id. Never changes. */
 export const ID = "computer"
 

@@ -4,7 +4,7 @@ import { GithubAgents } from "@vectordevai/core/github-agents"
 import { buildAgentsWorkflow, readWorkflowOptions, type AgentsWorkflowOptions } from "@vectordevai/core/review/workflow"
 import { createGithubAgents } from "./github-agents"
 
-function fixture(mode: "codium" | "own-key" = "codium", brain = false) {
+function fixture(mode: "codium" | "own-key" = "codium", brain = false, version = GithubAgents.MIN_AGENTS_CLI) {
   const options: AgentsWorkflowOptions = {
     mode,
     provider: mode === "codium" ? "vector" : "anthropic",
@@ -125,7 +125,7 @@ function fixture(mode: "codium" | "own-key" = "codium", brain = false) {
     },
   })
   const controller = createGithubAgents({
-    version: GithubAgents.MIN_AGENTS_CLI,
+    version,
     token: async () => state.vectorToken,
     authorityRevision: () => state.revision,
     access: async () => {
@@ -210,6 +210,22 @@ function fixture(mode: "codium" | "own-key" = "codium", brain = false) {
     },
   }
 }
+
+// The desktop passes its own version as the CLI the workflow installs, and the builder refuses one below the floor. A
+// build below it says so in its status, so the setup card can say setup is not available yet instead of letting
+// Preview fail with advice to check GitHub access.
+test("status says whether this build can write the workflow", async () => {
+  {
+    using f = fixture("own-key", false, "1.99.120")
+    f.state.content = undefined
+    expect(await f.controller.status("/fixture")).toMatchObject({ workflow: "missing", setupAvailable: false })
+    await expect(
+      f.controller.preview({ cwd: "/fixture", mode: "own-key", model: "anthropic/claude-example", autoReview: false }),
+    ).rejects.toThrow(`GitHub agents require CLI ${GithubAgents.MIN_AGENTS_CLI} or newer`)
+  }
+  using f = fixture("own-key")
+  expect((await f.controller.status("/fixture")).setupAvailable).toBe(true)
+})
 
 test("workflow status separates missing, old, current and an old actual CLI pin", async () => {
   using f = fixture()
@@ -371,6 +387,58 @@ test("the returned-draft owner read sends only the desktop bearer to vectordev.a
   ])
   for (const call of f.calls)
     expect(JSON.stringify(call)).not.toContain(call.host === "https://vectordev.ai" ? "github-only" : "vector-only")
+})
+
+test("main retires a returned Brain owner read across account A-to-B-to-A invalidation", async () => {
+  using f = fixture("codium", true)
+  const input = { cwd: "/fixture", rid: "gh-41-99-1-7", artifactId: "7" }
+  const current = await f.controller.status(input.cwd)
+  expect(current.listed.brain).toBe(true)
+  expect(current.bound).toBe("yours")
+  expect(current.canDispatch).toBe(true)
+  f.state.ownerKey = {
+    key: Buffer.alloc(32, 7).toString("base64url"),
+    keyId: "b".repeat(16),
+    repositoryId: "41",
+    thread: "dispatch-99",
+    rid: input.rid,
+    artifactId: input.artifactId,
+    publicRepository: false,
+  }
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  f.hooks.vector = async (path) => {
+    if (path !== "/api/cloud-agents/owner-artifact-key") return
+    entered.resolve()
+    await release.promise
+  }
+  const delayed = f.controller.previewReturned(input).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  await Promise.race([
+    entered.promise,
+    delayed.then((error) => {
+      throw error instanceof Error
+        ? error
+        : new Error("The returned Brain read ended before its owner response was held.")
+    }),
+  ])
+  // Account events call this entry point even when no status or Brain read observes the intermediate account.
+  f.state.vectorToken = "vector-account-b"
+  f.controller.invalidateAuthority()
+  f.state.vectorToken = "vector-only"
+  f.controller.invalidateAuthority()
+  release.resolve()
+  expect(f.state.revision).toBe(0)
+  const error = await delayed
+  expect(error).toBeInstanceOf(Error)
+  expect(f.calls.some((call) => call.path.includes("/actions/artifacts"))).toBe(false)
+  expect(String(error)).toContain("sign-in changed")
+  // Fresh authority still reaches the normal artifact path; the fake transport then refuses the zip destination.
+  f.hooks.vector = undefined
+  await expect(f.controller.previewReturned(input)).rejects.toThrow("The encrypted GitHub run artifact is unavailable.")
+  expect(f.calls.some((call) => call.path.endsWith("/actions/artifacts/7/zip"))).toBe(true)
 })
 
 test("unsettled bind returns pending within its bounded polling window", async () => {

@@ -4,17 +4,19 @@ import {
   ACTIONS_JOB_PROMPT,
   JOB_ID_PATTERN,
   PLATFORMS,
+  TIMING,
+  isRepositoryName,
   type PlatformId,
 } from "../../../../packages/schema/src/everywhere.js"
 import type { SwitchState } from "../../../../packages/schema/src/everywhere-policy.js"
 import type { RepoBinding, WorkflowMode } from "../../cloud-agents-binding.js"
-import type { listCloudRuns, RunEnd, RunSettleListener, RunStartListener } from "../../cloud-agents-runs.js"
+import type { RunEnd, RunSettleListener, RunStartListener } from "../../cloud-agents-runs.js"
 import type { prepareCloudRun } from "../../cloud-agents-start.js"
 import type { GithubIdentity, GithubOidcPurpose } from "../../github-oidc.js"
 import { ApiError } from "../../http.js"
 import { persistentStore } from "../../persistent-store.js"
 import type { GithubHandoffBinding, GithubHandoffIdentity } from "../github/adapter.js"
-import type { ActionsOutcome, ActionsRunEnd, JobRecord, JobsContext } from "../jobs.js"
+import type { ActionsOutcome, ActionsRunEnd, JobRecord, JobsContext, RunPullRequest } from "../jobs.js"
 import { everywhereKeys } from "../keys.js"
 import type { Ports, PreparedDispatch } from "../ports.js"
 import { getValue, type Store } from "../store.js"
@@ -39,13 +41,18 @@ export type CloudPortsDeps = {
   readonly store?: typeof persistentStore
   /**
    * The live read with the App's single-repository token: github-app.ts attachmentRepository. GitHub's `private` is
-   * also true for an internal repository, so only a `visibility` of "private" is private; until the helper answers
-   * that field, a repository it does not call public reads "internal".
+   * also true for an internal repository, so only a `visibility` of "private" is private. Missing or unknown
+   * visibility for a nonpublic repository reads "internal".
    */
   readonly app?: {
     readonly attachmentRepository: (
       binding: RepoBinding,
-    ) => Promise<{ readonly publicRepository: boolean; readonly visibility?: string }>
+      options?: { readonly includeFullName?: true },
+    ) => Promise<{
+      readonly publicRepository: boolean
+      readonly visibility?: string
+      readonly fullName?: string
+    }>
   }
   /** Default: prepareCloudRun (R-A1). */
   readonly prepare?: typeof prepareCloudRun
@@ -59,6 +66,8 @@ export type CloudPortsDeps = {
   readonly liveMode?: (binding: RepoBinding) => Promise<WorkflowMode | undefined>
   /** Default: ENABLED_SOURCES, which reserves slack, linear and jira until the owner says yes (R-C8/R-A8). */
   readonly sources?: ReadonlySet<RunSource>
+  /** The clock a Jira run's limit counts down on (EV-30). Default: Date.now. */
+  readonly now?: () => number
 }
 
 export function createCloudPorts(
@@ -66,9 +75,8 @@ export function createCloudPorts(
 ): Pick<Ports, "cloudSource" | "binding" | "visibility" | "prepareCloud"> {
   const sources = deps.sources ?? ENABLED_SOURCES
   const liveMode = deps.liveMode
-  // Jira has no Actions route whatever the sources say (EV-30): a Jira job must end before 50 minutes from intake
-  // (4.4), and an Actions run takes @vector's plan limit, up to 120 minutes.
-  const cloudSource = (platform: PlatformId) => platform !== "github" && platform !== "jira" && sources.has(platform)
+  // A Jira job must end before 50 minutes from intake (4.4), so its run carries a limit on its ticket (EV-30).
+  const cloudSource = (platform: PlatformId) => platform !== "github" && sources.has(platform)
   const ports = {
     cloudSource,
     binding: async (repositoryId: number) => {
@@ -97,6 +105,9 @@ export function createCloudPorts(
         !ACCOUNT_ID_PATTERN.test(input.sponsor)
       )
         return undefined
+      // Checked before any read: a Jira job with too little time left never takes the Actions route.
+      const limit = runLimit(input.source, input.receivedAt, (deps.now ?? Date.now)())
+      if (limit === "too-late") return undefined
       const binding = await currentBinding(input.repositoryId, deps.store)
       if (!binding || binding.workflowMode !== "codium" || binding.account !== input.sponsor.toLowerCase())
         return undefined
@@ -114,6 +125,7 @@ export function createCloudPorts(
           prompt: `${ACTIONS_JOB_PROMPT}${input.jid}`,
           purpose: "task",
           jobId: input.jid,
+          ...(limit === undefined ? {} : { maxRunSeconds: limit }),
         },
         { store: deps.store ?? persistentStore },
       ).catch(() => undefined)
@@ -134,6 +146,83 @@ export function createCloudPorts(
 }
 
 /**
+ * A run's limit in seconds (EV-30), or none for a platform that keeps the plan's longest run. A Jira job ends 50 minutes
+ * after intake (4.4). Its run may mint as late as the ticket's 900 s after this call, and its publish job may take 15
+ * minutes after the run's limit, so the limit is what is left of the 50 minutes after both, and never more than a
+ * laptop's 35 minutes. With less than 5 minutes left there is no Actions route.
+ */
+function runLimit(source: PlatformId, receivedAt: number, now: number) {
+  if (source !== "jira") return undefined
+  const left = receivedAt + TIMING.jiraEndMs - TIMING.dispatchStartMs - TIMING.actionsPublishMs - now
+  const limit = Math.min(left, TIMING.jiraRunMs)
+  if (!Number.isSafeInteger(receivedAt) || !(limit >= TIMING.jiraActionsMinRunMs)) return "too-late" as const
+  return Math.floor(limit / 1000)
+}
+
+/** Read live visibility using the same active GitHub App binding as the run's verified token. */
+export function createRunBodyVisibility(deps: Pick<CloudPortsDeps, "store" | "app"> = {}) {
+  return async (input: {
+    readonly account: string
+    readonly repositoryId: number
+    readonly generation: number
+    readonly fullName: string
+  }): Promise<RepoBinding["visibility"] | undefined> => {
+    const binding = await currentBinding(input.repositoryId, deps.store)
+    if (
+      !binding ||
+      binding.account !== input.account ||
+      binding.generation !== input.generation ||
+      binding.repository.toLowerCase() !== input.fullName.toLowerCase()
+    )
+      return undefined
+    return liveVisibility(binding, deps.app)
+  }
+}
+
+/** Verify one mapped repository or the sponsor's own named binding, using metadata-only App access. */
+export function createRepositoryPort(deps: Pick<CloudPortsDeps, "store" | "app"> = {}): NonNullable<Ports["repository"]> {
+  return async ({ fullName, account, id }) => {
+    if (!isRepositoryName(fullName) || !ACCOUNT_ID_PATTERN.test(account)) return undefined
+    const name = fullName.toLowerCase()
+    try {
+      const bindings =
+        id === undefined
+          ? await import("../../cloud-agents-binding.js").then(({ bindingsForAccount }) =>
+              bindingsForAccount(account, deps.store),
+            )
+          : [await currentBinding(id, deps.store)]
+      const [binding, duplicate] = bindings.filter(
+        (candidate): candidate is RepoBinding =>
+          !!candidate?.installationId &&
+          !candidate.suspended &&
+          candidate.account === account &&
+          candidate.repository.toLowerCase() === name,
+      )
+      if (!binding || duplicate) return undefined
+      const current = await (deps.app ?? defaultApp).attachmentRepository(binding, { includeFullName: true })
+      if (current.fullName?.toLowerCase() !== name) return undefined
+      const visibility = current.visibility
+      if (visibility !== "private" && visibility !== "internal" && visibility !== "public") return undefined
+      if (current.publicRepository !== (visibility === "public")) return undefined
+
+      const repositoryId = Number(binding.repositoryId)
+      const active = await currentBinding(repositoryId, deps.store)
+      if (
+        !active ||
+        active.account !== account ||
+        active.generation !== binding.generation ||
+        active.installationId !== binding.installationId ||
+        active.repository.toLowerCase() !== name
+      )
+        return undefined
+      return { id: repositoryId, fullName: current.fullName, shared: visibility !== "private" }
+    } catch {
+      return undefined
+    }
+  }
+}
+
+/**
  * The GitHub handoff's binding port, wired by runtime.ts productionHandoffDeps with the flag on. `laptopFirst` stays
  * false until Q13/R-A6, so every production handoff answers handled:false. `shared: true` is only the route's fallback
  * for a token with no visibility claim; the route otherwise follows the token's signed `repository_visibility` (EV-31).
@@ -149,12 +238,50 @@ export function createHandoffBinding(deps: Pick<CloudPortsDeps, "store"> = {}) {
       githubId: Number(binding.binder.githubId),
       ownerId: Number(binding.ownerId),
       installationId: Number(binding.installationId),
+      generation: binding.generation,
       laptopFirst: false,
       codiumMode: binding.workflowMode === "codium",
       workflowVersion: binding.workflowVersion,
       defaultRef: binding.defaultRef,
       repository: { id: Number(binding.repositoryId), fullName: binding.repository, shared: true },
     } satisfies GithubHandoffBinding
+  }
+}
+
+export type GithubThreadProof = {
+  readonly account: string
+  readonly actorId: number
+  readonly installation: string
+  readonly generation: number
+  readonly repository: JobRecord["repository"]
+}
+
+/** Authorize a local thread read against the same active App binding as the handoff. */
+export function createGithubThreadAuthority(deps: Pick<CloudPortsDeps, "store" | "app"> = {}) {
+  return async (proof: GithubThreadProof, stillClaimed: () => Promise<boolean>) => {
+    const name = proof.repository.fullName.toLowerCase()
+    const matches = (binding: RepoBinding | undefined): binding is RepoBinding =>
+      !!binding?.installationId &&
+      binding.repositoryId === String(proof.repository.id) &&
+      binding.account === proof.account &&
+      `github:${binding.installationId}` === proof.installation &&
+      binding.binder.githubId === String(proof.actorId) &&
+      binding.generation === proof.generation &&
+      binding.repository.toLowerCase() === name &&
+      binding.workflowMode === "codium"
+    try {
+      const binding = await currentBinding(proof.repository.id, deps.store)
+      if (!matches(binding)) return false
+      const live = await (deps.app ?? defaultApp).attachmentRepository(binding, { includeFullName: true })
+      if (live.fullName?.toLowerCase() !== name ||
+        (live.visibility !== "private" && live.visibility !== "internal" && live.visibility !== "public") ||
+        live.publicRepository !== (live.visibility === "public") ||
+        proof.repository.shared !== (live.visibility !== "private") ||
+        !await stillClaimed()) return false
+      return matches(await currentBinding(proof.repository.id, deps.store))
+    } catch {
+      return false
+    }
   }
 }
 
@@ -227,8 +354,9 @@ export type RunHooksDeps = { readonly store: Store; readonly load: () => Promise
  *   `startDispatched` moves the job to `running` and links the run (`run:<rid>`, `run:<rid>:settle`).
  * - settle: the settle index names the job, so every other @vector settle costs one GET. A fresh settle is posted
  *   while the budget lasts; otherwise the transition's reply outbox and the cron's `postPending` post it once. The
- *   reported pull request is dropped (E6, E17): it comes from the model-driven agent phase, and no check confirms
- *   that its head branch is this run's yet.
+ *   reported pull request is dropped (E6, E17): it comes from the model-driven agent phase. Instead, a run that may
+ *   have opened one (`changes`, or `draft`, which kept its work as a draft) settles with its result branch (EV-25), and
+ *   the cron finds the pull request on that branch itself (`createActionsPullRequest`), with no GitHub read here.
  */
 export function createRunHooks(deps: RunHooksDeps) {
   return {
@@ -246,32 +374,62 @@ export function createRunHooks(deps: RunHooksDeps) {
       const jobs = await deps.load()
       if ((await jobs.switch()) === "stop" || signal.aborted) return
       const { settleDispatched } = await import("../jobs.js")
-      const settled = await settleDispatched(jobs.context(), jid, { rid, outcome: ACTIONS_OUTCOME[end.outcome] })
+      const opened = end.branch !== undefined && (end.outcome === "changes" || end.outcome === "draft")
+      const settled = await settleDispatched(jobs.context(), jid, {
+        rid,
+        outcome: ACTIONS_OUTCOME[end.outcome],
+        ...(opened ? { branch: end.branch } : {}),
+      })
       if (settled.ok && settled.fresh && !signal.aborted) await jobs.settled(settled.job)
     },
   } satisfies { readonly start: RunStartListener; readonly settle: RunSettleListener }
 }
 
 /**
- * The cron's reader of how an overdue Actions run ended (3.6: "settled from `listCloudRuns`"): the sponsor's newest
- * 200 runs, which is all @vector keeps per account, and of those only the one with this rid. An ended run answers its
- * outcome; an open or unknown one answers undefined; a failed read, or one damaged record among the 200, rejects.
- * While the cloud-agents service is off its run state is not read (cloud-agents-run-registration.ts), so the answer is
- * undefined with no read, and the job fails at its due time.
+ * The cron reads the protected record for the overdue Actions run of this sponsor. A settled record supplies the
+ * outcome. An open or unknown record answers undefined. An unreadable record rejects and the grace period applies.
+ * While the cloud-agents service is off the cron skips the read and fails the job at its due time.
  */
 export function createActionsRunEnd(
   deps: {
-    readonly list?: typeof listCloudRuns
     readonly enabled?: () => boolean | Promise<boolean>
     readonly store?: typeof persistentStore
   } = {},
 ): ActionsRunEnd {
   return async (account, rid) => {
     if (!(await (deps.enabled ?? cloudAgentsOn)())) return undefined
-    const runs = await (deps.list ?? defaultList)(account, { limit: 200 }, deps.store ?? persistentStore)
-    // @vector's record holds an outcome only once the run ended (cloud-agents-runs.ts decodes them together).
-    const outcome = runs.find((entry) => entry.rid === rid)?.outcome
+    const { readCloudRunOutcome } = await import("../../cloud-agents-runs.js")
+    const outcome = await readCloudRunOutcome(account, rid, deps.store)
     return outcome && ACTIONS_OUTCOME[outcome]
+  }
+}
+
+/**
+ * EV-25: the cron's reader of the pull request a settled Actions job's run opened on its result branch: through the
+ * repository's active binding, with the App's check (github-app.ts runPullRequest), which refuses a fork, another
+ * branch, another base, any author but the publish job's and a body without the run's marker. A job with no run, or a
+ * binding that is missing, suspended, or now another account's or repository's, answers none, with no GitHub read.
+ */
+export function createActionsPullRequest(
+  deps: {
+    readonly store?: typeof persistentStore
+    readonly app?: {
+      readonly runPullRequest: (
+        binding: RepoBinding,
+        input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
+      ) => Promise<string | undefined>
+    }
+  } = {},
+): RunPullRequest {
+  return async (job, branch) => {
+    if (!job.rid) return undefined
+    const binding = await currentBinding(job.repository.id, deps.store)
+    if (!binding?.installationId || binding.account !== job.sponsor.toLowerCase()) return undefined
+    return (deps.app ?? defaultPullRequests).runPullRequest(binding, {
+      repositoryId: binding.repositoryId,
+      rid: job.rid,
+      branch,
+    })
   }
 }
 
@@ -312,20 +470,25 @@ async function liveVisibility(binding: RepoBinding, app: NonNullable<CloudPortsD
 }
 
 const defaultApp: NonNullable<CloudPortsDeps["app"]> = {
-  attachmentRepository: async (binding) => {
+  attachmentRepository: async (binding, options) => {
     const { githubApp } = await import("../../github-app.js")
-    return githubApp.attachmentRepository(binding)
+    return githubApp.attachmentRepository(binding, options)
+  },
+}
+
+const defaultPullRequests = {
+  runPullRequest: async (
+    binding: RepoBinding,
+    input: { readonly repositoryId: string; readonly rid: string; readonly branch: string },
+  ) => {
+    const { githubApp } = await import("../../github-app.js")
+    return githubApp.runPullRequest(binding, input)
   },
 }
 
 async function defaultPrepare(...input: Parameters<typeof prepareCloudRun>) {
   const { prepareCloudRun } = await import("../../cloud-agents-start.js")
   return prepareCloudRun(...input)
-}
-
-async function defaultList(...input: Parameters<typeof listCloudRuns>) {
-  const { listCloudRuns } = await import("../../cloud-agents-runs.js")
-  return listCloudRuns(...input)
 }
 
 async function cloudAgentsOn() {

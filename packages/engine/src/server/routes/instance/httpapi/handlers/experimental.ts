@@ -24,6 +24,7 @@ import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
 import { Worktree } from "@/worktree"
 import { Config } from "@/config/config"
+import { EverywherePreferences } from "@/config/everywhere-preferences"
 import { InstanceRef } from "@/effect/instance-ref"
 import { InstanceStore } from "@/project/instance-store"
 import { FSUtil } from "@vectordevai/core/fs-util"
@@ -228,8 +229,9 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
       payload: typeof SessionStopInput.Type
     }) {
       yield* access(ctx.params.sessionID, true)
+      // The session in the path is the one stopped, whatever the body names (Track B B09).
       return yield* shown(
-        yield* taskError(tasks.interrupt({ sessionID: ctx.params.sessionID, ...ctx.payload }, taskPrompts)),
+        yield* taskError(tasks.interrupt({ ...ctx.payload, sessionID: ctx.params.sessionID }, taskPrompts)),
       )
     })
 
@@ -358,6 +360,10 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
     const capabilities = Effect.fn("ExperimentalHttpApi.capabilities")(function* () {
       const agent = yield* agents.defaultInfo()
       const disabled = Permission.disabled(["task", "workflow"], agent.permission)
+      // A local review reads the checkout through the pinned-directory adapter, which only Linux has
+      // (ReadOnlyGit.metadataHead refuses elsewhere). Off Linux every local review, and every review after a task, is
+      // refused before it starts, so neither is offered: the app then keeps its own review of uncommitted changes.
+      const localReviews = process.platform === "linux"
       return {
         computer: yield* computer.capabilities(),
         workflows: flags.backgroundSubagents && !disabled.has("task") && !disabled.has("workflow"),
@@ -371,11 +377,13 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
         taskIsolation: true,
         backgroundShells: true,
         vectorscopeSettings: true,
-        vectorscopeRuns: true,
+        vectorscopeRuns: localReviews,
         // Owner data controls only; this does not advertise automatic review-context consumption.
         vectorscopeReviewMemoryControls: true,
+        // The routes exist; the owner setting, the platform and a CI job are checked on every call.
+        vectorscopeLocalFixes: true,
         // A prompt's codeReview field asks for a VectorScope review once the run that changed files is done.
-        codeReviewAfterTask: true,
+        codeReviewAfterTask: localReviews,
         connections: flags.experimentalConnect,
       }
     })
@@ -602,6 +610,7 @@ const requireOwner = Effect.fnUntraced(function* (message: string) {
 export const unattendedWorktreeHandlers = HttpApiBuilder.group(InstanceHttpApi, "unattended-worktree", (handlers) =>
   Effect.gen(function* () {
     const config = yield* Config.Service
+    const preferencesPath = yield* EverywherePreferences.StatePath
     const fs = yield* FSUtil.Service
     const store = yield* InstanceStore.Service
     const worktree = yield* Worktree.Service
@@ -631,18 +640,17 @@ export const unattendedWorktreeHandlers = HttpApiBuilder.group(InstanceHttpApi, 
       return yield* Effect.gen(function* () {
         if ((yield* config.trust()).trusted !== true)
           return yield* new ForbiddenError({ message: UNATTENDED_UNTRUSTED })
+        if (Config.lockedKeys().includes("everywhere")) return yield* new ForbiddenError({ message: UNATTENDED_OFF })
         return yield* mapWorktreeError(worktree.createUnattended(ctx.payload))
       }).pipe(Effect.provideService(InstanceRef, instance))
     })
 
-    // Only the user's own config files may enable this, never a project's. They are read afresh for each request, so
-    // turning it off by hand applies at once, and outside the cached copy every other reader uses, so an invalid hand
-    // edit fails this read alone. Any failure to read them, an invalid file's defect included, counts as off, so a
-    // refusal never carries the loader's message or the file's path. A company lock on the key also counts as off.
+    // The sidecar's own state and the user's legacy config are read afresh. Project files cannot grant access here.
+    // Any read or validation failure counts as off, so the refusal never carries a loader error or file path.
     const allowed = Effect.fnUntraced(function* (folder: string) {
       const global = yield* Effect.exit(config.readGlobal())
       if (Exit.isFailure(global) || Config.lockedKeys().includes("everywhere")) return false
-      const block = global.value.everywhere
+      const block = yield* EverywherePreferences.effective(preferencesPath, global.value.everywhere)
       if (block?.enabled !== true) return false
       const listed = yield* Effect.forEach(block.projects ?? [], (project) => Worktree.canonicalPath(project.directory))
       return listed.includes(folder)

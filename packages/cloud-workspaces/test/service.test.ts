@@ -747,3 +747,43 @@ test("every workspace answer carries usage in the form the gateway's shared pars
   await check(await publish(), { model: 20, time: 0 })
   expect(value.state.publications).toHaveLength(1)
 })
+
+// Each publication failure says what went wrong. A token that cannot push used to read as "could not be confirmed",
+// which sent people to review unchanged files again instead of to their token.
+test("a refused publication says why, without the token", async () => {
+  const expected = {
+    repository_access_denied:
+      "GitHub refused this token. Use a token that can push a branch and open a pull request in this repository.",
+    base_branch_changed:
+      "The base branch changed on GitHub after this workspace started. Vector does not publish over a changed base branch.",
+    publication_conflict:
+      "GitHub reported a conflict with an existing branch or pull request. Review the changes again before retrying; Vector will not force-push or merge them.",
+    no_changes: "There are no changes to publish.",
+    invalid_publication: "The reviewed changes could not be published. Review them again before retrying.",
+    github_unavailable:
+      "GitHub publication could not be confirmed. Review the changes again before retrying; Vector will not force-push or merge them.",
+  } as const
+  for (const [code, message] of Object.entries(expected)) {
+    const value = fixture({
+      publish: async () => {
+        throw new WorkspacePublishError(code as keyof typeof expected)
+      },
+    })
+    const id = await value.create()
+    const review = (await (await value.call(`/workspaces/${id}/changes`, {})).json()) as {
+      changes: { digest: string }
+    }
+    const result = await value.call(`/workspaces/${id}/publish`, {
+      digest: review.changes.digest,
+      githubToken: "github_fixture_credential_refused",
+      title: "Update the README",
+    })
+    const text = await result.text()
+    expect({ code, status: result.status, body: JSON.parse(text) }).toEqual({
+      code,
+      status: 409,
+      body: { error: { code: "GITHUB_PUBLICATION_FAILED", message } },
+    })
+    expect(text).not.toContain("github_fixture_credential")
+  }
+})

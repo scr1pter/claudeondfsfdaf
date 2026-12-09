@@ -1,15 +1,17 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { branchFor } from "../../core/src/everywhere/publish"
-import { createHandoffBinding, createHandoffVerifier } from "../../../api/_lib/everywhere/adapters/cloud-agents"
+import { mintCliToken } from "../../../api/_lib/cli-token"
+import { createGithubThreadAuthority, createHandoffBinding, createHandoffVerifier } from "../../../api/_lib/everywhere/adapters/cloud-agents"
 import { ENV_NAMES, readConfig } from "../../../api/_lib/everywhere/config"
-import { createJobEvents } from "../../../api/_lib/everywhere/events"
+import { createJobEvents, postPending } from "../../../api/_lib/everywhere/events"
 import {
   createGithubAdapter,
   createGithubHandoff,
   type GithubHandoffBinding,
 } from "../../../api/_lib/everywhere/github/adapter"
 import type { GithubStatusPort } from "../../../api/_lib/everywhere/github/status"
-import { claimJob, readJob, reportJob, settleJob } from "../../../api/_lib/everywhere/jobs"
+import { claimJob, openReply, openSummary, readJob, reportJob, settleJob, updateJobReply } from "../../../api/_lib/everywhere/jobs"
+import { createJobsApi, DEVICE_HEADER } from "../../../api/_lib/everywhere/jobs-api"
 import { everywhereKeys } from "../../../api/_lib/everywhere/keys"
 import { offerPublicKey, offerVerifyKey, verifyOffer } from "../../../api/_lib/everywhere/offer"
 import type { Ports } from "../../../api/_lib/everywhere/ports"
@@ -19,7 +21,7 @@ import { createGithubOidcVerifier, githubOidcJwks, type GithubOidcPurpose } from
 import type { ApiRequest, ApiResponse } from "../../../api/_lib/http"
 import { fromUtf8 } from "../../../packages/relay/src/bytes"
 import { DEVICE_BYTES, FRAME, decodeFrame } from "../../../packages/relay/src/protocol"
-import { TIMING } from "../../../packages/schema/src/everywhere"
+import { TIMING, randomId } from "../../../packages/schema/src/everywhere"
 import { githubAppFixture } from "./github-app-fixture"
 import { everywhereEnv } from "./lib/everywhere-account"
 import { installJourney, journeyPorts } from "./lib/everywhere-journey"
@@ -36,6 +38,8 @@ import { realRedis, testEverywhereStore, type RealRedis } from "./lib/everywhere
 
 const journey = installJourney([])
 const ROUTE = "/api/everywhere/github/handoff"
+const CLAIM = "/api/everywhere/jobs/claim"
+const THREAD = "/api/everywhere/jobs/github-thread"
 const SHA = "a".repeat(40)
 const WORKFLOW_REF = "fixture-owner/project/.github/workflows/vector.yml@refs/heads/main"
 const BODY = { kind: "issue", issue: 7, commentId: 99, thread: "fixture-owner/project#7", workflowVersion: "3" }
@@ -187,6 +191,86 @@ function claimingComputer(w: ReturnType<typeof world>) {
   }
   return claimed
 }
+
+test("a signed handoff authorizes thread reads only for the live lease and original App binding", async () => {
+  let binding: Record<string, string> = {}
+  const w = world({ fields: (account) => stored(account, binding) })
+  const offered = Promise.withResolvers<string>()
+  const release = Promise.withResolvers<void>()
+  const now = () => w.f.fake.clock.now
+  let metadataReads = 0
+  let duringMetadata: (() => void) | undefined
+  let stopped = false
+  const api = createJobsApi({
+    env: { ...w.f.env, [ENV_NAMES.platforms]: "github" },
+    store: w.f.store, accountAuthority: w.f.context().accountAuthority, fetcher: journey.fetcher, now,
+    switches: async () => stopped ? "stop" : "on",
+    githubThreadAuthority: createGithubThreadAuthority({
+      store: w.bindings.store,
+      app: { attachmentRepository: async (_binding, options) => {
+        expect(options?.includeFullName).toBe(true)
+        metadataReads++
+        duringMetadata?.()
+        return { publicRepository: false, visibility: "private", fullName: "fixture-owner/project" }
+      } },
+    }),
+  })
+  const desktop = (id = w.f.account) => mintCliToken({ id, email: "desktop@example.invalid" }, now(), "desktop").token
+  w.f.ports.offer = async () => {
+    offered.resolve(w.jobs()[0]!)
+    return "sent"
+  }
+  const handoff = w.call(await token(), BODY, { sleep: async () => {
+    await release.promise
+    w.f.fake.clock.advance(TIMING.offerWindowMs)
+  } })
+  try {
+    const jid = await offered.promise
+    journey.harness.mount({ [CLAIM]: api.claim, [THREAD]: api.githubThread })
+    const claim = await journey.harness.call("POST", CLAIM, { token: desktop(), body: { jid, device: w.f.computer } })
+    expect(claim.status).toBe(200)
+    expect(claim.body.job).toMatchObject({ requester: { self: true }, github: { actorId: 789 } })
+    const job = (await readJob(w.f.store, jid))!
+    expect(openReply(w.f.context(), job)?.githubBindingGeneration).toBe(1)
+    const request = (options: { bearer?: string; device?: string; lease?: string } = {}) =>
+      journey.harness.call("POST", THREAD, {
+        token: options.bearer ?? desktop(),
+        headers: { [DEVICE_HEADER]: options.device ?? w.f.computer },
+        body: { jid, lease: options.lease ?? claim.body.job.lease.id },
+      })
+    expect((await request({ bearer: desktop(crypto.randomUUID()) })).status).toBe(404)
+    expect((await request({ device: "A".repeat(22) })).status).toBe(404)
+    expect((await request({ lease: randomId() })).status).toBe(404)
+    expect(metadataReads).toBe(0)
+
+    expect((await request()).body).toEqual({ expiresAt: job.offeredAt! + TIMING.offerWindowMs })
+    expect(await readJob(w.f.store, jid)).toEqual(job)
+    expect(metadataReads).toBe(1)
+    const rejectedBindings: Record<string, string>[] = [
+      { generation: "2" }, { installationId: "601" }, { binderGithubId: "790" }, { suspended: "binder-left" },
+    ]
+    for (const rejected of rejectedBindings) {
+      binding = rejected
+      expect((await request()).status).toBe(404)
+    }
+    expect(metadataReads).toBe(1)
+    binding = {}
+    duringMetadata = () => { binding = { generation: "2" } }
+    expect((await request()).status).toBe(404)
+    binding = {}
+    duringMetadata = () => { stopped = true }
+    expect((await request()).status).toBe(404)
+    duringMetadata = undefined
+    stopped = false
+    expect(metadataReads).toBe(3)
+    expect(await updateJobReply(w.f.context(), jid, { githubBindingGeneration: null })).toBe(true)
+    expect((await request()).status).toBe(404)
+    expect(metadataReads).toBe(3)
+  } finally {
+    release.resolve()
+    expect((await handoff).body).toEqual({ handled: false })
+  }
+})
 
 describe("the handoff verifier (R-A5)", () => {
   test("V1: a live-shaped token maps to the handoff identity with one JWKS read", async () => {
@@ -469,16 +553,16 @@ describe("the binder's computer over the fake relay (EV-09)", () => {
   })
 })
 
-/** R-C5's App status port, capturing what would be posted; without an App there is none (status.ts posts nothing). */
+/** R-C5's App status port, capturing what would be posted. */
 function capturingStatus() {
   const posted: string[] = []
   const port: GithubStatusPort = {
     findOwnComment: async () => undefined,
-    comment: async (_repository, _issue, body) => {
+    comment: async (_target, body) => {
       posted.push(body)
       return { id: 700 }
     },
-    editComment: async (_repository, _id, body) => {
+    editComment: async (_target, _id, body) => {
       posted.push(body)
     },
   }
@@ -529,6 +613,61 @@ describe("the result a computer with no GitHub login or pull request settles", (
     }
     expect(text).not.toContain(branch)
     expect(text).not.toContain(summary)
+  })
+
+  test("an owned terminal job keeps its summary and outbox entry until the status port delivers", async () => {
+    const w = world()
+    const claimed = claimingComputer(w)
+    const answer = await w.call(await token({ repository_visibility: "private" }))
+    expect(answer.body).toMatchObject({ handled: true })
+    const jid = answer.body.jid as string
+    const summary = "Reviewed the retry count in the login handler."
+    const settled = await settleJob(w.f.context(), {
+      account: w.f.account,
+      device: w.f.computer,
+      settle: { jid, lease: claimed[0]!.lease, outcome: "no-changes", summary },
+    })
+    if (!settled.ok) throw new Error("The fixture did not settle")
+    const score = () => w.f.store(["ZSCORE", everywhereKeys.jobsPosts(), jid])
+    const retained = async () => {
+      const job = await readJob(w.f.store, jid)
+      expect(job).toBeDefined()
+      return openSummary(w.f.context(), job!)
+    }
+    const missing = { github: createGithubAdapter({ context: w.f.context }) }
+    expect(await score()).not.toBeNull()
+    expect(await retained()).toBe(summary)
+    const failure = await createJobEvents(w.f.context, missing).settled!(settled.job).catch((error: unknown) => error)
+    expect([await score(), await retained()]).toEqual([String(w.f.fake.clock.now + 60_000), summary])
+    expect(failure).toMatchObject({
+      statusCode: 503,
+      code: "GITHUB_STATUS_UNAVAILABLE",
+      message: "GitHub status delivery is unavailable.",
+    })
+    w.f.fake.clock.advance(60_000)
+    const log = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      expect(await postPending(w.f.context, missing)).toBe(0)
+      expect(log.mock.calls).toEqual([
+        ["Vector everywhere: a queued reply failed", { jid, code: "post-failed" }],
+      ])
+    } finally {
+      log.mockRestore()
+    }
+    expect(await score()).toBe(String(w.f.fake.clock.now + 60_000))
+    expect(await retained()).toBe(summary)
+
+    w.f.fake.clock.advance(60_000)
+    const status = capturingStatus()
+    const available = { github: createGithubAdapter({ context: w.f.context, status: status.port }) }
+    expect(await postPending(w.f.context, available)).toBe(1)
+    expect(status.posted).toHaveLength(1)
+    expect(status.posted[0]).toContain(summary)
+    expect(status.posted[0]).toContain(`<!-- vector:job ${jid} -->`)
+    expect(await score()).toBeNull()
+    expect(await retained()).toBeUndefined()
+    expect(await postPending(w.f.context, available)).toBe(0)
+    expect(status.posted).toHaveLength(1)
   })
 })
 

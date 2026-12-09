@@ -1,6 +1,6 @@
 import { BrowserWindow, WebContentsView, session, type IpcMainInvokeEvent, type WebContents } from "electron"
 import { CLIPBOARD_REFUSED, parseKeyPress } from "./browser-agent-keys"
-import { clickTargetLabel } from "./browser-click-target"
+import { clickTargetLabel, inCookieBanner } from "./browser-click-target"
 import {
   bindSelector,
   chooseOptions,
@@ -11,9 +11,11 @@ import {
   focusedCredential,
   focusedFileField,
   observePage,
+  pressHeld,
   readPage,
   replaceText,
   typingMoved,
+  watchPress,
   type Chosen,
   type ClickPoint,
   type Focus,
@@ -1284,9 +1286,16 @@ async function clickTarget(ref: string, label: string, kind: ClickKind = {}) {
   const zoom = contents.getZoomFactor()
   const at = { x: Math.round(point.x * zoom), y: Math.round(point.y * zoom) }
   if (point.hit) {
+    if (count === 2) await runPageScript(watchPress, ref)
     contents.sendInputEvent({ type: "mouseMove", ...at })
-    // A double click is two presses, the second counted as the second of a pair, as Chromium reads a user's.
+    // A double click is two presses, the second counted as the second of a pair, as Chromium reads a user's. The second
+    // goes only once the first has reached the page and the point still shows the target: a first press that takes
+    // away what covered another element would put the second on that element, which no check judged.
     for (let press = 1; press <= count; press++) {
+      if (press === 2 && !(await runPageScript<boolean>(pressHeld, ref, point, clickPoint)))
+        throw new Error(
+          `The page changed under ${label} after the first press of the double-click, so Vector did not press it again. Check the page again.`,
+        )
       contents.sendInputEvent({ type: "mouseDown", ...at, button, clickCount: press })
       contents.sendInputEvent({ type: "mouseUp", ...at, button, clickCount: press })
     }
@@ -1482,19 +1491,28 @@ export function clearLogs() {
 
 /**
  * What a click on a ref, or on a selector's first match, would press, as clickTargetLabel names it: the engine's
- * sensitive check before a click, and the desktop's own check that the target is still the one judged.
+ * sensitive check before a click, and the desktop's own check that the target is still the one judged. The names apart
+ * come only when there is more than one, and the cookie banner mark only when the page gives one.
  */
 async function inspectTarget(ref: string | undefined, selector: string | undefined) {
   const key =
     ref ?? (selector && (await runPageScript<boolean>(bindSelector, selector, SELECTOR_REF)) ? SELECTOR_REF : "")
   if (!key) return { found: false, label: "" }
   return runPageScript<NonNullable<BrowserAutomationRun["target"]>>(
-    (win: Window, name: string, label: typeof clickTargetLabel) => {
+    (win: Window, name: string, label: typeof clickTargetLabel, banner: typeof inCookieBanner) => {
       const element = (win as unknown as { __vectorRefs?: Map<string, Element> }).__vectorRefs?.get(name)
-      return element ? { found: true, label: label(element) } : { found: false, label: "" }
+      if (!element) return { found: false, label: "" }
+      const names = label(element, true).split("\n")
+      return {
+        found: true,
+        label: label(element),
+        ...(names.length > 1 ? { names } : {}),
+        ...(banner(element) ? { cookieBanner: true } : {}),
+      }
     },
     key,
     clickTargetLabel,
+    inCookieBanner,
   )
 }
 
@@ -1516,7 +1534,13 @@ async function checkExpected(input: BrowserAgentInput) {
     input.command === "clickRef"
       ? await inspectTarget(input.ref, undefined)
       : await inspectTarget(undefined, input.selector)
-  if (target.label !== input.expectLabel)
+  // The engine's verdict read the names apart and the cookie banner mark too, and another element of the same name can
+  // take a selector's first match in between: a cookie banner's Accept giving way to a consent screen's.
+  if (
+    target.label !== input.expectLabel ||
+    (input.expectNames !== undefined && (target.names ?? []).join("\n") !== input.expectNames.join("\n")) ||
+    (input.expectCookieBanner !== undefined && (target.cookieBanner === true) !== input.expectCookieBanner)
+  )
     throw new Error("The element changed since Vector checked it, so nothing was clicked. Check the page again.")
 }
 
@@ -1619,6 +1643,11 @@ const COMPUTED_STYLES_SCRIPT = `(() => {
 export async function runBrowserAgent(
   event: IpcMainInvokeEvent | undefined,
   input: BrowserAgentInput,
+  /**
+   * Aborted once the engine's call for this command has ended (browser-bridge.ts), as the user's Stop ends it. A command
+   * still waiting for its page then never runs.
+   */
+  gone?: AbortSignal,
 ): Promise<BrowserAutomationRun> {
   const contextId = input.contextId.trim()
   if (!contextId) throw new Error("The controlled browser needs an active Vector task context.")
@@ -1649,10 +1678,11 @@ export async function runBrowserAgent(
   const announced = !PANEL_COMMANDS.has(command) && command !== "closeBrowser"
   context.busy++
   if (announced) emitActivity(context)
-  // One command at a time on a page; the number of pages stays uncapped.
+  // One command at a time on a page; the number of pages stays uncapped. A command whose call ended while it waited is
+  // not run when its turn comes: what was asked for it was asked for a turn the user has since stopped.
   const report = immediate
     ? run()
-    : queueTurn(context, run, (reason) => {
+    : queueTurn(context, () => (gone?.aborted ? Promise.resolve(abandonedReport(command)) : run()), (reason) => {
         // The command given up may run on, but its hold on the browser ends with its turn, so the user's own clicks
         // count again.
         automation.end(Date.now())
@@ -1942,6 +1972,16 @@ function closedReport(command: string): BrowserAutomationRun {
     ok: false,
     status: 409,
     error: `The browser was closed before ${command || "this command"} finished.`,
+  }
+}
+
+// A command whose call ended before its turn came, so it never ran.
+function abandonedReport(command: string): BrowserAutomationRun {
+  return {
+    ...stoppedReport(),
+    ok: false,
+    status: 409,
+    error: `Vector did not run ${command || "this command"}: its call ended while it waited for the page.`,
   }
 }
 

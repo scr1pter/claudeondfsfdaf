@@ -43,6 +43,37 @@ test("api functions reach other workspace packages only through relative imports
   expect(packageImports).toEqual([])
 })
 
+// Every Vector everywhere route (the jobs routes desktops poll, the sweep, the handoff, and Slack's, Linear's and Jira's
+// routes) loads the GitHub App's modules only on first use: github-app.ts reaches github-oidc.ts, jose, effect and
+// packages/core, and adds about 150 ms to a cold start. R-C5's status port (everywhere/github/app-status.ts) imports
+// them dynamically.
+test("Vector everywhere routes load the GitHub App modules only on first use", async () => {
+  const lazy = ["api/_lib/github-app.ts", "api/_lib/github-app-server.ts", "api/_lib/github-oidc.ts"].map((file) =>
+    path.join(root, file),
+  )
+  // The body route verifies a run token, which reaches github-app.ts through codium-perks.ts; it did before R-C5.
+  const entries = Array.from(new Bun.Glob("api/{everywhere,slack,linear,jira}/**/*.ts").scanSync({ cwd: root })).filter(
+    (entry) => entry !== "api/everywhere/jobs/[jid]/body.ts",
+  )
+  expect(entries).toContain("api/everywhere/sweep.ts")
+  expect(entries).toContain("api/slack/events.ts")
+  const reached = await Promise.all(
+    entries.map(async (entry) => {
+      const seen = new Set<string>()
+      const queue = [path.join(root, entry)]
+      while (queue.length) {
+        const file = queue.pop()!
+        if (seen.has(file)) continue
+        seen.add(file)
+        for (const item of transpiler.scanImports(await Bun.file(file).text()))
+          if (item.kind === "import-statement" && item.path.startsWith(".")) queue.push(await resolve(file, item.path))
+      }
+      return lazy.filter((file) => seen.has(file)).map((file) => `${entry} -> ${path.relative(root, file)}`)
+    }),
+  )
+  expect(reached.flat()).toEqual([])
+})
+
 test("fresh Node ESM callers, run tokens and readiness initialize in either import direction", async () => {
   const entries = [
     "api/_lib/cloud-agents-run-token.ts",

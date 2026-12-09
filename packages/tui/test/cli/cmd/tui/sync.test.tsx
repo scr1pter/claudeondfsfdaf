@@ -239,6 +239,31 @@ describe("tui sync", () => {
     }
   })
 
+  // The engine publishes mcp.tools.changed when a server's connection closes or it stops answering, and marks it failed.
+  // Without reading the status again, the MCP dialog keeps showing Connected and its toggle disconnects the server.
+  test("an MCP tools change reads the MCP status again", async () => {
+    await using tmp = await tmpdir()
+    await Bun.write(`${tmp.path}/kv.json`, "{}")
+    const engine = { status: { github: { status: "connected" } } as Record<string, unknown> }
+    const { app, emit, sync } = await mount(
+      (url) => (url.pathname === "/mcp" ? json(engine.status) : undefined),
+      tmp.path,
+    )
+    try {
+      await wait(() => sync.data.mcp.github?.status === "connected")
+      engine.status = { github: { status: "failed", error: "Connection closed" } }
+      emit({
+        directory,
+        project: "proj_test",
+        payload: { id: "evt_mcp_closed", type: "mcp.tools.changed", properties: { server: "github" } },
+      })
+      await wait(() => sync.data.mcp.github?.status === "failed")
+      expect(sync.data.mcp.github).toEqual({ status: "failed", error: "Connection closed" })
+    } finally {
+      app.renderer.destroy()
+    }
+  })
+
   test("vcs branch updates only apply for the active workspace", async () => {
     await using tmp = await tmpdir()
     await Bun.write(`${tmp.path}/kv.json`, "{}")

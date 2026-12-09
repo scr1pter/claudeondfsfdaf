@@ -157,6 +157,11 @@ const KEPT_OFF: Record<string, string> = {
 const RESTRICTED = new Set<LocalSource["local"]>(["blocked", "ask-once", "allow-with-reason", "not-allowable"])
 // Downloads the engine makes itself, which POST /local/grant answers once.
 const ONCE = new Set<LocalSource["purpose"]>(["model-download", "tool-download", "plugin", "lsp-install"])
+// What no allow entry opens, and what an entry saved for it before says: with Vector Local on, automatic update checks
+// stay off, a check you start asks each time, and a company mirror is allowed.
+const NO_ENTRY: Partial<Record<LocalSource["purpose"], string>> = {
+  updates: "This entry has no effect: Vector Local does not use allow entries for update checks.",
+}
 
 export const SERVER_KINDS: Record<string, string> = {
   ollama: "Ollama",
@@ -306,7 +311,8 @@ export function offInLocal(status: LocalStatus, options: { everywhere?: boolean 
     .filter((source) => RESTRICTED.has(source.local) && source.purpose !== "unknown")
     .filter((source) => source.id !== "everywhere" || options.everywhere === true)
     .map((source) => {
-      const allowed = status.policy.allow.find((entry) => entry.source === source.id)
+      // An entry saved for what no entry opens says nothing.
+      const allowed = ignoredEntry(source) ? undefined : status.policy.allow.find((entry) => entry.source === source.id)
       return {
         source,
         name: sourceName(source.id),
@@ -354,8 +360,13 @@ export function offWhy(source: LocalSource) {
 
 /** Whether the user may allow a source under Vector Local: Allow… is offered only for these. */
 export function allowable(source: LocalSource) {
-  if (source.id in KEPT_OFF || source.purpose === "unknown") return false
+  if (source.id in KEPT_OFF || source.purpose === "unknown" || ignoredEntry(source)) return false
   return source.local === "blocked" || source.local === "allow-with-reason" || source.local === "ask-once"
+}
+
+/** Why an allow entry saved for `source` lets nothing through, for a source no entry opens; undefined otherwise. */
+export function ignoredEntry(source: Pick<LocalSource, "purpose"> | undefined) {
+  return source ? NO_ENTRY[source.purpose] : undefined
 }
 
 export type AllowChoices = {
@@ -763,6 +774,15 @@ export function suggestRoles(added: readonly LocalAddedServer[], usable?: number
 }
 
 /**
+ * The roles the setup wizard pre-fills once servers are added. When every one is on this computer, its memory decides
+ * whether titles and summaries take a smaller model (`suggestRoles`), so `usable` reads it then, and only then.
+ */
+export async function suggestAddedRoles(added: readonly LocalAddedServer[], usable: () => Promise<number | undefined>) {
+  const here = added.every((item) => item.server.class === "this-computer")
+  return suggestRoles(added, here ? await usable() : undefined)
+}
+
+/**
  * Each model a role list names, once for every role it fills, for Check models: the engine measures each role's needs
  * on its own (its agent's prompt and tools), so a model that works as the agent may still be too small for another.
  */
@@ -793,7 +813,17 @@ export function list(items: readonly string[], more = 0) {
   return `${all.slice(0, -1).join(", ")} and ${all.at(-1)}`
 }
 
-function lowerFirst(text: string) {
+/**
+ * Where an allowed source's requests may go. An entry's own hosts limit it to those (and the names under them).
+ * Without any it covers every host the source reaches: the registry's hosts are the usual ones, not a limit
+ * (LocalPolicy.allowEntry). A source whose address the user or company sets lists none.
+ */
+export function allowHosts(entry: readonly string[] | undefined, source: readonly string[]) {
+  if (entry?.length) return list(entry)
+  return source.length ? `Any host it reaches, usually ${list(source)}` : "The addresses set for it"
+}
+
+export function lowerFirst(text: string) {
   return text ? text[0]!.toLowerCase() + text.slice(1) : text
 }
 

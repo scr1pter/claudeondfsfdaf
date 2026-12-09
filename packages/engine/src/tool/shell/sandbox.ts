@@ -1,5 +1,6 @@
 export * as Sandbox from "./sandbox"
 
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -10,6 +11,8 @@ import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
 import { Shell } from "@vectordevai/core/shell"
 import { which } from "@vectordevai/core/util/which"
+import { lazy } from "@/util/lazy"
+import { UnattendedSeccomp } from "./unattended-seccomp"
 
 export type Mechanism = "seatbelt" | "bubblewrap" | "none"
 
@@ -27,6 +30,8 @@ export type Wrapped = {
   sandboxed: boolean
   mechanism: Mechanism
   reason?: string
+  /** Compiled policy supplied on the unattended bubblewrap's standard input. */
+  seccomp?: Uint8Array
 }
 
 const SEATBELT = "/usr/bin/sandbox-exec"
@@ -249,7 +254,8 @@ export const OFFLINE_NOTICE: Record<"seatbelt" | "bubblewrap", string> = {
 export type Offline =
   | { readonly type: "sandboxed"; readonly wrapped: Wrapped; readonly notice: string }
   | { readonly type: "unfiltered"; readonly notice: string }
-  | { readonly type: "refused"; readonly message: string }
+  // `reason` is the sandbox's own why, without the shell tool's wording around it.
+  | { readonly type: "refused"; readonly message: string; readonly reason?: string }
 
 /**
  * A command under Vector Local's Web access None (section 4.3.5): on macOS and Linux it runs in the sandbox with no
@@ -257,17 +263,21 @@ export type Offline =
  * missing, the profile could not be built) is refused rather than run unwrapped. Windows has no sandbox, so there a
  * command runs as it is, and the notice says it is not network-filtered.
  */
-export function offline(input: Omit<Parameters<typeof wrapCommand>[0], "allowNetwork">): Offline {
+export function offline(input: Omit<CommandInput, "allowNetwork">): Offline {
+  return offlineCommand(input)
+}
+
+function offlineCommand(input: Omit<CommandInput, "allowNetwork">, hostHome?: string): Offline {
   const platform = input.platform ?? process.platform
   if (platform === "win32") return { type: "unfiltered", notice: WINDOWS_UNFILTERED }
   const missing = offlineRefusal(platform)
-  if (missing) return { type: "refused", message: missing }
+  if (missing) return { type: "refused", message: missing, reason: sandboxAvailability(platform).reason }
   const env = Object.fromEntries(
     Object.entries(input.env).filter(([key]) => !PROXY_VARIABLES.includes(key.toUpperCase())),
   )
-  const wrapped = wrapCommand({ ...input, env, allowNetwork: false })
+  const wrapped = wrap({ ...input, env, allowNetwork: false }, hostHome)
   if (!wrapped.sandboxed || wrapped.mechanism === "none")
-    return { type: "refused", message: refusal(platform, wrapped.reason) }
+    return { type: "refused", message: refusal(platform, wrapped.reason), reason: wrapped.reason }
   return { type: "sandboxed", wrapped, notice: OFFLINE_NOTICE[wrapped.mechanism] }
 }
 
@@ -290,21 +300,20 @@ function refusal(platform: NodeJS.Platform, reason = "the sandbox could not be a
   ].join(" ")
 }
 
-// An unattended session's commands (R-M2) go through `unattended` below: `offline` with `writes: "workspace"`, so the
-// shell tool does pass that for those sessions, and only for them.
+// An unattended session's commands (R-M2) go through `unattended` below: the offline policy with `writes: "workspace"`
+// plus the host-home mask, which `offline` itself never applies. So the shell tool does pass that for those sessions,
+// and only for them.
 export const UNATTENDED_NOTICE =
-  "This unattended run's commands go through Vector's offline sandbox: they reach no TCP or UDP network, not even servers on this computer, and no socket under /tmp or /run, and they can write only in this repository's files, not its Git metadata."
+  "This unattended run's commands go through Vector's offline sandbox. They cannot reach TCP or UDP services outside it, use filesystem Unix sockets, or write to this repository's Git metadata."
 export const UNATTENDED_REFUSAL =
-  "Vector did not run this command. An unattended run's commands run only in Vector's offline sandbox, on Linux with bubblewrap, and it cannot be applied here."
+  "Vector did not run this command. The unattended offline sandbox requires Linux with bubblewrap and socket filtering, and it cannot be applied here or to this command's shell, working folder or checkout."
 
-// What an unattended run's commands keep of the engine's environment: what a build needs to find its tools and speak
-// the user's language, the folders a toolchain is configured with (JAVA_HOME, GOROOT) and Vector's own markers for its
-// children, never a name that reads as a secret, in any case. Everything else stays out: credentials, agent and bus
-// sockets, proxies and loader variables among them. The home folder is read-only in the sandbox, so the caches a check
-// writes go to the sandbox's own empty /tmp.
+// What an unattended run's commands keep of the engine's environment: what a build needs to speak the user's language,
+// the folders a toolchain is configured with (every *_HOME and *_ROOT, such as JAVA_HOME and CARGO_HOME) and Vector's
+// own markers for its children, never a name that reads as a secret, in any case. PATH and HOME are set afresh
+// (unattendedEnvironment). Everything else stays out: credentials, agent and bus sockets, proxies and loader variables
+// among them. The sandbox's private /tmp holds the empty HOME and check caches.
 const UNATTENDED_KEPT = new Set([
-  "PATH",
-  "HOME",
   "USER",
   "LOGNAME",
   "SHELL",
@@ -318,6 +327,7 @@ const UNATTENDED_KEPT = new Set([
   "VECTOR_LOCAL",
   "VECTOR_LOCAL_WEB",
 ])
+const UNATTENDED_HOME = "/tmp/vector-unattended-home"
 const UNATTENDED_CACHES = {
   TMPDIR: "/tmp",
   XDG_CACHE_HOME: "/tmp/.cache",
@@ -325,9 +335,7 @@ const UNATTENDED_CACHES = {
   npm_config_cache: "/tmp/.npm",
   BUN_INSTALL_CACHE_DIR: "/tmp/.bun-cache",
 }
-// Plaintext credential stores in the home folder that SECRETS leaves readable to the shell tool, hidden from an
-// unattended run's commands as well: what such a command reads could leave in the pull request its run opens (Q8).
-// Docker's folder also holds Docker Desktop's socket.
+// Known stores may be symlinks to paths the sandbox still exposes, so it masks those targets too.
 const UNATTENDED_SECRETS = [
   ".git-credentials",
   ".config/git/credentials",
@@ -343,49 +351,94 @@ const UNATTENDED_SECRETS = [
 ]
 
 /**
- * The bubblewrap an unattended session's commands would run in: on Linux only, found as the shell sandbox finds it,
- * and only when root alone can change it (the file and its folder are root's, and nobody else may write either), as the
- * process isolation floor asks of /usr/bin/bwrap. Undefined everywhere else.
+ * The trusted canonical bubblewrap and bootstrap shell paths require a supported Linux syscall ABI.
  */
 export function unattendedBinary(platform: NodeJS.Platform = process.platform) {
-  if (platform !== "linux" || sandboxAvailability(platform).mechanism !== "bubblewrap") return undefined
+  if (platform !== "linux" || !UnattendedSeccomp.supported() || !unattendedBootstrap()) return undefined
   const binary = which("bwrap")
-  return binary !== null && rootOnly(binary) ? binary : undefined
+  return binary === null ? undefined : rootOnly(binary)
+}
+
+export function unattendedBootstrap() {
+  return rootOnly("/bin/sh")
 }
 
 /**
- * An unattended session's command (R-M2): in the offline sandbox whatever VECTOR_SHELL_SANDBOX or Vector Local says,
- * with no TCP or UDP network, not even this computer's, and no host socket under /tmp or /run (a socket file elsewhere
- * that no mount covers stays reachable); writes only in the workspace, which must hold the working folder, and never in
- * its `.git`; the home-directory secrets and the stores above hidden; and the scrubbed environment above. Only
- * bubblewrap qualifies. Windows has no sandbox and seatbelt lets this computer's servers and every socket through, so
- * both are refused, as is anything the sandbox cannot wrap, always with the one fixed message.
+ * An unattended command uses the namespace, the seccomp program, and the descriptor check together. A platform or
+ * command the sandbox cannot wrap gets the same fixed refusal.
  */
 export function unattended(
   input: Omit<Parameters<typeof wrapCommand>[0], "allowNetwork" | "writes">,
 ): Exclude<Offline, { type: "unfiltered" }> {
   const binary = unattendedBinary(input.platform)
-  if (binary === undefined) return { type: "refused", message: UNATTENDED_REFUSAL }
-  // The command's HOME is the home folder whose secrets the profile hides, whatever the engine's environment says now.
-  const home = input.home ?? os.homedir()
-  const metadata = gitMetadata(input.workspaceRoot)
-  const decided = offline({ ...input, home, env: unattendedEnvironment(input.env, home), writes: "workspace" })
+  const bootstrap = unattendedBootstrap()
+  const seccomp = UnattendedSeccomp.filter()
+  if (binary === undefined || bootstrap === undefined || seccomp === undefined)
+    return { type: "refused", message: UNATTENDED_REFUSAL }
+  const home = unattendedHome(input.home ?? os.homedir(), input.workspaceRoot, input.env.PATH)
+  const cwd = absoluteDirectory(input.cwd)
+  if (!home || !cwd || !containsOrSame(cwd, home.workspace) || containsOrSame(bootstrap, home.host))
+    return { type: "refused", message: UNATTENDED_REFUSAL }
+  // The shell keeps the name it is known by (bash run as sh stays in POSIX mode), in its folder's canonical path. That
+  // folder may be one the sandbox replaces with an empty one (NixOS and Guix keep the login shell under
+  // /run/current-system), and where that name, or any link on the way from it, is hidden the shell runs by its own
+  // canonical path, as the bootstrap does. A shell the sandbox hides either way is refused here rather than missing
+  // inside.
+  const named = path.isAbsolute(input.shell)
+    ? path.join(canonical(path.dirname(input.shell)), path.basename(input.shell))
+    : undefined
+  const real = named && canonical(named)
+  if (!named || !real || !fs.statSync(real, { throwIfNoEntry: false })?.isFile() || hiddenInside(real, home))
+    return { type: "refused", message: UNATTENDED_REFUSAL }
+  const shell = visibleChain(named, home) ? named : real
+  const metadata = gitMetadata(home.workspace, home.host, canonical(input.data ?? Global.Path.data))
+  if (metadata === undefined) return { type: "refused", message: UNATTENDED_REFUSAL }
+  // PATH names each folder by its canonical path. NixOS and Guix also reach theirs through /run, which the sandbox
+  // empties, so those the home filter keeps come back by that name too (a script naming /run/current-system/sw/bin/bash
+  // still finds it). A canonical folder under /run already comes back through wrap's runtimeMounts.
+  const runtime = searchFolders(input.env.PATH, ["/run", "/var/run"]).filter((folder) => {
+    const target = canonical(folder)
+    return target !== folder && (!overlaps(target, home.host) || containsOrSame(target, home.workspace))
+  })
+  const decided = offlineCommand(
+    {
+      ...input,
+      shell,
+      cwd,
+      workspaceRoot: home.workspace,
+      home: home.host,
+      env: unattendedEnvironment(input.env, home.path),
+      writes: "workspace",
+    },
+    home.host,
+  )
   if (
-    metadata === undefined ||
     decided.type !== "sandboxed" ||
     decided.wrapped.mechanism !== "bubblewrap" ||
-    decided.wrapped.command !== binary
+    rootOnly(decided.wrapped.command) !== binary
   )
     return { type: "refused", message: UNATTENDED_REFUSAL }
-  // These mounts go after every mount wrapCommand makes, before the data folder turns read-only and the command starts.
+  // These mounts go after every mount wrap makes, before the data folder and the masked home turn read-only (the Git
+  // binds land inside the home's tmpfs, which needs their mount points made first) and the command starts.
   const args = decided.wrapped.args
   const at = args.findIndex((arg) => arg === "--remount-ro" || arg === "--chdir")
-  if (at < 0) return { type: "refused", message: UNATTENDED_REFUSAL }
+  const chdir = args.indexOf("--chdir", at)
+  if (at < 0 || chdir < at || chdir + 2 >= args.length) return { type: "refused", message: UNATTENDED_REFUSAL }
   return {
     ...decided,
     wrapped: {
       ...decided.wrapped,
-      args: [...args.slice(0, at), ...metadata, ...hiddenStores(home), ...args.slice(at)],
+      command: binary,
+      seccomp,
+      args: [
+        ...args.slice(0, at),
+        ...readOnly(runtime),
+        ...metadata,
+        ...hiddenStores(home.host, home.workspace),
+        ...UnattendedSeccomp.args,
+        ...args.slice(at, chdir + 2),
+        ...UnattendedSeccomp.command(bootstrap, args.slice(chdir + 2)),
+      ],
     },
     notice: UNATTENDED_NOTICE,
   }
@@ -393,46 +446,239 @@ export function unattended(
 
 // The checkout's own `.git` sits inside the one folder a command may write, where a command could plant a hook, a
 // config (core.fsmonitor, a filter driver) or another gitdir that the next git outside the sandbox would run. It is
-// bound read-only, a mount point no command can replace (a linked worktree's marker already is, and its gitdir is not
-// writable in workspace mode). A `.git` that is a link cannot be pinned that way, so it is refused (undefined).
-function gitMetadata(workspaceRoot: string) {
+// bound read-only, a mount point no command in the sandbox can replace, and this bind is the only one that pins it.
+// Every job's checkout has one, so a checkout without it is refused (undefined), and so is a marker that is a link or
+// a special file, or a marker file readGitPointer will not read. A marker file is bound from markerCopy, never by its
+// own path, and a linked checkout's own gitdir and shared metadata come back read-only as well (linkedGit). A marker
+// folder is bound by its path: no file tool removes a folder, and inside a sandbox it is a mount point.
+function gitMetadata(workspaceRoot: string, home: string, data: string) {
   const marker = path.join(canonical(workspaceRoot), ".git")
   const info = fs.lstatSync(marker, { throwIfNoEntry: false })
-  if (info === undefined) return []
-  return info.isSymbolicLink() ? undefined : ["--ro-bind", marker, marker]
+  if (info?.isDirectory()) return ["--ro-bind", marker, marker]
+  const text = info?.isFile() ? readGitPointer(marker) : undefined
+  if (text === undefined) return undefined
+  const copy = markerCopy(text)
+  if (!copy || overlaps(copy, path.dirname(marker))) return undefined
+  return ["--ro-bind", copy, marker, ...readOnly(linkedGit(marker, text, home, data))]
 }
 
-function hiddenStores(home: string) {
-  return UNATTENDED_SECRETS.map((entry) => canonical(path.join(canonical(home), entry)))
-    .filter(fs.existsSync)
+// bwrap opens a bind's source again when the sandbox starts. A marker in the writable checkout, swapped for a link to
+// the home folder after these checks, would bind the real home over its mask, so the checked bytes go to a file only
+// Vector writes, named by their digest, and that copy is bound over the marker instead. Its folder is one only this
+// user may enter, made again if a temporary-file cleaner removed it; a copy is written under a draft name and renamed,
+// so it is always whole. Anything that fails returns undefined, and the command is refused.
+const markerFolder = lazy(() => fs.mkdtempSync(path.join(os.tmpdir(), "vector-git-markers-")))
+
+function markerCopy(text: string) {
+  try {
+    const kept = fs.lstatSync(markerFolder(), { throwIfNoEntry: false })
+    if (!kept?.isDirectory() || kept.uid !== process.getuid?.() || (kept.mode & 0o077) !== 0) markerFolder.reset()
+    const file = path.join(markerFolder(), createHash("sha256").update(text).digest("hex"))
+    if (fs.existsSync(file)) return file
+    const draft = `${file}.draft`
+    fs.rmSync(draft, { force: true })
+    fs.writeFileSync(draft, text, { flag: "wx", mode: 0o444 })
+    fs.renameSync(draft, file)
+    return file
+  } catch {
+    return undefined
+  }
+}
+
+// What git reads from a linked checkout's shared folder: objects, refs and the files beside them, never hooks, other
+// checkouts' gitdirs or anything else in the repository's folder.
+const SHARED_GIT = ["objects", "refs", "packed-refs", "reftable", "logs/refs", "config", "HEAD", "shallow", "info"]
+
+/**
+ * A job's linked checkout (Worktree.createUnattended) keeps its gitdir at <common>/worktrees/<name> and shares <common>
+ * with the owner's repository, usually inside the home folder the mask hides, so git there would find no repository.
+ * Read from the files git writes (no git runs on the host, and each pointer through readGitPointer): the marker names
+ * the gitdir, <common> is the folder above its `worktrees`, the gitdir's `commondir` must name that <common>, and its
+ * `gitdir` must name this marker back. That gitdir and the existing SHARED_GIT entries are bound back. Anything
+ * unexpected binds nothing (git then fails inside): a gitdir that is not <common>/worktrees/<name>, a pointer that
+ * names anything else, an entry that is a link (it could name any folder of the home), or a <common> that holds the
+ * home folder or overlaps the checkout, Vector's data folder or a secret.
+ *
+ * What comes back is the repository's whole store, not this job's history alone: the owner's other branches, other
+ * jobs' branches and the stash (which holds any ignored file `git stash --all` saved) are readable inside, as the whole
+ * home was before the mask. Only a separate object store per job would narrow that.
+ */
+function linkedGit(marker: string, text: string, home: string, data: string) {
+  try {
+    const named = text.match(/^gitdir: ([^\n]+)\n?$/)
+    if (!named) return []
+    const gitdir = fs.realpathSync(path.resolve(path.dirname(marker), named[1]))
+    const worktrees = path.dirname(gitdir)
+    const common = path.dirname(worktrees)
+    const secrets = [
+      ...[...SECRETS, ...UNATTENDED_SECRETS].map((entry) => canonical(path.join(home, entry))),
+      ...credentialStorePaths(home, data),
+    ]
+    if (
+      path.basename(worktrees) !== "worktrees" ||
+      !fs.statSync(gitdir).isDirectory() ||
+      containsOrSame(home, common) ||
+      overlaps(common, path.dirname(marker)) ||
+      overlaps(common, data) ||
+      secrets.some((secret) => overlaps(common, secret))
+    )
+      return []
+
+    const back = readGitPointer(path.join(gitdir, "gitdir"))?.trim()
+    if (!back || fs.realpathSync(path.resolve(gitdir, back)) !== marker) return []
+    const parent = readGitPointer(path.join(gitdir, "commondir"))?.trim()
+    if (!parent || fs.realpathSync(path.resolve(gitdir, parent)) !== common) return []
+
+    const entries = [
+      gitdir,
+      ...SHARED_GIT.map((entry) => path.join(common, entry)).filter(
+        (file) => fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined,
+      ),
+    ]
+    if (
+      !["objects", "refs"].every((entry) => entries.includes(path.join(common, entry))) ||
+      entries.some((file) => fs.realpathSync(file) !== file)
+    )
+      return []
+    return entries
+  } catch {
+    return []
+  }
+}
+
+// Git's pointers contain only a path. Refuse special files and keep host-side reads bounded even if one is replaced.
+const GIT_POINTER_BYTES = 16 * 1024
+
+function readGitPointer(file: string) {
+  const entry = fs.lstatSync(file, { throwIfNoEntry: false })
+  if (!entry?.isFile() || entry.nlink !== 1 || entry.size > GIT_POINTER_BYTES) return undefined
+  // Swapped for a link or removed after the lstat, the open fails, and so does the read.
+  const fd = (() => {
+    try {
+      return fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
+    } catch {
+      return undefined
+    }
+  })()
+  if (fd === undefined) return undefined
+  try {
+    const actual = fs.fstatSync(fd)
+    if (
+      !actual.isFile() ||
+      actual.nlink !== 1 ||
+      actual.dev !== entry.dev ||
+      actual.ino !== entry.ino ||
+      actual.size !== entry.size
+    )
+      return undefined
+    const buffer = Buffer.alloc(actual.size + 1)
+    const count = fs.readSync(fd, buffer, 0, buffer.length, 0)
+    return count === actual.size ? buffer.toString("utf8", 0, count) : undefined
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+function overlaps(first: string, second: string) {
+  return containsOrSame(first, second) || containsOrSame(second, first)
+}
+
+function hiddenStores(home: string, workspace: string) {
+  return UNATTENDED_SECRETS.map((entry) => canonical(path.join(home, entry)))
+    .filter((file) => visibleWithPrivateHome(file, home, workspace) && fs.existsSync(file))
     .flatMap((file) => (fs.statSync(file).isDirectory() ? ["--tmpfs", file] : ["--ro-bind", "/dev/null", file]))
 }
 
-function unattendedEnvironment(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+function visibleWithPrivateHome(file: string, home: string, workspace: string) {
+  return !containsOrSame(file, home) || containsOrSame(file, workspace)
+}
+
+// Outside the checkout, an unattended command sees neither the masked home nor the host's /tmp and /run.
+function hiddenInside(file: string, home: { host: string; workspace: string }) {
+  if (containsOrSame(file, home.workspace)) return false
+  return containsOrSame(file, home.host) || ["/tmp", "/run", "/var/run"].some((root) => containsOrSame(file, root))
+}
+
+// Whether exec inside the sandbox reaches `file` by that name: resolved one part at a time, as the kernel does, every
+// path on the way (each link and what it names) must be one the sandbox shows.
+function visibleChain(file: string, home: { host: string; workspace: string }) {
+  const parts = file.split(path.sep).filter(Boolean)
+  let current: string = path.sep
+  let links = 0
+  while (parts.length > 0) {
+    const next = path.join(current, parts.shift()!)
+    const info = fs.lstatSync(next, { throwIfNoEntry: false })
+    if (!info || hiddenInside(next, home) || links > 40) return false
+    if (!info.isSymbolicLink()) {
+      current = next
+      continue
+    }
+    links++
+    const target = fs.readlinkSync(next)
+    parts.unshift(...target.split(path.sep).filter(Boolean))
+    if (path.isAbsolute(target)) current = path.sep
+  }
+  return true
+}
+
+/** Resolve the mask and keep canonical tool paths outside it or inside the authorized checkout. */
+export function unattendedHome(homePath: string, workspacePath: string, searchPath?: string) {
+  const host = absoluteDirectory(homePath)
+  const workspace = absoluteDirectory(workspacePath)
+  if (!host || !workspace || overlaps(host, UNATTENDED_HOME) || containsOrSame(host, workspace)) return undefined
+  const tools = (directories: readonly string[]) =>
+    directories.flatMap((directory) => {
+      const real = absoluteDirectory(directory)
+      return real && (!overlaps(real, host) || containsOrSame(real, workspace)) ? [real] : []
+    })
+  const selected = tools(searchPath?.split(path.delimiter) ?? [])
+  const pathEntries = selected.length ? selected : tools(["/usr/bin", "/bin"])
+  return { host, workspace, path: [...new Set(pathEntries)].join(path.delimiter) }
+}
+
+function absoluteDirectory(directory: string) {
+  if (!path.isAbsolute(directory)) return undefined
+  try {
+    const real = fs.realpathSync(directory)
+    return fs.statSync(real).isDirectory() ? real : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function unattendedEnvironment(env: NodeJS.ProcessEnv, searchPath: string): NodeJS.ProcessEnv {
   const kept = (name: string) =>
     !GithubAgents.SECRET_NAME_PATTERN.test(name) &&
     (UNATTENDED_KEPT.has(name) || name.startsWith("LC_") || /_(?:HOME|ROOT)$/.test(name))
   return {
     ...Object.fromEntries(Object.entries(env).filter(([key, value]) => value !== undefined && kept(key.toUpperCase()))),
-    HOME: home,
+    HOME: UNATTENDED_HOME,
+    PATH: searchPath,
     ...UNATTENDED_CACHES,
   }
 }
 
-// Root's alone: a regular file in a folder, both owned by root and writable by nobody else, so no other user (and
-// nothing their commands run) can put another program in its place.
-function rootOnly(file: string) {
-  if (!fs.existsSync(file)) return false
-  const real = fs.realpathSync(file)
-  const owned = (entry: string) => {
-    const info = fs.statSync(entry, { throwIfNoEntry: false })
-    return info !== undefined && info.uid === 0 && (info.mode & 0o022) === 0
+// Start the canonical file. Every ancestor must also be root-controlled, since a writable ancestor can replace it. A
+// root folder others may write keeps its root-owned entries only with the sticky bit, as on the NixOS and Guix stores.
+// Each check uses lstat. The canonical path has no links, so another user who swaps their own entry in a sticky folder
+// for a link to a root folder shows up as a link or as their own entry, never as the root folder it points to.
+export function rootOnly(file: string) {
+  try {
+    const real = fs.realpathSync(file)
+    const info = fs.lstatSync(real)
+    if (!info.isFile() || info.uid !== 0 || (info.mode & 0o022) !== 0) return undefined
+    for (let directory = path.dirname(real); ; directory = path.dirname(directory)) {
+      const parent = fs.lstatSync(directory)
+      if (!parent.isDirectory() || parent.uid !== 0 || ((parent.mode & 0o022) !== 0 && (parent.mode & 0o1000) === 0))
+        return undefined
+      if (directory === path.dirname(directory)) return real
+    }
+  } catch {
+    return undefined
   }
-  return fs.statSync(real).isFile() && owned(real) && owned(path.dirname(real))
 }
 
-// NOTE: `writes`'s docblock below predates `unattended` above, which passes "workspace" for an unattended session.
-export function wrapCommand(input: {
+type CommandInput = {
   shell: string
   command: string
   cwd: string
@@ -443,15 +689,20 @@ export function wrapCommand(input: {
   home?: string
   data?: string
   /**
-   * "workspace" (the review fix executor's checks, SF-08; the shell tool never passes it): only the workspace is
-   * writable, with no temporary folder, package cache or Git metadata grant, and the working folder must be inside it.
-   * Under bubblewrap, /tmp and /run are also private and empty (so no host socket under them is reachable), Vector's
-   * data folder is an empty read-only folder with the workspace bound back into it, and the command runs with no
-   * capabilities. Under seatbelt only the writes are narrowed: /tmp is the host's, just not writable. Without it, the
-   * policy is the shell tool's, unchanged.
+   * Review checks and unattended commands use "workspace". The working folder must be inside the checkout. Host write
+   * access is limited to the checkout, without grants to host temporary folders, package caches or Git metadata.
+   * Bubblewrap supplies private /tmp and runtime directories, masks Vector's data with a read-only mount and drops
+   * capabilities. Unattended commands also get a fresh HOME under private /tmp. Seatbelt uses the host's /tmp without
+   * granting writes there. When writes is omitted, the normal shell sandbox policy applies.
    */
   writes?: "workspace"
-}): Wrapped {
+}
+
+export function wrapCommand(input: CommandInput): Wrapped {
+  return wrap(input)
+}
+
+function wrap(input: CommandInput, hostHome?: string): Wrapped {
   const platform = input.platform ?? process.platform
 
   // Preserved verbatim from the pre-sandbox shell tool: PowerShell needs an
@@ -501,7 +752,8 @@ export function wrapCommand(input: {
   try {
     const allowNetwork = input.allowNetwork ?? true
     const home = canonical(input.home ?? os.homedir())
-    const git = linkedWorktreeMetadata(input.workspaceRoot)
+    // The unattended caller has already collected its read-only mounts through the bounded Git pointer reader.
+    const git = hostHome === undefined ? linkedWorktreeMetadata(input.workspaceRoot) : { writable: [], readonly: [] }
     const workspace = input.writes === "workspace"
     if (workspace && !containsOrSame(canonical(input.cwd), canonical(input.workspaceRoot)))
       return unwrapped("the working folder is outside the folder the command may write")
@@ -555,9 +807,12 @@ export function wrapCommand(input: {
 
     const bwrap = which("bwrap")
     if (!bwrap) return unwrapped("bubblewrap (bwrap) disappeared from PATH before the command could be wrapped")
-    const hidden = workspace
+    const visible = (file: string) =>
+      hostHome === undefined || visibleWithPrivateHome(file, hostHome, input.workspaceRoot)
+    const data = workspace
       ? privateData(canonical(input.data ?? Global.Path.data), canonical(input.workspaceRoot), home)
       : undefined
+    const hidden = data && visible(data) ? data : undefined
 
     return {
       command: bwrap,
@@ -565,8 +820,9 @@ export function wrapCommand(input: {
         "--die-with-parent",
         // Run as root (a container), bwrap would keep its capabilities, and a command could remount the root writable.
         // No --new-session: bwrap's namespace init must stay in the caller's process group, whose one SIGKILL then
-        // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). The caller starts bwrap
-        // detached, in a session of its own with no controlling terminal, so the command shares no terminal anyway.
+        // reaches it before it has tied its life to the outer bwrap's (fix.ts `execute`). Every caller (review checks,
+        // and the shell tool for its own sandbox, Web access None and unattended commands) starts bwrap detached, in a
+        // session of its own with no controlling terminal, so the command shares no terminal anyway.
         ...(workspace ? ["--cap-drop", "ALL"] : []),
         "--unshare-ipc",
         "--unshare-uts",
@@ -583,6 +839,8 @@ export function wrapCommand(input: {
         "--tmpfs",
         "/tmp",
         ...(workspace ? runtimeMounts(input.env.PATH) : []),
+        // Mask HOME first, then add the approved workspace, even when it lives inside HOME.
+        ...(hostHome ? ["--tmpfs", hostHome, "--dir", UNATTENDED_HOME] : []),
         ...(hidden ? ["--tmpfs", hidden, ...readOnly(searchFolders(input.env.PATH, [hidden]))] : []),
         ...(allowNetwork || workspace || !fs.existsSync(RESOLVER) ? [] : ["--tmpfs", RESOLVER]),
         ...writable.filter(fs.existsSync).flatMap((file) => ["--bind", file, file]),
@@ -592,11 +850,13 @@ export function wrapCommand(input: {
         // plain file (.netrc, .docker/config.json) gets /dev/null bound over it
         // instead: mounting a tmpfs there fails and takes the whole run with it.
         ...denyRead
-          .filter(fs.existsSync)
+          .filter((file) => visible(file) && fs.existsSync(file))
           .flatMap((file) => (fs.statSync(file).isDirectory() ? ["--tmpfs", file] : ["--ro-bind", "/dev/null", file])),
         // Last, once every mount point inside it exists: the data folder's own tmpfs becomes read-only (not the
-        // workspace or the PATH folders bound into it).
+        // workspace or the PATH folders bound into it), and so does the masked home's (not the checkout or the Git
+        // metadata bound into it).
         ...(hidden ? ["--remount-ro", hidden] : []),
+        ...(hostHome ? ["--remount-ro", hostHome] : []),
         "--chdir",
         input.cwd,
         input.shell,

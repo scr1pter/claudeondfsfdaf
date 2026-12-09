@@ -969,6 +969,51 @@ const scenarios: Scenario[] = [
       },
       "status",
     ),
+  // Keep this format replaces the older kept formats with supersededBy; dropped in decoding, the PATCH would answer 200
+  // and change nothing.
+  http.protected
+    .patch("/memory/{memoryID}", "memory.update.supersede")
+    .mutating()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const create = (text: string) =>
+          Effect.gen(function* () {
+            const scenario = http.protected
+              .post("/memory", "memory.update.supersede.fixture")
+              .at(() => ({
+                path: "/memory",
+                headers: ctx.headers(),
+                body: { kind: "preference", text, scope: "repository" },
+              }))
+              .json(200)
+            const result = yield* call(scenario, { ...ctx, state: undefined })
+            yield* scenario.expect(ctx, undefined, result)
+            object(result.body)
+            check(typeof result.body.id === "string", "a memory the user adds should have an id")
+            return result.body.id
+          })
+        return {
+          older: yield* create("Always write research reports as a table"),
+          newer: yield* create("Always write research reports as a memo"),
+        }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/memory/{memoryID}", { memoryID: ctx.state.older }),
+      headers: ctx.headers(),
+      body: { supersededBy: ctx.state.newer },
+    }))
+    .json(
+      200,
+      (body, ctx) => {
+        object(body)
+        check(
+          body.status === "superseded" && body.supersededBy === ctx.state.newer,
+          "supersededBy should reach the memory handler and replace the entry",
+        )
+      },
+      "status",
+    ),
   http.protected
     .delete("/memory/{memoryID}", "memory.remove")
     .mutating()

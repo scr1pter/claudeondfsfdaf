@@ -163,6 +163,80 @@ export function cloudPermissionDetails(request: { permission: string; metadata: 
   return { summary: text("summary"), rows, statements }
 }
 
+const TERMINAL_ACTIONS = new Map([
+  ["read", "Read its output"],
+  ["wait", "Wait for its output"],
+  ["resize", "Resize it"],
+  ["rename", "Rename it"],
+  ["signal", "Send a signal to its program"],
+  ["close", "Close it and end its process"],
+])
+const TERMINAL_SIGNALS = new Map([
+  ["interrupt", "Interrupt its program, as Ctrl+C does"],
+  ["terminate", "Terminate its program"],
+  ["kill", "Kill its program at once"],
+])
+
+/**
+ * A terminal ask as the app's prompt shows it: the terminal by its title, what would be done to it (the signal and the
+ * new title included), and the text and keys exactly as they would be sent, so Allow is never given for input the user
+ * has not seen. With the shell sandbox on, an ask to run outside it shows the command and the engine's reason, not the
+ * bare platform its pattern holds. Every string from the metadata passes sanitizeTerminalText, line by line.
+ *
+ * `always` is what the Always step says an "always" would approve, where the pattern alone does not say it: one for a
+ * terminal the agent did not open covers every action on that terminal, and one for a command outside the sandbox
+ * covers every later command, since its pattern is the platform alone.
+ */
+export function terminalPermissionDetails(request: { permission: string; metadata: Record<string, unknown> }) {
+  const text = (key: string) => {
+    const value = request.metadata[key]
+    return typeof value === "string" ? value.split(/\r?\n/).map(sanitizeTerminalText).join("\n") : undefined
+  }
+  if (request.permission === "unsandboxed_shell" || request.permission === PermissionPolicy.TERMINAL_UNSANDBOXED) {
+    const command = text("command")
+    const reason = text("reason")?.trim()
+    return {
+      title:
+        request.permission === "unsandboxed_shell"
+          ? "Run a command outside the shell sandbox"
+          : "Open a terminal outside the shell sandbox",
+      lines: [...(command !== undefined ? [`$ ${command}`] : []), ...(reason ? [reason] : [])],
+      always:
+        request.permission === "unsandboxed_shell"
+          ? "This will let every later command that cannot be sandboxed run outside the shell sandbox without asking, until Vector is restarted."
+          : undefined,
+    }
+  }
+  if (request.permission !== PermissionPolicy.TERMINAL && request.permission !== PermissionPolicy.TERMINAL_INPUT) return
+  const id = text("id")
+  const title = text("title")?.trim()
+  const terminal = title && id ? `${title} (${id})` : title || id
+  if (request.permission === PermissionPolicy.TERMINAL) {
+    const action = text("action") ?? ""
+    const rename = action === "rename" ? text("rename")?.trim() : undefined
+    const line =
+      (action === "signal" ? TERMINAL_SIGNALS.get(text("signal") ?? "") : undefined) ??
+      (rename ? `Rename it to “${rename}”` : TERMINAL_ACTIONS.get(action))
+    return {
+      title: terminal ? `Use terminal ${terminal}` : "Use a terminal the agent did not open",
+      lines: line ? [line] : [],
+      always: `This will let the agent read, wait on, resize, rename or close ${terminal ? `terminal ${terminal}` : "this terminal"}, and stop the program in it, without asking, until Vector is restarted.`,
+    }
+  }
+  const typed = text("text")
+  const keys = Array.isArray(request.metadata.keys)
+    ? request.metadata.keys.filter((key): key is string => typeof key === "string").map(sanitizeTerminalText)
+    : []
+  return {
+    title: terminal ? `Type in terminal ${terminal}` : "Type in a terminal",
+    lines: [
+      ...(typed === undefined ? [] : typed === "" ? ["Text to type: (an empty line)"] : ["Text to type:", typed]),
+      ...(typed !== undefined && request.metadata.enter === true ? ["Then presses Enter"] : []),
+      ...(keys.length > 0 ? [`Keys to press: ${keys.join(" ")}`] : []),
+    ],
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Workflows (5.I.5): the plan a workflow ask and `/workflow` show, and why an elevated plan always asks. Plan titles,
 // stage names and agents come from a spec a model may have written, so every string passes sanitizeTerminalText.

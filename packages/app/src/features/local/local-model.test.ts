@@ -29,6 +29,7 @@ import {
   SUBTITLE,
   WEB_ACCESS,
   allowChoices,
+  allowHosts,
   allowUpdate,
   blockedNotice,
   offWhy,
@@ -52,6 +53,7 @@ import {
   rolesPatch,
   serverLabels,
   sourceName,
+  suggestAddedRoles,
   suggestRoles,
 } from "./local-model"
 
@@ -201,8 +203,8 @@ describe("the Allow dialog", () => {
     expect(allowChoices(source("embedding-model"), status())).toEqual({ once: true, always: true })
     // The app's own windows download the dictation model, which desktop main decides; an engine grant cannot answer it.
     expect(allowChoices(source("dictation-model"), status())).toEqual({ once: false, always: true })
-    // A manual update check asks each time by itself.
-    expect(allowChoices(source("updates"), status())).toEqual({ once: false, always: true })
+    // A manual update check asks each time by itself, and no allow entry turns automatic checks on.
+    expect(allowChoices(source("updates"), status())).toEqual({ once: false, always: false })
   })
 
   test("under a lock that keeps allow, Always allow is gone and the dialog says the company set it", () => {
@@ -250,6 +252,27 @@ describe("the Allow dialog", () => {
   })
 })
 
+// An allow entry with no hosts covers every host its source reaches (LocalPolicy.allowEntry), and Always allow adds
+// one, so the dialog and Settings never present the registry's usual hosts as the limit.
+describe("where an allowed service may go", () => {
+  test("an entry that names hosts goes only to those", () => {
+    expect(allowHosts(["tools.example.org"], ["x.example"])).toBe("tools.example.org")
+  })
+
+  test("an entry with no hosts covers any host the service reaches, and names the usual ones", () => {
+    expect(allowHosts(undefined, ["github.com", "api.github.com", "vectordev.ai"])).toBe(
+      "Any host it reaches, usually github.com, api.github.com and vectordev.ai",
+    )
+    expect(allowHosts([], source("github").hosts)).toBe(
+      "Any host it reaches, usually github.com, api.github.com and vectordev.ai",
+    )
+  })
+
+  test("a service whose address the user or company sets has no usual hosts to name", () => {
+    expect(allowHosts(undefined, [])).toBe("The addresses set for it")
+  })
+})
+
 describe("Off in Vector Local", () => {
   test("lists every source Vector Local restricts, never one it lets through or one nobody labelled", () => {
     const items = offInLocal(status(), { everywhere: true })
@@ -274,6 +297,11 @@ describe("Off in Vector Local", () => {
     expect(free.why).toBe(
       "Free models provided by Vector sends prompts and context to vectordev.ai and openrouter.ai. Vector Local blocks it because it is outside the servers you listed. It cannot be allowed while Vector Local is on.",
     )
+    // Updates ask first and offer no Allow…, and an entry saved for them before says nothing.
+    const updates = offInLocal(
+      status({ policy: { allow: [{ source: "updates", reason: "Stay current", added_at: 1, added_by: "app" }] } }),
+    ).find((item) => item.source.id === "updates")!
+    expect([updates.state, updates.allowable, updates.allowed]).toEqual(["asks", false, undefined])
     const lsp = offInLocal(status()).find((item) => item.source.id === "lsp-install")!
     expect(lsp.state).toBe("asks")
     expect(lsp.why).toContain("registry.npmjs.org, proxy.golang.org, rubygems.org and 1 more")
@@ -568,6 +596,19 @@ describe("roles and the setup wizard", () => {
   test("titles and summaries take a smaller model only when both fit in this computer's memory", () => {
     expect(suggestRoles([added], 20e9).small).toBe("ollama/llama3.2:1b")
     expect(suggestRoles([added], 10e9).small).toBe("ollama/qwen3:30b")
+  })
+
+  test("the wizard reads this computer's memory for servers found on it, and none for a server elsewhere", async () => {
+    const reads = { count: 0 }
+    const memory = async () => {
+      reads.count++
+      return 20e9
+    }
+    expect((await suggestAddedRoles([added], memory)).small).toBe("ollama/llama3.2:1b")
+    expect(reads.count).toBe(1)
+    const elsewhere = { ...added, server: { ...added.server, class: "your-network" as const } }
+    expect((await suggestAddedRoles([added, elsewhere], memory)).small).toBe("ollama/qwen3:30b")
+    expect(reads.count).toBe(1)
   })
 
   test("roles write to the config keys the agents read, and read back the same", () => {

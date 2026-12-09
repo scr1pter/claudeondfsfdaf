@@ -139,6 +139,20 @@ describe("LocalPolicy.decide matrix", () => {
         expect(decisions(policy, "updates", { manual: true }).internet).toBe(web === "none" ? "block" : "ask")
       })
 
+      test("no allow entry turns automatic update checks on, so their block is not one to allow", () => {
+        const allowed = LocalPolicy.resolve({
+          global: {
+            enabled: true,
+            web,
+            allow: [{ source: "updates", reason: "Stay current", added_at: 1, added_by: "app" }],
+          },
+        })
+        const check = (manual: boolean) =>
+          LocalPolicy.decide(allowed, { purpose: "updates", url: "https://vectordev.ai/", source: "updates", manual })
+        expect([check(false).decision, check(false).allowable]).toEqual(["block", false])
+        expect(check(true).decision).toBe(web === "none" ? "block" : "ask")
+      })
+
       test("downloads ask once unless they come from the list, and None downloads nothing", () => {
         for (const purpose of ["model-download", "tool-download", "plugin", "lsp-install"] as const) {
           expect({ purpose, ...decisions(policy, purpose) }).toEqual({
@@ -212,6 +226,20 @@ describe("LocalPolicy.decide matrix", () => {
     expect(
       LocalPolicy.decide(none, { purpose: "integration", url: "https://github.com/", source: "github" }).decision,
     ).toBe("block")
+  })
+
+  // Lead ruling R1-0 (cl-vector-local): the registry's hosts are the ones a source usually reaches, not a limit, so an
+  // entry with no hosts covers a host the registry does not list, such as a GitHub Enterprise server. The app and the
+  // CLI say so (allowHosts).
+  test("an allow entry without hosts opens its source for any host it reaches", () => {
+    const allow = [{ source: "github", reason: "Pull requests", added_at: 1, added_by: "app" as const }]
+    const policy = LocalPolicy.resolve({ global: { enabled: true, allow } })
+    const url = "https://github.example.com/api/v3"
+    expect(LocalPolicy.decide(policy, { purpose: "integration", url, source: "github" })).toMatchObject({
+      decision: "allow",
+      rule: "allowed-source",
+    })
+    expect(LocalPolicy.decide(policy, { purpose: "integration", url, source: "gitlab" }).decision).toBe("block")
   })
 
   test("a source the registry marks not allowable stays blocked whatever is allowed, unless the company lists its model server", () => {

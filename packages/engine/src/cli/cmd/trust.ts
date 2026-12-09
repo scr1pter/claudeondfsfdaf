@@ -61,9 +61,11 @@ export const TrustCommand = effectCmd({
 
     const { Config } = yield* Effect.promise(() => import("@/config/config"))
     const config = yield* Config.Service
-    if (decision.approve) yield* config.approve()
+    // Config.approve refuses it too, with a defect; this says why.
+    if (decision.approve && (yield* Config.jobCheckout())) return yield* fail(Config.JOB_CHECKOUT_REFUSAL)
+    const approved = decision.approve ? yield* config.approve() : false
 
-    UI.println(formatTrustStatus(yield* config.trust(), decision.approve, Flag.VECTOR_PURE))
+    UI.println(formatTrustStatus(yield* config.trust(), approved, Flag.VECTOR_PURE))
   }),
 })
 

@@ -183,6 +183,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} ที่ยกเลิกการเชื่อมต่อแล้ว",
   "provider.disconnect.toast.disconnected.description": "โมเดล {{provider}} ไม่พร้อมใช้งานอีกต่อไป",
+  "provider.disconnect.toast.keyRemoved.title": "ลบคีย์ {{provider}} ที่บันทึกไว้แล้ว",
+  "provider.disconnect.toast.configured.title": "{{provider}} ถูกตั้งค่าไว้ในไฟล์การกำหนดค่าของคุณ",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}}",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} จะยังอยู่ในรายการตราบที่ไฟล์การกำหนดค่าของคุณมี provider.{{id}} หรือมีการตั้งค่าตัวแปรสภาพแวดล้อมที่ผู้ให้บริการนี้อ่าน เช่น {{env}}",
 
   "model.tag.latest": "ล่าสุด",
   "model.provider.anthropic": "Anthropic",
@@ -548,6 +554,7 @@ export const dict = {
   "terminal.title": "เทอร์มินัล",
   "terminal.title.numbered": "เทอร์มินัล {{number}}",
   "terminal.close": "ปิดเทอร์มินัล",
+  "terminal.createFailed.title": "ไม่สามารถเปิดเทอร์มินัลได้",
   "terminal.agent": "เปิดโดยเอเจนต์",
   "terminal.exited": "จบแล้ว {{code}}",
   "terminal.ended": "จบแล้ว",
@@ -774,7 +781,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Doom Loop",
   "settings.permissions.tool.doom_loop.description": "ตรวจจับการเรียกเครื่องมือซ้ำด้วยข้อมูลนำเข้าเหมือนกัน",
   "settings.permissions.tool.terminal.description":
-    "อ่าน รอ ปรับขนาด หรือปิดเทอร์มินัลที่เอเจนต์ไม่ได้เปิด: ของคุณหรือของเซสชันอื่น",
+    "อ่าน รอ ปรับขนาด เปลี่ยนชื่อ หรือปิดเทอร์มินัลที่เอเจนต์ไม่ได้เปิด ของคุณหรือของเซสชันอื่น หรือหยุดโปรแกรมที่ทำงานอยู่ในนั้น อนุญาตเสมอครอบคลุมทั้งหมดนี้สำหรับเทอร์มินัลนั้น",
   "settings.permissions.tool.terminal_input.description":
     "พิมพ์ข้อความหรือกดปุ่มในเทอร์มินัล ทุกบรรทัดที่ส่งจะถูกตรวจสอบเป็นคำสั่งเชลล์ด้วย",
   "session.permission.terminal.name": "เทอร์มินัล",
@@ -782,9 +789,19 @@ export const dict = {
   "session.permission.terminal.action.wait": "รอเอาต์พุต",
   "session.permission.terminal.action.resize": "ปรับขนาด",
   "session.permission.terminal.action.close": "ปิดและหยุดโปรเซส",
+  "session.permission.terminal.action.rename": "เปลี่ยนชื่อ",
+  "session.permission.terminal.action.signal": "ส่งสัญญาณไปยังโปรแกรม",
+  "session.permission.terminal.rename": "เปลี่ยนชื่อเป็น “{{title}}”",
+  "session.permission.terminal.signal.interrupt": "ขัดจังหวะโปรแกรม เหมือนกด Ctrl+C",
+  "session.permission.terminal.signal.terminate": "สิ้นสุดโปรแกรม",
+  "session.permission.terminal.signal.kill": "บังคับหยุดโปรแกรมทันที",
   "session.permission.terminal.text": "ข้อความที่จะพิมพ์",
   "session.permission.terminal.enter": "จากนั้นกด Enter",
   "session.permission.terminal.keys": "ปุ่มที่จะกด",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "รันคำสั่งเชลล์นอกแซนด์บ็อกซ์ของเชลล์ อนุญาตเสมอจะให้ทุกคำสั่งหลังจากนี้ที่ใส่ในแซนด์บ็อกซ์ไม่ได้รันนอกแซนด์บ็อกซ์โดยไม่ถาม",
+  "settings.permissions.tool.unsandboxed_terminal.description": "เปิดเทอร์มินัลนอกแซนด์บ็อกซ์ของเชลล์ จะถามทุกครั้ง",
+  "session.permission.unsandboxed.command": "คำสั่ง",
 
   "session.delete.failed.title": "ไม่สามารถลบเซสชัน",
   "session.delete.title": "ลบเซสชัน",

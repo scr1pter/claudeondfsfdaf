@@ -79,9 +79,10 @@ export const DialogSelectMcp: Component = () => {
 
   const addServer = async (name: string, config: McpLocalConfig | McpRemoteConfig) => {
     try {
-      await add.mutateAsync({ name, config })
+      const status = await add.mutateAsync({ name, config })
       await sync().mcp.refresh()
-      return true
+      // useMcpAdd shows why the server failed; keep what the user typed so they can correct it.
+      return status?.status !== "failed"
     } catch {
       return false
     }

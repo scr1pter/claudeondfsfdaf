@@ -231,10 +231,14 @@ export function createLinearAdapter(deps: LinearDeps): PlatformAdapter {
           const page = new URL(`https://${EVERYWHERE_PAGE}`)
           page.searchParams.set("job", view.jid)
           const links = [{ label: "Vector job", url: page.href }, ...(current.result?.prUrl ? [{ label: "Draft pull request", url: current.result.prUrl }] : [])]
+          const plan = current.state === "expired" ? linearPlan("waiting", "canceled") : linearPlan("pushing", "completed")
           if (linearObject((await call("session", { id: reference(view.reply).session,
-            input: { plan: linearPlan("pushing", "completed"), addedExternalUrls: links } })).agentSessionUpdate).success !== true) throw new LinearFailure(true)
+            input: { plan, addedExternalUrls: links } })).agentSessionUpdate).success !== true) throw new LinearFailure(true)
         }
-        await activity(view, "resultActivityId", { type: current.outcome === "failed" || current.state === "failed" ? "error" : "response", body: result.text }, { final: true })
+        // EV-25: an Actions job's link arrives after its result was posted, and an activity cannot be posted twice under
+        // one id, so the result with the link is its own activity.
+        const kind = current.route === "actions" && current.result?.prUrl ? "pullRequestActivityId" : "resultActivityId"
+        await activity(view, kind, { type: current.outcome === "failed" || current.state === "failed" ? "error" : "response", body: result.text }, { final: true })
         if (result.privateText && openReply(ctx(), current)?.privateDelivered !== true) {
           if (!deps.privateResult) throw new ApiError(503, "LINEAR_PRIVATE_DELIVERY_UNAVAILABLE", "The private result is held until the owner surface is connected.")
           await assertAuthority(view)

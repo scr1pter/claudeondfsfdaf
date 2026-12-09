@@ -1339,6 +1339,106 @@ function integrationTests() {
     }
   })
 
+  test("EV-30: a ticket's run limit shortens the mint's reservation and deadline; a ticket without one keeps the plan's longest run", async () => {
+    const f = await fixture()
+    try {
+      const jobId = createJobId(f.policy.now)
+      const prepared = await prepareCloudRun({ ...f.trigger, jobId, maxRunSeconds: 1200 }, f.deps)
+      if (!prepared.ok) throw new Error("Fixture could not prepare")
+      const key = `vector:cloud-agents:ticket:${prepared.ticketHash}`
+      expect(JSON.parse(String(await persistentStore(["GET", key])))).toMatchObject({ jobId, maxRunSeconds: 1200 })
+      expect(await prepared.dispatch()).toEqual({ ok: true, dispatchedAt: f.policy.now })
+      expect(JSON.stringify([f.github.state.dispatches, f.github.state.requests])).not.toContain("1200")
+      expect(await peekRunTicket(f.ticket(), await f.botIdentity(), f.binding, f.deps)).toMatchObject({
+        maxRunSeconds: 1200,
+      })
+      const minted = await f.mint({ ticket: f.ticket() })
+      expect(minted.status).toBe(200)
+      // The plan's longest run is 45 minutes; the ticket's 20 minutes win.
+      expect(minted.body.deadline).toBe(f.policy.now + 1200 * 1000)
+      expect((await liveRun(f.account, minted.body.runId))?.deadline).toBe(f.policy.now + 1200 * 1000)
+      // A renewal keeps that deadline.
+      const renewed = await f.mint()
+      expect(renewed.body.deadline).toBe(minted.body.deadline)
+      expect((await f.send("settle", renewed.body.token, { outcome: "changes" })).status).toBe(200)
+
+      // A limit above the plan's longest run never lengthens it, and no limit at all keeps the plan's.
+      for (const [check, limit] of [
+        ["1002", 4 * 3600],
+        ["1003", undefined],
+      ] as const) {
+        f.job(check)
+        const ticket = await prepareCloudRun(
+          limit === undefined ? f.trigger : { ...f.trigger, maxRunSeconds: limit },
+          f.deps,
+        )
+        if (!ticket.ok) throw new Error("Fixture could not prepare")
+        expect(await ticket.dispatch()).toEqual({ ok: true, dispatchedAt: f.policy.now })
+        const run = await f.mint({ ticket: f.ticket() }, { check_run_id: check })
+        expect(run.status).toBe(200)
+        expect(run.body.deadline).toBe(f.policy.now + 45 * 60_000)
+        expect((await f.send("settle", run.body.token, { outcome: "changes" })).status).toBe(200)
+      }
+
+      for (const bad of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN, "60", null])
+        await expect(
+          prepareCloudRun({ ...f.trigger, maxRunSeconds: bad } as unknown as CloudRunTrigger, f.deps),
+        ).rejects.toMatchObject({ statusCode: 400, code: "INVALID_REQUEST" })
+    } finally {
+      await f.close()
+    }
+  })
+
+  test("EV-30: RESERVE refuses a ticket whose run limit was changed after the peek to a null, zero, fraction or text", async () => {
+    for (const bad of [null, 0, 1.5, "1200"]) {
+      const f = await fixture()
+      try {
+        const prepared = await prepareCloudRun({ ...f.trigger, maxRunSeconds: 1200 }, f.deps)
+        if (!prepared.ok) throw new Error("Fixture could not prepare")
+        expect(await prepared.dispatch()).toEqual({ ok: true, dispatchedAt: f.policy.now })
+        const key = `vector:cloud-agents:ticket:${prepared.ticketHash}`
+        const stored = JSON.parse(String(await persistentStore(["GET", key])))
+        f.policy.onStore = async (command) => {
+          if (!reserveCommand(command)) return
+          f.policy.onStore = undefined
+          expect(
+            await persistentStore(["SET", key, JSON.stringify({ ...stored, maxRunSeconds: bad }), "KEEPTTL"]),
+          ).toBe("OK")
+        }
+        expect((await f.mint({ ticket: f.ticket() })).status).toBe(503)
+        expect(await persistentStore(["EXISTS", key])).toBe(1)
+        expect(await persistentStore(["HLEN", liveKey(f.account)])).toBe(0)
+      } finally {
+        await f.close()
+      }
+    }
+  })
+
+  test("EV-30: RESERVE holds no longer than the ticket's own run limit, even when the peek read a longer one", async () => {
+    const f = await fixture()
+    try {
+      const prepared = await prepareCloudRun({ ...f.trigger, maxRunSeconds: 1200 }, f.deps)
+      if (!prepared.ok) throw new Error("Fixture could not prepare")
+      expect(await prepared.dispatch()).toEqual({ ok: true, dispatchedAt: f.policy.now })
+      const key = `vector:cloud-agents:ticket:${prepared.ticketHash}`
+      const stored = JSON.parse(String(await persistentStore(["GET", key])))
+      f.policy.onStore = async (command) => {
+        if (!reserveCommand(command)) return
+        f.policy.onStore = undefined
+        expect(await persistentStore(["SET", key, JSON.stringify({ ...stored, maxRunSeconds: 600 }), "KEEPTTL"])).toBe(
+          "OK",
+        )
+      }
+      const minted = await f.mint({ ticket: f.ticket() })
+      expect(minted.status).toBe(200)
+      expect(minted.body.deadline).toBe(f.policy.now + 600 * 1000)
+      expect((await liveRun(f.account, minted.body.runId))?.deadline).toBe(f.policy.now + 600 * 1000)
+      expect((await f.send("settle", minted.body.token, { outcome: "changes" })).status).toBe(200)
+    } finally {
+      await f.close()
+    }
+  })
+
   test("R-A2: the mint that consumes a ticket tells the start listener once; renewals, later mints and a removed listener tell nobody", async () => {
     const f = await fixture()
     const heard = hear()
@@ -1582,7 +1682,13 @@ function integrationTests() {
       expect(heard.settles).toEqual([
         {
           rid: minted.body.runId,
-          end: { outcome, runUrl: run.runUrl, prUrl: `https://github.com/${run.repository}/pull/${pulls[outcome]}` },
+          // EV-25: a dispatch run's settle also names the branch its publish job pushes to.
+          end: {
+            outcome,
+            runUrl: run.runUrl,
+            prUrl: `https://github.com/${run.repository}/pull/${pulls[outcome]}`,
+            branch: "vector/dispatch-1000-1",
+          },
         },
       ])
       expect(reads).toEqual([runRecordKey(minted.body.runId)])
@@ -1624,7 +1730,11 @@ function integrationTests() {
       const own = (await listCloudRuns(f.account))[0]!.repository!
       expect((await f.send("settle", probe.body.token, { outcome: "changes" })).status).toBe(200)
       await until(() => heard.settles.length === 1)
-      expect(heard.settles[0]!.end).toEqual({ outcome: "changes", runUrl: expect.any(String) })
+      expect(heard.settles[0]!.end).toEqual({
+        outcome: "changes",
+        runUrl: expect.any(String),
+        branch: "vector/dispatch-1000-1",
+      })
       const cases: Array<[unknown, string | undefined]> = [
         [`https://github.com/${own}/pull/12`, `https://github.com/${own}/pull/12`],
         [`https://github.com/${own.toUpperCase()}/pull/13`, `https://github.com/${own}/pull/13`],
@@ -1653,7 +1763,12 @@ function integrationTests() {
         const runUrl = (await listCloudRuns(f.account)).find((run) => run.rid === minted.body.runId)?.runUrl
         expect(heard.settles[index + 1]).toEqual({
           rid: minted.body.runId,
-          end: { outcome: "draft", runUrl, ...(kept === undefined ? {} : { prUrl: kept }) },
+          end: {
+            outcome: "draft",
+            runUrl,
+            branch: "vector/dispatch-1000-1",
+            ...(kept === undefined ? {} : { prUrl: kept }),
+          },
         })
       }
       // Every other field is still refused, before the run token is read.

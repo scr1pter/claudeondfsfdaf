@@ -43,6 +43,8 @@ class FakeContents {
   onKey?: (event: Input) => void
   /** Whether Electron refuses an event, as it does a key code it cannot read. */
   refuses?: (event: Input) => boolean
+  /** Whether a press reaches the page a task after it is sent: input and Vector's scripts reach it by separate ways. */
+  lags = false
   readonly navigationHistory = { canGoBack: () => false, canGoForward: () => false }
   on(event: string, listener: Listener) {
     this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener])
@@ -116,6 +118,9 @@ class FakeContents {
   sendInputEvent(event: Input) {
     if (this.refuses?.(event)) throw new Error("Invalid event object")
     this.inputs.push(event)
+    const pressing = event.type === "mouseDown" || event.type === "mouseUp"
+    if (pressing && this.lags) setTimeout(() => this.press(event), 0)
+    if (pressing && !this.lags) this.press(event)
     if (event.type === "keyDown") this.onKey?.(event)
     if (event.type !== "char" || !event.keyCode) return
     const named: Record<string, string> = { Space: " ", Enter: "\n", Tab: "\t" }
@@ -134,6 +139,17 @@ class FakeContents {
     if (field.getAttribute("contenteditable") !== "true") return
     if (text === "\n") return void field.appendChild(document.createElement("div"))
     ;(field.lastElementChild ?? field).append(text)
+  }
+  /** A press reaches what shows at its point when Chromium dispatches it, and a left button's release clicks there. */
+  press(event: Input) {
+    const at = document.elementFromPoint(event.x ?? 0, event.y ?? 0)
+    const types =
+      event.type === "mouseDown" ? ["mousedown"] : event.button === "left" ? ["mouseup", "click"] : ["mouseup"]
+    for (const type of at ? types : []) {
+      const dispatched = new MouseEvent(type, { bubbles: true, composed: true, detail: event.clickCount })
+      Object.defineProperty(dispatched, "isTrusted", { value: true })
+      at!.dispatchEvent(dispatched)
+    }
   }
 }
 
@@ -199,6 +215,7 @@ beforeEach(() => {
   page.edits.length = 0
   page.onKey = undefined
   page.refuses = undefined
+  page.lags = false
   showAt(() => null)
 })
 
@@ -505,6 +522,34 @@ describe("clicks, hovers and lists", () => {
     expect(clicks).toEqual([])
   })
 
+  test("a double click's second press waits for the first and goes only where it still shows the target", async () => {
+    // A cookie banner's Accept over a consent screen's Allow: the first press takes the banner away, and the second
+    // would land on the Allow, which no check judged.
+    html(`<form><button id="allow">Allow</button></form>
+      <div id="onetrust-banner-sdk"><button id="accept">Accept</button></div>`)
+    for (const id of ["allow", "accept"]) place(byId(id), { left: 20, top: 40, width: 100, height: 30 })
+    const clicks: string[] = []
+    byId("allow").addEventListener("click", () => clicks.push("allow"))
+    byId("accept").addEventListener("click", () => {
+      clicks.push("accept")
+      byId("onetrust-banner-sdk").remove()
+    })
+    showAt(() => document.getElementById("accept") ?? byId("allow"))
+    // The presses reach the page after the script sent behind them has looked.
+    page.lags = true
+    expect(await run({ command: "click", selector: "#accept", clickCount: 2 })).toMatchObject({
+      ok: false,
+      error:
+        "The page changed under #accept after the first press of the double-click, so Vector did not press it again. Check the page again.",
+    })
+    expect(clicks).toEqual(["accept"])
+    expect(page.inputs.map((input) => [input.type, input.clickCount])).toEqual([
+      ["mouseMove", undefined],
+      ["mouseDown", 1],
+      ["mouseUp", 1],
+    ])
+  })
+
   test("hover moves a trusted pointer to the element's centre, by ref or selector", async () => {
     html(`<button id="menu" aria-label="Menu">≡</button>`)
     place(byId("menu"), { left: 0, top: 100, width: 40, height: 20 })
@@ -589,6 +634,77 @@ describe("the page Vector checked is the page it acts on", () => {
     expect(clicks).toEqual([])
     expect((await run({ command: "clickRef", ref: "ref_1", expectLabel: "Pay now" })).ok).toBe(true)
     expect(clicks).toEqual(["Pay now"])
+  })
+})
+
+describe("the element Vector checked is the one it clicks", () => {
+  test("a click held to a cookie banner's mark clicks nothing once the first match is a same-named Accept outside one", async () => {
+    html(`<div id="onetrust-banner-sdk"><button id="onetrust-accept-btn-handler">Accept</button></div>
+      <form><button id="idBtn_Accept">Accept</button></form>`)
+    const clicks: string[] = []
+    byId("idBtn_Accept").addEventListener("click", () => clicks.push("consent"))
+    const selector = "#onetrust-accept-btn-handler, #idBtn_Accept"
+    expect((await run({ command: "inspectDom", selector })).target).toEqual({
+      found: true,
+      label: "Accept",
+      cookieBanner: true,
+    })
+    // The banner goes while the user answers the ask: the selector's first match is now the consent screen's Accept.
+    byId("onetrust-banner-sdk").remove()
+    const expected = { expectLabel: "Accept", expectNames: [], expectCookieBanner: true }
+    expect(await run({ command: "click", selector, ...expected })).toMatchObject({
+      ok: false,
+      error: "The element changed since Vector checked it, so nothing was clicked. Check the page again.",
+    })
+    expect(clicks).toEqual([])
+    // Judged as it is now, it clicks.
+    expect((await run({ command: "click", selector, ...expected, expectCookieBanner: false })).ok).toBe(true)
+    expect(clicks).toEqual(["consent"])
+  })
+
+  test("a click held to the names apart clicks nothing once the first match has the same name in other pieces", async () => {
+    html(`<button class="reply">Ctrl+Enter Reply</button><button class="reply" title="Ctrl+Enter">Reply</button>`)
+    const clicks: string[] = []
+    for (const button of Array.from(document.querySelectorAll(".reply")))
+      button.addEventListener("click", () => clicks.push(button.getAttribute("title") ?? "plain"))
+    expect((await run({ command: "inspectDom", selector: ".reply" })).target).toEqual({
+      found: true,
+      label: "Ctrl+Enter Reply",
+    })
+    document.querySelector(".reply")!.remove()
+    const expected = { expectLabel: "Ctrl+Enter Reply", expectNames: [], expectCookieBanner: false }
+    expect(await run({ command: "click", selector: ".reply", ...expected })).toMatchObject({
+      ok: false,
+      error: "The element changed since Vector checked it, so nothing was clicked. Check the page again.",
+    })
+    expect(clicks).toEqual([])
+    expect(
+      (await run({ command: "click", selector: ".reply", ...expected, expectNames: ["Ctrl+Enter", "Reply"] })).ok,
+    ).toBe(true)
+    expect(clicks).toEqual(["Ctrl+Enter"])
+  })
+})
+
+describe("what a click would press", () => {
+  test("inspectDom names the element the selector matches, each name apart, and whether the page marks it", async () => {
+    html(`<div id="onetrust-banner-sdk"><button id="onetrust-accept-btn-handler">Accept</button></div>
+      <form><button id="allow" class="primary">Allow</button>
+      <button id="comment" title="Ctrl+Enter">Comment</button></form>`)
+    // A selector can name a cookie only to rule one out: what it matches is still the consent screen's Allow.
+    expect((await run({ command: "inspectDom", selector: "button.primary:not([data-cookie])" })).target).toEqual({
+      found: true,
+      label: "Allow",
+    })
+    expect((await run({ command: "inspectDom", selector: "#onetrust-accept-btn-handler" })).target).toEqual({
+      found: true,
+      label: "Accept",
+      cookieBanner: true,
+    })
+    expect((await run({ command: "inspectDom", selector: "#comment" })).target).toEqual({
+      found: true,
+      label: "Ctrl+Enter Comment",
+      names: ["Ctrl+Enter", "Comment"],
+    })
   })
 })
 

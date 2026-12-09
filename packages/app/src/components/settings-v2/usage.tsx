@@ -163,7 +163,10 @@ export const SettingsUsageV2: Component = () => {
     if (response.data) return normalizeUsageSummary(response.data)
     throw new Error(formatServerError(response.error, undefined, "Vector could not load local usage data."))
   })
-  const days = createMemo(() => paddedCalendar(calendar(normalizeUsageSummary(summary()), view())))
+  // Reading a failed resource throws to the nearest error boundary, which is the whole window's. The Switch below
+  // shows the failure, so everything else reads the usage only while it has not failed.
+  const usage = () => (summary.state === "errored" ? undefined : summary())
+  const days = createMemo(() => paddedCalendar(calendar(normalizeUsageSummary(usage()), view())))
   const peak = createMemo(() => Math.max(0, ...days().map((day) => day.tokens)))
 
   return (
@@ -185,7 +188,7 @@ export const SettingsUsageV2: Component = () => {
       <SettingsVectorCodium
         summary={summary.state === "ready" || summary.state === "refreshing" ? summary.latest : undefined}
       />
-      <Show when={summary()?.legacyCodium}>
+      <Show when={usage()?.legacyCodium}>
         <p class="text-12-regular text-text-weak">
           This server combines Codium and own token totals. Update the server to see separate own tokens and daily
           Codium activity. Recorded dollars still cover your own models.

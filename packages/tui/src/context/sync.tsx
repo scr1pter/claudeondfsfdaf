@@ -506,6 +506,17 @@ export const {
           break
         }
 
+        // A server's connection closed, it stopped answering, or its tools changed. The MCP dialog shows this status
+        // and its toggle picks connect or disconnect from it, so it is read again rather than kept from bootstrap.
+        case "mcp.tools.changed": {
+          const workspace = project.workspace.current()
+          void sdk.client.mcp.status({ workspace }).then((x) => setStore("mcp", reconcile(x.data ?? {})))
+          void sdk.client.experimental.resource
+            .list({ workspace })
+            .then((x) => setStore("mcp_resource", reconcile(x.data ?? {})))
+          break
+        }
+
         case "vcs.branch.updated": {
           if (workspace === project.workspace.current()) {
             setStore("vcs", { branch: event.properties.branch })

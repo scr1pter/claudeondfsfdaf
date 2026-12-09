@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { ElectronAPI, WslServersEvent } from "./types"
 import { vercelPreloadApi } from "./cloud-vercel"
+import { returnedBrainPreloadApi } from "./github-agents-returned"
 import type { UpdaterState } from "@vectordevai/app/updater"
 
 const updaterCallbacks = new Set<(state: UpdaterState) => void>()
@@ -25,9 +26,7 @@ const api: ElectronAPI = {
     unbind: (input) => ipcRenderer.invoke("github-agents-unbind", input),
     runs: () => ipcRenderer.invoke("github-agents-runs"),
     previewBrain: (cwd) => ipcRenderer.invoke("github-agents-brain-preview", cwd),
-    returnedArtifacts: (input) => ipcRenderer.invoke("github-agents-returned-artifacts", input),
-    previewReturned: (input) => ipcRenderer.invoke("github-agents-returned-preview", input),
-    importReturned: (input) => ipcRenderer.invoke("github-agents-returned-import", input),
+    ...returnedBrainPreloadApi(ipcRenderer),
   },
   killSidecar: () => ipcRenderer.invoke("kill-sidecar"),
   awaitInitialization: () => ipcRenderer.invoke("await-initialization"),
@@ -86,7 +85,7 @@ const api: ElectronAPI = {
     cancelPairing: () => ipcRenderer.invoke("remote-pair-cancel"),
     unpair: (device) => ipcRenderer.invoke("remote-unpair", device),
     disconnectAll: () => ipcRenderer.invoke("remote-disconnect-all"),
-    isPhoneTurn: (sessionIDs) => ipcRenderer.invoke("remote-phone-turn", sessionIDs),
+    isPhoneTurn: (sessionIDs, review) => ipcRenderer.invoke("remote-phone-turn", sessionIDs, review),
     onChange: (callback) => {
       const handler = (_event: unknown, status: Parameters<typeof callback>[0]) => callback(status)
       ipcRenderer.on("remote-changed", handler)
@@ -95,6 +94,15 @@ const api: ElectronAPI = {
   },
   phoneAlerts: {
     send: (alert) => ipcRenderer.invoke("phone-alert-send", alert),
+  },
+  everywherePreferences: {
+    read: () => ipcRenderer.invoke("everywhere-preferences-read"),
+    update: (input) => ipcRenderer.invoke("everywhere-preferences-update", input),
+    onChange: (callback) => {
+      const handler = () => callback()
+      ipcRenderer.on("everywhere-preferences-changed", handler)
+      return () => ipcRenderer.removeListener("everywhere-preferences-changed", handler)
+    },
   },
   vault: {
     status: () => ipcRenderer.invoke("vault-status"),
@@ -184,6 +192,7 @@ const api: ElectronAPI = {
     clear: (projectPath) => ipcRenderer.invoke("failure-memory-clear", projectPath),
   },
   consumeInitialDeepLinks: () => ipcRenderer.invoke("consume-initial-deep-links"),
+  deepLinksHandled: (urls) => ipcRenderer.send("deep-links-handled", urls),
   getDefaultServerUrl: () => ipcRenderer.invoke("get-default-server-url"),
   setDefaultServerUrl: (url) => ipcRenderer.invoke("set-default-server-url", url),
   getDisplayBackend: () => ipcRenderer.invoke("get-display-backend"),
@@ -373,6 +382,7 @@ const api: ElectronAPI = {
     connections: {
       list: () => ipcRenderer.invoke("cloud-connections-list"),
       connect: (provider) => ipcRenderer.invoke("cloud-connections-connect", provider),
+      cancel: (provider) => ipcRenderer.invoke("cloud-connections-cancel", provider),
       connectWithToken: (provider, token) => ipcRenderer.invoke("cloud-connections-connect-token", provider, token),
       disconnect: (provider) => ipcRenderer.invoke("cloud-connections-disconnect", provider),
     },

@@ -174,6 +174,25 @@ describe("browser report", () => {
     expect(query).toContain("zipcode=94110&page=2")
   })
 
+  test("session ids, one-time tickets and codes are redacted, and a checkout's session_id stays readable (B18)", () => {
+    const text = FenceMatch.plain(
+      formatReport(
+        report({
+          finalUrl:
+            "https://app.example.com/cb?sid=S1&PHPSESSID=S2&jsessionid=S3&ticket=ST-4&otp=555555&oobCode=O6&authCode=A7&SAMLResponse=PHNh&session_id=cs_test_9&state=s1",
+        }),
+      ),
+    )
+    for (const secret of ["S1", "S2", "S3", "ST-4", "555555", "O6", "A7", "PHNh"])
+      expect(text).not.toContain(`=${secret}`)
+    expect(text).toContain("session_id=cs_test_9&state=s1")
+    // Supabase's email-confirm and magic-link links carry a one-time token_hash.
+    const confirm = FenceMatch.plain(
+      formatReport(report({ finalUrl: "http://localhost:3000/auth/confirm?token_hash=pkce_abc&type=magiclink" })),
+    )
+    expect(confirm).toContain("URL: http://localhost:3000/auth/confirm?token_hash=%5BREDACTED%5D&type=magiclink")
+  })
+
   test("read_console shows every entry from the level asked for, oldest first", () => {
     const logged = report({
       console: [

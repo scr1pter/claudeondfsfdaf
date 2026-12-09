@@ -79,6 +79,8 @@ on:
       - api/_lib/model-plan-config.ts
       - api/cloud-agents/mint.ts
       - api/cloud-agents/settle.ts
+      # A48's one-repository App tokens, whose `status` purpose R-C5's status port (github/app-status.ts) writes with.
+      - api/_lib/github-app-server.ts
       # The OIDC verifier the GitHub handoff uses (VE-31, R-A5), with its GitHub helpers and @vector's workflow constants.
       - api/_lib/github-oidc.ts
       - api/_lib/github-http.ts
@@ -104,6 +106,7 @@ on:
       - packages/engine/src/session/unattended-shell.ts
       - packages/engine/src/tool/shell.ts
       - packages/engine/src/tool/shell/sandbox.ts
+      - packages/engine/src/tool/shell/unattended-seccomp.ts
       # Vector Local's everywhere source (EV-15, R-M1), and the settings registry and dialog that the settings page
       # joins (EV-21).
       - packages/core/src/local-mode/sources.ts

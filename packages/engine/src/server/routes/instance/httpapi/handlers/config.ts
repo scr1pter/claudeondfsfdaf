@@ -3,6 +3,8 @@ import { PromptTrust } from "@/config/prompt-trust"
 import { Flag } from "@vectordevai/core/flag/flag"
 import { Provider } from "@/provider/provider"
 import * as InstanceState from "@/effect/instance-state"
+import { InstanceRef } from "@/effect/instance-ref"
+import { InstanceStore } from "@/project/instance-store"
 import { Redaction } from "@vectordevai/core/redaction"
 import { RequestPrincipal } from "@vectordevai/protocol/middleware/authorization"
 import { RequestOwner } from "@vectordevai/server/request-owner"
@@ -10,6 +12,7 @@ import { Effect } from "effect"
 import { omit } from "remeda"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { ServerAuth } from "@/server/auth"
+import { GlobalLifecycle } from "@/server/global-lifecycle"
 import { InstanceHttpApi } from "../api"
 import { ConfigLockedError, PromptTrustApproval } from "../groups/config"
 import { markInstanceForDisposal } from "../lifecycle"
@@ -61,17 +64,50 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         trusted: status.trusted,
         ignored: status.ignored,
         settings: status.settings,
-        // The same rule that refuses a guest's approval below, so the two cannot drift apart.
-        approvable: principal.kind === "owner" || !ServerAuth.isOwnerOnlyRoute("POST", "/config/trust"),
+        // The same rules that refuse an approval below: a guest's, and anyone's in a Vector everywhere job's checkout
+        // (Config.approve), so they cannot drift apart.
+        approvable:
+          !(yield* Config.jobCheckout()) &&
+          (principal.kind === "owner" || !ServerAuth.isOwnerOnlyRoute("POST", "/config/trust")),
       }
     })
 
-    // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect.
+    // Approves what the config was loaded from, then reloads the instance so the trusted config takes effect, once no
+    // work runs there. Settings changed since the status was last read are not approved and nothing reloads: the reply
+    // says untrusted, for the settings as they are now, which the next approval covers. Changed settings approved before
+    // reload as an approval does, and so does every other loaded folder the approval covers.
     const approveTrust = Effect.fn("ConfigHttpApi.approveTrust")(function* () {
       if (Flag.VECTOR_PURE) return yield* new HttpApiError.BadRequest({})
-      yield* configSvc.approve().pipe(Effect.catchDefect(() => Effect.fail(new HttpApiError.BadRequest({}))))
-      yield* markInstanceForDisposal(yield* InstanceState.context)
-      return yield* trust()
+      const approved = yield* configSvc
+        .approve()
+        .pipe(Effect.catchDefect(() => Effect.fail(new HttpApiError.BadRequest({}))))
+      const status = yield* trust()
+      if (!approved) return status
+      const ctx = yield* InstanceState.context
+      yield* markInstanceForDisposal(ctx, { idle: true })
+      // Other folders of the workspace, such as a session in a subfolder of the repository, share the approval but loaded
+      // their settings untrusted too. They reload as this one does: each now reports trusted, so no client offers them
+      // the approval that would.
+      const store = yield* InstanceStore.Service
+      yield* Effect.forEach(
+        (yield* store.loaded()).filter((other) => other.directory !== ctx.directory),
+        (other) =>
+          configSvc.trust().pipe(
+            Effect.provideService(InstanceRef, other),
+            // A folder whose status cannot be read keeps what it loaded, rather than failing the approval just recorded.
+            Effect.catchDefect(() => Effect.succeed(undefined)),
+            Effect.flatMap((covered) =>
+              covered?.workspace === status.workspace && covered.trusted && covered.ignored
+                ? markInstanceForDisposal(other, { idle: true })
+                : Effect.void,
+            ),
+          ),
+        { discard: true },
+      )
+      // The reply goes out before the reload. An idle folder reloads with the trusted settings right after it; a busy one
+      // keeps ignoring them until its work ends, which the reply says.
+      if (yield* GlobalLifecycle.working(ctx)) return status
+      return { ...status, ignored: false }
     })
 
     // Held prompt files are the owner's own paths, and approving them loads what an agent may have written, so neither is
@@ -98,7 +134,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
         shown: ctx.payload.files,
       })
       if (result.refused) return yield* new HttpApiError.Conflict({})
-      yield* markInstanceForDisposal(yield* InstanceState.context)
+      yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
       return { approved: result.approved.length }
     })
 

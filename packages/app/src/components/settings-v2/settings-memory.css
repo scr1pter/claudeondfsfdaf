@@ -576,7 +576,7 @@ button.settings-memory-doc-title:hover {
   margin: 0 0 10px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--vx-line);
+  background: var(--vx-track);
 }
 
 .settings-memory-progress > span {

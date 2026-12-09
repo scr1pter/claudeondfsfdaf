@@ -166,6 +166,8 @@ test("the copy says both checks are opt-in, off by default and cost extra model 
   )
   expect(docs).toContain("Greetings, questions, plan mode before you approve the plan, subagents,")
   expect(docs).toContain("It is off by default and appears once Vectorscope local reviews are turned on.")
+  // The engine offers the setting only on Linux, where the review can read the checkout.
+  expect(docs).toContain("For now it is offered only on Linux.")
   expect(docs).toContain("It covers all uncommitted changes in the repository, your own included")
   expect(docs).toContain("Each review costs extra model calls.")
   // The cap is the run's remaining spend limit up to $2, and $0.50 only when the run has no limit, in the words the

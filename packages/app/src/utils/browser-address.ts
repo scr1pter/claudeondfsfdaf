@@ -1,5 +1,8 @@
-const LOCAL_HOST = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/.*)?$/i
-const IPV4_HOST = /^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:\/.*)?$/
+// Dev servers on these hosts usually serve plain http, and the preview has no https-to-http fallback. Names under
+// .localhost, .local (mDNS) and .test (reserved for testing) never resolve to a public site.
+const LOCAL_HOST =
+  /^(localhost|(?:[a-z0-9-]+\.)+(?:localhost|local|test)|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:[/?#].*)?$/i
+const IPV4_HOST = /^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:[/?#].*)?$/
 const DOMAIN_HOST = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#].*)?$/i
 
 export function resolveBrowserAddress(value: string) {

@@ -2,6 +2,7 @@ export * as ConfigProviderPlugin from "./provider"
 
 import { define } from "../../plugin/internal"
 import { Effect } from "effect"
+import { Catalog } from "../../catalog"
 import { Config } from "../../config"
 import { ModelV2 } from "../../model"
 import { ProviderV2 } from "../../provider"
@@ -11,6 +12,7 @@ export const Plugin = define({
   id: "config-provider",
   effect: Effect.fn(function* (ctx) {
     const config = yield* Config.Service
+    const catalogs = yield* Catalog.Service
     yield* ctx.integration.transform(
       Effect.fn(function* (integrations) {
         const files = (yield* config.entries()).filter(
@@ -129,6 +131,23 @@ export const Plugin = define({
                 if (config.limit !== undefined) model.limit = { ...model.limit, ...config.limit }
               })
             }
+          }
+        }
+      }),
+    )
+
+    // Every provider the transform above loaded is listed with or without a key, as V1 lists it: a local server such
+    // as LM Studio's needs none, though it shares a built-in integration's ID. The plugin API has no way to say so, so
+    // this runs on the catalog itself, straight after that transform.
+    yield* catalogs.transform(
+      Effect.fn(function* (catalog) {
+        const files = (yield* config.entries()).filter(
+          (entry): entry is Config.Document => entry.type === "document" && config.executable?.(entry) !== false,
+        )
+        for (const file of files) {
+          for (const [id, item] of Object.entries(file.info.providers ?? {})) {
+            if (config.scope?.(file) === "project" && !ConfigProvider.endpointsAllowed(item)) continue
+            catalog.provider.configure(ProviderV2.ID.make(id))
           }
         }
       }),

@@ -18,6 +18,7 @@ import {
 import vectorMark from "../../assets/vector-mark.webp"
 import { vectorAccountClient } from "../../lib/account-client"
 import {
+  cloudPermissionReply,
   cloudWorkspaceLocation,
   cloudWorkspacePath,
   cloudWorkspacesClient,
@@ -442,12 +443,14 @@ export function CloudWorkspaces() {
 
   const replyPermission = async (id: string, reply: "once" | "reject") => {
     if (!client || !workspaceId || action) return
+    const permission = permissions.find((item) => item.id === id && item.sessionID === sessionId)
+    if (!permission) return
+    const body = cloudPermissionReply(permission, reply)
+    if (!body) return
     setAction(`permission:${id}`)
     setError("")
     try {
-      const confirmed = await client.engine(workspaceId, `/permission/${encodeURIComponent(id)}/reply`, "POST", {
-        reply,
-      })
+      const confirmed = await client.engine(workspaceId, `/permission/${encodeURIComponent(id)}/reply`, "POST", body)
       if (confirmed !== true)
         throw new Error("Vector could not confirm your approval response. Refresh before trying again.")
       setPermissions((current) => current.filter((item) => item.id !== id))
@@ -704,7 +707,7 @@ export function CloudWorkspaces() {
                       <p className="cw-muted cw-padding">
                         {workspace.state === "running"
                           ? "Your saved chats will appear here."
-                          : "Start the workspace to open its chats."}
+                          : idleWorkspace(workspace.state).chats}
                       </p>
                     )}
                   </div>
@@ -860,7 +863,7 @@ export function CloudWorkspaces() {
                             Pause
                           </button>
                         ) : (
-                          workspace.state !== "creating" && (
+                          idleWorkspace(workspace.state).start && (
                             <button
                               className="cw-primary"
                               type="button"
@@ -985,18 +988,8 @@ export function CloudWorkspaces() {
                     {workspace.state !== "running" ? (
                       <div className="cw-empty">
                         <Cloud size={30} />
-                        <h2>
-                          {workspace.state === "creating"
-                            ? "Preparing your workspace…"
-                            : workspace.state === "stopped"
-                              ? "Your workspace is paused."
-                              : "The workspace needs attention."}
-                        </h2>
-                        <p>
-                          {workspace.state === "creating"
-                            ? "Your repository is being prepared. This page will update when it is ready."
-                            : "Start the workspace to load its saved chats and continue coding."}
-                        </p>
+                        <h2>{idleWorkspace(workspace.state).heading}</h2>
+                        <p>{idleWorkspace(workspace.state).detail}</p>
                       </div>
                     ) : (
                       <>
@@ -1040,7 +1033,8 @@ export function CloudWorkspaces() {
                             .map((item) => (
                               <section key={item.id} className="cw-approval">
                                 <span className="cw-eyebrow">Approval needed</span>
-                                <h3>Allow {item.permission}?</h3>
+                                <h3>{item.connectWrite ? "Allow this Connect write?" : `Allow ${item.permission}?`}</h3>
+                                {item.connectWrite && <p>{item.connectWrite.description}</p>}
                                 <ul>
                                   {item.patterns.map((pattern, index) => (
                                     <li key={index}>
@@ -1048,7 +1042,16 @@ export function CloudWorkspaces() {
                                     </li>
                                   ))}
                                 </ul>
-                                <p>Allow applies to this request once.</p>
+                                {item.connectWrite?.diff && (
+                                  <pre className="cw-diff" aria-label="Patch preview">
+                                    {item.connectWrite.diff}
+                                  </pre>
+                                )}
+                                <p>
+                                  {cloudPermissionReply(item, "once")
+                                    ? "Allow applies to this request once."
+                                    : "This approval can only be denied here."}
+                                </p>
                                 <div>
                                   <button
                                     type="button"
@@ -1061,7 +1064,7 @@ export function CloudWorkspaces() {
                                   <button
                                     type="button"
                                     className="cw-primary"
-                                    disabled={Boolean(action)}
+                                    disabled={Boolean(action) || !cloudPermissionReply(item, "once")}
                                     onClick={() => replyPermission(item.id, "once")}
                                   >
                                     Allow once
@@ -1335,6 +1338,33 @@ function Question(props: {
       </div>
     </form>
   )
+}
+
+/**
+ * What a workspace that is not running shows, and whether it offers Start. The host refuses to start a workspace whose
+ * setup failed ("error"): deleting it and creating a new one is the only way on, so that is what the console says.
+ */
+export function idleWorkspace(state: CloudWorkspace["state"]) {
+  if (state === "error")
+    return {
+      start: false,
+      heading: "Setup did not finish.",
+      detail: "Delete this workspace and create a new one.",
+      chats: "Delete this workspace and create a new one.",
+    }
+  if (state === "creating")
+    return {
+      start: false,
+      heading: "Preparing your workspace…",
+      detail: "Your repository is being prepared. This page will update when it is ready.",
+      chats: "Start the workspace to open its chats.",
+    }
+  return {
+    start: true,
+    heading: "Your workspace is paused.",
+    detail: "Start the workspace to load its saved chats and continue coding.",
+    chats: "Start the workspace to open its chats.",
+  }
 }
 
 function modelKey(model?: CloudModel) {
