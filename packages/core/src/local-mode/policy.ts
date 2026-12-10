@@ -323,7 +323,8 @@ export function decide(policy: LocalMode.Policy, request: Request): Verdict {
     if (offline) return verdict("block", "web-none", "Web access is set to None, so Vector does not check for updates.")
     if (request.manual)
       return verdict("ask", "manual-check", "You asked to check for updates; Vector asks before it does.")
-    return verdict("block", "automatic-update", "Vector Local turns off automatic update checks.", true)
+    // No allow entry turns automatic checks back on, so this block is not one the user can allow.
+    return verdict("block", "automatic-update", "Vector Local turns off automatic update checks.")
   }
 
   if (DOWNLOADS.has(request.purpose)) {

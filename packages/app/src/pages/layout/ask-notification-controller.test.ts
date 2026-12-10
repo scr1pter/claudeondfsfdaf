@@ -127,6 +127,25 @@ test("preferences suppress OS alerts while replies and close dismiss the real in
   expect(fake.state.dismissed).toEqual([1, 2])
 })
 
+test("Enable notifications off silences permission asks as well, whatever the older permissions switch says", async () => {
+  // Settings shows one switch for "when the agent finishes or needs input" (notifications.agent). The permissions
+  // preference keeps its default of on and has no control in Settings, so it must not raise an OS notification alone.
+  const fake = fixture()
+  fake.state.preferences = { agent: false, permissions: true, permissionSound: false }
+  await fake.controller.observe(permission("per_bash_muted", "bash"))
+  fake.state.now += 5001
+  await fake.controller.observe(question("que_muted_too"))
+  expect(fake.state.notifications).toEqual([])
+  // A permissions preference turned off earlier still silences permission asks alone.
+  fake.state.preferences = { agent: true, permissions: false, permissionSound: false }
+  fake.state.now += 5001
+  await fake.controller.observe(permission("per_bash_off", "bash"))
+  fake.state.now += 5001
+  await fake.controller.observe(question("que_on"))
+  expect(fake.state.notifications.map((item) => item.title)).toEqual(["question"])
+  fake.controller.close()
+})
+
 test("the five-second cooldown is shared by ask kinds within one conversation and keeps other directories independent", async () => {
   const fake = fixture()
   await fake.controller.observe(question("que_first"))

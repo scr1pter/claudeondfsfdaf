@@ -137,34 +137,40 @@ const layer = Layer.effectDiscard(
               const strict = { first: yield* afterWeb(input.url, context.sessionID) }
               // Whether a hop reached the user's own computer or network, with the user's approval.
               const reached = { private: false }
+              // The time limit is the site's: it stands still while the person answers an ask.
+              const clock = WebFetchRequest.timer(Duration.seconds(input.timeout ?? DEFAULT_TIMEOUT_SECONDS))
               const { body, contentType } = yield* Effect.gen(function* () {
                 const response = yield* WebFetchRequest.execute(http, request(input.url, input.format), {
                   authorize: (url) => {
                     const after = strict.first
                     strict.first = false
-                    return permission.assert({
-                      action: name,
-                      resources: [after ? `${PermissionPolicy.AFTER_WEB}${url}` : url],
-                      save: after ? [] : siteAlways(url),
-                      metadata: { ...input, url, ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}) },
-                      sessionID: context.sessionID,
-                      agent: context.agent,
-                      source: { type: "tool", messageID: context.assistantMessageID, callID: context.toolCallID },
-                    })
+                    return clock.pause(
+                      permission.assert({
+                        action: name,
+                        resources: [after ? `${PermissionPolicy.AFTER_WEB}${url}` : url],
+                        save: after ? [] : siteAlways(url),
+                        metadata: { ...input, url, ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}) },
+                        sessionID: context.sessionID,
+                        agent: context.agent,
+                        source: { type: "tool", messageID: context.assistantMessageID, callID: context.toolCallID },
+                      }),
+                    )
                   },
                   // A dev server, an intranet page or a cloud metadata address is reached only with its own
                   // approval, since a model reading a hostile page could otherwise be steered into the user's network.
                   authorizePrivate: (url) =>
-                    permission
-                      .assert({
-                        action: "private_network",
-                        resources: [new URL(url).origin],
-                        save: [new URL(url).origin],
-                        metadata: { url },
-                        sessionID: context.sessionID,
-                        agent: context.agent,
-                        source: { type: "tool", messageID: context.assistantMessageID, callID: context.toolCallID },
-                      })
+                    clock
+                      .pause(
+                        permission.assert({
+                          action: "private_network",
+                          resources: [new URL(url).origin],
+                          save: [new URL(url).origin],
+                          metadata: { url },
+                          sessionID: context.sessionID,
+                          agent: context.agent,
+                          source: { type: "tool", messageID: context.assistantMessageID, callID: context.toolCallID },
+                        }),
+                      )
                       .pipe(
                         Effect.andThen(
                           Effect.sync(() => {
@@ -182,10 +188,7 @@ const layer = Layer.effectDiscard(
                 return { body: yield* collectBody(response), contentType }
               }).pipe(
                 Effect.scoped,
-                Effect.timeoutOrElse({
-                  duration: Duration.seconds(input.timeout ?? DEFAULT_TIMEOUT_SECONDS),
-                  orElse: () => Effect.fail(new Error("Request timed out")),
-                }),
+                clock.limit(() => Effect.fail(new Error("Request timed out"))),
                 EgressHttpClient.labelled("webfetch"),
               )
               const content = new TextDecoder().decode(body)

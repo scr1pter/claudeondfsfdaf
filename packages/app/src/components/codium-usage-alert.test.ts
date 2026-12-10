@@ -53,7 +53,7 @@ const off = { desktop: false, phone: false }
  * `sendPhoneAlert` over a fake phone sender, so `phone` holds what `platform.phoneAlerts.send` was handed. `quiet` is
  * the quiet hours `sendPhoneAlert` reads at each send.
  */
-function app(fails: boolean[] = []) {
+function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
   const phone: PhoneAlert[] = []
   const desktop: {
     title: string
@@ -70,7 +70,14 @@ function app(fails: boolean[] = []) {
       desktop.push({ title, description, href, options, delivered: !failed })
       if (failed) throw new Error("The notification was not shown")
     },
-    phoneAlerts: { send: async (alert: PhoneAlert) => void phone.push(alert) },
+    // As the desktop's main process answers: a send it could not make resolves `{ sent: false }` (remote-notify.ts).
+    phoneAlerts: {
+      send: async (alert: PhoneAlert) => {
+        if (phoneFails.shift()) return { sent: false as const, reason: "failed" as const }
+        phone.push(alert)
+        return { sent: true as const }
+      },
+    },
     vectorAccount: { codium: async () => listed },
   } satisfies Pick<Platform, "notify" | "phoneAlerts"> & { vectorAccount: Pick<VectorAccountPlatform, "codium"> }
   return {
@@ -144,6 +151,18 @@ describe("the Codium 80% usage alert", () => {
     await shown.read(status(0.18))
     expect(shown.phone).toEqual([])
     expect(shown.desktop).toHaveLength(1)
+  })
+
+  test("a phone alert the computer could not send goes at a later read while the desktop notification keeps failing", async () => {
+    const card = app([true, true], [true])
+    await card.read(status(0.19))
+    expect(card.phone).toEqual([])
+    await card.read(status(0.18))
+    expect(card.phone).toEqual([{ event: "usage", title: PHONE_TITLE }])
+    await card.read(status(0.17))
+    await card.read(status(0.16))
+    expect(card.phone).toHaveLength(1)
+    expect(card.desktop.map((call) => call.delivered)).toEqual([false, false, true])
   })
 
   test("desktop only: a failed notification is tried at the next read, and one that was shown is not repeated", async () => {

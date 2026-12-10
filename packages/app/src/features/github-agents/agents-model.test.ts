@@ -31,9 +31,23 @@ const status = (patch: Partial<AgentsStatus> = {}): AgentsStatus => ({
 describe("GitHub agents view", () => {
   test("own-key setup and schedules stay available without any paid entitlement or listing", () => {
     const free = agentsView(status())
-    expect(free).toEqual({ kind: "ready", ownKey: true, codium: false, scheduled: true, noSecret: false })
+    expect(free).toEqual({ kind: "ready", ownKey: true, codium: false, scheduled: true, noSecret: false, setup: true })
     expect(agentsView(status({ workflow: "missing" })).ownKey).toBe(true)
     expect(agentsView(undefined).ownKey).toBe(true)
+  })
+
+  // The desktop passes its own version as the CLI the workflow installs, and the builder refuses one below the floor
+  // (GithubAgents.MIN_AGENTS_CLI), so until a CLI at the floor ships, Preview could only fail. Status says so up front.
+  test("setup is offered only when this build can write the workflow", () => {
+    expect(agentsView(status({ workflow: "missing", setupAvailable: false }))).toMatchObject({
+      kind: "setup",
+      setup: false,
+    })
+    expect(agentsView(status({ setupAvailable: false }))).toMatchObject({ kind: "ready", setup: false })
+    expect(agentsView(status({ workflow: "missing", setupAvailable: true })).setup).toBe(true)
+    // A desktop from before the field answers without it, and its setup stays as it was.
+    expect(agentsView(status({ workflow: "missing" })).setup).toBe(true)
+    expect(agentsView(undefined).setup).toBe(true)
   })
 
   test("missing listing and child flags without the parent fail closed", () => {
@@ -46,6 +60,7 @@ describe("GitHub agents view", () => {
       codium: false,
       scheduled: false,
       noSecret: false,
+      setup: true,
     })
     expect(agentsView({ ...codium, listed: undefined as unknown as AgentsStatus["listed"] }).codium).toBe(false)
   })

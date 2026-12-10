@@ -44,6 +44,7 @@ import { BrainSchema } from "@vectordevai/core/brain/schema"
 import { Locale } from "../../util/locale"
 import { getSessionContext } from "../../util/session-context"
 import { errorMessage } from "../../util/error"
+import { showSessionErrorOnce } from "@vectordevai/core/util/session-error-once"
 import { formatDuration } from "../../util/format"
 import { createColors, createFrames } from "../../ui/spinner"
 import { useDialog } from "../../ui/dialog"
@@ -1155,6 +1156,8 @@ export function Prompt(props: PromptProps) {
           { throwOnError: true },
         )
         .catch((error) => {
+          // A prompt the engine refused is also the session's error, which the notifications show.
+          if (!showSessionErrorOnce("reply", sessionID, errorMessage(error))) return
           toast.show({
             title: "Failed to send prompt",
             message: errorMessage(error),

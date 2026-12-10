@@ -2,6 +2,15 @@ import type { Config } from "@vectordevai/sdk/v2/client"
 
 export type VectorScopeSettings = { model: string; variant: string; disabled: boolean }
 
+// What the card governs. agent.vectorscope is read only for the reviews the VectorScope service runs itself
+// (ReviewModel.resolveReviewModel with the VectorScope identity): Local reviews, Code review after each task and
+// connected reviews. The Pull requests review and `vector review` resolve the Review subagent's model and run with
+// VectorScope off, so the copy says so rather than promising to cover every VectorScope-named review.
+export const VECTORSCOPE_CARD_DESCRIPTION =
+  "Choose the model for the reviews VectorScope runs itself, such as Local reviews and Code review after each task. Pull request reviews and the vector review command use the Review subagent's model instead."
+export const VECTORSCOPE_ENABLE_DESCRIPTION =
+  "Turning reviews off stops new reviews that VectorScope runs itself. Pull request reviews and vector review still run, on the Review subagent's model."
+
 export function readVectorScope(config: Config | undefined): VectorScopeSettings | undefined {
   if (!config) return
   const entry = config.agent?.vectorscope

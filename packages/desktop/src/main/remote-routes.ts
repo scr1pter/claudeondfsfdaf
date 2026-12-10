@@ -736,25 +736,36 @@ function reviewKey(target: NonNullable<ReturnType<typeof reviewTarget>>) {
   return `connect-review:vectorscope:review:${JSON.stringify(target)}`
 }
 
-/** The project list as the phone sees it: ids, names and folders, without the global project. */
+/**
+ * The project list as the phone sees it: ids, names and folders, without the global project, the one opened most
+ * recently first. The engine answers in the order its rows were first saved, and the phone reads only the first few
+ * (each read loads that folder here), so the projects in use now come first.
+ */
 function publicProjects(body: unknown) {
   if (!Array.isArray(body)) return []
-  return body.flatMap((item) => {
-    if (!item || typeof item !== "object") return []
-    const project = item as Record<string, unknown>
-    if (typeof project.id !== "string" || typeof project.worktree !== "string" || project.worktree === "/") return []
-    const sandboxes = Array.isArray(project.sandboxes)
-      ? project.sandboxes.filter((value): value is string => typeof value === "string")
-      : []
-    return [
-      {
-        id: project.id,
-        worktree: project.worktree,
-        ...(typeof project.name === "string" ? { name: project.name } : {}),
-        sandboxes,
-      },
-    ]
-  })
+  return body
+    .flatMap((item) => {
+      if (!item || typeof item !== "object") return []
+      const project = item as Record<string, unknown>
+      if (typeof project.id !== "string" || typeof project.worktree !== "string" || project.worktree === "/") return []
+      const sandboxes = Array.isArray(project.sandboxes)
+        ? project.sandboxes.filter((value): value is string => typeof value === "string")
+        : []
+      const time = project.time && typeof project.time === "object" ? (project.time as Record<string, unknown>) : {}
+      return [
+        {
+          opened: typeof time.updated === "number" ? time.updated : 0,
+          project: {
+            id: project.id,
+            worktree: project.worktree,
+            ...(typeof project.name === "string" ? { name: project.name } : {}),
+            sandboxes,
+          },
+        },
+      ]
+    })
+    .toSorted((a, b) => b.opened - a.opened)
+    .map((item) => item.project)
 }
 
 /** The directories a phone may name: each project's worktree and sandboxes, never "/". */

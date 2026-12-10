@@ -464,6 +464,8 @@ function make(
       const source = fetched.some((file) => file.source === "mirror") ? ("mirror" as const) : ("huggingface" as const)
       yield* settle(model, variant, fetched, source)
     }).pipe(
+      // The files and their redirects are one download, so one Allow once lets them all through.
+      EgressHttpClient.download("embedding-model"),
       Effect.tapError((error) => Effect.sync(() => (state.error = error.message))),
       Effect.ensuring(Effect.sync(() => (state.phase = { type: "idle" }))),
       Effect.ensuring(changed()),
@@ -858,7 +860,9 @@ function make(
       floor: found.model.floor,
       dims: found.model.dims,
       paused: (yield* disk()).settings.paused === true,
-      ...(background && background.length === found.model.dims ? { background: backgrounds(found.key, background) } : {}),
+      ...(background && background.length === found.model.dims
+        ? { background: backgrounds(found.key, background) }
+        : {}),
     }
   })
 

@@ -74,13 +74,12 @@ export const ApplyPatchTool = Tool.define(
         additions: number
         deletions: number
         bom: boolean
-        hunk: Patch.Hunk
+        // The Update File sections for this file, applied in order: to the file as it is, or after an Add File.
+        sections: Array<Extract<Patch.Hunk, { type: "update" }>>
         // The file, and the move target, as they were when the patch was checked.
         before?: FileState.Observed
         target?: FileState.Observed
       }> = []
-
-      let totalDiff = ""
 
       const check = (file: string, now: FileState.Observed | undefined, kind: FileState.Kind) =>
         FileState.verify({
@@ -101,25 +100,60 @@ export const ApplyPatchTool = Tool.define(
         }
         return { additions, deletions }
       }
-      // An update's new text, worked out on the file as it is.
+      // Update sections' new text, each worked out on the text the one before it left.
       const derive = Effect.fnUntraced(function* (
         filePath: string,
-        hunk: Extract<Patch.Hunk, { type: "update" }>,
-        current: FileState.Observed,
+        sections: Array<Extract<Patch.Hunk, { type: "update" }>>,
+        source: { text: string; bom: boolean },
       ) {
-        const source = Bom.decode(current.bytes)
         try {
-          const fileUpdate = Patch.deriveNewContentsFromChunks(filePath, hunk.chunks, Bom.join(source.text, source.bom))
-          return { oldContent: source.text, newContent: fileUpdate.content, bom: fileUpdate.bom }
+          return sections.reduce((current, section) => {
+            const next = Patch.deriveNewContentsFromChunks(
+              filePath,
+              section.chunks,
+              Bom.join(current.text, current.bom),
+            )
+            return { text: next.content, bom: next.bom }
+          }, source)
         } catch (error) {
           return yield* Effect.fail(new Error(`apply_patch verification failed: ${error}`))
         }
       })
+      const refresh = (change: (typeof fileChanges)[number]) => {
+        change.diff = trimDiff(
+          createTwoFilesPatch(change.filePath, change.filePath, change.oldContent, change.newContent),
+        )
+        Object.assign(change, count(change.oldContent, change.newContent))
+      }
+      // Where each file stands after the sections so far, by lock key: the change that leaves it in place, or gone.
+      const touched = new Map<string, (typeof fileChanges)[number] | "gone">()
+      const changedEarlier = (file: string) =>
+        Effect.fail(
+          new Error(
+            `apply_patch verification failed: ${file} was changed earlier in this patch. Only an Update File section without Move to can follow another section for the same file.`,
+          ),
+        )
 
       for (const hunk of hunks) {
         const filePath = path.resolve(instance.directory, hunk.path)
         yield* assertExternalDirectoryEffect(ctx, filePath)
         yield* assertOwnedPath(ctx, filePath)
+
+        // A later section for a file this patch already changed works on the text the earlier ones left.
+        const earlier = touched.get(FileLock.key(filePath))
+        if (earlier === "gone")
+          return yield* Effect.fail(
+            new Error(`apply_patch verification failed: ${filePath} was deleted or moved earlier in this patch`),
+          )
+        if (earlier && (hunk.type !== "update" || hunk.move_path)) return yield* changedEarlier(filePath)
+        if (earlier && hunk.type === "update") {
+          const next = yield* derive(filePath, [hunk], { text: earlier.newContent, bom: earlier.bom })
+          earlier.sections.push(hunk)
+          earlier.newContent = next.text
+          earlier.bom = next.bom
+          refresh(earlier)
+          continue
+        }
 
         switch (hunk.type) {
           case "add": {
@@ -138,10 +172,9 @@ export const ApplyPatchTool = Tool.define(
               diff,
               ...count(oldContent, next.text),
               bom: next.bom,
-              hunk,
+              sections: [],
             })
-
-            totalDiff += diff + "\n"
+            touched.set(FileLock.key(filePath), fileChanges[fileChanges.length - 1])
             break
           }
 
@@ -156,34 +189,34 @@ export const ApplyPatchTool = Tool.define(
             }
             yield* check(filePath, before, "update")
 
-            const { oldContent, newContent, bom } = yield* derive(filePath, hunk, before)
-            const diff = trimDiff(createTwoFilesPatch(filePath, filePath, oldContent, newContent))
+            const source = Bom.decode(before.bytes)
+            const next = yield* derive(filePath, [hunk], source)
+            const diff = trimDiff(createTwoFilesPatch(filePath, filePath, source.text, next.text))
 
             const movePath = hunk.move_path ? path.resolve(instance.directory, hunk.move_path) : undefined
             yield* assertExternalDirectoryEffect(ctx, movePath)
             if (movePath) yield* assertOwnedPath(ctx, movePath)
+            const moved = movePath && FileLock.key(movePath) !== FileLock.key(filePath) ? movePath : undefined
+            if (moved && touched.has(FileLock.key(moved))) return yield* changedEarlier(moved)
             // Writing the moved file over another is a change to that one too.
-            const target =
-              movePath && FileLock.key(movePath) !== FileLock.key(filePath)
-                ? yield* FileState.observe(movePath)
-                : undefined
-            if (movePath && FileLock.key(movePath) !== FileLock.key(filePath)) yield* check(movePath, target, "update")
+            const target = moved ? yield* FileState.observe(moved) : undefined
+            if (moved) yield* check(moved, target, "update")
 
             fileChanges.push({
               filePath,
-              oldContent,
-              newContent,
+              oldContent: source.text,
+              newContent: next.text,
               type: hunk.move_path ? "move" : "update",
               movePath,
               diff,
-              ...count(oldContent, newContent),
-              bom,
-              hunk,
+              ...count(source.text, next.text),
+              bom: next.bom,
+              sections: [hunk],
               before,
               target,
             })
-
-            totalDiff += diff + "\n"
+            touched.set(FileLock.key(filePath), moved ? "gone" : fileChanges[fileChanges.length - 1])
+            if (moved) touched.set(FileLock.key(moved), fileChanges[fileChanges.length - 1])
             break
           }
 
@@ -209,11 +242,10 @@ export const ApplyPatchTool = Tool.define(
               additions: 0,
               deletions,
               bom: false,
-              hunk,
+              sections: [],
               before,
             })
-
-            totalDiff += deleteDiff + "\n"
+            touched.set(FileLock.key(filePath), "gone")
             break
           }
         }
@@ -241,7 +273,7 @@ export const ApplyPatchTool = Tool.define(
         always: ["*"],
         metadata: {
           filepath: relativePaths.join(", "),
-          diff: totalDiff,
+          diff: fileChanges.map((change) => change.diff + "\n").join(""),
           files: files(),
         },
       })
@@ -264,15 +296,13 @@ export const ApplyPatchTool = Tool.define(
                   new Error(`apply_patch verification failed: Failed to read file to update: ${change.filePath}`),
                 )
               else yield* check(change.filePath, current, "update")
-              if (current && change.hunk.type === "update") {
-                const next = yield* derive(change.filePath, change.hunk, current)
-                change.oldContent = next.oldContent
-                change.newContent = next.newContent
+              if (current && (change.type === "update" || change.type === "move")) {
+                const source = Bom.decode(current.bytes)
+                const next = yield* derive(change.filePath, change.sections, source)
+                change.oldContent = source.text
+                change.newContent = next.text
                 change.bom = next.bom
-                change.diff = trimDiff(
-                  createTwoFilesPatch(change.filePath, change.filePath, next.oldContent, next.newContent),
-                )
-                Object.assign(change, count(next.oldContent, next.newContent))
+                refresh(change)
               }
             }
             if (change.movePath && FileLock.key(change.movePath) !== FileLock.key(change.filePath)) {

@@ -173,6 +173,12 @@ export const dict = {
   "provider.custom.error.duplicate": "Duplicado",
   "provider.disconnect.toast.disconnected.title": "{{provider}} desconectado",
   "provider.disconnect.toast.disconnected.description": "Os modelos de {{provider}} não estão mais disponíveis.",
+  "provider.disconnect.toast.keyRemoved.title": "Sua chave salva do {{provider}} foi removida",
+  "provider.disconnect.toast.configured.title": "{{provider}} está configurado no seu arquivo de configuração",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} continua na lista enquanto seu arquivo de configuração tiver provider.{{id}} ou uma variável de ambiente que ele lê estiver definida, como {{env}}.",
   "model.tag.latest": "Mais recente",
   "model.provider.anthropic": "Anthropic",
   "model.provider.openai": "OpenAI",
@@ -500,6 +506,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Fechar terminal",
+  "terminal.createFailed.title": "Não foi possível abrir um terminal",
   "terminal.agent": "Aberto por um agente",
   "terminal.exited": "encerrado {{code}}",
   "terminal.ended": "encerrado",
@@ -716,7 +723,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Loop Infinito",
   "settings.permissions.tool.doom_loop.description": "Detectar chamadas de ferramentas repetidas com entrada idêntica",
   "settings.permissions.tool.terminal.description":
-    "Ler, aguardar, redimensionar ou fechar um terminal que o agente não abriu: o seu ou o de outra sessão",
+    "Ler, aguardar, redimensionar, renomear ou fechar um terminal que o agente não abriu, o seu ou o de outra sessão, ou parar o programa nele. Permitir sempre cobre tudo isso para esse terminal",
   "settings.permissions.tool.terminal_input.description":
     "Digitar texto ou pressionar teclas em um terminal. Cada linha enviada também é verificada como o comando de shell que é",
   "session.permission.terminal.name": "Terminal",
@@ -724,9 +731,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Aguardar a saída",
   "session.permission.terminal.action.resize": "Redimensionar",
   "session.permission.terminal.action.close": "Fechar e encerrar o processo",
+  "session.permission.terminal.action.rename": "Renomear",
+  "session.permission.terminal.action.signal": "Enviar um sinal ao programa",
+  "session.permission.terminal.rename": "Renomear para “{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Interromper o programa, como Ctrl+C faz",
+  "session.permission.terminal.signal.terminate": "Encerrar o programa",
+  "session.permission.terminal.signal.kill": "Matar o programa imediatamente",
   "session.permission.terminal.text": "Texto a digitar",
   "session.permission.terminal.enter": "Depois pressiona Enter",
   "session.permission.terminal.keys": "Teclas a pressionar",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Executar um comando de shell fora do sandbox do shell. Permitir sempre deixa todo comando seguinte que não puder ir para o sandbox rodar fora dele sem perguntar",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Abrir um terminal fora do sandbox do shell. Pergunta todas as vezes",
+  "session.permission.unsandboxed.command": "Comando",
   "session.delete.failed.title": "Falha ao excluir sessão",
   "session.delete.title": "Excluir sessão",
   "session.delete.confirm": 'Excluir sessão "{{name}}"?',

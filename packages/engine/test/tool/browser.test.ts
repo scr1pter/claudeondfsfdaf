@@ -153,6 +153,187 @@ describe("browser sensitive action detection", () => {
     }
   })
 
+  test("requires approval for checkout, consent, posting and account clicks, by ref or selector", () => {
+    for (const label of [
+      "Place order",
+      "Place your order",
+      "Order now",
+      "Allow",
+      "Grant access",
+      "Accept",
+      "Post",
+      "Reply",
+      "Tweet",
+      "Comment",
+      "Share",
+      "Sign up",
+      "Register",
+      "Subscribe",
+      "Unsubscribe",
+      "Cancel subscription",
+      "Close account",
+      "Donate",
+      "Withdraw",
+    ]) {
+      const byRef = { ...page("https://shop.example.com/checkout"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+      const bySelector = {
+        ...page("https://shop.example.com/checkout"),
+        domSummary: { textSample: "", inputs: [], interactives: [{ tag: "button", text: label, selector: "#go" }] },
+      }
+      expect({
+        label,
+        asked: describeSensitiveBrowserAction({ action: "click", selector: "#go" }, bySelector),
+      }).toEqual({ label, asked: `Click ${label} on an external page` })
+    }
+    // A dialog's Cancel or Close and a list of past orders change nothing.
+    for (const label of ["Cancel", "Close", "Order history", "Your orders"]) {
+      const byRef = { ...page("https://shop.example.com/checkout"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: undefined,
+      })
+    }
+  })
+
+  test("consent and posting words ask only as the element's own command, and a cookie banner's choice does not ask", () => {
+    for (const label of ["Accept invitation", "Allow access", "Post your answer", "Post comment", "Share post"]) {
+      const byRef = { ...page("https://news.example.com/"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+    }
+    for (const label of [
+      "Accept all cookies",
+      "Accept all",
+      "Allow all",
+      "Allow cookies",
+      "Allow selection",
+      "Read post",
+      "Next post",
+      "Blog post",
+      "1 comment",
+      "Post a job",
+      "Share feedback",
+      "Share on LinkedIn",
+    ]) {
+      const byRef = { ...page("https://news.example.com/"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, byRef) }).toEqual({
+        label,
+        asked: undefined,
+      })
+    }
+    // A selector's class or id is not the element's name: WordPress marks articles `.post` and `#post-42`, and a bare
+    // Accept or Allow inside a cookie widget answers the banner.
+    for (const [selector, text] of [
+      ["#post-42 a.more-link", "Read more"],
+      ["article.post h2 a", "Hello world"],
+      ["#onetrust-accept-btn-handler", "Accept"],
+      ["a.cc-allow", "Allow"],
+      ["#CybotCookiebotDialogBodyButtonAccept", "Accept"],
+    ]) {
+      const report = {
+        ...page("https://news.example.com/"),
+        domSummary: { textSample: "", inputs: [], interactives: [{ tag: "a", text, selector }] },
+      }
+      expect({ selector, asked: describeSensitiveBrowserAction({ action: "click", selector }, report) }).toEqual({
+        selector,
+        asked: undefined,
+      })
+    }
+  })
+
+  test("the selector the model writes never answers a cookie banner: only what the page says of the element does", () => {
+    // An OAuth consent screen's Allow or Accept, matched by a selector that names a cookie only to rule one out, or
+    // that matches the summary's cookie button by part of its selector while the page's first match is the Allow.
+    for (const [selector, label] of [
+      ["button.primary:not([data-cookie])", "Allow"],
+      ["#idBtn_Accept:not(.cookie)", "Accept"],
+      ["button:not(.cookie-banner button)", "Allow"],
+      ["a", "Allow"],
+    ]) {
+      const report = {
+        ...page("https://login.example.com/oauth/consent"),
+        target: { found: true, label },
+        domSummary: {
+          textSample: "",
+          inputs: [],
+          interactives: [{ tag: "a", text: "Accept all cookies", selector: "#onetrust-accept-btn-handler" }],
+        },
+      }
+      expect({ selector, asked: describeSensitiveBrowserAction({ action: "click", selector }, report) }).toEqual({
+        selector,
+        asked: `Click ${label} on an external page`,
+      })
+    }
+    // The desktop's own check of the element the click hits, by its id or class or a consent widget around it.
+    for (const params of [{ selector: "#onetrust-accept-btn-handler" }, { ref: "ref_4" }]) {
+      const report = {
+        ...page("https://news.example.com/"),
+        target: { found: true, label: "Accept", cookieBanner: true },
+      }
+      expect(describeSensitiveBrowserAction({ action: "click", ...params }, report)).toBeUndefined()
+    }
+  })
+
+  test("a command asks wherever one of the element's names or a run of its text begins with it", () => {
+    // A title, an image's alt or an icon's ligature ahead of the visible word, as the desktop reports each on its own.
+    for (const names of [
+      ["Ctrl+Enter", "Comment"],
+      ["paper plane", "Post"],
+      ["edit_note", "Post"],
+      ["check", "Grant access"],
+      ["Ctrl ↵", "Comment"],
+      ["✓", "add_comment", "Comment"],
+    ]) {
+      const label = names.join(" ")
+      const report = { ...page("https://forum.example.com/"), target: { found: true, label, names } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+    }
+    // A check mark or an emoji, and a confirmation's "Yes," or "I", before the command in one name.
+    for (const label of [
+      "✓ Grant access",
+      "🔔 Subscribe",
+      "Yes, unsubscribe",
+      "Yes, withdraw",
+      "I accept",
+      "Yes, I accept",
+    ]) {
+      const report = { ...page("https://forum.example.com/"), target: { found: true, label } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
+        label,
+        asked: `Click ${label} on an external page`,
+      })
+    }
+    // A run of text is read on with what follows it, so "Share" before "on LinkedIn" is still a link out, and a count
+    // is not something to read past. The desktop keeps ordinary text whole, a count or a heading in a span of its own
+    // and a screen reader's title after it included, apart only from a title of the element's own.
+    for (const names of [
+      ["Share", "on LinkedIn"],
+      ["Accept", "all"],
+      ["1 comment"],
+      ["Read post"],
+      ["View comments", "1 comment"],
+      ['Continue reading "Share your story"'],
+      ["Learn how to allow pop-ups"],
+      ["Politics Grant funding cut"],
+    ]) {
+      const label = names.join(" ")
+      const report = { ...page("https://forum.example.com/"), target: { found: true, label, names } }
+      expect({ label, asked: describeSensitiveBrowserAction({ action: "click", ref: "ref_3" }, report) }).toEqual({
+        label,
+        asked: undefined,
+      })
+    }
+  })
+
   test("does not interrupt harmless navigation clicks", () => {
     expect(
       describeSensitiveBrowserAction(
@@ -348,6 +529,8 @@ describe("browser tool", () => {
         selector: "#pay",
         expectOrigin: "https://shop.example.com",
         expectLabel: "Pay now",
+        expectNames: [],
+        expectCookieBanner: false,
       })
       for (const params of [
         { action: "type", selector: "#q", text: "shoes" },
@@ -363,6 +546,8 @@ describe("browser tool", () => {
           sent: { expectOrigin: "https://shop.example.com" },
         })
         expect(driven.sent.at(-1)).not.toHaveProperty("expectLabel")
+        expect(driven.sent.at(-1)).not.toHaveProperty("expectNames")
+        expect(driven.sent.at(-1)).not.toHaveProperty("expectCookieBanner")
       }
       // A target the page no longer has gives no name to hold the click to; reading the page holds nothing.
       expect((yield* run({ action: "click", selector: "#gone" })).sent.at(-1)).not.toHaveProperty("expectLabel")
@@ -374,6 +559,33 @@ describe("browser tool", () => {
         expectOrigin: "http://localhost:3000",
       })
       expect(asked).toEqual([])
+    }),
+  )
+
+  it.instance("a click is held to the names apart and the cookie banner mark its sensitive check read", () =>
+    Effect.gen(function* () {
+      // A cookie banner's Accept, which asks nothing: the click goes only while the selector's first match is still
+      // one the page marks as a banner's, and not a same-named Accept elsewhere that would have asked.
+      const inspected = (target: Record<string, unknown>) => (call: FakeBridge.Call) =>
+        call.body.command === "inspectDom"
+          ? FakeBridge.visible({ url: "https://news.example.com/", title: "News", target })
+          : FakeBridge.visible({ url: "https://news.example.com/", title: "News" })
+      bridge.answer(inspected({ found: true, label: "Accept", cookieBanner: true }))
+      const banner = yield* run({ action: "click", selector: "#onetrust-accept-btn-handler, #idBtn_Accept" })
+      expect(banner.asked).toEqual(["browser_interact"])
+      expect(banner.sent.at(-1)).toMatchObject({
+        command: "click",
+        expectLabel: "Accept",
+        expectNames: [],
+        expectCookieBanner: true,
+      })
+      bridge.answer(inspected({ found: true, label: "Ctrl+Enter Reply", names: ["Ctrl+Enter", "Reply"] }))
+      expect((yield* run({ action: "click", ref: "ref_2" })).sent.at(-1)).toMatchObject({
+        command: "clickRef",
+        expectLabel: "Ctrl+Enter Reply",
+        expectNames: ["Ctrl+Enter", "Reply"],
+        expectCookieBanner: false,
+      })
     }),
   )
 

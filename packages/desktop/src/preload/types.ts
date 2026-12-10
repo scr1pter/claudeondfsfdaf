@@ -510,8 +510,12 @@ export type BrowserAutomationRun = {
     interactives: BrowserAutomationRun["interactives"]
     inputs: BrowserAutomationRun["inputs"]
   }
-  /** For an inspectDom with a selector: the element it matches and the name of what a click there would press. */
-  target?: { found: boolean; label: string }
+  /**
+   * For an inspectDom with a selector or a ref: the element it matches and the name of what a click there would press,
+   * each name and run of text in it apart when there is more than one, and whether the page marks it as part of a cookie
+   * banner.
+   */
+  target?: { found: boolean; label: string; names?: string[]; cookieBanner?: boolean }
   computedStyles?: {
     tag: string
     selector: string
@@ -634,6 +638,10 @@ export type BrowserAgentInput = {
   expectOrigin?: string
   /** A click runs only while its target still has this name (clickTargetLabel): the one the engine judged. */
   expectLabel?: string
+  /** A click runs only while its target still has these names apart (inspectDom's `target.names`, none as []). */
+  expectNames?: string[]
+  /** A click runs only while the page still marks its target as part of a cookie banner, or still does not. */
+  expectCookieBanner?: boolean
   /** false: return once the action is sent, without waiting for the page to settle. */
   settle?: boolean
 }
@@ -955,6 +963,8 @@ export type ElectronAPI = {
   spendLimits: SpendLimitsAPI
   failureMemory: FailureMemoryAPI
   consumeInitialDeepLinks: () => Promise<string[]>
+  /** The page handled these deep links, so a relaunch no longer passes the launch's copies on. */
+  deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null>
   setDefaultServerUrl: (url: string | null) => Promise<void>
   getDisplayBackend: () => Promise<LinuxDisplayBackend | null>
@@ -1105,6 +1115,8 @@ export type ElectronAPI = {
     connections: {
       list: () => Promise<CloudProviderConnection[]>
       connect: (provider: CloudProviderId) => Promise<CloudProviderConnection>
+      /** Ends a browser sign-in `connect` is waiting on; `connect` then rejects. */
+      cancel: (provider: CloudProviderId) => Promise<void>
       connectWithToken: (provider: CloudProviderId, token: string) => Promise<CloudProviderConnection>
       disconnect: (provider: CloudProviderId) => Promise<{ revoked: boolean; detail: string }>
     }

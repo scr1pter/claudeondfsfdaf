@@ -2,6 +2,7 @@ export * as ComputerSettings from "./computer-model"
 
 import { Computer } from "@vectordevai/schema/computer"
 import { ComputerApps } from "@vectordevai/schema/computer-apps"
+import { Hands } from "@vectordevai/schema/hands"
 import { ComputerOnboarding } from "@/features/computer/onboarding-model"
 import type { dict } from "@/i18n/en"
 
@@ -81,6 +82,9 @@ export function status(view: View, supported: boolean): Pill | undefined {
     return { key: "computer.status.preview", kind: "preview" }
   return { key: "computer.status.ready", kind: "ready" }
 }
+
+/** How Hands works on vectordev.ai, once that page is published; until then a link would open a missing page. */
+export const DOCS_URL = Hands.DOCS_PUBLISHED ? `https://vectordev.ai/docs/${Hands.DOCS}` : undefined
 
 export function platformOf(backend: Computer.ComputerState["backend"] | undefined): Platform {
   return backend === "local-windows" ? "windows" : "macos"
@@ -235,9 +239,10 @@ const NAMED: Record<string, CopyKey> = {
 
 /**
  * Blocked apps in the three groups of 1.5 K. Default blocks come from the desktop's removable built-ins, so a
- * platform lists only its own; trading and crypto apps share one row.
+ * platform lists only its own; trading and crypto apps share one row. `status` is the desktop's, which says whether
+ * Block an app… can search this computer's apps.
  */
-export function blockedRows(settings: Settings) {
+export function blockedRows(settings: Settings, status: Status | undefined) {
   const unblocked = new Set(settings.prefs.unblocked)
   const defaults = new Map<string, DefaultRow>()
   for (const builtin of settings.builtins) {
@@ -266,7 +271,24 @@ export function blockedRows(settings: Settings) {
         editable: !locked("blocked", settings),
       }),
     ),
+    ...appSearch(settings, status),
   }
+}
+
+/**
+ * Whether Block an app… can search this computer's apps, and the note shown when it cannot. Main lists them only while
+ * Hands is on, since no helper starts before consent (INV-C1), and only from its full runtime: the one it falls back to
+ * when Hands cannot run here (an unsupported release, an elevated Vector, a helper that would not start) lists none.
+ * `permissions` is the one reason the full runtime reports while it still lists apps.
+ */
+function appSearch(settings: Settings, status: Status | undefined): { search: boolean; searchOff?: CopyKey } {
+  // A company that turns Hands off also locks its switch, so the note names the company, not a switch to turn on.
+  if (settings.policy.enabled !== true) return { search: false, searchOff: "computer.availability.company" }
+  if (settings.prefs.enabled !== true || !ComputerOnboarding.consented(settings.prefs.consentedAt))
+    return { search: false, searchOff: "computer.settings.blocked.searchOff" }
+  if (status?.available !== true && status?.reason !== "permissions")
+    return { search: false, searchOff: "computer.settings.blocked.unavailable" }
+  return { search: true }
 }
 
 /** `unblocked` after allowing (or blocking again) a default row; only keys the desktop lists as removable change. */

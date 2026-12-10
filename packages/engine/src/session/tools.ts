@@ -46,6 +46,7 @@ import { PrivateAccess } from "@/tool/private-access"
 import { PromptTrust } from "@/config/prompt-trust"
 import { Global } from "@vectordevai/core/global"
 import { PromptSource } from "./prompt-source"
+import { UnattendedShell } from "./unattended-shell"
 import path from "path"
 
 const MCP_RESOURCE_TOOLS = {
@@ -176,6 +177,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
 
   // Refusals name another conversation's subagent only to its own family. A family that cannot be read names none.
   const inFamily = TaskClaims.familyOf(audience, input.session.id)
+  // An unattended session's file tools leave Git's own files alone (UnattendedShell.gitFile), and so do those of every
+  // session below it. A lineage that cannot be read counts as unattended: only those files are refused.
+  const assertGitUntouched = Effect.fnUntraced(function* (files: readonly string[]) {
+    const touched = files.find(UnattendedShell.gitFile)
+    if (touched === undefined) return
+    const unattended = yield* UnattendedShell.marked(sessions, input.session.id, input.session.parentID).pipe(
+      Effect.catchTag("UnattendedShell.LineageError", () => Effect.succeed(true)),
+    )
+    if (unattended) return yield* Effect.die(new Error(`${touched} ${UnattendedShell.GIT_FILES} It was not changed.`))
+  })
 
   const subagentTitle = SubagentLifecycle.read(input.session)?.title
   const first = input.messages.find((message) => message.info.role === "user")
@@ -226,6 +237,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     assertOutput: (value) => access.output(value).pipe(Effect.asVoid, Effect.orDie),
     assertWritable: (request) =>
       rememberRead(options.toolCallId, request.files ?? []).pipe(
+        // A shell command runs in the sandbox, which pins the marker itself.
+        Effect.andThen(request.via === "shell" ? Effect.void : assertGitUntouched(request.files)),
         Effect.andThen(
           assertWritable(
             {
@@ -285,6 +298,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             options.toolCallId,
             req.patterns.map((pattern) => path.resolve(instance.worktree, pattern)),
           )
+          yield* assertGitUntouched(req.patterns.map((pattern) => path.resolve(instance.worktree, pattern)))
           yield* assertWritable(
             {
               sessionID: input.session.id,

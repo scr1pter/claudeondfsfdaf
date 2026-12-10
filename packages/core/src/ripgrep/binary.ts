@@ -120,6 +120,8 @@ export namespace RipgrepBinary {
             http.execute,
             Effect.flatMap((response) => response.arrayBuffer),
             EgressHttpClient.labelled("ripgrep-download"),
+            // GitHub sends the release on to its asset host: one download, so one Allow once lets both through.
+            EgressHttpClient.download("ripgrep-download"),
             Effect.mapError((cause) => {
               // Vector Local asks before this download, so say how to search without it.
               const refused = refusedByLocal(cause)

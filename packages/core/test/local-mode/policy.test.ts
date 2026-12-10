@@ -139,6 +139,20 @@ describe("LocalPolicy.decide matrix", () => {
         expect(decisions(policy, "updates", { manual: true }).internet).toBe(web === "none" ? "block" : "ask")
       })
 
+      test("no allow entry turns automatic update checks on, so their block is not one to allow", () => {
+        const allowed = LocalPolicy.resolve({
+          global: {
+            enabled: true,
+            web,
+            allow: [{ source: "updates", reason: "Stay current", added_at: 1, added_by: "app" }],
+          },
+        })
+        const check = (manual: boolean) =>
+          LocalPolicy.decide(allowed, { purpose: "updates", url: "https://vectordev.ai/", source: "updates", manual })
+        expect([check(false).decision, check(false).allowable]).toEqual(["block", false])
+        expect(check(true).decision).toBe(web === "none" ? "block" : "ask")
+      })
+
       test("downloads ask once unless they come from the list, and None downloads nothing", () => {
         for (const purpose of ["model-download", "tool-download", "plugin", "lsp-install"] as const) {
           expect({ purpose, ...decisions(policy, purpose) }).toEqual({

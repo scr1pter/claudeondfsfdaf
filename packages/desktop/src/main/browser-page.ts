@@ -574,6 +574,37 @@ export function clickPoint(win: Window, ref: string, options?: { readonly hover?
   }
 }
 
+/**
+ * Before a double click on a ref: notes when a press next comes up in the ref's own document, so pressHeld can wait for
+ * the first press to reach the page. Input and Vector's scripts reach the page by separate ways, and a script sent after
+ * a press can run before the page has the press.
+ */
+export function watchPress(win: Window, ref: string) {
+  const view =
+    (win as unknown as { __vectorRefs?: Map<string, Element> }).__vectorRefs?.get(ref)?.ownerDocument.defaultView ?? win
+  const listener = (event: Event) => {
+    if (event.isTrusted) press.up = true
+  }
+  const press = { up: false, stop: () => view.removeEventListener("mouseup", listener, true) }
+  view.addEventListener("mouseup", listener, true)
+  ;(win as unknown as { __vectorPress?: typeof press }).__vectorPress = press
+}
+
+/**
+ * Between a double click's presses: waits up to a second for the first press to come up (watchPress), and says whether
+ * the point still shows the ref where it showed it, as clickPoint measures it. A first press that takes away what
+ * covered another element (a cookie banner's Accept, a tooltip's Got it) would leave the second on that element, which
+ * no check judged. The wait ends in a task after the press's own, so the page's handlers for it have run.
+ */
+export async function pressHeld(win: Window, ref: string, before: ClickPoint, point: typeof clickPoint) {
+  const press = (win as unknown as { __vectorPress?: { up: boolean; stop(): void } }).__vectorPress
+  const start = Date.now()
+  while (press && !press.up && Date.now() - start < 1_000) await new Promise((resolve) => setTimeout(resolve, 10))
+  press?.stop()
+  const now = point(win, ref)
+  return press?.up === true && before.ok && now.ok && now.hit && now.x === before.x && now.y === before.y
+}
+
 /** Clicks a ref with the DOM's own click, when trusted input at its centre would land on something else. */
 export function clickElement(win: Window, ref: string) {
   const element = (win as unknown as { __vectorRefs?: Map<string, Element> }).__vectorRefs?.get(ref)

@@ -223,7 +223,13 @@ describe("allowed services", () => {
         policy: {
           allow: [
             { source: "github", reason: "Our pull requests", added_at: Date.UTC(2026, 9, 21, 12), added_by: "app" },
-            { source: "mcp-remote", hosts: ["tools.example.org"], reason: "Research", added_at: 0, added_by: "managed" },
+            {
+              source: "mcp-remote",
+              hosts: ["tools.example.org"],
+              reason: "Research",
+              added_at: 0,
+              added_by: "managed",
+            },
           ],
         },
       }),
@@ -242,6 +248,20 @@ describe("allowed services", () => {
       hosts: "tools.example.org",
       by: "Set by your company",
       removable: false,
+    })
+    expect(rows.map((row) => row.ignored)).toEqual([undefined, undefined])
+  })
+
+  test("an entry for update checks an earlier version saved says it has no effect, and can be removed", () => {
+    const rows = allowedRows(
+      status({ policy: { allow: [{ source: "updates", reason: "Stay current", added_at: 1, added_by: "app" }] } }),
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      name: "Updates",
+      reason: "Stay current",
+      ignored: "This entry has no effect: Vector Local does not use allow entries for update checks.",
+      removable: true,
     })
   })
 })
@@ -262,7 +282,10 @@ describe("the rest of the pane", () => {
       "Every layer passed, with 1 warning.",
     )
     expect(checkVerdict({ result: "fail", rows: [row("fail"), row("fail"), row("warn")] })).toBe("2 layers failed.")
-    expect(checkVerdict({ result: "off", rows: [] })).toContain("Vector Local is off")
+    // Off, the check has one row, the switch's, so the verdict promises no others.
+    expect(checkVerdict({ result: "off", rows: [] })).toBe(
+      "Vector Local is off, so nothing is enforced. Turn it on to check each layer.",
+    )
   })
 
   test("lists the certificate files from the user's config", () => {

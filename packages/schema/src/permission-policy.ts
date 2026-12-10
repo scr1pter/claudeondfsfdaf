@@ -125,8 +125,8 @@ const concreteAppKey = (pattern: string) =>
   pattern.length > COMPUTER_APP_PREFIX.length && pattern.startsWith(COMPUTER_APP_PREFIX) && !/[*?]/.test(pattern)
 
 /**
- * Reading, waiting on, resizing or closing a terminal, asked by the terminal tool for a terminal the agent did not
- * open.
+ * Reading, waiting on, resizing, renaming, signalling or closing a terminal, asked by the terminal tool for a terminal
+ * the agent did not open. One "always" for a terminal covers all of these for it.
  */
 export const TERMINAL = "terminal"
 

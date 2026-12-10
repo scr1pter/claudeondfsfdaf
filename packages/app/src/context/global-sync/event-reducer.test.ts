@@ -657,6 +657,26 @@ describe("applyDirectoryEvent", () => {
   })
 })
 
+// The engine publishes mcp.tools.changed when a server's connection closes, it stops answering, or its tools change.
+// The status the app shows has to be read again then, or a crashed server keeps showing Connected and its switch
+// disconnects it instead of connecting it.
+test("an MCP tools change reloads the directory's MCP status", () => {
+  const [store, setStore] = createStore(baseState())
+  const pushes: string[] = []
+  const loads: string[] = []
+  applyDirectoryEvent({
+    event: { type: "mcp.tools.changed", properties: { server: "github" } },
+    store,
+    setStore,
+    push: (directory) => pushes.push(directory),
+    directory: "/tmp",
+    loadLsp: () => loads.push("lsp"),
+    loadMcp: () => loads.push("mcp"),
+  })
+  expect(loads).toEqual(["mcp"])
+  expect(pushes).toEqual([])
+})
+
 test("ancillary usage neither re-bootstraps the directory nor inserts a transcript message", () => {
   const [store, setStore] = createStore(baseState())
   const refreshed: string[] = []

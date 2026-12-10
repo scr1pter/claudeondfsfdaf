@@ -303,10 +303,13 @@ const layer = Layer.effect(
     })
 
     // Decides installing `pkg` as `source` under Vector Local, and logs it: the grant to install within, or why not.
+    // One install is one download, so one Allow once answers both the registry and a git or tarball host.
     const decide = Effect.fnUntraced(function* (source: string, pkg: string) {
       const urls = yield* reaches(pkg)
       if (!urls) return { reason: "Vector cannot tell where this package comes from." }
-      const decided = urls.map((url) => Egress.decide({ source, url: url.href }))
+      const decided = yield* Effect.promise(() =>
+        Egress.downloading(source, async () => urls.map((url) => Egress.decide({ source, url: url.href }))),
+      )
       const refused = decided.find((item) => item.decision !== "allow")
       if (refused) return { reason: refused.reason }
       return {

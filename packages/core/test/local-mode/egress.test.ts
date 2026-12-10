@@ -138,6 +138,82 @@ describe("Egress.decide", () => {
     expect(download()).toBe("ask")
   })
 
+  test("answers every ask of one download with one grant, and asks again once it ends", () => {
+    Egress.configure(on())
+    const file = (name: string) =>
+      Egress.decide({ source: "embedding-model", url: `https://huggingface.co/m/resolve/r/${name}` }).decision
+    // A download that needs no answer takes no grant.
+    const unanswered = Egress.download("embedding-model")
+    expect(Egress.within(unanswered, () => file("model.onnx"))).toBe("ask")
+    Egress.close(unanswered)
+    Egress.grant("embedding-model", { once: true })
+    const opened = Egress.download("embedding-model")
+    expect(
+      Egress.within(opened, () => [file("model.onnx"), file("tokenizer.json"), file("tokenizer_config.json")]),
+    ).toEqual(["allow", "allow", "allow"])
+    // Outside it, and in it once it is closed, the next ask asks again.
+    expect(file("model.onnx")).toBe("ask")
+    Egress.close(opened)
+    expect(Egress.within(opened, () => file("again.onnx"))).toBe("ask")
+    // Taken back, a running download asks again.
+    Egress.grant("embedding-model", { once: true })
+    const revoked = Egress.download("embedding-model")
+    expect(Egress.within(revoked, () => file("model.onnx"))).toBe("allow")
+    Egress.revoke("embedding-model")
+    expect(Egress.within(revoked, () => file("tokenizer.json"))).toBe("ask")
+    Egress.close(revoked)
+  })
+
+  test("answers the asks of the download that took a grant only, never another running at the same time", async () => {
+    Egress.configure(on())
+    const ask = (url: string) => Egress.decide({ source: "lsp-install", url }).decision
+    const installed = Promise.withResolvers<void>()
+    // One Allow once for language server installs: gopls's install takes it and is still running when rubocop's asks.
+    Egress.grant("lsp-install", { once: true })
+    const gopls = Egress.downloading("lsp-install", async () => {
+      const first = ask("https://proxy.golang.org/")
+      await installed.promise
+      return [first, ask("https://proxy.golang.org/golang.org/x/tools/gopls/@v/list")]
+    })
+    const rubocop = Egress.downloading("lsp-install", async () => ask("https://rubygems.org/"))
+    expect(await rubocop).toBe("ask")
+    installed.resolve()
+    expect(await gopls).toEqual(["allow", "allow"])
+    // The grant answered gopls's install only.
+    expect(await Egress.downloading("lsp-install", async () => ask("https://proxy.golang.org/"))).toBe("ask")
+  })
+
+  test("lets a download's redirect through on the grant its first hop took", async () => {
+    Egress.configure(on())
+    const sent: string[] = []
+    // GitHub answers a release download with a redirect to its asset host.
+    const send: Egress.Send = async (input) => {
+      const url = input instanceof Request ? input.url : String(input)
+      sent.push(new URL(url).host)
+      return url.startsWith("https://github.com/")
+        ? new Response(null, {
+            status: 302,
+            headers: { location: "https://release-assets.githubusercontent.com/rg.tar.gz" },
+          })
+        : new Response("archive")
+    }
+    const release = () =>
+      Egress.fetch(
+        "ripgrep-download",
+        "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/rg.tar.gz",
+        {},
+        send,
+      )
+    Egress.grant("ripgrep-download", { once: true })
+    expect(await (await Egress.downloading("ripgrep-download", release)).text()).toBe("archive")
+    expect(sent).toEqual(["github.com", "release-assets.githubusercontent.com"])
+    // The grant answered that download only.
+    await expect(Egress.downloading("ripgrep-download", release)).rejects.toThrow(
+      "Vector asks before it downloads this",
+    )
+    expect(sent).toHaveLength(2)
+  })
+
   test("attributes each event to its session, and rolls helpers up into the session that launched them", () => {
     Egress.configure(on())
     const carried = { personal: 2, documents: 1, repository: 3 }
@@ -168,6 +244,20 @@ describe("Egress.decide", () => {
     expect(Egress.summary("ses_other").requests).toBe(0)
     expect(Egress.summary().requests).toBe(4)
     expect(Egress.events({ blocked: true }).map((event) => event.source)).toEqual(["model-catalog"])
+  })
+
+  test("counts a results page the research browser opened for research_search as a search, not a page read", () => {
+    Egress.configure(on())
+    EgressAttribution.run({ sessionID: "ses_research", agent: "research" }, () => {
+      const open = (url: string, tool?: string) =>
+        Egress.record(
+          { source: "research-browser", url, resource: "page", tool },
+          LocalPolicy.decide(Egress.policy(), { purpose: "research-browser", url, source: "research-browser" }),
+        )
+      open("https://html.duckduckgo.com/html/?q=refresh+tokens", Egress.SEARCH_TOOL)
+      open("https://journal.example.org/paper")
+    })
+    expect(Egress.summary("ses_research")).toMatchObject({ pages: 1, hosts: 0, searches: 1 })
   })
 
   test("counts a page a browser opened as a page and what the page loaded only as hosts it reached", () => {

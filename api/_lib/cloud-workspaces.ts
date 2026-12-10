@@ -172,10 +172,7 @@ export async function handleCloudWorkspaces(request: ApiRequest, response: ApiRe
     }).catch(() => {
       throw unavailable()
     })
-    if (!upstream.ok) {
-      void upstream.body?.cancel().catch(() => {})
-      throw upstreamError(upstream.status)
-    }
+    if (!upstream.ok) throw await upstreamError(upstream)
     const value = await upstreamJson(upstream)
     if (!command) {
       if (
@@ -351,7 +348,11 @@ function unavailable() {
   )
 }
 
-function upstreamError(status: number) {
+async function upstreamError(upstream: Response) {
+  const status = upstream.status
+  const guidance = status >= 400 && status < 500 && status !== 404 ? await hostGuidance(upstream) : undefined
+  if (guidance) return new ApiError(status, guidance.code, guidance.message)
+  void upstream.body?.cancel().catch(() => {})
   if (status === 404) return new ApiError(404, "WORKSPACE_NOT_FOUND", "This workspace could not be found.")
   if (status === 409)
     return new ApiError(
@@ -362,4 +363,38 @@ function upstreamError(status: number) {
   if (status === 429)
     return new ApiError(429, "WORKSPACE_LIMIT", "The workspace limit was reached. Please try again later.")
   return unavailable()
+}
+
+// The host's refusals for these codes carry fixed guidance written in packages/cloud-workspaces/src/service.ts, with no
+// account data in it, that says what to do next: delete a workspace whose setup failed, use a token that can push, and
+// so on. Only these are passed on; any other refusal keeps the generic message above, and a 5xx body is never read.
+const HOST_GUIDANCE = new Set([
+  "ACCOUNT_CLOSED",
+  "CHANGES_CHANGED",
+  "ENGINE_REQUEST_FAILED",
+  "GITHUB_PUBLICATION_FAILED",
+  "MESSAGE_CONFLICT",
+  "MESSAGE_OUTCOME_UNKNOWN",
+  "MODEL_OUTCOME_UNKNOWN",
+  "MODEL_UNAVAILABLE",
+  "PUBLICATION_CONFLICT",
+  "REVIEW_REQUIRED",
+  "WORKSPACE_BASE_UNKNOWN",
+  "WORKSPACE_BUSY",
+  "WORKSPACE_CHANGED",
+  "WORKSPACE_LIMIT_REACHED",
+  "WORKSPACE_NOT_READY",
+  "WORKSPACE_RETIRING",
+  "WORKSPACE_RUNNING",
+  "WORKSPACE_STOPPED",
+])
+
+async function hostGuidance(upstream: Response) {
+  const value = await upstreamJson(upstream).catch(() => undefined)
+  if (!record(value) || !record(value.error)) return
+  const code = value.error.code
+  const message = value.error.message
+  if (typeof code !== "string" || !HOST_GUIDANCE.has(code)) return
+  if (typeof message !== "string" || !message.trim() || message.length > 300) return
+  return { code, message }
 }

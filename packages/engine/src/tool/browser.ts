@@ -115,8 +115,11 @@ export type BrowserReport = {
     interactives: { tag: string; text: string; selector: string; role?: string; type?: string }[]
     inputs: { tag: string; selector: string; placeholder?: string; type?: string; name?: string }[]
   }
-  /** The element an inspected selector matches, named as a click there would press it. */
-  target?: { found: boolean; label: string }
+  /**
+   * The element an inspected selector or ref matches, named as a click there would press it: the label, each name and
+   * run of text in it apart when there is more than one, and whether the page marks it as part of a cookie banner.
+   */
+  target?: { found: boolean; label: string; names?: string[]; cookieBanner?: boolean }
   diagnostics?: {
     consoleCount: number
     runtimeErrorCount: number
@@ -437,9 +440,12 @@ function requests(report: BrowserReport, filter: string | undefined) {
 
 // A query or fragment key that holds a credential, by how it ends, so every kind of token is caught: access_token,
 // id_token, provider_token and provider_refresh_token (Supabase's OAuth redirect), accessToken, client_secret, api_key
-// and X-Amz-Signature. The short words count only as a whole word (code, auth_code), so token_type, expires_in and
-// zipcode stay readable.
-const SECRET_PARAM = /(token|secret|password|passwd|apikey|signature|jwt)$|(^|[-_.])(key|sig|code|auth|authorization)$/i
+// and X-Amz-Signature. Session ids in the address (sid, PHPSESSID, jsessionid), one-time tickets, codes and hashes (a
+// CAS ticket, otp, Firebase's oobCode, authCode, Supabase's token_hash) and a SAML response are caught too. The short
+// words count only as a whole word (code, auth_code), so token_type, expires_in and zipcode stay readable, and so does
+// session_id, which names a checkout session rather than holding a sign-in.
+const SECRET_PARAM =
+  /(token|secret|password|passwd|apikey|signature|jwt|token_?hash|sessid|sessionid|samlresponse|oobcode|authcode)$|(^|[-_.])(key|sig|code|auth|authorization|sid|ticket|otp)$/i
 
 function safeReportUrl(value: string) {
   if (!URL.canParse(value)) return value
@@ -465,9 +471,34 @@ function safeReportUrl(value: string) {
 
 // Includes what the Vercel and Supabase dashboards call the actions vector_cloud
 // asks for every time (Promote, Instant Rollback, Run in the SQL editor, Save on
-// a variable), so the browser is not a way around those prompts.
+// a variable), so the browser is not a way around those prompts. Placing an
+// order and cancelling or closing something that lasts ask too, as the tool's
+// rules hand purchases to the person. A dialog's bare Cancel or Close and a
+// list of past orders do not.
 const SENSITIVE_ACTION =
-  /\b(add|approve|authorize|book|buy|checkout|confirm|create|delete|deploy|disconnect|discard|invite|merge|message|pause|pay|promote|publish|purchase|redeploy|remove|reserve|reset|restore|revoke|roll ?back|rotate|run|save|send|submit|transfer|uninstall|upgrade)\b/i
+  /\b(add|approve|authorize|book|buy|checkout|confirm|create|delete|deploy|disconnect|discard|invite|merge|message|pause|pay|promote|publish|purchase|redeploy|remove|reserve|reset|restore|revoke|roll ?back|rotate|run|save|send|submit|transfer|uninstall|upgrade|place (?:your |the )?order|order now|cancel (?:my |your |the )?(?:subscription|membership|plan|order|account|booking|reservation)|close (?:my |your |the )?account)\b/i
+
+// Consent, posting and account words ask only as a command: where one of the
+// element's own names begins, or its text, or the text after an icon or mark
+// it starts with, never in its selector, role or type. WordPress marks every
+// article `.post` and `#post-42`, and "Read post", "Next post" and "1 comment"
+// only open a page. "Post a job", "Share feedback" and "Share on …" open a
+// form whose own button asks.
+const SENSITIVE_COMMAND =
+  /^(?:grant|post(?! an? )|reply|comment|share(?! (?:feedback|on|via|to)\b)|tweet|sign ?up|register|subscribe|unsubscribe|donate|withdraw)\b/i
+
+// What may come before a command in its own name: a symbol, an emoji or a
+// check mark, and a confirmation's "Yes," or "I" ("Yes, unsubscribe", "I
+// accept"). A count may not, as "1 comment" only opens the comments.
+const LEAD = /^[^\p{L}\p{N}]*(?:(?:yes|ok(?:ay)?)\b[^\p{L}\p{N}]*)?(?:i\b[^\p{L}\p{N}]*)?/iu
+
+// Accept and Allow ask the same way, as on an OAuth consent screen, unless they
+// answer a cookie banner, which only decides what the site stores: "Accept all"
+// or "Allow selection", or one the page itself marks as a cookie banner's, by
+// its name or by its own id or class or a consent widget around it
+// (`#onetrust-accept-btn-handler`, `.cc-allow`).
+const CONSENT = /^(?:accept|allow)\b(?! (?:all|selected|selection|necessary|essential|required)\b)/i
+const COOKIE_BANNER = /cookie|onetrust|cookiebot|didomi|usercentrics|\bcc-(?:allow|accept|btn)/i
 
 // Keys that press the focused button or submit the active form, alone or with
 // a modifier (`Control+Enter` runs a query in the Supabase SQL editor). A line
@@ -521,8 +552,26 @@ export function describeSensitiveBrowserAction(
     ? report?.domSummary?.interactives.find((item) => item.selector === selector || item.selector.includes(selector))
     : undefined
   const label = [target?.text, target?.role, target?.type, resolved, selector].filter(Boolean).join(" ")
-  const name = target?.text?.trim() || resolved?.slice(0, 80) || chosen
+  // The ask names what the click presses: a selector can also match part of another element's selector in the summary.
+  const name = resolved?.slice(0, 80) || target?.text?.trim() || chosen
   if (SENSITIVE_ACTION.test(label)) return `Click ${name} on an external page`
+  // Each place one of the element's names begins, or its text, or the text after an icon or mark it starts with, read on
+  // to the end, as the desktop reports them: a title, an image's alt or an icon's ligature ahead of the visible Comment
+  // or Post starts the label, not the command. The desktop never splits ordinary text, so a count or a heading in a span
+  // of its own ("1 comment") is no place to begin.
+  const parts = report?.target?.names ?? []
+  const names = [target?.text, resolved, ...parts.map((_, index) => parts.slice(index).join(" "))].flatMap(
+    (item) => item?.replace(LEAD, "").trim() || [],
+  )
+  // A cookie banner is known only by what the page says of the element the click hits: the desktop's check of it and
+  // its name, or, where the desktop did not inspect it, the page's own selector for it in the summary. Never by the
+  // selector the model wrote, which can name a cookie only to rule one out (`button.primary:not(.cookie)`) and still
+  // match an OAuth consent screen's Allow.
+  const own = report?.target ? undefined : report?.domSummary?.interactives.find((item) => item.selector === selector)
+  const banner =
+    report?.target?.cookieBanner === true || COOKIE_BANNER.test([resolved, own?.text, own?.selector].join(" "))
+  if (names.some((item) => SENSITIVE_COMMAND.test(item) || (!banner && CONSENT.test(item))))
+    return `Click ${name} on an external page`
   // On the Vercel and Supabase dashboards almost any button can change the
   // account the vector_cloud prompts protect, so every click there asks.
   if (dashboard) {
@@ -662,7 +711,15 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
                       ? new URL(current.finalUrl).origin
                       : ""
                     : undefined,
-                expectLabel: params.action === "click" && current?.target?.found ? current.target.label : undefined,
+                // The sensitive check read the element's names apart and the page's cookie banner mark too, and
+                // another element with the same name can take a selector's first match in between.
+                ...(params.action === "click" && current?.target?.found
+                  ? {
+                      expectLabel: current.target.label,
+                      expectNames: current.target.names ?? [],
+                      expectCookieBanner: current.target.cookieBanner === true,
+                    }
+                  : {}),
               },
               ctx.abort,
             ),

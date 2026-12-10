@@ -184,6 +184,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} frakoblet",
   "provider.disconnect.toast.disconnected.description": "Modeller fra {{provider}} er ikke længere tilgængelige.",
+  "provider.disconnect.toast.keyRemoved.title": "Din gemte {{provider}}-nøgle er fjernet",
+  "provider.disconnect.toast.configured.title": "{{provider}} er sat op i din konfigurationsfil",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} bliver på listen, så længe din konfigurationsfil har provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} bliver på listen, så længe din konfigurationsfil har provider.{{id}}, eller en miljøvariabel, den læser, er sat, for eksempel {{env}}.",
   "model.tag.latest": "Nyeste",
 
   "model.provider.anthropic": "Anthropic",
@@ -550,6 +556,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Luk terminal",
+  "terminal.createFailed.title": "Kunne ikke åbne en terminal",
   "terminal.agent": "Åbnet af en agent",
   "terminal.exited": "afsluttet {{code}}",
   "terminal.ended": "afsluttet",
@@ -778,7 +785,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Doom Loop",
   "settings.permissions.tool.doom_loop.description": "Opdag gentagne værktøjskald med identisk input",
   "settings.permissions.tool.terminal.description":
-    "Læse, vente på, ændre størrelse på eller lukke en terminal, agenten ikke åbnede: din eller en anden sessions",
+    "Læse, vente på, ændre størrelse på, omdøbe eller lukke en terminal, agenten ikke åbnede, din eller en anden sessions, eller stoppe programmet i den. Tillad altid dækker alt dette for den terminal",
   "settings.permissions.tool.terminal_input.description":
     "Skrive tekst eller trykke på taster i en terminal. En linje, der sendes, kontrolleres også som den shell-kommando, den er",
   "session.permission.terminal.name": "Terminal",
@@ -786,9 +793,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Vent på dens output",
   "session.permission.terminal.action.resize": "Ændr dens størrelse",
   "session.permission.terminal.action.close": "Luk den og afslut dens proces",
+  "session.permission.terminal.action.rename": "Omdøb den",
+  "session.permission.terminal.action.signal": "Send et signal til dens program",
+  "session.permission.terminal.rename": "Omdøb den til “{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Afbryd dens program, som Ctrl+C gør",
+  "session.permission.terminal.signal.terminate": "Afslut dens program",
+  "session.permission.terminal.signal.kill": "Dræb dens program med det samme",
   "session.permission.terminal.text": "Tekst der skrives",
   "session.permission.terminal.enter": "Trykker derefter på Enter",
   "session.permission.terminal.keys": "Taster der trykkes",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Kør en shell-kommando uden for shell-sandkassen. Tillad altid lader hver senere kommando, der ikke kan køre i sandkassen, køre uden for den uden at spørge",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Åbn en terminal uden for shell-sandkassen. Der spørges hver gang",
+  "session.permission.unsandboxed.command": "Kommando",
 
   "session.delete.failed.title": "Kunne ikke slette session",
   "session.delete.title": "Slet session",

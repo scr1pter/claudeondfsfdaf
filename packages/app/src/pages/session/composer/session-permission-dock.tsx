@@ -14,7 +14,7 @@ import { computerAsk } from "@/features/computer/ask-model"
 import "./session-permission-dock.css"
 import { readWorkflowAsk, reasonLine } from "@/features/background-tasks/workflow-model"
 import { WorkflowPlanView } from "@/features/background-tasks/workflow-dialog"
-import { terminalPermissionScope } from "./terminal-permission-scope"
+import { terminalPermissionScope, unsandboxedPermissionScope } from "./terminal-permission-scope"
 
 type PermissionDockProps = {
   request: PermissionRequest
@@ -44,6 +44,14 @@ function GenericPermissionDock(props: PermissionDockProps) {
   const cloudScope = () => cloudPermissionScope(props.request)
   const statements = () => permissionStatements(props.request)
   const terminalScope = () => terminalPermissionScope(props.request)
+  const unsandboxed = () => unsandboxedPermissionScope(props.request)
+  const terminalAction = (scope: NonNullable<ReturnType<typeof terminalPermissionScope>>) => {
+    if (scope.action === "signal" && scope.signal)
+      return language.t(`session.permission.terminal.signal.${scope.signal}`)
+    if (scope.action === "rename" && scope.rename)
+      return language.t("session.permission.terminal.rename", { title: scope.rename })
+    if (scope.action) return language.t(`session.permission.terminal.action.${scope.action}`)
+  }
   // A workflow ask carries its plan. Always allow shows only for a plan within the configured defaults ("run"); any
   // other pattern asks every time, and the reason line says why (G.3, I15).
   const workflow = () => readWorkflowAsk(props.request)
@@ -195,12 +203,8 @@ function GenericPermissionDock(props: PermissionDockProps) {
                       </code>
                     )}
                   </Show>
-                  <Show when={scope().action}>
-                    {(action) => (
-                      <div data-slot="permission-hint">
-                        {language.t(`session.permission.terminal.action.${action()}`)}
-                      </div>
-                    )}
+                  <Show when={terminalAction(scope())}>
+                    {(action) => <div data-slot="permission-hint">{action()}</div>}
                   </Show>
                 </div>
               </div>
@@ -234,6 +238,34 @@ function GenericPermissionDock(props: PermissionDockProps) {
         )}
       </Show>
 
+      <Show when={unsandboxed()}>
+        {(scope) => (
+          <>
+            <Show when={scope().command !== undefined}>
+              <div data-slot="permission-row">
+                <span data-slot="permission-spacer" aria-hidden="true" />
+                <div data-slot="permission-statement">
+                  <div class="text-12-medium text-text-base">
+                    {language.t("session.permission.unsandboxed.command")}
+                  </div>
+                  <pre class="text-12-regular text-text-base max-h-48 overflow-auto whitespace-pre-wrap break-words">
+                    {scope().command}
+                  </pre>
+                </div>
+              </div>
+            </Show>
+            <Show when={scope().reason}>
+              {(reason) => (
+                <div data-slot="permission-row">
+                  <span data-slot="permission-spacer" aria-hidden="true" />
+                  <div data-slot="permission-hint">{reason()}</div>
+                </div>
+              )}
+            </Show>
+          </>
+        )}
+      </Show>
+
       <For each={statements()}>
         {(item) => (
           <div data-slot="permission-row">
@@ -251,7 +283,7 @@ function GenericPermissionDock(props: PermissionDockProps) {
         )}
       </For>
 
-      <Show when={!cloudScope() && !workflow() && props.request.patterns.length > 0}>
+      <Show when={!cloudScope() && !workflow() && !unsandboxed() && props.request.patterns.length > 0}>
         <div data-slot="permission-row">
           <span data-slot="permission-spacer" aria-hidden="true" />
           <div data-slot="permission-patterns">

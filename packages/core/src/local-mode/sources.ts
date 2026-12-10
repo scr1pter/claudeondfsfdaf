@@ -636,12 +636,20 @@ export const SOURCES: readonly Source[] = [
   {
     id: "vector-cloud",
     purpose: "integration",
-    hosts: ["api.vercel.com", "vercel.com", "api.supabase.com", "supabase.com"],
+    hosts: ["api.vercel.com", "vercel.com", "api.supabase.com", "supabase.com", ...VECTOR],
     sends: "Your Vercel and Supabase sign-ins and the changes you ask for",
     why: "Vector Cloud runs your Vercel and Supabase accounts",
     local: "allow-with-reason",
     where: ["desktop"],
-    callSites: ["packages/desktop/src/main/cloud-vercel-api.ts", "packages/desktop/src/main/cloud-supabase-api.ts"],
+    // The Vector Cloud requests Vector makes itself go through cloudFetch: the providers' APIs, Vector's connection
+    // service (sign-ins and their tokens) and a release's own address. Two paths do not: the Vercel CLI that a publish
+    // runs is a program of its own, which Vector Local does not see, and the window that checks a release in a browser
+    // has a session of its own, whose requests Vector Local decides as unlabelled.
+    callSites: [
+      "packages/desktop/src/main/cloud-fetch.ts",
+      "packages/desktop/src/main/cloud-vercel-api.ts",
+      "packages/desktop/src/main/cloud-supabase-api.ts",
+    ],
   },
   {
     id: "git-remote",

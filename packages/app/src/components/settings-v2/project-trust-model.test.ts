@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { projectTrustFolders, projectTrustSummary, uniqueTrustWorkspaces } from "./project-trust-model"
+import {
+  projectTrustFolders,
+  projectTrustRefusal,
+  projectTrustSummary,
+  uniqueTrustWorkspaces,
+} from "./project-trust-model"
 
 const status = (input: { trusted: boolean; ignored: boolean; settings: boolean; approvable?: boolean }) => ({
   workspace: "/work/app",
@@ -47,11 +52,53 @@ describe("projectTrustSummary", () => {
     expect(toolsOnly.description).not.toContain("your language servers")
   })
 
+  test("a Vector everywhere job's checkout says Vector never trusts it, not that a host decides", () => {
+    // The engine refuses every approval in <data>/everywhere-worktree, the owner's own included (Config.jobCheckout).
+    for (const workspace of [
+      "/home/me/.local/share/vector/everywhere-worktree/prj_1/job_1",
+      "C:\\Users\\me\\AppData\\Roaming\\vector\\everywhere-worktree\\prj_1\\job_1",
+    ])
+      for (const settings of [true, false]) {
+        const summary = projectTrustSummary(
+          { ...status({ trusted: false, ignored: true, settings, approvable: false }), workspace },
+          "job_1",
+        )
+        expect(summary.state).toBe("untrusted")
+        expect(summary.canTrust).toBe(false)
+        expect(summary.description).toContain("Vector everywhere job")
+        expect(summary.description).toContain("never trusts")
+        expect(summary.description).not.toContain("invited you")
+        expect(summary.description).not.toContain("host")
+      }
+    // A repository merely named like it, outside such a folder, keeps the guest wording.
+    const named = projectTrustSummary(
+      {
+        ...status({ trusted: false, ignored: true, settings: true, approvable: false }),
+        workspace: "/work/everywhere-worktree",
+      },
+      "everywhere-worktree",
+    )
+    expect(named.description).toContain("until the person who invited you trusts it")
+  })
+
   test("a trusted repository has nothing to approve and says a change asks again", () => {
     const summary = projectTrustSummary(status({ trusted: true, ignored: false, settings: true }), "app")
     expect(summary.state).toBe("trusted")
     expect(summary.canTrust).toBe(false)
     expect(summary.description).toContain("until you trust the repository again")
+  })
+
+  // The engine loads a repository's trusted settings once the work running in it ends. Saying they load already
+  // claimed agents, commands and MCP servers the running work did not have.
+  test("a repository trusted while work runs in it says its settings load once that work ends", () => {
+    const summary = projectTrustSummary(status({ trusted: true, ignored: true, settings: true }), "app")
+    expect(summary.state).toBe("trusted")
+    expect(summary.canTrust).toBe(false)
+    expect(summary.description).toContain("once the work running in it ends")
+    expect(summary.description).not.toContain("as they were when you trusted it")
+    const toolsOnly = projectTrustSummary(status({ trusted: true, ignored: true, settings: false }), "app")
+    expect(toolsOnly.canTrust).toBe(false)
+    expect(toolsOnly.description).toContain("once the work running in it ends")
   })
 
   test("--pure leaves repository settings off and cannot be trusted around", () => {
@@ -83,6 +130,21 @@ describe("projectTrustSummary", () => {
     const summary = projectTrustSummary(undefined, "app")
     expect(summary.state).toBe("unknown")
     expect(summary.canTrust).toBe(false)
+  })
+})
+
+describe("projectTrustRefusal", () => {
+  // The engine answers an approval of settings that changed after it read them with an untrusted status. Saying the
+  // approval could not be saved sent the user to retry for the wrong reason.
+  test("an untrusted answer says the settings changed, so trusting again covers what changed", () => {
+    const refusal = projectTrustRefusal(status({ trusted: false, ignored: true, settings: true }), "app")
+    expect(refusal).toContain("app's Vector settings changed after Vector read them")
+    expect(refusal).toContain("trust it again")
+    expect(refusal).not.toContain("could not save")
+  })
+
+  test("no answer says the approval could not be saved", () => {
+    expect(projectTrustRefusal(undefined, "app")).toBe("Vector could not save the approval. Try again in a moment.")
   })
 })
 

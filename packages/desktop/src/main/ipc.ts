@@ -14,7 +14,7 @@ import { execFile } from "node:child_process"
 import { realpath, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { app, BrowserWindow, Notification, clipboard, dialog, ipcMain, shell, systemPreferences } from "electron"
-import type { IpcMainEvent, IpcMainInvokeEvent } from "electron"
+import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from "electron"
 import type { DesktopMenuAction } from "@vectordevai/app/desktop-menu"
 import { untrustedChildEnvironment } from "@vectordevai/core/child-environment"
 
@@ -37,7 +37,7 @@ import { openLiveViewWindow } from "./hosted-window"
 import { resolveGithubAccess } from "./github-access"
 import { askHelpAssistant, type HelpInput } from "./help-assistant"
 import { clearLocalMemory, readLocalMemory, writeLocalMemory } from "./local-memory"
-import { desktopLocalStatus } from "./local-mode"
+import { checkedDesktopLocalStatus } from "./local-mode"
 import { deleteRepoRule, listRepoRules, saveRepoRule, type SaveRepoRuleInput } from "./repo-rules"
 import { ensureRuntime, preparePluginCommand, type RuntimeName } from "./runtime-bootstrap"
 import { convertHeicToJpeg } from "./image-convert"
@@ -117,6 +117,7 @@ import {
   setEnv,
 } from "./cloud-console"
 import {
+  cancelCloudProviderConnect,
   connectCloudProvider,
   connectCloudProviderWithToken,
   disconnectCloudProvider,
@@ -239,7 +240,8 @@ type Deps = {
   everywherePreferences: () => SidecarListener["everywherePreferences"] | undefined
   relaunch: () => void
   awaitInitialization: () => Promise<ServerReadyData>
-  consumeInitialDeepLinks: () => Promise<string[]> | string[]
+  consumeInitialDeepLinks: (contents: WebContents) => Promise<string[]> | string[]
+  deepLinksHandled: (urls: string[]) => void
   getDefaultServerUrl: () => Promise<string | null> | string | null
   setDefaultServerUrl: (url: string | null) => Promise<void> | void
   getDisplayBackend: () => Promise<string | null>
@@ -324,11 +326,7 @@ export function registerIpcHandlers(deps: Deps) {
   )
   handle("github-agents-runs", () => githubAgents.runs())
   handle("github-agents-brain-preview", (_event, cwd: string) => githubAgents.previewBrain(cwd))
-  registerGithubAgentsReturnedIpc(
-    (channel, listener) => ipcMain.handle(channel, listener),
-    assertTrustedRenderer,
-    githubAgents,
-  )
+  registerGithubAgentsReturnedIpc(handle, assertTrustedRenderer, githubAgents)
   app.once("will-quit", () => {
     void githubAgents.clearBrain()
   })
@@ -396,7 +394,11 @@ export function registerIpcHandlers(deps: Deps) {
 
   handle("kill-sidecar", () => deps.killSidecar())
   handle("await-initialization", () => deps.awaitInitialization())
-  handle("consume-initial-deep-links", () => deps.consumeInitialDeepLinks())
+  handle("consume-initial-deep-links", (event: IpcMainInvokeEvent) => deps.consumeInitialDeepLinks(event.sender))
+  on("deep-links-handled", (_event: IpcMainEvent, urls: unknown) => {
+    if (!Array.isArray(urls)) return
+    deps.deepLinksHandled(urls.filter((url): url is string => typeof url === "string"))
+  })
   handle("get-default-server-url", () => deps.getDefaultServerUrl())
   handle("set-default-server-url", (_event: IpcMainInvokeEvent, url: string | null) => deps.setDefaultServerUrl(url))
   handle("get-display-backend", () => deps.getDisplayBackend())
@@ -477,7 +479,9 @@ export function registerIpcHandlers(deps: Deps) {
           broadcastRendererStatus(BrowserWindow.getAllWindows(), "everywhere-preferences-changed", true)
         }
       },
-    }).finally(() => { updatingEverywhere = false })
+    }).finally(() => {
+      updatingEverywhere = false
+    })
   })
   handle("remote-pair-start", () => remote().startPairing())
   handle("remote-pair-confirm", (_event, code: unknown) =>
@@ -488,8 +492,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("remote-disconnect-all", () => remote().disconnectAll())
   // Asked before the app's auto-accept answers a request: a turn a phone started is left to a person (S6). Until
   // Remote has started no phone can have started one.
-  handle("remote-phone-turn", (_event, sessionIDs: unknown, review?: unknown) =>
-    remoteLink()?.isPhoneTurn(sessionIDs, review) ?? false,
+  handle(
+    "remote-phone-turn",
+    (_event, sessionIDs: unknown, review?: unknown) => remoteLink()?.isPhoneTurn(sessionIDs, review) ?? false,
   )
   handle(
     "phone-alert-send",
@@ -583,7 +588,7 @@ export function registerIpcHandlers(deps: Deps) {
   handle("local-memory-read", () => readLocalMemory())
   handle("local-memory-write", (_event, content: string) => writeLocalMemory(String(content ?? "")))
   handle("local-memory-clear", () => clearLocalMemory())
-  handle("vector-local-status", () => desktopLocalStatus())
+  handle("vector-local-status", () => checkedDesktopLocalStatus())
   handle("repo-rules-list", (_event: IpcMainInvokeEvent, repositoryPath?: string) =>
     listRepoRules(repositoryPath ? String(repositoryPath) : undefined),
   )
@@ -838,6 +843,9 @@ export function registerIpcHandlers(deps: Deps) {
   handle("cloud-connections-list", () => listCloudProviderConnections())
   handle("cloud-connections-connect", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
     connectCloudProvider(provider),
+  )
+  handle("cloud-connections-cancel", (_event: IpcMainInvokeEvent, provider: CloudProviderId) =>
+    cancelCloudProviderConnect(provider),
   )
   handle("cloud-connections-connect-token", (_event: IpcMainInvokeEvent, provider: CloudProviderId, token: string) =>
     connectCloudProviderWithToken(provider, token),

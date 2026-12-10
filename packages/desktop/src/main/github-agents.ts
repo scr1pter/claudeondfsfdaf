@@ -329,6 +329,7 @@ export function createGithubAgents(deps: Dependencies) {
           workflow: "missing",
           listed,
           bound: "not-yours-or-unknown",
+          setupAvailable: supportedCli(deps.version),
         } satisfies AgentsStatus,
       }
     }
@@ -369,6 +370,8 @@ export function createGithubAgents(deps: Dependencies) {
       options,
       listed,
       bound: ownBinding ? "yours" : "not-yours-or-unknown",
+      // Preview and setup pin this build's own version as the workflow's CLI, which the builder refuses below the floor.
+      setupAvailable: supportedCli(deps.version),
       ...(ownBinding ? { binding: ownBinding } : {}),
       ...(handleAvailable ? { handleAvailable } : {}),
       ...(installed?.url ? { url: installed.url } : {}),

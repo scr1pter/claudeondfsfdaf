@@ -216,6 +216,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} disconnected",
   "provider.disconnect.toast.disconnected.description": "{{provider}} models are no longer available.",
+  "provider.disconnect.toast.keyRemoved.title": "Removed your saved {{provider}} key",
+  "provider.disconnect.toast.configured.title": "{{provider}} is set up in your config file",
+  "provider.disconnect.toast.configured.description":
+    "{{provider}} stays listed while your config file has provider.{{id}}.",
+  "provider.disconnect.toast.configured.envDescription":
+    "{{provider}} stays listed while your config file has provider.{{id}} or an environment variable it reads is set, such as {{env}}.",
 
   "model.tag.latest": "Latest",
   "model.provider.anthropic": "Anthropic",
@@ -938,8 +944,14 @@ export const dict = {
   "project.trust.host.title": "Only the host can trust this repository",
   "project.trust.host.description":
     "{{name}} has its own Vector settings, which Vector ignores until the person who invited you trusts it.",
+  "project.trust.job.title": "Vector never trusts a job's checkout",
+  "project.trust.job.description":
+    "{{name}} is a Vector everywhere job's checkout, so Vector keeps its own Vector settings off. The job could change any file in it.",
   "project.trust.approve.failed": "Could not trust this repository",
   "project.trust.approve.failed.description": "Vector could not save the approval. Try again in a moment.",
+  "project.trust.approve.changed": "The repository's settings changed",
+  "project.trust.approve.changed.description":
+    "Its Vector settings changed after Vector read them, so nothing was trusted. Check what changed, then trust it again.",
   "session.header.open.finder": "Finder",
   "session.header.open.fileExplorer": "File Explorer",
   "session.header.open.fileManager": "File Manager",
@@ -975,6 +987,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Close terminal",
+  "terminal.createFailed.title": "Could not open a terminal",
   "terminal.agent": "Opened by an agent",
   "browser.activity.own": "Agent is using the browser",
   "browser.activity.helper": "A helper is using the browser",
@@ -1309,7 +1322,7 @@ export const dict = {
   "settings.permissions.tool.computer_sensitive.title": `${Hands.NAME} sensitive actions`,
   "settings.permissions.tool.computer_sensitive.description": `${Hands.NAME} asks before every sensitive action. These approvals apply once and are never saved.`,
   "settings.permissions.tool.terminal.description":
-    "Read, wait on, resize or close a terminal the agent did not open: yours, or another session's",
+    "Read, wait on, resize, rename or close a terminal the agent did not open, yours or another session's, or stop the program in it. Allow always covers all of these for that terminal",
   "settings.permissions.tool.terminal_input.description":
     "Type text or press keys in a terminal. A line this submits is also checked as the shell command it is",
   "session.permission.terminal.name": "Terminal",
@@ -1317,9 +1330,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Wait for its output",
   "session.permission.terminal.action.resize": "Resize it",
   "session.permission.terminal.action.close": "Close it and end its process",
+  "session.permission.terminal.action.rename": "Rename it",
+  "session.permission.terminal.action.signal": "Send a signal to its program",
+  "session.permission.terminal.rename": "Rename it to “{{title}}”",
+  "session.permission.terminal.signal.interrupt": "Interrupt its program, as Ctrl+C does",
+  "session.permission.terminal.signal.terminate": "Terminate its program",
+  "session.permission.terminal.signal.kill": "Kill its program at once",
   "session.permission.terminal.text": "Text to type",
   "session.permission.terminal.enter": "Then presses Enter",
   "session.permission.terminal.keys": "Keys to press",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Run a shell command outside the shell sandbox. Allow always lets every later command that cannot be sandboxed run outside it without asking",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Open a terminal outside the shell sandbox. It asks every time",
+  "session.permission.unsandboxed.command": "Command",
   "settings.permissions.tool.research_keep.description":
     "Keep this research in the repository's brain, so later requests can recall its report. It was written from web pages, so keep only research you trust",
   "settings.permissions.tool.memory_source.description":
@@ -1601,6 +1625,8 @@ export const dict = {
   "computer.settings.blocked.yours": "Your blocked apps",
   "computer.settings.blocked.search": "Search apps",
   "computer.settings.blocked.none": "No apps found",
+  "computer.settings.blocked.searchOff": "Turn on {{name}} to search your apps.",
+  "computer.settings.blocked.unavailable": "{{name}} is not available on this computer, so it can't search your apps.",
   "computer.settings.blocked.terminals": "Terminals and script tools",
   "computer.settings.blocked.terminals.description": "Vector uses its own terminal",
   "computer.settings.blocked.vector": "Vector",

@@ -66,6 +66,8 @@ export const MemoryUpdatePayload = Schema.Struct({
   pinned: Schema.optional(Schema.Boolean),
   /** Files a preference or a term under another facet. */
   facet: Schema.optional(BrainSchema.Facet),
+  /** Another entry in use takes this one's place, so it is replaced rather than put away. */
+  supersededBy: Schema.optional(Schema.String),
   action: Schema.optional(Schema.Literals(["approve", "reject", "archive", "restore", "undo"])),
 })
 
@@ -846,7 +848,7 @@ export const MemoryApi = HttpApi.make("memory")
             identifier: "memory.update",
             summary: "Change a memory entry",
             description:
-              "Edit, pin or unpin, approve or reject a held entry, archive or restore. `undo` takes back what Vector learned: it is archived as your decision and Vector does not learn it again. A learned skill is refused with reason `skill-entry`: change it under /memory/skills.",
+              "Edit, pin or unpin, approve or reject a held entry, archive or restore. `supersededBy` names another entry in use, of the same kind and scope, that replaces this one: unlike archive, it is not put away, so Vector may learn its words again. `undo` takes back what Vector learned: it is archived as your decision and Vector does not learn it again. A learned skill is refused with reason `skill-entry`: change it under /memory/skills.",
           }),
         ),
         HttpApiEndpoint.delete("remove", `${root}/:memoryID`, {

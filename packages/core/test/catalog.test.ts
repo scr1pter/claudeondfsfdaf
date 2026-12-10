@@ -135,6 +135,70 @@ describe("CatalogV2", () => {
     ),
   )
 
+  // A plugin, not only a config, can give a provider its key in any place one is sent from.
+  it.effect("counts a key the provider carries in its body, SDK settings or any auth header", () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const previous = process.env.CATALOG_TEST_UNSET_KEY
+        delete process.env.CATALOG_TEST_UNSET_KEY
+        return previous
+      }),
+      () =>
+        Effect.gen(function* () {
+          const catalog = yield* Catalog.Service
+          const integrations = yield* Integration.Service
+          const keys: Record<string, (provider: ProviderV2.MutableInfo) => void> = {
+            groq: (provider) => {
+              provider.request.body.apiKey = "k"
+            },
+            lmstudio: (provider) => {
+              provider.api = { type: "aisdk", package: "@ai-sdk/openai-compatible", settings: { apiKey: "k" } }
+            },
+            openai: (provider) => {
+              provider.request.headers.Authorization = "Bearer k"
+            },
+            anthropic: (provider) => {
+              provider.request.headers["x-api-key"] = "k"
+            },
+            google: (provider) => {
+              provider.request.headers["x-goog-api-key"] = "k"
+            },
+            azure: (provider) => {
+              provider.request.headers["api-key"] = "k"
+            },
+            mistral: (provider) => {
+              provider.request.headers["x-title"] = "Vector"
+            },
+          }
+          // Each waits on an integration with no connection, as a built-in provider without its environment key does.
+          yield* integrations.transform((editor) =>
+            Object.keys(keys).forEach((id) =>
+              editor.method.update({
+                integrationID: Integration.ID.make(id),
+                method: { type: "env", names: ["CATALOG_TEST_UNSET_KEY"] },
+              }),
+            ),
+          )
+          yield* catalog.transform((editor) =>
+            Object.entries(keys).forEach(([id, give]) => editor.provider.update(ProviderV2.ID.make(id), give)),
+          )
+
+          expect((yield* catalog.provider.all()).map((provider) => provider.id as string).toSorted()).toEqual(
+            Object.keys(keys).toSorted(),
+          )
+          expect((yield* catalog.provider.available()).map((provider) => provider.id as string).toSorted()).toEqual(
+            Object.keys(keys)
+              .filter((id) => id !== "mistral")
+              .toSorted(),
+          )
+        }),
+      (previous) =>
+        Effect.sync(() => {
+          if (previous !== undefined) process.env.CATALOG_TEST_UNSET_KEY = previous
+        }),
+    ),
+  )
+
   it.effect("normalizes provider baseURL into api url", () =>
     Effect.gen(function* () {
       const catalog = yield* Catalog.Service

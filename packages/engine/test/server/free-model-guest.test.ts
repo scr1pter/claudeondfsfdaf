@@ -196,7 +196,16 @@ test("an invited guest is neither offered nor sent to a free model that may trai
       model: { providerID: "vector", modelID: laguna.id },
       parts: [{ type: "text", text: "hello" }],
     })
-    expect(refused.ok).toBe(false)
+    expect(refused.status).toBe(400)
+    expect(((await refused.json()) as { message: string }).message).toBe(FREE_MODEL_TRAINING_OWNER_ONLY)
+    expect(await messages(h, session)).toEqual([])
+    // prompt_async refuses it in its reply too, instead of accepting a prompt that never runs.
+    const queued = await h.send(`/session/${session}/prompt_async`, h.guest, {
+      model: { providerID: "vector", modelID: laguna.id },
+      parts: [{ type: "text", text: "hello" }],
+    })
+    expect(queued.status).toBe(400)
+    expect(((await queued.json()) as { message: string }).message).toBe(FREE_MODEL_TRAINING_OWNER_ONLY)
     expect(await messages(h, session)).toEqual([])
 
     // On the v2 route the prompt runs on the session's model, which the owner set to the may-train one.

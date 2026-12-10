@@ -46,7 +46,7 @@ export function DialogAllowSource(props: {
       .catch((cause: unknown) => ({ error: cause, data: undefined }))
     setPending(false)
     if (!result.data) return setError(message(refusal(result.error)))
-    showToast({ title: `${name()} is allowed once`, description: "The next request of this kind goes through." })
+    showToast({ title: `${name()} is allowed once`, description: "The next download of this kind goes through." })
     props.onDone?.()
     dialog.close()
   }

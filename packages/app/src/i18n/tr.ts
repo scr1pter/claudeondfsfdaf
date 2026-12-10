@@ -189,6 +189,12 @@ export const dict = {
 
   "provider.disconnect.toast.disconnected.title": "{{provider}} bağlantısı kesildi",
   "provider.disconnect.toast.disconnected.description": "{{provider}} modelleri artık kullanılabilir değil.",
+  "provider.disconnect.toast.keyRemoved.title": "Kayıtlı {{provider}} anahtarınız kaldırıldı",
+  "provider.disconnect.toast.configured.title": "{{provider}} yapılandırma dosyanızda ayarlı",
+  "provider.disconnect.toast.configured.description":
+    "Yapılandırma dosyanızda provider.{{id}} olduğu sürece {{provider}} listede kalır.",
+  "provider.disconnect.toast.configured.envDescription":
+    "Yapılandırma dosyanızda provider.{{id}} olduğu ya da okuduğu bir ortam değişkeni (örneğin {{env}}) ayarlı olduğu sürece {{provider}} listede kalır.",
 
   "model.tag.latest": "En yeni",
   "model.provider.anthropic": "Anthropic",
@@ -559,6 +565,7 @@ export const dict = {
   "terminal.title": "Terminal",
   "terminal.title.numbered": "Terminal {{number}}",
   "terminal.close": "Terminali kapat",
+  "terminal.createFailed.title": "Terminal açılamadı",
   "terminal.agent": "Bir ajan tarafından açıldı",
   "terminal.exited": "sonlandı {{code}}",
   "terminal.ended": "sonlandı",
@@ -793,7 +800,7 @@ export const dict = {
   "settings.permissions.tool.doom_loop.title": "Sonsuz Döngü",
   "settings.permissions.tool.doom_loop.description": "Aynı girdiyle tekrarlanan araç çağrılarını algıla",
   "settings.permissions.tool.terminal.description":
-    "Ajanın açmadığı bir terminali okuma, bekleme, yeniden boyutlandırma veya kapatma: sizinki ya da başka bir oturumunki",
+    "Ajanın açmadığı bir terminali okuma, bekleme, yeniden boyutlandırma, yeniden adlandırma veya kapatma (sizinki ya da başka bir oturumunki) ya da içindeki programı durdurma. Her zaman izin ver, o terminal için bunların hepsini kapsar",
   "settings.permissions.tool.terminal_input.description":
     "Bir terminale metin yazma veya tuşlara basma. Gönderilen her satır ayrıca bir kabuk komutu olarak denetlenir",
   "session.permission.terminal.name": "Terminal",
@@ -801,9 +808,20 @@ export const dict = {
   "session.permission.terminal.action.wait": "Çıktısını bekle",
   "session.permission.terminal.action.resize": "Yeniden boyutlandır",
   "session.permission.terminal.action.close": "Kapat ve işlemini sonlandır",
+  "session.permission.terminal.action.rename": "Yeniden adlandır",
+  "session.permission.terminal.action.signal": "Programına bir sinyal gönder",
+  "session.permission.terminal.rename": "“{{title}}” olarak yeniden adlandır",
+  "session.permission.terminal.signal.interrupt": "Programını Ctrl+C gibi kes",
+  "session.permission.terminal.signal.terminate": "Programını sonlandır",
+  "session.permission.terminal.signal.kill": "Programını hemen öldür",
   "session.permission.terminal.text": "Yazılacak metin",
   "session.permission.terminal.enter": "Ardından Enter'a basar",
   "session.permission.terminal.keys": "Basılacak tuşlar",
+  "settings.permissions.tool.unsandboxed_shell.description":
+    "Kabuk komutunu kabuk korumalı alanının dışında çalıştır. Her zaman izin ver, korumalı alana alınamayan sonraki her komutun sormadan bu alanın dışında çalışmasına izin verir",
+  "settings.permissions.tool.unsandboxed_terminal.description":
+    "Kabuk korumalı alanının dışında bir terminal aç. Her seferinde sorar",
+  "session.permission.unsandboxed.command": "Komut",
 
   "session.delete.failed.title": "Oturum silinemedi",
   "session.delete.title": "Oturumu sil",

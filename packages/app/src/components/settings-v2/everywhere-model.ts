@@ -101,7 +101,7 @@ export const OWN_SESSION_LIMITS =
  * that has finished: while it runs, the job and a new session would change the same files.
  */
 export const CONTINUE_NOTE =
-  "Continue a job in a new session only once it has finished: while it runs, the job and the new session would change the same files. The job's folder holds files the job wrote, its settings and instruction files included. Vector keeps the folder untrusted, so its settings, formatters and language servers stay off unless you trust it, but a new session there still reads its AGENTS.md and other instruction files from its first message. Read what changed before you continue or run anything there."
+  "Continue a job in a new session only once it has finished: while it runs, the job and the new session would change the same files. The job's folder holds files the job wrote, its settings and instruction files included. Vector keeps the folder untrusted, so its settings, formatters and language servers stay off there, but a new session there still reads its AGENTS.md and other instruction files from its first message. Read what changed before you continue or run anything there."
 
 /** Said in place of Continue while this app has heard that the job's session is still working. */
 export const JOB_RUNNING = "Still running. You can continue it in a new session once it has finished."

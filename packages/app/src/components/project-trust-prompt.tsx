@@ -10,6 +10,7 @@ import { useLanguage } from "@/context/language"
 import { useProjectTrust } from "@/context/project-trust"
 import {
   projectTrustHostDecides,
+  projectTrustJobCheckout,
   projectTrustParent,
   projectTrustPrompt,
   projectTrustRecord,
@@ -53,6 +54,16 @@ export function ProjectTrustPrompt() {
     const directory = sdk()
     const record = projectTrustRecord(current, trust.answer(directory.scope, current.workspace))
     if (record) trust.remember(directory.scope, current.workspace, record)
+    // A Vector everywhere job's checkout is never trusted, so its owner is told so instead of being asked.
+    if (projectTrustJobCheckout(current) && current.settings && trust.tell(directory.scope, current.workspace))
+      untrack(() =>
+        showToast({
+          title: language.t("project.trust.job.title"),
+          description: language.t("project.trust.job.description", {
+            name: getFilename(current.workspace) || current.workspace,
+          }),
+        }),
+      )
     // An invited guest's approval is refused, so the guest is told who decides instead of being asked.
     if (projectTrustHostDecides(current) && trust.tell(directory.scope, current.workspace))
       untrack(() =>
@@ -157,14 +168,17 @@ export function useProjectTrustDialog() {
     }
     const approve = async () => {
       const status = await trust.approve(input.client, input.scope)
-      if (status) {
+      if (status?.trusted) {
         state.trusted = true
         return true
       }
+      // An answer that is not trusted is a refusal, not a failure: the settings changed after Vector read them.
       showToast({
         variant: "error",
-        title: language.t("project.trust.approve.failed"),
-        description: language.t("project.trust.approve.failed.description"),
+        title: language.t(status ? "project.trust.approve.changed" : "project.trust.approve.failed"),
+        description: language.t(
+          status ? "project.trust.approve.changed.description" : "project.trust.approve.failed.description",
+        ),
       })
       return false
     }

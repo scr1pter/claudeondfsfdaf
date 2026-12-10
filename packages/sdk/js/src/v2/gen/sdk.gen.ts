@@ -3028,7 +3028,7 @@ export class Trust extends HeyApiClient {
   /**
    * Get project trust
    *
-   * Whether the project's own config and .vector content are trusted, and whether they are being ignored until they are.
+   * Whether the project's own config and .vector content are trusted, and whether they are being ignored: until they are trusted, and after an approval until the work running in the folder ends and it reloads.
    */
   public get<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -3058,7 +3058,7 @@ export class Trust extends HeyApiClient {
   /**
    * Trust project
    *
-   * Approve the project's config and .vector content as they are now, so Vector loads them. Any later change to anything that can run needs approval again.
+   * Approve the project's config and .vector content as the folder last reported them, so Vector loads them once no work runs in the folder. If they changed since, nothing is approved and the reply reports them untrusted as they are now, which approving again covers. Any later change to anything that can run needs approval again.
    */
   public approve<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -3385,7 +3385,7 @@ export class Worktree extends HeyApiClient {
   /**
    * Remove worktree
    *
-   * Remove a git worktree and delete its branch.
+   * Remove a git worktree. Its branch is deleted only when Vector created it and its commits are merged. A folder Git does not list as a worktree is deleted only inside Vector's own worktree folders; any other is left on disk.
    */
   public remove<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -7000,7 +7000,7 @@ export class Memory extends HeyApiClient {
   /**
    * Change a memory entry
    *
-   * Edit, pin or unpin, approve or reject a held entry, archive or restore. `undo` takes back what Vector learned: it is archived as your decision and Vector does not learn it again. A learned skill is refused with reason `skill-entry`: change it under /memory/skills.
+   * Edit, pin or unpin, approve or reject a held entry, archive or restore. `supersededBy` names another entry in use, of the same kind and scope, that replaces this one: unlike archive, it is not put away, so Vector may learn its words again. `undo` takes back what Vector learned: it is archived as your decision and Vector does not learn it again. A learned skill is refused with reason `skill-entry`: change it under /memory/skills.
    */
   public update<ThrowOnError extends boolean = false>(
     parameters: {
@@ -7010,6 +7010,7 @@ export class Memory extends HeyApiClient {
       text?: string
       pinned?: boolean
       facet?: "format" | "workflow" | "vocabulary" | "tooling" | "sources" | "style"
+      supersededBy?: string
       action?: "approve" | "reject" | "archive" | "restore" | "undo"
     },
     options?: Options<never, ThrowOnError>,
@@ -7025,6 +7026,7 @@ export class Memory extends HeyApiClient {
             { in: "body", key: "text" },
             { in: "body", key: "pinned" },
             { in: "body", key: "facet" },
+            { in: "body", key: "supersededBy" },
             { in: "body", key: "action" },
           ],
         },
@@ -9981,7 +9983,7 @@ export class Session2 extends HeyApiClient {
   /**
    * Send async message
    *
-   * Create and send a new message to a session asynchronously, starting the session if needed and returning immediately.
+   * Create and send a new message to a session asynchronously, starting the session if needed. Replies once the message is accepted, without waiting for the AI response; a messageID up to 5 seconds ahead of the server's clock holds the reply until the clock reaches it. A refused message, such as one for an agent that does not exist, answers 400 with the reason.
    */
   public promptAsync<ThrowOnError extends boolean = false>(
     parameters: {

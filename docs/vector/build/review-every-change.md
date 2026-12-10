@@ -35,7 +35,9 @@ judge verdict was FAIL. This feature uses only VectorScope's existing local-revi
 - **Offered only where it can work.** The row and the field both require the new engine capability
   `codeReviewAfterTask`, global `experimental.vectorscope === true` and `agent.vectorscope.disable !== true`, the same
   condition the Local reviews panel uses. `codeReviewAfterTask` is in the app's `FLAGS`, or `parseCapabilities` would
-  drop it.
+  drop it. The engine reports `codeReviewAfterTask` and `vectorscopeRuns` only on Linux: the review reads the checkout
+  through the pinned-directory adapter only Linux has, so on macOS and Windows every one was refused before it started,
+  with only a debug log line. There the row stays hidden, and "Review my changes" keeps the desktop review.
 - **Ordering by construction.** `SessionCodeReview` (`packages/engine/src/session/code-review.ts`) listens on
   `EventV2Bridge` for the current directory. A session becomes a candidate when a user `MessageUpdated` carries
   `codeReview: true` (property reads only). Admission runs only on a root session's busy-to-idle transition seen in this
@@ -163,7 +165,8 @@ All 34 failed as expected and every file was restored afterwards. One redundancy
 refusal alone is not caught, because `SessionTaskSize.waiting` already refuses a request whose last assistant has an
 error; the user-stop row of the refusal table covers the combined behaviour.
 
-`test/server/httpapi-experimental.test.ts` also asserts `codeReviewAfterTask: true` on the capabilities route (9 pass).
+`test/server/httpapi-experimental.test.ts` also asserts `codeReviewAfterTask` and `vectorscopeRuns` on the
+capabilities route: true on Linux, false on macOS and Windows.
 
 ## How to turn it on
 

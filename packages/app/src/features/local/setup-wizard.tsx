@@ -26,7 +26,7 @@ import {
   roleLocked,
   rolesPatch,
   serverLabels,
-  suggestRoles,
+  suggestAddedRoles,
   type Role,
 } from "./local-model"
 import { webChoices, webNoteLocked } from "@/components/settings-v2/local-model"
@@ -122,7 +122,7 @@ export function DialogLocalSetup(props: { reader?: LocalStatusReader; onDone?: (
 
   const add = async () => {
     const current = client()
-    if (!current) return
+    if (!current || state.adding) return
     const servers = state.found.filter((server) => state.chosen.includes(server.origin))
     if (servers.length === 0) return say("Choose a server to add, or add one by its address.")
     setState({ adding: true, error: "", notice: "" })
@@ -137,13 +137,19 @@ export function DialogLocalSetup(props: { reader?: LocalStatusReader; onDone?: (
       added.push(outcome.added)
       reader.set(outcome.added.status)
     }
-    setState("adding", false)
-    if (added.length === 0) return say("No server was added.")
-    const usable = added.every((item) => item.server.class === "this-computer")
-      ? state.recommendation?.hardware.usable
-      : undefined
-    const roles = unlocked(suggestRoles(added, usable))
-    setState({ added, roles, checks: checksFor(roles), web: status()?.policy.web ?? "ask" })
+    if (added.length === 0) {
+      setState("adding", false)
+      return say("No server was added.")
+    }
+    // This computer's memory is read here too when Find servers found servers, which reads none. Adding lasts until it
+    // is read, so Add cannot add the servers again meanwhile.
+    const roles = unlocked(
+      await suggestAddedRoles(added, async () => {
+        await recommend()
+        return state.recommendation?.hardware.usable
+      }),
+    )
+    setState({ adding: false, added, roles, checks: checksFor(roles), web: status()?.policy.web ?? "ask" })
     setStep(1)
   }
 
