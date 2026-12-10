@@ -7,6 +7,7 @@
 // store, the glass mirror) use the names from the build plan; the unit that owns them corrects a name here if it
 // differs.
 
+import { sampleStorage } from "../signature-scenarios/sidebar-sample"
 import type { BoardStates, StatePatch } from "./types"
 
 const TWEAKS_KEY = "vector.signature.tweaks.v1"
@@ -38,7 +39,8 @@ const states: BoardStates = {
     // The Chat board draws its sidebar `flex: 1 1 264px` with no min-width, so the Live rows' nowrap titles widen it to
     // 383 px (measured in the rendered board; More and Simulator use a fixed 264). The app's default stays 264 (plan
     // 1.3, FRAME 3); the Chat states seed the board's rendered width so the stage lines up. Owner decision pending.
-    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
+    // The sidebar sample (U08): the account, Live's Vectorscope and Cloud computer rows, the verbs' meta.
+    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), ...sampleStorage() },
     // The board's version string and the old More lists are not drawn by the app yet; later units add masks.
     masks: [],
   },
