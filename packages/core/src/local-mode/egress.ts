@@ -15,6 +15,11 @@ import { LocalPolicy } from "./policy"
 import { LocalSources } from "./sources"
 import { LocalStartup } from "./startup"
 
+// Written without the DOM lib's RequestInfo and BodyInit, so packages that typecheck core with only node and bun
+// types (packages/cloud) accept this file.
+type RequestTarget = Parameters<typeof globalThis.fetch>[0]
+type RequestBody = NonNullable<RequestInit["body"]>
+
 // Vector Local's egress service: the one place a labelled request is decided, logged and sent. It is process-global
 // and takes no session ID; who a request is for travels in EgressAttribution's scope. Every source in the registry has
 // one call site that asks `decide` or sends through `fetch` (or EgressHttpClient, which sends through `fetch`), and the
@@ -73,7 +78,7 @@ export type Filter = {
 export type LogOptions = { readonly directory: string; readonly retainDays?: number }
 
 /** The fetch a labelled request's hops go through. */
-export type Send = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+export type Send = (input: RequestTarget, init?: RequestInit) => Promise<Response>
 
 /** One download of a source (`download`): whether a one-time grant answered one of its asks, and whether it is open. */
 export type Download = { readonly source: string; granted: boolean; open: boolean }
@@ -212,7 +217,7 @@ function join() {
   if (state.channel) return
   const channel = new BroadcastChannel(CHANNEL)
   ;(channel as { unref?: () => void }).unref?.()
-  channel.onmessage = (event: MessageEvent<Message>) => receive(event.data)
+  channel.onmessage = (event: { readonly data: unknown }) => receive(event.data as Message)
   state.channel = channel
   post({ kind: "ask" })
 }
@@ -381,7 +386,7 @@ export function checking<T>(source: string, origin: string | URL, run: () => Pro
  */
 export async function fetch(
   source: string,
-  input: RequestInfo | URL,
+  input: RequestTarget,
   init: FetchInit = {},
   send: Send = (target, options) => globalThis.fetch(target, options),
 ): Promise<Response> {
@@ -690,7 +695,7 @@ function proxyRefusal(url: URL): LocalPolicy.Verdict {
 }
 
 // A body's size in bytes when it is known without reading it: text, bytes, a Blob or form fields.
-function bodySize(body: BodyInit | null | undefined) {
+function bodySize(body: RequestBody | null | undefined) {
   if (typeof body === "string") return Buffer.byteLength(body)
   if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body.byteLength
   if (body instanceof Blob) return body.size
@@ -745,7 +750,7 @@ export interface Interface {
   readonly decide: (request: Request) => Effect.Effect<Decided>
   readonly fetch: (
     source: string,
-    input: RequestInfo | URL,
+    input: RequestTarget,
     init?: FetchInit,
   ) => Effect.Effect<Response, EgressGuard.EgressBlocked | Error>
   readonly grant: (source: string, options?: { readonly once: boolean }) => Effect.Effect<void>
