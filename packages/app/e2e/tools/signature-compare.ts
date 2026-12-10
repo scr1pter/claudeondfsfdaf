@@ -1,0 +1,280 @@
+// Compares a board image with an app image, pixel by pixel, in headless Chrome (no image library needed).
+//
+//   bun e2e/tools/signature-compare.ts <board.png> <app.png> [--out dir] [--masks masks.json] [--composite]
+//
+// A pixel differs when any colour channel is more than `TOLERANCE` apart. Masked pixels (and the four window corners,
+// which the board rounds and the app does not) are left out of both the count and the clusters. The result:
+//   ratio      differing pixels / compared pixels
+//   clusters   the differing pixels, grown by `GROW` px so anti-aliasing specks join their shape, as bounding boxes
+//   pass       ratio <= MAX_RATIO and no cluster whose box is wider than MAX_CLUSTER and taller than MAX_CLUSTER
+// (build plan 1.7: at most 0.5% differing pixels and no cluster over 24 x 24 px; exact copy is checked apart.)
+// With --out it writes report.json, and with --composite (or when the state fails and `signature-run` asks) a
+// board | app | difference picture. `signature-run.ts` calls `compareImages` once per state in one browser.
+
+import { chromium, type Browser } from "@playwright/test"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import type { Mask } from "./signature-states/types"
+
+/** Largest per-channel difference (0-255) still counted as the same pixel. Tuned on Chat: see build/status/u04.md. */
+export const TOLERANCE = 4
+/** The most differing pixels allowed, as a share of the compared pixels. */
+export const MAX_RATIO = 0.005
+/** A cluster fails when its box is wider and taller than this many pixels. */
+export const MAX_CLUSTER = 24
+/** Pixels of growth that join the specks of one shape into one cluster. */
+export const GROW = 3
+/** The board's window radius; the corners are masked. */
+export const CORNER = 12
+
+export type Cluster = { x: number; y: number; width: number; height: number; pixels: number }
+export type Comparison = {
+  width: number
+  height: number
+  compared: number
+  different: number
+  ratio: number
+  clusters: Cluster[]
+  /** Clusters over the limit. */
+  oversize: number
+  pass: boolean
+  /** Set when the two images are not the same size; nothing else is meaningful then. */
+  sizeMismatch?: { board: [number, number]; app: [number, number] }
+  /** The composite as a PNG data URL, when asked for. */
+  composite?: string
+}
+
+export type CompareOptions = { masks?: Mask[]; composite?: boolean; compositeScale?: number }
+
+/** The page function. It runs in the browser: keep it free of imports. */
+async function pageCompare(input: {
+  board: string
+  app: string
+  masks: Mask[]
+  tolerance: number
+  grow: number
+  corner: number
+  maxRatio: number
+  maxCluster: number
+  composite: boolean
+  scale: number
+}) {
+  const load = async (url: string) => {
+    const bitmap = await createImageBitmap(await (await fetch(url)).blob())
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+    const context = canvas.getContext("2d", { willReadFrequently: true })!
+    context.drawImage(bitmap, 0, 0)
+    return { bitmap, data: context.getImageData(0, 0, bitmap.width, bitmap.height) }
+  }
+  const [a, b] = await Promise.all([load(input.board), load(input.app)])
+  const w = a.bitmap.width
+  const h = a.bitmap.height
+  if (w !== b.bitmap.width || h !== b.bitmap.height)
+    return { sizeMismatch: { board: [w, h], app: [b.bitmap.width, b.bitmap.height] } }
+  const masked = new Uint8Array(w * h)
+  const mask = (x0: number, y0: number, mw: number, mh: number) => {
+    for (let y = Math.max(0, y0); y < Math.min(h, y0 + mh); y++)
+      for (let x = Math.max(0, x0); x < Math.min(w, x0 + mw); x++) masked[y * w + x] = 1
+  }
+  for (const m of input.masks) mask(m.x, m.y, m.width, m.height)
+  const c = input.corner
+  mask(0, 0, c, c)
+  mask(w - c, 0, c, c)
+  mask(0, h - c, c, c)
+  mask(w - c, h - c, c, c)
+
+  const diff = new Uint8Array(w * h)
+  const da = a.data.data
+  const db = b.data.data
+  let compared = 0
+  let different = 0
+  for (let i = 0; i < w * h; i++) {
+    if (masked[i]) continue
+    compared++
+    const p = i * 4
+    const delta = Math.max(Math.abs(da[p]! - db[p]!), Math.abs(da[p + 1]! - db[p + 1]!), Math.abs(da[p + 2]! - db[p + 2]!))
+    if (delta > input.tolerance) {
+      diff[i] = 1
+      different++
+    }
+  }
+
+  // Grow the differing pixels (box of `grow`), label the grown shapes, and box the original pixels of each.
+  const grown = new Uint8Array(w * h)
+  const g = input.grow
+  if (different) {
+    const horizontal = new Uint8Array(w * h)
+    for (let y = 0; y < h; y++) {
+      let last = -1e9
+      const row = y * w
+      for (let x = 0; x < w; x++) {
+        if (diff[row + x]) last = x
+        if (x - last <= g) horizontal[row + x] = 1
+      }
+      last = 1e9
+      for (let x = w - 1; x >= 0; x--) {
+        if (diff[row + x]) last = x
+        if (last - x <= g) horizontal[row + x] = 1
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let last = -1e9
+      for (let y = 0; y < h; y++) {
+        if (horizontal[y * w + x]) last = y
+        if (y - last <= g) grown[y * w + x] = 1
+      }
+      last = 1e9
+      for (let y = h - 1; y >= 0; y--) {
+        if (horizontal[y * w + x]) last = y
+        if (last - y <= g) grown[y * w + x] = 1
+      }
+    }
+  }
+  const seen = new Uint8Array(w * h)
+  const clusters: { x: number; y: number; width: number; height: number; pixels: number }[] = []
+  const stack: number[] = []
+  for (let start = 0; start < w * h; start++) {
+    if (!grown[start] || seen[start]) continue
+    let minX = w, minY = h, maxX = -1, maxY = -1, pixels = 0
+    seen[start] = 1
+    stack.push(start)
+    while (stack.length) {
+      const at = stack.pop()!
+      const x = at % w
+      const y = (at - x) / w
+      if (diff[at]) {
+        pixels++
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+      if (x > 0 && grown[at - 1] && !seen[at - 1]) (seen[at - 1] = 1), stack.push(at - 1)
+      if (x < w - 1 && grown[at + 1] && !seen[at + 1]) (seen[at + 1] = 1), stack.push(at + 1)
+      if (y > 0 && grown[at - w] && !seen[at - w]) (seen[at - w] = 1), stack.push(at - w)
+      if (y < h - 1 && grown[at + w] && !seen[at + w]) (seen[at + w] = 1), stack.push(at + w)
+    }
+    if (pixels) clusters.push({ x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1, pixels })
+  }
+  clusters.sort((left, right) => right.pixels - left.pixels)
+  const oversize = clusters.filter((item) => item.width > input.maxCluster && item.height > input.maxCluster).length
+  const ratio = compared ? different / compared : 0
+
+  let composite: string | undefined
+  if (input.composite) {
+    const s = input.scale
+    const pw = Math.round(w * s)
+    const ph = Math.round(h * s)
+    const gap = 8
+    const canvas = new OffscreenCanvas(pw * 3 + gap * 2, ph)
+    const ctx = canvas.getContext("2d")!
+    ctx.fillStyle = "#000"
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.imageSmoothingQuality = "high"
+    ctx.drawImage(a.bitmap, 0, 0, pw, ph)
+    ctx.drawImage(b.bitmap, pw + gap, 0, pw, ph)
+    // Third panel: the app dimmed, differing pixels red, masked areas hatched dark.
+    const out = new ImageData(w, h)
+    for (let i = 0; i < w * h; i++) {
+      const p = i * 4
+      if (diff[i]) [out.data[p], out.data[p + 1], out.data[p + 2]] = [255, 40, 90]
+      else if (masked[i]) [out.data[p], out.data[p + 1], out.data[p + 2]] = [40, 40, 60]
+      else [out.data[p], out.data[p + 1], out.data[p + 2]] = [db[p]! >> 2, db[p + 1]! >> 2, db[p + 2]! >> 2]
+      out.data[p + 3] = 255
+    }
+    const layer = new OffscreenCanvas(w, h)
+    layer.getContext("2d")!.putImageData(out, 0, 0)
+    ctx.drawImage(layer, (pw + gap) * 2, 0, pw, ph)
+    ctx.strokeStyle = "#ffd400"
+    ctx.lineWidth = 1
+    for (const item of clusters.slice(0, 30))
+      if (item.width > input.maxCluster && item.height > input.maxCluster)
+        ctx.strokeRect((pw + gap) * 2 + item.x * s - 1, item.y * s - 1, item.width * s + 2, item.height * s + 2)
+    const blob = await canvas.convertToBlob({ type: "image/png" })
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    let text = ""
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    composite = "data:image/png;base64," + btoa(text)
+  }
+  return {
+    width: w,
+    height: h,
+    compared,
+    different,
+    ratio,
+    clusters: clusters.slice(0, 50),
+    oversize,
+    pass: ratio <= input.maxRatio && oversize === 0,
+    composite,
+  }
+}
+
+const dataUrl = (path: string) => `data:image/png;base64,${readFileSync(path).toString("base64")}`
+
+/** Compares two PNG files. Pass a browser to reuse one across many comparisons. */
+export async function compareImages(
+  boardPng: string,
+  appPng: string,
+  options: CompareOptions = {},
+  existing?: Browser,
+): Promise<Comparison> {
+  const browser = existing ?? (await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true }))
+  try {
+    const page = await browser.newPage()
+    const result = await page.evaluate(pageCompare, {
+      board: dataUrl(boardPng),
+      app: dataUrl(appPng),
+      masks: options.masks ?? [],
+      tolerance: TOLERANCE,
+      grow: GROW,
+      corner: CORNER,
+      maxRatio: MAX_RATIO,
+      maxCluster: MAX_CLUSTER,
+      composite: options.composite ?? false,
+      scale: options.compositeScale ?? 0.5,
+    })
+    await page.close()
+    if ("sizeMismatch" in result && result.sizeMismatch) {
+      return {
+        width: 0,
+        height: 0,
+        compared: 0,
+        different: 0,
+        ratio: 1,
+        clusters: [],
+        oversize: 0,
+        pass: false,
+        sizeMismatch: result.sizeMismatch as Comparison["sizeMismatch"],
+      }
+    }
+    return result as Comparison
+  } finally {
+    if (!existing) await browser.close()
+  }
+}
+
+/** Writes a comparison's composite next to the report and returns its path. */
+export function writeComposite(comparison: Comparison, path: string) {
+  if (!comparison.composite) return undefined
+  writeFileSync(path, Buffer.from(comparison.composite.split(",")[1]!, "base64"))
+  return path
+}
+
+async function main(argv: string[]) {
+  const value = (flag: string) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : undefined)
+  const files = argv.filter((item, index) => !item.startsWith("--") && !["--out", "--masks"].includes(argv[index - 1] ?? ""))
+  const [board, app] = files
+  if (!board || !app) throw new Error("usage: bun e2e/tools/signature-compare.ts <board.png> <app.png> [--out dir] [--masks masks.json] [--composite]")
+  const masks = value("--masks") ? (JSON.parse(readFileSync(value("--masks")!, "utf8")) as Mask[]) : []
+  const comparison = await compareImages(board, app, { masks, composite: argv.includes("--composite") })
+  const out = value("--out")
+  const { composite, ...report } = comparison
+  if (out) {
+    mkdirSync(resolve(out), { recursive: true })
+    writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2))
+    if (composite) writeComposite(comparison, join(out, "composite.png"))
+  }
+  console.log(JSON.stringify({ ...report, clusters: report.clusters.slice(0, 5) }, null, 2))
+}
+
+if (import.meta.main) await main(process.argv.slice(2))

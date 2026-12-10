@@ -1,0 +1,68 @@
+// Chat board states (docs/vector/design/signature/canvas/Chat.dc.html; tweaks in build/maps/board-frame.md 1.1).
+//
+// The app is shot at the board's window size, 1360 x 860, with the Signature flag on. The patches say how the app is
+// put into each state. Where the frame has no user-facing control for a tweak yet, the patch writes the tweak into
+// `vector.signature.tweaks.v1` (a JSON object, dev builds only); the unit that builds that part of the frame reads it
+// or, when the part has a real setting, swaps the patch for that setting. Keys the frame names itself (the sidebar
+// store, the glass mirror) use the names from the build plan; the unit that owns them corrects a name here if it
+// differs.
+
+import type { BoardStates, StatePatch } from "./types"
+
+const TWEAKS_KEY = "vector.signature.tweaks.v1"
+const tweak = (name: string, value: unknown): StatePatch => ({ storage: { [TWEAKS_KEY]: JSON.stringify({ [name]: value }) } })
+
+const states: BoardStates = {
+  board: "Chat",
+  viewport: { width: 1360, height: 860 },
+  defaults: {
+    view: "session",
+    sidebar: "expanded",
+    pickers: "below",
+    attach: "left",
+    effort: "true",
+    active: "purple",
+    founding: "false",
+    glass: "50",
+    accent: "#9274EC",
+  },
+  base: {
+    route: "session",
+    scenario: "base",
+    // The board's version string and the old More lists are not drawn by the app yet; later units add masks.
+    masks: [],
+  },
+  tweaks: {
+    view: {
+      session: {},
+      running: { scenarioOptions: { status: "busy" } },
+      permission: { scenarioOptions: { status: "busy", permission: true } },
+      new: { route: "new-session" },
+    },
+    sidebar: {
+      expanded: {},
+      // Sidebar store (build plan 1.2, frame/sidebar-store.ts): "expanded", "rail" or "hidden".
+      rail: { storage: { "vector.signature.sidebar.v1": "rail" } },
+      hidden: { storage: { "vector.signature.sidebar.v1": "hidden" } },
+    },
+    pickers: { below: {}, inside: tweak("pickers", "inside") },
+    attach: { left: {}, right: tweak("attach", "right") },
+    effort: { true: {}, false: tweak("effort", false) },
+    active: { purple: {}, neutral: tweak("active", "neutral") },
+    founding: { false: {}, true: tweak("founding", true) },
+    // Glass is the "Translucent sidebar" switch (board-index 24): 50 is on, 0 is off. Other values are not checked.
+    glass: { "50": {}, "0": { storage: { "vector.glass": "0" } } },
+    // The accent is fixed at #9274EC (B2): only the default is checked.
+    accent: { "#9274EC": {} },
+  },
+  pairs: [
+    // The composer's chips follow `pickers` on the New session state too (7.2).
+    { view: "new", pickers: "inside" },
+    // The header moves with the hidden sidebar on the New session state (4.1).
+    { view: "new", sidebar: "hidden" },
+    // The pressed toolbar button follows `active` while the agent works.
+    { view: "running", active: "neutral" },
+  ],
+}
+
+export default states

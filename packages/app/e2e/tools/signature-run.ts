@@ -1,0 +1,112 @@
+// Runs every gate state of one board: the board and the app in one browser each, then a pixel comparison per state.
+//
+//   bun e2e/tools/signature-run.ts <Board> [--state k=v,k=v ...] [--only tweak] [--url http://127.0.0.1:3000]
+//                                  [--out dir] [--composite-all] [--strict]
+//
+//   --state    run only these states (a comma list of tweak=value; `default` is the untouched board). Repeatable.
+//   --only     run only the states that set this tweak (plus none of the others)
+//   --out      where PNGs and report.json go (default $TMPDIR/vector-signature/<Board>); never inside the repo
+//   --strict   exit 1 when any state fails (without it a failing state still exits 0, so a half-built app can be read)
+//
+// Needs the dev server (see signature-shot.ts) and the canvas runtime (see board-shot.ts). Output: report.json with
+// the difference ratio, the clusters and the verdict per state, and a board | app | difference composite for each
+// failing state (every state with --composite-all). Look at a composite only when its state fails (plan 1.7).
+
+import { chromium } from "@playwright/test"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, relative, resolve } from "node:path"
+import { shootBoards } from "./board-shot"
+import { compareImages, GROW, MAX_CLUSTER, MAX_RATIO, TOLERANCE, writeComposite, type Comparison } from "./signature-compare"
+import { DEFAULT_URL, shootApp } from "./signature-shot"
+import { expandStates, loadBoardStates, parseStateId, stateFor, type State } from "./signature-states/types"
+
+const repo = resolve(import.meta.dir, "../../../..")
+const slug = (id: string) => id.replace(/[:]/g, "__").replace(/=/g, "-").replace(/,/g, "_").replace(/[^\w.-]/g, "")
+
+export type StateReport = {
+  id: string
+  props: Record<string, string>
+  pass: boolean
+  ratio: number
+  different: number
+  compared: number
+  oversize: number
+  clusters: Comparison["clusters"]
+  sizeMismatch?: Comparison["sizeMismatch"]
+  board: string
+  app: string
+  composite?: string
+}
+
+async function main(argv: string[]) {
+  const values = (flag: string) => argv.flatMap((item, index) => (item === flag ? [argv[index + 1]!] : []))
+  const flagged = new Set(["--state", "--only", "--url", "--out"])
+  const [board] = argv.filter((item, index) => !item.startsWith("--") && !flagged.has(argv[index - 1] ?? ""))
+  if (!board) throw new Error("usage: bun e2e/tools/signature-run.ts <Board> [--state ...] [--only tweak] [--url ...] [--out dir]")
+  const baseURL = values("--url")[0] ?? DEFAULT_URL
+  const out = resolve(values("--out")[0] ?? join(tmpdir(), "vector-signature", board))
+  if (!relative(repo, out).startsWith("..")) throw new Error(`write outside the repo: ${out}`)
+  const alive = await fetch(baseURL).then((response) => response.ok, () => false)
+  if (!alive) throw new Error(`no dev server at ${baseURL}: from packages/app run VITE_VECTOR_SERVER_HOST=127.0.0.1 VITE_VECTOR_SERVER_PORT=4096 bun run dev -- --host 127.0.0.1 --port 3000`)
+
+  const def = await loadBoardStates(board)
+  const wantedStates = values("--state")
+  const only = values("--only")[0]
+  let states: State[] = expandStates(def)
+  if (wantedStates.length) states = wantedStates.map((text) => stateFor(def, parseStateId(text.includes(":") ? text : `${board}:${text}`).props))
+  else if (only) states = states.filter((state) => Object.keys(state.props).length === 1 && state.props[only] !== undefined)
+  if (!states.length) throw new Error("no states to run")
+
+  mkdirSync(join(out, "board"), { recursive: true })
+  mkdirSync(join(out, "app"), { recursive: true })
+  mkdirSync(join(out, "composite"), { recursive: true })
+  const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true })
+  try {
+    const boardFiles = states.map((state) => join(out, "board", `${slug(state.id)}.png`))
+    const appFiles = states.map((state) => join(out, "app", `${slug(state.id)}.png`))
+    await shootBoards(states.map((state, index) => ({ board, out: boardFiles[index]!, props: state.props, clip: "window" as const })), browser)
+    await shootApp(states.map((state, index) => ({ state, out: appFiles[index]!, baseURL })), browser)
+
+    const reports: StateReport[] = []
+    for (const [index, state] of states.entries()) {
+      const wantComposite = argv.includes("--composite-all")
+      let result = await compareImages(boardFiles[index]!, appFiles[index]!, { masks: state.masks }, browser)
+      if (!result.pass || wantComposite) {
+        result = await compareImages(boardFiles[index]!, appFiles[index]!, { masks: state.masks, composite: true }, browser)
+      }
+      const composite = writeComposite(result, join(out, "composite", `${slug(state.id)}.png`))
+      reports.push({
+        id: state.id,
+        props: state.props,
+        pass: result.pass,
+        ratio: Number(result.ratio.toFixed(5)),
+        different: result.different,
+        compared: result.compared,
+        oversize: result.oversize,
+        clusters: result.clusters.slice(0, 12),
+        sizeMismatch: result.sizeMismatch,
+        board: boardFiles[index]!,
+        app: appFiles[index]!,
+        composite,
+      })
+    }
+    const report = {
+      board,
+      url: baseURL,
+      thresholds: { tolerance: TOLERANCE, maxRatio: MAX_RATIO, maxCluster: MAX_CLUSTER, grow: GROW },
+      passed: reports.filter((item) => item.pass).length,
+      failed: reports.filter((item) => !item.pass).length,
+      states: reports,
+    }
+    writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2))
+    for (const item of reports)
+      console.log(`${item.pass ? "pass" : "FAIL"}  ${(item.ratio * 100).toFixed(2).padStart(6)}%  ${String(item.oversize).padStart(3)} big  ${item.id}`)
+    console.log(`${report.passed} passed, ${report.failed} failed. Report: ${join(out, "report.json")}`)
+    if (argv.includes("--strict") && report.failed) process.exitCode = 1
+  } finally {
+    await browser.close()
+  }
+}
+
+await main(process.argv.slice(2))
