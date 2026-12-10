@@ -1,0 +1,218 @@
+/*
+ * Signature menu and popover surface (BLEND 2.5 Menu, FRAME 3.10). Imported by signature/index.css.
+ * data-vxs hooks only: the base-layer focus ring matches [data-component^="vxs-"], and a menu row's
+ * keyboard state is a fill, not a ring. z-index: menus and popovers 40, submenus 41 (SIG 6 stack).
+ */
+@keyframes vxs-ov-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vxs-ov-pop-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+
+html[data-shell="signature"] [data-vxs="menu"],
+html[data-shell="signature"] [data-vxs="popover"] {
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--vxs-menu);
+  border: 1px solid var(--vxs-raised-border);
+  box-shadow: var(--vxs-menu-shadow);
+  color: var(--vxs-text-row);
+  font: var(--vxs-type-menu);
+  text-align: left;
+  outline: none;
+  z-index: 40;
+  transform-origin: var(--kb-menu-content-transform-origin, var(--kb-popover-content-transform-origin, center));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-shell="signature"] [data-vxs="menu"][data-sub] {
+  z-index: 41;
+}
+
+html[data-shell="signature"] [data-vxs="menu"][data-expanded],
+html[data-shell="signature"] [data-vxs="popover"][data-expanded] {
+  animation: vxs-ov-pop-in var(--vxs-dur-pop-in) var(--vxs-ease) both;
+}
+
+html[data-shell="signature"] [data-vxs="menu"][data-closed],
+html[data-shell="signature"] [data-vxs="popover"][data-closed] {
+  animation: vxs-ov-pop-out var(--vxs-dur-pop-out) var(--vxs-ease-exit) both;
+}
+
+/* Rows. */
+html[data-shell="signature"] [data-vxs="menu-item"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: var(--vxs-type-menu);
+  text-align: left;
+  color: var(--vxs-text-row);
+  cursor: default;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"][data-trailing] {
+  padding: 0 8px 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"][data-inset] {
+  padding-left: 34px;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"][data-highlighted] {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+/* Keyboard-active and open-submenu rows use the selected fill. */
+html[data-shell="signature"] [data-vxs="menu"][data-nav="key"] [data-vxs="menu-item"][data-highlighted],
+html[data-shell="signature"] [data-vxs="menu-item"][data-expanded] {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"][data-selected] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"][data-danger] {
+  color: var(--vxs-diff-del);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"][data-disabled] {
+  color: var(--vxs-text-disabled);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"] [data-part="glyph"],
+html[data-shell="signature"] [data-vxs="menu-info"] [data-part="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"] [data-part="label"] {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Secondary text is --vxs-text-2: every row can be the hovered one (BLEND 2.5). */
+html[data-shell="signature"] [data-vxs="menu-item"] [data-part="meta"] {
+  flex: none;
+  font: var(--vxs-type-meta);
+  letter-spacing: var(--vxs-type-meta-spacing);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"] [data-part="value"] {
+  flex: none;
+  font: var(--vxs-type-menu-2);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"] [data-part="chevron"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"] [data-part="key"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--vxs-hairline-strong);
+  font: var(--vxs-type-meta);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs="menu-item"] [data-part="check"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs="menu-separator"] {
+  height: 1px;
+  margin: 4px 6px;
+  border: 0;
+  background: var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs="menu-heading"] {
+  padding: 6px 10px 4px;
+  font: var(--vxs-type-menu-heading);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs="menu-info"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  font: var(--vxs-type-menu);
+  color: var(--vxs-text-row);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs="menu"][data-expanded],
+  html[data-shell="signature"] [data-vxs="popover"][data-expanded],
+  html[data-shell="signature"] [data-vxs="menu"][data-closed],
+  html[data-shell="signature"] [data-vxs="popover"][data-closed] {
+    animation: none;
+  }
+  html[data-shell="signature"] [data-vxs="menu-item"] {
+    transition: none;
+  }
+}

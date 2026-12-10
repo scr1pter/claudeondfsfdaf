@@ -1,0 +1,160 @@
+/*
+ * Signature toast (menu recipe, bottom of the stage). z-index 60 (SIG 6).
+ * The pill border is the one literal not in the token table (SCREENS 7.6); kept local.
+ */
+@keyframes vxs-ov-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes vxs-ov-toast-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] {
+  position: fixed;
+  left: var(--vxs-toast-left, 0px);
+  right: 0;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs="toast-region"] [data-part="list"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs="toast"] {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 360px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--vxs-menu);
+  border: 1px solid var(--vxs-raised-border);
+  box-shadow: var(--vxs-menu-shadow);
+  color: var(--vxs-text);
+  font: var(--vxs-type-menu);
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs="toast"][data-opened] {
+  animation: vxs-ov-toast-in var(--vxs-dur-pop-in) var(--vxs-ease) both;
+}
+
+html[data-shell="signature"] [data-vxs="toast"][data-closed] {
+  animation: vxs-ov-toast-out var(--vxs-dur-pop-out) var(--vxs-ease-exit) both;
+}
+
+html[data-shell="signature"] [data-vxs="toast"] [data-part="content"] {
+  flex: 1;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs="toast"] [data-part="title"] {
+  font: var(--vxs-type-menu);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="toast"] [data-part="description"] {
+  margin-top: 2px;
+  font: var(--vxs-type-menu-2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs="toast"] [data-part="actions"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs="toast-action"] {
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  background: transparent;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs="toast-action"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs="toast-close"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs="toast-close"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs="toast-action"]:focus-visible,
+html[data-shell="signature"] [data-vxs="toast-close"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+/* Pill: 24 tall, radius 12, one line (SCREENS 7.6). */
+html[data-shell="signature"] [data-vxs="toast"][data-variant="pill"] {
+  width: auto;
+  height: 24px;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border-color: rgba(182, 159, 247, 0.34);
+  box-shadow: none;
+}
+
+html[data-shell="signature"] [data-vxs="toast"][data-variant="pill"] [data-part="title"] {
+  font: var(--vxs-type-tool);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs="toast"][data-opened],
+  html[data-shell="signature"] [data-vxs="toast"][data-closed] {
+    animation: none;
+  }
+}

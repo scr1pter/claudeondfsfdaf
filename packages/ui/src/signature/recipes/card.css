@@ -1,0 +1,46 @@
+/* Signature cards (BLEND 2.5 Outline card; BLEND 4.6 permission dock for raised). */
+html[data-shell="signature"] [data-vxs="card"] {
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--vxs-hairline);
+  background: transparent;
+  box-shadow: none;
+  color: var(--vxs-text);
+  text-align: left;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs="card"][data-radius="12"] {
+  border-radius: 12px;
+}
+
+html[data-shell="signature"] [data-vxs="card"][data-strong] {
+  border-color: var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs="card"][data-variant="raised"] {
+  background: var(--vxs-raised);
+  border-color: var(--vxs-raised-border);
+  box-shadow: var(--vxs-raised-highlight);
+}
+
+html[data-shell="signature"] [data-vxs="card"][data-interactive] {
+  cursor: default;
+  transition: border-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs="card"][data-interactive]:hover {
+  border-color: var(--vxs-hairline-strong);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-vxs="card"][data-interactive]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--vxs-focus) 85%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs="card"][data-interactive] {
+    transition: none;
+  }
+}

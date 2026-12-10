@@ -6,4 +6,11 @@
 @import "./tokens.css";
 @import "./type.css";
 @import "./bridge.css";
+@import "./recipes/menu.css";
+@import "./recipes/popover.css";
+@import "./recipes/dialog.css";
+@import "./recipes/toast.css";
+@import "./recipes/card.css";
+@import "./recipes/route-header.css";
+@import "./recipes/empty.css";
 @import "./base-overrides.css";

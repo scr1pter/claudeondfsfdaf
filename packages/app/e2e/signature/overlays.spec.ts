@@ -1,0 +1,272 @@
+// Numeric checks for the Signature overlay recipes (U06) on e2e/fixtures/signature-overlays.html.
+// Expected boxes come from the More board (menu=view, 1600 x 1000): the View options menu sits at
+// x 292, y 518 and measures 248 x 252 with rows of 28 and separators of 1 plus 4 + 4 margin.
+import { expect, test, type Page } from "@playwright/test"
+
+const fixture = (demo: string) => `/e2e/fixtures/signature-overlays.html?demo=${demo}`
+
+async function open(page: Page, demo: string) {
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await page.goto(fixture(demo))
+  await expect(page.locator("html")).toHaveAttribute("data-shell", "signature")
+}
+
+const box = async (page: Page, selector: string) => {
+  const b = await page.locator(selector).first().boundingBox()
+  if (!b) throw new Error(`no box for ${selector}`)
+  return b
+}
+
+/** Chrome stores alpha in 8 bits, so 0.045 reads back as 0.043: compare colours with a small tolerance. */
+const nums = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number)
+function expectColor(actual: string, expected: string) {
+  const a = nums(actual)
+  const e = nums(expected)
+  const pad = (v: number[]) => (v.length === 3 ? [...v, 1] : v)
+  const [pa, pe] = [pad(a), pad(e)]
+  expect(pa.length).toBe(pe.length)
+  pa.forEach((v, i) => expect(Math.abs(v - pe[i]!)).toBeLessThan(i === 3 ? 0.006 : 1.01))
+}
+
+const css = (page: Page, selector: string, props: string[]) =>
+  page.locator(selector).first().evaluate((el, names) => {
+    const s = getComputedStyle(el)
+    return Object.fromEntries(names.map((n) => [n, s.getPropertyValue(n)]))
+  }, props)
+
+test.describe("signature overlays", () => {
+  test("View options menu matches the More board box", async ({ page }) => {
+    await open(page, "view")
+    const menu = page.locator('[data-vxs="menu"][aria-label="View options"]')
+    await expect(menu).toBeVisible()
+    const b = await box(page, '[data-vxs="menu"][aria-label="View options"]')
+    expect(b.x).toBeCloseTo(292, 0)
+    expect(b.y).toBeCloseTo(518, 0)
+    expect(b.width).toBeCloseTo(248, 0)
+    expect(b.height).toBeCloseTo(252, 0)
+    const s = await css(page, '[data-vxs="menu"][aria-label="View options"]', [
+      "background-color",
+      "border-top-left-radius",
+      "border-top-width",
+      "border-top-color",
+      "padding-top",
+      "color",
+    ])
+    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expect(s["border-top-left-radius"]).toBe("10px")
+    expect(s["border-top-width"]).toBe("1px")
+    expectColor(s["border-top-color"], "rgba(255, 255, 255, 0.08)")
+    expect(s["padding-top"]).toBe("4px")
+    expectColor(s.color, "rgb(189, 187, 196)")
+  })
+
+  test("View options rows: 28 tall, board paddings and offsets", async ({ page }) => {
+    await open(page, "view")
+    const rows = page.locator('[data-vxs="menu"][aria-label="View options"] > [data-vxs="menu-item"]')
+    await expect(rows).toHaveCount(8)
+    // Board rows start at y 523 (menu top 518 + 1 border + 4 padding) and are 238 wide.
+    const tops = [523, 551, 579, 607, 644, 672, 700, 737]
+    for (let i = 0; i < 8; i++) {
+      const b = (await rows.nth(i).boundingBox())!
+      expect(b.height).toBeCloseTo(28, 0)
+      expect(b.width).toBeCloseTo(238, 0)
+      expect(b.x).toBeCloseTo(297, 0)
+      expect(b.y).toBeCloseTo(tops[i]!, 0)
+    }
+    const pad = (i: number) => rows.nth(i).evaluate((el) => getComputedStyle(el).padding)
+    expect(await pad(0)).toBe("0px 8px 0px 10px") // submenu row
+    expect(await pad(4)).toBe("0px 8px 0px 10px") // checkbox row
+    expect(await pad(5)).toBe("0px 10px") // no meta, no check
+    const sep = page.locator('[data-vxs="menu"][aria-label="View options"] > [data-vxs="menu-separator"]').first()
+    const sb = (await sep.boundingBox())!
+    expect(sb.height).toBeCloseTo(1, 0)
+    expect(sb.width).toBeCloseTo(226, 0)
+    expect(sb.y).toBeCloseTo(639, 0)
+    expectColor(await sep.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(255, 255, 255, 0.07)")
+    const value = rows.nth(0).locator('[data-part="value"]')
+    expect(await value.evaluate((el) => getComputedStyle(el).fontSize)).toBe("12px")
+    expectColor(await value.evaluate((el) => getComputedStyle(el).color), "rgb(169, 167, 176)")
+  })
+
+  test("a submenu opens 4 px under the parent edge, 200 wide, with a radio check", async ({ page }) => {
+    await open(page, "view")
+    await page.locator('[data-vxs="menu-item"]', { hasText: "Group by" }).click()
+    const sub = page.locator('[data-vxs="menu"][aria-label="Group by"]')
+    await expect(sub).toBeVisible()
+    const b = (await sub.boundingBox())!
+    expect(b.x).toBeCloseTo(536, 0)
+    expect(b.width).toBeCloseTo(200, 0)
+    const checked = sub.locator('[data-vxs="menu-item"][aria-checked="true"]')
+    await expect(checked).toHaveCount(1)
+    await expect(checked.locator('[data-part="check"] svg')).toHaveCount(1)
+    // An open submenu row takes the selected fill.
+    const parent = page.locator('[data-vxs="menu-item"]', { hasText: "Group by" })
+    expectColor(await parent.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(255, 255, 255, 0.085)")
+  })
+
+  test("hover is a 4.5% fill, keyboard-active is the selected fill", async ({ page }) => {
+    await open(page, "more")
+    const rows = page.locator('[data-vxs="menu"][aria-label="More"] > [data-vxs="menu-item"]')
+    await rows.nth(1).hover()
+    await expect(rows.nth(1)).toHaveAttribute("data-highlighted", "")
+    expectColor(await rows.nth(1).evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(255, 255, 255, 0.045)")
+    expectColor(await rows.nth(1).evaluate((el) => getComputedStyle(el).color), "rgb(236, 235, 239)")
+    await page.keyboard.press("ArrowDown")
+    const active = page.locator('[data-vxs="menu-item"][data-highlighted]')
+    await expect(active).toHaveCount(1)
+    expectColor(await active.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(255, 255, 255, 0.085)")
+  })
+
+  test("More rows: selected route, meta, key chip, glyph slot", async ({ page }) => {
+    await open(page, "more")
+    const rows = page.locator('[data-vxs="menu"][aria-label="More"] > [data-vxs="menu-item"]')
+    const first = rows.nth(0)
+    await expect(first).toHaveAttribute("aria-current", "page")
+    const s = await first.evaluate((el) => {
+      const c = getComputedStyle(el)
+      return { bg: c.backgroundColor, shadow: c.boxShadow, color: c.color }
+    })
+    expectColor(s.bg, "rgba(255, 255, 255, 0.085)")
+    expect(s.shadow).toMatch(/rgba\(255, 255, 255, 0.02[2-5]\)/)
+    const glyph = (await first.locator('[data-part="glyph"]').boundingBox())!
+    expect([glyph.width, glyph.height]).toEqual([16, 16])
+    const meta = rows.nth(1).locator('[data-part="meta"]')
+    expect(await meta.evaluate((el) => getComputedStyle(el).fontSize)).toBe("11px")
+    expectColor(await meta.evaluate((el) => getComputedStyle(el).color), "rgb(169, 167, 176)")
+    const key = rows.nth(3).locator('[data-part="key"]')
+    const kb = (await key.boundingBox())!
+    expect(kb.height).toBeCloseTo(18, 0)
+    const ks = await key.evaluate((el) => {
+      const c = getComputedStyle(el)
+      return { r: c.borderTopLeftRadius, b: c.borderTopColor, p: c.paddingLeft }
+    })
+    expect(ks).toEqual({ r: "4px", b: "rgba(255, 255, 255, 0.12)", p: "5px" })
+  })
+
+  test("dialog: scrim, panel, header, close button", async ({ page }) => {
+    await open(page, "dialog")
+    const dialog = page.locator('[data-vxs="dialog"]')
+    await expect(dialog).toBeVisible()
+    const scrim = page.locator('[data-vxs="scrim"]')
+    expectColor(await scrim.evaluate((el) => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0.32)")
+    const sb = (await scrim.boundingBox())!
+    expect([sb.x, sb.y, sb.width, sb.height]).toEqual([0, 0, 1600, 1000])
+    const b = (await dialog.boundingBox())!
+    expect(b.width).toBeCloseTo(560, 0)
+    expect(b.x + b.width / 2).toBeCloseTo(800, 0)
+    expect(b.y + b.height / 2).toBeCloseTo(500, 0)
+    const s = await css(page, '[data-vxs="dialog"]', [
+      "background-color",
+      "border-top-left-radius",
+      "border-top-color",
+      "max-height",
+    ])
+    expectColor(s["background-color"], "rgb(22, 21, 25)")
+    expect(s["border-top-left-radius"]).toBe("12px")
+    expectColor(s["border-top-color"], "rgba(255, 255, 255, 0.08)")
+    const title = page.locator('[data-vxs="dialog-header"] [data-part="title"]')
+    expect(await title.evaluate((el) => getComputedStyle(el).font.startsWith("600 15px / 20px"))).toBe(true)
+    const desc = page.locator('[data-vxs="dialog-header"] [data-part="description"]')
+    expect(await desc.evaluate((el) => getComputedStyle(el).fontSize)).toBe("12px")
+    const close = (await page.locator('[data-vxs="dialog-close"]').boundingBox())!
+    expect([close.width, close.height]).toEqual([24, 24])
+    // Close sits 13 px in from the right edge (1 border + 16 padding - 4 margin) and 15 below the top.
+    expect(b.x + b.width - (close.x + close.width)).toBeCloseTo(13, 0)
+    expect(close.y - b.y).toBeCloseTo(1 + 16 - 2, 0)
+    const foot = page.locator('[data-vxs="dialog-footer"]')
+    expectColor(await foot.evaluate((el) => getComputedStyle(el).borderTopColor), "rgba(255, 255, 255, 0.07)")
+    expect(await foot.evaluate((el) => getComputedStyle(el).padding)).toBe("12px 16px")
+  })
+
+  test("dialog closes on Escape", async ({ page }) => {
+    await open(page, "dialog")
+    await expect(page.locator('[data-vxs="dialog"]')).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.locator('[data-vxs="dialog"]')).toHaveCount(0)
+  })
+
+  test("route header: 44 tall, glyph at x 20, title at x 40, hairline on scroll, Close 24", async ({ page }) => {
+    await open(page, "route")
+    const header = page.locator('[data-vxs="route-header"]')
+    const hb = (await header.boundingBox())!
+    expect(hb.height).toBeCloseTo(44, 0)
+    expect(hb.width).toBeCloseTo(1256, 0)
+    expect((await page.locator('[data-vxs="route-header"] [data-part="glyph"]').boundingBox())!.x).toBeCloseTo(20, 0)
+    const title = (await page.locator('[data-vxs="route-header"] [data-part="title"]').boundingBox())!
+    expect(title.x).toBeCloseTo(40, 0)
+    const sub = (await page.locator('[data-vxs="route-header"] [data-part="subtitle"]').boundingBox())!
+    expect(sub.x - (title.x + title.width)).toBeCloseTo(8, 0)
+    const close = (await page.locator('[data-vxs="route-close"]').boundingBox())!
+    expect([close.width, close.height]).toEqual([24, 24])
+    expect(1256 - (close.x + close.width)).toBeCloseTo(12, 0)
+    const control = (await page.locator('[data-testid="route-control"]').boundingBox())!
+    expect(close.x - (control.x + control.width)).toBeCloseTo(6, 0)
+    expectColor(await header.evaluate((el) => getComputedStyle(el).borderBottomColor), "rgba(0, 0, 0, 0)")
+    await page.locator('[data-testid="route-scroller"]').evaluate((el) => (el.scrollTop = 40))
+    await expect(header).toHaveAttribute("data-scrolled", "")
+    await expect
+      .poll(() => header.evaluate((el) => getComputedStyle(el).borderBottomColor))
+      .toBe("rgba(255, 255, 255, 0.07)")
+  })
+
+  test("toast: card and pill", async ({ page }) => {
+    await open(page, "toast")
+    const toasts = page.locator('[data-vxs="toast"]')
+    await expect(toasts).toHaveCount(2)
+    const card = page.locator('[data-vxs="toast"][data-variant="card"]')
+    const s = await css(page, '[data-vxs="toast"][data-variant="card"]', [
+      "background-color",
+      "border-top-left-radius",
+      "padding-left",
+      "width",
+    ])
+    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expect(s["border-top-left-radius"]).toBe("10px")
+    expect(s["width"]).toBe("360px")
+    const pill = (await page.locator('[data-vxs="toast"][data-variant="pill"]').boundingBox())!
+    expect(pill.height).toBeCloseTo(24, 0)
+    expect(
+      await page.locator('[data-vxs="toast"][data-variant="pill"]').evaluate((el) => getComputedStyle(el).borderTopColor),
+    ).toBe("rgba(182, 159, 247, 0.34)")
+    expect(await card.evaluate((el) => getComputedStyle(el.closest("[data-vxs=toast-region]")!).zIndex)).toBe("60")
+  })
+
+  test("cards and empty states", async ({ page }) => {
+    await open(page, "cards")
+    const radius = (id: string) => css(page, `[data-testid="${id}"]`, ["border-top-left-radius", "border-top-color", "background-color", "box-shadow"])
+    const outline = await radius("card-outline")
+    expect(outline["border-top-left-radius"]).toBe("10px")
+    expectColor(outline["border-top-color"], "rgba(255, 255, 255, 0.07)")
+    expectColor(outline["background-color"], "rgba(0, 0, 0, 0)")
+    expect(outline["box-shadow"]).toBe("none")
+    const dock = await radius("card-dock")
+    expect(dock["border-top-left-radius"]).toBe("12px")
+    expectColor(dock["border-top-color"], "rgba(255, 255, 255, 0.12)")
+    const raised = await radius("card-raised")
+    expectColor(raised["background-color"], "rgb(39, 38, 44)")
+    expectColor(raised["border-top-color"], "rgba(255, 255, 255, 0.08)")
+    expect(raised["box-shadow"]).toMatch(/rgba\(255, 255, 255, 0.04[3-5]\)/)
+    const line = (await box(page, '[data-testid="empty-line"] [data-vxs="empty"]'))
+    expect(line.height).toBeCloseTo(48, 0)
+    const center = await css(page, '[data-testid="empty-center"] [data-part="title"]', ["font-size", "color"])
+    expect(center["font-size"]).toBe("13px")
+    expectColor(center.color, "rgb(236, 235, 239)")
+    const dashed = await css(page, '[data-testid="empty-dashed"] [data-vxs="empty"]', [
+      "border-top-style",
+      "border-top-left-radius",
+      "padding-left",
+    ])
+    expect(dashed).toEqual({ "border-top-style": "dashed", "border-top-left-radius": "8px", "padding-left": "12px" })
+  })
+
+  test("popover uses the menu surface", async ({ page }) => {
+    await open(page, "popover")
+    const s = await css(page, '[data-vxs="popover"]', ["background-color", "border-top-left-radius", "z-index", "padding-left"])
+    expectColor(s["background-color"], "rgb(42, 41, 47)")
+    expect(s["border-top-left-radius"]).toBe("10px")
+    expect(s["padding-left"]).toBe("4px")
+    const b = (await box(page, '[data-vxs="popover"]'))
+    expect(b.width).toBeCloseTo(280, 0)
+  })
+})

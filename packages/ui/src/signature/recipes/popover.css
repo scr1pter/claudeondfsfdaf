@@ -1,0 +1,4 @@
+/* Popover variants (surface and motion are shared with menus in menu.css). */
+html[data-shell="signature"] [data-vxs="popover"][data-flush] {
+  padding: 0;
+}
