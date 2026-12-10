@@ -101,23 +101,45 @@ export const models = [
   { id: "kimi-k3-1-pro", name: "Kimi K3.1 Pro" },
 ]
 
+// Vector Codium's provider id on the wire is "vector-plan" (schema/billing.ts CODIUM_PROVIDER_ID); with any other id
+// the app treats the provider as unusable and shows "Choose a model to start". The effort levels give the composer's
+// Effort chip its five segments (Light, Default, Balanced, Extra, Max).
+const CODIUM = "vector-plan"
+const variants = { low: {}, medium: {}, high: {}, xhigh: {} }
 const provider = () => ({
   all: [
     {
-      id: "codium",
+      id: CODIUM,
       name: "Vector Codium",
       source: "api",
+      env: [],
+      options: {},
       models: Object.fromEntries(
         models.map((model) => [
           model.id,
-          { ...model, providerID: "codium", limit: { context: 200_000 }, cost: { input: 0, output: 0 }, variants: {} },
+          {
+            ...model,
+            providerID: CODIUM,
+            limit: { context: 200_000, output: 32_000 },
+            cost: { input: 0, output: 0 },
+            capabilities: { toolcall: true, reasoning: true, attachment: true, input: { text: true, image: true } },
+            variants,
+          },
         ]),
       ),
     },
   ],
-  connected: ["codium"],
-  default: { codium: "codium-auto" },
+  connected: [CODIUM],
+  default: { [CODIUM]: "codium-auto" },
 })
+
+/** The account's Codium plan as the ring reads it (window.__vectorE2E.codium in dev builds): 64% left, renews Dec 1. */
+export const codiumStatus = {
+  signedIn: true,
+  enabled: true,
+  access: true,
+  plan: { id: "max", name: "Codium Max", left: 0.64, renewsAt: Date.parse("2026-12-01T12:00:00.000Z"), cancelAtPeriodEnd: false },
+}
 
 const project = (item: Project) => ({
   id: item.id,
@@ -143,7 +165,7 @@ const session = (row: SessionRow) => {
   }
 }
 
-const model = { providerID: "codium", modelID: "codium-auto" }
+const model = { providerID: CODIUM, modelID: "codium-auto" }
 
 /** The Warn session's transcript: a prompt, a search, a missing file, an edit and a typecheck. */
 function transcript(id: string, busy: boolean, directory: string) {
@@ -244,12 +266,18 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
     },
     storage: {
       "vector.onboarding.v1": JSON.stringify({ tour: true, dismissed: true }),
+      // The board's effort is Balanced: the per-model effort memory (context/models.tsx, Persist.global("model")).
+      "vector.global.dat:model": JSON.stringify({ user: [], recent: [], variant: { [`${CODIUM}/codium-auto`]: "medium" } }),
       "vector.global.dat:server": JSON.stringify({
         projects: { local: projects.map((item, index) => ({ worktree: item.directory, expanded: index < 2 })) },
         lastProject: { local: open.directory },
       }),
     },
     setup: async (page) => {
+      await page.addInitScript((codium) => {
+        const target = window as unknown as { __vectorE2E?: Record<string, unknown> }
+        target.__vectorE2E = { ...target.__vectorE2E, codium }
+      }, codiumStatus)
       // The mock answers one project and one session list for every directory; these answer per directory.
       // Only data requests: a page address can end in /session too.
       const data = (route: Route) => route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())

@@ -1,0 +1,379 @@
+/*
+ * Composer chips row (U11; FRAME 8, Chat.dc.html 1043-1090). One row under the box, never wrapping: the where group
+ * on the left, the how group on the right. Chips use the blend chip recipe (data-component="vxs-chip"); this file
+ * adds the row, the parts, the per-chip colours and the compaction classes. Every selector starts with
+ * html[data-shell="signature"].
+ */
+html[data-shell="signature"] [data-vxs-chip-row] {
+  position: relative;
+  margin-top: 8px;
+  height: 24px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-part="where"] {
+  flex: none;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-part="how"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-part="how-inner"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  opacity: 1;
+  transition: opacity 120ms;
+}
+
+/* Terminal mode: the how chips fade to 40% and stop taking clicks; the ring stays at full strength. */
+html[data-shell="signature"] [data-vxs-chip-row][data-terminal] [data-vxs-part="how-inner"] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* Every chip: the blend recipe, plus the board's box-sizing and type. */
+html[data-shell="signature"] [data-vxs-chip-row] [data-component="vxs-chip"] {
+  box-sizing: border-box;
+  font: 400 12px/16px var(--vxs-font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-part="chevron"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin-left: -1px;
+  color: var(--vxs-text-3);
+}
+
+/* Compaction step 3 and up: chevrons wait for hover, focus or open. */
+html[data-shell="signature"] [data-vxs-chip-row] .vxs-cc [data-part="chevron"] {
+  display: none;
+}
+html[data-shell="signature"] [data-vxs-chip-row] .vxs-cc:hover [data-part="chevron"],
+html[data-shell="signature"] [data-vxs-chip-row] .vxs-cc:focus-visible [data-part="chevron"],
+html[data-shell="signature"] [data-vxs-chip-row] .vxs-cc[aria-expanded="true"] [data-part="chevron"] {
+  display: grid;
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-part="dot"] {
+  flex: none;
+  border-radius: 50%;
+}
+
+/* Host button: 24 x 24, icon colour; open is pressed with the text colour. */
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="host"] {
+  width: 24px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="host"][aria-expanded="true"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="project"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="branch"] [data-part="glyph"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="branch"] [data-part="name"] {
+  font: 400 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="branch"][aria-expanded="true"] [data-part="name"] {
+  color: var(--vxs-text);
+}
+
+/* Model: glyph at 70% (100% on hover), name capped at 200 px or truncated with a fade. */
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="model"] [data-part="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+  opacity: 0.7;
+  transition: opacity 120ms;
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="model"]:hover [data-part="glyph"] {
+  opacity: 1;
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="model"] [data-part="name"] {
+  max-width: 200px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="model"] [data-part="name"][data-truncated] {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent);
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="mode"],
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="speed"] {
+  font-weight: 500;
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="effort"] {
+  max-width: 160px;
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="effort"][data-max] {
+  color: var(--vxs-glow-text);
+  text-shadow: var(--vxs-glow-shadow);
+}
+
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="speed"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 116px;
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="speed"] [data-part="label"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="speed"][data-speed="quick"] {
+  color: var(--vxs-quick-text);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="speed"][data-speed="fast"] {
+  color: var(--vxs-glow-text);
+  text-shadow: var(--vxs-glow-shadow);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="speed"][data-speed="research"] {
+  max-width: 184px;
+  color: var(--vxs-research-text);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="speed"][data-dot-only] {
+  width: 24px;
+  padding: 0 9px;
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-part="preview"] {
+  flex: none;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  border: 1px solid rgba(107, 166, 221, 0.45);
+  font: 500 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-research-text);
+  text-shadow: none;
+}
+
+/* Codium ring: 14 px ring, then the percentage in 11/14 tabular. */
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="ring"] [data-part="percent"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="ring"] [data-part="arc"] {
+  stroke: var(--vxs-accent);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="ring"][data-level="low"] [data-part="arc"] {
+  stroke: var(--vxs-needs);
+}
+html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="ring"][data-level="out"] [data-part="arc"] {
+  stroke: var(--vxs-failed);
+}
+
+/* Menus opened from the chips. Mode and Speed rows: dot, label over description, check (FRAME 8.2). */
+html[data-shell="signature"] [data-vxs-composer-menu] [data-vxs-part="heading"] {
+  padding: 6px 8px 4px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer-menu][data-wide-heading] [data-vxs-part="heading"] {
+  padding: 6px 10px 4px;
+}
+html[data-shell="signature"] [data-vxs-option] {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  outline: none;
+  cursor: default;
+}
+html[data-shell="signature"] [data-vxs-option][data-highlighted] {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-vxs-option] [data-part="dot"] {
+  width: 8px;
+  height: 8px;
+  margin-top: 5px;
+  flex: none;
+  border-radius: 50%;
+}
+html[data-shell="signature"] [data-vxs-option] [data-part="body"] {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+html[data-shell="signature"] [data-vxs-option] [data-part="label"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-option] [data-part="description"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-option] [data-part="check"] {
+  width: 14px;
+  height: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-accent-text);
+  visibility: hidden;
+}
+html[data-shell="signature"] [data-vxs-option][aria-checked="true"] [data-part="check"] {
+  visibility: visible;
+}
+
+/* Effort popover: title line, five segments, end captions, description card. */
+html[data-shell="signature"] [data-vxs-effort] {
+  padding: 10px 12px 12px;
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="title"] {
+  display: flex;
+  justify-content: space-between;
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="title"] > :first-child {
+  font-weight: 500;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="value"] {
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-effort][data-max] [data-part="value"] {
+  color: var(--vxs-glow-text);
+  text-shadow: var(--vxs-glow-shadow);
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="track"] {
+  margin-top: 10px;
+  display: flex;
+  gap: 4px;
+  height: 24px;
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="segment"] {
+  flex: 1;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045);
+  transition:
+    background-color 120ms,
+    box-shadow 120ms;
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="segment"]:first-child {
+  border-radius: 7px 3px 3px 7px;
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="segment"]:last-child {
+  border-radius: 3px 7px 7px 3px;
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="segment"][data-lit] {
+  background: var(--vxs-accent);
+  box-shadow: none;
+}
+html[data-shell="signature"] [data-vxs-effort][data-max] [data-part="segment"] {
+  box-shadow: 0 0 10px rgba(146, 116, 236, 0.45);
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="ends"] {
+  margin-top: 4px;
+  display: flex;
+  justify-content: space-between;
+  font: 400 10px/12px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-effort] [data-part="description"] {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--vxs-hairline);
+  background: rgba(0, 0, 0, 0.25);
+  font: 400 11px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+/* Project menu header (session) and the branch menu's mono rows. */
+html[data-shell="signature"] [data-vxs-composer-menu] [data-vxs-part="project-head"] {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+}
+html[data-shell="signature"] [data-vxs-composer-menu] [data-vxs-part="project-head"] > :first-child {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-composer-menu] [data-vxs-part="project-head"] > :last-child {
+  font: 400 12px/16px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-composer-menu] [data-mono] [data-part="label"] {
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-part="how-inner"],
+  html[data-shell="signature"] [data-vxs-chip-row] [data-vxs-chip="model"] [data-part="glyph"],
+  html[data-shell="signature"] [data-vxs-effort] [data-part="segment"] {
+    transition: none;
+  }
+}
+
+/* The effort chip keeps today's wrapper (e2e pins data-component="prompt-variant-control"); it adds no box. */
+html[data-shell="signature"] [data-vxs-chip-row] [data-component="prompt-variant-control"] {
+  display: contents;
+}
+
+html[data-shell="signature"] [data-vxs-composer-menu] [data-part="preview"] {
+  flex: none;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  border: 1px solid rgba(107, 166, 221, 0.45);
+  font: 500 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-research-text);
+}

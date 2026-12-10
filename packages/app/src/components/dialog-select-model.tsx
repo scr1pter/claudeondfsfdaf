@@ -4,11 +4,13 @@ import { Popover as Kobalte } from "@kobalte/core/popover"
 import {
   Component,
   ComponentProps,
+  createEffect,
   createMemo,
   createSignal,
   createUniqueId,
   For,
   JSX,
+  on,
   onMount,
   Show,
   ValidComponent,
@@ -364,6 +366,11 @@ export function ModelSelectorPopoverV2(props: {
   /** The list is the host's own, such as the models an external agent's CLI accepts, not Vector's providers: it
       keeps its order, every section stays open, and there is nothing to connect or refresh. */
   fixedCatalog?: boolean
+  /** Controlled open (the Signature model chip, so `model.choose` can open it). Omit to keep it internal. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** Where the popup opens against its trigger. Default top-start. */
+  placement?: "top-start" | "top-end"
 }) {
   const model = props.model ?? useLocal().model
   const serverSync = useServerSync()
@@ -425,10 +432,22 @@ export function ModelSelectorPopoverV2(props: {
           activeItem()?.scrollIntoView({ block: "nearest" })
         }),
       )
+      props.onOpenChange?.(true)
       return
     }
     setStore({ open: false, search: "", active: "" })
+    props.onOpenChange?.(false)
   }
+  // A controlled open follows the host: it opens and closes through the same path as a click.
+  createEffect(
+    on(
+      () => props.open,
+      (open) => {
+        if (open === undefined || open === store.open) return
+        setOpen(open)
+      },
+    ),
+  )
   // Kobalte focuses the menu item under the pointer; keep typing and the arrow keys in search.
   const hover = (event: MouseEvent, key: string) => {
     if (pointerMoved(event)) setStore("active", key)
@@ -480,7 +499,7 @@ export function ModelSelectorPopoverV2(props: {
   }
 
   return (
-    <MenuV2 open={store.open} modal={false} placement="top-start" gutter={6} onOpenChange={setOpen}>
+    <MenuV2 open={store.open} modal={false} placement={props.placement ?? "top-start"} gutter={6} onOpenChange={setOpen}>
       <MenuV2.Trigger as={props.triggerAs ?? "div"} {...props.triggerProps}>
         {props.children}
       </MenuV2.Trigger>

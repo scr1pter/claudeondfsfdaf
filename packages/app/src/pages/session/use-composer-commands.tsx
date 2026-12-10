@@ -5,6 +5,7 @@ import { useSettings } from "@/context/settings"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useSessionLayout } from "./session-layout"
 import { createSessionOwnership } from "./session-ownership"
+import { requestModelPicker } from "@/signature/composer/model-picker"
 
 const withCategory = (category: string) => {
   return (option: Omit<CommandOption, "category">): CommandOption => ({
@@ -25,6 +26,8 @@ export const useComposerCommands = () => {
   const agentCommand = withCategory(language.t("command.category.agent"))
 
   const chooseModel = async () => {
+    // Under the Signature flag the model chip's popover picker takes it; otherwise nothing is registered.
+    if (requestModelPicker()) return
     const owner = sessionOwnership.capture()
     const { DialogSelectModelV2 } = await import("@/components/dialog-select-model")
     owner.run(() => {

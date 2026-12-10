@@ -127,7 +127,18 @@ import {
 } from "@/features/research/research-model"
 import type { Research } from "@vectordevai/schema/research"
 import { LocalStatusPill } from "@/features/local/status-pill"
-import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import {
+  DialogRunOnCloudComputer,
+  HostedBar,
+  HostedRunButton,
+  useHostedComputer,
+} from "@/features/cloud/hosted/hosted-composer"
+import { getFilename } from "@vectordevai/core/util/path"
+import { useSignature } from "@/signature/flag"
+import { ChipRow } from "@/signature/composer/chip-row"
+import { useComposerCodium } from "@/signature/composer/ring-chip"
+import { boardTweaks } from "@/signature/composer/tweaks"
+import { HostButton, ProjectChip, WhereGroup } from "@/signature/composer/where-chips"
 import { useLocalStatus } from "@/features/local/use-local"
 import "@/features/research/research.css"
 
@@ -230,6 +241,15 @@ export interface PromptInputProps {
   onAbort?: () => void
   onSubmit?: () => void
   toolbar?: JSX.Element
+  /**
+   * Signature only: the chips row's where group (host, project, branch on New session). The page owns project
+   * routing, so it passes its own group; without one a session shows host and project.
+   */
+  where?: (fit: { branch: () => boolean }) => JSX.Element
+  /** Signature only: the where group's label text, for the chips row's fit steps. */
+  whereLabels?: { project?: string; branch?: string }
+  /** Signature only: Codespace and narrow composers drop the where group and the ring (BLEND 4.4). */
+  compact?: boolean
   /**
    * A prompt handed to this composer to send as soon as models and agents have
    * loaded. It is sent only while the composer still holds exactly this text.
@@ -1935,6 +1955,41 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     props.ref?.(el)
   }
   const showAgentControl = createMemo(() => props.controls.agents.visible && props.controls.agents.options.length > 0)
+  // Signature chips row: the default where group (host and project) and the Codium plan read for the ring.
+  const signature = useSignature()
+  const codium = useComposerCodium()
+  const projectName = createMemo(() => {
+    const directory = sdk().directory
+    return serverSync().data.project.find((item) => item.worktree === directory)?.name || getFilename(directory)
+  })
+  const projectPath = createMemo(() => {
+    const directory = sdk().directory
+    const home = serverSync().data.path.home
+    return home && (directory === home || directory.startsWith(`${home}/`)) ? `~${directory.slice(home.length)}` : directory
+  })
+  const defaultWhere = () => (
+    <WhereGroup>
+      <HostButton
+        host="mac"
+        label={server.isLocal() ? undefined : server.name}
+        cloudShown={cloudComputer.shown()}
+        session={!newSession()}
+        onMove={() =>
+          dialog.show(() => <DialogRunOnCloudComputer computer={cloudComputer} prompt={delegationPromptText()} />)
+        }
+      />
+      <ProjectChip
+        name={projectName()}
+        path={projectPath()}
+        onReveal={
+          platform.platform === "desktop" && platform.openPath
+            ? () => void platform.openPath?.(sdk().directory)
+            : undefined
+        }
+        onCopy={() => void navigator.clipboard?.writeText(sdk().directory).catch(() => undefined)}
+      />
+    </WhereGroup>
+  )
   const agentControlState = createMemo<ComposerAgentControlState>(() => ({
     title: language.t("command.agent.cycle"),
     keybind: command.keybindParts("agent.cycle"),
@@ -2129,10 +2184,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   }}
                 >
                   {fileAttachmentInput()}
-                  <Show when={showAgentControl()}>
+                  <Show when={showAgentControl() && !signature()}>
                     <ComposerAgentControl state={agentControlState()} />
                   </Show>
                   {props.toolbar}
+                  <Show when={!signature()}>
                   <ComposerModelControl state={modelControlState()} />
                   <MenuV2
                     open={composerModeMenuOpen()}
@@ -2183,7 +2239,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       </MenuV2.Content>
                     </MenuV2.Portal>
                   </MenuV2>
-                  <Show when={!providersLoading() && store.mode !== "shell" && showVariantControl()}>
+                  </Show>
+                  <Show when={!signature() && !providersLoading() && store.mode !== "shell" && showVariantControl()}>
                     <div
                       data-component="prompt-variant-control"
                       class="[&_[data-action=prompt-model-variant]]:![font-weight:440]"
@@ -2283,7 +2340,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       </TooltipV2>
                     </div>
                   </Show>
-                  <Show when={store.mode !== "shell"}>
+                  <Show when={!signature() && store.mode !== "shell"}>
                     <MenuV2
                       open={executionModeMenuOpen()}
                       onOpenChange={setExecutionModeMenuOpen}
@@ -2346,7 +2403,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       </MenuV2.Portal>
                     </MenuV2>
                   </Show>
-                  <Show when={store.mode !== "shell"}>
+                  <Show when={!signature() && store.mode !== "shell"}>
                     <LocalStatusPill
                       reader={localMode}
                       sessionID={props.controls.session.id}
@@ -2381,7 +2438,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onStop={() => dictation?.stop()}
                   />
                 </Show>
-                <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                <Show when={!signature()}>
+                  <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                </Show>
                 <button
                   data-action="prompt-attach"
                   type="button"
@@ -2786,6 +2845,42 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </Show>
         </Match>
       </Switch>
+      <Show when={signature()}>
+        <ChipRow
+          where={props.where ?? defaultWhere}
+          whereLabels={props.where ? props.whereLabels : { project: projectName() }}
+          compact={props.compact}
+          newSession={newSession()}
+          terminal={store.mode === "shell"}
+          agent={
+            showAgentControl()
+              ? {
+                  options: props.controls.agents.options,
+                  current: props.controls.agents.current,
+                  title: language.t("command.agent.cycle"),
+                  onSelect: (value) => {
+                    props.controls.agents.select(value)
+                    restoreFocus()
+                  },
+                }
+              : undefined
+          }
+          model={{
+            selection: props.controls.model.selection,
+            name: currentModelName(),
+            title: `${modelChipTitle()}  ${command.keybind("model.choose")}`.trim(),
+            loading: providersLoading(),
+            onClose: restoreFocus,
+          }}
+          mode={composer}
+          effort={effort}
+          effortShown={showVariantControl() && boardTweaks().effort !== false}
+          cycleKeys={command.keybind("model.variant.cycle")}
+          speed={speed}
+          codiumModel={Billing.isCodium(props.controls.model.selection.current()?.provider?.id)}
+          codium={codium()}
+        />
+      </Show>
       <Show when={store.mode !== "shell" && trainingLabel()}>
         {(label) => (
           <div data-component="free-model-training-notice" class="px-3 pt-2 text-12-regular" role="note">
