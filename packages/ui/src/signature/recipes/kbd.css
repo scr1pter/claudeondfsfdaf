@@ -1,0 +1,15 @@
+/* Key chip (menus, palette): 18 tall, padding 0 5, radius 4, 1 px hairline-strong, 11/14 text-2. */
+html[data-shell="signature"] [data-component="vxs-kbd"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 4px;
+  color: var(--vxs-text-2);
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--vxs-type-meta-spacing);
+  white-space: nowrap;
+}

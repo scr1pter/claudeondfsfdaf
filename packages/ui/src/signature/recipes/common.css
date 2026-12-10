@@ -1,0 +1,23 @@
+/*
+ * Shared recipe rules (U05). Imported last by ../index.css.
+ * Every recipe root carries data-component="vxs-<name>" and sizes by border-box.
+ * Motion: hover fills use 100 ms in and 160 ms out (SIG 5.12). Reduced motion or
+ * animation speed "off" removes every recipe transition (BLEND 2.5, SIG 5.12).
+ */
+html[data-shell="signature"] [data-component^="vxs-"] {
+  box-sizing: border-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-component^="vxs-"],
+  html[data-shell="signature"] [data-component^="vxs-"] [data-slot] {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-component^="vxs-"],
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-component^="vxs-"] [data-slot] {
+  transition: none !important;
+  animation: none !important;
+}
