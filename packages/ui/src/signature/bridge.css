@@ -1,0 +1,29 @@
+/*
+ * Legacy-token bridge (STYLING 10.4). Re-points legacy tokens on the Signature
+ * stage container, never on <html>, so screens not yet rebuilt (markdown, diffs,
+ * tool output, file viewer) follow Signature. It does not reach portals.
+ */
+html[data-shell="signature"] [data-component="vxs-stage"] {
+  --text-strong: var(--vxs-text);
+  --text-base: var(--vxs-text-2);
+  --text-weak: var(--vxs-text-3);
+  --icon-base: var(--vxs-icon);
+  --surface-base: var(--vxs-main);
+  --border-base: var(--vxs-hairline-strong);
+  --border-weak-base: var(--vxs-hairline);
+  --v2-background-bg-base: var(--vxs-main);
+  --v2-background-bg-layer-01: var(--vxs-main);
+  --v2-background-bg-layer-02: var(--vxs-raised);
+  --v2-background-bg-layer-03: var(--vxs-menu);
+  --v2-background-bg-deep: var(--vxs-code);
+  --v2-border-border-base: var(--vxs-hairline);
+  --v2-border-border-muted: var(--vxs-hairline);
+  --v2-border-border-strong: var(--vxs-hairline-strong);
+  --v2-border-border-focus: var(--vxs-focus);
+  --v2-text-text-base: var(--vxs-text);
+  --v2-text-text-muted: var(--vxs-text-2);
+  --v2-text-text-faint: var(--vxs-text-3);
+  --v2-text-text-accent: var(--vxs-accent-text);
+  --v2-icon-icon-base: var(--vxs-icon);
+  --v2-icon-icon-muted: var(--vxs-text-3);
+}
