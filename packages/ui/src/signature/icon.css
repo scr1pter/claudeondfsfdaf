@@ -1,0 +1,9 @@
+@keyframes vxs-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-icon="orbit"] .vxs-orbit {
+  animation: none !important;
+}
