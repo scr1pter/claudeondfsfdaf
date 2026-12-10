@@ -77,10 +77,7 @@ describe("session-ui signature.css", () => {
 describe("transcript hooks stay (SESSION 8.4 selector inventory)", () => {
   const messagePart = read("src/components/message-part.tsx")
   const basicTool = read("src/components/basic-tool.tsx")
-  const appTimeline = readFileSync(
-    join(root, "../app/src/pages/session/timeline/message-timeline.tsx"),
-    "utf8",
-  )
+  const appTimeline = readFileSync(join(root, "../app/src/pages/session/timeline/message-timeline.tsx"), "utf8")
 
   test("message-part keeps its component and slot names", () => {
     for (const hook of [

@@ -170,10 +170,7 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="user-message
   margin-left: auto;
 }
 
-html[data-shell="signature"]
-  [data-vxs-transcript]
-  [data-component="user-message"]
-  [data-slot="user-message-text"] {
+html[data-shell="signature"] [data-vxs-transcript] [data-component="user-message"] [data-slot="user-message-text"] {
   box-sizing: border-box;
   padding: 10px 14px;
   border: 0;
@@ -305,7 +302,10 @@ html[data-shell="signature"]
   cursor: pointer;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-component="tool-trigger"] [data-slot="basic-tool-tool-trigger-content"] {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="tool-trigger"]
+  [data-slot="basic-tool-tool-trigger-content"] {
   flex: 1 1 auto;
   max-width: none;
   min-width: 0;
@@ -313,7 +313,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="tool-trigger
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="tool-trigger"] [data-slot="basic-tool-tool-info"],
-html[data-shell="signature"] [data-vxs-transcript] [data-component="tool-trigger"] [data-slot="basic-tool-tool-info-structured"] {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="tool-trigger"]
+  [data-slot="basic-tool-tool-info-structured"] {
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
@@ -321,7 +324,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="tool-trigger
   font: var(--vxs-type-tool-detail);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-component="tool-trigger"] [data-slot="basic-tool-tool-info-main"] {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="tool-trigger"]
+  [data-slot="basic-tool-tool-info-main"] {
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -428,8 +434,10 @@ html[data-shell="signature"] [data-vxs-transcript] .tool-collapsible [data-slot=
   width: 12px;
   height: 12px;
   background: currentColor;
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.5 6l6 6-6 6' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.5 6l6 6-6 6' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.5 6l6 6-6 6' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 12px 12px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.5 6l6 6-6 6' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 12px 12px no-repeat;
 }
 
 html[data-shell="signature"]
@@ -451,7 +459,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-component="context-tool
   gap: 4px;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-slot="context-tool-group-item"] [data-component="tool-trigger"] {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-slot="context-tool-group-item"]
+  [data-component="tool-trigger"] {
   margin: 0 -8px;
   width: calc(100% + 16px);
   cursor: default;
@@ -520,7 +531,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"]
   padding-left: 12px;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"] [data-slot="basic-tool-tool-indicator"] {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-kind="tool-error-card"]
+  [data-slot="basic-tool-tool-indicator"] {
   color: var(--vxs-failed);
 }
 
@@ -528,7 +542,10 @@ html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"]
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-kind="tool-error-card"] [data-slot="basic-tool-tool-subtitle"] {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-kind="tool-error-card"]
+  [data-slot="basic-tool-tool-subtitle"] {
   color: var(--vxs-text-2);
 }
 
@@ -628,7 +645,14 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-head"]
   flex: 1;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] :is([data-slot="vxs-edited-rewind"], [data-slot="vxs-edited-review"], [data-slot="vxs-edited-open"], [data-slot="vxs-edited-more"]) {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  :is(
+    [data-slot="vxs-edited-rewind"],
+    [data-slot="vxs-edited-review"],
+    [data-slot="vxs-edited-open"],
+    [data-slot="vxs-edited-more"]
+  ) {
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -661,7 +685,9 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-review
   background: rgba(182, 159, 247, 0.16);
 }
 
-html[data-shell="signature"] [data-vxs-transcript] :is([data-slot="vxs-edited-rewind"], [data-slot="vxs-edited-open"], [data-slot="vxs-edited-more"]):hover {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  :is([data-slot="vxs-edited-rewind"], [data-slot="vxs-edited-open"], [data-slot="vxs-edited-more"]):hover {
   background: var(--vxs-row-hover);
   transition-duration: var(--vxs-dur-hover-in);
 }
@@ -717,6 +743,7 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-edited-more"]
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-turn-error"] {
   box-sizing: border-box;
+  width: 100%;
   padding: 8px 12px;
   border: 1px solid rgba(238, 131, 136, 0.3);
   border-radius: 8px;
@@ -815,7 +842,9 @@ html[data-shell="signature"] [data-vxs-transcript] .vector-task-chip-square[data
  * and in unlayered CSS. Keep it short.
  */
 @layer base {
-  html[data-shell="signature"] [data-vxs-transcript] :is(pre, [data-component="code-block"]):not([data-slot="bash-pre"]) {
+  html[data-shell="signature"]
+    [data-vxs-transcript]
+    :is(pre, [data-component="code-block"]):not([data-slot="bash-pre"]) {
     border-radius: 10px !important;
     background: var(--vxs-code) !important;
     border-color: var(--vxs-hairline) !important;

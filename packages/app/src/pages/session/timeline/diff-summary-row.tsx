@@ -40,10 +40,7 @@ function SignatureDiffSummaryRow(props: DiffSummaryRowProps) {
   const title = createMemo(() => `Edited ${props.diffs.length} ${props.diffs.length === 1 ? "file" : "files"}`)
 
   return (
-    <section
-      aria-label={title()}
-      data-component="vxs-edited-card"
-    >
+    <section aria-label={title()} data-component="vxs-edited-card">
       <header data-slot="vxs-edited-head">
         <span data-slot="vxs-edited-title">{title()}</span>
         <span data-slot="vxs-edited-counts">
