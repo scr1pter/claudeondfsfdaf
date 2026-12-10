@@ -14,6 +14,10 @@ import { EgressAttribution } from "./attribution"
 import { ForwardProxy } from "./forward-proxy"
 import { LocalPolicy } from "./policy"
 
+// Written without the DOM lib's RequestInfo and BodyInit, so packages that typecheck core with only node and bun
+// types (packages/cloud) accept this file.
+type RequestBody = NonNullable<RequestInit["body"]>
+
 // The backstop under Vector Local's labelled call sites. This is the one place Vector patches globals on purpose. It is
 // the first import of every entry point (the CLI, the TUI's engine thread, the desktop's engine and main process, and
 // the brain's background reader), so no module captures an original before it is wrapped.
@@ -727,7 +731,7 @@ export function redirectTarget(response: Response, from: URL) {
  * The first hop of a fetch call, as `redirectHop` reads it. `body`, when given, is the body the hop carries instead of
  * the call's own, which is then not read.
  */
-export function firstHop(input: Parameters<Fetch>[0], init: FetchInit | undefined, body?: BodyInit | null): Hop {
+export function firstHop(input: Parameters<Fetch>[0], init: FetchInit | undefined, body?: RequestBody | null): Hop {
   const request = input instanceof Request ? input : undefined
   return {
     ...init,
@@ -1175,7 +1179,7 @@ function checkedLookup(args: unknown[], place: EgressAttribution.Within, refused
   ]
 }
 
-function replayable(body: BodyInit) {
+function replayable(body: RequestBody) {
   return (
     typeof body === "string" ||
     body instanceof ArrayBuffer ||
