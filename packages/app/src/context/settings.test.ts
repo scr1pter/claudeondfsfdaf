@@ -48,3 +48,11 @@ test("only an explicit all makes Stop include helpers", () => {
   expect(readStopScope("turn")).toBe("turn")
   for (const value of [undefined, null, "", "helpers", "ALL", 1]) expect(readStopScope(value)).toBe("turn")
 })
+
+test("the Signature shell is off by default and a reset keeps whatever it was", () => {
+  expect(defaults.shell.signature).toBe(false)
+  expect(restoredSettings({ editor: defaults.editor, shell: { signature: true } }).shell.signature).toBe(true)
+  expect(restoredSettings({ editor: defaults.editor, shell: { signature: false } }).shell.signature).toBe(false)
+  // An old saved file has no shell group.
+  expect(restoredSettings({ editor: defaults.editor }).shell.signature).toBe(false)
+})
