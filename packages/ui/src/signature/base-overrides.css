@@ -1,0 +1,32 @@
+/*
+ * The only place Signature fights legacy CSS (STYLING 8 risks 4 and 5, 10.3).
+ * An !important rule in @layer base beats !important in components and in
+ * unlayered CSS. Keep this short. Anything longer means a recipe reuses a
+ * legacy hook: fix the recipe instead.
+ */
+@layer base {
+  /* SIG 5.11 focus: buttons, chips and segments. */
+  html[data-shell="signature"] [data-component^="vxs-"]:focus-visible {
+    outline: 2px solid var(--vxs-focus) !important;
+    outline-offset: 2px !important;
+  }
+  /* Rows and pills: inset ring, no outline. */
+  html[data-shell="signature"] [data-component^="vxs-"][data-focus-ring="inset"]:focus-visible {
+    outline: none !important;
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--vxs-focus) 85%, transparent) !important;
+  }
+  /* Legacy surfaces still on display follow Signature (inline --vector-* on <html> needs !important). */
+  html[data-shell="signature"] {
+    --vector-workspace-bg: var(--vxs-main) !important;
+    --vector-sidebar-bg: var(--vxs-sidebar) !important;
+    --vector-chat-bg: var(--vxs-main) !important;
+  }
+  /* Shared overlay element used by legacy dialogs. */
+  html[data-shell="signature"] [data-component="dialog-overlay"] {
+    background: var(--vxs-scrim) !important;
+  }
+  /* Larger targets setting: Signature buttons only. */
+  html[data-shell="signature"][data-vector-larger-targets="true"] button[data-component^="vxs-"] {
+    min-height: 42px !important;
+  }
+}

@@ -1,0 +1,39 @@
+/*
+ * Vector Signature type (U02). Stacks and role tokens as `font` shorthands.
+ * Recipes write `font: var(--vxs-type-title)` and set their own family.
+ * No @font-face: Geist Variable already ships with the app.
+ */
+html[data-shell="signature"] {
+  --vxs-font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui,
+    sans-serif;
+  --vxs-font-mono: "SF Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+  --vxs-font-display: "Geist Variable", Geist, var(--vxs-font-ui);
+
+  --vxs-type-title: 500 13px/18px var(--vxs-font-ui);
+  --vxs-type-project: 400 11px/14px var(--vxs-font-ui);
+  --vxs-type-tool: 400 12px/16px var(--vxs-font-ui);
+  --vxs-type-chip: 400 11px/14px var(--vxs-font-ui);
+  --vxs-type-picker: 400 12px/16px var(--vxs-font-ui);
+  --vxs-type-picker-strong: 500 12px/16px var(--vxs-font-ui);
+  --vxs-type-composer: 400 14px/22px var(--vxs-font-ui);
+  --vxs-type-body: 400 14px/22px var(--vxs-font-ui);
+  --vxs-type-heading: 600 16px/24px var(--vxs-font-ui);
+  --vxs-type-tool-title: 500 13px/20px var(--vxs-font-ui);
+  --vxs-type-tool-detail: 400 13px/20px var(--vxs-font-ui);
+  --vxs-type-tool-step: 400 13px/20px var(--vxs-font-ui);
+  --vxs-type-card-title: 500 13px/18px var(--vxs-font-ui);
+  --vxs-type-meta: 400 11px/14px var(--vxs-font-ui);
+  --vxs-type-meta-spacing: 0.01em;
+  --vxs-type-badge: 600 10px/12px var(--vxs-font-mono);
+  --vxs-type-mono-chip: 400 11px/14px var(--vxs-font-mono);
+  --vxs-type-menu: 400 13px/18px var(--vxs-font-ui);
+  --vxs-type-menu-2: 400 12px/16px var(--vxs-font-ui);
+  --vxs-type-menu-heading: 500 11px/14px var(--vxs-font-ui);
+  --vxs-type-section: 600 12px/16px var(--vxs-font-ui);
+  --vxs-type-row: 400 13px/18px var(--vxs-font-ui);
+  --vxs-type-row-comfortable: 400 14px/20px var(--vxs-font-ui);
+  --vxs-type-line2: 400 12px/16px var(--vxs-font-ui);
+  --vxs-type-empty-composer: 400 15px/22px var(--vxs-font-ui);
+  --vxs-type-headline: 600 24px/30px var(--vxs-font-display);
+  --vxs-type-headline-spacing: -0.015em;
+}

@@ -1,0 +1,9 @@
+/*
+ * Signature stylesheet entry, imported once by app.tsx. Every selector inside
+ * starts with html[data-shell="signature"]: with the flag off nothing matches.
+ * Recipe CSS (recipes/*.css) is appended here by the recipe units.
+ */
+@import "./tokens.css";
+@import "./type.css";
+@import "./bridge.css";
+@import "./base-overrides.css";

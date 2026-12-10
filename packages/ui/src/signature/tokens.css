@@ -1,0 +1,132 @@
+/*
+ * Vector Signature tokens (U02). Dark only; no board draws a light set.
+ * Unlayered on purpose: every name is --vxs-*, so nothing can collide, and the
+ * runtime theme style never writes them. Values are literal from BLEND 2.2 and
+ * FRAME 1.2-1.3. Portals escape containers, so this block sits on <html>.
+ * Glass: default is the Translucent-on set (glass 50). Set
+ * html[data-vxs-glass="off"] for the solid set.
+ */
+html[data-shell="signature"] {
+  /* Surfaces */
+  --vxs-main: #161519;
+  --vxs-sidebar: #201f24;
+  --vxs-sidebar-tint-vibrancy: rgba(32, 31, 36, 0.86);
+  --vxs-sidebar-tint-mica: rgba(32, 31, 36, 0.84);
+  --vxs-sidebar-fill: rgba(32, 31, 36, 0.86);
+  --vxs-sidebar-blur: blur(20px) saturate(1.15);
+  --vxs-edge: rgba(255, 255, 255, 0.08);
+  --vxs-hairline: rgba(255, 255, 255, 0.07);
+  --vxs-hairline-strong: rgba(255, 255, 255, 0.12);
+  --vxs-raised: #27262c;
+  --vxs-raised-border: rgba(255, 255, 255, 0.08);
+  --vxs-raised-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --vxs-shadow-composer: 0 8px 24px rgba(0, 0, 0, 0.22);
+  --vxs-menu: #2a292f;
+  --vxs-menu-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 0.5px rgba(255, 255, 255, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.3), 0 14px 36px rgba(0, 0, 0, 0.45);
+  --vxs-tooltip-bg: #35343b;
+  --vxs-tooltip-text: #ecebef;
+  --vxs-tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  --vxs-live-fill: rgba(255, 255, 255, 0.03);
+  --vxs-live-border: rgba(255, 255, 255, 0.07);
+  --vxs-row-hover: rgba(255, 255, 255, 0.045);
+  --vxs-row-selected: rgba(255, 255, 255, 0.085);
+  --vxs-row-selected-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.025);
+  --vxs-row-selected-inactive: rgba(255, 255, 255, 0.06);
+  --vxs-row-pressed: rgba(255, 255, 255, 0.11);
+  --vxs-seg-track: rgba(255, 255, 255, 0.05);
+  --vxs-seg-active: rgba(255, 255, 255, 0.1);
+  --vxs-seg-shadow: none;
+  --vxs-connector: rgba(255, 255, 255, 0.14);
+  --vxs-scrim: rgba(0, 0, 0, 0.32);
+  --vxs-field-dot: rgba(236, 235, 239, 0.03);
+  --vxs-window-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.65), 0 30px 80px rgba(4, 2, 16, 0.55),
+    0 10px 28px rgba(4, 2, 16, 0.32);
+  --vxs-window-rim: rgba(255, 255, 255, 0.09);
+
+  /* Text and icons */
+  --vxs-text: #ecebef;
+  --vxs-text-row: #bdbbc4;
+  --vxs-text-2: #a9a7b0;
+  --vxs-text-3: #95929c;
+  --vxs-text-disabled: #5d5b63;
+  --vxs-icon: #a9a7b0;
+  --vxs-icon-quiet: rgba(255, 255, 255, 0.38);
+
+  /* Accent, status, diff (accent presets: see FRAME 1.3) */
+  --vxs-accent: #9274ec;
+  --vxs-accent-strong: #7c5ce6;
+  --vxs-accent-text: #b69ff7;
+  --vxs-accent-soft: rgba(146, 116, 236, 0.16);
+  --vxs-accent-40: rgba(146, 116, 236, 0.4);
+  --vxs-focus: #b69ff7;
+  --vxs-running: #a58cf2;
+  --vxs-needs: #e2ab57;
+  --vxs-ready: #62c48d;
+  --vxs-failed: #e8777d;
+  --vxs-diff-add: #62c48d;
+  --vxs-diff-del: #ee8388;
+  --vxs-gradient-brand: linear-gradient(135deg, #d9c6ff 0%, #a883ff 52%, #7c4dff 100%);
+  --vxs-gradient-line: linear-gradient(90deg, #7c4dff 0%, #a883ff 52%, #d9c6ff 100%);
+
+  /* New blend tokens */
+  --vxs-code: #121117;
+  --vxs-card: rgba(255, 255, 255, 0.035);
+  --vxs-card-2: rgba(255, 255, 255, 0.055);
+  --vxs-chip-fill: rgba(255, 255, 255, 0.025);
+  --vxs-chip-border: rgba(255, 255, 255, 0.07);
+  --vxs-active-fill: rgba(182, 159, 247, 0.11);
+  --vxs-active-border: rgba(182, 159, 247, 0.28);
+  --vxs-badge-fill: rgba(255, 255, 255, 0.07);
+  --vxs-badge-text: rgba(255, 255, 255, 0.64);
+  --vxs-badge-accent-fill: rgba(182, 159, 247, 0.14);
+  --vxs-badge-accent-text: #b69ff7;
+  --vxs-badge-needs-fill: rgba(226, 171, 87, 0.16);
+  --vxs-badge-needs-text: #e2ab57;
+  --vxs-dot-neutral: #8a8595;
+  --vxs-dot-violet: #9b6cff;
+  --vxs-dot-full: #e6a15c;
+  --vxs-dot-quick: #70c7b1;
+  --vxs-dot-research: #6ea8fe;
+  --vxs-glow-text: #c9b2ff;
+  --vxs-glow-shadow: 0 0 10px rgba(155, 108, 255, 0.45);
+  --vxs-quick-text: #9ce0cf;
+  --vxs-research-text: #a9c8ff;
+  --vxs-add-bg: rgba(98, 196, 141, 0.1);
+  --vxs-add-text: #a8e2bf;
+  --vxs-del-bg: rgba(238, 131, 136, 0.1);
+  --vxs-del-text: #f0b0b3;
+  --vxs-terminal: #121115;
+  --vxs-viewport: #242428;
+  --vxs-avatar: #9274ec;
+  --vxs-avatar-text: #ffffff;
+  --vxs-drive-line: rgba(165, 140, 242, 0.6);
+  --vxs-drive-outline: rgba(165, 140, 242, 0.45);
+  --vxs-control-line: rgba(226, 171, 87, 0.6);
+
+  /* Project tile palette (dark fill / letter) */
+  --vxs-tile-violet: #6b5a9e;
+  --vxs-tile-teal: #4f7f86;
+  --vxs-tile-ochre: #8a6f3d;
+  --vxs-tile-rose: #8a5560;
+  --vxs-tile-steel: #56708f;
+  --vxs-tile-olive: #5e6a45;
+  --vxs-tile-letter: #f4f3f7;
+
+  /* Motion (SIG 5.12) */
+  --vxs-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --vxs-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --vxs-dur-hover-in: 100ms;
+  --vxs-dur-hover-out: 160ms;
+  --vxs-dur-select: 120ms;
+  --vxs-dur-segment: 140ms;
+  --vxs-dur-pop-in: 140ms;
+  --vxs-dur-pop-out: 100ms;
+  --vxs-dur-sidebar: 180ms;
+}
+
+/* Solid sidebar set (Translucent off). */
+html[data-shell="signature"][data-vxs-glass="off"] {
+  --vxs-sidebar-fill: #201f24;
+  --vxs-sidebar-blur: none;
+}
