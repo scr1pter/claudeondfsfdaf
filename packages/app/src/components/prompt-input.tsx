@@ -54,6 +54,7 @@ import {
   setRangeEdge,
 } from "./prompt-input/editor-dom"
 import { createPromptAttachments } from "./prompt-input/attachments"
+import { createComposerMode, createEffort, createSendState, createSpeed } from "./prompt-input/chip-state"
 import { appendPromptText } from "./prompt-input/append-text"
 import { ComputerMention } from "@/features/computer/mention"
 import { ComputerMentionLookup } from "@/features/computer/mention-lookup"
@@ -119,13 +120,8 @@ import {
   SCOPES,
   browserStorage,
   capLabel,
-  modesFor,
   hasResearch,
-  rememberMode,
-  rememberedMode,
   scopeLabel,
-  sendMode,
-  stickyMode,
   type Depth,
   type Mode,
 } from "@/features/research/research-model"
@@ -448,25 +444,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (store.mode === "shell") return 0
     return prompt.context.items().filter((item) => !!item.comment?.trim()).length
   })
-  const blank = createMemo(() => {
-    const text = prompt
-      .current()
-      .map((part) => ("content" in part ? part.content : ""))
-      .join("")
-    return text.trim().length === 0 && imageAttachments().length === 0 && commentCount() === 0
+  const sendState = createSendState({
+    text: () =>
+      prompt
+        .current()
+        .map((part) => ("content" in part ? part.content : ""))
+        .join(""),
+    images: () => imageAttachments().length,
+    comments: commentCount,
+    working,
+    shell: () => store.mode === "shell",
+    queues: (text) =>
+      queues(props.shouldQueue, { alternate: false, command: store.mode === "shell" || isCommand(text, sync().data.command) }),
   })
-  const stopping = createMemo(() => working() && blank())
-  // While the agent is busy, Enter either steers the running turn or queues the message; slash commands and shell input
-  // always queue. Surface which one Enter does as "Send" or "Queue".
-  const queueing = createMemo(() => {
-    if (!working() || blank()) return false
-    const text = prompt
-      .current()
-      .map((part) => ("content" in part ? part.content : ""))
-      .join("")
-    const command = store.mode === "shell" || isCommand(text, sync().data.command)
-    return queues(props.shouldQueue, { alternate: false, command })
-  })
+  const blank = sendState.blank
+  const stopping = sendState.stopping
+  const queueing = sendState.queueing
   // The live background helpers under the root session: the Stop menu's "Stop including helpers (N)" and the toast after
   // a main-only Stop. A subagent's own page shows none; workspace tasks are never counted.
   const backgroundTasks = useBackgroundTasks()
@@ -686,43 +679,29 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // The mode is per session. Deep research is sticky: a session whose latest request went to the research agent stays
   // in it, and a new session starts in it when it was the last mode picked in this repository. Normal, Quick and Fast
   // last until the composer changes session, as before.
-  const [pickedModes, setPickedModes] = createStore<Record<string, Mode>>({})
-  const modeKey = () => props.controls.session.id ?? `new:${sdk().directory}`
   // Vector Local as the engine holds it, for the pill, the Mode menu and the image check on send.
   const localMode = useLocalStatus()
   // Where the engine says the selected model's requests go: on a server someone hosts (this computer, the user's network
   // or the Vector Local list) Fast is hidden, and a research cap is a step count only when the engine counts the
   // model's steps as having no per-token price.
   const hosted = createMemo(() => props.controls.model.selection.hosted())
-  const modes = createMemo(() => modesFor(hosted() !== undefined, hasResearch(sync().data.agent)))
-  const sessionTitle = (id: string) => sync().data.session.find((item) => item.id === id)?.title
-  const executionMode = createMemo<Mode>(() => {
-    const chosen = (() => {
-      const picked = pickedModes[modeKey()]
-      if (picked) return picked
+  const speed = createSpeed({
+    sessionID: () => props.controls.session.id,
+    directory: () => sdk().directory,
+    messages: () => {
       const id = props.controls.session.id
-      if (id) return stickyMode(sync().data.message?.[id] ?? []) ?? "normal"
-      return rememberedMode(browserStorage(), sdk().directory) ?? "normal"
-    })()
-    return sendMode(chosen, hosted() !== undefined)
+      return id ? (sync().data.message?.[id] ?? []) : []
+    },
+    hosted: () => hosted() !== undefined,
+    research: () => hasResearch(sync().data.agent),
+    shell: () => store.mode === "shell",
+    storage: browserStorage,
   })
-  const setExecutionMode = (mode: Mode) => {
-    setPickedModes(modeKey(), mode)
-    rememberMode(browserStorage(), sdk().directory, mode)
-  }
-  // The first message of a new session gives this composer its session: the mode picked for it stays.
-  createEffect(
-    on(
-      () => props.controls.session.id,
-      (id, previous) => {
-        if (!id || previous !== undefined) return
-        const picked = pickedModes[`new:${sdk().directory}`]
-        if (picked && !pickedModes[id]) setPickedModes(id, picked)
-      },
-      { defer: true },
-    ),
-  )
-  const researching = createMemo(() => executionMode() === "research" && store.mode !== "shell")
+  const modes = speed.modes
+  const sessionTitle = (id: string) => sync().data.session.find((item) => item.id === id)?.title
+  const executionMode = speed.value
+  const setExecutionMode = speed.set
+  const researching = speed.researching
   const [researchDepth, setResearchDepth] = createSignal<Depth>("auto")
   const [researchScope, setResearchScope] = createSignal<Research.Scope>("web+brain")
   const researchCap = createMemo(() =>
@@ -1594,78 +1573,31 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     />
   )
 
-  const variants = createMemo(() => ["default", ...props.controls.model.selection.variant.list()])
-  const effortIndex = createMemo(() => {
-    const current = props.controls.model.selection.variant.current() ?? "default"
-    const index = variants().indexOf(current)
-    return index < 0 ? 0 : index
+  const effort = createEffort({
+    list: () => props.controls.model.selection.variant.list(),
+    current: () => props.controls.model.selection.variant.current(),
+    set: (value) => props.controls.model.selection.variant.set(value),
   })
-  const effortProgress = createMemo(() => {
-    const steps = variants().length - 1
-    return steps <= 0 ? 0 : (effortIndex() / steps) * 100
-  })
-  // The lit run covers whole segments: the lowest level is one segment, not an
-  // empty bar, because "low" is a setting rather than the absence of one.
-  const effortFill = createMemo(() => {
-    const total = variants().length
-    return total <= 0 ? 0 : ((effortIndex() + 1) / total) * 100
-  })
-  const selectEffortIndex = (index: number) => {
-    const value = variants()[Math.max(0, Math.min(index, variants().length - 1))]
-    props.controls.model.selection.variant.set(value === "default" ? undefined : value)
-  }
-  const isMaxEffort = createMemo(() => modelVariantLabel(props.controls.model.selection.variant.current()) === "Max")
-  // Check provider variants directly: `variants` also includes the UI-only default option.
-  const showVariantControl = createMemo(() => props.controls.model.selection.variant.list().length > 0)
+  const variants = effort.variants
+  const effortIndex = effort.index
+  const effortProgress = effort.progress
+  const effortFill = effort.fill
+  const selectEffortIndex = effort.selectIndex
+  const isMaxEffort = effort.isMax
+  const showVariantControl = effort.visible
   const [executionModeMenuOpen, setExecutionModeMenuOpen] = createSignal(false)
-  const executionModeMeta = createMemo(() => MODES.find((mode) => mode.id === executionMode()) ?? MODES[0])
-  const accepting = createMemo(() => {
-    const id = props.controls.session.id
-    if (!id) return permission.isAutoAcceptingDirectory(sdk().directory)
-    return permission.isAutoAccepting(id, sdk().directory)
+  const executionModeMeta = speed.meta
+  // Approval modes, mapped onto plan mode and auto-accept (full access). Sits next to the effort control.
+  const composer = createComposerMode({
+    planMode,
+    permission,
+    directory: () => sdk().directory,
+    sessionID: () => props.controls.session.id,
   })
-
-  // Codex/Claude-style approval MODES, mapped onto Vector's real state:
-  // plan mode + auto-accept (full access). Sits next to the effort control.
-  const setFullAccess = (on: boolean) => {
-    if (accepting() === on) return
-    const id = props.controls.session.id
-    if (id) permission.toggleAutoAccept(id, sdk().directory)
-    else permission.toggleAutoAcceptDirectory(sdk().directory)
-  }
-  const composerMode = createMemo<"manual" | "plan" | "full">(() =>
-    planMode.enabled() ? "plan" : accepting() ? "full" : "manual",
-  )
-  const setComposerMode = (mode: "manual" | "plan" | "full") => {
-    if (mode === "plan") {
-      setFullAccess(false)
-      planMode.setEnabled(true)
-    } else if (mode === "full") {
-      planMode.setEnabled(false)
-      setFullAccess(true)
-    } else {
-      planMode.setEnabled(false)
-      setFullAccess(false)
-    }
-  }
-  const COMPOSER_MODES = [
-    {
-      id: "manual" as const,
-      label: "Manual",
-      description: "Ask before editing files or running commands",
-      dot: "#8a8595",
-    },
-    { id: "plan" as const, label: "Plan", description: "Plan and explain only — no file changes", dot: "#9b6cff" },
-    {
-      id: "full" as const,
-      label: "Full access",
-      description: "Edit files, run commands, and use the browser without asking",
-      dot: "#e6a15c",
-    },
-  ]
-  const composerModeMeta = createMemo(
-    () => COMPOSER_MODES.find((mode) => mode.id === composerMode()) ?? COMPOSER_MODES[0],
-  )
+  const composerMode = composer.value
+  const setComposerMode = composer.set
+  const COMPOSER_MODES = composer.options
+  const composerModeMeta = composer.meta
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
   const needsModel = createMemo(() => sync().data.provider_loaded && props.controls.model.selection.list().length === 0)
@@ -1678,7 +1610,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       info,
       imageAttachments,
       commentCount,
-      autoAccept: () => accepting(),
+      autoAccept: () => composer.accepting(),
       mode: () => store.mode,
       working,
       editor: () => editorRef,
