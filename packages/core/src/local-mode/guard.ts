@@ -727,7 +727,7 @@ export function redirectTarget(response: Response, from: URL) {
  * The first hop of a fetch call, as `redirectHop` reads it. `body`, when given, is the body the hop carries instead of
  * the call's own, which is then not read.
  */
-export function firstHop(input: Parameters<Fetch>[0], init: FetchInit | undefined, body?: BodyInit | null): Hop {
+export function firstHop(input: Parameters<Fetch>[0], init: FetchInit | undefined, body?: RequestInit["body"]): Hop {
   const request = input instanceof Request ? input : undefined
   return {
     ...init,
@@ -1175,7 +1175,8 @@ function checkedLookup(args: unknown[], place: EgressAttribution.Within, refused
   ]
 }
 
-function replayable(body: BodyInit) {
+// Spelled through RequestInit so the file also typechecks without the DOM lib's BodyInit.
+function replayable(body: NonNullable<RequestInit["body"]>) {
   return (
     typeof body === "string" ||
     body instanceof ArrayBuffer ||

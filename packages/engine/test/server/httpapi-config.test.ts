@@ -12,6 +12,7 @@ import { Permission } from "@/permission"
 import { InstanceStore } from "@/project/instance-store"
 import { SessionID } from "@/session/schema"
 import { SessionStatus } from "@/session/status"
+import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { waitGlobalBusEvent } from "./global-bus"
 
 function app() {
@@ -217,7 +218,9 @@ describe("config HttpApi", () => {
       const request = requestIn(tmp.path)
       const sub = requestIn(path.join(tmp.path, "sub"))
       expect((yield* request("/config/trust")).body).toMatchObject({ trusted: false, ignored: true })
-      expect((yield* sub("/config/trust")).body).toMatchObject({ workspace: tmp.path, trusted: false, ignored: true })
+      // Trust names a workspace by its canonical path, which is lower case on Windows.
+      const workspace = (yield* Effect.promise(() => WorkspaceTrust.snapshot(tmp.path, []))).workspace
+      expect((yield* sub("/config/trust")).body).toMatchObject({ workspace, trusted: false, ignored: true })
       expect((yield* sub("/config")).body.model).not.toBe("test/project-model")
 
       const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped({ startImmediately: true }))

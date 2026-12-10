@@ -4812,6 +4812,8 @@ noLLMServer.instance(
       ])
       expect(yield* sessions.messages({ sessionID: session.id })).toHaveLength(1)
     }),
+  // A prompt needs a model to be saved under, and CI has no provider of its own.
+  { trusted: true, config: cfg },
   30_000,
 )
 
