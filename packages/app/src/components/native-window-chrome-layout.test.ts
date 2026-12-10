@@ -38,4 +38,21 @@ describe("native window chrome", () => {
   test.each([0, -1, NaN, Infinity])("invalid zoom %s cannot erase chrome", (zoom) => {
     expect(nativeWindowChromeLayout({ enabled: true, platform: "desktop", os: "windows", zoom })?.height).toBe(40)
   })
+
+  test("the Signature variant keeps the insets and takes no height", () => {
+    expect(nativeWindowChromeLayout({ enabled: true, platform: "desktop", os: "macos", variant: "signature" })).toEqual(
+      {
+        os: "macos",
+        height: 0,
+        left: 84,
+        right: 0,
+      },
+    )
+    expect(
+      nativeWindowChromeLayout({ enabled: true, platform: "desktop", os: "windows", variant: "signature" })?.height,
+    ).toBe(0)
+    expect(
+      nativeWindowChromeLayout({ enabled: true, platform: "web", os: "macos", variant: "signature" }),
+    ).toBeUndefined()
+  })
 })

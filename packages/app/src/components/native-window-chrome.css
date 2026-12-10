@@ -8,6 +8,11 @@
   user-select: none;
 }
 
+/* Signature: no strip; the sidebar's chrome row and the header are the drag regions. */
+[data-vector-native-window-chrome][data-variant="signature"] {
+  background: transparent;
+}
+
 [data-vector-native-window-drag] {
   position: absolute;
   inset-block: 0;

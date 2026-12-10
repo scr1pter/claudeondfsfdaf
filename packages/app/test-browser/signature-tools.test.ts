@@ -55,7 +55,8 @@ describe("signature states", () => {
     }
     expect(new Set(ids).size).toBe(ids.length)
     expect(stateFor(chat, { view: "new" }).route).toBe("new-session")
-    expect(stateFor(chat, { glass: "0" }).storage["vector.glass"]).toBe("0")
+    expect(JSON.parse(stateFor(chat, { glass: "0" }).storage["vector.global.dat:shell.appearance"]!)).toEqual({ translucent: false })
+    expect(JSON.parse(stateFor(chat, { sidebar: "rail" }).storage["vector.global.dat:shell.sidebar"]!)).toMatchObject({ mode: "rail" })
     expect(chat.viewport).toEqual({ width: 1360, height: 860 })
   })
 })

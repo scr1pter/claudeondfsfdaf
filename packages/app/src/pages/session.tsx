@@ -39,6 +39,9 @@ import { showToast } from "@/utils/toast"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
+import { getFilename } from "@vectordevai/core/util/path"
+import { useSignature } from "@/signature/flag"
+import { SignatureHeader } from "@/signature/header"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -338,8 +341,14 @@ function SessionProviders(props: ParentProps) {
 }
 
 function SessionRouteFrame(props: ParentProps<{ padded?: boolean }>) {
+  // Signature (seam 7): the stage colour, no radius (signature/frame/frame.css).
+  const signature = useSignature()
   return (
-    <div data-vector-session-route class="relative size-full overflow-hidden flex flex-col">
+    <div
+      data-vector-session-route
+      data-vxs-session-route={signature() ? "" : undefined}
+      class="relative size-full overflow-hidden flex flex-col"
+    >
       {props.children}
     </div>
   )
@@ -458,6 +467,7 @@ export default function Page() {
   const location = useLocation()
   const navigate = useNavigate()
   const { params, sessionKey, workspaceKey, tabs, view } = useSessionLayout()
+  const signature = useSignature()
   const sessionOwnership = createSessionOwnership(sessionKey)
   const newSessionDesign = createMemo(() => settings.general.newLayoutDesigns())
   // A command handed over from the app shell, such as a coding agent started from Host locally, runs as a new tab
@@ -2318,7 +2328,9 @@ export default function Page() {
     <BackgroundTasksProvider sessionID={() => params.id}>
       <SessionTaskCommands />
       <SessionRouteFrame>
-        <SessionHeader />
+        <Show when={signature()} fallback={<SessionHeader />}>
+          <SignatureHeader kind="session" title={info()?.title} project={getFilename(sdk().directory)} />
+        </Show>
         <div data-vector-session-split class="relative flex-1 min-h-0 flex flex-col md:flex-row">
           <Show when={!isDesktop() && !!params.id && !settings.general.newLayoutDesigns()}>{mobileTabs()}</Show>
 

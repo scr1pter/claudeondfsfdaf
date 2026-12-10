@@ -1,0 +1,192 @@
+/*
+ * Signature frame (U07): stage, sidebar column, header row 1's box, the placeholder slots. FRAME 2, 3, 3.11, 3.12, 4.
+ * Every selector starts with html[data-shell="signature"]; px and --vxs-* only.
+ */
+html[data-shell="signature"] [data-vxs-shell] {
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-stage] {
+  background: var(--vxs-main);
+}
+
+/* Sidebar column: fixed to the window's left edge, the stage is padded by the same width. */
+html[data-shell="signature"] [data-vxs-sidebar] {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 50;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--vxs-sidebar-fill);
+  backdrop-filter: var(--vxs-sidebar-blur);
+  -webkit-backdrop-filter: var(--vxs-sidebar-blur);
+  box-shadow: inset -1px 0 0 var(--vxs-edge);
+  color: var(--vxs-text-row);
+  font-family: var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-sidebar][data-mode="rail"] {
+  width: 52px;
+  align-items: center;
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 78px;
+  app-region: drag;
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] > * {
+  app-region: no-drag;
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-scroller"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-spacer"] {
+  flex: none;
+  height: 44px;
+  align-self: stretch;
+  app-region: drag;
+}
+
+html[data-shell="signature"] [data-vxs-part="rail-group"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-rail-button] {
+  width: 36px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+/* Header row 1 (FRAME 4): the left padding (20 / 26 / 78) is set inline from the sidebar mode. */
+html[data-shell="signature"] [data-vxs-header] {
+  flex: none;
+  position: relative;
+  z-index: 20;
+  box-sizing: border-box;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 12px;
+  background: var(--vxs-main);
+  box-shadow: 0 1px 0 transparent;
+  transition: box-shadow 120ms;
+  color: var(--vxs-text);
+  font-family: var(--vxs-font-ui);
+  app-region: drag;
+}
+
+html[data-shell="signature"] [data-vxs-header] button {
+  app-region: no-drag;
+}
+
+html[data-shell="signature"] [data-vxs-part="header-sidebar-group"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  margin-right: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-part="header-title-group"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 52%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-part="header-title"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="header-project"] {
+  flex: 0 100 auto;
+  min-width: 0;
+  margin-left: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: var(--vxs-type-project);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="header-new"] {
+  white-space: nowrap;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="header-spacer"] {
+  flex: 1;
+  min-width: 8px;
+}
+
+/* Session route and New session: the stage colour, no inset, no radius (Chat board). */
+html[data-shell="signature"] [data-vxs-session-route],
+html[data-shell="signature"] [data-vxs-session-route] [data-vector-session-panel] {
+  background: var(--vxs-main) !important;
+  border-radius: 0;
+}
+
+html[data-shell="signature"] [data-vxs-new-session],
+html[data-shell="signature"] [data-vxs-home],
+html[data-shell="signature"] [data-vxs-place] {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--vxs-main);
+}
+
+html[data-shell="signature"] [data-vxs-part="new-session-body"],
+html[data-shell="signature"] [data-vxs-part="home-body"],
+html[data-shell="signature"] [data-vxs-part="place-body"] {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+html[data-shell="signature"] [data-vxs-part="new-session-body"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html[data-shell="signature"] [data-vxs-part="new-session-column"] {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  padding: 0 24px;
+}

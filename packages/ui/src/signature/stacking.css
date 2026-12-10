@@ -1,0 +1,13 @@
+/*
+ * Stacking fix (U07). SIG 6 puts menus and popovers at 40 and modal dialogs at 70, so a menu opened from inside a
+ * dialog (a select, a row's options) drew under it. While a Signature dialog is open, menus and popovers go above it.
+ * Kobalte copies the content's z-index to its positioner when it opens, and the dialog is always there first.
+ */
+html[data-shell="signature"]:has([data-vxs="dialog-frame"]) [data-vxs="menu"],
+html[data-shell="signature"]:has([data-vxs="dialog-frame"]) [data-vxs="popover"] {
+  z-index: 72;
+}
+
+html[data-shell="signature"]:has([data-vxs="dialog-frame"]) [data-vxs="menu"][data-sub] {
+  z-index: 73;
+}
