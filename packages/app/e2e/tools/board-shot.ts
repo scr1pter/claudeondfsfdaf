@@ -22,6 +22,8 @@ import { chromium, type Browser } from "@playwright/test"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+import { pageVisibleText } from "./signature-compare"
+import type { Mask } from "./signature-states/types"
 
 export type BoardRequest = {
   board: string
@@ -30,6 +32,8 @@ export type BoardRequest = {
   props?: Record<string, string>
   /** `window` crops to the board's window. Without it the whole artboard is shot. */
   clip?: "window"
+  /** Regions (window pixels) whose text is left out of `BoardShot.text`. Only used with clip "window". */
+  masks?: Mask[]
 }
 
 export type BoardShot = {
@@ -37,6 +41,8 @@ export type BoardShot = {
   /** The cropped rectangle in canvas pixels, or the whole artboard when no clip was asked for. */
   rect: { x: number; y: number; width: number; height: number }
   errors: string[]
+  /** innerText of the window element (clip "window" only), masked text left out. */
+  text?: string
 }
 
 const canvas = resolve(import.meta.dir, "../../../../docs/vector/design/signature/canvas")
@@ -132,12 +138,15 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
         rect = { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }
       }
       await tab.waitForTimeout(500)
+      let text: string | undefined
+      if (request.clip === "window")
+        text = await tab.evaluate(pageVisibleText, { root: WINDOW, masks: request.masks ?? [], origin: { x: rect.x, y: rect.y } })
       await tab.screenshot({
         path: request.out,
         animations: "disabled",
         ...(request.clip === "window" ? { clip: rect } : {}),
       })
-      shots.push({ out: request.out, rect, errors })
+      shots.push({ out: request.out, rect, errors, text })
       await tab.close()
     }
     await context.close()

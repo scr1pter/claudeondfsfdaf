@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { diffText, normalizeText } from "../e2e/tools/signature-compare"
 import { SETTINGS_KEY, SIGNATURE_MIRROR_KEY, signatureStorage } from "../e2e/signature/flag"
 import chat from "../e2e/tools/signature-states/Chat"
 import { expandStates, merge, parseStateId, stateFor, stateId, type BoardStates } from "../e2e/tools/signature-states/types"
@@ -73,5 +74,33 @@ describe("signature flag seed", () => {
     expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ general: { a: 1 }, shell: { other: 2, signature: false } })
     expect(entries[SIGNATURE_MIRROR_KEY]).toBe("0")
     expect(entries.k).toBe("v")
+  })
+})
+
+describe("signature exact-copy text check", () => {
+  test("normalises whitespace and drops blank lines", () => {
+    expect(normalizeText("  Hello   world \n\n\t\nNext​ line  ")).toEqual(["Hello world", "Next line"])
+  })
+
+  test("equal text passes whatever the spacing", () => {
+    const result = diffText("New session\n  Codium   Auto\n", "New session\nCodium Auto")
+    expect(result.pass).toBe(true)
+    expect(result.differences).toEqual([])
+    expect(result.boardLines).toBe(2)
+  })
+
+  test("lists changed, missing and extra lines", () => {
+    const result = diffText("one\ntwo\nthree\nfour", "one\n2\nthree\nfour\nfive")
+    expect(result.pass).toBe(false)
+    expect(result.differences).toEqual([
+      { op: "board-only", text: "two", boardLine: 2 },
+      { op: "app-only", text: "2", appLine: 2 },
+      { op: "app-only", text: "five", appLine: 5 },
+    ])
+  })
+
+  test("a lone case or punctuation change fails", () => {
+    expect(diffText("Choose a model", "Choose a model.").pass).toBe(false)
+    expect(diffText("Send", "send").pass).toBe(false)
   })
 })

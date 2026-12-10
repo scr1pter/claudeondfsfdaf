@@ -11,6 +11,7 @@
 
 import { chromium, type Browser, type Page } from "@playwright/test"
 import { seedSignature } from "../signature/flag"
+import { pageVisibleText } from "./signature-compare"
 import { installScenario, NOW, type Scenario } from "./signature-scenarios/base"
 import { loadBoardStates, parseStateId, stateFor, type Action, type State, type Viewport } from "./signature-states/types"
 
@@ -22,7 +23,7 @@ const FREEZE_CSS = `*,*::before,*::after{animation:none!important;transition:non
 aside.shrink-0[class~="mt-[-6px]"]{display:none!important}`
 
 export type ShotInput = {
-  state: Pick<State, "viewport" | "route" | "scenario" | "scenarioOptions" | "storage" | "settings" | "actions">
+  state: Pick<State, "viewport" | "route" | "scenario" | "scenarioOptions" | "storage" | "settings" | "actions" | "masks">
   out: string
   baseURL?: string
   /** Default true. False shoots the old shell (the baselines). */
@@ -44,7 +45,9 @@ async function run(page: Page, action: Action) {
 }
 
 /** Shoots each input in turn in one browser. */
-export async function shootApp(inputs: ShotInput[], existing?: Browser): Promise<void> {
+/** Shoots each input in turn in one browser; returns the visible text of the app root per input (masked text left out). */
+export async function shootApp(inputs: ShotInput[], existing?: Browser): Promise<string[]> {
+  const texts: string[] = []
   const browser = existing ?? (await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true }))
   try {
     for (const input of inputs) {
@@ -82,6 +85,7 @@ export async function shootApp(inputs: ShotInput[], existing?: Browser): Promise
         // Let the sidebar, transcript and model lists settle: two frames after the last network answer.
         await page.waitForTimeout(800)
         await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+        texts.push(await page.evaluate(pageVisibleText, { root: "#root", masks: state.masks ?? [], origin: { x: 0, y: 0 } }))
         await page.screenshot({ path: input.out, animations: "disabled" })
       } finally {
         await context.close()
@@ -90,6 +94,7 @@ export async function shootApp(inputs: ShotInput[], existing?: Browser): Promise
   } finally {
     if (!existing) await browser.close()
   }
+  return texts
 }
 
 async function main(argv: string[]) {
@@ -111,6 +116,7 @@ async function main(argv: string[]) {
           storage: {},
           settings: {},
           actions: [],
+          masks: [],
         },
       },
     ])
