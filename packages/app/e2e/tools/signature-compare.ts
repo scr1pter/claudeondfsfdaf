@@ -46,6 +46,64 @@ export type Comparison = {
 
 export type CompareOptions = { masks?: Mask[]; composite?: boolean; compositeScale?: number }
 
+export type TextDifference = { op: "board-only" | "app-only"; text: string; boardLine?: number; appLine?: number }
+export type TextComparison = { pass: boolean; boardLines: number; appLines: number; differences: TextDifference[] }
+
+/** Whitespace-normalised visible lines: runs of whitespace (nbsp too) become one space, blank lines drop. */
+export function normalizeText(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[\s\u00a0\u200b]+/g, " ").trim())
+    .filter(Boolean)
+}
+
+/** Line diff (longest common subsequence) of the board's text against the app's. Any difference fails. */
+export function diffText(board: string | string[], app: string | string[]): TextComparison {
+  const a = typeof board === "string" ? normalizeText(board) : board
+  const b = typeof app === "string" ? normalizeText(app) : app
+  const table: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      table[i]![j] = a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!)
+  const differences: TextDifference[] = []
+  let i = 0
+  let j = 0
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) (i++, j++)
+    else if (j >= b.length || (i < a.length && table[i + 1]![j]! >= table[i]![j + 1]!)) differences.push({ op: "board-only", text: a[i]!, boardLine: ++i })
+    else differences.push({ op: "app-only", text: b[j]!, appLine: ++j })
+  }
+  return { pass: differences.length === 0, boardLines: a.length, appLines: b.length, differences }
+}
+
+/**
+ * The page function that reads the visible text of `root` (a selector; the window element of a board, `#root` of the app)
+ * as innerText. Text nodes whose box centre lies inside a mask (coordinates relative to `origin`, the window's top
+ * left in page pixels) are blanked while reading and restored after. It runs in the browser: keep it free of imports.
+ */
+export function pageVisibleText(input: { root: string; masks: Mask[]; origin: { x: number; y: number } }): string {
+  const root = (document.querySelector(input.root) ?? document.body) as HTMLElement
+  const blanked: { node: Text; value: string }[] = []
+  if (input.masks.length) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      if (!node.nodeValue?.trim()) continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const box = range.getBoundingClientRect()
+      const x = box.x + box.width / 2 - input.origin.x
+      const y = box.y + box.height / 2 - input.origin.y
+      if (input.masks.some((m) => x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height)) {
+        blanked.push({ node, value: node.nodeValue })
+        node.nodeValue = ""
+      }
+    }
+  }
+  const text = root.innerText
+  for (const item of blanked) item.node.nodeValue = item.value
+  return text
+}
+
 /** The page function. It runs in the browser: keep it free of imports. */
 async function pageCompare(input: {
   board: string

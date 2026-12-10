@@ -17,7 +17,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
 import { shootBoards } from "./board-shot"
-import { compareImages, GROW, MAX_CLUSTER, MAX_RATIO, TOLERANCE, writeComposite, type Comparison } from "./signature-compare"
+import { compareImages, diffText, type TextComparison, GROW, MAX_CLUSTER, MAX_RATIO, TOLERANCE, writeComposite, type Comparison } from "./signature-compare"
 import { DEFAULT_URL, shootApp } from "./signature-shot"
 import { expandStates, loadBoardStates, parseStateId, stateFor, type State } from "./signature-states/types"
 
@@ -28,6 +28,10 @@ export type StateReport = {
   id: string
   props: Record<string, string>
   pass: boolean
+  /** Pixel check alone. `pass` is this and `text.pass`. */
+  pixelPass: boolean
+  /** Exact-copy check: the differing lines (board-only or app-only). */
+  text: TextComparison
   ratio: number
   different: number
   compared: number
@@ -65,21 +69,24 @@ async function main(argv: string[]) {
   try {
     const boardFiles = states.map((state) => join(out, "board", `${slug(state.id)}.png`))
     const appFiles = states.map((state) => join(out, "app", `${slug(state.id)}.png`))
-    await shootBoards(states.map((state, index) => ({ board, out: boardFiles[index]!, props: state.props, clip: "window" as const })), browser)
-    await shootApp(states.map((state, index) => ({ state, out: appFiles[index]!, baseURL })), browser)
+    const boardShots = await shootBoards(states.map((state, index) => ({ board, out: boardFiles[index]!, props: state.props, clip: "window" as const, masks: state.masks })), browser)
+    const appTexts = await shootApp(states.map((state, index) => ({ state, out: appFiles[index]!, baseURL })), browser)
 
     const reports: StateReport[] = []
     for (const [index, state] of states.entries()) {
+      const text = diffText(boardShots[index]!.text ?? "", appTexts[index] ?? "")
       const wantComposite = argv.includes("--composite-all")
       let result = await compareImages(boardFiles[index]!, appFiles[index]!, { masks: state.masks }, browser)
-      if (!result.pass || wantComposite) {
+      if (!(result.pass && text.pass) || wantComposite) {
         result = await compareImages(boardFiles[index]!, appFiles[index]!, { masks: state.masks, composite: true }, browser)
       }
       const composite = writeComposite(result, join(out, "composite", `${slug(state.id)}.png`))
       reports.push({
         id: state.id,
         props: state.props,
-        pass: result.pass,
+        pass: result.pass && text.pass,
+        pixelPass: result.pass,
+        text,
         ratio: Number(result.ratio.toFixed(5)),
         different: result.different,
         compared: result.compared,
@@ -101,7 +108,7 @@ async function main(argv: string[]) {
     }
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2))
     for (const item of reports)
-      console.log(`${item.pass ? "pass" : "FAIL"}  ${(item.ratio * 100).toFixed(2).padStart(6)}%  ${String(item.oversize).padStart(3)} big  ${item.id}`)
+      console.log(`${item.pass ? "pass" : "FAIL"}  ${(item.ratio * 100).toFixed(2).padStart(6)}%  ${String(item.oversize).padStart(3)} big  ${String(item.text.differences.length).padStart(3)} text  ${item.id}`)
     console.log(`${report.passed} passed, ${report.failed} failed. Report: ${join(out, "report.json")}`)
     if (argv.includes("--strict") && report.failed) process.exitCode = 1
   } finally {
