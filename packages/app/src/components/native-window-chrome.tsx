@@ -1,5 +1,6 @@
 import { createEffect, createMemo, onCleanup, Show } from "solid-js"
 import { Portal } from "solid-js/web"
+import { useSignature } from "@/signature/flag"
 import { nativeWindowChromeLayout } from "./native-window-chrome-layout"
 import "./native-window-chrome.css"
 
@@ -9,7 +10,10 @@ export function NativeWindowChrome(
     onDblClick?: (event: MouseEvent) => void
   },
 ) {
-  const layout = createMemo(() => nativeWindowChromeLayout(props))
+  // Without an explicit variant the strip follows the Signature flag, so Titlebar needs no change.
+  const signature = useSignature()
+  const variant = () => props.variant ?? (signature() ? "signature" : "default")
+  const layout = createMemo(() => nativeWindowChromeLayout({ ...props, variant: variant() }))
   createEffect(() => {
     const current = layout()
     if (!current) return
@@ -31,7 +35,11 @@ export function NativeWindowChrome(
       {(current) => (
         // A separate portal keeps native dragging available when a modal hides the app root.
         <Portal>
-          <div data-vector-native-window-chrome aria-hidden="true">
+          <div
+            data-vector-native-window-chrome
+            data-variant={variant() === "signature" ? "signature" : undefined}
+            aria-hidden="true"
+          >
             <div
               data-vector-native-window-drag
               data-tauri-drag-region

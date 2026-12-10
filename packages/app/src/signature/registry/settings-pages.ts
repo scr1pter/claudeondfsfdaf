@@ -1,0 +1,74 @@
+// Settings pages, one file per page in signature/settings/pages/<id>.page.tsx. The Settings place draws the nav from
+// this list, and Search's Settings group reads the search index ("Settings › page › section").
+import type { Component } from "solid-js"
+import { collect, type Glyph, type VxsKey } from "./common"
+
+export type SettingsSearchEntry = { section: VxsKey; keywords: string[] }
+
+export type SettingsPageDefinition = {
+  id: string
+  label: VxsKey
+  /** Nav group heading. Pages of one group sit together, in `order`. */
+  group: VxsKey
+  order: number
+  glyph: Glyph
+  component: Component
+  search: SettingsSearchEntry[]
+}
+
+export function defineSettingsPage(def: SettingsPageDefinition): SettingsPageDefinition {
+  return def
+}
+
+export type SettingsNavGroup = { group: VxsKey; pages: SettingsPageDefinition[] }
+
+/** Pages grouped for the nav. Groups appear in the order of their first page. */
+export function settingsNav(pages: readonly SettingsPageDefinition[]): SettingsNavGroup[] {
+  const groups = new Map<VxsKey, SettingsNavGroup>()
+  for (const page of pages) {
+    const group = groups.get(page.group) ?? { group: page.group, pages: [] }
+    group.pages.push(page)
+    groups.set(page.group, group)
+  }
+  return [...groups.values()]
+}
+
+export type SettingsSearchHit = { page: string; label: VxsKey; section: VxsKey; score: number }
+
+/**
+ * Settings sections matching a query: every word must start a word of the page label, section label or a keyword.
+ * `t` resolves copy keys, so matching follows the user's language. Best matches first.
+ */
+export function searchSettings(
+  pages: readonly SettingsPageDefinition[],
+  query: string,
+  t: (key: VxsKey) => string,
+): SettingsSearchHit[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return []
+  const hits: SettingsSearchHit[] = []
+  for (const page of pages) {
+    for (const entry of page.search) {
+      const haystack = [t(page.label), t(entry.section), ...entry.keywords]
+        .join(" ")
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+      if (!words.every((word) => haystack.some((token) => token.startsWith(word)))) continue
+      const exact = words.filter((word) => haystack.includes(word)).length
+      hits.push({ page: page.id, label: page.label, section: entry.section, score: exact * 2 + words.length })
+    }
+  }
+  return hits.sort((a, b) => b.score - a.score)
+}
+
+export type SettingsPageRegistry = ReturnType<typeof createSettingsPageRegistry>
+
+export function createSettingsPageRegistry(defs: readonly SettingsPageDefinition[]) {
+  const list = collect("settings page", defs)
+  return {
+    list: () => list,
+    get: (id: string) => list.find((page) => page.id === id),
+    nav: () => settingsNav(list),
+    search: (query: string, t: (key: VxsKey) => string) => searchSettings(list, query, t),
+  }
+}

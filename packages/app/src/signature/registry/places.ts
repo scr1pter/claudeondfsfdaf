@@ -1,0 +1,62 @@
+// Places: stage routes (Settings, Vectorscope, On-call, ...). One file per place in signature/places/<id>.place.tsx,
+// rendered by places/outlet.tsx under the single route /place/:id/*rest.
+import type { Component } from "solid-js"
+import { collect, type Glyph, type VxsKey } from "./common"
+
+export type PlaceProps = {
+  /** The id from the URL. */
+  id: string
+  /** What follows /place/<id>/ in the URL, without the leading slash ("" when nothing). */
+  rest: string
+}
+
+export type PlaceDefinition = {
+  id: string
+  title: VxsKey
+  glyph: Glyph
+  subtitle?: VxsKey
+  component: Component<PlaceProps>
+  /** Where the sidebar shows it as selected: a verb row, a More row, or nowhere. */
+  sidebarSelect: "verb" | "more" | "none"
+  /** `route` draws the ROUTE header above the place; `none` leaves the whole stage to it. */
+  header: "route" | "none"
+  order?: number
+}
+
+export function definePlace(def: PlaceDefinition): PlaceDefinition {
+  return def
+}
+
+export const PLACE_PREFIX = "/place/"
+
+/** `/place/<id>` or `/place/<id>/<rest>`. */
+export function placeHref(id: string, rest = "") {
+  const tail = rest.replace(/^\/+/, "")
+  return `${PLACE_PREFIX}${encodeURIComponent(id)}${tail ? `/${tail}` : ""}`
+}
+
+/** The place id and rest of a pathname, or undefined when the path is not a place. */
+export function parsePlacePath(pathname: string): PlaceProps | undefined {
+  if (!pathname.startsWith(PLACE_PREFIX)) return
+  const [id, ...rest] = pathname.slice(PLACE_PREFIX.length).split("/")
+  if (!id) return
+  return { id: decodeURIComponent(id), rest: rest.join("/") }
+}
+
+export type PlaceRegistry = ReturnType<typeof createPlaceRegistry>
+
+export function createPlaceRegistry(defs: readonly PlaceDefinition[]) {
+  const list = collect("place", defs)
+  const map = new Map(list.map((def) => [def.id, def]))
+  return {
+    list: () => list,
+    get: (id: string) => map.get(id),
+    /** The places the sidebar selects as a verb or a More row, in order. */
+    selectable: (where: "verb" | "more") => list.filter((def) => def.sidebarSelect === where),
+    /** The place a pathname shows, if it is a registered one. */
+    match: (pathname: string) => {
+      const parsed = parsePlacePath(pathname)
+      return parsed ? map.get(parsed.id) : undefined
+    },
+  }
+}

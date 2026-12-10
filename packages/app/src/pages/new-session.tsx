@@ -2,6 +2,8 @@ import { Show, createEffect, createMemo, createResource, createSignal, onCleanup
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
 import { NewSessionDesignView } from "@/components/session"
+import { useSignature } from "@/signature/flag"
+import { SignatureNewSession } from "@/signature/session/new-session"
 import { PromptInput } from "@/components/prompt-input"
 import {
   PromptProjectAddButton,
@@ -37,6 +39,7 @@ export default function NewSessionPage() {
   const comments = useComments()
   const language = useLanguage()
   const route = useSessionKey()
+  const signature = useSignature()
   const [searchParams, setSearchParams] = useSearchParams<{ draftId?: string; prompt?: string; send?: string }>()
   // The prompt to send once models load, when one arrives with send (a Fix
   // this deploy handoff, for example).
@@ -108,81 +111,91 @@ export default function NewSessionPage() {
     (promise) => promise.then(() => true),
   )
 
+  // The composer block, shared by today's view and the Signature one (seam 8): every bit of logic above stays here.
+  const composer = () => (
+    <Show
+      when={prompt.ready() || promptReady()}
+      fallback={
+        <div class="w-full min-h-32 md:min-h-40 rounded-md border border-border-weak-base bg-background-base/50 px-4 py-3 text-text-weak pointer-events-none">
+          {language.t("prompt.loading")}
+        </div>
+      }
+    >
+      <div class="flex flex-col" classList={{ "gap-8": showWorkspaceBar, "gap-3": !showWorkspaceBar }}>
+        <PromptInput
+          controls={inputController()}
+          variant="new-session"
+          ref={(el) => {
+            inputRef = el
+          }}
+          newSessionWorktree={newSessionWorktree()}
+          onNewSessionWorktreeReset={() => setStore("worktree", undefined)}
+          onSubmit={() => comments.clear()}
+          autoSubmit={autoSubmit()}
+          onAutoSubmit={() => setAutoSubmit(undefined)}
+          toolbar={
+            <Show when={!projectController.selected()}>
+              <PromptProjectAddButton controller={projectController} />
+            </Show>
+          }
+        />
+        <Show when={projectController.selected()}>
+          <div
+            class="flex min-h-7 min-w-0 items-center gap-0 text-v2-text-text-faint"
+            classList={{
+              "flex-col justify-center sm:flex-row": showWorkspaceBar,
+              "justify-start": !showWorkspaceBar,
+            }}
+          >
+            <PromptProjectSelector
+              controller={projectController}
+              placement={showWorkspaceBar ? "bottom" : "bottom-start"}
+            />
+            <Show when={showWorkspaceBar}>
+              <PromptWorkspaceSelector
+                value={newSessionWorktree()}
+                projectRoot={projectRoot()}
+                workspaces={sync().project?.sandboxes ?? []}
+                branch={selectedBranch()}
+                onChange={(value) =>
+                  setStore(
+                    "worktree",
+                    value === "main" && sync().project?.worktree !== sdk().directory
+                      ? sync().project?.worktree
+                      : value,
+                  )
+                }
+                onDone={() => inputRef?.focus()}
+              />
+            </Show>
+          </div>
+        </Show>
+      </div>
+    </Show>
+  )
+
   return (
     <div class="relative size-full overflow-hidden flex flex-col">
       {/* A new session is usually where a project is first opened, so the trust question comes before its first run. */}
       <Show when={projectController.selected()}>
         <ProjectTrustPrompt />
       </Show>
-      <div class="flex-1 min-h-0 flex flex-col gap-2 p-2">
-        <div class="@container relative flex flex-col min-h-0 h-full bg-background-stronger flex-1">
-          <div class="flex-1 min-h-0 overflow-hidden rounded-[14px]">
-            <NewSessionDesignView>
-              <div class={NEW_SESSION_CONTENT_WIDTH}>
-                <Show
-                  when={prompt.ready() || promptReady()}
-                  fallback={
-                    <div class="w-full min-h-32 md:min-h-40 rounded-md border border-border-weak-base bg-background-base/50 px-4 py-3 text-text-weak pointer-events-none">
-                      {language.t("prompt.loading")}
-                    </div>
-                  }
-                >
-                  <div class="flex flex-col" classList={{ "gap-8": showWorkspaceBar, "gap-3": !showWorkspaceBar }}>
-                    <PromptInput
-                      controls={inputController()}
-                      variant="new-session"
-                      ref={(el) => {
-                        inputRef = el
-                      }}
-                      newSessionWorktree={newSessionWorktree()}
-                      onNewSessionWorktreeReset={() => setStore("worktree", undefined)}
-                      onSubmit={() => comments.clear()}
-                      autoSubmit={autoSubmit()}
-                      onAutoSubmit={() => setAutoSubmit(undefined)}
-                      toolbar={
-                        <Show when={!projectController.selected()}>
-                          <PromptProjectAddButton controller={projectController} />
-                        </Show>
-                      }
-                    />
-                    <Show when={projectController.selected()}>
-                      <div
-                        class="flex min-h-7 min-w-0 items-center gap-0 text-v2-text-text-faint"
-                        classList={{
-                          "flex-col justify-center sm:flex-row": showWorkspaceBar,
-                          "justify-start": !showWorkspaceBar,
-                        }}
-                      >
-                        <PromptProjectSelector
-                          controller={projectController}
-                          placement={showWorkspaceBar ? "bottom" : "bottom-start"}
-                        />
-                        <Show when={showWorkspaceBar}>
-                          <PromptWorkspaceSelector
-                            value={newSessionWorktree()}
-                            projectRoot={projectRoot()}
-                            workspaces={sync().project?.sandboxes ?? []}
-                            branch={selectedBranch()}
-                            onChange={(value) =>
-                              setStore(
-                                "worktree",
-                                value === "main" && sync().project?.worktree !== sdk().directory
-                                  ? sync().project?.worktree
-                                  : value,
-                              )
-                            }
-                            onDone={() => inputRef?.focus()}
-                          />
-                        </Show>
-                      </div>
-                    </Show>
-                  </div>
-                </Show>
+      <Show
+        when={signature()}
+        fallback={
+          <div class="flex-1 min-h-0 flex flex-col gap-2 p-2">
+            <div class="@container relative flex flex-col min-h-0 h-full bg-background-stronger flex-1">
+              <div class="flex-1 min-h-0 overflow-hidden rounded-[14px]">
+                <NewSessionDesignView>
+                  <div class={NEW_SESSION_CONTENT_WIDTH}>{composer()}</div>
+                </NewSessionDesignView>
               </div>
-            </NewSessionDesignView>
+            </div>
           </div>
-        </div>
-      </div>
+        }
+      >
+        <SignatureNewSession>{composer()}</SignatureNewSession>
+      </Show>
     </div>
   )
 }

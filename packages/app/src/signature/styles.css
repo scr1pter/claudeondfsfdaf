@@ -1,0 +1,6 @@
+/*
+ * App-side Signature CSS entry, imported once by app.tsx right after @vectordevai/ui/signature/styles. Append-only:
+ * a unit with app-side CSS adds one @import line. Every selector in the imported files starts with
+ * html[data-shell="signature"], so with the flag off nothing here matches.
+ */
+@import "./frame/frame.css";

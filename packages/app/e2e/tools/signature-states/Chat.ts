@@ -10,7 +10,13 @@
 import type { BoardStates, StatePatch } from "./types"
 
 const TWEAKS_KEY = "vector.signature.tweaks.v1"
-const tweak = (name: string, value: unknown): StatePatch => ({ storage: { [TWEAKS_KEY]: JSON.stringify({ [name]: value }) } })
+// The frame's stores (U07, signature/frame/stores.tsx): Persist.global keys, which the web build keeps in localStorage
+// as "vector.global.dat:<key>" holding JSON. A partial object is merged with the store's defaults.
+const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
+const APPEARANCE_KEY = "vector.global.dat:shell.appearance"
+const tweak = (name: string, value: unknown): StatePatch => ({
+  storage: { [TWEAKS_KEY]: JSON.stringify({ [name]: value }) },
+})
 
 const states: BoardStates = {
   board: "Chat",
@@ -29,6 +35,10 @@ const states: BoardStates = {
   base: {
     route: "session",
     scenario: "base",
+    // The Chat board draws its sidebar `flex: 1 1 264px` with no min-width, so the Live rows' nowrap titles widen it to
+    // 383 px (measured in the rendered board; More and Simulator use a fixed 264). The app's default stays 264 (plan
+    // 1.3, FRAME 3); the Chat states seed the board's rendered width so the stage lines up. Owner decision pending.
+    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
     // The board's version string and the old More lists are not drawn by the app yet; later units add masks.
     masks: [],
   },
@@ -41,9 +51,9 @@ const states: BoardStates = {
     },
     sidebar: {
       expanded: {},
-      // Sidebar store (build plan 1.2, frame/sidebar-store.ts): "expanded", "rail" or "hidden".
-      rail: { storage: { "vector.signature.sidebar.v1": "rail" } },
-      hidden: { storage: { "vector.signature.sidebar.v1": "hidden" } },
+      // Sidebar store (frame/sidebar-store.ts): "expanded", "rail" or "hidden".
+      rail: { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "rail", width: 383 }) } },
+      hidden: { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "hidden", width: 383 }) } },
     },
     pickers: { below: {}, inside: tweak("pickers", "inside") },
     attach: { left: {}, right: tweak("attach", "right") },
@@ -51,7 +61,7 @@ const states: BoardStates = {
     active: { purple: {}, neutral: tweak("active", "neutral") },
     founding: { false: {}, true: tweak("founding", true) },
     // Glass is the "Translucent sidebar" switch (board-index 24): 50 is on, 0 is off. Other values are not checked.
-    glass: { "50": {}, "0": { storage: { "vector.glass": "0" } } },
+    glass: { "50": {}, "0": { storage: { [APPEARANCE_KEY]: JSON.stringify({ translucent: false }) } } },
     // The accent is fixed at #9274EC (B2): only the default is checked.
     accent: { "#9274EC": {} },
   },

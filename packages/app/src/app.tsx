@@ -1,6 +1,9 @@
 import "@/index.css"
 import "@/vector-premium.css"
 import "@/product-suite.css"
+// Vector Signature CSS: every rule is scoped to html[data-shell="signature"], so nothing applies with the flag off.
+import "@vectordevai/ui/signature/styles"
+import "@/signature/styles.css"
 import * as Sentry from "@sentry/solid"
 import { I18nProvider } from "@vectordevai/ui/context"
 import { DialogProvider } from "@vectordevai/ui/context/dialog"
@@ -69,6 +72,10 @@ import { SessionPage, TargetSessionRouteContent } from "@/pages/session"
 import { NewHome } from "@/pages/home"
 import { CloudHome } from "@/features/cloud/cloud-home"
 import { FollowupQueueProvider } from "@/features/followup/followup-queue"
+import { SignatureRootAttribute, useSignature } from "@/signature/flag"
+import { SignatureStores } from "@/signature/frame/stores"
+import { SignatureHome } from "@/signature/session/home"
+import { PlaceOutlet } from "@/signature/places/outlet"
 
 const NewSession = lazy(() => import("@/pages/new-session"))
 
@@ -834,6 +841,8 @@ export function AppInterface(props: {
       <GlobalProvider>
         <SettingsProvider>
           <VectorThemeSync />
+          <SignatureRootAttribute />
+          <SignatureStores />
           <LaunchSettingsMirror />
           <ComputerMotionMirror />
           <ConnectionGate disableHealthCheck={props.disableHealthCheck}>
@@ -878,7 +887,8 @@ function Routes() {
         </Route>
       </Route>
       <Show when={settings.general.newLayoutDesigns()}>
-        <Route path="/" component={NewHome} />
+        <Route path="/" component={HomeRoute} />
+        <Route path="/place/:id/*rest" component={PlaceOutlet} />
         <Route path="/code" component={() => <Navigate href="/" />} />
         <Route path="/work" component={() => <Navigate href="/" />} />
         <Route path="/cloud" component={CloudHome} />
@@ -892,6 +902,17 @@ function Routes() {
       <Route path="/new-session" component={DraftRoute} />
       <Route path="/server/:serverKey/session/:id" component={TargetSessionRoute} />
     </>
+  )
+}
+
+// "/" is Home, or the Signature Home while the flag is on: one static route, so flipping the flag never rebuilds the
+// route table.
+function HomeRoute() {
+  const signature = useSignature()
+  return (
+    <Show when={signature()} fallback={<NewHome />}>
+      <SignatureHome />
+    </Show>
   )
 }
 

@@ -125,6 +125,10 @@ import {
 } from "@/features/onboarding/onboarding-progress"
 import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import { WorkspaceNavigation, type WorkspaceNavigationItem } from "@/components/workspace-navigation"
+import { useSignature } from "@/signature/flag"
+import { SignatureFrame } from "@/signature/frame/frame-root"
+import { provideShellBridge } from "@/signature/frame/shell-bridge"
+import { useShellSidebar } from "@/signature/frame/stores"
 import { ExternalAgentTranscript, type ExternalAgentTurn } from "@/features/agents/external-agent-transcript"
 import { ExternalAgentComposer } from "@/features/agents/external-agent-composer"
 import {
@@ -231,7 +235,7 @@ type WorkspaceValidationReport = {
   failureSummary: string
 }
 
-type ParallelWorkspaceRecord = {
+export type ParallelWorkspaceRecord = {
   id: string
   revision?: number
   name: string
@@ -365,7 +369,7 @@ type SwarmTaskRecord = {
   error?: string
 }
 
-type SwarmRunRecord = {
+export type SwarmRunRecord = {
   id: string
   name: string
   objective: string
@@ -649,6 +653,10 @@ export default function NewLayout(props: ParentProps) {
   const [chatSearchTop, setChatSearchTop] = createSignal(16)
   const [chatSearchValue, setChatSearchValue] = createSignal("")
   const [navigationVisible, setNavigationVisible] = createSignal(true)
+  // Vector Signature (build plan 1.3, seam 3): while the flag is on, the frame's own sidebar, header and overlays
+  // replace WorkspaceNavigation, the title strip and the tour; everything else here keeps running.
+  const signature = useSignature()
+  const shellSidebar = useShellSidebar()
   const [navigationWidth, setNavigationWidth] = createSignal(readNavigationWidth())
   const [navigationResizing, setNavigationResizing] = createSignal(false)
   const [workspaceMode, setWorkspaceMode] = createSignal<WorkspaceMode>("agent")
@@ -926,10 +934,25 @@ export default function NewLayout(props: ParentProps) {
     },
     {
       id: "vector.navigation.toggle",
-      title: navigationVisible() ? "Hide Vector sidebar" : "Show Vector sidebar",
+      title: signature()
+        ? language.t(shellSidebar.mode() === "expanded" ? "vxs.frame.sidebar.hide" : "vxs.frame.sidebar.show")
+        : navigationVisible()
+          ? "Hide Vector sidebar"
+          : "Show Vector sidebar",
       category: "Vector",
-      onSelect: () => setNavigationVisible((visible) => !visible),
+      onSelect: () => (signature() ? shellSidebar.toggle() : setNavigationVisible((visible) => !visible)),
     },
+    // The Signature frame registers its own copy while it is on (signature/commands/frame.command.ts).
+    ...(!signature() && import.meta.env.VITE_VECTOR_CHANNEL !== "prod"
+      ? [
+          {
+            id: "vector.signature.toggle",
+            title: language.t("vxs.frame.command.signatureToggle"),
+            category: language.t("vxs.frame.group.developer"),
+            onSelect: () => settings.shell.setSignature(true),
+          },
+        ]
+      : []),
     // Registered here because this layout is mounted on every route, so the File menu item and the keybind work from
     // Home as well as from a session.
     {
@@ -4055,9 +4078,54 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
+  provideShellBridge({
+    parallelRecords,
+    swarmRuns,
+    coordinatedRuns: () => ({ total: swarmRuns().length, running: swarmRuns().filter(isSwarmRunning).length }),
+    workspaceItems: workspaceNavigationItems,
+    workspaceMode,
+    projectName: projectDisplayName,
+    macDesktop,
+    update: { pending: updateAction.update, install: updateAction.install, runningAgents: updateAction.runningAgents },
+    open: {
+      home: () => {
+        setToolsOpen(false)
+        setSidePanelOpen(false)
+        setBrowserAgentOpen(false)
+        setParallelOpen(false)
+        navigate("/")
+      },
+      newSession: startTask,
+      find: () => command.show(),
+      launcher: openParallelWorkspaces,
+      coordinatedRuns: openOrchestration,
+      review: openAgentReviewByID,
+      workspace: openAgentByID,
+      mainAgent: () => void openMainAgent(),
+      agentMode: openAgentMode,
+      codeEditor: vectorspace,
+      agentDashboard: () => {
+        closeWorkspacePanel()
+        setAgentDashboardOpen(true)
+        void refreshTeamConversations()
+      },
+      vectorscope: () => setPullRequestsOpen(true),
+      browser: openPreviewPanel,
+      mcp: () => void openMcpDialog(),
+      plugins: () => void openPluginsDialog(),
+      help: () => setHelpPanelOpen(true),
+      reportBug: () => setReportBugOpen(true),
+      gettingStarted: () => setOnboardingOpen(true),
+      tour: replayTour,
+      settings: openSettings,
+      account: openAccountSettings,
+    },
+  })
+
   return (
     <div
-      data-vector-shell
+      data-vector-shell={signature() ? undefined : ""}
+      data-vxs-shell={signature() ? "" : undefined}
       class="relative bg-[#1d1d1f] flex-1 min-h-0 min-w-0 flex flex-col select-none text-[#f4f4f5] [&_input]:select-text [&_textarea]:select-text [&_[contenteditable]]:select-text"
       style={{
         "--vector-navigation-width": `${navigationWidth()}px`,
@@ -4066,6 +4134,8 @@ export default function NewLayout(props: ParentProps) {
       }}
     >
       <div data-vector-pointer-glow aria-hidden="true" />
+      {/* Kept under the flag too: it renders a 0 px header, the title strip (0 tall for Signature) and the back,
+          forward and tab commands. */}
       <Titlebar />
       <PromptTrustBanner
         client={() => (activeProjectPath() ? serverSDK().createClient({ directory: activeProjectPath() }) : undefined)}
@@ -4073,11 +4143,18 @@ export default function NewLayout(props: ParentProps) {
       />
       <main
         data-vector-main-stage
+        data-vxs-stage={signature() ? "" : undefined}
+        data-component={signature() ? "vxs-stage" : undefined}
         class="flex-1 min-h-0 min-w-0 overflow-x-hidden flex flex-col items-start contain-strict"
-        classList={{ "transition-[padding] duration-200": !navigationResizing() }}
+        classList={{ "transition-[padding] duration-200": !navigationResizing() && !signature() }}
         style={{
-          "padding-left": navUnlocked() && navigationVisible() ? "var(--vector-navigation-effective-width)" : "0px",
-          background: "var(--vector-workspace-bg, #1d1d1f)",
+          // Signature: the sidebar is on every route, Home included (264 / 52 / 0).
+          "padding-left": signature()
+            ? `${shellSidebar.column()}px`
+            : navUnlocked() && navigationVisible()
+              ? "var(--vector-navigation-effective-width)"
+              : "0px",
+          background: signature() ? "var(--vxs-main)" : "var(--vector-workspace-bg, #1d1d1f)",
         }}
       >
         <div class="min-h-0 w-full flex-1">
@@ -4156,7 +4233,7 @@ export default function NewLayout(props: ParentProps) {
       </main>
 
       <SpotlightTour
-        open={tourOpen()}
+        open={tourOpen() && !signature()}
         steps={spotlightSteps}
         step={tourStep()}
         onStep={setTourStep}
@@ -6869,82 +6946,87 @@ export default function NewLayout(props: ParentProps) {
         </section>
       </Show>
 
-      <WorkspaceNavigation
-        width={navigationWidth()}
-        minimumWidth={NAVIGATION_MINIMUM_WIDTH}
-        maximumWidth={NAVIGATION_MAXIMUM_WIDTH}
-        macDesktop={macDesktop()}
-        visible={navUnlocked() && navigationVisible()}
-        resizing={navigationResizing()}
-        projectName={projectDisplayName()}
-        mainLabel={mainAgentLabel()}
-        mainBranch={mainBranch()}
-        mainActive={!sidebarActiveAgentID() && taskRoute()}
-        treeOpen={workspaceTreeOpen()}
-        items={workspaceNavigationItems()}
-        mode={workspaceMode()}
-        currentVersion={platform.version}
-        onModeChange={(mode) => {
-          if (mode === "agent") {
-            openAgentMode()
-          }
-        }}
-        onResizeStart={beginNavigationResize}
-        onResize={resizeNavigation}
-        onResetWidth={() => {
-          resizeNavigation(NAVIGATION_DEFAULT_WIDTH)
-          globalThis.localStorage?.setItem(NAVIGATION_WIDTH_KEY, String(NAVIGATION_DEFAULT_WIDTH))
-        }}
-        onHome={() => {
-          setToolsOpen(false)
-          setSidePanelOpen(false)
-          setBrowserAgentOpen(false)
-          setParallelOpen(false)
-          navigate("/")
-        }}
-        onHide={() => setNavigationVisible(false)}
-        onToggleTree={() => setWorkspaceTreeOpen((open) => !open)}
-        onNewWorkspace={openParallelWorkspaces}
-        onOpenMain={() => void openMainAgent()}
-        onOpenWorkspace={openAgentByID}
-        onReviewWorkspace={openAgentReviewByID}
-        onRemoveWorkspace={(id) => {
-          const record = parallelRecords().find((item) => item.id === id)
-          if (!record) return
-          confirmTwice(`remove-${record.id}`, () => void removeParallelWorkspace(record))
-        }}
-        onMoveWorkspace={moveAgentWorkspace}
-        onCodeEditor={vectorspace}
-        onAgentDashboard={() => {
-          closeWorkspacePanel()
-          setAgentDashboardOpen(true)
-          void refreshTeamConversations()
-        }}
-        coordinatedRuns={{ total: swarmRuns().length, running: swarmRuns().filter(isSwarmRunning).length }}
-        onCoordinatedRuns={openOrchestration}
-        onPullRequests={() => setPullRequestsOpen(true)}
-        onBrowser={openPreviewPanel}
-        onMcp={() => void openMcpDialog()}
-        onPlugins={() => void openPluginsDialog()}
-        onFind={() => {
-          if (!taskRoute() || !sessionCommandRegistered("file.open")) {
-            showToast({
-              title: "Open a repository first",
-              description: "Repository search becomes available inside an active workspace.",
-            })
-            return
-          }
-          command.show()
-        }}
-        onReportBug={() => setReportBugOpen(true)}
-        onGettingStarted={() => setHelpPanelOpen(true)}
-        onSettings={openSettings}
-        settingsKeybind={command.keybind("settings.open")}
-        onAccount={openAccountSettings}
-        update={updateAction.update()}
-        onUpdate={updateAction.install}
-        runningAgents={updateAction.runningAgents}
-      />
+      <Show when={signature()}>
+        <SignatureFrame />
+      </Show>
+      <Show when={!signature()}>
+        <WorkspaceNavigation
+          width={navigationWidth()}
+          minimumWidth={NAVIGATION_MINIMUM_WIDTH}
+          maximumWidth={NAVIGATION_MAXIMUM_WIDTH}
+          macDesktop={macDesktop()}
+          visible={navUnlocked() && navigationVisible()}
+          resizing={navigationResizing()}
+          projectName={projectDisplayName()}
+          mainLabel={mainAgentLabel()}
+          mainBranch={mainBranch()}
+          mainActive={!sidebarActiveAgentID() && taskRoute()}
+          treeOpen={workspaceTreeOpen()}
+          items={workspaceNavigationItems()}
+          mode={workspaceMode()}
+          currentVersion={platform.version}
+          onModeChange={(mode) => {
+            if (mode === "agent") {
+              openAgentMode()
+            }
+          }}
+          onResizeStart={beginNavigationResize}
+          onResize={resizeNavigation}
+          onResetWidth={() => {
+            resizeNavigation(NAVIGATION_DEFAULT_WIDTH)
+            globalThis.localStorage?.setItem(NAVIGATION_WIDTH_KEY, String(NAVIGATION_DEFAULT_WIDTH))
+          }}
+          onHome={() => {
+            setToolsOpen(false)
+            setSidePanelOpen(false)
+            setBrowserAgentOpen(false)
+            setParallelOpen(false)
+            navigate("/")
+          }}
+          onHide={() => setNavigationVisible(false)}
+          onToggleTree={() => setWorkspaceTreeOpen((open) => !open)}
+          onNewWorkspace={openParallelWorkspaces}
+          onOpenMain={() => void openMainAgent()}
+          onOpenWorkspace={openAgentByID}
+          onReviewWorkspace={openAgentReviewByID}
+          onRemoveWorkspace={(id) => {
+            const record = parallelRecords().find((item) => item.id === id)
+            if (!record) return
+            confirmTwice(`remove-${record.id}`, () => void removeParallelWorkspace(record))
+          }}
+          onMoveWorkspace={moveAgentWorkspace}
+          onCodeEditor={vectorspace}
+          onAgentDashboard={() => {
+            closeWorkspacePanel()
+            setAgentDashboardOpen(true)
+            void refreshTeamConversations()
+          }}
+          coordinatedRuns={{ total: swarmRuns().length, running: swarmRuns().filter(isSwarmRunning).length }}
+          onCoordinatedRuns={openOrchestration}
+          onPullRequests={() => setPullRequestsOpen(true)}
+          onBrowser={openPreviewPanel}
+          onMcp={() => void openMcpDialog()}
+          onPlugins={() => void openPluginsDialog()}
+          onFind={() => {
+            if (!taskRoute() || !sessionCommandRegistered("file.open")) {
+              showToast({
+                title: "Open a repository first",
+                description: "Repository search becomes available inside an active workspace.",
+              })
+              return
+            }
+            command.show()
+          }}
+          onReportBug={() => setReportBugOpen(true)}
+          onGettingStarted={() => setHelpPanelOpen(true)}
+          onSettings={openSettings}
+          settingsKeybind={command.keybind("settings.open")}
+          onAccount={openAccountSettings}
+          update={updateAction.update()}
+          onUpdate={updateAction.install}
+          runningAgents={updateAction.runningAgents}
+        />
+      </Show>
 
       <DialogReportBug open={reportBugOpen()} onClose={() => setReportBugOpen(false)} />
 
@@ -7335,7 +7417,7 @@ export default function NewLayout(props: ParentProps) {
         </div>
       </nav>
 
-      <Show when={navUnlocked() && !navigationVisible() && !parallelWorkspacesRoute()}>
+      <Show when={!signature() && navUnlocked() && !navigationVisible() && !parallelWorkspacesRoute()}>
         <button
           type="button"
           data-vector-floating-sidebar-toggle

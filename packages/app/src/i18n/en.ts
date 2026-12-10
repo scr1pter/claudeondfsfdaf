@@ -1,4 +1,5 @@
 import { Hands } from "@vectordevai/schema/hands"
+import { signature } from "../signature/i18n"
 
 export const dict = {
   "freeModels.limit.reset": "More free tokens are available at {{time}}.",
@@ -1744,4 +1745,6 @@ export const dict = {
   "computer.inputSetup.reset": "Recalibrate",
   "computer.inputSetup.explicit":
     "Calibration never resumes the agent. Finish setup or choose Resume when you are ready.",
+  // Vector Signature copy (signature/i18n), spread once here.
+  ...signature,
 }

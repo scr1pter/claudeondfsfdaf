@@ -1,0 +1,70 @@
+// The Signature sidebar's state: expanded (264), rail (52) or hidden (0), plus the expanded width. One persisted store,
+// Persist.global("shell.sidebar"), created once by <SignatureStores/> (frame/stores.tsx). Pure helpers are exported for
+// tests. Web keeps it in localStorage["vector.global.dat:shell.sidebar"]; desktop in vector.global.dat.
+import type { FrameSidebarMode } from "../registry/context"
+
+export type SidebarMode = FrameSidebarMode
+export type SidebarState = {
+  mode: SidebarMode
+  /** Expanded width. 264 until a resize; clamped to [SIDEBAR_MIN, SIDEBAR_MAX]. */
+  width: number
+  /** What collapsing goes back to: the board's toggle returns to the last collapsed mode. */
+  collapsed: "rail" | "hidden"
+  /** True once the old frame's width key has been looked at. */
+  migrated: boolean
+}
+
+export const SIDEBAR_KEY = "shell.sidebar"
+/** The localStorage name the web build uses (tools and specs seed it). */
+export const SIDEBAR_STORAGE_KEY = `vector.global.dat:${SIDEBAR_KEY}`
+export const SIDEBAR_EXPANDED = 264
+export const SIDEBAR_RAIL = 52
+export const SIDEBAR_MIN = 228
+export const SIDEBAR_MAX = 460
+/** The old frame's width key and default (layout-new.tsx). */
+export const LEGACY_WIDTH_KEY = "vector.navigation-width.v1"
+export const LEGACY_DEFAULT_WIDTH = 320
+
+export const defaultSidebarState = (): SidebarState => ({
+  mode: "expanded",
+  width: SIDEBAR_EXPANDED,
+  collapsed: "hidden",
+  migrated: false,
+})
+
+export const clampSidebarWidth = (width: number) =>
+  Number.isFinite(width) ? Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(width))) : SIDEBAR_EXPANDED
+
+/** The column the sidebar takes and the stage's left edge, in px. */
+export function sidebarColumnWidth(state: Pick<SidebarState, "mode" | "width">) {
+  if (state.mode === "rail") return SIDEBAR_RAIL
+  if (state.mode === "hidden") return 0
+  return clampSidebarWidth(state.width)
+}
+
+/** Header row 1 left padding: 20 beside the expanded sidebar, 26 beside the rail, 78 (traffic lights) when hidden. */
+export function headerPaddingLeft(mode: SidebarMode) {
+  return mode === "expanded" ? 20 : mode === "rail" ? 26 : 78
+}
+
+/** ⌘B: expanded goes to the last collapsed mode, rail and hidden go back to expanded. */
+export function toggledSidebar(
+  state: Pick<SidebarState, "mode" | "collapsed">,
+): Pick<SidebarState, "mode" | "collapsed"> {
+  if (state.mode === "expanded") return { mode: state.collapsed, collapsed: state.collapsed }
+  return { mode: "expanded", collapsed: state.mode }
+}
+
+/**
+ * The width to carry over from the old frame, once. Its default (320) is not a choice the user made, so it maps to
+ * the new default; a width the user dragged to is kept (clamped).
+ */
+export function migratedWidth(raw: string | null | undefined): number | undefined {
+  if (!raw) return
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value === LEGACY_DEFAULT_WIDTH) return
+  return clampSidebarWidth(value)
+}
+
+export const isSidebarMode = (value: unknown): value is SidebarMode =>
+  value === "expanded" || value === "rail" || value === "hidden"

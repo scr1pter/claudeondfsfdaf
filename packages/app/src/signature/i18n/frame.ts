@@ -1,0 +1,23 @@
+// Frame copy (U07): sidebar shell, header placeholder, frame commands. Short, plain, sentence case.
+export const frame = {
+  "vxs.frame.sidebar": "Vector sidebar",
+  "vxs.frame.sidebarCollapsed": "Vector sidebar, collapsed",
+  "vxs.frame.sidebar.hide": "Hide sidebar",
+  "vxs.frame.sidebar.show": "Show sidebar",
+  "vxs.frame.back": "Back",
+  "vxs.frame.forward": "Forward",
+  "vxs.frame.newSession": "New session",
+  "vxs.frame.group.general": "General",
+  "vxs.frame.group.navigation": "Navigation",
+  "vxs.frame.group.developer": "Developer",
+  "vxs.frame.command.sidebarToggle": "Toggle sidebar",
+  "vxs.frame.command.sessionNew": "New session",
+  "vxs.frame.command.sessionPrevious": "Previous session",
+  "vxs.frame.command.sessionNext": "Next session",
+  "vxs.frame.command.projectPrevious": "Previous project",
+  "vxs.frame.command.projectNext": "Next project",
+  "vxs.frame.command.agentEditor": "Agent or Editor",
+  "vxs.frame.command.live": "Live",
+  "vxs.frame.command.signatureToggle": "Signature: toggle (dev)",
+  "vxs.frame.place.missing": "This page is not available.",
+}
