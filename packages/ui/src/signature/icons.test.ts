@@ -34,7 +34,7 @@ describe("signature icons", () => {
       expect(d.size).toBeLessThanOrEqual(16)
       expect(d.sw).toBeGreaterThanOrEqual(0)
       expect(d.els.length).toBeGreaterThan(0)
-      for (const el of d.els) expect(el.d).toMatch(/^M/)
+      for (const el of d.els) expect(el.d).toMatch(/^[Mm]/)
     }
   })
 
