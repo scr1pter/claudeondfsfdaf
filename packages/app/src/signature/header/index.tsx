@@ -1,12 +1,17 @@
-// Placeholder (U07): header row 1's frame (FRAME 4): 44 tall, left padding 20 / 26 / 78 by sidebar mode, the Show
-// sidebar group when the sidebar is hidden (3.11) and a plain title. U10 replaces the inside with row1.tsx, row2.tsx
-// and the session menu; session.tsx and new-session.tsx keep rendering <SignatureHeader/>.
+// Header row 1 (FRAME 4): 44 tall, left padding 20 / 26 / 78 by sidebar mode, the Show sidebar group when the sidebar
+// is hidden (3.11), then the route's contents. Session routes draw row1.tsx (title, Live pill, branch, status, tools,
+// Panels) and keep today's [data-vector-session-header] hook; New session draws "New session", the Live pill and
+// Terminal; places draw their title and their own toolbar. Row 2 lives in the timeline (row2.tsx).
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
-import { Show, type JSX } from "solid-js"
+import { Match, Show, Switch, type JSX } from "solid-js"
+import { useSessionHeaderState } from "@/components/session/use-session-header-state"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { headerPaddingLeft } from "../frame/sidebar-store"
 import { useShellSidebar } from "../frame/stores"
+import { LivePill } from "./live-popover"
+import { SessionRow1, TerminalButton } from "./row1"
+import { transcriptScrolled } from "./row2"
 
 export type SignatureHeaderProps = {
   kind: "session" | "new" | "place"
@@ -14,6 +19,24 @@ export type SignatureHeaderProps = {
   project?: string
   /** Right side (toolbar) content. */
   children?: JSX.Element
+}
+
+function SessionContents() {
+  const state = useSessionHeaderState()
+  return <SessionRow1 state={state} />
+}
+
+function NewContents() {
+  const language = useLanguage()
+  const command = useCommand()
+  return (
+    <>
+      <span data-vxs-part="header-new">{language.t("vxs.frame.newSession")}</span>
+      <span data-vxs-part="header-spacer" />
+      <LivePill />
+      <TerminalButton pressed={false} onClick={() => command.trigger("terminal.toggle")} />
+    </>
+  )
 }
 
 export function SignatureHeader(props: SignatureHeaderProps) {
@@ -27,6 +50,8 @@ export function SignatureHeader(props: SignatureHeaderProps) {
       data-vxs-header
       data-kind={props.kind}
       data-sidebar={sidebar.mode()}
+      data-scrolled={props.kind === "session" && transcriptScrolled() ? "" : undefined}
+      data-vector-session-header={props.kind === "session" ? "" : undefined}
       style={{ "padding-left": `${headerPaddingLeft(sidebar.mode())}px` }}
     >
       <Show when={sidebar.mode() === "hidden"}>
@@ -55,21 +80,24 @@ export function SignatureHeader(props: SignatureHeaderProps) {
           />
         </div>
       </Show>
-      <Show
-        when={props.kind === "new"}
-        fallback={
+      <Switch>
+        <Match when={props.kind === "session"}>
+          <SessionContents />
+        </Match>
+        <Match when={props.kind === "new"}>
+          <NewContents />
+        </Match>
+        <Match when={props.kind === "place"}>
           <div data-vxs-part="header-title-group">
             <span data-vxs-part="header-title">{props.title}</span>
             <Show when={props.project}>
               <span data-vxs-part="header-project">{props.project}</span>
             </Show>
           </div>
-        }
-      >
-        <span data-vxs-part="header-new">{language.t("vxs.frame.newSession")}</span>
-      </Show>
-      <span data-vxs-part="header-spacer" />
-      {props.children}
+          <span data-vxs-part="header-spacer" />
+          {props.children}
+        </Match>
+      </Switch>
     </header>
   )
 }

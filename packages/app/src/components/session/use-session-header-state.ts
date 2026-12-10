@@ -6,6 +6,7 @@ import { createEffect, createMemo } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
+import { useSDK } from "@/context/sdk"
 import { usePlatform } from "@/context/platform"
 import { useServer } from "@/context/server"
 import { useSync } from "@/context/sync"
@@ -136,6 +137,7 @@ export function useSessionHeaderState() {
   const platform = usePlatform()
   const language = useLanguage()
   const sync = useSync()
+  const sdk = useSDK()
   const terminal = useTerminal()
   const { params, view, tabs } = useSessionLayout()
 
@@ -149,6 +151,14 @@ export function useSessionHeaderState() {
     const current = project()
     if (current) return current.name || getFilename(current.worktree)
     return getFilename(projectDirectory())
+  })
+  // Server-key routes (/server/<key>/session/<id>) carry no :dir; the Signature header reads the SDK's directory then.
+  const directory = createMemo(() => projectDirectory() || sdk().directory)
+  const projectName = createMemo(() => {
+    const dir = directory()
+    const current = layout.projects.list().find((p) => p.worktree === dir || p.sandboxes?.includes(dir))
+    if (current) return current.name || getFilename(current.worktree)
+    return getFilename(dir)
   })
   const os = createMemo(() => detectOS(platform))
 
@@ -279,6 +289,8 @@ export function useSessionHeaderState() {
     projectDirectory,
     project,
     name,
+    directory,
+    projectName,
     os,
     session,
     hasBranch,

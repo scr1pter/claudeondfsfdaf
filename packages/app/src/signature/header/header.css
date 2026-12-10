@@ -1,0 +1,760 @@
+/*
+ * Signature header (U10): row 1's parts (FRAME 4.1-4.6), row 2 (FRAME 5) and their popovers. Every selector starts
+ * with html[data-shell="signature"]; px and --vxs-* only. Today's [data-vector-session-*] hooks stay on these
+ * elements for tests and panes, so the rules that vector-premium.css hangs on those hooks are overridden here.
+ */
+
+/* Row 1 box: undo today's header rules on the shared hook (height 50, space-between, gap 18, padding 18). */
+html[data-shell="signature"] header[data-vxs-header] {
+  justify-content: flex-start;
+  min-width: 0;
+  height: 44px;
+  flex: none;
+  gap: 4px;
+  border-bottom: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: 12px;
+  background: var(--vxs-main);
+}
+
+html[data-shell="signature"] header[data-vxs-header][data-scrolled] {
+  box-shadow: 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="header-glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="header-title"][data-vector-session-title] {
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-header] button {
+  margin: 0;
+  letter-spacing: normal;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-header] button:focus-visible,
+html[data-shell="signature"] [data-vxs-row2] button:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+/* Live pill (FRAME 4.2). */
+html[data-shell="signature"] [data-vxs-part="live-pill"] {
+  flex: none;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1px solid var(--vxs-hairline-strong);
+  background: transparent;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+  transition: background-color 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pill"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: 100ms;
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pill"][aria-expanded="true"] {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pill-needs"],
+html[data-shell="signature"] [data-vxs-part="live-pill-running"] {
+  display: grid;
+  place-items: center;
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pill-needs"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pill-running"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pill-dot"] {
+  margin: 0 2px;
+  color: var(--vxs-text-3);
+}
+
+/* Shared popover surface (the menu recipe's values). */
+html[data-shell="signature"] [data-vxs-part="live-pop"],
+html[data-shell="signature"] [data-vxs-part="branch-pop"] {
+  position: absolute;
+  z-index: 60;
+  box-sizing: border-box;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--vxs-menu);
+  border: 1px solid var(--vxs-raised-border);
+  box-shadow: var(--vxs-menu-shadow);
+  color: var(--vxs-text-row);
+  font: var(--vxs-type-menu);
+  text-align: left;
+  app-region: no-drag;
+  animation: vxs-header-pop 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes vxs-header-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+html[data-shell="signature"] [data-vxs-part="flex"] {
+  flex: 1;
+}
+
+/* Live popover (FRAME 4.3). */
+html[data-shell="signature"] [data-vxs-part="live-pop"] {
+  top: 40px;
+  right: 12px;
+  width: 320px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop"][data-anchor="rail"] {
+  left: 8px;
+  right: auto;
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-head"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 2px 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-title"] {
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-count"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-close"] {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-list"] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-row"] {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-row"]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(182, 159, 247, 0.85);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-glyph"] {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-row"][data-state="needs"] [data-vxs-part="live-pop-glyph"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-name"] {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-row);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-row"][data-state="needs"] [data-vxs-part="live-pop-name"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-review"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-time"] {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+/* Hover fills for every popover row and small button (.vx-h). */
+html[data-shell="signature"] [data-vxs-part="live-pop-row"],
+html[data-shell="signature"] [data-vxs-part="live-pop-close"],
+html[data-shell="signature"] [data-vxs-part="branch-row"],
+html[data-shell="signature"] [data-vxs-part="branch-create"],
+html[data-shell="signature"] [data-vxs-part="context-ring"],
+html[data-shell="signature"] [data-vxs-part="session-menu-trigger"],
+html[data-shell="signature"] [data-vxs-part="crumb-parent"],
+html[data-shell="signature"] [data-vxs-part="crumb-child"],
+html[data-shell="signature"] [data-vxs-part="usage-pill"] {
+  transition: background-color 160ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+html[data-shell="signature"] [data-vxs-part="live-pop-row"]:hover,
+html[data-shell="signature"] [data-vxs-part="live-pop-close"]:hover,
+html[data-shell="signature"] [data-vxs-part="branch-row"]:not(:disabled):hover,
+html[data-shell="signature"] [data-vxs-part="branch-create"]:not(:disabled):hover,
+html[data-shell="signature"] [data-vxs-part="context-ring"]:hover,
+html[data-shell="signature"] [data-vxs-part="session-menu-trigger"]:hover,
+html[data-shell="signature"] [data-vxs-part="crumb-parent"]:hover,
+html[data-shell="signature"] [data-vxs-part="crumb-child"]:hover,
+html[data-shell="signature"] [data-vxs-part="usage"]:hover [data-vxs-part="usage-pill"] {
+  background: var(--vxs-row-hover);
+  transition-duration: 100ms;
+}
+
+/* Branch chip and popover (FRAME 4.4). */
+html[data-shell="signature"] [data-vxs-part="branch"] {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-chip"] {
+  height: 22px;
+  max-width: 180px;
+  margin: 1px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid var(--vxs-chip-border);
+  background: var(--vxs-chip-fill);
+  font: 400 11px/14px var(--vxs-font-mono);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-chip"]:hover {
+  background: var(--vxs-row-hover);
+  border-color: var(--vxs-hairline-strong);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-chip"][data-open] {
+  background: var(--vxs-row-pressed);
+  border-color: var(--vxs-hairline-strong);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-name"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-chevron"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  opacity: 0.7;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-pop"] {
+  top: calc(100% + 6px);
+  left: 0;
+  width: 300px;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-search"] {
+  padding: 4px 4px 6px;
+}
+
+html[data-shell="signature"] [data-vxs-part="sr-only"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-search"] input {
+  display: block;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--vxs-hairline);
+  background: var(--vxs-row-hover);
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  outline: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-search"] input::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-row"],
+html[data-shell="signature"] [data-vxs-part="branch-create"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  color: var(--vxs-text-row);
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-row"] {
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-create"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-row"][aria-current="true"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-row"]:disabled:not([aria-current="true"]),
+html[data-shell="signature"] [data-vxs-part="branch-create"]:disabled {
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-row-name"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-check"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="pop-separator"] {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-part="pop-glyph"] {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-part="branch-note"] {
+  padding: 6px 10px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* Status chip (FRAME 4.5). */
+html[data-shell="signature"] [data-vxs-part="status"] {
+  flex: none;
+  height: 22px;
+  margin: 1px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid var(--vxs-chip-border);
+  background: var(--vxs-chip-fill);
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-part="status-dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-ready);
+}
+
+html[data-shell="signature"] [data-vxs-part="status-orbit"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-part="status-orbit"] [data-vxs-part="orbit"] {
+  animation: vxs-orbit 1.6s linear infinite;
+}
+
+/* Toolbar toggles (FRAME 4.6). [data-vector-session-tool] carries a !important radius in vector-premium.css. */
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="tool"][data-vector-session-tool] {
+  flex: none;
+  width: auto;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 0 7px 0 6px;
+  box-sizing: border-box;
+  border-radius: 6px !important;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="tool"][data-vxs-tool="tasks"] {
+  margin-left: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="tool"][data-vector-session-tool]:hover {
+  background: var(--vxs-row-hover);
+  border-color: rgba(255, 255, 255, 0.06);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="tool"][data-vector-session-tool][aria-pressed="true"] {
+  background: var(--vxs-active-fill);
+  border-color: var(--vxs-active-border);
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-header] [data-vxs-part="tool"] > span[data-vxs-part="tool-label"] {
+  display: inline;
+}
+
+html[data-shell="signature"] [data-vxs-part="tool-badge"] {
+  min-width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  padding: 0 3px;
+  border-radius: 4px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--vxs-badge-fill);
+  color: var(--vxs-badge-text);
+  font: 600 10px/14px var(--vxs-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] [data-vxs-part="tool-badge"][data-tone="accent"] {
+  background: var(--vxs-badge-accent-fill);
+  color: var(--vxs-accent-text);
+}
+
+/* Panels button (FRAME 4.6, Simulator 299-328). */
+html[data-shell="signature"] [data-vxs-part="panels-button"] {
+  flex: none;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 4px 0 5px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--vxs-text-2);
+  transition:
+    background-color 120ms,
+    border-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-part="panels-button"]:hover {
+  background: var(--vxs-row-hover);
+  border-color: rgba(255, 255, 255, 0.06);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="panels-button"][data-pressed] {
+  background: var(--vxs-active-fill);
+  border-color: var(--vxs-active-border);
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="panels-chevron"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="panels-key"] {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--vxs-hairline-strong);
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+/* Narrow windows hide the tool labels, the project name and the status chip (FRAME 1.4). */
+@media (max-width: 1100px) {
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="tool"] > span[data-vxs-part="tool-label"],
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="header-project"],
+  html[data-shell="signature"] [data-vxs-header] [data-vxs-part="status"] {
+    display: none;
+  }
+}
+
+/*
+ * Row 2 (FRAME 5.1): 32 tall, sticky in the transcript. vector-premium.css pads and fills
+ * [data-vector-session-route] [data-session-title] with !important, so the block is reset here.
+ */
+html[data-shell="signature"] [data-session-title][data-vxs-row2-block] {
+  min-height: 0;
+  padding: 0 !important;
+  background: transparent !important;
+  border-bottom: 0;
+}
+
+html[data-shell="signature"] [data-vxs-row2] {
+  position: relative;
+  z-index: 6;
+  box-sizing: border-box;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 0 20px;
+  background: linear-gradient(180deg, var(--vxs-main) 0%, var(--vxs-main) 70%, rgba(22, 21, 25, 0) 100%);
+  font-family: var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-row2] button {
+  margin: 0;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-part="crumb"] {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-part="crumb-parent"] {
+  min-width: 0;
+  max-width: 260px;
+  height: 24px;
+  padding: 0 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="crumb-parent"]:hover {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="crumb-separator"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="crumb-child"] {
+  min-width: 0;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="tiph"] {
+  position: relative;
+  display: inline-flex;
+}
+
+html[data-shell="signature"] [data-vxs-part="tip"] {
+  position: absolute;
+  z-index: 70;
+  top: 28px;
+  right: 0;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--vxs-menu);
+  border: 1px solid var(--vxs-raised-border);
+  box-shadow: var(--vxs-menu-shadow);
+  font: 400 12px/16px var(--vxs-font-ui);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="tip-row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+
+html[data-shell="signature"] [data-vxs-part="tip-row"][data-indent] {
+  padding-left: 10px;
+}
+
+html[data-shell="signature"] [data-vxs-part="tip-label"] {
+  flex: 1;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="tip-label"][data-heading] {
+  font-weight: 500;
+}
+
+html[data-shell="signature"] [data-vxs-part="tip-value"] {
+  color: var(--vxs-text);
+  font-variant-numeric: tabular-nums;
+}
+
+html[data-shell="signature"] [data-vxs-part="tip-foot"] {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--vxs-hairline);
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="usage"] {
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="usage-pill"] {
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid var(--vxs-hairline);
+  background: rgba(236, 235, 239, 0.03);
+  font: 500 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="context-ring"],
+html[data-shell="signature"] [data-vxs-part="session-menu-trigger"] {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-part="session-menu-trigger"][data-expanded] {
+  background: var(--vxs-row-pressed);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-part="live-pop"],
+  html[data-shell="signature"] [data-vxs-part="branch-pop"],
+  html[data-shell="signature"] [data-vxs-part="status-orbit"] [data-vxs-part="orbit"] {
+    animation: none;
+  }
+}

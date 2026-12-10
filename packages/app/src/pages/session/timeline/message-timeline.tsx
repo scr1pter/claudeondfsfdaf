@@ -82,6 +82,7 @@ import { TurnErrorCard } from "./turn-error-card"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
+import { SignatureRow2 } from "@/signature/header/row2"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
@@ -283,6 +284,10 @@ export function MessageTimeline(props: {
   const showHeader = createMemo(() =>
     settings.general.newLayoutDesigns() ? !!sessionID() : !!(titleValue() || parentID()),
   )
+  // Row 2 is 32 px under Signature (SESSION 8.2 option a): the virtualizer offset, the row shift and the sticky diff
+  // headers move together. Today's block is 48 + 16.
+  const headerHeight = () => (vxs() ? 32 : 64)
+  const stickyTop = () => (vxs() ? 32 : 48)
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
@@ -403,7 +408,7 @@ export function MessageTimeline(props: {
     followOnAppend: true,
     scrollEndThreshold: 80,
     get scrollMargin() {
-      return showHeader() ? 64 : 0
+      return showHeader() ? headerHeight() : 0
     },
     overscan: 50,
     paddingEnd: 64,
@@ -1344,7 +1349,7 @@ export function MessageTimeline(props: {
         data-timeline-key={props.rowKey}
         style={{
           position: "absolute",
-          top: `${item().start - (showHeader() ? 64 : 0)}px`,
+          top: `${item().start - (showHeader() ? headerHeight() : 0)}px`,
           left: "0",
           width: "100%",
           height: `${item().size}px`,
@@ -1444,7 +1449,7 @@ export function MessageTimeline(props: {
           onClick={props.onAutoScrollInteraction}
           class="relative min-w-0 w-full h-full"
           style={{
-            "--sticky-accordion-top": showHeader() ? "48px" : "0px",
+            "--sticky-accordion-top": showHeader() ? `${stickyTop()}px` : "0px",
           }}
         >
           <Show when={settings.general.newLayoutDesigns() && timelineRows().length === 0}>
@@ -1465,7 +1470,16 @@ export function MessageTimeline(props: {
               </div>
             </div>
           </Show>
-          <Show when={showHeader()}>
+          <Show when={showHeader() && vxs()}>
+            <div data-session-title data-vxs-row2-block class="sticky top-0 z-30 w-full">
+              <SignatureRow2
+                parentTitle={parentID() ? parentTitle() : undefined}
+                childTitle={parentID() ? childTitle() : undefined}
+                onParent={navigateParent}
+              />
+            </div>
+          </Show>
+          <Show when={showHeader() && !vxs()}>
             <div
               data-session-title
               classList={{
