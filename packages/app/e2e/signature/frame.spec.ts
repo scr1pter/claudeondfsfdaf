@@ -1,0 +1,86 @@
+// The Signature frame skeleton (U07): with the flag on, the sidebar column is 264, 52 or 0 and the stage starts at the
+// same x; header row 1 is 44 tall with left padding 20, 26 or 78. With the flag off, the old frame is untouched.
+// Run: bunx playwright test e2e/signature/frame.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import scenario, { installScenario } from "../tools/signature-scenarios/base"
+import { seedSignature } from "./flag"
+
+const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
+
+async function open(
+  page: Page,
+  input: { on: boolean; mode?: "expanded" | "rail" | "hidden"; route?: "session" | "new-session" | "home" },
+) {
+  const setup = scenario()
+  const baseURL = test.info().project.use.baseURL ?? "http://127.0.0.1:3000"
+  await page.setViewportSize({ width: 1360, height: 860 })
+  await installScenario(page, setup, baseURL)
+  await seedSignature(page, {
+    on: input.on,
+    storage: { ...setup.storage, ...(input.mode ? { [SIDEBAR_KEY]: JSON.stringify({ mode: input.mode }) } : {}) },
+  })
+  await page.goto(setup.paths[input.route ?? "session"])
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const geometry = (page: Page) =>
+  page.evaluate(() => {
+    const nav = document.querySelector("[data-vxs-sidebar]")?.getBoundingClientRect()
+    const stage = document.querySelector("[data-vector-main-stage]") as HTMLElement
+    const header = document.querySelector("[data-vxs-header]") as HTMLElement | null
+    return {
+      sidebar: nav ? Math.round(nav.width) : 0,
+      stage: Math.round(parseFloat(getComputedStyle(stage).paddingLeft)),
+      headerLeft: header ? Math.round(header.getBoundingClientRect().left) : -1,
+      headerPadding: header ? getComputedStyle(header).paddingLeft : "",
+      headerHeight: header ? Math.round(header.getBoundingClientRect().height) : 0,
+    }
+  })
+
+for (const [mode, width, padding] of [
+  ["expanded", 264, "20px"],
+  ["rail", 52, "26px"],
+  ["hidden", 0, "78px"],
+] as const) {
+  for (const route of ["session", "new-session", "home"] as const) {
+    test(`flag on, ${mode} on ${route}: column ${width}, header padding ${padding}`, async ({ page }) => {
+      await open(page, { on: true, mode, route })
+      await expect(page.locator("html")).toHaveAttribute("data-shell", "signature")
+      await expect(page.locator("[data-vxs-shell]")).toHaveCount(1)
+      await expect(page.locator("[data-vector-shell]")).toHaveCount(0)
+      await expect(page.locator("[data-vector-navigation]")).toHaveCount(0)
+      await expect(page.locator("[data-vxs-header]")).toBeVisible()
+      expect(await geometry(page)).toEqual({
+        sidebar: width,
+        stage: width,
+        headerLeft: width,
+        headerPadding: padding,
+        headerHeight: 44,
+      })
+    })
+  }
+}
+
+test("flag on: ⌘B toggles expanded and hidden, and the choice persists", async ({ page }) => {
+  await open(page, { on: true })
+  expect((await geometry(page)).sidebar).toBe(264)
+  // "mod" follows the page's platform (the device preset may say Windows on a Mac host).
+  const mod = await page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
+  await page.keyboard.press(`${mod}+b`)
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
+  await expect
+    .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").mode, SIDEBAR_KEY))
+    .toBe("hidden")
+  await page.getByRole("button", { name: "Show sidebar" }).first().click()
+  await expect(page.locator("[data-vxs-sidebar]")).toHaveAttribute("data-mode", "expanded")
+})
+
+test("flag off: the old frame is unchanged", async ({ page }) => {
+  await open(page, { on: false })
+  await expect(page.locator("[data-vector-shell]")).toHaveCount(1)
+  await expect(page.locator("[data-vector-navigation]").first()).toBeAttached()
+  await expect(page.locator("[data-vxs-shell]")).toHaveCount(0)
+  await expect(page.locator("[data-vxs-sidebar], [data-vxs-header]")).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.hasAttribute("data-shell"))).toBe(false)
+  expect(await page.evaluate(() => document.documentElement.hasAttribute("data-vxs-glass"))).toBe(false)
+})

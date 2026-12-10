@@ -7,8 +7,14 @@ html[data-shell="signature"] [data-vxs-shell] {
   color: var(--vxs-text);
 }
 
+/* index.html insets #root by 1 px; the board's window has no inset. */
+html[data-shell="signature"] #root {
+  padding: 0;
+}
+
+/* vector-premium.css paints [data-vector-main-stage] with !important; the stage is --vxs-main. */
 html[data-shell="signature"] [data-vxs-stage] {
-  background: var(--vxs-main);
+  background: var(--vxs-main) !important;
 }
 
 /* Sidebar column: fixed to the window's left edge, the stage is padded by the same width. */
