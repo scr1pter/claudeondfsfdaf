@@ -74,6 +74,7 @@
     "./regression/workflow-progress.spec.ts",
     "./utils/**/*.ts",
     "./signature/**/*.ts",
-    "./tools/**/*.ts"
+    "./tools/**/*.ts",
+    "../test-browser/signature-tools.test.ts"
   ]
 }

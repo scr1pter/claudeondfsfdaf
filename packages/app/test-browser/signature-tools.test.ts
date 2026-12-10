@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import chat from "./Chat"
-import { expandStates, merge, parseStateId, stateFor, stateId, type BoardStates } from "./types"
+import { SETTINGS_KEY, SIGNATURE_MIRROR_KEY, signatureStorage } from "../e2e/signature/flag"
+import chat from "../e2e/tools/signature-states/Chat"
+import { expandStates, merge, parseStateId, stateFor, stateId, type BoardStates } from "../e2e/tools/signature-states/types"
 
 const def: BoardStates = {
   board: "Demo",
@@ -56,5 +57,21 @@ describe("signature states", () => {
     expect(stateFor(chat, { view: "new" }).route).toBe("new-session")
     expect(stateFor(chat, { glass: "0" }).storage["vector.glass"]).toBe("0")
     expect(chat.viewport).toEqual({ width: 1360, height: 860 })
+  })
+})
+
+
+describe("signature flag seed", () => {
+  test("writes the flag into settings.v3 and the first-paint mirror", () => {
+    const entries = signatureStorage()
+    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ shell: { signature: true } })
+    expect(entries[SIGNATURE_MIRROR_KEY]).toBe("1")
+  })
+
+  test("off seeds the old shell and keeps the caller's settings and entries", () => {
+    const entries = signatureStorage({ on: false, settings: { general: { a: 1 }, shell: { other: 2 } }, storage: { k: "v" } })
+    expect(JSON.parse(entries[SETTINGS_KEY]!)).toEqual({ general: { a: 1 }, shell: { other: 2, signature: false } })
+    expect(entries[SIGNATURE_MIRROR_KEY]).toBe("0")
+    expect(entries.k).toBe("v")
   })
 })
