@@ -19,11 +19,9 @@ import {
   type JSX,
 } from "solid-js"
 import { createStore, produce } from "solid-js/store"
-import { Dynamic } from "solid-js/web"
 import { useNavigate } from "@solidjs/router"
 import { useMutation } from "@tanstack/solid-query"
 import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualItem } from "@tanstack/solid-virtual"
-import { Accordion } from "@vectordevai/ui/accordion"
 import { Button } from "@vectordevai/ui/button"
 import { Card } from "@vectordevai/ui/card"
 import { ComputerRunCard } from "@vectordevai/session-ui/computer-tool"
@@ -51,7 +49,6 @@ import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { SessionRetry } from "@vectordevai/session-ui/session-retry"
 import { KnowledgeFooter } from "@vectordevai/session-ui/knowledge-footer"
 import { isScrollKeyTarget, scrollKey, scrollKeyOwner, ScrollView } from "@vectordevai/ui/scroll-view"
-import { StickyAccordionHeader } from "@vectordevai/ui/sticky-accordion-header"
 import { TextReveal } from "@vectordevai/ui/text-reveal"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
 import type {
@@ -62,9 +59,7 @@ import type {
   UserMessage,
 } from "@vectordevai/sdk/v2"
 import { showToast } from "@/utils/toast"
-import { getDirectory, getFilename } from "@vectordevai/core/util/path"
-import { normalize } from "@vectordevai/session-ui/session-diff"
-import { useFileComponent } from "@vectordevai/ui/context/file"
+import { getFilename } from "@vectordevai/core/util/path"
 import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/message-gesture"
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { SessionCostReadout } from "@/components/session-cost-readout"
@@ -81,7 +76,12 @@ import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
 import { createTimelineProjection } from "./projection"
-import { MessageComment, SummaryDiff, TimelineRow, TimelineRowMap } from "./rows"
+import { MessageComment, TimelineRow, TimelineRowMap } from "./rows"
+import { TimelineDiffSummaryRow } from "./diff-summary-row"
+import { TurnErrorCard } from "./turn-error-card"
+import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
+import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
+import { useSignature } from "@/signature/flag"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
@@ -98,6 +98,8 @@ type FramedTimelineRow = Exclude<TimelineRow.TimelineRow, { _tag: "TurnGap" }>
 type TimelineRowByTag<T extends TimelineRow.TimelineRow["_tag"]> = Extract<TimelineRow.TimelineRow, { _tag: T }>
 
 const timelineFallbackItemSize = 60
+/** The transcript column (BLEND 4.7). One value: rows, docks and the composer read `--vxs-column`. */
+const vxsColumn = "720px"
 const timelineCache = new Map<string, { measurements: VirtualItem[]; toolOpen: Record<string, boolean | undefined> }>()
 
 const taskDescription = (part: PartType, sessionID: string) => {
@@ -148,191 +150,36 @@ const markBoundaryGesture = (input: {
 
 function TimelineThinkingRow(props: { reasoningHeading?: string; showReasoningSummaries: boolean }) {
   const language = useLanguage()
+  const vxs = useSignatureAppearance()
 
   return (
-    <div data-slot="session-turn-thinking">
-      <TextShimmer text={language.t("ui.sessionTurn.status.thinking")} />
-      <Show when={!props.showReasoningSummaries}>
-        <TextReveal text={props.reasoningHeading} class="session-turn-thinking-heading" travel={25} duration={700} />
-      </Show>
-    </div>
-  )
-}
-
-function TimelineDiffSummaryRow(props: {
-  diffs: SummaryDiff[]
-  onUndo?: () => Promise<void> | void
-  onReview?: () => void
-}) {
-  const maxFiles = 3
-  const [state, setState] = createStore({
-    showAll: false,
-    expanded: [] as string[],
-  })
-  const showAll = () => state.showAll
-  const expanded = () => state.expanded
-  const additions = createMemo(() => props.diffs.reduce((total, diff) => total + (diff.additions ?? 0), 0))
-  const deletions = createMemo(() => props.diffs.reduce((total, diff) => total + (diff.deletions ?? 0), 0))
-  const overflow = createMemo(() => Math.max(0, props.diffs.length - maxFiles))
-  const visible = createMemo(() => (showAll() ? props.diffs : props.diffs.slice(0, maxFiles)))
-
-  return (
-    <section
-      data-slot="session-turn-diffs"
-      data-component="session-turn-diffs-group"
-      data-show-all={showAll() || undefined}
-      class="relative overflow-hidden rounded-2xl border border-[#9374ec]/[0.18] bg-[#202024] shadow-[0_18px_54px_rgba(0,0,0,0.28)]"
-    >
-      <span
-        aria-hidden="true"
-        class="pointer-events-none absolute inset-y-0 left-0 z-10 w-[2px] bg-gradient-to-b from-[#9374ec]/70 via-[#9374ec]/25 to-transparent"
-      />
-      <header class="flex items-center gap-3.5 border-b border-[color:var(--vx-line)] px-4 py-3.5">
-        <div class="grid size-9 shrink-0 place-items-center rounded-xl border border-[#9374ec]/25 bg-[#9374ec]/[0.13] text-[#c4a6ff]">
-          <svg viewBox="0 0 24 24" class="size-[18px]" aria-hidden="true">
-            <path
-              d="M8 3.75h7.5l3 3v12.5A1.75 1.75 0 0 1 16.75 21h-9.5a1.75 1.75 0 0 1-1.75-1.75V5.5A1.75 1.75 0 0 1 7.25 3.75H8Zm7 0v3.5h3.5M9 12h6m-3-3v6"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
+    <Show
+      when={vxs()}
+      fallback={
+        <div data-slot="session-turn-thinking">
+          <TextShimmer text={language.t("ui.sessionTurn.status.thinking")} />
+          <Show when={!props.showReasoningSummaries}>
+            <TextReveal
+              text={props.reasoningHeading}
+              class="session-turn-thinking-heading"
+              travel={25}
+              duration={700}
             />
-          </svg>
-        </div>
-        <div class="min-w-0 flex-1">
-          <div class="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-white/90">
-            Edited {props.diffs.length} {props.diffs.length === 1 ? "file" : "files"}
-          </div>
-          <div class="mt-1.5 flex items-center gap-1.5">
-            <span class="rounded-md border border-[#65c78e]/25 bg-[#65c78e]/10 px-1.5 py-px font-mono text-[11.5px] font-semibold text-[#7dd8a2]">
-              +{additions().toLocaleString()}
-            </span>
-            <span class="rounded-md border border-[#e6787d]/25 bg-[#e6787d]/10 px-1.5 py-px font-mono text-[11.5px] font-semibold text-[#f2989e]">
-              -{deletions().toLocaleString()}
-            </span>
-          </div>
-        </div>
-        <div class="flex shrink-0 items-center gap-2">
-          <Show when={props.onUndo}>
-            <button
-              type="button"
-              class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium text-white/60 transition hover:bg-white/[0.06] hover:text-white"
-              onClick={() => void props.onUndo?.()}
-            >
-              <svg viewBox="0 0 16 16" class="size-3.5" aria-hidden="true">
-                <path
-                  d="M6.25 4 2.5 7.5 6.25 11M3 7.5h6.25a4 4 0 0 1 0 8"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.35"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-              Rewind
-            </button>
-          </Show>
-          <Show when={props.onReview}>
-            <button
-              type="button"
-              class="h-8 rounded-lg border border-[#9374ec]/35 bg-[#9374ec]/[0.14] px-3.5 text-[12.5px] font-semibold text-[#d9cbff] transition hover:border-[#9374ec]/60 hover:bg-[#9374ec]/[0.22] hover:text-white"
-              onClick={() => props.onReview?.()}
-            >
-              Review
-            </button>
           </Show>
         </div>
-      </header>
-      <div data-component="session-turn-diffs-content" class="bg-[#1b1b1e]">
-        <Accordion
-          multiple
-          style={{ "--sticky-accordion-offset": "44px" }}
-          value={expanded()}
-          onChange={(value) => setState("expanded", Array.isArray(value) ? value : value ? [value] : [])}
-        >
-          <For each={visible()}>
-            {(diff) => {
-              const opened = createMemo(() => expanded().includes(diff.file))
-
-              return (
-                <Accordion.Item value={diff.file}>
-                  <StickyAccordionHeader>
-                    <Accordion.Trigger>
-                      <div
-                        data-slot="session-turn-diff-trigger"
-                        class="min-h-12 px-4 transition-colors hover:bg-white/[0.04]"
-                      >
-                        <span data-slot="session-turn-diff-path">
-                          <Show when={diff.file.includes("/")}>
-                            <span data-slot="session-turn-diff-directory">{`\u202A${getDirectory(diff.file)}\u202C`}</span>
-                          </Show>
-                          <span data-slot="session-turn-diff-filename">{getFilename(diff.file)}</span>
-                        </span>
-                        <div data-slot="session-turn-diff-meta">
-                          <span data-slot="session-turn-diff-changes" class="flex items-center gap-1.5">
-                            <span class="font-mono text-[11.5px] font-medium text-[#7dd8a2]">
-                              +{diff.additions ?? 0}
-                            </span>
-                            <span class="font-mono text-[11.5px] font-medium text-[#f2989e]">
-                              -{diff.deletions ?? 0}
-                            </span>
-                          </span>
-                          <span data-slot="session-turn-diff-chevron">
-                            <Icon name="chevron-down" size="small" />
-                          </span>
-                        </div>
-                      </div>
-                    </Accordion.Trigger>
-                  </StickyAccordionHeader>
-                  <Accordion.Content>
-                    <Show when={opened()}>
-                      <TimelineDiffView diff={diff} />
-                    </Show>
-                  </Accordion.Content>
-                </Accordion.Item>
-              )
-            }}
-          </For>
-        </Accordion>
-        <Show when={overflow() > 0 || showAll()}>
-          <button
-            type="button"
-            data-slot="session-turn-diffs-more"
-            class="flex h-12 w-full items-center gap-2 border-t border-[color:var(--vx-line)] px-5 text-left text-sm font-medium text-white/82 transition hover:bg-white/[0.045] hover:text-white"
-            onClick={() => setState("showAll", !showAll())}
-          >
-            {showAll() ? "Show fewer files" : `Show ${overflow()} more ${overflow() === 1 ? "file" : "files"}`}
-            <svg
-              viewBox="0 0 16 16"
-              class="size-4 transition"
-              classList={{ "rotate-180": showAll() }}
-              aria-hidden="true"
-            >
-              <path
-                d="m4 6 4 4 4-4"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.35"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-          </button>
+      }
+    >
+      {/* FRAME 6.7: an activity row with the running orbit, the verb and the topic. */}
+      <div data-slot="session-turn-thinking" data-vxs-row="thinking">
+        <span data-slot="vxs-tool-glyph" data-pending="">
+          <Orbit />
+        </span>
+        <span data-slot="vxs-thinking-verb">{language.t("ui.sessionTurn.status.thinking")}</span>
+        <Show when={!props.showReasoningSummaries && props.reasoningHeading}>
+          <span data-slot="vxs-thinking-topic">{props.reasoningHeading}</span>
         </Show>
       </div>
-    </section>
-  )
-}
-
-function TimelineDiffView(props: { diff: SummaryDiff }) {
-  const fileComponent = useFileComponent()
-  const view = normalize(props.diff)
-
-  return (
-    <div data-slot="session-turn-diff-view" data-scrollable>
-      <Dynamic component={fileComponent} mode="diff" virtualize={false} fileDiff={view.fileDiff} />
-    </div>
+    </Show>
   )
 }
 
@@ -360,6 +207,8 @@ export function MessageTimeline(props: {
 }) {
   let touchGesture: number | undefined
 
+  // Signature: the flag decides the transcript's appearance (CSS keys on html[data-shell]; markup keys on this).
+  const vxs = useSignature()
   const navigate = useNavigate()
   const sdk = useSDK()
   const sync = useSync()
@@ -450,6 +299,18 @@ export function MessageTimeline(props: {
   const messageRowIndex = projection.messageRowIndex
   const timelineRowByKey = projection.rowByKey
   const timelineRows = projection.rows
+  const rowIndexByKey = createMemo(
+    () => new Map(timelineRows().map((row, index) => [TimelineRow.key(row), index] as const)),
+  )
+  // Signature rhythm (BLEND 4.7): blocks sit 16 apart and consecutive activity rows 4 apart.
+  const isActivityRow = (row: TimelineRow.TimelineRow | undefined) => {
+    if (!row) return false
+    if (row._tag === "Thinking") return true
+    if (row._tag !== "AssistantPart") return false
+    if (row.group.type === "context") return true
+    if (row.group.type !== "part") return false
+    return getMsgPart(row.group.ref.messageID, row.group.ref.partID)?.type === "tool"
+  }
 
   let prependAnchor: { key: string; offset: number } | undefined
   let prependAnchorFrame: number | undefined
@@ -1213,11 +1074,19 @@ export function MessageTimeline(props: {
       const location = backgroundTasks?.locate(row.group.ref.partID)
       return !!location && !location.first
     }
+    const tight = () => {
+      if (!vxs()) return false
+      const row = input.row()
+      if (!isActivityRow(row)) return false
+      const index = rowIndexByKey().get(TimelineRow.key(row))
+      return index !== undefined && index > 0 && isActivityRow(timelineRows()[index - 1])
+    }
     return (
       <div
         id={anchor() ? props.anchor(input.row().userMessageID) : undefined}
         data-message-id={input.row().userMessageID}
         data-timeline-row={input.row()._tag}
+        data-vxs-tight={tight() ? "" : undefined}
         classList={{
           "min-w-0 w-full max-w-full": true,
           "md:max-w-200 2xl:max-w-[1000px]": props.centered,
@@ -1401,9 +1270,16 @@ export function MessageTimeline(props: {
                   <Show
                     when={errorRow().codium}
                     fallback={
-                      <Card variant="error" class="error-card">
-                        {errorRow().text}
-                      </Card>
+                      <Show
+                        when={vxs()}
+                        fallback={
+                          <Card variant="error" class="error-card">
+                            {errorRow().text}
+                          </Card>
+                        }
+                      >
+                        <TurnErrorCard text={errorRow().text} label="Error" />
+                      </Show>
                     }
                   >
                     {(action) => <CodiumError text={errorRow().text} action={action()} />}
@@ -1472,7 +1348,8 @@ export function MessageTimeline(props: {
           left: "0",
           width: "100%",
           height: `${item().size}px`,
-          overflow: "clip",
+          // Signature: a message's hover row hangs into the 16 px gap below it, so these rows do not clip.
+          overflow: vxs() && (row()._tag === "UserMessage" || row()._tag === "AssistantPart") ? "visible" : "clip",
         }}
       >
         <div
@@ -1496,210 +1373,253 @@ export function MessageTimeline(props: {
   }
 
   return (
-    <div class="relative w-full h-full min-w-0">
+    <SignatureAppearanceProvider value={vxs}>
       <div
-        class="absolute left-1/2 -translate-x-1/2 z-[60] pointer-events-none transition-all duration-200 ease-out"
-        classList={{
-          "bottom-8": settings.general.newLayoutDesigns(),
-          "bottom-6": !settings.general.newLayoutDesigns(),
-          "opacity-100 translate-y-0 scale-100": props.scroll.overflow && props.scroll.jump,
-          "opacity-0 translate-y-2 pointer-events-none": !props.scroll.overflow || !props.scroll.jump,
-          "scale-[0.8]": (!props.scroll.overflow || !props.scroll.jump) && settings.general.newLayoutDesigns(),
-          "scale-95": (!props.scroll.overflow || !props.scroll.jump) && !settings.general.newLayoutDesigns(),
-        }}
+        class="relative w-full h-full min-w-0"
+        data-vxs-transcript={vxs() ? "" : undefined}
+        style={vxs() ? { "--vxs-column": vxsColumn, "--vector-chat-width-px": vxsColumn } : undefined}
       >
-        <Show
-          when={settings.general.newLayoutDesigns()}
-          fallback={
+        <div
+          class="absolute left-1/2 -translate-x-1/2 z-[60] pointer-events-none transition-all duration-200 ease-out"
+          classList={{
+            "bottom-8": settings.general.newLayoutDesigns(),
+            "bottom-6": !settings.general.newLayoutDesigns(),
+            "opacity-100 translate-y-0 scale-100": props.scroll.overflow && props.scroll.jump,
+            "opacity-0 translate-y-2 pointer-events-none": !props.scroll.overflow || !props.scroll.jump,
+            "scale-[0.8]": (!props.scroll.overflow || !props.scroll.jump) && settings.general.newLayoutDesigns(),
+            "scale-95": (!props.scroll.overflow || !props.scroll.jump) && !settings.general.newLayoutDesigns(),
+          }}
+        >
+          <Show
+            when={settings.general.newLayoutDesigns()}
+            fallback={
+              <button
+                type="button"
+                aria-label={language.t("session.messages.jumpToLatest")}
+                class="pointer-events-auto flex items-center justify-center w-10 h-8 bg-transparent border-none cursor-pointer p-0 group"
+                onClick={props.onResumeScroll}
+              >
+                <div
+                  class="flex items-center justify-center w-8 h-6 rounded-[6px] border border-border-weaker-base bg-[color-mix(in_srgb,var(--surface-raised-stronger-non-alpha)_80%,transparent)] backdrop-blur-[0.75px] transition-colors group-hover:border-[var(--border-weak-base)] group-hover:[--icon-base:var(--icon-hover)]"
+                  style={{
+                    "box-shadow":
+                      "0 51px 60px 0 rgba(0,0,0,0.10), 0 15px 18px 0 rgba(0,0,0,0.12), 0 6.386px 7.513px 0 rgba(0,0,0,0.12), 0 2.31px 2.717px 0 rgba(0,0,0,0.20)",
+                  }}
+                >
+                  <Icon name="arrow-down-to-line" size="small" />
+                </div>
+              </button>
+            }
+          >
             <button
               type="button"
               aria-label={language.t("session.messages.jumpToLatest")}
-              class="pointer-events-auto flex items-center justify-center w-10 h-8 bg-transparent border-none cursor-pointer p-0 group"
+              class="pointer-events-auto flex items-center justify-center w-8 h-7 px-2 py-1.5 rounded-lg border-none cursor-pointer text-v2-text-text-base backdrop-blur-[2px]"
+              style={{
+                background: "color-mix(in srgb, var(--v2-background-bg-base) 92%, transparent)",
+                "box-shadow": "var(--v2-elevation-raised), 0px 2px 8px var(--v2-background-bg-base)",
+              }}
               onClick={props.onResumeScroll}
             >
-              <div
-                class="flex items-center justify-center w-8 h-6 rounded-[6px] border border-border-weaker-base bg-[color-mix(in_srgb,var(--surface-raised-stronger-non-alpha)_80%,transparent)] backdrop-blur-[0.75px] transition-colors group-hover:border-[var(--border-weak-base)] group-hover:[--icon-base:var(--icon-hover)]"
-                style={{
-                  "box-shadow":
-                    "0 51px 60px 0 rgba(0,0,0,0.10), 0 15px 18px 0 rgba(0,0,0,0.12), 0 6.386px 7.513px 0 rgba(0,0,0,0.12), 0 2.31px 2.717px 0 rgba(0,0,0,0.20)",
-                }}
-              >
-                <Icon name="arrow-down-to-line" size="small" />
-              </div>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M12.3333 8.66665L8 13L3.66667 8.66665M8 12.6667V2.83332"
+                  stroke="currentColor"
+                  stroke-linecap="square"
+                />
+              </svg>
             </button>
-          }
+          </Show>
+        </div>
+        <ScrollView
+          viewportRef={bindListRoot}
+          onWheel={handleListWheel}
+          onTouchStart={handleListTouchStart}
+          onTouchMove={handleListTouchMove}
+          onTouchEnd={handleListTouchEnd}
+          onTouchCancel={handleListTouchEnd}
+          onPointerDown={handleListPointerDown}
+          onKeyDown={handleListKeyDown}
+          onScroll={handleListScroll}
+          onClick={props.onAutoScrollInteraction}
+          class="relative min-w-0 w-full h-full"
+          style={{
+            "--sticky-accordion-top": showHeader() ? "48px" : "0px",
+          }}
         >
-          <button
-            type="button"
-            aria-label={language.t("session.messages.jumpToLatest")}
-            class="pointer-events-auto flex items-center justify-center w-8 h-7 px-2 py-1.5 rounded-lg border-none cursor-pointer text-v2-text-text-base backdrop-blur-[2px]"
-            style={{
-              background: "color-mix(in srgb, var(--v2-background-bg-base) 92%, transparent)",
-              "box-shadow": "var(--v2-elevation-raised), 0px 2px 8px var(--v2-background-bg-base)",
-            }}
-            onClick={props.onResumeScroll}
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path
-                d="M12.3333 8.66665L8 13L3.66667 8.66665M8 12.6667V2.83332"
-                stroke="currentColor"
-                stroke-linecap="square"
-              />
-            </svg>
-          </button>
-        </Show>
-      </div>
-      <ScrollView
-        viewportRef={bindListRoot}
-        onWheel={handleListWheel}
-        onTouchStart={handleListTouchStart}
-        onTouchMove={handleListTouchMove}
-        onTouchEnd={handleListTouchEnd}
-        onTouchCancel={handleListTouchEnd}
-        onPointerDown={handleListPointerDown}
-        onKeyDown={handleListKeyDown}
-        onScroll={handleListScroll}
-        onClick={props.onAutoScrollInteraction}
-        class="relative min-w-0 w-full h-full"
-        style={{
-          "--sticky-accordion-top": showHeader() ? "48px" : "0px",
-        }}
-      >
-        <Show when={settings.general.newLayoutDesigns() && timelineRows().length === 0}>
-          <div
-            data-vector-session-empty
-            class="pointer-events-none absolute inset-0 z-10 grid place-items-center px-6 pb-36"
-          >
-            <div class="flex flex-col items-center text-center">
-              <img
-                src="/vector-logo.png"
-                alt="Vector"
-                class="size-14 rounded-2xl object-cover shadow-[0_22px_60px_rgba(155,108,255,0.2)]"
-                draggable={false}
-              />
-              <h1 class="mt-5 text-[30px] font-medium leading-tight tracking-normal text-text-strong">
-                What can I do for you?
-              </h1>
-            </div>
-          </div>
-        </Show>
-        <Show when={showHeader()}>
-          <div
-            data-session-title
-            classList={{
-              "sticky top-0 z-30": true,
-              "bg-[linear-gradient(to_bottom,var(--v2-background-bg-base)_48px,transparent)]":
-                settings.general.newLayoutDesigns(),
-              "bg-[linear-gradient(to_bottom,var(--background-stronger)_48px,transparent)]":
-                !settings.general.newLayoutDesigns(),
-              "w-full": true,
-              "pb-4": true,
-              "pr-3": true,
-              "pl-2": settings.general.newLayoutDesigns(),
-              "pl-2 md:pl-4": !settings.general.newLayoutDesigns(),
-              "md:max-w-200 md:mx-auto 2xl:max-w-[1000px]": props.centered && !settings.general.newLayoutDesigns(),
-            }}
-          >
-            <div class="h-12 w-full flex items-center justify-between gap-2">
-              <div
-                classList={{
-                  "flex items-center gap-1 min-w-0 flex-1": true,
-                  "pr-3": !settings.general.newLayoutDesigns(),
-                }}
-              >
-                <div class="flex items-center min-w-0 flex-1 w-full">
-                  <Show when={parentID()}>
-                    <button
-                      type="button"
-                      data-slot="session-title-parent"
-                      class="min-w-0 max-w-[40%] truncate px-2 text-[13px] font-[530] leading-4 tracking-[-0.04px] text-v2-text-text-faint transition-colors hover:text-v2-text-text-muted"
-                      onClick={navigateParent}
-                    >
-                      {parentTitle()}
-                    </button>
-                    <span
-                      data-slot="session-title-separator"
-                      class="-translate-y-[0.5px] px-1 text-[11px] font-medium text-v2-text-text-faint"
-                      aria-hidden="true"
-                    >
-                      /
-                    </span>
-                  </Show>
-                  <Show when={childTitle() || title.editing}>
-                    <Show
-                      when={title.editing}
-                      fallback={
-                        <h1
-                          data-slot="session-title-child"
-                          classList={{
-                            "truncate text-[13px] font-[530] leading-4 tracking-[-0.04px] text-v2-text-text-base": true,
-                            "w-fit rounded-[6px] px-2 py-1 hover:bg-v2-overlay-simple-overlay-hover":
-                              settings.general.newLayoutDesigns(),
-                            "grow-1 min-w-0": !settings.general.newLayoutDesigns(),
-                          }}
-                          onClick={openTitleEditor}
-                        >
-                          {childTitle()}
-                        </h1>
-                      }
-                    >
-                      <InlineInput
-                        ref={(el) => {
-                          titleRef = el
-                        }}
-                        data-slot="session-title-child"
-                        value={title.draft}
-                        disabled={titleMutation.isPending}
-                        classList={{
-                          "block text-[13px] font-[530] leading-4 tracking-[-0.04px] text-v2-text-text-base": true,
-                          "w-full flex-1 grow-1 min-w-0 pl-1 -ml-1 rounded-[6px]": !settings.general.newLayoutDesigns(),
-                          "field-sizing-content self-start rounded-[6px] px-2 py-1 ":
-                            settings.general.newLayoutDesigns(),
-                        }}
-                        style={{
-                          "--inline-input-shadow": settings.general.newLayoutDesigns()
-                            ? "none"
-                            : "var(--shadow-xs-border-select)",
-                        }}
-                        onInput={(event) => setTitle("draft", event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          event.stopPropagation()
-                          if (event.key === "Enter") {
-                            event.preventDefault()
-                            void saveTitleEditor()
-                            return
-                          }
-                          if (event.key === "Escape") {
-                            event.preventDefault()
-                            closeTitleEditor()
-                          }
-                        }}
-                        onBlur={() => void saveTitleEditor()}
-                      />
-                    </Show>
-                  </Show>
-                </div>
+          <Show when={settings.general.newLayoutDesigns() && timelineRows().length === 0}>
+            <div
+              data-vector-session-empty
+              class="pointer-events-none absolute inset-0 z-10 grid place-items-center px-6 pb-36"
+            >
+              <div class="flex flex-col items-center text-center">
+                <img
+                  src="/vector-logo.png"
+                  alt="Vector"
+                  class="size-14 rounded-2xl object-cover shadow-[0_22px_60px_rgba(155,108,255,0.2)]"
+                  draggable={false}
+                />
+                <h1 class="mt-5 text-[30px] font-medium leading-tight tracking-normal text-text-strong">
+                  What can I do for you?
+                </h1>
               </div>
-              <Show when={sessionID()} keyed>
-                {(id) => (
-                  <div
-                    classList={{
-                      "shrink-0 flex items-center": true,
-                      "gap-2": settings.general.newLayoutDesigns(),
-                      "gap-3": !settings.general.newLayoutDesigns(),
-                    }}
-                  >
-                    <SessionCostReadout />
-                    <SessionContextUsage
-                      placement="bottom"
-                      buttonAppearance={settings.general.newLayoutDesigns() ? "v2" : "default"}
-                    />
-                    <Show when={!parentID()}>
+            </div>
+          </Show>
+          <Show when={showHeader()}>
+            <div
+              data-session-title
+              classList={{
+                "sticky top-0 z-30": true,
+                "bg-[linear-gradient(to_bottom,var(--v2-background-bg-base)_48px,transparent)]":
+                  settings.general.newLayoutDesigns(),
+                "bg-[linear-gradient(to_bottom,var(--background-stronger)_48px,transparent)]":
+                  !settings.general.newLayoutDesigns(),
+                "w-full": true,
+                "pb-4": true,
+                "pr-3": true,
+                "pl-2": settings.general.newLayoutDesigns(),
+                "pl-2 md:pl-4": !settings.general.newLayoutDesigns(),
+                "md:max-w-200 md:mx-auto 2xl:max-w-[1000px]": props.centered && !settings.general.newLayoutDesigns(),
+              }}
+            >
+              <div class="h-12 w-full flex items-center justify-between gap-2">
+                <div
+                  classList={{
+                    "flex items-center gap-1 min-w-0 flex-1": true,
+                    "pr-3": !settings.general.newLayoutDesigns(),
+                  }}
+                >
+                  <div class="flex items-center min-w-0 flex-1 w-full">
+                    <Show when={parentID()}>
+                      <button
+                        type="button"
+                        data-slot="session-title-parent"
+                        class="min-w-0 max-w-[40%] truncate px-2 text-[13px] font-[530] leading-4 tracking-[-0.04px] text-v2-text-text-faint transition-colors hover:text-v2-text-text-muted"
+                        onClick={navigateParent}
+                      >
+                        {parentTitle()}
+                      </button>
+                      <span
+                        data-slot="session-title-separator"
+                        class="-translate-y-[0.5px] px-1 text-[11px] font-medium text-v2-text-text-faint"
+                        aria-hidden="true"
+                      >
+                        /
+                      </span>
+                    </Show>
+                    <Show when={childTitle() || title.editing}>
                       <Show
-                        when={settings.general.newLayoutDesigns()}
+                        when={title.editing}
                         fallback={
-                          <DropdownMenu
-                            gutter={4}
+                          <h1
+                            data-slot="session-title-child"
+                            classList={{
+                              "truncate text-[13px] font-[530] leading-4 tracking-[-0.04px] text-v2-text-text-base": true,
+                              "w-fit rounded-[6px] px-2 py-1 hover:bg-v2-overlay-simple-overlay-hover":
+                                settings.general.newLayoutDesigns(),
+                              "grow-1 min-w-0": !settings.general.newLayoutDesigns(),
+                            }}
+                            onClick={openTitleEditor}
+                          >
+                            {childTitle()}
+                          </h1>
+                        }
+                      >
+                        <InlineInput
+                          ref={(el) => {
+                            titleRef = el
+                          }}
+                          data-slot="session-title-child"
+                          value={title.draft}
+                          disabled={titleMutation.isPending}
+                          classList={{
+                            "block text-[13px] font-[530] leading-4 tracking-[-0.04px] text-v2-text-text-base": true,
+                            "w-full flex-1 grow-1 min-w-0 pl-1 -ml-1 rounded-[6px]":
+                              !settings.general.newLayoutDesigns(),
+                            "field-sizing-content self-start rounded-[6px] px-2 py-1 ":
+                              settings.general.newLayoutDesigns(),
+                          }}
+                          style={{
+                            "--inline-input-shadow": settings.general.newLayoutDesigns()
+                              ? "none"
+                              : "var(--shadow-xs-border-select)",
+                          }}
+                          onInput={(event) => setTitle("draft", event.currentTarget.value)}
+                          onKeyDown={(event) => {
+                            event.stopPropagation()
+                            if (event.key === "Enter") {
+                              event.preventDefault()
+                              void saveTitleEditor()
+                              return
+                            }
+                            if (event.key === "Escape") {
+                              event.preventDefault()
+                              closeTitleEditor()
+                            }
+                          }}
+                          onBlur={() => void saveTitleEditor()}
+                        />
+                      </Show>
+                    </Show>
+                  </div>
+                </div>
+                <Show when={sessionID()} keyed>
+                  {(id) => (
+                    <div
+                      classList={{
+                        "shrink-0 flex items-center": true,
+                        "gap-2": settings.general.newLayoutDesigns(),
+                        "gap-3": !settings.general.newLayoutDesigns(),
+                      }}
+                    >
+                      <SessionCostReadout />
+                      <SessionContextUsage
+                        placement="bottom"
+                        buttonAppearance={settings.general.newLayoutDesigns() ? "v2" : "default"}
+                      />
+                      <Show when={!parentID()}>
+                        <Show
+                          when={settings.general.newLayoutDesigns()}
+                          fallback={
+                            <DropdownMenu
+                              gutter={4}
+                              placement="bottom-end"
+                              open={title.menuOpen}
+                              onOpenChange={(open) => {
+                                setTitle("menuOpen", open)
+                                if (open) return
+                              }}
+                            >
+                              <DropdownMenu.Trigger
+                                as={IconButton}
+                                icon="dot-grid"
+                                variant="ghost"
+                                class="size-6 rounded-md data-[expanded]:bg-surface-base-active"
+                                aria-label={language.t("common.moreOptions")}
+                                aria-expanded={title.menuOpen}
+                              />
+                              <DropdownMenu.Portal>
+                                <DropdownMenu.Content style={{ "min-width": "104px" }}>
+                                  <DropdownMenu.Item onSelect={() => void shareSession(id)}>
+                                    <DropdownMenu.ItemLabel>Share publicly…</DropdownMenu.ItemLabel>
+                                  </DropdownMenu.Item>
+                                  <DropdownMenu.Item
+                                    onSelect={() => dialog.show(() => <DialogRenameSession sessionID={id} />)}
+                                  >
+                                    <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
+                                  </DropdownMenu.Item>
+                                  <DropdownMenu.Item
+                                    onSelect={() => dialog.show(() => <DialogDeleteSession sessionID={id} />)}
+                                  >
+                                    <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
+                                  </DropdownMenu.Item>
+                                </DropdownMenu.Content>
+                              </DropdownMenu.Portal>
+                            </DropdownMenu>
+                          }
+                        >
+                          <MenuV2
+                            gutter={6}
                             placement="bottom-end"
                             open={title.menuOpen}
                             onOpenChange={(open) => {
@@ -1707,94 +1627,58 @@ export function MessageTimeline(props: {
                               if (open) return
                             }}
                           >
-                            <DropdownMenu.Trigger
-                              as={IconButton}
-                              icon="dot-grid"
-                              variant="ghost"
-                              class="size-6 rounded-md data-[expanded]:bg-surface-base-active"
+                            <MenuV2.Trigger
+                              as={IconButtonV2}
+                              icon={<IconV2 name="outline-dots" />}
+                              variant="ghost-muted"
+                              size="large"
                               aria-label={language.t("common.moreOptions")}
                               aria-expanded={title.menuOpen}
                             />
-                            <DropdownMenu.Portal>
-                              <DropdownMenu.Content style={{ "min-width": "104px" }}>
-                                <DropdownMenu.Item onSelect={() => void shareSession(id)}>
-                                  <DropdownMenu.ItemLabel>Share publicly…</DropdownMenu.ItemLabel>
-                                </DropdownMenu.Item>
-                                <DropdownMenu.Item
-                                  onSelect={() => dialog.show(() => <DialogRenameSession sessionID={id} />)}
-                                >
-                                  <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
-                                </DropdownMenu.Item>
-                                <DropdownMenu.Item
-                                  onSelect={() => dialog.show(() => <DialogDeleteSession sessionID={id} />)}
-                                >
-                                  <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
-                                </DropdownMenu.Item>
-                              </DropdownMenu.Content>
-                            </DropdownMenu.Portal>
-                          </DropdownMenu>
-                        }
-                      >
-                        <MenuV2
-                          gutter={6}
-                          placement="bottom-end"
-                          open={title.menuOpen}
-                          onOpenChange={(open) => {
-                            setTitle("menuOpen", open)
-                            if (open) return
-                          }}
-                        >
-                          <MenuV2.Trigger
-                            as={IconButtonV2}
-                            icon={<IconV2 name="outline-dots" />}
-                            variant="ghost-muted"
-                            size="large"
-                            aria-label={language.t("common.moreOptions")}
-                            aria-expanded={title.menuOpen}
-                          />
-                          <MenuV2.Portal>
-                            <MenuV2.Content style={{ width: "200px", "min-width": "200px" }}>
-                              <MenuV2.Item onSelect={() => void shareSession(id)}>Share publicly…</MenuV2.Item>
-                              <MenuV2.Item onSelect={() => dialog.show(() => <DialogRenameSession sessionID={id} />)}>
-                                {language.t("common.rename")}
-                              </MenuV2.Item>
-                              <MenuV2.Item onSelect={() => dialog.show(() => <DialogDeleteSession sessionID={id} />)}>
-                                {language.t("common.delete")}...
-                              </MenuV2.Item>
-                            </MenuV2.Content>
-                          </MenuV2.Portal>
-                        </MenuV2>
+                            <MenuV2.Portal>
+                              <MenuV2.Content style={{ width: "200px", "min-width": "200px" }}>
+                                <MenuV2.Item onSelect={() => void shareSession(id)}>Share publicly…</MenuV2.Item>
+                                <MenuV2.Item onSelect={() => dialog.show(() => <DialogRenameSession sessionID={id} />)}>
+                                  {language.t("common.rename")}
+                                </MenuV2.Item>
+                                <MenuV2.Item onSelect={() => dialog.show(() => <DialogDeleteSession sessionID={id} />)}>
+                                  {language.t("common.delete")}...
+                                </MenuV2.Item>
+                              </MenuV2.Content>
+                            </MenuV2.Portal>
+                          </MenuV2>
+                        </Show>
                       </Show>
-                    </Show>
-                  </div>
-                )}
-              </Show>
+                    </div>
+                  )}
+                </Show>
+              </div>
             </div>
-          </div>
-        </Show>
-        <div
-          data-timeline-virtual-content
-          ref={(element) => {
-            virtualContent = element
-            props.setContentRef(element)
-          }}
-          style={{
-            height: `${virtualizer.getTotalSize()}px`,
-            position: "relative",
-            width: "100%",
-          }}
-        >
-          <For each={virtualRowKeys()}>{(rowKey) => <VirtualTimelineRow rowKey={rowKey} />}</For>
-          <Show when={timelineRows().length > 0}>
-            <div
-              data-timeline-row="bottom-spacer"
-              aria-hidden="true"
-              class="h-[64px] absolute top-0 left-0 w-full"
-              style={{ transform: `translateY(${virtualizer.getTotalSize() - 64}px)` }}
-            />
           </Show>
-        </div>
-      </ScrollView>
-    </div>
+          <div
+            data-timeline-virtual-content
+            ref={(element) => {
+              virtualContent = element
+              props.setContentRef(element)
+            }}
+            style={{
+              height: `${virtualizer.getTotalSize()}px`,
+              position: "relative",
+              width: "100%",
+            }}
+          >
+            <For each={virtualRowKeys()}>{(rowKey) => <VirtualTimelineRow rowKey={rowKey} />}</For>
+            <Show when={timelineRows().length > 0}>
+              <div
+                data-timeline-row="bottom-spacer"
+                aria-hidden="true"
+                class="h-[64px] absolute top-0 left-0 w-full"
+                style={{ transform: `translateY(${virtualizer.getTotalSize() - 64}px)` }}
+              />
+            </Show>
+          </div>
+        </ScrollView>
+      </div>
+    </SignatureAppearanceProvider>
   )
 }

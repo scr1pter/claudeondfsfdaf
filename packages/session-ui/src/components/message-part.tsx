@@ -39,6 +39,9 @@ import { useFileComponent } from "@vectordevai/ui/context/file"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { type UiI18n, useI18n } from "@vectordevai/ui/context/i18n"
 import { BasicTool, GenericTool } from "./basic-tool"
+import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
+import { vxsDuration, vxsShellResult } from "../signature/copy"
+import { Orbit, ToolGlyph } from "../signature/tool-glyph"
 import { Accordion } from "@vectordevai/ui/accordion"
 import { StickyAccordionHeader } from "@vectordevai/ui/sticky-accordion-header"
 import { Collapsible } from "@vectordevai/ui/collapsible"
@@ -1062,6 +1065,7 @@ export function ContextToolGroup(props: {
   onSizeChange?: () => void
 }) {
   const i18n = useI18n()
+  const vxs = useSignatureAppearance()
   const [localOpen, setLocalOpen] = createSignal(false)
   const open = () => props.open ?? localOpen()
   const pending = createMemo(
@@ -1085,6 +1089,13 @@ export function ContextToolGroup(props: {
     >
       <Collapsible.Trigger>
         <div data-component="context-tool-group-trigger">
+          <Show when={vxs()}>
+            <span data-slot="vxs-tool-glyph" data-pending={pending() ? "" : undefined}>
+              <Show when={pending()} fallback={<ToolGlyph name="search" />}>
+                <Orbit />
+              </Show>
+            </span>
+          </Show>
           <span
             data-slot="context-tool-group-title"
             class="min-w-0 flex items-center gap-2 text-14-medium text-text-strong"
@@ -1139,8 +1150,18 @@ export function ContextToolGroup(props: {
               )
               return (
                 <div data-slot="context-tool-group-item">
-                  <div data-component="tool-trigger">
+                  <div data-component="tool-trigger" data-vxs-icon={vxs() ? "context" : undefined}>
                     <div data-slot="basic-tool-tool-trigger-content">
+                      <Show when={vxs()}>
+                        <span data-slot="vxs-tool-glyph" data-pending={running() ? "" : undefined}>
+                          <Show
+                            when={running()}
+                            fallback={<ToolGlyph name={partAccessor().tool === "read" ? "file" : "search"} />}
+                          >
+                            <Orbit />
+                          </Show>
+                        </span>
+                      </Show>
                       <div data-slot="basic-tool-tool-info">
                         <div data-slot="basic-tool-tool-info-structured">
                           <div data-slot="basic-tool-tool-info-main">
@@ -1179,6 +1200,7 @@ export function UserMessageDisplay(props: {
   const data = useData()
   const dialog = useDialog()
   const i18n = useI18n()
+  const vxs = useSignatureAppearance()
   const [state, setState] = createStore({
     copied: false,
     busy: false,
@@ -1187,7 +1209,10 @@ export function UserMessageDisplay(props: {
   const busy = () => state.busy
 
   const textPart = createMemo(
-    () => props.parts?.find((p) => p.type === "text" && (!(p as TextPart).synthetic || hostedJobNote(p))) as TextPart | undefined,
+    () =>
+      props.parts?.find((p) => p.type === "text" && (!(p as TextPart).synthetic || hostedJobNote(p))) as
+        | TextPart
+        | undefined,
   )
   const hosted = createMemo(() => hostedJobNote(textPart()))
 
@@ -1218,6 +1243,8 @@ export function UserMessageDisplay(props: {
 
   const metaHead = createMemo(() => {
     if (hosted()) return "Cloud computer report"
+    // Signature: the hover row is the time and Copy only (FRAME 6.1); the agent and model stay in the reply's footer.
+    if (vxs()) return ""
     const agent = props.message.agent
     const items = [agent ? agent[0]?.toUpperCase() + agent.slice(1) : "", model()]
     return items.filter((x) => !!x).join("\u00A0\u00B7\u00A0")
@@ -1253,7 +1280,11 @@ export function UserMessageDisplay(props: {
   }
 
   return (
-    <div data-component="user-message" data-kind={hosted() ? "hosted" : undefined} data-timeline-part-id={textPart()?.id}>
+    <div
+      data-component="user-message"
+      data-kind={hosted() ? "hosted" : undefined}
+      data-timeline-part-id={textPart()?.id}
+    >
       <Show when={attachments().length > 0}>
         <div data-slot="user-message-attachments">
           <For each={attachments()}>
@@ -1427,6 +1458,8 @@ export interface ToolProps {
   onContentRendered?: () => void
   forceOpen?: boolean
   locked?: boolean
+  /** The call's start and end, for the Signature row's result and elapsed time. */
+  time?: { start?: number; end?: number }
 }
 
 export type ToolComponent = Component<ToolProps>
@@ -1496,6 +1529,7 @@ function ToolFileAccordion(props: { path: string; actions?: JSX.Element; childre
 PART_MAPPING["tool"] = function ToolPartDisplay(props) {
   const data = useData()
   const i18n = useI18n()
+  const vxs = useSignatureAppearance()
   const part = () => props.part as ToolPart
   if (part().tool === "todowrite") return null
 
@@ -1567,7 +1601,15 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
                   defaultOpen={props.defaultOpen}
                   open={controlledOpen()}
                   onOpenChange={props.onToolOpenChange ? handleToolOpenChange : undefined}
-                  subtitle={taskSubtitle()}
+                  // Signature shows the whole message after the tool name (FRAME 6.3).
+                  subtitle={
+                    taskSubtitle() ??
+                    (vxs()
+                      ? error()
+                          .replace(/^Error:\s*/, "")
+                          .trim()
+                      : undefined)
+                  }
                   href={taskHref()}
                 />
               )
@@ -1584,6 +1626,7 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
               // @ts-expect-error
               output={part().state.output}
               status={part().state.status}
+              time={(part().state as { time?: { start?: number; end?: number } }).time}
               hideDetails={props.hideDetails}
               defaultOpen={props.defaultOpen}
               open={controlledOpen()}
@@ -2450,6 +2493,24 @@ ToolRegistry.register({
     const i18n = useI18n()
     const pending = () => props.status === "pending" || props.status === "running"
     const sawPending = pending()
+    const vxs = useSignatureAppearance()
+    const [now, setNow] = createSignal(Date.now())
+    createEffect(() => {
+      if (!vxs() || !pending()) return
+      const timer = setInterval(() => setNow(Date.now()), 1000)
+      onCleanup(() => clearInterval(timer))
+    })
+    const result = createMemo(() => {
+      if (!vxs()) return undefined
+      const start = props.time?.start
+      if (pending()) return typeof start === "number" ? vxsDuration(now() - start) : undefined
+      const end = props.time?.end
+      return vxsShellResult({
+        exit: props.metadata.exit,
+        status: props.status,
+        ms: typeof start === "number" && typeof end === "number" ? end - start : undefined,
+      })
+    })
     const text = createMemo(() => {
       const cmd = props.input.command ?? props.metadata.command ?? ""
       const out = stripAnsi(props.output || props.metadata.output || "").replace(/\r\n?/g, "\n")
@@ -2470,14 +2531,15 @@ ToolRegistry.register({
       <BasicTool
         {...props}
         icon="console"
+        result={result()}
         trigger={(open) => (
           <div data-slot="basic-tool-tool-info-structured">
             <div data-slot="basic-tool-tool-info-main">
               <span data-slot="basic-tool-tool-title">
                 <TextShimmer text={i18n.t("ui.tool.shell")} active={pending()} />
               </span>
-              <Show when={!pending() && !open() && props.input.command}>
-                <ShellSubmessage text={props.input.command} animate={sawPending} />
+              <Show when={(vxs() || (!pending() && !open())) && props.input.command}>
+                <ShellSubmessage text={props.input.command} animate={sawPending && !vxs()} />
               </Show>
             </div>
           </div>

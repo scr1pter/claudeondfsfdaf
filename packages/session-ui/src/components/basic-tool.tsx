@@ -5,6 +5,8 @@ import { createStore } from "solid-js/store"
 import { Collapsible } from "@vectordevai/ui/collapsible"
 import type { IconProps } from "@vectordevai/ui/icon"
 import { TextShimmer } from "@vectordevai/ui/text-shimmer"
+import { useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
+import { Orbit, ToolGlyph, toolGlyphName } from "../signature/tool-glyph"
 
 export type TriggerTitle = {
   title: string
@@ -41,6 +43,8 @@ export interface BasicToolProps {
   triggerHref?: string
   triggerAsLink?: boolean
   clickable?: boolean
+  /** Signature only: the right-aligned result, such as "passed · 41s". */
+  result?: string
 }
 
 const SPRING = { type: "spring" as const, visualDuration: 0.35, bounce: 0 }
@@ -83,6 +87,7 @@ function scheduleFrameMount(fn: () => void) {
 }
 
 export function BasicTool(props: BasicToolProps) {
+  const vxs = useSignatureAppearance()
   const [state, setState] = createStore({
     open: props.defaultOpen ?? false,
     ready: !props.defer && (props.defaultOpen ?? false),
@@ -186,8 +191,17 @@ export function BasicTool(props: BasicToolProps) {
       data-component="tool-trigger"
       data-clickable={props.clickable ? "true" : undefined}
       data-hide-details={props.hideDetails ? "true" : undefined}
+      data-vxs-icon={vxs() ? props.icon : undefined}
+      data-vxs-status={vxs() ? props.status : undefined}
     >
       <div data-slot="basic-tool-tool-trigger-content">
+        <Show when={vxs()}>
+          <span data-slot="vxs-tool-glyph" data-pending={pending() ? "" : undefined}>
+            <Show when={pending()} fallback={<ToolGlyph name={toolGlyphName(props.icon)} />}>
+              <Orbit />
+            </Show>
+          </span>
+        </Show>
         <div data-slot="basic-tool-tool-info">
           <Switch>
             <Match when={dynamicTrigger !== undefined}>{dynamicTrigger}</Match>
@@ -247,6 +261,9 @@ export function BasicTool(props: BasicToolProps) {
           </Switch>
         </div>
       </div>
+      <Show when={vxs() && props.result}>
+        <span data-slot="vxs-tool-result">{props.result}</span>
+      </Show>
       <Show when={hasChildren() && !props.hideDetails && !props.locked && !pending()}>
         <Collapsible.Arrow />
       </Show>
