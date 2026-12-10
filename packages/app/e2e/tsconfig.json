@@ -72,6 +72,9 @@
     "./regression/vectorscope-fix.spec.ts",
     "./regression/workflow-permission.spec.ts",
     "./regression/workflow-progress.spec.ts",
-    "./utils/**/*.ts"
+    "./utils/**/*.ts",
+    "./signature/**/*.ts",
+    "./tools/**/*.ts",
+    "../test-browser/signature-tools.test.ts"
   ]
 }

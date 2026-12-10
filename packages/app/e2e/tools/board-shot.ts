@@ -1,7 +1,10 @@
-// Renders one Vector Signature canvas board to a PNG, in any tweak state, for side-by-side checks.
+// Renders Vector Signature canvas boards to PNGs, in any tweak state, for side-by-side checks.
 //
-//   bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...]
-//   bun e2e/tools/board-shot.ts Chat /tmp/chat-new.png view=new
+//   bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window]
+//   bun e2e/tools/board-shot.ts Chat /tmp/chat-new.png view=new --clip window
+//   bun e2e/tools/board-shot.ts --batch requests.json     (one browser for many shots)
+//
+// A batch file is a JSON array of { board, out, props?, clip? }; the same shape the exported shootBoards takes.
 //
 // Boards live in docs/vector/design/signature/canvas/<Board>.dc.html. Each one loads ./support.js,
 // the canvas runtime. The runtime is the canvas maker's code, so it is not committed here: fetch
@@ -11,24 +14,33 @@
 //
 // A prop=value pair replaces that tweak's default in the board's data-props before rendering.
 // Values are parsed as JSON when they can be (true, 3, "x"), otherwise used as plain strings.
-// Fakes only: every request that is not this machine is aborted.
+// `--clip window` crops to the board's window (1520 x 900, or 1360 x 860 on 1440 boards) and widens the
+// canvas first so the window reaches its own max-width. Fakes only: every request that is not this machine
+// is aborted.
 
-import { chromium } from "@playwright/test"
+import { chromium, type Browser } from "@playwright/test"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 
-const [board, out, ...pairs] = process.argv.slice(2)
-if (!board || !out) {
-  console.error("usage: bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...]")
-  process.exit(2)
+export type BoardRequest = {
+  board: string
+  out: string
+  /** Tweak values, as board-shot's prop=value pairs (strings are parsed as JSON when they can be). */
+  props?: Record<string, string>
+  /** `window` crops to the board's window. Without it the whole artboard is shot. */
+  clip?: "window"
+}
+
+export type BoardShot = {
+  out: string
+  /** The cropped rectangle in canvas pixels, or the whole artboard when no clip was asked for. */
+  rect: { x: number; y: number; width: number; height: number }
+  errors: string[]
 }
 
 const canvas = resolve(import.meta.dir, "../../../../docs/vector/design/signature/canvas")
-const runtime = process.env.VECTOR_CANVAS_RUNTIME ?? join(homedir(), ".cache/vector-canvas-runtime/support.js")
-const source = join(canvas, `${board}.dc.html`)
-if (!existsSync(source)) throw new Error(`no board at ${source}`)
-if (!existsSync(runtime)) throw new Error(`no canvas runtime at ${runtime} (see the header of this file)`)
+const runtimePath = () => process.env.VECTOR_CANVAS_RUNTIME ?? join(homedir(), ".cache/vector-canvas-runtime/support.js")
 
 const unescapeAttr = (value: string) => value.replaceAll("&#39;", "'").replaceAll("&quot;", '"').replaceAll("&amp;", "&")
 const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll("'", "&#39;")
@@ -40,52 +52,130 @@ const parseValue = (raw: string): unknown => {
   }
 }
 
-const html = readFileSync(source, "utf8")
-const match = html.match(/data-props='([^']*)'/)
-if (!match) throw new Error(`${board} has no data-props block`)
-const props = JSON.parse(unescapeAttr(match[1])) as Record<string, Record<string, unknown>>
-for (const pair of pairs) {
-  const at = pair.indexOf("=")
-  if (at < 1) throw new Error(`bad tweak "${pair}", expected prop=value`)
-  const key = pair.slice(0, at)
-  if (!props[key]) throw new Error(`${board} has no tweak "${key}" (has: ${Object.keys(props).join(", ")})`)
-  props[key] = { ...props[key], default: parseValue(pair.slice(at + 1)) }
+type Prepared = { page: string; width: number; height: number }
+
+/** The board's page with the requested tweak values written into its data-props. */
+export function prepareBoard(board: string, values: Record<string, string> = {}): Prepared {
+  const source = join(canvas, `${board}.dc.html`)
+  if (!existsSync(source)) throw new Error(`no board at ${source}`)
+  const html = readFileSync(source, "utf8")
+  const match = html.match(/data-props='([^']*)'/)
+  if (!match) throw new Error(`${board} has no data-props block`)
+  const props = JSON.parse(unescapeAttr(match[1])) as Record<string, Record<string, unknown>>
+  for (const [key, value] of Object.entries(values)) {
+    if (!props[key]) throw new Error(`${board} has no tweak "${key}" (has: ${Object.keys(props).join(", ")})`)
+    props[key] = { ...props[key], default: parseValue(value) }
+  }
+  const preview = (props.$preview ?? {}) as { width?: number; height?: number }
+  return {
+    page: html.replace(match[0], `data-props='${escapeAttr(JSON.stringify(props))}'`),
+    width: preview.width ?? 1600,
+    height: preview.height ?? 1000,
+  }
 }
-const page = html.replace(match[0], `data-props='${escapeAttr(JSON.stringify(props))}'`)
-const preview = (props.$preview ?? {}) as { width?: number; height?: number }
 
-const server = Bun.serve({
-  hostname: "127.0.0.1",
-  port: 0,
-  fetch(request) {
-    const path = new URL(request.url).pathname
-    if (path === "/support.js") return new Response(Bun.file(runtime), { headers: { "content-type": "text/javascript" } })
-    if (path === `/${board}.dc.html`) return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } })
-    return new Response("not found", { status: 404 })
-  },
-})
+/** The window element: the one rounded box with a max-width and a z-index of 1 (every board draws it the same way). */
+const WINDOW = 'div[style*="max-width"][style*="min-height"][style*="border-radius: 12px"][style*="z-index: 1"]'
 
-const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true })
-try {
-  const context = await browser.newContext({
-    viewport: { width: preview.width ?? 1600, height: preview.height ?? 1000 },
-    deviceScaleFactor: Number(process.env.SHOT_SCALE ?? 1),
-    colorScheme: "dark",
-    reducedMotion: "reduce",
-    locale: "en-US",
+/** Renders every request in one browser. Requests run one after another so the pixels stay deterministic. */
+export async function shootBoards(requests: BoardRequest[], existing?: Browser): Promise<BoardShot[]> {
+  const runtime = runtimePath()
+  if (!existsSync(runtime)) throw new Error(`no canvas runtime at ${runtime} (see the header of this file)`)
+  const pages = new Map<string, string>()
+  const prepared = requests.map((request, index) => {
+    const item = prepareBoard(request.board, request.props)
+    pages.set(`/${index}/${request.board}.dc.html`, item.page)
+    return item
   })
-  await context.route((url) => url.hostname !== "127.0.0.1", (route) => route.abort())
-  const tab = await context.newPage()
-  const errors: string[] = []
-  tab.on("pageerror", (error) => errors.push(String(error)))
-  await tab.goto(`http://127.0.0.1:${server.port}/${board}.dc.html`)
-  await tab.waitForLoadState("networkidle")
-  await tab.evaluate(() => document.fonts.ready)
-  await tab.waitForTimeout(500)
-  await tab.screenshot({ path: out, animations: "disabled" })
-  if (errors.length) console.error(`page errors:\n${errors.join("\n")}`)
-  console.log(out)
-} finally {
-  await browser.close()
-  server.stop()
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname
+      if (path.endsWith("/support.js")) return new Response(Bun.file(runtime), { headers: { "content-type": "text/javascript" } })
+      const page = pages.get(path)
+      if (page) return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } })
+      return new Response("not found", { status: 404 })
+    },
+  })
+  const browser = existing ?? (await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true }))
+  const shots: BoardShot[] = []
+  try {
+    const context = await browser.newContext({
+      viewport: { width: 1600, height: 1000 },
+      deviceScaleFactor: Number(process.env.SHOT_SCALE ?? 1),
+      colorScheme: "dark",
+      reducedMotion: "reduce",
+      locale: "en-US",
+    })
+    await context.route((url) => url.hostname !== "127.0.0.1", (route) => route.abort())
+    for (const [index, request] of requests.entries()) {
+      const item = prepared[index]!
+      const tab = await context.newPage()
+      const errors: string[] = []
+      tab.on("pageerror", (error) => errors.push(String(error)))
+      await tab.setViewportSize({ width: item.width, height: item.height })
+      await tab.goto(`http://127.0.0.1:${server.port}/${index}/${request.board}.dc.html`)
+      await tab.waitForLoadState("networkidle")
+      await tab.evaluate(() => document.fonts.ready)
+      let rect = { x: 0, y: 0, width: item.width, height: item.height }
+      if (request.clip === "window") {
+        const window = tab.locator(WINDOW).first()
+        const wanted = await window.evaluate((node) => parseFloat((node as HTMLElement).style.maxWidth))
+        // The artboard pads its window by 3% a side, so widen the canvas until the window reaches its max-width,
+        // keeping the margins whole pixels.
+        let width = Math.ceil(wanted / 0.94) + 2
+        if ((width - wanted) % 2 !== 0) width++
+        if (width > item.width) await tab.setViewportSize({ width, height: item.height })
+        const box = await window.boundingBox()
+        if (!box) throw new Error(`${request.board} has no window box`)
+        rect = { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }
+      }
+      await tab.waitForTimeout(500)
+      await tab.screenshot({
+        path: request.out,
+        animations: "disabled",
+        ...(request.clip === "window" ? { clip: rect } : {}),
+      })
+      shots.push({ out: request.out, rect, errors })
+      await tab.close()
+    }
+    await context.close()
+  } finally {
+    if (!existing) await browser.close()
+    server.stop()
+  }
+  return shots
 }
+
+async function main(argv: string[]) {
+  const batch = argv.indexOf("--batch")
+  if (batch >= 0) {
+    const file = argv[batch + 1]
+    if (!file) throw new Error("usage: bun e2e/tools/board-shot.ts --batch <requests.json>")
+    const requests = JSON.parse(readFileSync(file, "utf8")) as BoardRequest[]
+    for (const shot of await shootBoards(requests)) {
+      console.log(shot.out)
+      if (shot.errors.length) console.error(`page errors in ${shot.out}:\n${shot.errors.join("\n")}`)
+    }
+    return
+  }
+  const clip = argv.includes("--clip") ? (argv[argv.indexOf("--clip") + 1] as "window") : undefined
+  const rest = argv.filter((_, index, all) => all[index] !== "--clip" && all[index - 1] !== "--clip")
+  const [board, out, ...pairs] = rest
+  if (!board || !out) {
+    console.error("usage: bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window]")
+    process.exit(2)
+  }
+  const props: Record<string, string> = {}
+  for (const pair of pairs) {
+    const at = pair.indexOf("=")
+    if (at < 1) throw new Error(`bad tweak "${pair}", expected prop=value`)
+    props[pair.slice(0, at)] = pair.slice(at + 1)
+  }
+  const [shot] = await shootBoards([{ board, out, props, clip }])
+  console.log(shot!.out)
+  if (shot!.errors.length) console.error(`page errors:\n${shot!.errors.join("\n")}`)
+}
+
+if (import.meta.main) await main(process.argv.slice(2))
