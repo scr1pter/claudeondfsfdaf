@@ -117,6 +117,8 @@ export interface Settings {
     autoApprove: boolean
   }
   codium: { alert80: boolean }
+  /** The Signature shell. Off until the Stage 6 flip; read only through useSignature(). */
+  shell: { signature: boolean }
   notifications: NotificationSettings
   sounds: SoundSettings
   accessibility: {
@@ -182,6 +184,7 @@ export function terminalFontFamily(font: string | undefined) {
 }
 
 const defaultSettings: Settings = {
+  shell: { signature: false },
   general: {
     launchOnStartup: false,
     reopenLastProject: true,
@@ -280,8 +283,10 @@ const defaultSettings: Settings = {
 
 // What Restore default settings leaves: the defaults, except that Vector Tab stays off for someone who switched it off.
 // Its suggestions spend the selected model's tokens, and the reset button gives no warning that it would turn them on.
-export function restoredSettings(current: Pick<Settings, "editor">): Settings {
+export function restoredSettings(current: Pick<Settings, "editor"> & { shell?: Partial<Settings["shell"]> }): Settings {
   const next = structuredClone(defaultSettings)
+  // The shell flag is not a preference the reset button should flip back.
+  if (current.shell?.signature === true) next.shell.signature = true
   if (current.editor?.aiAutocomplete === false) next.editor.aiAutocomplete = false
   return next
 }
@@ -538,6 +543,12 @@ export const { use: useSettings, provider: SettingsProvider } = createSimpleCont
         newLayoutDesigns,
         setNewLayoutDesigns(value: boolean) {
           setStore("general", "newLayoutDesigns", true)
+        },
+      },
+      shell: {
+        signature: withFallback(() => store.shell?.signature, defaultSettings.shell.signature),
+        setSignature(value: boolean) {
+          setStore("shell", "signature", value)
         },
       },
       visibility: {

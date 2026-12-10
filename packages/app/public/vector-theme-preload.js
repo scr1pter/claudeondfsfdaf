@@ -15,6 +15,11 @@
   document.documentElement.dataset.colorScheme = "dark"
   document.documentElement.style.backgroundColor = "#080808"
 
+  // The Signature shell mirrors its flag here so the first frame already has its tokens.
+  try {
+    if (localStorage.getItem("vector.signature.v1") === "1") document.documentElement.dataset.shell = "signature"
+  } catch {}
+
   var metas = document.querySelectorAll("meta[name='theme-color']")
   if (metas.length > 0) metas[0].setAttribute("content", "#080808")
 })()
