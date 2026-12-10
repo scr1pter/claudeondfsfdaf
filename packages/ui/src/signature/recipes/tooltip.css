@@ -1,0 +1,53 @@
+/*
+ * Tooltip (BLEND 2.5): --vxs-tooltip-bg fill, 12/16, padding 4 8, radius 6, 300 ms open delay (set in the .tsx).
+ * Fade in 140 ms, out 100 ms. The shortcut sits 8 px after the text in --vxs-text-2.
+ */
+html[data-shell="signature"] [data-component="vxs-tooltip-trigger"] {
+  display: inline-flex;
+}
+
+html[data-shell="signature"] [data-component="vxs-tooltip"] {
+  z-index: 70;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 280px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--vxs-tooltip-bg);
+  box-shadow: var(--vxs-tooltip-shadow);
+  color: var(--vxs-tooltip-text);
+  font: 400 12px/16px var(--vxs-font-ui);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-component="vxs-tooltip"][data-expanded] {
+  animation: vxs-tip-in var(--vxs-dur-pop-in) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-component="vxs-tooltip"][data-closed] {
+  animation: vxs-tip-out var(--vxs-dur-pop-out) var(--vxs-ease-exit) forwards;
+}
+
+html[data-shell="signature"] [data-component="vxs-tooltip"] [data-slot="keys"] {
+  color: var(--vxs-text-2);
+  letter-spacing: var(--vxs-type-meta-spacing);
+}
+
+@keyframes vxs-tip-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes vxs-tip-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

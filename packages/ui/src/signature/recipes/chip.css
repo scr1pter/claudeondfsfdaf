@@ -1,0 +1,125 @@
+/*
+ * Chips (BLEND 2.5): blend chip (composer row), header chip (branch), tool button (header toolbar).
+ * Open state: data-open, aria-expanded="true" or data-expanded. Active (tool only): data-active or aria-pressed="true".
+ */
+html[data-shell="signature"] [data-component="vxs-chip"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  min-width: 0;
+  margin: 0;
+  background: transparent;
+  color: var(--vxs-text-2);
+  font: 400 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    border-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"]:hover {
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"] [data-slot="label"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"] [data-slot="chevron"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+/* Blend chip: 24 tall, padding 0 6, radius 6, gap 5, transparent at rest. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="blend"] {
+  height: 24px;
+  padding: 0 6px;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="blend"] [data-slot="chevron"] {
+  margin-left: -1px;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="blend"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="blend"][data-open],
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="blend"][data-expanded],
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="blend"][aria-expanded="true"] {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
+}
+
+/* Header chip: 22 tall visual inside a 24 hit area (1 px outer margin), mono 11/14. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="header"] {
+  height: 22px;
+  margin: 1px 0;
+  padding: 0 7px;
+  gap: 6px;
+  border: 1px solid var(--vxs-chip-border);
+  border-radius: 6px;
+  background: var(--vxs-chip-fill);
+  font: 400 11px/14px var(--vxs-font-mono);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="header"][data-font="ui"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="header"]:hover {
+  border-color: var(--vxs-hairline-strong);
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="header"][data-open],
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="header"][data-expanded],
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="header"][aria-expanded="true"] {
+  border-color: var(--vxs-hairline-strong);
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
+}
+
+/* Tool button: 24 tall, padding 0 7 0 6, radius 6, 1 px transparent border. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="tool"] {
+  height: 24px;
+  padding: 0 7px 0 6px;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="tool"]:hover {
+  border-color: rgba(255, 255, 255, 0.06);
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="tool"]:hover [data-slot="glyph"] {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="tool"][data-active],
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="tool"][aria-pressed="true"] {
+  border-color: var(--vxs-active-border);
+  background: var(--vxs-active-fill);
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="tool"][data-active] [data-slot="glyph"],
+html[data-shell="signature"] [data-component="vxs-chip"][data-kind="tool"][aria-pressed="true"] [data-slot="glyph"] {
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"]:disabled,
+html[data-shell="signature"] [data-component="vxs-chip"][data-disabled] {
+  color: var(--vxs-text-disabled);
+  pointer-events: none;
+}

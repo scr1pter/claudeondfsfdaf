@@ -1,0 +1,136 @@
+/*
+ * Buttons (BLEND 2.5): primary, accent, secondary, ghost, danger and tint pills.
+ * Sizes 28 / 24 / 22 / 20 tall. At 28 the radius is 7, below that 6 (Chat lines 413-740).
+ */
+html[data-shell="signature"] [data-component="vxs-button"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 5px;
+  height: 28px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text);
+  font: 500 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    border-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-button"][data-size="24"] {
+  height: 24px;
+  border-radius: 6px;
+}
+
+html[data-shell="signature"] [data-component="vxs-button"][data-size="22"] {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font: 500 11px/14px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-component="vxs-button"][data-size="20"] {
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font: 500 11px/14px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-component="vxs-button"]:hover {
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+/* Primary pill: the light button. "Give back" is always this. */
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="primary"] {
+  padding: 0 12px;
+  border-width: 0;
+  background: var(--vxs-text);
+  color: var(--vxs-main);
+  font-weight: 600;
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="primary"][data-size="22"],
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="primary"][data-size="20"] {
+  padding: 0 8px;
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="primary"]:hover {
+  background: #ffffff;
+}
+
+/* Accent pill: Send, Delegate, Use. White on --vxs-accent-strong. */
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="accent"] {
+  padding: 0 12px;
+  border-width: 0;
+  background: var(--vxs-accent-strong);
+  color: #ffffff;
+  font-weight: 600;
+  transition:
+    filter var(--vxs-dur-hover-out) var(--vxs-ease-exit),
+    transform 80ms var(--vxs-ease);
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="accent"][data-size="22"],
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="accent"][data-size="20"] {
+  padding: 0 8px;
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="accent"]:not(:disabled):hover {
+  filter: brightness(1.1);
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="accent"]:not(:disabled):active {
+  transform: translateY(0.5px) scale(0.98);
+}
+
+/* Secondary: hairline border. */
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="secondary"] {
+  border-color: var(--vxs-hairline-strong);
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="secondary"]:hover {
+  background: var(--vxs-row-hover);
+}
+
+/* Ghost: no border, quieter label. */
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="ghost"] {
+  border-width: 0;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="ghost"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+/* Danger: secondary with a red hairline and label. */
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="danger"] {
+  border-color: rgba(238, 131, 136, 0.45);
+  color: var(--vxs-diff-del);
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="danger"]:hover {
+  background: rgba(238, 131, 136, 0.1);
+}
+
+/* Tint: today's violet tint, smaller. Always radius 6. */
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="tint"] {
+  border-radius: 6px;
+  border-color: var(--vxs-active-border);
+  background: var(--vxs-active-fill);
+  color: var(--vxs-accent-text);
+}
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="tint"]:hover {
+  background: rgba(182, 159, 247, 0.16);
+}
+
+html[data-shell="signature"] [data-component="vxs-button"][data-pressed],
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="secondary"]:active,
+html[data-shell="signature"] [data-component="vxs-button"][data-kind="ghost"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-component="vxs-button"]:disabled,
+html[data-shell="signature"] [data-component="vxs-button"][data-disabled] {
+  opacity: 0.4;
+  pointer-events: none;
+}

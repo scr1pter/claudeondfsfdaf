@@ -1,0 +1,57 @@
+/*
+ * Text field (BLEND 2.5): 28 tall, padding 0 10, radius 7, fill --vxs-row-hover, 1 px hairline,
+ * 13/18 text, placeholder --vxs-text-3. Focus changes the border only (rgba(182,159,247,0.45)).
+ * The wrapper carries the data-component, so the global focus outline (base-overrides) never draws on the input.
+ */
+html[data-shell="signature"] [data-component="vxs-text-field"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 7px;
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  font: var(--vxs-type-row);
+  transition: border-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-text-field"]:focus-within {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-component="vxs-text-field"][data-invalid] {
+  border-color: rgba(238, 131, 136, 0.45);
+}
+
+html[data-shell="signature"] [data-component="vxs-text-field"][data-disabled] {
+  opacity: 0.4;
+}
+
+html[data-shell="signature"] [data-component="vxs-text-field"] [data-slot="input"] {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+html[data-shell="signature"] [data-component="vxs-text-field"] [data-slot="input"]::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-component="vxs-text-field"] [data-slot="leading"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-icon);
+}

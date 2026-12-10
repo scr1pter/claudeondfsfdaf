@@ -1,0 +1,91 @@
+import { Tooltip as Kobalte } from "@kobalte/core/tooltip"
+import { createEffect, onCleanup, Show, splitProps, type ComponentProps, type JSX } from "solid-js"
+import { createStore } from "solid-js/store"
+
+export type VxsTooltipProps = Omit<ComponentProps<typeof Kobalte>, "children"> & {
+  /** Tooltip text. */
+  label: JSX.Element
+  /** Shortcut shown after the text, for example "⌘B". */
+  keys?: string
+  /** Render the children alone, with no tooltip. */
+  inactive?: boolean
+  children: JSX.Element
+}
+
+/**
+ * Kobalte tooltip with a 300 ms open delay. It stays closed while the trigger's own menu is open
+ * or the pointer has just pressed it (same suppression idea as the legacy tooltip, own component).
+ */
+export function VxsTooltip(props: VxsTooltipProps) {
+  let ref: HTMLSpanElement | undefined
+  const [state, setState] = createStore({ open: false, block: false })
+  const [local, rest] = splitProps(props, ["label", "keys", "inactive", "children"])
+
+  const hovered = () => !!ref?.matches(":hover")
+  const focused = () => !!ref && !!document.activeElement && ref.contains(document.activeElement)
+  const expanded = () => !!ref?.querySelector('[aria-expanded="true"], [data-expanded]')
+
+  const sync = () => {
+    if (expanded()) {
+      setState({ block: true, open: false })
+      return
+    }
+    if (!hovered() && !focused()) setState("block", false)
+  }
+
+  createEffect(() => {
+    if (!ref) return
+    sync()
+    const obs = new MutationObserver(sync)
+    obs.observe(ref, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["aria-expanded", "data-expanded"],
+    })
+    onCleanup(() => obs.disconnect())
+  })
+
+  return (
+    <Show when={!local.inactive} fallback={local.children}>
+      <Kobalte
+        gutter={6}
+        openDelay={300}
+        closeDelay={0}
+        skipDelayDuration={300}
+        ignoreSafeArea
+        {...rest}
+        open={state.open}
+        onOpenChange={(open) => {
+          if (open && state.block) return
+          setState("open", open)
+        }}
+      >
+        <Kobalte.Trigger
+          ref={ref}
+          as="span"
+          data-component="vxs-tooltip-trigger"
+          onPointerDownCapture={() => setState({ block: true, open: false })}
+          onKeyDownCapture={(event: KeyboardEvent) => {
+            if (event.key === "Enter" || event.key === " ") setState({ block: true, open: false })
+          }}
+          onPointerLeave={() => {
+            setState("open", false)
+            sync()
+          }}
+          onFocusOut={() => requestAnimationFrame(sync)}
+        >
+          {local.children}
+        </Kobalte.Trigger>
+        <Kobalte.Portal>
+          <Kobalte.Content data-component="vxs-tooltip" data-placement={props.placement}>
+            <span data-slot="text">{local.label}</span>
+            <Show when={local.keys}>
+              <span data-slot="keys">{local.keys}</span>
+            </Show>
+          </Kobalte.Content>
+        </Kobalte.Portal>
+      </Kobalte>
+    </Show>
+  )
+}
