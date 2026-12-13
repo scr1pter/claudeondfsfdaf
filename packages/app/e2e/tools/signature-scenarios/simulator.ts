@@ -86,6 +86,8 @@ export function withSimulator(scenario: Scenario, options: ScenarioOptions = {})
     mock: {
       ...scenario.mock,
       sessions,
+      // The checkout is clean on `main`: the Changes pane, brought forward on this session, lists no file either.
+      vcsDiff: [],
       sessionStatus: {
         ...(scenario.mock.sessionStatus as Record<string, unknown>),
         // The Warn session rests on this board; the Simulator session is the one at work.

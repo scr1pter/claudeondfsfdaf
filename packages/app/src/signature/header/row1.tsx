@@ -46,7 +46,8 @@ export function SessionTools() {
   const state = useSessionHeaderState()
   const layout = useSessionLayout()
   const panel = useSidePanelState()
-  // Lit only while Changes is the pane on show; another pane lights Panels instead (panels-menu.ts).
+  // Lit only while Changes is the pane on show; another pane lights Panels instead (panels-menu.ts). aria-expanded
+  // speaks for the panel the button controls, so it stays true while another pane shows there.
   const review = () => changesActive(panel())
   const terminal = () => state.view().terminal.opened()
   // An unlit Changes beside another pane brings Changes forward; a lit one closes the panel (Plan 1076).
@@ -93,7 +94,7 @@ export function SessionTools() {
         data-vxs-tool="changes"
         aria-label={language.t("command.review.toggle")}
         aria-pressed={review()}
-        aria-expanded={review()}
+        aria-expanded={panel().open}
         aria-controls="review-panel"
         title={tip(language.t("command.review.toggle"), command.keybind("review.toggle"))}
         onClick={toggleReview}

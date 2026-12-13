@@ -13,7 +13,7 @@ import { createMemo, For, Show, type JSX } from "solid-js"
 import { formatKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useFrameContext } from "../frame/frame-context"
-import { PanelGlyph, PanelsMenuContent, usePanelsMenu } from "../header/panels-button"
+import { PaneGlyph, PanelsMenuContent, usePanelsMenu } from "../header/panels-button"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
 import type { PanelDefinition } from "../registry/panels"
@@ -221,7 +221,7 @@ export function SignaturePanelStrip(props: {
               onClose={() => props.onClose(panel.id)}
             >
               <span data-slot="glyph" data-pane={panel.id}>
-                <Show when={panel.id === "review" && kind() === "changes"} fallback={<PanelGlyph glyph={panel.glyph} />}>
+                <Show when={panel.id === "review" && kind() === "changes"} fallback={<PaneGlyph glyph={panel.glyph} />}>
                   <ChangesGlyph />
                 </Show>
               </span>

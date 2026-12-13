@@ -101,7 +101,10 @@ describe("Panels menu", () => {
     expect(changesActive({ open: true })).toBe(true)
     expect(changesActive({ open: true, active: "context" })).toBe(false)
     expect(changesActive({ open: false, active: "review" })).toBe(false)
-    for (const state of [{ open: true, active: "review" }, { open: true, active: "plan" }, { open: true }])
-      expect(changesActive(state)).not.toBe(panelsActive(state))
+    expect(
+      [{ open: true, active: "review" }, { open: true, active: "plan" }, { open: true }].map(
+        (state) => changesActive(state) !== panelsActive(state),
+      ),
+    ).toEqual([true, true, true])
   })
 })

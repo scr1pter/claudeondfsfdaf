@@ -36,7 +36,7 @@ export type PanelsMenuRow =
  * A pane's glyph at 14 px, from its registry entry. A name is drawn from the icon set (VxsIcon throws on a name it
  * does not know in a development build); a pane with its own drawing draws it.
  */
-export function PanelGlyph(props: { glyph: PanelDefinition["glyph"] }) {
+export function PaneGlyph(props: { glyph: PanelDefinition["glyph"] }) {
   const glyph = props.glyph
   if (typeof glyph === "string") return <VxsIcon name={glyph as ComponentProps<typeof VxsIcon>["name"]} size={14} />
   return glyph()
@@ -110,7 +110,7 @@ export function PanelsMenuContent(props: {
                 {(panel) => (
                   <VxsMenuRadioItem
                     value={panel().id}
-                    icon={<PanelGlyph glyph={panel().glyph} />}
+                    icon={<PaneGlyph glyph={panel().glyph} />}
                     meta={panel().shortcut ? <span data-part="key">{panel().shortcut}</span> : undefined}
                   >
                     {panel().label}
