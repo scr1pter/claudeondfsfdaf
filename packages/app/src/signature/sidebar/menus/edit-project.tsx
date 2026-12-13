@@ -5,14 +5,20 @@ import { useMutation } from "@tanstack/solid-query"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
-import { createEffect, createSignal, on } from "solid-js"
+import { createEffect, createSignal, on, onCleanup } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import type { LocalProject } from "@/context/layout"
 import { useServer } from "@/context/server"
 import { showToast } from "@/utils/toast"
 
-export function EditRepositoryDialog(props: { project: LocalProject; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function EditRepositoryDialog(props: {
+  project: LocalProject
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Takes the focus once the dialog has left the page; the menu row that opened it is gone by then. */
+  restore: () => HTMLElement | undefined
+}) {
   const language = useLanguage()
   const global = useGlobal()
   const server = useServer()
@@ -70,6 +76,7 @@ export function EditRepositoryDialog(props: { project: LocalProject; open: boole
           if (!save.isPending) save.mutate()
         }}
       >
+        <FocusAfter target={props.restore} />
         <VxsDialogHeader
           title={language.t("vxs.tree.edit.title")}
           closeLabel={language.t("vxs.tree.edit.close")}
@@ -112,4 +119,11 @@ export function EditRepositoryDialog(props: { project: LocalProject; open: boole
       </form>
     </VxsDialog>
   )
+}
+
+// Rendered inside the dialog, so its cleanup runs as the dialog leaves the page. The dialog would hand the focus back
+// to what had it before, the menu row that is gone, and the focus would be lost; the target takes it instead.
+function FocusAfter(props: { target: () => HTMLElement | undefined }) {
+  onCleanup(() => setTimeout(() => props.target()?.focus()))
+  return null
 }

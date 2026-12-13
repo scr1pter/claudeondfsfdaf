@@ -7,6 +7,7 @@
 // store, the glass mirror) use the names from the build plan; the unit that owns them corrects a name here if it
 // differs.
 
+import { cloudHost } from "./More"
 import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
 
 const TWEAKS_KEY = "vector.signature.tweaks.v1"
@@ -25,7 +26,16 @@ const sample = JSON.stringify({
     { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
   ],
 })
-const railSample = JSON.stringify({ account: { name: "You", plan: "Max" }, verbs: { automations: "2:00", vectorscope: 3 } })
+// U09: the rail's tiles are the tree's rows, so its state also seeds the Cloud computer's sessions (More.ts).
+const railSample = JSON.stringify({
+  account: { name: "You", plan: "Max" },
+  verbs: { automations: "2:00", vectorscope: 3 },
+  live: [
+    { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
+    { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
+  ],
+  tree: { hosts: [cloudHost] },
+})
 const tweak = (name: string, value: unknown): StatePatch => ({
   storage: { [TWEAKS_KEY]: JSON.stringify({ [name]: value }) },
 })
@@ -66,9 +76,11 @@ const states: BoardStates = {
     sidebar: {
       expanded: {},
       // Sidebar store (frame/sidebar-store.ts): "expanded", "rail" or "hidden".
-      // The rail's tiles come from the tree's data (U09): signature-scenarios/sidebar.ts on top of the header's. The
-      // header's data already has the review and the cloud run as sessions, so the rail's sample leaves them out of
-      // its Live items (the badge counts four, as on the board).
+      // The rail's tiles come from the tree's data (U09): signature-scenarios/sidebar.ts on top of the header's. That
+      // file leaves out the two sessions header.ts stands in for the review and the cloud run (they are no rows of
+      // this Mac's tree: five tiles, as on the board); the sample gives both to the Live count (the badge reads four)
+      // and the cloud run to the Cloud computer. The header's own Live source knows sessions only, so its pill counts
+      // two fewer running here than the board until it reads data/live-items.ts.
       rail: {
         scenario: "sidebar",
         scenarioOptions: { header: true },

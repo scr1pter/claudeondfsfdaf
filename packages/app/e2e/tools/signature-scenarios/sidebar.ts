@@ -1,16 +1,26 @@
-// The sidebar tree's data on top of the base sample (U09), as the More and Chat boards draw it: the vector sessions
-// in the order they were started, what each has changed, one pinned session, the repositories' branches, the unread
-// and the failed session (the app learns both from notifications), and a Mac for the host's name ("This Mac").
-// base.ts and header.ts stay as they are; this file wraps them. The Cloud computer's own sessions have no feed in a
-// web build: the states seed them through the dev sample (signature-states/More.ts).
+// The sidebar tree's data on top of the base sample (U09), as the More, Simulator and Chat boards draw it: the vector
+// sessions in the order they were started, what each has changed, one pinned session, the repositories' branches, the
+// unread and the failed session (the app learns both from notifications), and a Mac for the host's name ("This Mac").
+// base.ts, header.ts and panels.ts stay as they are; `withSidebar` wraps what they build. The Cloud computer's own
+// sessions and a Vectorscope review have no feed in a web build: the states seed them through the dev sample (the
+// `tree.hosts` and `live` lists in signature-states/More.ts).
 
 import type { Route } from "@playwright/test"
-import baseScenario, { minutes, projects, type Scenario, type ScenarioOptions } from "./base"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import baseScenario, { minutes, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
 import { withHeader } from "./header"
+import { withPanels } from "./panels"
 
 type Options = ScenarioOptions & {
   /** Also the header's data (Chat board states). */
   header?: boolean
+  /** Also the header's and the side panel's data (Simulator board states). */
+  panels?: boolean
+  /**
+   * `sim`: the route opens the simulator session in place of the Warn session, as the Simulator board has it. `status`
+   * is then that session's: busy draws its row running, started a minute ago, and Warn stays ready to review.
+   */
+  open?: "warn" | "sim"
   /** `false`: Vector ignores the open repository's own settings, so its menu offers "Trust this repository…". */
   trusted?: boolean
 }
@@ -27,6 +37,11 @@ const data = (route: Route) =>
 
 export const PINNED_ID = "ses_older_0"
 export const SIM_ID = "ses_sim"
+
+// header.ts lists the board's review and cloud run as two sessions of the open repository, because the header's own
+// Live source knows sessions only. In the sidebar they are not rows of this Mac's vector repository: the review is no
+// session of the tree at all and the run belongs to the Cloud computer, so both come from the sample instead.
+const STAND_INS = ["ses_review_scope", "ses_run_cloud"]
 
 /** Minutes since each vector session was started. The tree lists a repository's sessions newest first. */
 const STARTED: Record<string, number> = {
@@ -49,10 +64,11 @@ const notice = (session: string, directory: string, ago: number, rest: Record<st
   ...rest,
 })
 
-export default function scenario(options: Options = {}): Scenario {
+/** Adds the tree's data to a scenario built by base.ts (or by a file that wraps it). */
+export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
   const open = projects[0]!
-  const base = baseScenario(options)
-  const inner = options.header ? withHeader(base, options) : base
+  const sim = options.open === "sim"
+  const busy = options.status === "busy"
   type Row = (typeof inner.mock.sessions)[number] & { directory?: string; parentID?: string }
   const rows: Row[] = [
     {
@@ -62,9 +78,9 @@ export default function scenario(options: Options = {}): Scenario {
       directory: open.directory,
       title: "Check Remote’s Sessions screen on iPhone",
       version: "dev",
-      time: { created: minutes(61), updated: minutes(60) },
+      time: { created: minutes(61), updated: minutes(sim && busy ? 1 : 60) },
     },
-    ...inner.mock.sessions,
+    ...inner.mock.sessions.filter((row) => !STAND_INS.includes(row.id)),
   ]
   const sessions = rows.map((row) => ({
     ...row,
@@ -77,12 +93,22 @@ export default function scenario(options: Options = {}): Scenario {
   const started = sessions
     .filter((row) => row.parentID)
     .map((info) => ({ directory: info.directory, payload: { type: "session.created", properties: { info } } }))
+  // Which sessions work: the base's without the stand-ins, and with `open: "sim"` the simulator session in place of
+  // the Warn session.
+  const working = Object.fromEntries(
+    Object.entries((inner.mock.sessionStatus ?? {}) as Record<string, unknown>).filter(
+      ([id]) => !STAND_INS.includes(id) && !(sim && id === WARN_ID),
+    ),
+  )
 
   return {
     ...inner,
+    sessionID: sim ? SIM_ID : inner.sessionID,
+    paths: sim ? { ...inner.paths, session: `/${base64Encode(open.directory)}/session/${SIM_ID}` } : inner.paths,
     mock: {
       ...inner.mock,
       sessions,
+      sessionStatus: { ...working, ...(sim && busy ? { [SIM_ID]: { type: "busy" } } : {}) },
       eventRetry: 200,
       events: () => [...(inner.mock.events?.() ?? []), ...started],
     },
@@ -131,7 +157,8 @@ export default function scenario(options: Options = {}): Scenario {
         const item = projects.find((project) => project.directory === directory)
         return item ? json(route, record(item)) : route.fallback()
       })
-      // Each repository's own branch. With the header's data the open one keeps the branch the header draws.
+      // Each repository's own branch. The Chat board's header draws the open one on a branch of its own, so with
+      // `header` it keeps header.ts's answer; the Simulator board draws it on main in the header and in the tree.
       await page.route(/\/vcs(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()
         const directory = new URL(route.request().url()).searchParams.get("directory")
@@ -153,4 +180,11 @@ export default function scenario(options: Options = {}): Scenario {
         })
     },
   }
+}
+
+export default function scenario(options: Options = {}): Scenario {
+  const base = baseScenario(options)
+  if (options.panels) return withSidebar(withPanels(withHeader(base, options)), options)
+  if (options.header) return withSidebar(withHeader(base, options), options)
+  return withSidebar(base, options)
 }

@@ -1,6 +1,8 @@
 // The sidebar tree's rules (FRAME 3.6-3.8, 3.12; SIG 4.2 F), kept apart from the hook so they run without the app
 // around them: a row's status, its meta and second line, which rows a project lists and how many it folds away, the
-// project counts, the child connectors, the other groupings and the rail's attention tiles.
+// project counts, a collapsed host's counts, the pinned list, the child connectors, the other groupings and the rail's
+// attention tiles.
+import { parsePinKey } from "../../frame/pinned-store"
 
 export type RowState = "running" | "needs" | "failed" | "ready" | "queued" | "done" | "archived"
 
@@ -222,6 +224,34 @@ export function projectCounts(sessions: readonly TreeSession[]) {
     needs: open.filter((item) => rowState(item) === "needs").length,
     running: open.filter((item) => rowState(item) === "running").length,
   }
+}
+
+/**
+ * A collapsed host's counts (Chat 228): what needs the user, and what is in motion there (running, waiting for the
+ * user or for its turn), children included.
+ */
+export function hostCounts(sessions: readonly TreeSession[]) {
+  const states = sessions.filter((item) => !item.archived).map(rowState)
+  return {
+    needs: states.filter((state) => state === "needs").length,
+    active: states.filter((state) => state === "running" || state === "needs" || state === "queued").length,
+  }
+}
+
+/**
+ * The sessions pinned on one server, in pin order, each once. A pin is kept under the name its route gave the server
+ * (components/session/session-actions.ts): the route's own segment on a server route, "local" on a folder route. So
+ * one server answers to several names, and a session pinned under two of them is still one row.
+ */
+export function pinnedSessions(keys: readonly string[], servers: readonly string[]) {
+  return [
+    ...new Set(
+      keys.flatMap((key) => {
+        const pin = parsePinKey(key)
+        return pin && servers.includes(pin.server) ? [pin.session] : []
+      }),
+    ),
+  ]
 }
 
 /** "Sort projects": the order the user gave them, or the one with the latest activity first. */

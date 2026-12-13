@@ -104,6 +104,7 @@ export const tree = {
 
   "vxs.tree.rail.live": "Live: {{count}} items",
   "vxs.tree.rail.liveNeeds": "Live: {{count}} items, {{needs}} needs you",
+  "vxs.tree.rail.liveClose": "Close Live",
   "vxs.tree.rail.vectorscope": "Vectorscope, {{count}} open pull requests",
   "vxs.tree.rail.tile": "{{title}}, {{state}}",
   "vxs.tree.rail.tileTip": "{{title}} · {{project}}",

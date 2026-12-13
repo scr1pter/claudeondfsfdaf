@@ -1,6 +1,6 @@
-// The collapsed rail (FRAME 3.12; Chat 348-383): Show sidebar, New session, Search, Live and Vectorscope, then one
-// tile per session that needs you, runs or is unread, and the account and Settings at the foot. The tiles come from
-// the tree's data (tree/use-tree.ts), in the order the tree lists them.
+// The collapsed rail (FRAME 3.12; Chat 348-383): Show sidebar, New session, Search, Live (rail-live.tsx) and
+// Vectorscope, then one tile per session that needs you, runs or is unread, and the account and Settings at the foot.
+// The tiles come from the tree's data (tree/use-tree.ts), in the order the tree lists them.
 import { For, Match, Show, Switch } from "solid-js"
 import { sidebarFacts } from "../data/sidebar-facts"
 import { useFrameContext } from "../frame/frame-context"
@@ -8,7 +8,8 @@ import { places } from "../registry/load.glob"
 import { accountWords, useAccountRow } from "./footer/account"
 import { DiamondGlyph, NewSessionGlyph, SearchGlyph, VectorscopeGlyph } from "./glyphs"
 import { shortcut } from "./keys"
-import { GearGlyph, LiveGlyph, RunningMark, ShowSidebarGlyph } from "./tree/glyphs"
+import { RailLive } from "./rail-live"
+import { GearGlyph, RunningMark, ShowSidebarGlyph } from "./tree/glyphs"
 import { useTree } from "./tree/use-tree"
 
 export function SidebarRail() {
@@ -16,7 +17,6 @@ export function SidebarRail() {
   const tree = useTree()
   const account = useAccountRow()
   const openPlace = (id: string, fallback: () => void) => (places.get(id) ? ctx.openPlace(id) : fallback())
-  const live = () => tree.live.summary()
   const pulls = () => sidebarFacts().vectorscopeOpen ?? 0
   const signedIn = () => {
     const row = account()
@@ -62,28 +62,7 @@ export function SidebarRail() {
           <SearchGlyph />
         </button>
         <Show when={tree.live.show()}>
-          <button
-            type="button"
-            data-component="vxs-rail-button"
-            data-vxs-rail-button
-            data-rail="live"
-            aria-haspopup="dialog"
-            aria-label={
-              live().needs
-                ? ctx.t("vxs.tree.rail.liveNeeds", { count: live().count, needs: live().needs })
-                : ctx.t("vxs.tree.rail.live", { count: live().count })
-            }
-            title={ctx.t("vxs.sidebar.live")}
-            onClick={() => ctx.requestLive()}
-          >
-            <LiveGlyph />
-            <Show when={live().needs}>
-              <span aria-hidden="true" data-slot="badge">
-                <span data-slot="badge-mark" />
-                <span data-slot="badge-count">{live().count}</span>
-              </span>
-            </Show>
-          </button>
+          <RailLive tree={tree} onReview={() => openPlace("vectorscope", ctx.bridge.open.vectorscope)} />
         </Show>
         <button
           type="button"

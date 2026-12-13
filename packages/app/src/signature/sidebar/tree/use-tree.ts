@@ -22,10 +22,11 @@ import { legacySessionHref } from "@/utils/session-route"
 import { useLiveItems } from "../../data/live-items"
 import { signatureSample } from "../../data/sample"
 import { useShellPinned } from "../../frame/stores"
-import { parsePinKey } from "../../frame/pinned-store"
 import {
   defaultView,
+  hostCounts,
   orderProjects,
+  pinnedSessions,
   railTiles,
   rowAge,
   rowState,
@@ -57,12 +58,15 @@ export type TreeHost = {
   online: boolean
   /** The server the app is connected to; the others are listed from the sample. */
   current: boolean
+  /** False once its head row collapsed it: its groups are not drawn and the head shows `counts`. */
+  open: boolean
   groups: TreeGroup[]
   running: number
   needs: number
+  counts: ReturnType<typeof hostCounts>
 }
 
-type TreeState = { view: ViewOptions; host: string; unread: string[] }
+type TreeState = { view: ViewOptions; host: string; unread: string[]; collapsed: string[] }
 
 export const TREE_KEY = "shell.tree"
 
@@ -87,9 +91,11 @@ export function useTree() {
   const live = useLiveItems()
   const [state, setState] = persisted(
     Persist.global(TREE_KEY),
-    createStore<TreeState>({ view: defaultView(), host: "", unread: [] }),
+    createStore<TreeState>({ view: defaultView(), host: "", unread: [], collapsed: [] }),
   )
   const view = (): ViewOptions => ({ ...defaultView(), ...state.view })
+  // A state saved before hosts could collapse has no list.
+  const collapsed = () => state.collapsed ?? []
 
   const [now, setNow] = createSignal(Date.now())
   const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -174,14 +180,18 @@ export function useTree() {
 
   const count = (groups: TreeGroup[], value: RowState) =>
     groups.reduce((total, group) => total + group.sessions.filter((item) => rowState(item) === value).length, 0)
+  const counts = (groups: TreeGroup[]) => hostCounts(groups.flatMap((group) => group.sessions))
 
   const hosts = createMemo((): TreeHost[] => {
     const conn = server.current
     const local = !conn || conn.type === "sidecar" || (conn.type === "http" && isLoopbackServerUrl(conn.http.url))
     const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
     const groups = orderProjects(projects(), view().sort)
-    const samples = (signatureSample().tree?.hosts ?? []).map((host, at): TreeHost => {
-      const sampled = (host.groups ?? []).map((group, index): TreeGroup => {
+    const sampled = signatureSample().tree?.hosts ?? []
+    // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
+    const open = (key: string) => sampled.length >= 2 || !collapsed().includes(key)
+    const samples = sampled.map((host, at): TreeHost => {
+      const listed = (host.groups ?? []).map((group, index): TreeGroup => {
         const key = `sample:${at}:${index}`
         return {
           key,
@@ -209,9 +219,11 @@ export function useTree() {
         name: host.kind === "cloud" ? language.t("vxs.tree.host.cloud") : host.name,
         online: !host.offline,
         current: false,
-        groups: sampled,
-        running: count(sampled, "running"),
-        needs: count(sampled, "needs"),
+        open: open(`sample:${at}`),
+        groups: listed,
+        running: count(listed, "running"),
+        needs: count(listed, "needs"),
+        counts: counts(listed),
       }
     })
     return [
@@ -221,11 +233,13 @@ export function useTree() {
         name: local ? language.t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer") : serverName(conn),
         online: global.servers.health[server.key]?.healthy !== false,
         current: true,
+        open: open(server.key),
         groups,
         // A review Vectorscope runs here works on this host too, though it is not a session of the tree.
         running:
           count(groups, "running") + live.items().filter((item) => item.kind === "scope" && item.state === "running").length,
         needs: count(groups, "needs"),
+        counts: counts(groups),
       },
       ...samples,
     ]
@@ -243,13 +257,10 @@ export function useTree() {
   })
 
   const everySession = createMemo(() => projects().flatMap((group) => group.sessions))
-  const pinnedIDs = createMemo(() =>
-    pinned.keys().flatMap((key) => {
-      const pin = parsePinKey(key)
-      // A session opened by its folder's route is pinned under "local" (session-actions.ts), whichever server it is.
-      return pin && (pin.server === server.key || pin.server === "local") ? [pin.session] : []
-    }),
-  )
+  // The names this server's pins are kept under (model.ts, pinnedSessions): its key, the segment a server route
+  // carries for it, and "local" for a session opened by its folder's route.
+  const pinServers = () => [server.key, base64Encode(server.key), "local"]
+  const pinnedIDs = createMemo(() => pinnedSessions(pinned.keys(), pinServers()))
   // The app holds each repository's recent sessions only; a pinned one from before that is read on its own.
   const [pinnedOlder] = createResource(
     () =>
@@ -334,7 +345,13 @@ export function useTree() {
         result.data.filter((session) => !session.parentID && !session.time?.archived && !isInternalSession(session)),
       )
     },
+    /** Collapses or opens a host's group (its head row). */
+    toggleHost: (key: string) =>
+      setState("collapsed", collapsed().includes(key) ? collapsed().filter((item) => item !== key) : [...collapsed(), key]),
     href: (group: TreeGroup) => (group.project ? `/${base64Encode(group.key)}/session` : undefined),
+    isPinned: (id: string) => pinnedIDs().includes(id),
+    /** Takes the pin away under every name the server has, so the row leaves Pinned whichever route pinned it. */
+    unpin: (id: string) => pinServers().forEach((name) => pinned.unpin(name, id)),
     isUnread: (id: string) => notification.session.unseenCount(id) > 0 || state.unread.includes(id),
     markUnread: (id: string) => setState("unread", (list) => (list.includes(id) ? list : [...list, id])),
     markRead: (id: string) => {

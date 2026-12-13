@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test"
 import {
   connector,
   groupRows,
+  hostCounts,
   listRows,
   orderProjects,
+  pinnedSessions,
   projectCounts,
   railTiles,
   rowAge,
@@ -140,6 +142,24 @@ describe("counts, grouping and order", () => {
       needs: 1,
       running: 0,
     })
+  })
+
+  test("a collapsed host counts what needs you and what is under way, children included", () => {
+    expect(hostCounts(vector)).toEqual({ needs: 0, active: 2 })
+    expect(
+      hostCounts([
+        ...vector,
+        session("p8", 20, 10, { asks: "Wants to run pnpm install" }),
+        session("queued", 15, 15, { queued: true }),
+        session("gone", 10, 1, { working: true, archived: true }),
+      ]),
+    ).toEqual({ needs: 1, active: 4 })
+  })
+
+  test("a server's pins are read under each of its names, each session once", () => {
+    const keys = ["aHR0cA::ses_recheck", "local::ses_older_0", "http://127.0.0.1:4096::ses_recheck", "other::ses_x", "bad"]
+    expect(pinnedSessions(keys, ["http://127.0.0.1:4096", "aHR0cA", "local"])).toEqual(["ses_recheck", "ses_older_0"])
+    expect(pinnedSessions(keys, ["other"])).toEqual(["ses_x"])
   })
 
   test("Group by Status keeps children under their parent's section", () => {

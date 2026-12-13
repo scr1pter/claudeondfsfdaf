@@ -37,6 +37,7 @@ export function ProjectActions(props: {
   const trust = useProjectTrust()
   const askTrust = useProjectTrustDialog()
   const [editing, setEditing] = createSignal(false)
+  const [more, setMore] = createSignal<HTMLElement>()
 
   const newSession = () => {
     const conn = server.current
@@ -87,6 +88,7 @@ export function ProjectActions(props: {
         onOpenChange={props.onOpenChange}
       >
         <VxsMenuTrigger
+          ref={setMore}
           data-component="vxs-tree-action"
           aria-label={ctx.t("vxs.tree.moreFor", { name: props.name })}
           title={ctx.t("vxs.tree.more")}
@@ -139,7 +141,7 @@ export function ProjectActions(props: {
           </VxsMenuItem>
         </VxsMenuContent>
       </VxsMenu>
-      <EditRepositoryDialog project={props.project} open={editing()} onOpenChange={setEditing} />
+      <EditRepositoryDialog project={props.project} open={editing()} onOpenChange={setEditing} restore={more} />
     </>
   )
 }

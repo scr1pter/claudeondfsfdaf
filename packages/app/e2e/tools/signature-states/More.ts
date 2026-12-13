@@ -14,9 +14,10 @@ import type { Action, BoardStates } from "./types"
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const ONBOARDING_KEY = "vector.onboarding.v1"
 
-// The Cloud computer's own sessions have no feed in a web build; the tree lists them from the sample. With a third
-// host (build-box, offline) the host row becomes the Hosts switcher and the tree draws one host at a time.
-const cloud = {
+// The Cloud computer's own sessions have no feed in a web build; the tree lists them from the sample (every board
+// that draws the tree draws this group, so the other boards' states import it). With a third host (build-box,
+// offline) the host row becomes the Hosts switcher and the tree draws one host at a time.
+export const cloudHost = {
   name: "Cloud computer",
   kind: "cloud",
   groups: [
@@ -41,7 +42,7 @@ const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean }) => 
         { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
       ],
       more: { ...(more.runs ? { runs: { total: 2, running: 2 } } : {}), connected: more.connect },
-      tree: { hosts: more.hosts3 ? [cloud, box] : [cloud] },
+      tree: { hosts: more.hosts3 ? [cloudHost, box] : [cloudHost] },
     }),
   },
 })
@@ -78,11 +79,9 @@ const states: BoardStates = {
     masks: [],
   },
   tweaks: {
-    // The open More menu reaches below the Live strip on the board (it has one row more than the app draws, U08), so
-    // its lower edge and shadow lie over the tree's right margin. Nothing of the tree is drawn in that strip.
-    open: {
-      more: { masks: [{ x: 247, y: 384, width: 17, height: 68, note: "More menu's last row and shadow (U08)" }] },
-    },
+    // No masks. The board's open More menu has one row more than the app draws (Deploy, U08; FRAME 15), so on the
+    // board its lower edge and shadow lie over the tree's right margin (247,384 17 x 68). The tree band is gated whole
+    // where the menu is closed (menu=help) and, in the default state, in the two rectangles around that corner.
     runs: { true: {}, false: sample({ runs: false, connect: true }) },
     connect: { true: {}, false: sample({ runs: true, connect: false }) },
     // Getting started shows until its three steps are done or it is hidden.

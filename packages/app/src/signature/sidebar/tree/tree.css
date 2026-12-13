@@ -135,6 +135,7 @@ html[data-shell="signature"] [data-component="vxs-tree-host"] [data-slot="spacer
   flex: 1;
 }
 
+/* A collapsed host's counts (Chat 228): what needs you, then what is in motion. */
 html[data-shell="signature"] [data-vxs-part="tree-counts"] {
   flex: none;
   display: inline-flex;
@@ -142,7 +143,6 @@ html[data-shell="signature"] [data-vxs-part="tree-counts"] {
   gap: 6px;
   font: var(--vxs-type-meta);
   font-variant-numeric: tabular-nums;
-  letter-spacing: var(--vxs-type-meta-spacing);
   color: var(--vxs-text-3);
 }
 
@@ -158,22 +158,31 @@ html[data-shell="signature"] [data-vxs-part="tree-needs"] [data-slot="mark"] {
   color: var(--vxs-needs);
 }
 
-/* "View": drawn while the host row is hovered, holds the focus or has its menu open. */
+/*
+ * "View": drawn while the host row is hovered, holds the focus or has its menu open. At rest it is out of the row's
+ * flow and unseen, not `display: none` as on the board: its menu hands the focus back to it when it closes, and an
+ * element that is not rendered cannot take it.
+ */
 html[data-shell="signature"] [data-component="vxs-tree-view"] {
+  position: absolute;
   flex: none;
-  display: none;
+  display: inline-flex;
   align-items: center;
   height: 24px;
   padding: 0 6px;
   border-radius: 6px;
   font: var(--vxs-type-line2);
   color: var(--vxs-text-2);
+  opacity: 0;
+  pointer-events: none;
 }
 
 html[data-shell="signature"] [data-vxs-part="tree-host-head"]:hover [data-component="vxs-tree-view"],
 html[data-shell="signature"] [data-vxs-part="tree-host-head"]:focus-within [data-component="vxs-tree-view"],
 html[data-shell="signature"] [data-component="vxs-tree-view"][aria-expanded="true"] {
-  display: inline-flex;
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
 }
 
 html[data-shell="signature"] [data-component="vxs-tree-view"]:hover {
@@ -580,10 +589,6 @@ html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-host"]
   color: var(--vxs-text-2);
 }
 
-html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-host"] [data-slot="spacer"] {
-  flex: 1;
-}
-
 html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-counts"] {
   display: inline-flex;
   align-items: center;
@@ -725,8 +730,8 @@ html[data-shell="signature"] [data-vxs-rail-tile]:hover {
   transition-duration: var(--vxs-dur-hover-in);
 }
 
+/* The Live button keeps its plain fill while its popover is open, as the board draws it (Chat 353). */
 html[data-shell="signature"] [data-vxs-rail-button]:active,
-html[data-shell="signature"] [data-vxs-rail-button][aria-expanded="true"],
 html[data-shell="signature"] [data-vxs-rail-tile]:active {
   background: var(--vxs-row-pressed);
 }
@@ -826,7 +831,8 @@ html[data-shell="signature"] [data-vxs-part="rail-fill"] {
 /*
  * Hidden sidebar (FRAME 3.11): Show sidebar, Back and Forward at the window's top left, where the header keeps 78 px
  * for the traffic lights and then the room of three 28 px buttons. The frame draws them, so they are there on every
- * route; the header's own group keeps its room and draws nothing.
+ * route; the header's own group (header/index.tsx) keeps its room and draws nothing, so there is one set of controls.
+ * They sit on the sidebar's layer (50): over the header (20), under dialogs, tooltips (70) and toasts (60).
  */
 html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
   position: fixed;

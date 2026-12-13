@@ -178,6 +178,8 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await page.keyboard.press("Tab")
   await expect(project.getByRole("button", { name: "New session in vector" })).toBeFocused()
   await page.keyboard.press("Tab")
+  const projectMore = project.locator("[aria-haspopup]")
+  await expect(projectMore).toBeFocused()
   await page.keyboard.press("Enter")
   const options = page.getByRole("menu", { name: "vector options" })
   await expect(options.getByRole("menuitem")).toHaveText([
@@ -186,7 +188,10 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
     "Clear notifications",
     "Close repository",
   ])
+  // An open menu takes the focus a moment after it is drawn; each key waits for the row it acts on.
+  await expect(options.getByRole("menuitem", { name: "New session" })).toBeFocused()
   await page.keyboard.press("ArrowDown")
+  await expect(options.getByRole("menuitem", { name: "Edit repository…" })).toBeFocused()
   await page.keyboard.press("Enter")
   const dialog = page.getByRole("dialog", { name: "Edit repository" })
   await expect(dialog.getByLabel("Name")).toHaveValue("vector")
@@ -195,6 +200,61 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   await expect(dialog.getByText(/icon|color/i)).toHaveCount(0)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
+  // The menu row that opened the dialog is gone; the repository's More button has the focus again.
+  await expect(projectMore).toBeFocused()
+})
+
+test("Pin in a row's menu lists the row under Pinned, and Unpin takes it out", async ({ page }) => {
+  await openTree(page)
+  const pinned = '[data-vxs-part="tree-pinned"] [data-component="vxs-tree-row"]'
+  await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done"])
+  const row = page.locator('[data-vxs-part="tree-host"] [data-vxs-part="tree-row"]', {
+    has: page.locator('[aria-label^="Recheck keyboard focus"]'),
+  })
+  await row.hover()
+  await row.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Pin", exact: true }).click()
+  await expect
+    .poll(() => names(page, pinned))
+    .toEqual(["Recheck keyboard focus across menu reads, Running", "Release 1.99.114 checklist, Done"])
+  await row.hover()
+  await row.locator("[aria-haspopup]").click()
+  await page.getByRole("menuitem", { name: "Unpin", exact: true }).click()
+  await expect.poll(() => names(page, pinned)).toEqual(["Release 1.99.114 checklist, Done"])
+})
+
+test("a host's row folds its repositories away and shows what is still going on", async ({ page }) => {
+  await openTree(page)
+  const mac = page.locator('[data-vxs-part="sidebar-scroller"]').getByRole("group", { name: "This Mac" })
+  const head = mac.locator('[data-component="vxs-tree-host"]')
+  await expect(head).toHaveAttribute("aria-expanded", "true")
+  await expect(head.locator('[data-vxs-part="tree-counts"]')).toHaveCount(0)
+  await head.click()
+  await expect(head).toHaveAttribute("aria-expanded", "false")
+  await expect(mac.locator('[data-component="vxs-tree-project"]')).toHaveCount(0)
+  await expect(mac.locator('[data-component="vxs-tree-row"]')).toHaveCount(0)
+  // One session needs you; three are under way, that one among them.
+  await expect(head.locator('[data-vxs-part="tree-needs"]')).toHaveText("1")
+  await expect(head.locator('[data-vxs-part="tree-counts"]')).toHaveText("13")
+  await head.click()
+  await expect(head).toHaveAttribute("aria-expanded", "true")
+  await expect(mac.locator('[data-component="vxs-tree-project"]')).toHaveCount(4)
+})
+
+test("the View menu opens from the keyboard and hands the focus back to View", async ({ page }) => {
+  await openTree(page)
+  const head = page.locator('[data-vxs-part="tree-host-head"]').first()
+  await head.locator('[data-component="vxs-tree-host"]').focus()
+  await page.keyboard.press("Tab")
+  const view = head.locator('[data-component="vxs-tree-view"]')
+  await expect(view).toBeFocused()
+  await page.keyboard.press("Enter")
+  const menu = page.getByRole("menu", { name: "View options" })
+  await expect(menu.getByRole("menuitem").first()).toBeFocused()
+  await expect(menu.getByRole("menuitem").first()).toContainText("Group by")
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await expect(view).toBeFocused()
 })
 
 test("the rail has Show sidebar, its four items and a tile per session that wants attention", async ({ page }) => {
@@ -218,11 +278,44 @@ test("the rail has Show sidebar, its four items and a tile per session that want
   await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
 })
 
+test("the rail's Live button opens the Live popover beside the rail and takes the focus back", async ({ page }) => {
+  await openTree(page, "rail")
+  const live = page.locator('[data-vxs-rail-button][data-rail="live"]')
+  await live.focus()
+  await page.keyboard.press("Enter")
+  const popover = page.locator("[data-vxs-rail-live]")
+  await expect(popover).toHaveAccessibleName("Live")
+  await expect(live).toHaveAttribute("aria-expanded", "true")
+  await expect(popover.locator('[data-vxs-part="live-row-title"]')).toHaveText([
+    "Fix Codium P8 CI",
+    "Recheck keyboard focus across menu reads",
+  ])
+  // 8 px into the stage from the 52 px rail, under the header's row, 320 wide; its rows are the header popover's.
+  await expect.poll(() => popover.boundingBox()).toMatchObject({ x: 60, y: 40, width: 320 })
+  await expect
+    .poll(() =>
+      popover
+        .locator('[data-vxs-part="live-row"]')
+        .evaluateAll((list) => list.map((item) => item.getBoundingClientRect().height)),
+    )
+    .toEqual([32, 32])
+  await page.keyboard.press("Escape")
+  await expect(popover).toHaveCount(0)
+  await expect(live).toBeFocused()
+  // A row opens its session and closes the popover.
+  await live.click()
+  await popover.getByRole("button", { name: "Recheck keyboard focus across menu reads" }).click()
+  await expect(popover).toHaveCount(0)
+  await expect(page).toHaveURL(/ses_recheck/)
+})
+
 test("with the sidebar hidden, Show sidebar sits at the top left and brings it back", async ({ page }) => {
   await openTree(page, "hidden")
   await expect(page.locator("[data-vxs-sidebar]")).toHaveCount(0)
   const chrome = page.locator('[data-vxs-part="hidden-chrome"]')
   await expect(chrome.getByRole("button")).toHaveCount(3)
+  // The header keeps the room for these three and draws none of its own.
+  await expect(page.getByRole("button", { name: "Show sidebar" })).toHaveCount(1)
   // Nothing to go forward to on a fresh page.
   await expect(chrome.getByRole("button", { name: "Back" })).toBeVisible()
   await expect(chrome.getByRole("button", { name: "Forward" })).toBeDisabled()

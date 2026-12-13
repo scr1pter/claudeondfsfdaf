@@ -14,7 +14,13 @@ export function SidebarTree() {
   const tree = useTree()
   const [scrolled, setScrolled] = createSignal(false)
 
-  const groups = createMemo(() => tree.shown().flatMap((host) => host.groups))
+  // Previous and next follow what is drawn: a collapsed host's rows are not.
+  const groups = createMemo(() =>
+    tree
+      .shown()
+      .filter((host) => host.open)
+      .flatMap((host) => host.groups),
+  )
   provideNavOrder("session", () =>
     groups()
       .filter((group) => group.label || group.expanded)
@@ -37,7 +43,7 @@ export function SidebarTree() {
       data-vxs-part="sidebar-scroller"
       data-density={tree.view().density}
       data-scrolled={scrolled() ? "" : undefined}
-      onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
+      onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 2)}
     >
       <Show when={tree.pins().length}>
         <div role="group" data-vxs-part="tree-pinned" aria-label={ctx.t("vxs.tree.pinned")}>

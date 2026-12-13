@@ -1,5 +1,6 @@
-// One host group (FRAME 3.7; More 205-296): the host row with its glyph, name and state, "View" and "+", then its
-// repositories (or label groups), each with its rows and "Show N more".
+// One host group (FRAME 3.7; Chat 216-231, More 205-296): the host row with its glyph, name and state, "View" and "+",
+// then its repositories (or label groups), each with its rows and "Show N more". The host row collapses its group
+// (Chat) and then shows the host's counts; with three hosts or more it opens the Hosts menu instead (More).
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
@@ -39,6 +40,19 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         <span data-slot="offline">{ctx.t("vxs.tree.host.offline")}</span>
       </Show>
       <span data-slot="spacer" />
+      <Show when={!props.host.open}>
+        <span data-vxs-part="tree-counts">
+          <Show when={props.host.counts.needs}>
+            <span data-vxs-part="tree-needs">
+              <span aria-hidden="true" data-slot="mark">
+                <DiamondGlyph size={10} />
+              </span>
+              {props.host.counts.needs}
+            </span>
+          </Show>
+          {props.host.counts.active}
+        </span>
+      </Show>
     </>
   )
   const grouped = () => props.tree.view().group !== "project"
@@ -50,7 +64,13 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         <Show
           when={props.tree.switcher()}
           fallback={
-            <button type="button" data-component="vxs-tree-host" title={tip()}>
+            <button
+              type="button"
+              data-component="vxs-tree-host"
+              aria-expanded={props.host.open}
+              title={tip()}
+              onClick={() => props.tree.toggleHost(props.host.key)}
+            >
               {body()}
             </button>
           }
@@ -62,20 +82,22 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
         <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
         <HostAddMenu host={props.host.name} anchor={head} />
       </div>
-      <Show when={!props.host.online || !props.host.groups.length}>
-        <div data-vxs-part="tree-note">
-          {ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
-        </div>
-      </Show>
-      <Show
-        when={grouped()}
-        fallback={
-          <Keyed each={props.host.groups} by={(group) => group.key}>
-            {(group) => <Group tree={props.tree} group={group()} />}
-          </Keyed>
-        }
-      >
-        <Sections tree={props.tree} sessions={sessions()} />
+      <Show when={props.host.open}>
+        <Show when={!props.host.online || !props.host.groups.length}>
+          <div data-vxs-part="tree-note">
+            {ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
+          </div>
+        </Show>
+        <Show
+          when={grouped()}
+          fallback={
+            <Keyed each={props.host.groups} by={(group) => group.key}>
+              {(group) => <Group tree={props.tree} group={group()} />}
+            </Keyed>
+          }
+        >
+          <Sections tree={props.tree} sessions={sessions()} />
+        </Show>
       </Show>
     </div>
   )
