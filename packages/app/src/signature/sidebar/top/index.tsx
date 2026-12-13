@@ -1,22 +1,20 @@
-// Placeholder (U07): the chrome row only, so the sidebar can be hidden. U08 replaces this file with the chrome row
-// (Hide, Back, Forward, Agent | Editor), the six verbs and the Live strip (FRAME 3.1-3.4).
-import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
-import { useLanguage } from "@/context/language"
-import { useShellSidebar } from "../../frame/stores"
+// The top of the expanded sidebar (FRAME 3.1-3.4): the chrome row, the six verbs with the More menu, the Live strip.
+import { useServerSync } from "@/context/server-sync"
+import { provideSidebarFacts } from "../../data/sidebar-facts"
+import { SidebarChromeRow } from "./chrome-row"
+import { SidebarLiveStrip } from "./live-strip"
+import { SidebarVerbs } from "./verbs"
 
 export function SidebarTop() {
-  const sidebar = useShellSidebar()
-  const language = useLanguage()
+  const serverSync = useServerSync()
+  // The connected workspace is on when the engine says so (More › Connected tools).
+  provideSidebarFacts(() => ({ connected: serverSync().capabilities().connections ? true : undefined }))
+
   return (
-    <div data-vxs-part="sidebar-chrome">
-      <VxsIconButton
-        size={28}
-        iconSize={16}
-        name="sidebar-hide"
-        label={language.t("vxs.frame.sidebar.hide")}
-        title={`${language.t("vxs.frame.sidebar.hide")}  ⌘B`}
-        onClick={() => sidebar.toggle()}
-      />
-    </div>
+    <>
+      <SidebarChromeRow />
+      <SidebarVerbs />
+      <SidebarLiveStrip />
+    </>
   )
 }

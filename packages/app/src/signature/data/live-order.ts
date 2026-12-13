@@ -1,0 +1,59 @@
+// The Live strip's order and counts (FRAME 3.4), kept apart from the hook so they run without the app around them.
+export type LiveState = "needs" | "running"
+
+export type LiveSource = {
+  /** Stable across updates: a session id, a review id. */
+  key: string
+  title: string
+  state: LiveState
+  /** What it is when not a session on this computer: a Vectorscope review or a cloud session. */
+  kind?: "scope" | "cloud"
+  /** When it started (ms). Older items come first inside their group, so rows keep their place. */
+  created: number
+  /** Last activity (ms). The row's time counts from it. */
+  updated: number
+  /** Where a click goes. */
+  href?: string
+}
+
+export type LiveItem = LiveSource & {
+  /** "12m" on running rows; empty on rows that need you (they carry Review). */
+  time: string
+  review: boolean
+}
+
+/** The strip lists this many rows, then "+N more". */
+export const LIVE_VISIBLE = 4
+
+/** The age the sidebar shows beside a row: "now", "12m", "3h", "2d". */
+export function compactAge(from: number, now: number) {
+  const minutes = Math.floor(Math.max(0, now - from) / 60_000)
+  if (minutes < 1) return "now"
+  if (minutes < 60) return `${minutes}m`
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h`
+  return `${Math.floor(minutes / (60 * 24))}d`
+}
+
+/** Needs-you first, then running; inside each group the oldest first. A key listed twice keeps its first entry. */
+export function orderLive(sources: readonly LiveSource[], now: number): LiveItem[] {
+  const rank = (item: LiveSource) => (item.state === "needs" ? 0 : 1)
+  return sources
+    .filter((item, index) => sources.findIndex((other) => other.key === item.key) === index)
+    .sort((a, b) => rank(a) - rank(b) || a.created - b.created || a.key.localeCompare(b.key))
+    .map((item) => ({
+      ...item,
+      review: item.state === "needs",
+      time: item.state === "needs" ? "" : compactAge(item.updated, now),
+    }))
+}
+
+export function summarizeLive(items: readonly LiveItem[]) {
+  const needs = items.filter((item) => item.state === "needs").length
+  return {
+    count: items.length,
+    needs,
+    running: items.length - needs,
+    shown: items.slice(0, LIVE_VISIBLE),
+    more: Math.max(0, items.length - LIVE_VISIBLE),
+  }
+}

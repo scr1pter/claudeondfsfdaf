@@ -1,0 +1,47 @@
+// Dev builds only: the boards' sample values for the parts whose real feed a web build does not have (the desktop
+// account bridge, the updater, coordinated runs) or that a later unit feeds (Vectorscope reviews, cloud sessions, the
+// verb counts). The gate tools seed them through localStorage (e2e/tools/signature-states). A production build never
+// reads them: there `signatureSample()` is always empty.
+import { Option, Schema } from "effect"
+
+export const SAMPLE_KEY = "vector.signature.sample.v1"
+/** The per-tweak key the board states write, for example `{ "founding": true }`. */
+export const TWEAKS_KEY = "vector.signature.tweaks.v1"
+
+export type SampleLiveItem = {
+  title: string
+  state: "needs" | "running"
+  kind?: "scope" | "cloud"
+  /** Minutes since it started, and since its last activity. */
+  age: number
+  ago: number
+}
+
+export type SignatureSample = {
+  account?: { name: string; plan?: string; founding?: boolean }
+  update?: { version: string; installing?: boolean }
+  live?: SampleLiveItem[]
+  verbs?: {
+    automations?: string
+    oncall?: { needs: number; working: number; until?: string }
+    vectorscope?: number
+    /** The Chat board draws five verbs, without On-call (FRAME 14 item 1). */
+    five?: boolean
+  }
+  more?: { runs?: { total: number; running: number }; connected?: boolean }
+}
+
+const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
+
+function read(key: string): Record<string, unknown> {
+  const value = Option.getOrUndefined(decode(globalThis.localStorage?.getItem(key) ?? ""))
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {}
+}
+
+/** The seeded sample, or an empty object. */
+export function signatureSample(): SignatureSample {
+  if (!import.meta.env.DEV) return {}
+  const sample: SignatureSample = read(SAMPLE_KEY)
+  if (!sample.account || read(TWEAKS_KEY).founding !== true) return sample
+  return { ...sample, account: { ...sample.account, founding: true } }
+}

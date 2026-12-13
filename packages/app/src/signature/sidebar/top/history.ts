@@ -1,0 +1,33 @@
+// Back and Forward for the sidebar's chrome row (FRAME 3.1) and, with the sidebar hidden, the header's own pair. The
+// titlebar still owns the real history and its commands (common.goBack, common.goForward); this follows it with the
+// same pure steps (components/titlebar-history.ts), so the buttons know when there is somewhere to go. Go through
+// historyBack() and historyForward(): a step taken behind this module's back reads as a fresh page.
+import { createStore } from "solid-js/store"
+import { applyPath, backPath, forwardPath, type TitlebarHistory } from "@/components/titlebar-history"
+
+const [history, setHistory] = createStore<TitlebarHistory>({ stack: [], index: 0, action: undefined })
+
+/** Call with the current path (pathname, search and hash) whenever it changes. */
+export function followHistory(current: string) {
+  const next = applyPath(history, current)
+  if (next !== history) setHistory(next)
+}
+
+export const canBack = () => history.index > 0
+export const canForward = () => history.index < history.stack.length - 1
+
+type Trigger = (commandId: string) => void
+
+export function historyBack(trigger: Trigger) {
+  const next = backPath(history)
+  if (!next) return
+  setHistory(next.state)
+  trigger("common.goBack")
+}
+
+export function historyForward(trigger: Trigger) {
+  const next = forwardPath(history)
+  if (!next) return
+  setHistory(next.state)
+  trigger("common.goForward")
+}

@@ -1,0 +1,454 @@
+/*
+ * Sidebar top, footer and menus (U08): the Agent | Editor switch, the verbs, the Live strip, the account row.
+ * FRAME 3.1-3.4 and 3.9; values are the boards' (Chat 102-213 and 296-304, More 89-311). Every selector starts with
+ * html[data-shell="signature"]; px and --vxs-* only. The chrome row's own box is in frame/frame.css.
+ */
+
+/*
+ * The legacy component CSS sets `* { text-rendering: geometricPrecision }` for the whole page, which draws 13 px
+ * labels a pixel higher than the boards do. These parts draw text the boards' way.
+ */
+html[data-shell="signature"] [data-vxs-part="sidebar-chrome"] *,
+html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] *,
+html[data-shell="signature"] [data-vxs-part="live"] *,
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"] *,
+html[data-shell="signature"] [data-vxs-sidebar-menu],
+html[data-shell="signature"] [data-vxs-sidebar-menu] * {
+  text-rendering: auto;
+}
+
+/* Agent | Editor (FRAME 3.1): a 56 x 26 track with a 26 x 22 thumb under the pressed segment. */
+html[data-shell="signature"] [data-vxs-part="mode-switch"] {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 56px;
+  height: 26px;
+  margin-left: auto;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-seg-track);
+}
+
+html[data-shell="signature"] [data-vxs-part="mode-switch"] [data-slot="thumb"] {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 26px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--vxs-seg-active);
+  box-shadow: var(--vxs-seg-shadow);
+  transition: left var(--vxs-dur-segment) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-part="mode-switch"][data-mode="editor"] [data-slot="thumb"] {
+  left: 27px;
+}
+
+html[data-shell="signature"] [data-component="vxs-mode-segment"] {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-3);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-component="vxs-mode-segment"] + [data-component="vxs-mode-segment"] {
+  left: 27px;
+}
+
+html[data-shell="signature"] [data-component="vxs-mode-segment"][aria-pressed="true"] {
+  color: var(--vxs-text);
+}
+
+/* Verbs (FRAME 3.2): six rows from the row recipe, 2 px apart. */
+html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-verbs"] [data-component="vxs-row"] {
+  box-sizing: border-box;
+  height: 28px;
+}
+
+html[data-shell="signature"] [data-vxs-part="verb-needs"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+html[data-shell="signature"] [data-vxs-part="verb-needs"] [data-slot="mark"],
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="mark"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-needs);
+}
+
+/* Menus opened from the sidebar draw over it (the sidebar is 50, toasts are 60). */
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-sidebar-menu] {
+  z-index: 55;
+}
+
+/* Live strip (FRAME 3.4). */
+html[data-shell="signature"] [data-vxs-part="live"] {
+  position: relative;
+  flex: none;
+  margin: 12px 8px 0;
+  padding: 4px;
+  border: 1px solid var(--vxs-live-border);
+  border-radius: 10px;
+  background: var(--vxs-live-fill);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="edge"] {
+  position: absolute;
+  top: -1px;
+  left: 10px;
+  right: 10px;
+  height: 1px;
+  background: var(--vxs-gradient-line);
+  opacity: 0.55;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="edge"][data-plain] {
+  background: var(--vxs-accent-40);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="head"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 0 0 5px;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="title"] {
+  font: var(--vxs-type-section);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="count"] {
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--vxs-type-meta-spacing);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-slot="needs"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-3);
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"] [data-slot="chevron"] {
+  display: grid;
+  place-items: center;
+  transition: transform var(--vxs-dur-segment) var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"][aria-expanded="false"] [data-slot="chevron"] {
+  transform: rotate(-90deg);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+}
+
+html[data-shell="signature"] [data-component="vxs-live-row"] {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin: 0;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text-row);
+  font: var(--vxs-type-row);
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+/* A row with Review keeps 66 px clear for it. */
+html[data-shell="signature"] [data-component="vxs-live-row"][data-review] {
+  padding-right: 66px;
+}
+
+html[data-shell="signature"] [data-component="vxs-live-row"][data-state="needs"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-row"] [data-slot="glyph"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-row"][data-state="needs"] [data-slot="glyph"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-row"] [data-slot="label"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-row"] [data-slot="meta"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--vxs-type-meta);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--vxs-type-meta-spacing);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-part="live"] [data-vxs-orbit] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 1.6s linear infinite;
+}
+
+html[data-shell="signature"] [data-component="vxs-live-review"] {
+  position: absolute;
+  top: 2px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-component="vxs-live-review"] [data-slot="pill"] {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 6px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-more"] {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  padding: 0 5px 0 29px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vxs-text-3);
+  font: var(--vxs-type-line2);
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"]:hover,
+html[data-shell="signature"] [data-component="vxs-live-row"]:hover,
+html[data-shell="signature"] [data-component="vxs-live-more"]:hover,
+html[data-shell="signature"] [data-component="vxs-live-review"]:hover [data-slot="pill"],
+html[data-shell="signature"] [data-component="vxs-account-chip"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-component="vxs-live-toggle"]:active,
+html[data-shell="signature"] [data-component="vxs-live-row"]:active,
+html[data-shell="signature"] [data-component="vxs-live-more"]:active,
+html[data-shell="signature"] [data-component="vxs-live-review"]:active [data-slot="pill"],
+html[data-shell="signature"] [data-component="vxs-account-chip"]:active {
+  background: var(--vxs-row-pressed);
+}
+
+/* Account row (FRAME 3.9): the chip takes the room, then Help, Update while one waits, Settings. */
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  height: 50px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"][data-update] {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 34px;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="avatar"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--vxs-avatar);
+  color: var(--vxs-avatar-text);
+  font: 500 11px/14px var(--vxs-font-ui);
+  object-fit: cover;
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="text"] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12.5px/16px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="name"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="dot"] {
+  color: var(--vxs-text-3);
+  white-space: pre;
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="plan"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-component="vxs-account-chip"] [data-slot="founding"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 16px;
+  margin-left: -2px;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-accent-40);
+  border-radius: 8px;
+  font: 500 10px/14px var(--vxs-font-ui);
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-part="account-plain"] {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 4px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12.5px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* Update: the tint button at 24, with the board's 5 px gap and 10 px padding. */
+html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] {
+  flex: none;
+  gap: 5px;
+  padding: 0 10px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-part="update"] [data-vxs-spin] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 0.9s linear infinite;
+}
+
+/* Announces "ready to update" to screen readers only. */
+html[data-shell="signature"] [data-vxs-part="update-status"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-part="mode-switch"] [data-slot="thumb"],
+  html[data-shell="signature"] [data-component="vxs-live-toggle"] [data-slot="chevron"] {
+    transition: none;
+  }
+  html[data-shell="signature"] [data-vxs-part="live"] [data-vxs-orbit],
+  html[data-shell="signature"] [data-vxs-part="update"] [data-vxs-spin] {
+    animation: none;
+  }
+}
