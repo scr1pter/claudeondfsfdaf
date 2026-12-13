@@ -1,0 +1,285 @@
+/*
+ * Side-panel host (U15): the pane strip and the frame around a pane. The element is today's aside#review-panel
+ * [data-vector-review-panel], which vector-premium.css already draws as the Changes board does (fill #17151c, the
+ * 1 px left line, the 2 px gradient line); the rules below add the strip and, for any pane but Changes alone, the
+ * Signature frame (Simulator, SessionTools: the stage colour, no gradient).
+ * Literal colours are the boards' panel tokens (BLEND 5.3: shell tokens never reach inside the panel).
+ */
+
+/*
+ * The legacy component sheets set `* { text-rendering: geometricPrecision }`, which draws the strip's 14 px text
+ * 1 px higher than the boards do. The universal rule has no specificity, so this wins without !important.
+ */
+html[data-shell="signature"] [data-vxs-part="panel-strip"],
+html[data-shell="signature"] [data-vxs-part="panel-strip"] * {
+  text-rendering: auto;
+}
+
+/*
+ * The frame of the Signature strip. vector-premium.css fills the panel and every `bg-background` child with
+ * !important outside any layer; an !important rule inside a layer out-ranks it.
+ */
+@layer base {
+  html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"],
+  html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"] > div,
+  html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"] [class*="bg-background"] {
+    background-color: var(--vxs-main) !important;
+  }
+}
+
+html[data-shell="signature"] [data-vector-review-panel][data-vxs-panel="panes"]::before {
+  display: none;
+}
+
+/* Strip: 43 tall; the tabs sit on a darker block at its start and the rest is lighter. */
+html[data-shell="signature"] [data-vxs-part="panel-strip"] {
+  position: relative;
+  z-index: 8;
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: 43px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-tabs"] {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-left: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: #16151c;
+  box-shadow: inset 0 -1px 0 rgba(226, 213, 237, 0.07);
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-strip-rest"] {
+  flex: 1;
+  background: #221e29;
+  box-shadow: inset 0 -1px 0 rgba(226, 213, 237, 0.07);
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-strip"] button {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-strip"] button:focus-visible {
+  outline: 2px solid #9d84ee;
+  outline-offset: 2px;
+}
+
+/* Chip: 24 tall, radius 7; the selected one is filled and underlined flush with the strip's bottom edge. */
+html[data-shell="signature"] [data-vxs-part="panel-chip"] {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 3px 0 5px;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 18px;
+  color: #a8a6ad;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"]:not(:has([data-slot="close"])) {
+  padding-right: 5px;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"]:not([data-selected]):hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: #ebe7ee;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"][data-selected] {
+  background: #231f2a;
+  color: #ebe7ee;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="glyph"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: #b3a1f2;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="count"] {
+  box-sizing: border-box;
+  min-width: 13px;
+  margin-left: 2px;
+  padding: 2px 3px;
+  border-radius: 4px;
+  background: rgba(182, 159, 247, 0.14);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: #b69ff7;
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="close"] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 6px;
+  color: #a8a6ad;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-strip"][data-kind="changes"] [data-slot="close"] {
+  color: #878590;
+}
+
+/* A 24 px target around the 16 px close. */
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="close"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="underline"] {
+  position: absolute;
+  right: 0;
+  bottom: -9.5px;
+  left: 0;
+  height: 1.5px;
+  background: #e2dfe7;
+}
+
+/* File tab: the file glyph takes the chip's colour, the name cuts with an ellipsis. */
+html[data-shell="signature"] [data-vxs-part="panel-file"] {
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"][data-file] {
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"][data-file] [data-slot="tab"] {
+  gap: 6px;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"][data-file] [data-slot="glyph"] {
+  color: inherit;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="name"] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* "+" and the panel's close. */
+html[data-shell="signature"] [data-vxs-part="panel-add"] {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-add"] > button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: #a8a6ad;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-add"] > button[data-expanded] {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-close"] {
+  position: sticky;
+  right: 0;
+  display: flex;
+  flex: none;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 8px 0 5px;
+  background: #16151c;
+  box-shadow: inset 0 -1px 0 rgba(226, 213, 237, 0.07);
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-close"] > button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: #a8a6ad;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-chip"] [data-slot="close"]:hover,
+html[data-shell="signature"] [data-vxs-part="panel-add"] > button:hover,
+html[data-shell="signature"] [data-vxs-part="panel-close"] > button:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+}
+
+/* The pane under the strip fills the rest of the panel. */
+html[data-shell="signature"] [data-vxs-part="panel-body"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  contain: strict;
+}
+
+/* The strip's menu reads as the header's Panels menu does. */
+html[data-shell="signature"] [data-vxs-panel-surface],
+html[data-shell="signature"] [data-vxs-panel-surface] * {
+  text-rendering: auto;
+}
+
+/*
+ * With a pane open the boards always draw the hairline under header row 1 (Changes, Simulator: FRAME 13); the
+ * header itself draws it only once the transcript has scrolled (Chat). It is the top edge of the panel's frame, so
+ * the rule lives here, keyed on the open panel.
+ */
+html[data-shell="signature"] [data-vxs-session-route]:has([data-vector-review-panel]:not([inert])) [data-vxs-header] {
+  box-shadow: 0 1px 0 var(--vxs-hairline);
+}
+
+/*
+ * Layers as the boards stack them: the conversation column and the panel are each their own layer under header
+ * row 1 (z-index 20, frame.css). Without this the sticky row 2 (z-index 30) and the panel's gradient line (30) are
+ * siblings of the header's layer and draw over its hairline. The conversation sits above the panel so its resize
+ * handle, which overhangs the panel's edge, stays on top.
+ */
+html[data-shell="signature"] [data-vxs-session-route] [data-vector-session-conversation] {
+  z-index: 2;
+}
+
+html[data-shell="signature"] [data-vxs-session-route] [data-vector-review-panel] {
+  z-index: 1;
+}

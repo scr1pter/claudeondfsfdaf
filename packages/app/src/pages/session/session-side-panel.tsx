@@ -93,10 +93,6 @@ import type { DragEvent } from "@thisbeyond/solid-dnd"
 import type { Message, Part, SnapshotFileDiff, VcsFileDiff } from "@vectordevai/sdk/v2"
 import { Message as SessionMessage } from "@vectordevai/session-ui/message-part"
 import { ResearchSourcesTab } from "@/features/research/sources-tab"
-import { registerResearchReportCard } from "@/features/research/report-card"
-import { registerConnectFindingsCard } from "@/features/connect/findings-card"
-import { registerLearnedChip } from "@/features/memory/learned-chip"
-import { registerWorkflowChip } from "@/features/memory/workflow-chip"
 import { OPEN_SOURCES, sessionRuns, type OpenSources } from "@/features/research/research-model"
 import { ConstrainDragYAxis, getDraggableId } from "@/utils/solid-dnd"
 import { sameWorkspaceRevisions } from "@/utils/workspace-revisions"
@@ -124,6 +120,7 @@ import {
   createOpenSessionFileTab,
   createSessionTabs,
   getTabReorderIndex,
+  registerSessionPanels,
   shouldShowFileTree,
   type Sizing,
 } from "@/pages/session/helpers"
@@ -139,6 +136,16 @@ import {
 } from "@/utils/engineering-timeline"
 import { showToast } from "@/utils/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
+import "@/pages/session/session-registrations"
+import { useSignature } from "@/signature/flag"
+import { panels } from "@/signature/registry/load.glob"
+import {
+  panelStripKind,
+  SignaturePanelBody,
+  SignaturePanelShortcuts,
+  SignaturePanelStrip,
+} from "@/signature/session/panel-host"
+import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
 import { boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
 import { createInlineCompletionQueue, requestInlineCompletion } from "@/utils/inline-completion-request"
 import { notifyWorkspaceFileSaved } from "@/utils/workspace-file-saved"
@@ -3863,13 +3870,9 @@ function StableCodespaceWorkbench(props: {
   )
 }
 
-// The session timeline draws a research report as the app's report card, with its chips and actions.
-registerResearchReportCard()
-// Under a reply, what Vector learned from the request it answers, with Undo.
-registerLearnedChip()
-// Under a reply a learned workflow default shaped, what it changed and why.
-registerWorkflowChip()
-registerConnectFindingsCard()
+// Registry adapter: every pane file in signature/panels is a side-panel tab id, so `createSessionTabs` never takes
+// one for a file tab. The timeline's own registrations moved to session-registrations.ts (imported above).
+registerSessionPanels(panels.list().map((panel) => panel.id))
 
 export function SessionSidePanel(props: {
   canReview: () => boolean
@@ -3893,6 +3896,9 @@ export function SessionSidePanel(props: {
   const sdk = useSDK()
   const local = useLocal()
   const { sessionKey, tabs, view, params } = useSessionLayout()
+  // Signature: the strip and the pane body come from the panel host (signature/session/panel-host.tsx); the
+  // element, the state and the panes' content stay here.
+  const signature = useSignature()
 
   // Agent following lives here rather than in the Codespace. This panel stays
   // mounted for the whole session, so an edit made while the chat is showing
@@ -4548,6 +4554,118 @@ export function SessionSidePanel(props: {
   globalThis.window?.addEventListener("keydown", handleKeydown, { capture: true })
   onCleanup(() => globalThis.window?.removeEventListener("keydown", handleKeydown, { capture: true }))
 
+  // Signature strip. A chip is an open pane, so Changes has one only while it shows, once it has been shown in this
+  // session (until its chip is closed), or when no other pane is open (the Changes board's strip).
+  const [keptReview, setKeptReview] = createStore<Record<string, boolean>>({})
+  createEffect(() => {
+    if (!reviewOpen() || activeTab() !== "review") return
+    const key = sessionKey()
+    // Opening the panel on another pane passes through Changes for an instant (the panel opens, then the tab is
+    // set), so look again once the caller has finished.
+    queueMicrotask(() => {
+      if (reviewOpen() && activeTab() === "review" && sessionKey() === key) setKeptReview(key, true)
+    })
+  })
+  const stripOthers = createMemo(() => [
+    ...(contextOpen() ? ["context"] : []),
+    ...(previewOpen() ? ["preview"] : []),
+    ...(sourcesOpen() ? ["sources"] : []),
+    ...tabState.addedOpen(),
+  ])
+  const stripPanes = createMemo(() => {
+    const review =
+      activeTab() !== "preview" &&
+      reviewTab() &&
+      props.canReview() &&
+      (activeTab() === "review" || keptReview[sessionKey()] || stripOthers().length === 0)
+    return [...stripOthers(), ...(review ? ["review"] : [])]
+  })
+  const stripFiles = createMemo(() => (activeTab() === "preview" ? [] : openedTabs()))
+  const session = () =>
+    params.id ? { id: params.id, directory: sdk().directory, server: params.serverKey } : undefined
+  const openPane = (id: string) => {
+    view().reviewPanel.open("other")
+    handleTabChange(id)
+  }
+  const closeChip = (tab: string) => {
+    // The last chip takes the panel with it, as the boards' single chip does.
+    if (stripPanes().length + stripFiles().length <= 1) {
+      closePanel()
+      if (tab !== "review") tabs().close(tab)
+      return
+    }
+    if (tab === "review") setKeptReview(sessionKey(), false)
+    tabs().close(tab)
+  }
+  createEffect(() => setPanelFacts({ review: props.canReview(), research: hasResearch() }))
+
+  // The content of today's panes, drawn once here and handed out two ways: inside today's tab contents, and as the
+  // slots the pane files in signature/panels render under the flag.
+  const paneSlots = {
+    review: () => <Show when={reviewOpen() && activeTab() === "review"}>{props.reviewPanel()}</Show>,
+    codespace: () => (
+      <Show when={reviewOpen() && activeTab() === "codespace"}>
+        <CodespaceWorkbench
+          modified={diffFiles}
+          kinds={kinds}
+          empty={() => empty(language.t("session.files.empty"))}
+          diffs={diffs}
+          focusReviewDiff={props.focusReviewDiff}
+          sessionId={() => params.id}
+          onClose={closePanel}
+          follow={agentFollow}
+        />
+      </Show>
+    ),
+    preview: () => (
+      <Show when={reviewOpen() && activeTab() === "preview"}>
+        <PreviewPanel
+          sessionKey={sessionKey()}
+          contextId={params.id ?? sessionKey()}
+          directory={sdk().directory}
+          onClose={() => {
+            tabs().close("preview")
+            view().reviewPanel.close()
+          }}
+        />
+      </Show>
+    ),
+    sources: () => (
+      <Show when={reviewOpen() && activeTab() === "sources" && params.id}>
+        {(id) => (
+          <Suspense
+            fallback={
+              <div role="status" class="p-4 text-13-regular text-text-weak">
+                Reading sources…
+              </div>
+            }
+          >
+            <ResearchSourcesTab sessionID={id()} request={sourcesRequest()} onOpenInBrowser={openInBrowser} />
+          </Suspense>
+        )}
+      </Show>
+    ),
+    context: () => (
+      <Show when={activeTab() === "context"}>
+        <div class="relative pt-2 flex-1 min-h-0 overflow-hidden">
+          <SessionContextTab />
+        </div>
+      </Show>
+    ),
+  } satisfies PanelSlots
+  const emptyPane = () => (
+    <Tabs.Content value="empty" class="flex flex-col h-full overflow-hidden contain-strict">
+      <Show when={activeTab() === "empty"}>
+        <div class="relative pt-2 flex-1 min-h-0 overflow-hidden">
+          <div class="h-full px-6 pb-42 -mt-4 flex flex-col items-center justify-center text-center gap-6">
+            <Mark class="w-14 opacity-10" />
+            <div class="text-14-regular text-text-weak max-w-56">{language.t("session.files.selectToOpen")}</div>
+          </div>
+        </div>
+      </Show>
+    </Tabs.Content>
+  )
+
   const [store, setStore] = createStore({
     activeDraggable: undefined as string | undefined,
   })
@@ -4598,6 +4716,7 @@ export function SessionSidePanel(props: {
       <aside
         id="review-panel"
         data-vector-review-panel
+        data-vxs-panel={signature() ? panelStripKind(stripPanes()) : undefined}
         aria-label={language.t("session.panel.reviewAndFiles")}
         aria-hidden={!open()}
         inert={!open()}
@@ -4612,6 +4731,9 @@ export function SessionSidePanel(props: {
         }}
         style={{ width: panelWidth() }}
       >
+        <Show when={signature()}>
+          <SignaturePanelShortcuts session={session} open={openPane} />
+        </Show>
         <Show when={open()}>
           <div
             class="size-full flex"
@@ -4637,7 +4759,21 @@ export function SessionSidePanel(props: {
                   <DragDropSensors />
                   <ConstrainDragYAxis />
                   <Tabs value={activeTab()} onChange={handleTabChange}>
-                    <Show when={activeTab() !== "codespace"}>
+                    <Show when={signature() && activeTab() !== "codespace"}>
+                      <SignaturePanelStrip
+                        panes={stripPanes()}
+                        files={stripFiles()}
+                        active={activeTab()}
+                        count={props.hasReview() ? props.reviewCount() : undefined}
+                        session={session}
+                        filePath={file.pathFromTab}
+                        onPick={handleTabChange}
+                        onClose={closeChip}
+                        onClosePanel={closePanel}
+                        onTogglePanel={() => view().reviewPanel.toggle()}
+                      />
+                    </Show>
+                    <Show when={!signature() && activeTab() !== "codespace"}>
                       <Show
                         when={contextActive()}
                         fallback={
@@ -4805,82 +4941,42 @@ export function SessionSidePanel(props: {
                       </Show>
                     </Show>
 
-                    <Show when={reviewTab() && props.canReview()}>
-                      <Tabs.Content value="review" class="flex flex-col h-full overflow-hidden contain-strict">
-                        <Show when={reviewOpen() && activeTab() === "review"}>{props.reviewPanel()}</Show>
-                      </Tabs.Content>
-                    </Show>
+                    <Show
+                      when={signature()}
+                      fallback={
+                        <>
+                          <Show when={reviewTab() && props.canReview()}>
+                            <Tabs.Content value="review" class="flex flex-col h-full overflow-hidden contain-strict">
+                              {paneSlots.review()}
+                            </Tabs.Content>
+                          </Show>
 
-                    <Tabs.Content value="codespace" class="flex flex-col h-full overflow-hidden contain-strict">
-                      <Show when={reviewOpen() && activeTab() === "codespace"}>
-                        <CodespaceWorkbench
-                          modified={diffFiles}
-                          kinds={kinds}
-                          empty={() => empty(language.t("session.files.empty"))}
-                          diffs={diffs}
-                          focusReviewDiff={props.focusReviewDiff}
-                          sessionId={() => params.id}
-                          onClose={closePanel}
-                          follow={agentFollow}
-                        />
-                      </Show>
-                    </Tabs.Content>
+                          <Tabs.Content value="codespace" class="flex flex-col h-full overflow-hidden contain-strict">
+                            {paneSlots.codespace()}
+                          </Tabs.Content>
 
-                    <Tabs.Content value="preview" class="flex flex-col h-full overflow-hidden contain-strict">
-                      <Show when={reviewOpen() && activeTab() === "preview"}>
-                        <PreviewPanel
-                          sessionKey={sessionKey()}
-                          contextId={params.id ?? sessionKey()}
-                          directory={sdk().directory}
-                          onClose={() => {
-                            tabs().close("preview")
-                            view().reviewPanel.close()
-                          }}
-                        />
-                      </Show>
-                    </Tabs.Content>
+                          <Tabs.Content value="preview" class="flex flex-col h-full overflow-hidden contain-strict">
+                            {paneSlots.preview()}
+                          </Tabs.Content>
 
-                    <Tabs.Content value="sources" class="flex flex-col h-full overflow-hidden contain-strict">
-                      <Show when={reviewOpen() && activeTab() === "sources" && params.id}>
-                        {(id) => (
-                          <Suspense
-                            fallback={
-                              <div role="status" class="p-4 text-13-regular text-text-weak">
-                                Reading sources…
-                              </div>
-                            }
-                          >
-                            <ResearchSourcesTab
-                              sessionID={id()}
-                              request={sourcesRequest()}
-                              onOpenInBrowser={openInBrowser}
-                            />
-                          </Suspense>
-                        )}
-                      </Show>
-                    </Tabs.Content>
+                          <Tabs.Content value="sources" class="flex flex-col h-full overflow-hidden contain-strict">
+                            {paneSlots.sources()}
+                          </Tabs.Content>
 
-                    <Tabs.Content value="empty" class="flex flex-col h-full overflow-hidden contain-strict">
-                      <Show when={activeTab() === "empty"}>
-                        <div class="relative pt-2 flex-1 min-h-0 overflow-hidden">
-                          <div class="h-full px-6 pb-42 -mt-4 flex flex-col items-center justify-center text-center gap-6">
-                            <Mark class="w-14 opacity-10" />
-                            <div class="text-14-regular text-text-weak max-w-56">
-                              {language.t("session.files.selectToOpen")}
-                            </div>
-                          </div>
-                        </div>
-                      </Show>
-                    </Tabs.Content>
+                          {emptyPane()}
 
-                    <Show when={contextOpen()}>
-                      <Tabs.Content value="context" class="flex flex-col h-full overflow-hidden contain-strict">
-                        <Show when={activeTab() === "context"}>
-                          <div class="relative pt-2 flex-1 min-h-0 overflow-hidden">
-                            <SessionContextTab />
-                          </div>
-                        </Show>
-                      </Tabs.Content>
+                          <Show when={contextOpen()}>
+                            <Tabs.Content value="context" class="flex flex-col h-full overflow-hidden contain-strict">
+                              {paneSlots.context()}
+                            </Tabs.Content>
+                          </Show>
+                        </>
+                      }
+                    >
+                      <PanelSlotProvider value={paneSlots}>
+                        <SignaturePanelBody active={activeTab()} session={session} />
+                      </PanelSlotProvider>
+                      {emptyPane()}
                     </Show>
 
                     <Show when={activeFileTab()} keyed>

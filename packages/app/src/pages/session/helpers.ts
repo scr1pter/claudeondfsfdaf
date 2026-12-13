@@ -2,9 +2,21 @@ import { batch, createEffect, createMemo, on, onCleanup, onMount, type Accessor 
 import { createStore } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import type { TerminalReveal } from "@/context/terminal"
+import { LEGACY_PANEL_IDS } from "@/signature/registry/panels"
 import { same } from "@/utils/same"
 
 const emptyTabs: string[] = []
+
+// The side panel's pane ids: today's five, then every pane the Signature registry holds (the side panel adds them
+// once, when its module loads). A session tab with one of these ids is a pane, never a file.
+const panelIds = new Set<string>(LEGACY_PANEL_IDS)
+const legacyPanelIds: readonly string[] = LEGACY_PANEL_IDS
+
+export function registerSessionPanels(ids: readonly string[]) {
+  ids.forEach((id) => panelIds.add(id))
+}
+
+export const isSessionPanelTab = (tab: string) => panelIds.has(tab)
 
 type Tabs = {
   active: Accessor<string | undefined>
@@ -35,6 +47,15 @@ export const createSessionTabs = (input: TabsInput) => {
   const previewOpen = createMemo(() => input.tabs().active() === "preview" || input.tabs().all().includes("preview"))
   // Deep research's Sources tab sits next to Preview.
   const sourcesOpen = createMemo(() => input.tabs().active() === "sources" || input.tabs().all().includes("sources"))
+  // Panes the registry added beyond today's five, in registry order, while their tab is open.
+  const addedOpen = createMemo(
+    () =>
+      [...panelIds].filter(
+        (id) => !legacyPanelIds.includes(id) && (input.tabs().active() === id || input.tabs().all().includes(id)),
+      ),
+    emptyTabs,
+    { equals: same },
+  )
   const openedTabs = createMemo(
     () => {
       const seen = new Set<string>()
@@ -42,8 +63,7 @@ export const createSessionTabs = (input: TabsInput) => {
         .tabs()
         .all()
         .flatMap((tab) => {
-          if (tab === "context" || tab === "review" || tab === "codespace" || tab === "preview" || tab === "sources")
-            return []
+          if (panelIds.has(tab)) return []
           const value = input.pathFromTab(tab) ? input.normalizeTab(tab) : tab
           if (seen.has(value)) return []
           seen.add(value)
@@ -55,10 +75,7 @@ export const createSessionTabs = (input: TabsInput) => {
   )
   const activeTab = createMemo(() => {
     const active = input.tabs().active()
-    if (active === "context") return active
-    if (active === "codespace") return active
-    if (active === "preview") return active
-    if (active === "sources") return active
+    if (active && active !== "review" && panelIds.has(active)) return active
     if (active === "review" && review()) return active
     if (active && input.pathFromTab(active)) return input.normalizeTab(active)
 
@@ -68,6 +85,8 @@ export const createSessionTabs = (input: TabsInput) => {
     if (codespaceOpen()) return "codespace"
     if (previewOpen()) return "preview"
     if (sourcesOpen()) return "sources"
+    const added = addedOpen()[0]
+    if (added) return added
     if (review() && hasReview()) return "review"
     return "empty"
   })
@@ -88,6 +107,7 @@ export const createSessionTabs = (input: TabsInput) => {
     codespaceOpen,
     previewOpen,
     sourcesOpen,
+    addedOpen,
     openedTabs,
     activeTab,
     activeFileTab,
