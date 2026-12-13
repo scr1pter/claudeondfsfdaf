@@ -45,7 +45,8 @@ const states: BoardStates = {
   },
   base: {
     route: "session",
-    scenario: "base",
+    // base.ts plus the header's data (branch, changed files, Codium usage, the Live items): signature-scenarios/header.ts.
+    scenario: "header",
     // The Chat board draws its sidebar `flex: 1 1 264px` with no min-width, so the Live rows' nowrap titles widen it to
     // 383 px (measured in the rendered board; More and Simulator use a fixed 264). The app's default stays 264 (plan
     // 1.3, FRAME 3); the Chat states seed the board's rendered width so the stage lines up. Owner decision pending.
