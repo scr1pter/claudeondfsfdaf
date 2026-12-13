@@ -590,6 +590,15 @@ export default function Page() {
   // stage's full height beside it (SessionTools view=terminal). The editor takes the whole stage and collapses that
   // column, so there the terminal stays under the split row, as today.
   const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen())
+  // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
+  // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
+  const chatResize = () => ({
+    "data-vxs-part": "chat-resize",
+    role: "separator" as const,
+    "aria-orientation": "vertical" as const,
+    "aria-label": language.t("vxs.panels.resize"),
+    title: language.t("vxs.panels.resizeTip"),
+  })
 
   function normalizeTab(tab: string) {
     if (!tab.startsWith("file://")) return tab
@@ -2371,6 +2380,7 @@ export default function Page() {
             <Show when={desktopReviewOpen() && !desktopCodespaceOpen()}>
               <div onPointerDown={() => size.start()}>
                 <ResizeHandle
+                  {...(signature() ? chatResize() : {})}
                   classList={{
                     "-right-1": settings.general.newLayoutDesigns(),
                   }}

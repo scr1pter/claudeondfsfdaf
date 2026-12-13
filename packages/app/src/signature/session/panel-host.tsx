@@ -29,15 +29,9 @@ import { panelsMenu } from "../header/panels-menu"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
 import type { PanelDefinition } from "../registry/panels"
+import { panelStripKind, type PanelStripKind } from "./panel-strip"
 
 type Session = PanelContext["session"]
-
-/** The strip the Changes board draws (Changes alone) or the one every other pane board draws. */
-export type PanelStripKind = "changes" | "panes"
-
-export function panelStripKind(panes: readonly string[]): PanelStripKind {
-  return panes.every((id) => id === "review") ? "changes" : "panes"
-}
 
 function usePanelContext(session: () => Session): PanelContext {
   const frame = useFrameContext()
@@ -49,7 +43,9 @@ function usePanelContext(session: () => Session): PanelContext {
   }
 }
 
-// The strip's glyphs as the boards draw them, 14 px. A pane with no drawing here takes its registry glyph.
+// The glyphs as the boards draw them, 14 px, in the strip and in the "+" menu (Simulator 553-557). The icon set's
+// window is a 16 box drawing and it has no ring with an arc, so Browser and Context are drawn here; a pane with no
+// drawing here takes its registry glyph.
 const ChangesGlyph = () => (
   <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
     <path d="M7 14.5H13M7 7.99512H10.0049M10.0049 7.99512H13M10.0049 7.99512V5M10.0049 7.99512V11M18 18V2L2 2L2 18H18Z" />
@@ -111,10 +107,10 @@ function Chip(props: {
   kind: PanelStripKind
   selected: boolean
   title: string
-  closeLabel?: string
+  closeLabel: string
   file?: boolean
   onPick(): void
-  onClose?(): void
+  onClose(): void
   children: JSX.Element
 }) {
   return (
@@ -128,20 +124,16 @@ function Chip(props: {
         data-slot="tab"
         onClick={props.onPick}
         onAuxClick={(event) => {
-          if (event.button !== 1 || !props.onClose) return
+          if (event.button !== 1) return
           event.preventDefault()
           props.onClose()
         }}
       >
         {props.children}
       </button>
-      <Show when={props.closeLabel}>
-        {(label) => (
-          <button type="button" data-slot="close" aria-label={label()} title={label()} onClick={props.onClose}>
-            <CloseGlyph kind={props.kind} size={14} />
-          </button>
-        )}
-      </Show>
+      <button type="button" data-slot="close" aria-label={props.closeLabel} title={props.closeLabel} onClick={props.onClose}>
+        <CloseGlyph kind={props.kind} size={14} />
+      </button>
       <Show when={props.selected}>
         <span aria-hidden="true" data-slot="underline" />
       </Show>
@@ -203,7 +195,7 @@ function AddMenu(props: { active: string; session: () => Session; onPick(id: str
                         <VxsMenuRadioItem
                           value={entry().panel.id}
                           closeOnSelect
-                          icon={<VxsIcon name={entry().panel.glyph as ComponentProps<typeof VxsIcon>["name"]} size={14} />}
+                          icon={<PaneGlyph panel={entry().panel} kind="panes" />}
                           meta={entry().panel.shortcut ? <span data-part="key">{key(entry().panel.shortcut)}</span> : undefined}
                         >
                           {ctx.t(entry().panel.label)}
@@ -241,9 +233,9 @@ export function SignaturePanelStrip(props: {
   active: string
   /** The Changes badge; undefined draws none. */
   count?: number
-  /** Panes whose chip cannot be closed (Sources while it is only offered). */
-  fixed?: string[]
   session: () => Session
+  /** The scrolling tab list, for the side panel's own scroll sync (a new file tab scrolls into view, as today). */
+  ref?(el: HTMLDivElement): void
   filePath(tab: string): string | undefined
   onPick(tab: string): void
   onClose(tab: string): void
@@ -287,14 +279,20 @@ export function SignaturePanelStrip(props: {
 
   return (
     <div data-vxs-part="panel-strip" data-kind={kind()}>
-      <div role="tablist" aria-label={language.t("vxs.panels.strip")} data-vxs-part="panel-tabs" onKeyDown={rove}>
+      <div
+        ref={props.ref}
+        role="tablist"
+        aria-label={language.t("vxs.panels.strip")}
+        data-vxs-part="panel-tabs"
+        onKeyDown={rove}
+      >
         <For each={defs()}>
           {(panel) => (
             <Chip
               kind={kind()}
               selected={props.active === panel.id}
               title={title(panel)}
-              closeLabel={props.fixed?.includes(panel.id) ? undefined : closeLabel(panel)}
+              closeLabel={closeLabel(panel)}
               onPick={() => props.onPick(panel.id)}
               onClose={() => props.onClose(panel.id)}
             >

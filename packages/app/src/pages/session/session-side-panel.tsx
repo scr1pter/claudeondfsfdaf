@@ -139,12 +139,8 @@ import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
 import { useSignature } from "@/signature/flag"
 import { panels } from "@/signature/registry/load.glob"
-import {
-  panelStripKind,
-  SignaturePanelBody,
-  SignaturePanelShortcuts,
-  SignaturePanelStrip,
-} from "@/signature/session/panel-host"
+import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
+import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
 import { PanelSlotProvider, setPanelFacts, type PanelSlots } from "@/signature/session/panel-slots"
 import { boundInlineCompletionContext, sanitizeInlineCompletion } from "@/utils/codespace-ai"
 import { createInlineCompletionQueue, requestInlineCompletion } from "@/utils/inline-completion-request"
@@ -4588,8 +4584,7 @@ export function SessionSidePanel(props: {
     handleTabChange(id)
   }
   const closeChip = (tab: string) => {
-    // The last chip takes the panel with it, as the boards' single chip does.
-    if (stripPanes().length + stripFiles().length <= 1) {
+    if (chipClosesPanel({ tab, panes: stripPanes(), files: stripFiles().length })) {
       closePanel()
       if (tab !== "review") tabs().close(tab)
       return
@@ -4717,7 +4712,10 @@ export function SessionSidePanel(props: {
         id="review-panel"
         data-vector-review-panel
         data-vxs-panel={signature() ? panelStripKind(stripPanes()) : undefined}
-        aria-label={language.t("session.panel.reviewAndFiles")}
+        // Signature names the panel after its open pane, as the boards do ("Changes"); a file tab keeps today's name.
+        aria-label={language.t(
+          (signature() && panels.forTab(activeTab())?.label) || "session.panel.reviewAndFiles",
+        )}
         aria-hidden={!open()}
         inert={!open()}
         class="relative min-w-0 h-full flex shrink-0 overflow-hidden bg-background-base"
@@ -4761,6 +4759,7 @@ export function SessionSidePanel(props: {
                   <Tabs value={activeTab()} onChange={handleTabChange}>
                     <Show when={signature() && activeTab() !== "codespace"}>
                       <SignaturePanelStrip
+                        ref={(el) => onCleanup(createFileTabListSync({ el, contextOpen }))}
                         panes={stripPanes()}
                         files={stripFiles()}
                         active={activeTab()}

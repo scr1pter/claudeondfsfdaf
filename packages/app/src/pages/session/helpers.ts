@@ -16,8 +16,6 @@ export function registerSessionPanels(ids: readonly string[]) {
   ids.forEach((id) => panelIds.add(id))
 }
 
-export const isSessionPanelTab = (tab: string) => panelIds.has(tab)
-
 type Tabs = {
   active: Accessor<string | undefined>
   all: Accessor<string[]>

@@ -94,10 +94,6 @@ html[data-shell="signature"] [data-vxs-part="panel-chip"] {
   white-space: nowrap;
 }
 
-html[data-shell="signature"] [data-vxs-part="panel-chip"]:not(:has([data-slot="close"])) {
-  padding-right: 5px;
-}
-
 html[data-shell="signature"] [data-vxs-part="panel-chip"]:not([data-selected]):hover {
   background: rgba(255, 255, 255, 0.04);
   color: #ebe7ee;
@@ -259,6 +255,36 @@ html[data-shell="signature"] [data-vxs-part="panel-body"] {
 html[data-shell="signature"] [data-vxs-panel-surface],
 html[data-shell="signature"] [data-vxs-panel-surface] * {
   text-rendering: auto;
+}
+
+/*
+ * The handle between the chat column and the panel (Simulator 528, Changes 655 and its `.vx-handle` rule): a 6 px
+ * hit area centred on the panel's edge, and a 1 px line over that edge that lights on hover and while dragging.
+ * The element is today's resize handle (ui resize-handle.css, layer components: 8 px, a 3 px bar, a transform).
+ */
+html[data-shell="signature"] [data-vxs-part="chat-resize"] {
+  z-index: 6;
+  inset-inline-end: -3px;
+  display: flex;
+  justify-content: center;
+  width: 6px;
+  transform: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="chat-resize"]::after {
+  position: static;
+  inset: auto;
+  width: 1px;
+  height: 100%;
+  background-color: transparent;
+  opacity: 1;
+  transform: none;
+  transition: background-color 120ms;
+}
+
+html[data-shell="signature"] [data-vxs-part="chat-resize"]:hover::after,
+html[data-shell="signature"] [data-vxs-part="chat-resize"]:active::after {
+  background-color: rgba(182, 159, 247, 0.6);
 }
 
 /*

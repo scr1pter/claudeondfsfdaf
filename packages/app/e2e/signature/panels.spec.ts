@@ -12,10 +12,26 @@ const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const OPEN_PREVIEW = "vector:open-browser-preview"
 const OPEN_SOURCES = "vector:open-research-sources"
 
-async function open(page: Page, input: { on?: boolean } = {}) {
+async function open(page: Page, input: { on?: boolean; files?: string[] } = {}) {
   const setup = scenario()
   await page.setViewportSize({ width: 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  // The project's files, for the tests that open a file tab from the tree (the scenario's own tree is empty).
+  const files = (input.files ?? []).map((name) => ({ name, path: name, absolute: `/tmp/${name}`, type: "file", ignored: false }))
+  if (files.length > 0) {
+    await page.route(/\/file(\?.*)?$/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(
+          ["", "."].includes(new URL(route.request().url()).searchParams.get("path") ?? "") ? files : [],
+        ),
+      }),
+    )
+    await page.route(/\/file\/content(\?.*)?$/, (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ type: "text", content: "hello\n" }) }),
+    )
+  }
   await seedSignature(page, {
     on: input.on ?? true,
     storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded" }) },
@@ -79,6 +95,57 @@ test("flag on: the Panels menu opens a pane, + lists the panes, and the last chi
   await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
 })
 
+test("flag on: Changes beside a file tab closes the panel from its chip, a file chip closes only itself", async ({
+  page,
+}) => {
+  await open(page, { files: ["notes.md"] })
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
+  // The panel is named after its pane, as the boards name it.
+  await expect(panel(page)).toHaveAttribute("aria-label", "Changes")
+  await page.keyboard.press("ControlOrMeta+Backslash")
+  const tree = page.locator("#file-tree-panel")
+  await tree.getByText("All files").click()
+  await tree.getByText("notes.md").click()
+  await expect(chips(page)).toHaveCount(2)
+  await expect(strip(page)).toHaveAttribute("data-kind", "changes")
+  await expect(strip(page).getByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true")
+
+  // Changes stays in the strip while no other pane is open, so its close button closes the panel, as today's does.
+  await strip(page).getByRole("button", { name: "Close the Changes tab" }).click()
+  await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
+  await expect(chips(page)).toHaveCount(2)
+  await strip(page).getByRole("button", { name: "Close notes.md" }).click()
+  await expect(chips(page)).toHaveCount(1)
+  await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
+})
+
+test("flag on: the handle between chat and panel is the boards' separator and drags the chat column", async ({ page }) => {
+  await open(page)
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(600)
+  const handle = page.getByRole("separator", { name: "Resize the chat column" })
+  await expect(handle).toHaveAttribute("aria-orientation", "vertical")
+  await expect(handle).toHaveAttribute("title", "Drag to resize")
+  // A 6 px hit area centred on the panel's left edge.
+  const edge = await panel(page).evaluate((node) => node.getBoundingClientRect().x)
+  const box = await handle.evaluate((node) => {
+    const rect = node.getBoundingClientRect()
+    return { x: rect.x, width: rect.width }
+  })
+  expect(box).toEqual({ x: edge - 3, width: 6 })
+  await page.mouse.move(edge, 400)
+  await expect
+    .poll(() => handle.evaluate((node) => getComputedStyle(node, "::after").backgroundColor))
+    .toBe("rgba(182, 159, 247, 0.6)")
+  await page.mouse.down()
+  await page.mouse.move(edge - 60, 400, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(540)
+})
+
 test("flag on: the open-a-pane events open Browser and Sources", async ({ page }) => {
   await open(page)
   await page.evaluate((name) => window.dispatchEvent(new CustomEvent(name)), OPEN_PREVIEW)
@@ -118,7 +185,14 @@ test("flag off: today's tab strip and terminal placement are unchanged", async (
   await expect(panel(page)).not.toHaveAttribute("data-vxs-panel")
   await expect(page.locator("[data-vector-session-conversation] > #terminal-panel")).toHaveCount(0)
   await expect(page.locator("#terminal-panel")).toHaveCount(1)
+  await expect(panel(page)).toHaveAttribute("aria-label", "Review and files")
   await page.evaluate((name) => window.dispatchEvent(new CustomEvent(name)), OPEN_PREVIEW)
   await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
   await expect(panel(page).locator('[data-component="tabs"]').first()).toBeAttached()
+  // Today's resize handle carries none of the Signature separator's attributes.
+  const handle = page.locator('[data-vector-session-conversation] > div > [data-component="resize-handle"]')
+  await expect(handle).toHaveCount(1)
+  await expect(handle).not.toHaveAttribute("role")
+  await expect(handle).not.toHaveAttribute("data-vxs-part")
+  await expect(handle).not.toHaveAttribute("title")
 })
