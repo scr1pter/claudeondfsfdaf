@@ -1,10 +1,10 @@
 // Renders Vector Signature canvas boards to PNGs, in any tweak state, for side-by-side checks.
 //
-//   bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window]
+//   bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window] [--wall wall.png]
 //   bun e2e/tools/board-shot.ts Chat /tmp/chat-new.png view=new --clip window
 //   bun e2e/tools/board-shot.ts --batch requests.json     (one browser for many shots)
 //
-// A batch file is a JSON array of { board, out, props?, clip? }; the same shape the exported shootBoards takes.
+// A batch file is a JSON array of { board, out, props?, clip?, wall? }; the same shape the exported shootBoards takes.
 //
 // Boards live in docs/vector/design/signature/canvas/<Board>.dc.html. Each one loads ./support.js,
 // the canvas runtime. The runtime is the canvas maker's code, so it is not committed here: fetch
@@ -16,8 +16,11 @@
 // A prop=value pair replaces that tweak's default in the board's data-props before rendering.
 // Values are parsed as JSON when they can be (true, 3, "x"), otherwise used as plain strings.
 // `--clip window` crops to the board's window (1520 x 900, or 1360 x 860 on 1440 boards) and widens the
-// canvas first so the window reaches its own max-width. Fakes only: every request that is not this machine
-// is aborted.
+// canvas first so the window reaches its own max-width. `--wall` (with `--clip window`) also writes the board's
+// wallpaper alone: the same rectangle shot again with the window hidden, so what is left is what the board draws
+// behind its window (the base colour, the gradients, the blurred ribbon and glow). The board's translucent sidebar
+// shows that wallpaper through its fill; signature-shot.ts draws the picture behind the app so the app's sidebar has
+// the same thing behind it. Fakes only: every request that is not this machine is aborted.
 
 import { chromium, type Browser } from "@playwright/test"
 import { existsSync, readFileSync } from "node:fs"
@@ -35,6 +38,8 @@ export type BoardRequest = {
   clip?: "window"
   /** Regions (window pixels) whose text is left out of `BoardShot.text`. Only used with clip "window". */
   masks?: Mask[]
+  /** Where to write the wallpaper behind the window: the same rectangle as `out`, window hidden. Clip "window" only. */
+  wall?: string
 }
 
 export type BoardShot = {
@@ -46,6 +51,8 @@ export type BoardShot = {
   text?: string
   /** The sidebar's width in the shot, in whole pixels (clip "window" only; undefined when the board draws none). */
   sidebar?: number
+  /** The wallpaper picture, when the request asked for one. Its top left is the window's top left. */
+  wall?: string
 }
 
 const canvas = resolve(import.meta.dir, "../../../../docs/vector/design/signature/canvas")
@@ -95,6 +102,11 @@ const WINDOW = 'div[style*="max-width"][style*="min-height"][style*="border-radi
  * follows its text (382.98 with SF Pro, 388.48 with Inter) or its share of the spare room (the rail is 52.75), and
  * the app's sidebar is always a whole number. Within a pixel of its flex-basis it takes the basis; wider than that,
  * its own width rounded up, so no row is squeezed.
+ *
+ * A pinned sidebar is then drawn afresh. Chrome first drew it at the fractional width, and when only the width
+ * changes it keeps the sub-pixel offset of the layers it already has: under a translucent sidebar (its own layer) the
+ * footer's text stayed a quarter pixel right of where the pinned layout puts it. Taking the sidebar out of the page
+ * and putting it back makes Chrome build its layers again at the whole width. Scroll offsets are kept.
  */
 function pinSidebar(selector: string) {
   const nav = document.querySelector(selector)?.querySelector<HTMLElement>(":scope > nav")
@@ -102,7 +114,16 @@ function pinSidebar(selector: string) {
   const width = nav.getBoundingClientRect().width
   const basis = parseFloat(getComputedStyle(nav).flexBasis)
   const whole = Math.abs(width - basis) < 1 ? Math.round(basis) : Math.ceil(width)
-  if (whole !== width) nav.style.flex = `0 0 ${whole}px`
+  if (whole === width) return whole
+  nav.style.flex = `0 0 ${whole}px`
+  const scrolled = Array.from(nav.querySelectorAll<HTMLElement>("*"))
+    .filter((item) => item.scrollTop > 0)
+    .map((item) => ({ item, top: item.scrollTop }))
+  const display = nav.style.display
+  nav.style.display = "none"
+  nav.getBoundingClientRect()
+  nav.style.display = display
+  for (const entry of scrolled) entry.item.scrollTop = entry.top
   return whole
 }
 
@@ -172,7 +193,14 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
         animations: "disabled",
         ...(request.clip === "window" ? { clip: rect } : {}),
       })
-      shots.push({ out: request.out, rect, errors, text, sidebar })
+      // The wallpaper alone. `visibility` keeps the window's box, so the artboard (and with it the wallpaper's
+      // gradients and shapes, which are sized from it) stays exactly as it was in the shot above.
+      const wall = request.clip === "window" ? request.wall : undefined
+      if (wall) {
+        await tab.locator(WINDOW).first().evaluate((node) => ((node as HTMLElement).style.visibility = "hidden"))
+        await tab.screenshot({ path: wall, animations: "disabled", clip: rect })
+      }
+      shots.push({ out: request.out, rect, errors, text, sidebar, wall })
       await tab.close()
     }
     await context.close()
@@ -196,10 +224,11 @@ async function main(argv: string[]) {
     return
   }
   const clip = argv.includes("--clip") ? (argv[argv.indexOf("--clip") + 1] as "window") : undefined
-  const rest = argv.filter((_, index, all) => all[index] !== "--clip" && all[index - 1] !== "--clip")
+  const wall = argv.includes("--wall") ? argv[argv.indexOf("--wall") + 1] : undefined
+  const rest = argv.filter((item, index, all) => !["--clip", "--wall"].includes(item) && !["--clip", "--wall"].includes(all[index - 1] ?? ""))
   const [board, out, ...pairs] = rest
   if (!board || !out) {
-    console.error("usage: bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window]")
+    console.error("usage: bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window] [--wall wall.png]")
     process.exit(2)
   }
   const props: Record<string, string> = {}
@@ -208,8 +237,9 @@ async function main(argv: string[]) {
     if (at < 1) throw new Error(`bad tweak "${pair}", expected prop=value`)
     props[pair.slice(0, at)] = pair.slice(at + 1)
   }
-  const [shot] = await shootBoards([{ board, out, props, clip }])
+  const [shot] = await shootBoards([{ board, out, props, clip, wall }])
   console.log(shot!.out)
+  if (shot!.wall) console.log(shot!.wall)
   if (shot!.errors.length) console.error(`page errors:\n${shot!.errors.join("\n")}`)
 }
 

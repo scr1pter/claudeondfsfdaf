@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { diffText, normalizeText } from "../e2e/tools/signature-compare"
+import { describeMasks, diffText, normalizeText, pngSize, windowChromeMasks } from "../e2e/tools/signature-compare"
+import { wallCss } from "../e2e/tools/signature-shot"
 import { SETTINGS_KEY, SIGNATURE_MIRROR_KEY, signatureStorage } from "../e2e/signature/flag"
 import chat from "../e2e/tools/signature-states/Chat"
 import {
@@ -142,5 +143,82 @@ describe("signature run helpers", () => {
     expect([covered(10, 5), covered(39, 24), covered(25, 15)]).toEqual([false, false, false])
     expect([covered(9, 5), covered(40, 5), covered(10, 4), covered(10, 25)]).toEqual([true, true, true, true])
     expect([covered(-500, 15), covered(5000, 15), covered(25, -500), covered(25, 5000)]).toEqual([true, true, true, true])
+  })
+})
+
+describe("signature built-in masks", () => {
+  const masks = windowChromeMasks(1360, 860)
+  const covered = (x: number, y: number) =>
+    masks.some((mask) => x >= mask.x && x < mask.x + mask.width && y >= mask.y && y < mask.y + mask.height)
+
+  test("the four window corners are left out, 12 px each way", () => {
+    expect([covered(11, 11), covered(1348, 11), covered(11, 848), covered(1359, 859)]).toEqual([true, true, true, true])
+    expect([covered(12, 12), covered(1347, 12), covered(12, 847), covered(1347, 847)]).toEqual([false, false, false, false])
+  })
+
+  test("the rim is the outermost pixel of every edge and nothing more", () => {
+    expect([covered(700, 0), covered(700, 859), covered(0, 400), covered(1359, 400)]).toEqual([true, true, true, true])
+    expect([covered(700, 1), covered(700, 858), covered(1, 400), covered(1358, 400)]).toEqual([false, false, false, false])
+  })
+
+  test("the traffic lights are three 12 px squares from 16,16, 8 px apart", () => {
+    const lights = masks.filter((mask) => mask.note?.startsWith("traffic light"))
+    expect(lights.map((mask) => [mask.x, mask.y, mask.width, mask.height])).toEqual([
+      [16, 16, 12, 12],
+      [36, 16, 12, 12],
+      [56, 16, 12, 12],
+    ])
+    // The gaps between the lights and the pixels round them are compared.
+    expect([covered(28, 20), covered(48, 20), covered(15, 20), covered(68, 20), covered(20, 15), covered(20, 28)]).toEqual([false, false, false, false, false, false])
+  })
+
+  test("every built-in mask is named and the run's printout lists each kind once", () => {
+    expect(masks).toHaveLength(11)
+    expect(masks.every((mask) => !!mask.note)).toBe(true)
+    const lines = describeMasks(masks)
+    expect(lines).toHaveLength(3)
+    expect(lines[0]).toStartWith("4 x window corner")
+    expect(lines[1]).toStartWith("4 x window rim")
+    expect(lines[1]).toContain("1360 x 1 at 0,859")
+    expect(lines[2]).toBe("3 x traffic light (the system draws the window buttons): 12 x 12 at 16,16; 12 x 12 at 36,16; 12 x 12 at 56,16")
+    expect(describeMasks([{ x: 1, y: 2, width: 3, height: 4 }])).toEqual(["1 x unnamed: 3 x 4 at 1,2"])
+  })
+
+  test("a PNG's size is read from its header", () => {
+    const file = new Uint8Array(33)
+    file.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+    new DataView(file.buffer).setUint32(16, 1520)
+    new DataView(file.buffer).setUint32(20, 900)
+    expect(pngSize(file)).toEqual({ width: 1520, height: 900 })
+    // A view into a larger buffer reads from its own start.
+    const padded = new Uint8Array(40)
+    padded.set(file, 7)
+    expect(pngSize(padded.subarray(7))).toEqual({ width: 1520, height: 900 })
+  })
+})
+
+describe("signature wall", () => {
+  const css = wallCss("data:image/png;base64,AAAA", { width: 1360, height: 860 })
+
+  test("the wallpaper is the page background at the window's top left, at the window's size", () => {
+    expect(css).toContain('html[data-shell="signature"]{background:url("data:image/png;base64,AAAA") 0 0 / 1360px 860px no-repeat!important}')
+  })
+
+  test("only the boxes between the wall and the sidebar change, and the sidebar's own fill and blur do not", () => {
+    expect(css).toContain("background:transparent!important")
+    expect(css).toContain('html[data-shell="signature"] [data-vxs-stage]{background-clip:content-box!important}')
+    expect(css).not.toContain("data-vxs-sidebar")
+    expect(css).not.toContain("backdrop-filter")
+  })
+
+  test("every rule needs the Signature shell and sits in the wall's own layer", () => {
+    expect(css).toStartWith("@layer signature-gate-wall{")
+    const rules = css.slice(css.indexOf("{") + 1, css.lastIndexOf("}")).trim().split("\n")
+    expect(rules).toHaveLength(3)
+    for (const rule of rules) {
+      const selectors = rule.slice(0, rule.indexOf("{")).split(",")
+      expect(selectors.every((selector) => selector.startsWith('html[data-shell="signature"]'))).toBe(true)
+      expect(rule).toEndWith("!important}")
+    }
   })
 })

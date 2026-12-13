@@ -12,15 +12,21 @@
 // Needs the dev server (see signature-shot.ts) and the canvas runtime (see board-shot.ts). Output: report.json with
 // the difference ratio, the clusters and the verdict per state, and a board | app | difference composite for each
 // failing state (every state with --composite-all). Look at a composite only when its state fails (plan 1.7).
+//
+// The wall: each board state is shot twice, the window and the wallpaper behind it (board-shot.ts `wall`), and the
+// app is shot with that wallpaper behind it (signature-shot.ts), so a translucent sidebar is compared over the same
+// thing on both sides. A state whose wall did not reach the app's sidebar says so (`wallBlocked`, printed as WALL).
+// The built-in masks (signature-compare.ts `windowChromeMasks`: what the operating system's window draws on the
+// desktop app) are printed with every run and written to the report as `builtInMasks`.
 
 import { chromium } from "@playwright/test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, relative, resolve } from "node:path"
 import { shootBoards } from "./board-shot"
-import { compareImages, diffText, type TextComparison, GROW, MAX_CLUSTER, MAX_RATIO, TOLERANCE, writeComposite, type Comparison } from "./signature-compare"
+import { compareImages, describeMasks, diffText, type TextComparison, GROW, MAX_CLUSTER, MAX_RATIO, TOLERANCE, writeComposite, type Comparison } from "./signature-compare"
 import { DEFAULT_URL, shootApp } from "./signature-shot"
-import { expandStates, loadBoardStates, outsideRegion, parseStateId, stateFor, type State, withSidebarWidth } from "./signature-states/types"
+import { expandStates, loadBoardStates, type Mask, outsideRegion, parseStateId, stateFor, type State, withSidebarWidth } from "./signature-states/types"
 
 const repo = resolve(import.meta.dir, "../../../..")
 const slug = (id: string) => id.replace(/[:]/g, "__").replace(/=/g, "-").replace(/,/g, "_").replace(/[^\w.-]/g, "")
@@ -41,6 +47,10 @@ export type StateReport = {
   sizeMismatch?: Comparison["sizeMismatch"]
   board: string
   app: string
+  /** The board's wallpaper, drawn behind the app. */
+  wall?: string
+  /** What still painted between the wall and the app's sidebar; the state's sidebar pixels cannot be trusted then. */
+  wallBlocked?: string[]
   composite?: string
 }
 
@@ -73,17 +83,20 @@ async function main(argv: string[]) {
   mkdirSync(join(out, "board"), { recursive: true })
   mkdirSync(join(out, "app"), { recursive: true })
   mkdirSync(join(out, "composite"), { recursive: true })
+  mkdirSync(join(out, "wall"), { recursive: true })
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true })
   try {
     const boardFiles = states.map((state) => join(out, "board", `${slug(state.id)}.png`))
     const appFiles = states.map((state) => join(out, "app", `${slug(state.id)}.png`))
-    const boardShots = await shootBoards(states.map((state, index) => ({ board, out: boardFiles[index]!, props: state.props, clip: "window" as const, masks: state.masks })), browser)
-    // The app is given the sidebar width the board drew on this machine (see withSidebarWidth).
-    const appTexts = await shootApp(states.map((state, index) => ({ state: withSidebarWidth(state, boardShots[index]!.sidebar), out: appFiles[index]!, baseURL })), browser)
+    const wallFiles = states.map((state) => join(out, "wall", `${slug(state.id)}.png`))
+    const boardShots = await shootBoards(states.map((state, index) => ({ board, out: boardFiles[index]!, props: state.props, clip: "window" as const, masks: state.masks, wall: wallFiles[index]! })), browser)
+    // The app is given the sidebar width the board drew on this machine (see withSidebarWidth) and the board's wallpaper.
+    const appShots = await shootApp(states.map((state, index) => ({ state: withSidebarWidth(state, boardShots[index]!.sidebar), out: appFiles[index]!, baseURL, wall: boardShots[index]!.wall })), browser)
 
     const reports: StateReport[] = []
+    const applied: Mask[][] = []
     for (const [index, state] of states.entries()) {
-      const text = diffText(boardShots[index]!.text ?? "", appTexts[index] ?? "")
+      const text = diffText(boardShots[index]!.text ?? "", appShots[index]?.text ?? "")
       const wantComposite = argv.includes("--composite-all")
       let result = await compareImages(boardFiles[index]!, appFiles[index]!, { masks: state.masks }, browser)
       if (!(result.pass && text.pass) || wantComposite) {
@@ -104,21 +117,30 @@ async function main(argv: string[]) {
         sizeMismatch: result.sizeMismatch,
         board: boardFiles[index]!,
         app: appFiles[index]!,
+        wall: boardShots[index]!.wall,
+        wallBlocked: appShots[index]?.wallBlocked,
         composite,
       })
+      applied.push(result.builtIn)
     }
+    const builtIn = applied[0] ?? []
     const report = {
       board,
       url: baseURL,
       region: region ? { x: region[0], y: region[1], width: region[2], height: region[3] } : undefined,
       thresholds: { tolerance: TOLERANCE, maxRatio: MAX_RATIO, maxCluster: MAX_CLUSTER, grow: GROW },
+      builtInMasks: builtIn,
       passed: reports.filter((item) => item.pass).length,
       failed: reports.filter((item) => !item.pass).length,
       states: reports,
     }
     writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2))
-    for (const item of reports)
+    for (const item of reports) {
       console.log(`${item.pass ? "pass" : "FAIL"}  ${(item.ratio * 100).toFixed(2).padStart(6)}%  ${String(item.oversize).padStart(3)} big  ${String(item.text.differences.length).padStart(3)} text  ${item.id}`)
+      if (item.wallBlocked?.length) console.log(`WALL  ${item.id}: the wallpaper did not reach the sidebar, blocked by ${item.wallBlocked.join("; ")}`)
+    }
+    console.log("Built-in masks (drawn by the operating system's window on the desktop app, not by the app):")
+    for (const line of describeMasks(builtIn)) console.log(`  ${line}`)
     console.log(`${report.passed} passed, ${report.failed} failed. Report: ${join(out, "report.json")}`)
     if (argv.includes("--strict") && report.failed) process.exitCode = 1
   } finally {
