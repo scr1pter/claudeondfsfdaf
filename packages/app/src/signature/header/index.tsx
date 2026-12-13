@@ -2,13 +2,15 @@
 // is hidden (3.11), then the route's own parts. A session draws its title, chips and toolbar (row1.tsx); New session
 // and places draw a plain title. The Live pill sits before the toolbar whenever the sidebar is not expanded.
 // session.tsx, new-session.tsx and home.tsx render <SignatureHeader/>; row 2 lives in the transcript (row2.tsx).
+import { useLocation } from "@solidjs/router"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
-import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { createEffect, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
-import { useCommand } from "@/context/command"
-import { useLanguage } from "@/context/language"
+import { useFrameContext } from "../frame/frame-context"
 import { headerPaddingLeft } from "../frame/sidebar-store"
-import { useShellSidebar } from "../frame/stores"
+import { BackGlyph, ForwardGlyph, HideSidebarGlyph } from "../sidebar/glyphs"
+import { shortcut } from "../sidebar/keys"
+import { canBack, canForward, followHistory, historyBack, historyForward } from "../sidebar/top/history"
 import { LivePill } from "./live-popover"
 import { SessionTitle, SessionTools } from "./row1"
 
@@ -23,11 +25,18 @@ export type SignatureHeaderProps = {
 export function SignatureHeader(props: SignatureHeaderProps) {
   let ref: HTMLElement | undefined
   let scroller: HTMLElement | undefined
-  const sidebar = useShellSidebar()
-  const language = useLanguage()
-  const command = useCommand()
+  const ctx = useFrameContext()
+  const location = useLocation()
   const [state, setState] = createStore({ scrolled: false })
-  const show = () => language.t("vxs.frame.sidebar.show")
+
+  // The hidden sidebar takes its chrome row, and the row's history follower, off the page: the group below is the
+  // same three buttons (FRAME 3.11), so it follows history in the row's place and Forward stays dimmed until there
+  // is somewhere to go. One follower at a time: the row follows while the sidebar is expanded.
+  createEffect(() => {
+    if (ctx.sidebar.mode() !== "hidden") return
+    const current = `${location.pathname}${location.search}${location.hash}`
+    untrack(() => followHistory(current))
+  })
 
   // The hairline under row 1 appears once the transcript has scrolled (FRAME 4.1). Scroll events do not bubble, so
   // this listens in the capture phase and only reads the scroller that holds row 2.
@@ -58,34 +67,38 @@ export function SignatureHeader(props: SignatureHeaderProps) {
       data-vxs-header
       data-vector-session-header={props.kind === "session" ? "" : undefined}
       data-kind={props.kind}
-      data-sidebar={sidebar.mode()}
+      data-sidebar={ctx.sidebar.mode()}
       data-scrolled={state.scrolled ? "" : undefined}
-      style={{ "padding-left": `${headerPaddingLeft(sidebar.mode())}px` }}
+      style={{ "padding-left": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
     >
-      <Show when={sidebar.mode() === "hidden"}>
+      <Show when={ctx.sidebar.mode() === "hidden"}>
         <div data-vxs-part="header-sidebar-group">
           <VxsIconButton
             size={28}
-            iconSize={16}
-            name="sidebar-show"
-            label={show()}
-            title={`${show()}  ⌘B`}
-            onClick={() => sidebar.toggle()}
-          />
+            label={ctx.t("vxs.frame.sidebar.show")}
+            title={`${ctx.t("vxs.frame.sidebar.show")}  ${shortcut(ctx, "⌘B", "Ctrl+B")}`}
+            onClick={() => ctx.sidebar.toggle()}
+          >
+            <HideSidebarGlyph />
+          </VxsIconButton>
           <VxsIconButton
             size={28}
-            name="chevron-left"
-            label={language.t("vxs.frame.back")}
-            title={`${language.t("vxs.frame.back")}  ⌘[`}
-            onClick={() => command.trigger("common.goBack")}
-          />
+            label={ctx.t("vxs.frame.back")}
+            title={`${ctx.t("vxs.frame.back")}  ${shortcut(ctx, "⌘[", "Ctrl+[")}`}
+            disabled={!canBack()}
+            onClick={() => historyBack(ctx.trigger)}
+          >
+            <BackGlyph />
+          </VxsIconButton>
           <VxsIconButton
             size={28}
-            name="chevron-right"
-            label={language.t("vxs.frame.forward")}
-            title={`${language.t("vxs.frame.forward")}  ⌘]`}
-            onClick={() => command.trigger("common.goForward")}
-          />
+            label={ctx.t("vxs.frame.forward")}
+            title={`${ctx.t("vxs.frame.forward")}  ${shortcut(ctx, "⌘]", "Ctrl+]")}`}
+            disabled={!canForward()}
+            onClick={() => historyForward(ctx.trigger)}
+          >
+            <ForwardGlyph />
+          </VxsIconButton>
         </div>
       </Show>
       <Show
@@ -102,7 +115,7 @@ export function SignatureHeader(props: SignatureHeaderProps) {
               </div>
             }
           >
-            <span data-vxs-part="header-new">{language.t("vxs.frame.newSession")}</span>
+            <span data-vxs-part="header-new">{ctx.t("vxs.frame.newSession")}</span>
           </Show>
         }
       >
