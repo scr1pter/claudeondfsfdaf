@@ -75,6 +75,9 @@ const states: BoardStates = {
     active: { purple: {}, neutral: tweak("active", "neutral") },
     founding: { false: {}, true: tweak("founding", true) },
     // Glass is the "Translucent sidebar" switch (board-index 24): 50 is on, 0 is off. Other values are not checked.
+    // Both are gated: the board draws its sidebar over a wallpaper (fill alpha 0.86 and a blur at 50, solid at 0), and
+    // signature-run draws that same wallpaper behind the app (signature-shot.ts, "The wall"), so at 50 the app's own
+    // fill and blur are compared over the same thing. At 0 the sidebar is solid on both sides and the wall is unseen.
     glass: { "50": {}, "0": { storage: { [APPEARANCE_KEY]: JSON.stringify({ translucent: false }) } } },
     // The accent is fixed at #9274EC (B2): only the default is checked.
     accent: { "#9274EC": {} },

@@ -2,8 +2,11 @@
 //
 //   bun e2e/tools/signature-compare.ts <board.png> <app.png> [--out dir] [--masks masks.json] [--composite]
 //
-// A pixel differs when any colour channel is more than `TOLERANCE` apart. Masked pixels (and the four window corners,
-// which the board rounds and the app does not) are left out of both the count and the clusters. The result:
+// A pixel differs when any colour channel is more than `TOLERANCE` apart. Masked pixels are left out of both the count
+// and the clusters. Besides the caller's masks there are built-in ones, `windowChromeMasks`: the parts of a board's
+// window that the operating system's window draws on the desktop app, so the web build this gate shoots can never
+// show them (the rounded corners, the 1 px rim, the three traffic lights). They are returned as `builtIn` and
+// `signature-run` prints them with every run, so they are never silent. The result:
 //   ratio      differing pixels / compared pixels
 //   clusters   the differing pixels, grown by `GROW` px so anti-aliasing specks join their shape, as bounding boxes
 //   pass       ratio <= MAX_RATIO and no cluster whose box is wider than MAX_CLUSTER and taller than MAX_CLUSTER
@@ -26,11 +29,17 @@ export const MAX_CLUSTER = 24
 export const GROW = 3
 /** The board's window radius; the corners are masked. */
 export const CORNER = 12
+/** The board's window rim: a 1 px ring just inside the window's edge (`windowRim`, build/maps/board-frame.md 1.2). */
+export const RIM = 1
+/** The boards' traffic lights: three 12 px circles from left 16, top 16, 8 px apart (specs/2-blend.md 2.1). */
+export const LIGHTS = { x: 16, y: 16, size: 12, gap: 8 }
 
 export type Cluster = { x: number; y: number; width: number; height: number; pixels: number }
 export type Comparison = {
   width: number
   height: number
+  /** The built-in masks this comparison left out (`windowChromeMasks`), named in each mask's note. */
+  builtIn: Mask[]
   compared: number
   different: number
   ratio: number
@@ -45,6 +54,50 @@ export type Comparison = {
 }
 
 export type CompareOptions = { masks?: Mask[]; composite?: boolean; compositeScale?: number }
+
+/**
+ * The built-in masks for a window picture `width` x `height`: what a board draws of its window that the operating
+ * system draws on the desktop app, not the app (packages/desktop/src/main/windows.ts, `createMainWindow`). On macOS
+ * the window keeps the system frame with `titleBarStyle: "hidden"` and a `trafficLightPosition`, so the system draws
+ * the three window buttons, the rounded corners and the window's outline; the app has no element for any of them
+ * (components/native-window-chrome.tsx is an invisible drag strip). Everything else on the window's edge is the
+ * app's to draw and is compared.
+ */
+export function windowChromeMasks(width: number, height: number): Mask[] {
+  return [
+    ...[0, width - CORNER].flatMap((x) =>
+      [0, height - CORNER].map((y) => ({ x, y, width: CORNER, height: CORNER, note: "window corner (the system rounds the window)" })),
+    ),
+    ...[
+      { x: 0, y: 0, width, height: RIM },
+      { x: 0, y: height - RIM, width, height: RIM },
+      { x: 0, y: 0, width: RIM, height },
+      { x: width - RIM, y: 0, width: RIM, height },
+    ].map((edge) => ({ ...edge, note: "window rim (the system draws the window's outline)" })),
+    ...[0, 1, 2].map((index) => ({
+      x: LIGHTS.x + index * (LIGHTS.size + LIGHTS.gap),
+      y: LIGHTS.y,
+      width: LIGHTS.size,
+      height: LIGHTS.size,
+      note: "traffic light (the system draws the window buttons)",
+    })),
+  ]
+}
+
+/** Masks as one line per kind (their notes), for a run's printout: `3 x traffic light (...): 12 x 12 at 16,16; ...`. */
+export function describeMasks(masks: Mask[]) {
+  const notes = Array.from(new Set(masks.map((mask) => mask.note ?? "unnamed")))
+  return notes.map((note) => {
+    const items = masks.filter((mask) => (mask.note ?? "unnamed") === note)
+    return `${items.length} x ${note}: ${items.map((item) => `${item.width} x ${item.height} at ${item.x},${item.y}`).join("; ")}`
+  })
+}
+
+/** The width and height a PNG file declares (its IHDR chunk). */
+export function pngSize(file: Uint8Array) {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength)
+  return { width: view.getUint32(16), height: view.getUint32(20) }
+}
 
 export type TextDifference = { op: "board-only" | "app-only"; text: string; boardLine?: number; appLine?: number }
 export type TextComparison = { pass: boolean; boardLines: number; appLines: number; differences: TextDifference[] }
@@ -177,7 +230,6 @@ async function pageCompare(input: {
   masks: Mask[]
   tolerance: number
   grow: number
-  corner: number
   maxRatio: number
   maxCluster: number
   composite: boolean
@@ -201,11 +253,6 @@ async function pageCompare(input: {
       for (let x = Math.max(0, x0); x < Math.min(w, x0 + mw); x++) masked[y * w + x] = 1
   }
   for (const m of input.masks) mask(m.x, m.y, m.width, m.height)
-  const c = input.corner
-  mask(0, 0, c, c)
-  mask(w - c, 0, c, c)
-  mask(0, h - c, c, c)
-  mask(w - c, h - c, c, c)
 
   const diff = new Uint8Array(w * h)
   const da = a.data.data
@@ -343,15 +390,16 @@ export async function compareImages(
   existing?: Browser,
 ): Promise<Comparison> {
   const browser = existing ?? (await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true }))
+  const size = pngSize(readFileSync(boardPng))
+  const builtIn = windowChromeMasks(size.width, size.height)
   try {
     const page = await browser.newPage()
     const result = await page.evaluate(pageCompare, {
       board: dataUrl(boardPng),
       app: dataUrl(appPng),
-      masks: options.masks ?? [],
+      masks: [...(options.masks ?? []), ...builtIn],
       tolerance: TOLERANCE,
       grow: GROW,
-      corner: CORNER,
       maxRatio: MAX_RATIO,
       maxCluster: MAX_CLUSTER,
       composite: options.composite ?? false,
@@ -362,6 +410,7 @@ export async function compareImages(
       return {
         width: 0,
         height: 0,
+        builtIn,
         compared: 0,
         different: 0,
         ratio: 1,
@@ -371,7 +420,7 @@ export async function compareImages(
         sizeMismatch: result.sizeMismatch as Comparison["sizeMismatch"],
       }
     }
-    return result as Comparison
+    return { ...result, builtIn } as Comparison
   } finally {
     if (!existing) await browser.close()
   }
