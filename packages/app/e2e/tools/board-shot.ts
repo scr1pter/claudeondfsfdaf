@@ -10,7 +10,8 @@
 // the canvas runtime. The runtime is the canvas maker's code, so it is not committed here: fetch
 // the file artifact-type/dc-runtime.js from the design canvas artifact (named in
 // docs/vector/design/signature/README.md) with the artifacts connector and save it as
-// ~/.cache/vector-canvas-runtime/support.js, or point VECTOR_CANVAS_RUNTIME at it.
+// ~/.cache/vector-canvas-runtime/support.js, or point VECTOR_CANVAS_RUNTIME at it. On a machine that has
+// neither, the stand-in ./board-runtime.js draws the board (see its header for what it covers).
 //
 // A prop=value pair replaces that tweak's default in the board's data-props before rendering.
 // Values are parsed as JSON when they can be (true, 3, "x"), otherwise used as plain strings.
@@ -46,7 +47,11 @@ export type BoardShot = {
 }
 
 const canvas = resolve(import.meta.dir, "../../../../docs/vector/design/signature/canvas")
-const runtimePath = () => process.env.VECTOR_CANVAS_RUNTIME ?? join(homedir(), ".cache/vector-canvas-runtime/support.js")
+const runtimePath = () => {
+  if (process.env.VECTOR_CANVAS_RUNTIME) return process.env.VECTOR_CANVAS_RUNTIME
+  const real = join(homedir(), ".cache/vector-canvas-runtime/support.js")
+  return existsSync(real) ? real : join(import.meta.dir, "board-runtime.js")
+}
 
 const unescapeAttr = (value: string) => value.replaceAll("&#39;", "'").replaceAll("&quot;", '"').replaceAll("&amp;", "&")
 const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll("'", "&#39;")
