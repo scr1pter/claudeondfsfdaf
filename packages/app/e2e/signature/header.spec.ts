@@ -33,7 +33,12 @@ test("flag on: two rows, and the toolbar keeps today's hooks", async ({ page }) 
   await open(page)
   expect((await box(page, "[data-vxs-header]")).height).toBe(44)
   expect((await box(page, "[data-vxs-row2]")).height).toBe(32)
-  await expect(page.locator("[data-vxs-header] [data-vector-session-tool]")).toHaveCount(3)
+  // Today's three tools keep the hook; Panels joins them once a pane file is registered.
+  expect(
+    await page
+      .locator("[data-vxs-header] [data-vector-session-tool]")
+      .evaluateAll((tools) => tools.map((tool) => tool.getAttribute("data-vxs-tool"))),
+  ).toEqual(["tasks", "changes", "terminal", "panels"])
   const tasks = page.locator('[data-vxs-tool="tasks"]')
   await expect(tasks).toHaveAttribute("aria-pressed", "false")
   await expect(tasks).toHaveAttribute("aria-controls", "vector-bg-tasks")
