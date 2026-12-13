@@ -2,7 +2,17 @@ import { describe, expect, test } from "bun:test"
 import { diffText, normalizeText } from "../e2e/tools/signature-compare"
 import { SETTINGS_KEY, SIGNATURE_MIRROR_KEY, signatureStorage } from "../e2e/signature/flag"
 import chat from "../e2e/tools/signature-states/Chat"
-import { expandStates, merge, parseStateId, stateFor, stateId, type BoardStates } from "../e2e/tools/signature-states/types"
+import {
+  expandStates,
+  merge,
+  outsideRegion,
+  parseStateId,
+  SIDEBAR_KEY,
+  stateFor,
+  stateId,
+  withSidebarWidth,
+  type BoardStates,
+} from "../e2e/tools/signature-states/types"
 
 const def: BoardStates = {
   board: "Demo",
@@ -103,5 +113,26 @@ describe("signature exact-copy text check", () => {
   test("a lone case or punctuation change fails", () => {
     expect(diffText("Choose a model", "Choose a model.").pass).toBe(false)
     expect(diffText("Send", "send").pass).toBe(false)
+  })
+})
+
+describe("signature run helpers", () => {
+  test("the app takes the board's sidebar width only when the state seeds an expanded sidebar", () => {
+    const width = (id: string) => JSON.parse(withSidebarWidth(stateFor(chat, parseStateId(id).props), 389).storage[SIDEBAR_KEY]!).width
+    expect(width("Chat:default")).toBe(389)
+    expect(width("Chat:sidebar=rail")).toBe(383)
+    const plain = stateFor(def, {})
+    expect(withSidebarWidth(plain, 389)).toBe(plain)
+    const seeded = stateFor(chat, {})
+    expect(withSidebarWidth(seeded, undefined)).toBe(seeded)
+  })
+
+  test("a region masks everything around it, past the window's edges", () => {
+    const masks = outsideRegion({ x: 10, y: 5, width: 30, height: 20 })
+    const covered = (x: number, y: number) =>
+      masks.some((mask) => x >= mask.x && x < mask.x + mask.width && y >= mask.y && y < mask.y + mask.height)
+    expect([covered(10, 5), covered(39, 24), covered(25, 15)]).toEqual([false, false, false])
+    expect([covered(9, 5), covered(40, 5), covered(10, 4), covered(10, 25)]).toEqual([true, true, true, true])
+    expect([covered(-500, 15), covered(5000, 15), covered(25, -500), covered(25, 5000)]).toEqual([true, true, true, true])
   })
 })

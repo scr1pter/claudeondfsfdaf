@@ -164,3 +164,35 @@ export async function loadBoardStates(board: string): Promise<BoardStates> {
   if (!mod.default) throw new Error(`signature-states/${board}.ts has no default export`)
   return mod.default
 }
+
+/** The frame's sidebar store (signature/frame/stores.tsx), as the web build keeps it in localStorage. */
+export const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
+
+/**
+ * The state with its seeded sidebar width replaced by the width the board drew. A board's sidebar follows its text, so
+ * its width differs between machines with different fonts; the app is given the board's number. States that do not
+ * seed an expanded sidebar, and boards that draw none, come back unchanged.
+ */
+export function withSidebarWidth(state: State, width: number | undefined): State {
+  const seeded = state.storage[SIDEBAR_KEY]
+  if (!seeded || width === undefined) return state
+  const stored = JSON.parse(seeded) as { mode?: string }
+  if (stored.mode && stored.mode !== "expanded") return state
+  return { ...state, storage: { ...state.storage, [SIDEBAR_KEY]: JSON.stringify({ ...stored, width }) } }
+}
+
+/**
+ * Masks that cover everything except `region`, so a comparison looks at that rectangle alone. They reach far past the
+ * window's edges so text that is clipped or scrolled out of the window is left out of the copy check too.
+ */
+export function outsideRegion(region: Mask): Mask[] {
+  const far = 1_000_000
+  const right = region.x + region.width
+  const bottom = region.y + region.height
+  return [
+    { x: -far, y: -far, width: 2 * far, height: far + region.y },
+    { x: -far, y: bottom, width: 2 * far, height: far },
+    { x: -far, y: region.y, width: far + region.x, height: region.height },
+    { x: right, y: region.y, width: far, height: region.height },
+  ]
+}

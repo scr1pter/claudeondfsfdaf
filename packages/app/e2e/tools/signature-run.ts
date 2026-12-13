@@ -5,6 +5,7 @@
 //
 //   --state    run only these states (a comma list of tweak=value; `default` is the untouched board). Repeatable.
 //   --only     run only the states that set this tweak (plus none of the others)
+//   --region   compare only this rectangle of the window: x,y,width,height in window pixels (pixels and copy)
 //   --out      where PNGs and report.json go (default $TMPDIR/vector-signature/<Board>); never inside the repo
 //   --strict   exit 1 when any state fails (without it a failing state still exits 0, so a half-built app can be read)
 //
@@ -19,7 +20,7 @@ import { join, relative, resolve } from "node:path"
 import { shootBoards } from "./board-shot"
 import { compareImages, diffText, type TextComparison, GROW, MAX_CLUSTER, MAX_RATIO, TOLERANCE, writeComposite, type Comparison } from "./signature-compare"
 import { DEFAULT_URL, shootApp } from "./signature-shot"
-import { expandStates, loadBoardStates, parseStateId, stateFor, type State } from "./signature-states/types"
+import { expandStates, loadBoardStates, outsideRegion, parseStateId, stateFor, type State, withSidebarWidth } from "./signature-states/types"
 
 const repo = resolve(import.meta.dir, "../../../..")
 const slug = (id: string) => id.replace(/[:]/g, "__").replace(/=/g, "-").replace(/,/g, "_").replace(/[^\w.-]/g, "")
@@ -45,7 +46,7 @@ export type StateReport = {
 
 async function main(argv: string[]) {
   const values = (flag: string) => argv.flatMap((item, index) => (item === flag ? [argv[index + 1]!] : []))
-  const flagged = new Set(["--state", "--only", "--url", "--out"])
+  const flagged = new Set(["--state", "--only", "--url", "--out", "--region"])
   const [board] = argv.filter((item, index) => !item.startsWith("--") && !flagged.has(argv[index - 1] ?? ""))
   if (!board) throw new Error("usage: bun e2e/tools/signature-run.ts <Board> [--state ...] [--only tweak] [--url ...] [--out dir]")
   const baseURL = values("--url")[0] ?? DEFAULT_URL
@@ -61,6 +62,13 @@ async function main(argv: string[]) {
   if (wantedStates.length) states = wantedStates.map((text) => stateFor(def, parseStateId(text.includes(":") ? text : `${board}:${text}`).props))
   else if (only) states = states.filter((state) => Object.keys(state.props).length === 1 && state.props[only] !== undefined)
   if (!states.length) throw new Error("no states to run")
+  const region = values("--region")[0]?.split(",").map(Number)
+  if (region && (region.length !== 4 || region.some((part) => !Number.isFinite(part)))) throw new Error("--region takes x,y,width,height")
+  if (region)
+    states = states.map((state) => ({
+      ...state,
+      masks: [...state.masks, ...outsideRegion({ x: region[0]!, y: region[1]!, width: region[2]!, height: region[3]! })],
+    }))
 
   mkdirSync(join(out, "board"), { recursive: true })
   mkdirSync(join(out, "app"), { recursive: true })
@@ -70,7 +78,8 @@ async function main(argv: string[]) {
     const boardFiles = states.map((state) => join(out, "board", `${slug(state.id)}.png`))
     const appFiles = states.map((state) => join(out, "app", `${slug(state.id)}.png`))
     const boardShots = await shootBoards(states.map((state, index) => ({ board, out: boardFiles[index]!, props: state.props, clip: "window" as const, masks: state.masks })), browser)
-    const appTexts = await shootApp(states.map((state, index) => ({ state, out: appFiles[index]!, baseURL })), browser)
+    // The app is given the sidebar width the board drew on this machine (see withSidebarWidth).
+    const appTexts = await shootApp(states.map((state, index) => ({ state: withSidebarWidth(state, boardShots[index]!.sidebar), out: appFiles[index]!, baseURL })), browser)
 
     const reports: StateReport[] = []
     for (const [index, state] of states.entries()) {
@@ -101,6 +110,7 @@ async function main(argv: string[]) {
     const report = {
       board,
       url: baseURL,
+      region: region ? { x: region[0], y: region[1], width: region[2], height: region[3] } : undefined,
       thresholds: { tolerance: TOLERANCE, maxRatio: MAX_RATIO, maxCluster: MAX_CLUSTER, grow: GROW },
       passed: reports.filter((item) => item.pass).length,
       failed: reports.filter((item) => !item.pass).length,
