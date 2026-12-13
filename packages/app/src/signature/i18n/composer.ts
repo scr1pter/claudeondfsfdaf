@@ -1,5 +1,6 @@
-// Composer chips row copy (U11): the where group (host, project, branch) and the how group (model, mode, effort,
-// speed, Codium ring). Short, plain, sentence case. Mode, effort and speed labels come from the shared models.
+// Composer copy. The chips row (U11): the where group (host, project, branch) and the how group (model, mode, effort,
+// speed, Codium ring); mode, effort and speed labels come from the shared models. Then the box, its popover and the
+// docks above it (U12). Short, plain, sentence case.
 export const composer = {
   "vxs.composer.host.mac": "This Mac",
   "vxs.composer.host.computer": "This computer",
@@ -33,4 +34,24 @@ export const composer = {
   "vxs.composer.speed.heading": "Mode",
   "vxs.composer.ring.title": "Codium · {{share}} of this month left · renews {{date}}",
   "vxs.composer.ring.aria": "Codium: {{share}} of this month left, renews {{date}}",
+  "vxs.composer.send.run": "Run command",
+  "vxs.composer.send.runTip": "Run",
+  "vxs.composer.key.esc": "esc",
+  "vxs.composer.stop.helpers": "Stop including helpers",
+  "vxs.composer.terminal.exit": "esc to exit",
+  "vxs.composer.dictation.start": "Dictate prompt",
+  "vxs.composer.dictation.stop": "Stop dictation",
+  "vxs.composer.dictation.aria": "Dictating, {{time}}",
+  "vxs.composer.popover.commands": "Commands",
+  "vxs.composer.popover.mentions": "Agents and files",
+  "vxs.composer.popover.noCommands": "No commands",
+  "vxs.composer.popover.noResults": "No results",
+  "vxs.composer.badge.workflow": "Workflow",
+  "vxs.composer.badge.skill": "Skill",
+  "vxs.composer.badge.mcp": "MCP",
+  "vxs.composer.badge.custom": "Custom",
+  "vxs.composer.permission.command": "Vector wants to run a command in {{project}}.",
+  "vxs.composer.permission.always": "Always allow {{rule}} in this project",
+  "vxs.composer.child.talk": "Open Background tasks to talk to this subagent",
+  "vxs.composer.child.back": "Open the main session",
 }

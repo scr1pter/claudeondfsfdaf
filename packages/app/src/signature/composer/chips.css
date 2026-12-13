@@ -444,30 +444,6 @@ html[data-shell="signature"] [data-vxs-chips="effort"] [data-slot="about"] {
   font: 400 11px/16px var(--vxs-font-ui);
 }
 
-/*
- * Not the chips: the dock the row sits in. Until the composer box and its dock are restyled (U12, docks.css), these
- * put the row where the board has it: the composer column 720 wide and centred, 16 px under the row. U12 takes this
- * block over and decides where it lives. The old shell sizes the dock with !important rules, some of them inside
- * `@layer components` (index.css) and some unlayered (vector-premium.css); only an !important in an earlier layer
- * outranks both, so this is a second `@layer base` block next to ui's base-overrides.css until then.
- */
-/* The old shell keeps a transparent 1 px border on the conversation column, which puts everything centred in the
-   stage half a pixel left of the board. */
-html[data-shell="signature"] [data-vector-session-conversation] {
-  border-right-width: 0;
-}
-@layer base {
-  html[data-shell="signature"] [data-component="session-prompt-dock"] {
-    max-width: none !important;
-    padding: 0 32px 16px !important;
-  }
-  html[data-shell="signature"] [data-component="session-prompt-dock"] > [data-component="session-composer-region"] {
-    width: 100% !important;
-    max-width: 720px !important;
-    margin: 0 auto !important;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   html[data-shell="signature"] [data-component="vxs-chip-row"] [data-part="how-inner"],
   html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"] [data-slot="glyph"],

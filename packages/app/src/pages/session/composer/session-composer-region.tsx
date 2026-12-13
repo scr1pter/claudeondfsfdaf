@@ -15,6 +15,12 @@ import { useBackgroundTasks } from "@/features/background-tasks/use-background-t
 import { workingLine } from "@/features/background-tasks/computer-card-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { Hands } from "@vectordevai/schema/hands"
+import { getFilename } from "@vectordevai/core/util/path"
+import { canAlwaysAllowPermission } from "@/context/permission-policy"
+import { useSDK } from "@/context/sdk"
+import { displayName } from "@/pages/layout/helpers"
+import { SignatureChildNotice, SignatureCommandDock, SignatureWorkLine } from "@/signature/composer/docks"
+import { useSignature } from "@/signature/flag"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -23,6 +29,8 @@ export function SessionComposerRegion(props: {
 }) {
   const language = useLanguage()
   const sync = useSync()
+  const sdk = useSDK()
+  const signature = useSignature()
   const controller = props.controller
   // A research_plan question is the plan card: the plan as Vector would run it is on its running part.
   const plan = (request: QuestionRequest) => {
@@ -42,6 +50,26 @@ export function SessionComposerRegion(props: {
     const revert = controller.revert()
     return revert?.items.length ? revert : undefined
   }
+  // The Signature work line always ends with what is happening: the retry notice, the computer line, or "Thinking".
+  const status = () => (
+    <SessionWorkingStatus
+      working={controller.working}
+      startedAt={controller.startedAt}
+      tokens={controller.tokens}
+      codium={controller.codium}
+      runningTasks={runningTasks}
+      computer={computer}
+      phrase={() =>
+        controller.phrase() ?? (signature() && !computer() ? language.t("ui.sessionTurn.status.thinking") : undefined)
+      }
+    />
+  )
+  // Signature keeps the box under a permission ask, as the board draws it; a question still takes its place.
+  const boxed = () => signature() && !!controller.state.permissionRequest() && !controller.state.questionRequest()
+  const project = () => {
+    const current = sync().project
+    return current ? displayName(current) : getFilename(sdk().directory) || sdk().directory
+  }
 
   return (
     <div
@@ -59,15 +87,11 @@ export function SessionComposerRegion(props: {
           "md:max-w-200 md:mx-auto 2xl:max-w-[1000px]": controller.centered(),
         }}
       >
-        <SessionWorkingStatus
-          working={controller.working}
-          startedAt={controller.startedAt}
-          tokens={controller.tokens}
-          codium={controller.codium}
-          runningTasks={runningTasks}
-          computer={computer}
-          phrase={controller.phrase}
-        />
+        <Show when={signature()} fallback={status()}>
+          <Show when={controller.working()}>
+            <SignatureWorkLine>{status()}</SignatureWorkLine>
+          </Show>
+        </Show>
 
         <Show when={controller.state.questionRequest()} keyed>
           {(request) => (
@@ -83,21 +107,39 @@ export function SessionComposerRegion(props: {
         </Show>
 
         <Show when={controller.state.permissionRequest()?.id} keyed>
-          {(requestID) => (
-            <div>
-              <SessionPermissionDock
-                request={controller.state.permissionRequest()!}
-                responding={controller.state.permissionResponding()}
-                onDecide={(response) => {
-                  controller.onResponseSubmit()
-                  return controller.state.decide(response, requestID)
-                }}
-              />
-            </div>
-          )}
+          {(requestID) => {
+            const request = () => controller.state.permissionRequest()!
+            const decide = (response: "once" | "always" | "reject") => {
+              controller.onResponseSubmit()
+              return controller.state.decide(response, requestID)
+            }
+            return (
+              // Under the Signature shell a command ask is the board's dock; every other ask keeps today's.
+              <Show
+                when={signature() && request().permission === "bash"}
+                fallback={
+                  <div>
+                    <SessionPermissionDock
+                      request={request()}
+                      responding={controller.state.permissionResponding()}
+                      onDecide={decide}
+                    />
+                  </div>
+                }
+              >
+                <SignatureCommandDock
+                  request={request()}
+                  project={project()}
+                  responding={controller.state.permissionResponding()}
+                  always={canAlwaysAllowPermission(request().permission, request().always)}
+                  onDecide={(response) => void decide(response)}
+                />
+              </Show>
+            )
+          }}
         </Show>
 
-        <Show when={controller.showComposer()}>
+        <Show when={controller.showComposer() || boxed()}>
           <Show when={controller.dock()}>
             <div
               classList={{
@@ -149,7 +191,7 @@ export function SessionComposerRegion(props: {
               {(revert) => (
                 <div
                   style={{
-                    "margin-top": `${-36 * controller.dockProgress()}px`,
+                    "margin-top": signature() ? undefined : `${-36 * controller.dockProgress()}px`,
                   }}
                 >
                   <SessionRevertDock
@@ -162,11 +204,13 @@ export function SessionComposerRegion(props: {
               )}
             </Show>
             <div
+              // The old shell tucks the docks above under the box. Signature stacks them, and its popover hangs from
+              // the whole column, so this wrapper neither lifts nor positions.
               classList={{
-                "relative z-[70]": true,
+                "relative z-[70]": !signature(),
               }}
               style={{
-                "margin-top": `${-controller.lift()}px`,
+                "margin-top": signature() ? undefined : `${-controller.lift()}px`,
               }}
             >
               <Show when={controller.interrupted()} keyed>
@@ -192,34 +236,45 @@ export function SessionComposerRegion(props: {
               </Show>
               <Show
                 when={controller.child()}
-                fallback={<Show when={controller.state.promptAllowed()}>{props.promptInput}</Show>}
+                fallback={<Show when={controller.state.promptAllowed() || boxed()}>{props.promptInput}</Show>}
               >
-                <div
-                  ref={controller.setPromptRef}
-                  data-component="session-child-notice"
-                  class="w-full rounded-[12px] border border-border-weak-base bg-background-base p-3 text-16-regular text-text-weak"
+                <Show
+                  when={!signature()}
+                  fallback={
+                    <SignatureChildNotice
+                      ref={controller.setPromptRef}
+                      onTalk={backgroundTasks ? controller.talkToChild : undefined}
+                      onBack={controller.parentID() ? controller.openParent : undefined}
+                    />
+                  }
                 >
-                  <span>{language.t("session.child.notice")} </span>
-                  <Show when={backgroundTasks}>
-                    <button
-                      type="button"
-                      class="text-text-base transition-colors hover:text-text-strong"
-                      onClick={controller.talkToChild}
-                    >
-                      {language.t("session.child.talk")}
-                    </button>
-                    <span aria-hidden="true"> · </span>
-                  </Show>
-                  <Show when={controller.parentID()}>
-                    <button
-                      type="button"
-                      class="text-text-base transition-colors hover:text-text-strong"
-                      onClick={controller.openParent}
-                    >
-                      {language.t("session.child.backToParent")}
-                    </button>
-                  </Show>
-                </div>
+                  <div
+                    ref={controller.setPromptRef}
+                    data-component="session-child-notice"
+                    class="w-full rounded-[12px] border border-border-weak-base bg-background-base p-3 text-16-regular text-text-weak"
+                  >
+                    <span>{language.t("session.child.notice")} </span>
+                    <Show when={backgroundTasks}>
+                      <button
+                        type="button"
+                        class="text-text-base transition-colors hover:text-text-strong"
+                        onClick={controller.talkToChild}
+                      >
+                        {language.t("session.child.talk")}
+                      </button>
+                      <span aria-hidden="true"> · </span>
+                    </Show>
+                    <Show when={controller.parentID()}>
+                      <button
+                        type="button"
+                        class="text-text-base transition-colors hover:text-text-strong"
+                        onClick={controller.openParent}
+                      >
+                        {language.t("session.child.backToParent")}
+                      </button>
+                    </Show>
+                  </div>
+                </Show>
               </Show>
             </div>
           </Show>

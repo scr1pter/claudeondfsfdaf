@@ -1,0 +1,690 @@
+/*
+ * The composer dock in the Signature shell (FRAME 7 and 9, BLEND 4.3 to 4.6): the column the stack sits in, the work
+ * line, the permission dock, the box with its buttons, the "/" and "@" popover, the stop menu and the subagent
+ * notice. The chips row under the box is chips.css. Every selector starts with html[data-shell="signature"], so the
+ * old shell never sees a rule from here.
+ */
+
+/* ---- The column ---- */
+
+/* The old shell keeps a transparent 1 px border on the conversation column, which puts everything centred in the
+   stage half a pixel left of the board. */
+html[data-shell="signature"] [data-vector-session-conversation] {
+  border-right-width: 0;
+}
+
+/* The stack is one column, as wide as the stage allows up to --vxs-composer-width. The popover hangs from it, so it
+   sits above every dock. */
+html[data-shell="signature"] [data-component="session-prompt-dock"] {
+  --vxs-composer-width: 720px;
+}
+
+html[data-shell="signature"] [data-component="session-composer-region"] {
+  position: relative;
+}
+
+/* On its own (New session) the composer is what the popover hangs from. */
+html[data-shell="signature"] [data-vxs-prompt] {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-component="session-composer-region"] [data-vxs-prompt] {
+  position: static;
+}
+
+/*
+ * The legacy v2 sheets set `* { text-rendering: geometricPrecision }`, which draws small text a pixel higher than
+ * the boards do. These surfaces go back to the default; the universal rule has no specificity.
+ */
+html[data-shell="signature"] [data-vxs-composer],
+html[data-shell="signature"] [data-vxs-composer] * {
+  text-rendering: auto;
+}
+
+/* ---- The work line ---- */
+
+html[data-shell="signature"] [data-vxs-composer="work"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 0 4px 2px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="work"] [data-slot="orbit"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-composer="work"] > [role="status"] {
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---- The permission dock ---- */
+
+html[data-shell="signature"] [data-vxs-composer="permission"] {
+  margin-bottom: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+  background: var(--vxs-raised);
+  box-shadow: var(--vxs-raised-highlight);
+  font-family: var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="head"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="hint"] {
+  margin: 4px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="project"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="command"] {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-code);
+  font: 400 12px/18px var(--vxs-font-mono);
+  color: var(--vxs-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="actions"] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* ---- The subagent notice ---- */
+
+html[data-shell="signature"] [data-vxs-composer="child"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+  letter-spacing: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="child"] [data-slot="text"] {
+  flex: 1 1 260px;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="child"] [data-component="vxs-button"][data-kind="secondary"] {
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="child"] [data-component="vxs-button"][data-kind="ghost"] {
+  padding: 0 8px;
+}
+
+/* ---- The box ---- */
+
+html[data-shell="signature"] [data-vxs-composer="box"] {
+  position: relative;
+  display: flex;
+  flex-flow: row wrap;
+  align-items: flex-end;
+  column-gap: 2px;
+  row-gap: 0;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px;
+  font-family: var(--vxs-font-ui);
+  letter-spacing: 0;
+  transition: border-color 120ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="above"] {
+  order: 0;
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 0 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="above"]:not(:has(*)),
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="research"]:not(:has(*)),
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tools"]:not(:has(*)) {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tools"] {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* Attach: the only tooltip that is a child of the box itself. */
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-component="vxs-tooltip-trigger"] {
+  order: 1;
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="editor"] {
+  position: relative;
+  order: 2;
+  flex: 1 1 0px;
+  align-self: stretch;
+  min-width: 0;
+  cursor: text;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="research"] {
+  order: 4;
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 8px 0 0 4px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="end"] {
+  order: 3;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* While dictating the pill takes room from the editor, as it does on the board. */
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="end"][data-dictating] {
+  flex: 1 1 272px;
+}
+
+/* New session: the editor across the top, then a bar with attach on the left and the buttons on the right. */
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] {
+  align-items: center;
+  row-gap: 6px;
+  padding: 0 10px 10px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] > [data-slot="above"] {
+  padding: 14px 6px 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] > [data-component="vxs-tooltip-trigger"] {
+  order: 3;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] > [data-slot="editor"] {
+  order: 1;
+  flex: 0 0 calc(100% + 20px);
+  margin: 0 -10px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] > [data-slot="research"] {
+  order: 2;
+  padding: 0 6px 2px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="spacer"] {
+  order: 5;
+  flex: 1;
+  min-width: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] > [data-slot="end"] {
+  order: 6;
+}
+
+/* The editor grows with its text up to 280 px, then scrolls. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="scroll"] {
+  position: relative;
+  max-height: 280px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"],
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"] {
+  box-sizing: border-box;
+  padding: 3px 4px;
+  font-family: var(--vxs-font-ui);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] {
+  width: 100%;
+  min-height: 28px;
+  outline: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: auto;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"]::before {
+  content: attr(data-placeholder);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"][hidden] {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] [data-component="prompt-input"],
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] [data-slot="placeholder"] {
+  padding: 16px 16px 8px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] [data-component="prompt-input"] {
+  min-height: 66px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"][data-terminal] [data-component="prompt-input"],
+html[data-shell="signature"] [data-vxs-composer="box"][data-terminal] [data-slot="placeholder"] {
+  font-family: var(--vxs-font-mono);
+}
+
+/* A mention in the text: a file in the accent, an agent in the board's blue. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-type="file"] {
+  color: var(--vxs-accent-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-type="agent"] {
+  color: #a9b7f2;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] [data-type="computer"] {
+  color: var(--vxs-accent-text);
+}
+
+/* The drop overlay covers the box and keeps its corners. */
+html[data-shell="signature"] [data-vxs-composer="box"] > .absolute.inset-0 {
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--vxs-raised) 92%, transparent);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="hint"] {
+  flex: none;
+  align-self: center;
+  padding: 0 6px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+  white-space: nowrap;
+}
+
+/* Send, Queue, Stop and Run: one 28 px square. Its fills are in the base block below. */
+html[data-shell="signature"] [data-component="vxs-send"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin: 0 0 0 2px;
+  padding: 0;
+  box-sizing: border-box;
+  cursor: default;
+  transition: background-color 120ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-component="vxs-send"]:not(:disabled):hover {
+  filter: brightness(1.1);
+}
+
+html[data-shell="signature"] [data-component="vxs-send"]:not(:disabled):active {
+  transform: translateY(0.5px) scale(0.98);
+}
+
+html[data-shell="signature"] [data-component="vxs-send"] [data-slot="square"] {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--vxs-main);
+}
+
+/* The stop menu's chevron keeps the icon colour while its menu is open; only the fill says so. */
+html[data-shell="signature"]
+  [data-vxs-composer="box"]
+  [data-action="prompt-stop-menu"][aria-expanded="true"]:not(:hover) {
+  color: var(--vxs-icon);
+}
+
+/* The dictation pill. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] {
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  gap: 8px;
+  min-width: 160px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 14px;
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="record"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--vxs-failed);
+  box-shadow: 0 0 0 4px rgba(232, 119, 125, 0.18);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="wave"] {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  height: 14px;
+  overflow: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="wave"] > span {
+  flex: none;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--vxs-text-2);
+  transform-origin: center;
+  animation: vxs-composer-wave 900ms ease-in-out infinite;
+}
+
+@keyframes vxs-composer-wave {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="time"] {
+  flex: none;
+  font: 600 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] > [data-slot="stop"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: rgba(255, 255, 255, 0.09);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] > [data-slot="stop"] > span {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--vxs-text);
+}
+
+/* ---- The stop menu: the board's rows are 10 px on both sides, with the count in 12/16 ---- */
+
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-composer="stop"] [data-vxs="menu-item"] {
+  padding: 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-composer="stop"] [data-vxs="menu-item"] [data-part="meta"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+
+/* ---- The "/" and "@" popover: above the whole stack, as wide as the column ---- */
+
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-composer="popover"] {
+  position: absolute;
+  z-index: 70;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 8px);
+  max-height: 320px;
+  overflow-y: auto;
+  transform-origin: bottom center;
+  letter-spacing: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"][aria-selected="true"] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] > [role="option"]:disabled {
+  opacity: 0.5;
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="name"] {
+  flex: none;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="about"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="badge"] {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 6px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="key"] {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="empty"] {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/*
+ * Where the old shell has to be outranked. It sizes the dock and paints the composer with !important rules, some in
+ * `@layer components` (index.css) and some unlayered (vector-premium.css); only an !important in an earlier layer
+ * beats both, so these sit in `@layer base`, as ui's base-overrides.css does. Nothing here is more than the old
+ * rules force.
+ */
+@layer base {
+  html[data-shell="signature"] [data-component="session-prompt-dock"] {
+    max-width: none !important;
+    padding: 0 32px 16px !important;
+  }
+  html[data-shell="signature"] [data-component="session-prompt-dock"] > [data-component="session-composer-region"] {
+    width: 100% !important;
+    max-width: var(--vxs-composer-width) !important;
+    margin: 0 auto !important;
+  }
+
+  html[data-shell="signature"] [data-vxs-composer="box"] {
+    min-height: 48px !important;
+    overflow: visible !important;
+    border: 1px solid var(--vxs-raised-border) !important;
+    border-radius: 14px !important;
+    outline: 0 !important;
+    background: var(--vxs-raised) !important;
+    box-shadow: var(--vxs-raised-highlight), var(--vxs-shadow-composer) !important;
+    filter: none !important;
+    backdrop-filter: none !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] {
+    min-height: 112px !important;
+    border-radius: 16px !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"]:focus-within {
+    border-color: rgba(182, 159, 247, 0.45) !important;
+    box-shadow: var(--vxs-raised-highlight), var(--vxs-shadow-composer) !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"][data-dragging] {
+    border-style: dashed !important;
+    border-color: var(--vxs-accent-text) !important;
+  }
+
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] {
+    font-size: 14px !important;
+    line-height: 22px !important;
+    color: var(--vxs-text) !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="placeholder"] {
+    font-size: 14px !important;
+    line-height: 22px !important;
+    color: var(--vxs-text-3) !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] [data-component="prompt-input"],
+  html[data-shell="signature"] [data-vxs-composer="box"][data-layout="stacked"] [data-slot="placeholder"] {
+    font-size: 15px !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"][data-terminal] [data-component="prompt-input"],
+  html[data-shell="signature"] [data-vxs-composer="box"][data-terminal] [data-slot="placeholder"] {
+    font-size: 13px !important;
+  }
+
+  /* The old shell squares every button in the composer at 5 px. */
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-component="vxs-icon-button"] {
+    border-radius: 7px !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] > [data-slot="stop"] {
+    border-radius: 50% !important;
+  }
+
+  html[data-shell="signature"] [data-component="vxs-send"] {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 0 !important;
+    border: 1px solid var(--vxs-hairline-strong) !important;
+    border-radius: 8px !important;
+    background: var(--vxs-accent-strong) !important;
+    box-shadow: none !important;
+    color: #ffffff !important;
+    opacity: 1 !important;
+  }
+  html[data-shell="signature"] [data-component="vxs-send"][data-kind="stop"] {
+    background: var(--vxs-text) !important;
+    color: var(--vxs-main) !important;
+  }
+  html[data-shell="signature"] [data-component="vxs-send"]:disabled {
+    background: var(--vxs-row-pressed) !important;
+    color: var(--vxs-text-disabled) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-composer="box"],
+  html[data-shell="signature"] [data-component="vxs-send"] {
+    transition: none;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="wave"] > span {
+    animation: none;
+  }
+  html[data-shell="signature"] [data-component="vxs-send"]:not(:disabled):active {
+    transform: none;
+  }
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-composer="box"] [data-slot="wave"] > span {
+  animation: none;
+}
