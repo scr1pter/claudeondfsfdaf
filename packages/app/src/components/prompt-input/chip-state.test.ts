@@ -1,0 +1,170 @@
+import { describe, expect, test } from "bun:test"
+import type { Message } from "@vectordevai/sdk/v2/client"
+import {
+  COMPOSER_MODES,
+  EFFORT_ORDER,
+  chosenSpeed,
+  composerModeOf,
+  composerModeTarget,
+  createComposerMode,
+  createEffort,
+  draftBlank,
+  effortFill,
+  effortIndex,
+  effortProgress,
+  effortSegments,
+  effortValueAt,
+  effortVariants,
+  sendAction,
+} from "./chip-state"
+
+describe("access mode", () => {
+  test("plan mode wins over full access", () => {
+    expect(composerModeOf(false, false)).toBe("manual")
+    expect(composerModeOf(false, true)).toBe("full")
+    expect(composerModeOf(true, false)).toBe("plan")
+    expect(composerModeOf(true, true)).toBe("plan")
+  })
+
+  test("every mode maps back to itself", () => {
+    for (const mode of COMPOSER_MODES) {
+      const target = composerModeTarget(mode.id)
+      expect(composerModeOf(target.plan, target.accepting)).toBe(mode.id)
+    }
+  })
+
+  // The two real switches, as the composer hands them over.
+  const switches = (start: { plan: boolean; accepting: boolean }) => {
+    const state = { ...start, calls: [] as string[] }
+    const mode = createComposerMode({
+      plan: () => state.plan,
+      setPlan: (enabled) => {
+        state.plan = enabled
+        state.calls.push(`plan ${enabled}`)
+      },
+      accepting: () => state.accepting,
+      toggleAccepting: () => {
+        state.accepting = !state.accepting
+        state.calls.push("toggle")
+      },
+    })
+    return { state, mode }
+  }
+
+  test("Plan leaves full access before it turns plan mode on", () => {
+    const { state, mode } = switches({ plan: false, accepting: true })
+    mode.set("plan")
+    expect(state.calls).toEqual(["toggle", "plan true"])
+    expect(state).toMatchObject({ plan: true, accepting: false })
+  })
+
+  test("Full access leaves plan mode before it turns auto-accept on", () => {
+    const { state, mode } = switches({ plan: true, accepting: false })
+    mode.set("full")
+    expect(state.calls).toEqual(["plan false", "toggle"])
+    expect(state).toMatchObject({ plan: false, accepting: true })
+  })
+
+  test("Manual turns both off and never toggles what is already off", () => {
+    const { state, mode } = switches({ plan: false, accepting: false })
+    mode.set("manual")
+    expect(state.calls).toEqual(["plan false"])
+    expect(state).toMatchObject({ plan: false, accepting: false })
+  })
+})
+
+describe("effort", () => {
+  const list = ["low", "medium", "high", "max"]
+
+  test("the slider keeps today's order, with the default first", () => {
+    const variants = effortVariants(list)
+    expect(variants).toEqual(["default", "low", "medium", "high", "max"])
+    expect(effortIndex(variants, undefined)).toBe(0)
+    expect(effortIndex(variants, "high")).toBe(3)
+    expect(effortIndex(variants, "gone")).toBe(0)
+    expect(effortProgress(variants, 2)).toBe(50)
+    expect(effortFill(variants, 0)).toBe(20)
+    expect(effortFill(variants, 4)).toBe(100)
+    expect(effortValueAt(variants, 0)).toBeUndefined()
+    expect(effortValueAt(variants, 2)).toBe("medium")
+    expect(effortValueAt(variants, 99)).toBe("max")
+  })
+
+  test("the segments run in board order, mapped by label", () => {
+    const segments = effortSegments(list, "medium")
+    expect(segments.map((segment) => segment.label)).toEqual([...EFFORT_ORDER])
+    expect(segments.map((segment) => segment.value)).toEqual(["low", undefined, "medium", "high", "max"])
+    // What `select` takes is the place in the slider's list, so a segment and the slider write the same variant.
+    expect(segments.map((segment) => segment.index)).toEqual([1, 0, 2, 3, 4])
+    expect(segments.map((segment) => segment.checked)).toEqual([false, false, true, false, false])
+    expect(segments.map((segment) => segment.lit)).toEqual([true, true, true, false, false])
+  })
+
+  test("the default level is the second segment, and Max lights them all", () => {
+    expect(effortSegments(list, undefined).map((segment) => segment.lit)).toEqual([true, true, false, false, false])
+    expect(effortSegments(list, "max").every((segment) => segment.lit)).toBe(true)
+  })
+
+  test("variants that share a label make one segment, and levels the model lacks are left out", () => {
+    expect(effortSegments(["minimal", "low", "xhigh"], "xhigh").map((segment) => segment.label)).toEqual([
+      "Light",
+      "Default",
+      "Max",
+    ])
+  })
+
+  test("a segment click writes the variant its label stands for", () => {
+    const state = { current: "medium" as string | undefined }
+    const effort = createEffort({
+      list: () => list,
+      current: () => state.current,
+      set: (value) => {
+        state.current = value
+      },
+    })
+    const segments = effortSegments(list, state.current)
+    effort.select(segments.find((segment) => segment.label === "Max")!.index)
+    expect(state.current).toBe("max")
+    effort.select(segments.find((segment) => segment.label === "Default")!.index)
+    expect(state.current).toBeUndefined()
+    effort.select(segments.find((segment) => segment.label === "Light")!.index)
+    expect(state.current).toBe("low")
+  })
+})
+
+describe("speed", () => {
+  const research = [{ role: "user", agent: "research" }] as unknown as Message[]
+
+  test("a pick wins, then the session's sticky research, then what the repository remembers", () => {
+    const base = { sessionID: undefined, messages: [], remembered: undefined, hosted: false }
+    expect(chosenSpeed({ ...base, picked: undefined })).toBe("normal")
+    expect(chosenSpeed({ ...base, picked: "quick" })).toBe("quick")
+    expect(chosenSpeed({ ...base, picked: undefined, remembered: "research" })).toBe("research")
+    expect(chosenSpeed({ ...base, picked: undefined, sessionID: "ses_1", messages: research })).toBe("research")
+    // A session never reads the repository's remembered mode.
+    expect(chosenSpeed({ ...base, picked: undefined, sessionID: "ses_1", remembered: "research" })).toBe("normal")
+  })
+
+  test("Fast is sent as Normal on a model someone hosts", () => {
+    const base = { sessionID: undefined, messages: [], remembered: undefined }
+    expect(chosenSpeed({ ...base, picked: "fast", hosted: true })).toBe("normal")
+    expect(chosenSpeed({ ...base, picked: "fast", hosted: false })).toBe("fast")
+  })
+})
+
+describe("send, queue, stop", () => {
+  test("a draft is blank only with no text, image or comment", () => {
+    expect(draftBlank({ text: "  \n", images: 0, comments: 0 })).toBe(true)
+    expect(draftBlank({ text: "", images: 1, comments: 0 })).toBe(false)
+    expect(draftBlank({ text: "", images: 0, comments: 1 })).toBe(false)
+    expect(draftBlank({ text: "go", images: 0, comments: 0 })).toBe(false)
+  })
+
+  test("the button stops on an empty draft while working, and queues or sends otherwise", () => {
+    expect(sendAction({ working: true, blank: true, queues: false })).toBe("stop")
+    expect(sendAction({ working: true, blank: false, queues: true })).toBe("queue")
+    expect(sendAction({ working: true, blank: false, queues: false })).toBe("send")
+    expect(sendAction({ working: false, blank: false, queues: true })).toBe("send")
+    expect(sendAction({ working: false, blank: true, queues: false })).toBe("send")
+  })
+})

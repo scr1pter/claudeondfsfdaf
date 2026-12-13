@@ -70,7 +70,8 @@ const states: BoardStates = {
     },
     pickers: { below: {}, inside: tweak("pickers", "inside") },
     attach: { left: {}, right: tweak("attach", "right") },
-    effort: { true: {}, false: tweak("effort", false) },
+    // The models carry no effort levels, so the chip is not shown (base scenario).
+    effort: { true: {}, false: { scenarioOptions: { effort: false } } },
     active: { purple: {}, neutral: tweak("active", "neutral") },
     founding: { false: {}, true: tweak("founding", true) },
     // Glass is the "Translucent sidebar" switch (board-index 24): 50 is on, 0 is off. Other values are not checked.

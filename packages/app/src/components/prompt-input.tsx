@@ -98,6 +98,10 @@ import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { FreeModelStart } from "./prompt-input/free-model-start"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
+import { createComposerMode, createEffort, createSendState, createSpeed } from "./prompt-input/chip-state"
+import { useSignature } from "@/signature/flag"
+import { SignatureChipRow } from "@/signature/composer/chip-row"
+import { SignatureWhere } from "@/signature/composer/where-chips"
 import { showToast } from "@/utils/toast"
 import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
 import { DictationIndicator } from "@/components/dictation-indicator"
@@ -117,15 +121,9 @@ import {
   PLACEHOLDER as RESEARCH_PLACEHOLDER,
   PREVIEW,
   SCOPES,
-  browserStorage,
   capLabel,
-  modesFor,
   hasResearch,
-  rememberMode,
-  rememberedMode,
   scopeLabel,
-  sendMode,
-  stickyMode,
   type Depth,
   type Mode,
 } from "@/features/research/research-model"
@@ -234,6 +232,10 @@ export interface PromptInputProps {
   onAbort?: () => void
   onSubmit?: () => void
   toolbar?: JSX.Element
+  /** Signature: the chips row's where group (host, project, branch). Left out, the composer shows its own. */
+  where?: JSX.Element
+  /** Signature: no where group, for a composer that sits where the host and project are already named. */
+  compact?: boolean
   /**
    * A prompt handed to this composer to send as soon as models and agents have
    * loaded. It is sent only while the composer still holds exactly this text.
@@ -289,6 +291,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const platform = usePlatform()
   // The cloud computer (WP A56): "Run on my cloud computer" and the bar that says Vector is using it.
   const cloudComputer = useHostedComputer(() => props.controls.session.id)
+  const signature = useSignature()
   const tabs = () => props.controls.session.tabs
   let editorRef!: HTMLDivElement
   let fileInputRef: HTMLInputElement | undefined
@@ -448,24 +451,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (store.mode === "shell") return 0
     return prompt.context.items().filter((item) => !!item.comment?.trim()).length
   })
-  const blank = createMemo(() => {
-    const text = prompt
-      .current()
-      .map((part) => ("content" in part ? part.content : ""))
-      .join("")
-    return text.trim().length === 0 && imageAttachments().length === 0 && commentCount() === 0
-  })
-  const stopping = createMemo(() => working() && blank())
   // While the agent is busy, Enter either steers the running turn or queues the message; slash commands and shell input
-  // always queue. Surface which one Enter does as "Send" or "Queue".
-  const queueing = createMemo(() => {
-    if (!working() || blank()) return false
-    const text = prompt
-      .current()
-      .map((part) => ("content" in part ? part.content : ""))
-      .join("")
-    const command = store.mode === "shell" || isCommand(text, sync().data.command)
-    return queues(props.shouldQueue, { alternate: false, command })
+  // always queue. `send` says which one Enter does ("Send" or "Queue"), and when the button stops the turn instead.
+  const send = createSendState({
+    working,
+    text: () =>
+      prompt
+        .current()
+        .map((part) => ("content" in part ? part.content : ""))
+        .join(""),
+    images: () => imageAttachments().length,
+    comments: commentCount,
+    queues: (text) =>
+      queues(props.shouldQueue, {
+        alternate: false,
+        command: store.mode === "shell" || isCommand(text, sync().data.command),
+      }),
   })
   // The live background helpers under the root session: the Stop menu's "Stop including helpers (N)" and the toast after
   // a main-only Stop. A subagent's own page shows none; workspace tasks are never counted.
@@ -497,7 +498,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     return { promote: () => (tasks.rootID() === id ? tasks.promote(movable) : Promise.resolve(false)) }
   })
   const tip = () => {
-    if (stopping()) {
+    if (send.stopping()) {
       return (
         <div class="flex items-center gap-2">
           <span>{language.t("prompt.action.stop")}</span>
@@ -508,7 +509,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
     return (
       <div class="flex items-center gap-2">
-        <span>{language.t(queueing() ? "prompt.action.queue" : "prompt.action.send")}</span>
+        <span>{language.t(send.queueing() ? "prompt.action.queue" : "prompt.action.send")}</span>
         <Icon name="enter" size="small" class="text-icon-base" />
       </div>
     )
@@ -683,46 +684,22 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const suggest = createMemo(() => !hasUserPrompt())
 
-  // The mode is per session. Deep research is sticky: a session whose latest request went to the research agent stays
-  // in it, and a new session starts in it when it was the last mode picked in this repository. Normal, Quick and Fast
-  // last until the composer changes session, as before.
-  const [pickedModes, setPickedModes] = createStore<Record<string, Mode>>({})
-  const modeKey = () => props.controls.session.id ?? `new:${sdk().directory}`
   // Vector Local as the engine holds it, for the pill, the Mode menu and the image check on send.
   const localMode = useLocalStatus()
   // Where the engine says the selected model's requests go: on a server someone hosts (this computer, the user's network
   // or the Vector Local list) Fast is hidden, and a research cap is a step count only when the engine counts the
   // model's steps as having no per-token price.
   const hosted = createMemo(() => props.controls.model.selection.hosted())
-  const modes = createMemo(() => modesFor(hosted() !== undefined, hasResearch(sync().data.agent)))
   const sessionTitle = (id: string) => sync().data.session.find((item) => item.id === id)?.title
-  const executionMode = createMemo<Mode>(() => {
-    const chosen = (() => {
-      const picked = pickedModes[modeKey()]
-      if (picked) return picked
-      const id = props.controls.session.id
-      if (id) return stickyMode(sync().data.message?.[id] ?? []) ?? "normal"
-      return rememberedMode(browserStorage(), sdk().directory) ?? "normal"
-    })()
-    return sendMode(chosen, hosted() !== undefined)
+  // The speed (Normal, Quick, Fast, Deep research) is per session; see createSpeed for what is remembered.
+  const speed = createSpeed({
+    sessionID: () => props.controls.session.id,
+    directory: () => sdk().directory,
+    hosted: () => hosted() !== undefined,
+    research: () => hasResearch(sync().data.agent),
+    messages: (id) => sync().data.message?.[id] ?? [],
+    shell: () => store.mode === "shell",
   })
-  const setExecutionMode = (mode: Mode) => {
-    setPickedModes(modeKey(), mode)
-    rememberMode(browserStorage(), sdk().directory, mode)
-  }
-  // The first message of a new session gives this composer its session: the mode picked for it stays.
-  createEffect(
-    on(
-      () => props.controls.session.id,
-      (id, previous) => {
-        if (!id || previous !== undefined) return
-        const picked = pickedModes[`new:${sdk().directory}`]
-        if (picked && !pickedModes[id]) setPickedModes(id, picked)
-      },
-      { defer: true },
-    ),
-  )
-  const researching = createMemo(() => executionMode() === "research" && store.mode !== "shell")
   const [researchDepth, setResearchDepth] = createSignal<Depth>("auto")
   const [researchScope, setResearchScope] = createSignal<Research.Scope>("web+brain")
   const researchCap = createMemo(() =>
@@ -735,7 +712,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     }),
   )
   const placeholder = createMemo(() =>
-    store.mode !== "shell" && executionMode() === "research" && !commentCount()
+    store.mode !== "shell" && speed.value() === "research" && !commentCount()
       ? RESEARCH_PLACEHOLDER
       : promptPlaceholder({
           mode: store.mode,
@@ -1496,7 +1473,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     onProse: (text) => setPasted({ text, name: pasteName(text), busy: false }),
   })
   createEffect(() => {
-    if (blank()) setPasted(undefined)
+    if (send.blank()) setPasted(undefined)
   })
   // What the user pastes is someone else's words (an email, a log), so the message marks where it sits and Vector never
   // learns from it.
@@ -1594,78 +1571,26 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     />
   )
 
-  const variants = createMemo(() => ["default", ...props.controls.model.selection.variant.list()])
-  const effortIndex = createMemo(() => {
-    const current = props.controls.model.selection.variant.current() ?? "default"
-    const index = variants().indexOf(current)
-    return index < 0 ? 0 : index
-  })
-  const effortProgress = createMemo(() => {
-    const steps = variants().length - 1
-    return steps <= 0 ? 0 : (effortIndex() / steps) * 100
-  })
-  // The lit run covers whole segments: the lowest level is one segment, not an
-  // empty bar, because "low" is a setting rather than the absence of one.
-  const effortFill = createMemo(() => {
-    const total = variants().length
-    return total <= 0 ? 0 : ((effortIndex() + 1) / total) * 100
-  })
-  const selectEffortIndex = (index: number) => {
-    const value = variants()[Math.max(0, Math.min(index, variants().length - 1))]
-    props.controls.model.selection.variant.set(value === "default" ? undefined : value)
-  }
-  const isMaxEffort = createMemo(() => modelVariantLabel(props.controls.model.selection.variant.current()) === "Max")
-  // Check provider variants directly: `variants` also includes the UI-only default option.
-  const showVariantControl = createMemo(() => props.controls.model.selection.variant.list().length > 0)
+  // Effort, the access mode and the menus' open state. The rules live in prompt-input/chip-state.ts, shared with the
+  // Signature chips row.
+  const effort = createEffort(props.controls.model.selection.variant)
   const [executionModeMenuOpen, setExecutionModeMenuOpen] = createSignal(false)
-  const executionModeMeta = createMemo(() => MODES.find((mode) => mode.id === executionMode()) ?? MODES[0])
+  // The approval modes (Manual, Plan, Full access), mapped onto Vector's real state: plan mode and auto-accept.
   const accepting = createMemo(() => {
     const id = props.controls.session.id
     if (!id) return permission.isAutoAcceptingDirectory(sdk().directory)
     return permission.isAutoAccepting(id, sdk().directory)
   })
-
-  // Codex/Claude-style approval MODES, mapped onto Vector's real state:
-  // plan mode + auto-accept (full access). Sits next to the effort control.
-  const setFullAccess = (on: boolean) => {
-    if (accepting() === on) return
-    const id = props.controls.session.id
-    if (id) permission.toggleAutoAccept(id, sdk().directory)
-    else permission.toggleAutoAcceptDirectory(sdk().directory)
-  }
-  const composerMode = createMemo<"manual" | "plan" | "full">(() =>
-    planMode.enabled() ? "plan" : accepting() ? "full" : "manual",
-  )
-  const setComposerMode = (mode: "manual" | "plan" | "full") => {
-    if (mode === "plan") {
-      setFullAccess(false)
-      planMode.setEnabled(true)
-    } else if (mode === "full") {
-      planMode.setEnabled(false)
-      setFullAccess(true)
-    } else {
-      planMode.setEnabled(false)
-      setFullAccess(false)
-    }
-  }
-  const COMPOSER_MODES = [
-    {
-      id: "manual" as const,
-      label: "Manual",
-      description: "Ask before editing files or running commands",
-      dot: "#8a8595",
+  const access = createComposerMode({
+    plan: planMode.enabled,
+    setPlan: planMode.setEnabled,
+    accepting,
+    toggleAccepting: () => {
+      const id = props.controls.session.id
+      if (id) return permission.toggleAutoAccept(id, sdk().directory)
+      permission.toggleAutoAcceptDirectory(sdk().directory)
     },
-    { id: "plan" as const, label: "Plan", description: "Plan and explain only — no file changes", dot: "#9b6cff" },
-    {
-      id: "full" as const,
-      label: "Full access",
-      description: "Edit files, run commands, and use the browser without asking",
-      dot: "#e6a15c",
-    },
-  ]
-  const composerModeMeta = createMemo(
-    () => COMPOSER_MODES.find((mode) => mode.id === composerMode()) ?? COMPOSER_MODES[0],
-  )
+  })
   const [composerModeMenuOpen, setComposerModeMenuOpen] = createSignal(false)
   // Mirrors the submit guard: with no connected provider, a send points here instead of failing.
   const needsModel = createMemo(() => sync().data.provider_loaded && props.controls.model.selection.list().length === 0)
@@ -1700,7 +1625,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       stopScope: settings.general.stopScope,
       helpers,
       foreground,
-      executionMode,
+      executionMode: speed.value,
       researchDepth,
       researchScope,
       llmJudge: settings.general.llmJudge,
@@ -1946,7 +1871,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   const designPlaceholder = () => {
     if (store.mode === "shell") return placeholder()
-    if (executionMode() === "research") return RESEARCH_PLACEHOLDER
+    if (speed.value() === "research") return RESEARCH_PLACEHOLDER
     return "Ask anything, / for commands, @ for context..."
   }
 
@@ -2091,7 +2016,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       </Show>
       <HostedBar computer={cloudComputer} />
       <Switch>
-        <Match when={props.controls.newLayoutDesigns}>
+        <Match when={props.controls.newLayoutDesigns || signature()}>
           <div class="flex flex-col gap-3">
             <DockShellForm
               data-component={newSession() ? "session-new-composer" : "session-composer"}
@@ -2178,7 +2103,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                   </div>
                 </div>
               </div>
-              <Show when={researching()}>
+              <Show when={speed.researching()}>
                 <ResearchChips
                   depth={researchDepth()}
                   scope={researchScope()}
@@ -2201,210 +2126,49 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ComposerAgentControl state={agentControlState()} />
                   </Show>
                   {props.toolbar}
-                  <ComposerModelControl state={modelControlState()} />
-                  <MenuV2
-                    open={composerModeMenuOpen()}
-                    onOpenChange={setComposerModeMenuOpen}
-                    gutter={6}
-                    modal={false}
-                    placement="top-start"
-                  >
-                    <MenuV2.Trigger
-                      as={ButtonV2}
-                      data-action="prompt-mode"
-                      variant="ghost-muted"
-                      size="normal"
-                      class="max-w-[150px] justify-start"
-                    >
-                      <span class="size-1.5 shrink-0 rounded-full" style={{ background: composerModeMeta().dot }} />
-                      <span class="truncate">{composerModeMeta().label}</span>
-                      <span class="-ml-0.5 -mr-1 flex shrink-0">
-                        <Icon name="chevron-down" size="small" />
-                      </span>
-                    </MenuV2.Trigger>
-                    <MenuV2.Portal>
-                      <MenuV2.Content>
-                        <div class="w-[266px] p-1" role="group" aria-label="Mode">
-                          <div class="px-2 pb-1 pt-1 text-[11px] font-medium text-v2-text-text-faint">Mode</div>
-                          {COMPOSER_MODES.map((mode) => (
-                            <button
-                              type="button"
-                              class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
-                              onClick={() => {
-                                setComposerMode(mode.id)
-                                setComposerModeMenuOpen(false)
-                              }}
-                            >
-                              <span class="mt-1 size-2 shrink-0 rounded-full" style={{ background: mode.dot }} />
-                              <span class="min-w-0 flex-1">
-                                <span class="block text-[13px] font-medium text-v2-text-text-base">{mode.label}</span>
-                                <span class="block text-[11px] leading-4 text-v2-text-text-muted">
-                                  {mode.description}
-                                </span>
-                              </span>
-                              <Show when={composerMode() === mode.id}>
-                                <Icon name="check" size="small" class="mt-0.5 shrink-0 text-v2-text-text-accent" />
-                              </Show>
-                            </button>
-                          ))}
-                        </div>
-                      </MenuV2.Content>
-                    </MenuV2.Portal>
-                  </MenuV2>
-                  <Show when={!providersLoading() && store.mode !== "shell" && showVariantControl()}>
-                    <div
-                      data-component="prompt-variant-control"
-                      class="[&_[data-action=prompt-model-variant]]:![font-weight:440]"
-                      classList={{
-                        "animate-in fade-in": providersShouldFadeIn(),
-                      }}
-                    >
-                      <TooltipV2
-                        placement="top"
-                        gutter={4}
-                        value={
-                          <div class="max-w-64">
-                            <div class="font-medium">
-                              {modelVariantLabel(props.controls.model.selection.variant.current())}
-                            </div>
-                            <div class="mt-1 text-v2-text-text-muted">
-                              {modelVariantDescription(props.controls.model.selection.variant.current())}
-                            </div>
-                            <div class="mt-2 flex items-center gap-2">
-                              <span>{language.t("command.model.variant.cycle")}</span>
-                              <KeybindV2 keys={command.keybindParts("model.variant.cycle")} variant="neutral" />
-                            </div>
-                          </div>
-                        }
-                      >
-                        <MenuV2
-                          gutter={6}
-                          modal={false}
-                          placement="top-start"
-                          onOpenChange={(open) => setStore("variantOpen", open)}
-                        >
-                          <MenuV2.Trigger
-                            as={ButtonV2}
-                            data-action="prompt-model-variant"
-                            variant="ghost-muted"
-                            size="normal"
-                            class="max-w-[160px] justify-start capitalize"
-                            classList={{
-                              "!text-[#c9b2ff] [text-shadow:0_0_14px_rgba(155,108,255,0.7)]": isMaxEffort(),
-                            }}
-                            style={control()}
-                          >
-                            <span class="truncate">
-                              {modelVariantLabel(props.controls.model.selection.variant.current())}
-                            </span>
-                            <span class="-ml-0.5 -mr-1 flex shrink-0">
-                              <Icon name="chevron-down" size="small" />
-                            </span>
-                          </MenuV2.Trigger>
-                          <MenuV2.Portal>
-                            <MenuV2.Content>
-                              <div class="w-[248px] px-3 py-2.5" role="group" aria-label="Model effort">
-                                <div class="flex items-center justify-between pb-2.5">
-                                  <span class="text-xs font-medium text-v2-text-text-base">Effort</span>
-                                  <span
-                                    class="text-xs capitalize text-v2-text-text-muted"
-                                    classList={{ "!text-[#c9b2ff]": isMaxEffort() }}
-                                  >
-                                    {modelVariantLabel(props.controls.model.selection.variant.current())}
-                                  </span>
-                                </div>
-                                <div
-                                  class="vector-effort-track"
-                                  data-max={effortProgress() >= 100 ? "true" : "false"}
-                                  style={`--vector-effort-progress: ${effortProgress()}%; --vector-effort-fill: ${effortFill()}%; --vector-effort-steps: ${Math.max(variants().length, 1)}; --vector-effort-t: ${(effortProgress() / 100).toFixed(3)};`}
-                                >
-                                  <div class="vector-effort-thumb" aria-hidden="true" />
-                                  <input
-                                    class="vector-effort-input"
-                                    type="range"
-                                    min="0"
-                                    max={Math.max(variants().length - 1, 0)}
-                                    step="1"
-                                    value={effortIndex()}
-                                    aria-label="Model effort"
-                                    aria-valuetext={modelVariantLabel(props.controls.model.selection.variant.current())}
-                                    title={`${modelVariantLabel(props.controls.model.selection.variant.current())} — ${modelVariantDescription(props.controls.model.selection.variant.current())}`}
-                                    onInput={(event) => selectEffortIndex(Number(event.currentTarget.value))}
-                                  />
-                                </div>
-                                <div class="flex items-center justify-between pt-2 text-[10px] text-v2-text-text-faint">
-                                  <span>{modelVariantLabel(variants()[0])}</span>
-                                  <span classList={{ "!text-[#c9b2ff]": isMaxEffort() }}>
-                                    {modelVariantLabel(variants()[variants().length - 1])}
-                                  </span>
-                                </div>
-                                <div
-                                  class="mt-2 rounded-lg border border-[color:var(--vx-line)] bg-black/25 px-2.5 py-2 text-[11px] leading-4 text-v2-text-text-muted"
-                                  classList={{ "!border-[#a78bfa]/30 !text-[#d5c8f5]": isMaxEffort() }}
-                                >
-                                  {modelVariantDescription(props.controls.model.selection.variant.current())}
-                                </div>
-                              </div>
-                            </MenuV2.Content>
-                          </MenuV2.Portal>
-                        </MenuV2>
-                      </TooltipV2>
-                    </div>
-                  </Show>
-                  <Show when={store.mode !== "shell"}>
+                  <Show when={!signature()}>
+                    <ComposerModelControl state={modelControlState()} />
                     <MenuV2
-                      open={executionModeMenuOpen()}
-                      onOpenChange={setExecutionModeMenuOpen}
+                      open={composerModeMenuOpen()}
+                      onOpenChange={setComposerModeMenuOpen}
                       gutter={6}
                       modal={false}
                       placement="top-start"
                     >
                       <MenuV2.Trigger
                         as={ButtonV2}
-                        data-action="prompt-execution-mode"
+                        data-action="prompt-mode"
                         variant="ghost-muted"
                         size="normal"
-                        class="justify-start"
-                        classList={{
-                          "max-w-[116px]": executionMode() !== "research",
-                          "max-w-[148px]": executionMode() === "research",
-                          "!text-[#c9b2ff] [text-shadow:0_0_14px_rgba(155,108,255,0.45)]": executionMode() === "fast",
-                          "!text-[#9ce0cf]": executionMode() === "quick",
-                          "!text-[#a9c8ff]": executionMode() === "research",
-                        }}
+                        class="max-w-[150px] justify-start"
                       >
-                        <span class="size-1.5 shrink-0 rounded-full" style={{ background: executionModeMeta().dot }} />
-                        <span class="truncate">{executionModeMeta().label}</span>
+                        <span class="size-1.5 shrink-0 rounded-full" style={{ background: access.meta().dot }} />
+                        <span class="truncate">{access.meta().label}</span>
                         <span class="-ml-0.5 -mr-1 flex shrink-0">
                           <Icon name="chevron-down" size="small" />
                         </span>
                       </MenuV2.Trigger>
                       <MenuV2.Portal>
                         <MenuV2.Content>
-                          <div class="w-[286px] p-1" role="group" aria-label="Mode" data-component="prompt-mode-menu">
+                          <div class="w-[266px] p-1" role="group" aria-label="Mode">
                             <div class="px-2 pb-1 pt-1 text-[11px] font-medium text-v2-text-text-faint">Mode</div>
-                            {modes().map((mode) => (
+                            {access.options.map((mode) => (
                               <button
                                 type="button"
                                 class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
                                 onClick={() => {
-                                  setExecutionMode(mode.id)
-                                  setExecutionModeMenuOpen(false)
+                                  access.set(mode.id)
+                                  setComposerModeMenuOpen(false)
                                 }}
                               >
                                 <span class="mt-1 size-2 shrink-0 rounded-full" style={{ background: mode.dot }} />
                                 <span class="min-w-0 flex-1">
-                                  <span class="flex items-center gap-1.5 text-[13px] font-medium text-v2-text-text-base">
-                                    {mode.label}
-                                    <Show when={mode.preview}>
-                                      <span data-component="research-preview-label">{PREVIEW}</span>
-                                    </Show>
-                                  </span>
+                                  <span class="block text-[13px] font-medium text-v2-text-text-base">{mode.label}</span>
                                   <span class="block text-[11px] leading-4 text-v2-text-text-muted">
                                     {mode.description}
                                   </span>
                                 </span>
-                                <Show when={executionMode() === mode.id}>
+                                <Show when={access.value() === mode.id}>
                                   <Icon name="check" size="small" class="mt-0.5 shrink-0 text-v2-text-text-accent" />
                                 </Show>
                               </button>
@@ -2413,6 +2177,171 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         </MenuV2.Content>
                       </MenuV2.Portal>
                     </MenuV2>
+                    <Show when={!providersLoading() && store.mode !== "shell" && effort.visible()}>
+                      <div
+                        data-component="prompt-variant-control"
+                        class="[&_[data-action=prompt-model-variant]]:![font-weight:440]"
+                        classList={{
+                          "animate-in fade-in": providersShouldFadeIn(),
+                        }}
+                      >
+                        <TooltipV2
+                          placement="top"
+                          gutter={4}
+                          value={
+                            <div class="max-w-64">
+                              <div class="font-medium">
+                                {modelVariantLabel(props.controls.model.selection.variant.current())}
+                              </div>
+                              <div class="mt-1 text-v2-text-text-muted">
+                                {modelVariantDescription(props.controls.model.selection.variant.current())}
+                              </div>
+                              <div class="mt-2 flex items-center gap-2">
+                                <span>{language.t("command.model.variant.cycle")}</span>
+                                <KeybindV2 keys={command.keybindParts("model.variant.cycle")} variant="neutral" />
+                              </div>
+                            </div>
+                          }
+                        >
+                          <MenuV2
+                            gutter={6}
+                            modal={false}
+                            placement="top-start"
+                            onOpenChange={(open) => setStore("variantOpen", open)}
+                          >
+                            <MenuV2.Trigger
+                              as={ButtonV2}
+                              data-action="prompt-model-variant"
+                              variant="ghost-muted"
+                              size="normal"
+                              class="max-w-[160px] justify-start capitalize"
+                              classList={{
+                                "!text-[#c9b2ff] [text-shadow:0_0_14px_rgba(155,108,255,0.7)]": effort.isMax(),
+                              }}
+                              style={control()}
+                            >
+                              <span class="truncate">
+                                {modelVariantLabel(props.controls.model.selection.variant.current())}
+                              </span>
+                              <span class="-ml-0.5 -mr-1 flex shrink-0">
+                                <Icon name="chevron-down" size="small" />
+                              </span>
+                            </MenuV2.Trigger>
+                            <MenuV2.Portal>
+                              <MenuV2.Content>
+                                <div class="w-[248px] px-3 py-2.5" role="group" aria-label="Model effort">
+                                  <div class="flex items-center justify-between pb-2.5">
+                                    <span class="text-xs font-medium text-v2-text-text-base">Effort</span>
+                                    <span
+                                      class="text-xs capitalize text-v2-text-text-muted"
+                                      classList={{ "!text-[#c9b2ff]": effort.isMax() }}
+                                    >
+                                      {modelVariantLabel(props.controls.model.selection.variant.current())}
+                                    </span>
+                                  </div>
+                                  <div
+                                    class="vector-effort-track"
+                                    data-max={effort.progress() >= 100 ? "true" : "false"}
+                                    style={`--vector-effort-progress: ${effort.progress()}%; --vector-effort-fill: ${effort.fill()}%; --vector-effort-steps: ${Math.max(effort.variants().length, 1)}; --vector-effort-t: ${(effort.progress() / 100).toFixed(3)};`}
+                                  >
+                                    <div class="vector-effort-thumb" aria-hidden="true" />
+                                    <input
+                                      class="vector-effort-input"
+                                      type="range"
+                                      min="0"
+                                      max={Math.max(effort.variants().length - 1, 0)}
+                                      step="1"
+                                      value={effort.index()}
+                                      aria-label="Model effort"
+                                      aria-valuetext={modelVariantLabel(
+                                        props.controls.model.selection.variant.current(),
+                                      )}
+                                      title={`${modelVariantLabel(props.controls.model.selection.variant.current())} — ${modelVariantDescription(props.controls.model.selection.variant.current())}`}
+                                      onInput={(event) => effort.select(Number(event.currentTarget.value))}
+                                    />
+                                  </div>
+                                  <div class="flex items-center justify-between pt-2 text-[10px] text-v2-text-text-faint">
+                                    <span>{modelVariantLabel(effort.variants()[0])}</span>
+                                    <span classList={{ "!text-[#c9b2ff]": effort.isMax() }}>
+                                      {modelVariantLabel(effort.variants()[effort.variants().length - 1])}
+                                    </span>
+                                  </div>
+                                  <div
+                                    class="mt-2 rounded-lg border border-[color:var(--vx-line)] bg-black/25 px-2.5 py-2 text-[11px] leading-4 text-v2-text-text-muted"
+                                    classList={{ "!border-[#a78bfa]/30 !text-[#d5c8f5]": effort.isMax() }}
+                                  >
+                                    {modelVariantDescription(props.controls.model.selection.variant.current())}
+                                  </div>
+                                </div>
+                              </MenuV2.Content>
+                            </MenuV2.Portal>
+                          </MenuV2>
+                        </TooltipV2>
+                      </div>
+                    </Show>
+                    <Show when={store.mode !== "shell"}>
+                      <MenuV2
+                        open={executionModeMenuOpen()}
+                        onOpenChange={setExecutionModeMenuOpen}
+                        gutter={6}
+                        modal={false}
+                        placement="top-start"
+                      >
+                        <MenuV2.Trigger
+                          as={ButtonV2}
+                          data-action="prompt-execution-mode"
+                          variant="ghost-muted"
+                          size="normal"
+                          class="justify-start"
+                          classList={{
+                            "max-w-[116px]": speed.value() !== "research",
+                            "max-w-[148px]": speed.value() === "research",
+                            "!text-[#c9b2ff] [text-shadow:0_0_14px_rgba(155,108,255,0.45)]": speed.value() === "fast",
+                            "!text-[#9ce0cf]": speed.value() === "quick",
+                            "!text-[#a9c8ff]": speed.value() === "research",
+                          }}
+                        >
+                          <span class="size-1.5 shrink-0 rounded-full" style={{ background: speed.meta().dot }} />
+                          <span class="truncate">{speed.meta().label}</span>
+                          <span class="-ml-0.5 -mr-1 flex shrink-0">
+                            <Icon name="chevron-down" size="small" />
+                          </span>
+                        </MenuV2.Trigger>
+                        <MenuV2.Portal>
+                          <MenuV2.Content>
+                            <div class="w-[286px] p-1" role="group" aria-label="Mode" data-component="prompt-mode-menu">
+                              <div class="px-2 pb-1 pt-1 text-[11px] font-medium text-v2-text-text-faint">Mode</div>
+                              {speed.modes().map((mode) => (
+                                <button
+                                  type="button"
+                                  class="flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
+                                  onClick={() => {
+                                    speed.set(mode.id)
+                                    setExecutionModeMenuOpen(false)
+                                  }}
+                                >
+                                  <span class="mt-1 size-2 shrink-0 rounded-full" style={{ background: mode.dot }} />
+                                  <span class="min-w-0 flex-1">
+                                    <span class="flex items-center gap-1.5 text-[13px] font-medium text-v2-text-text-base">
+                                      {mode.label}
+                                      <Show when={mode.preview}>
+                                        <span data-component="research-preview-label">{PREVIEW}</span>
+                                      </Show>
+                                    </span>
+                                    <span class="block text-[11px] leading-4 text-v2-text-text-muted">
+                                      {mode.description}
+                                    </span>
+                                  </span>
+                                  <Show when={speed.value() === mode.id}>
+                                    <Icon name="check" size="small" class="mt-0.5 shrink-0 text-v2-text-text-accent" />
+                                  </Show>
+                                </button>
+                              ))}
+                            </div>
+                          </MenuV2.Content>
+                        </MenuV2.Portal>
+                      </MenuV2>
+                    </Show>
                   </Show>
                   <Show when={store.mode !== "shell"}>
                     <LocalStatusPill
@@ -2449,7 +2378,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onStop={() => dictation?.stop()}
                   />
                 </Show>
-                <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                <Show when={!signature()}>
+                  <HostedRunButton computer={cloudComputer} prompt={delegationPromptText} />
+                </Show>
                 <button
                   data-action="prompt-attach"
                   type="button"
@@ -2469,20 +2400,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     />
                   </svg>
                 </button>
-                <Show when={stopping() && helpers().count > 0}>
+                <Show when={send.stopping() && helpers().count > 0}>
                   <StopMenu
                     class="size-9 self-end rounded-[8px] text-v2-icon-icon-muted hover:bg-white/[0.06] hover:text-v2-text-text-base"
                     helpers={helpers().count}
                     onStop={(scope) => void abort(scope)}
                   />
                 </Show>
-                <TooltipV2 class="self-end" placement="top" inactive={!working() && blank()} value={tip()}>
+                <TooltipV2 class="self-end" placement="top" inactive={!working() && send.blank()} value={tip()}>
                   <IconButton
                     data-action="prompt-submit"
                     type="submit"
-                    disabled={!working() && blank()}
+                    disabled={!working() && send.blank()}
                     tabIndex={store.mode === "normal" ? undefined : -1}
-                    icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
+                    icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                     variant="primary"
                     class="ml-1 size-9 shrink-0 self-end rounded-[8px] p-[8px] text-v2-icon-icon-muted shadow-[var(--v2-elevation-button-contrast)] disabled:opacity-50"
                     style={{
@@ -2490,15 +2421,43 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         "linear-gradient(180deg,var(--v2-alpha-light-20) 0%,var(--v2-alpha-light-0) 100%),linear-gradient(90deg,var(--v2-background-bg-contrast) 0%,var(--v2-background-bg-contrast) 100%)",
                     }}
                     aria-label={
-                      stopping()
+                      send.stopping()
                         ? language.t("prompt.action.stop")
-                        : language.t(queueing() ? "prompt.action.queue" : "prompt.action.send")
+                        : language.t(send.queueing() ? "prompt.action.queue" : "prompt.action.send")
                     }
                   />
                 </TooltipV2>
               </div>
             </DockShellForm>
           </div>
+          <Show when={signature()}>
+            <SignatureChipRow
+              model={{
+                name: currentModelName(),
+                title: modelChipTitle(),
+                keys: command.keybind("model.choose"),
+                providerID: props.controls.model.selection.current()?.provider?.id,
+                selection: props.controls.model.selection,
+                loading: providersLoading(),
+                onClose: restoreFocus,
+              }}
+              mode={access}
+              effort={effort}
+              speed={speed}
+              terminal={store.mode === "shell"}
+              compact={props.compact}
+              where={
+                props.where ?? (
+                  <SignatureWhere
+                    newSession={newSession()}
+                    computer={cloudComputer}
+                    prompt={delegationPromptText}
+                    onDone={restoreFocus}
+                  />
+                )
+              }
+            />
+          </Show>
         </Match>
         <Match when>
           <DockShellForm
@@ -2538,7 +2497,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               removeLabel={language.t("prompt.attachment.remove")}
             />
             {rememberChips()}
-            <Show when={researching()}>
+            <Show when={speed.researching()}>
               <ResearchChips
                 depth={researchDepth()}
                 scope={researchScope()}
@@ -2678,26 +2637,26 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                       />
                     </svg>
                   </button>
-                  <Show when={stopping() && helpers().count > 0}>
+                  <Show when={send.stopping() && helpers().count > 0}>
                     <StopMenu
                       class="size-9 rounded-[8px] text-text-muted hover:bg-white/[0.06] hover:text-text-strong"
                       helpers={helpers().count}
                       onStop={(scope) => void abort(scope)}
                     />
                   </Show>
-                  <Tooltip placement="top" inactive={!working() && blank()} value={tip()}>
+                  <Tooltip placement="top" inactive={!working() && send.blank()} value={tip()}>
                     <IconButton
                       data-action="prompt-submit"
                       type="submit"
-                      disabled={!working() && blank()}
+                      disabled={!working() && send.blank()}
                       tabIndex={store.mode === "normal" ? undefined : -1}
-                      icon={stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
+                      icon={send.stopping() ? "stop" : store.mode === "shell" ? "arrow-undo-down" : "arrow-up"}
                       variant="primary"
                       class="ml-1 mr-1 size-9 shrink-0 rounded-[8px]"
                       aria-label={
-                        stopping()
+                        send.stopping()
                           ? language.t("prompt.action.stop")
-                          : language.t(queueing() ? "prompt.action.queue" : "prompt.action.send")
+                          : language.t(send.queueing() ? "prompt.action.queue" : "prompt.action.send")
                       }
                     />
                   </Tooltip>
@@ -2794,7 +2753,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             </Button>
                           </TooltipKeybind>
                         </div>
-                        <Show when={showVariantControl()}>
+                        <Show when={effort.visible()}>
                           <div
                             data-component="prompt-variant-control"
                             classList={{ "animate-in fade-in duration-300": providersShouldFadeIn() }}
@@ -2807,7 +2766,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             >
                               <Select
                                 size="normal"
-                                options={variants()}
+                                options={effort.variants()}
                                 current={props.controls.model.selection.variant.current() ?? "default"}
                                 label={modelVariantLabel}
                                 onSelect={(value) => {
@@ -2823,14 +2782,14 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                             </TooltipKeybind>
                           </div>
                         </Show>
-                        <TooltipV2 placement="top" gutter={4} value={executionModeMeta().description}>
+                        <TooltipV2 placement="top" gutter={4} value={speed.meta().description}>
                           <Select
                             size="normal"
-                            options={modes().map((mode) => mode.id)}
-                            current={executionMode()}
+                            options={speed.modes().map((mode) => mode.id)}
+                            current={speed.value()}
                             label={(value) => MODES.find((mode) => mode.id === value)?.label ?? "Normal"}
                             onSelect={(value) => {
-                              setExecutionMode(value as Mode)
+                              speed.set(value as Mode)
                               restoreFocus()
                             }}
                             class="max-w-[140px] text-text-base"
