@@ -13,6 +13,18 @@ const TWEAKS_KEY = "vector.signature.tweaks.v1"
 // The frame's stores (U07, signature/frame/stores.tsx): Persist.global keys, which the web build keeps in localStorage
 // as "vector.global.dat:<key>" holding JSON. A partial object is merged with the store's defaults.
 const APPEARANCE_KEY = "vector.global.dat:shell.appearance"
+// U08: the board's sample values for sidebar parts with no real feed in a web build (signature/data/sample.ts, dev
+// builds only): the account, the verb counts, the review and cloud rows of the Live strip. The app draws six verbs
+// and this board five (no On-call, FRAME 14 item 1), so below Automations the app's sidebar sits 30 px lower.
+const SAMPLE_KEY = "vector.signature.sample.v1"
+const sample = JSON.stringify({
+  account: { name: "You", plan: "Max" },
+  verbs: { automations: "2:00", vectorscope: 3 },
+  live: [
+    { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
+    { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
+  ],
+})
 const tweak = (name: string, value: unknown): StatePatch => ({
   storage: { [TWEAKS_KEY]: JSON.stringify({ [name]: value }) },
 })
@@ -38,7 +50,7 @@ const states: BoardStates = {
     // 383 px (measured in the rendered board; More and Simulator use a fixed 264). The app's default stays 264 (plan
     // 1.3, FRAME 3); the Chat states seed the board's rendered width so the stage lines up. Owner decision pending.
     // 383 is the width with SF Pro: signature-run replaces it with the width the board draws on the machine it runs on.
-    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
+    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample },
     // The board's version string and the old More lists are not drawn by the app yet; later units add masks.
     masks: [],
   },

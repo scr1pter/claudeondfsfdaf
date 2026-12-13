@@ -1,0 +1,57 @@
+import { describe, expect, test } from "bun:test"
+import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { accountRow, accountWords } from "./account"
+
+const signedIn = { authenticated: true, pending: false, name: "Ana Diaz" }
+const codium = (plan?: { id: string; name: string }, founding?: number): ModelPlanStatus.Status => ({
+  signedIn: true,
+  enabled: true,
+  access: true,
+  purchased: { bought: false },
+  empty: false,
+  low: false,
+  ...(plan ? { plan: { ...plan, renewsAt: 0, cancelAtPeriodEnd: false } } : {}),
+  ...(founding ? { founding: { number: founding } } : {}),
+})
+
+describe("accountRow", () => {
+  test("a build without the account bridge shows the plain line", () => {
+    expect(accountRow({ bridge: false, status: signedIn })).toEqual({ kind: "workspace" })
+  })
+
+  test("signed out, or still signing in", () => {
+    expect(accountRow({ bridge: true, status: { authenticated: false, pending: false } })).toEqual({
+      kind: "signed-out",
+      pending: false,
+    })
+    expect(accountRow({ bridge: true, status: { authenticated: false, pending: true } })).toEqual({
+      kind: "signed-out",
+      pending: true,
+    })
+  })
+
+  test("the first name with the plan's own name, marked as a plan Vector sells", () => {
+    expect(
+      accountRow({ bridge: true, status: signedIn, codium: codium({ id: "vector-100", name: "Max" }, 12) }),
+    ).toMatchObject({ kind: "account", name: "Ana", initial: "A", plan: "Max", subscribed: true, founding: true })
+  })
+
+  test("without a subscription the plan is Free, and no plan shows until it has been read", () => {
+    expect(accountRow({ bridge: true, status: signedIn, codium: codium() })).toMatchObject({
+      plan: "Free",
+      subscribed: false,
+      founding: false,
+    })
+    expect(accountRow({ bridge: true, status: signedIn })).toMatchObject({ plan: undefined, subscribed: false })
+  })
+})
+
+describe("accountWords", () => {
+  test("the words after Account: in the accessible name", () => {
+    expect(accountWords({ name: "You", plan: "Codium Max", founding: false }, "Founding member")).toBe("You, Codium Max")
+    expect(accountWords({ name: "You", plan: "Codium Max", founding: true }, "Founding member")).toBe(
+      "You, Codium Max, Founding member",
+    )
+    expect(accountWords({ name: "You", founding: false }, "Founding member")).toBe("You")
+  })
+})
