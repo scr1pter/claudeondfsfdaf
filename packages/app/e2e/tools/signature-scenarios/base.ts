@@ -19,6 +19,8 @@ export type ScenarioOptions = {
   status?: Status
   /** A permission dock on the open session. */
   permission?: boolean
+  /** `false` gives the models no effort levels, so the composer shows no effort chip. Default true. */
+  effort?: boolean
 }
 
 export type Scenario = {
@@ -92,8 +94,13 @@ export const live: LiveItem[] = [
   { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4 },
 ]
 
+// Codium is the app's own provider (`vector-plan`), and Codium Auto its `vector/codium-auto` model: any other id is
+// not a provider the app offers, and the composer would ask for a model instead of showing one.
+const CODIUM = "vector-plan"
+const AUTO = "vector/codium-auto"
+
 export const models = [
-  { id: "codium-auto", name: "Codium Auto" },
+  { id: AUTO, name: "Codium Auto" },
   { id: "deepseek-v4-1-flash", name: "DeepSeek V4.1 Flash 1017" },
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
   { id: "gpt-6-luna", name: "GPT-6 Luna" },
@@ -101,22 +108,29 @@ export const models = [
   { id: "kimi-k3-1-pro", name: "Kimi K3.1 Pro" },
 ]
 
-const provider = () => ({
+const provider = (effort: boolean) => ({
   all: [
     {
-      id: "codium",
+      id: CODIUM,
       name: "Vector Codium",
       source: "api",
       models: Object.fromEntries(
         models.map((model) => [
           model.id,
-          { ...model, providerID: "codium", limit: { context: 200_000 }, cost: { input: 0, output: 0 }, variants: {} },
+          {
+            ...model,
+            providerID: CODIUM,
+            limit: { context: 200_000 },
+            cost: { input: 0, output: 0 },
+            // Light, Balanced, Extra and Max; "Default" is the composer's own first level.
+            variants: effort ? { low: {}, medium: {}, high: {}, max: {} } : {},
+          },
         ]),
       ),
     },
   ],
-  connected: ["codium"],
-  default: { codium: "codium-auto" },
+  connected: [CODIUM],
+  default: { [CODIUM]: AUTO },
 })
 
 const project = (item: Project) => ({
@@ -143,7 +157,8 @@ const session = (row: SessionRow) => {
   }
 }
 
-const model = { providerID: "codium", modelID: "codium-auto" }
+// The effort the open session was last sent with: Balanced.
+const model = { providerID: CODIUM, modelID: AUTO, variant: "medium" }
 
 /** The Warn session's transcript: a prompt, a search, a missing file, an edit and a typecheck. */
 function transcript(id: string, busy: boolean, directory: string) {
@@ -236,7 +251,7 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
     mock: {
       directory: open.directory,
       project: project(open),
-      provider: provider(),
+      provider: provider(options.effort !== false),
       sessions: rows,
       sessionStatus: status,
       permissions: asks,
@@ -248,6 +263,16 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
         projects: { local: projects.map((item, index) => ({ worktree: item.directory, expanded: index < 2 })) },
         lastProject: { local: open.directory },
       }),
+      // Codium is never picked on its own, so a new session takes the model and the effort used last: Codium Auto at
+      // Balanced.
+      "vector.global.dat:model": JSON.stringify({
+        user: [],
+        recent: [{ providerID: CODIUM, modelID: AUTO }],
+        variant: { [`${CODIUM}/${AUTO}`]: "medium" },
+      }),
+      // The Codium ring has no account bridge on the web build; in development the chip reads these two numbers:
+      // the share of the month left and when the plan renews (1 December).
+      "vector.signature.fake.codium.v1": `0.64 ${Date.parse("2027-12-01T12:00:00.000Z")}`,
     },
     setup: async (page) => {
       // The mock answers one project and one session list for every directory; these answer per directory.

@@ -3,6 +3,7 @@ import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
 import { useSettings } from "@/context/settings"
 import { useDialog } from "@vectordevai/ui/context/dialog"
+import { openModelPickerChip } from "@/components/model-picker-state"
 import { useSessionLayout } from "./session-layout"
 import { createSessionOwnership } from "./session-ownership"
 
@@ -25,6 +26,7 @@ export const useComposerCommands = () => {
   const agentCommand = withCategory(language.t("command.category.agent"))
 
   const chooseModel = async () => {
+    if (openModelPickerChip()) return
     const owner = sessionOwnership.capture()
     const { DialogSelectModelV2 } = await import("@/components/dialog-select-model")
     owner.run(() => {

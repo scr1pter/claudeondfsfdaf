@@ -4,11 +4,13 @@ import { Popover as Kobalte } from "@kobalte/core/popover"
 import {
   Component,
   ComponentProps,
+  createEffect,
   createMemo,
   createSignal,
   createUniqueId,
   For,
   JSX,
+  on,
   onMount,
   Show,
   ValidComponent,
@@ -364,6 +366,10 @@ export function ModelSelectorPopoverV2(props: {
   /** The list is the host's own, such as the models an external agent's CLI accepts, not Vector's providers: it
       keeps its order, every section stays open, and there is nothing to connect or refresh. */
   fixedCatalog?: boolean
+  /** Controlled open: the host holds the state, so something other than the trigger can open the popover. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  placement?: ComponentProps<typeof MenuV2>["placement"]
 }) {
   const model = props.model ?? useLocal().model
   const serverSync = useServerSync()
@@ -411,6 +417,7 @@ export function ModelSelectorPopoverV2(props: {
     requestAnimationFrame(complete)
   }
   const setOpen = (open: boolean) => {
+    props.onOpenChange?.(open)
     if (open) {
       // Account models can arrive after the list was first read, as when vectordev.ai answers a first Codium
       // catalog read slowly; opening the picker reads the list again so they show up.
@@ -429,6 +436,16 @@ export function ModelSelectorPopoverV2(props: {
     }
     setStore({ open: false, search: "", active: "" })
   }
+  createEffect(
+    on(
+      () => props.open,
+      (open) => {
+        if (open === undefined || open === store.open) return
+        setOpen(open)
+      },
+      { defer: true },
+    ),
+  )
   // Kobalte focuses the menu item under the pointer; keep typing and the arrow keys in search.
   const hover = (event: MouseEvent, key: string) => {
     if (pointerMoved(event)) setStore("active", key)
@@ -480,7 +497,13 @@ export function ModelSelectorPopoverV2(props: {
   }
 
   return (
-    <MenuV2 open={store.open} modal={false} placement="top-start" gutter={6} onOpenChange={setOpen}>
+    <MenuV2
+      open={store.open}
+      modal={false}
+      placement={props.placement ?? "top-start"}
+      gutter={6}
+      onOpenChange={setOpen}
+    >
       <MenuV2.Trigger as={props.triggerAs ?? "div"} {...props.triggerProps}>
         {props.children}
       </MenuV2.Trigger>

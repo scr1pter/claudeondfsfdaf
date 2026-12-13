@@ -1,0 +1,288 @@
+// The composer chips' logic, lifted out of the PromptInput closure so today's chips and the Signature row read one
+// truth: the access mode (Manual, Plan, Full access), the effort level, the speed, and what the send button does.
+// The pure rules sit beside the reactive wrappers, so they are tested without a browser.
+
+import type { Message } from "@vectordevai/sdk/v2/client"
+import { createEffect, createMemo, on, type Accessor } from "solid-js"
+import { createStore } from "solid-js/store"
+import { modelVariantDescription, modelVariantLabel } from "@/context/model-variant"
+import {
+  MODES,
+  browserStorage,
+  modesFor,
+  rememberMode,
+  rememberedMode,
+  sendMode,
+  stickyMode,
+  type Mode,
+  type ModeStorage,
+} from "@/features/research/research-model"
+
+// ---------------------------------------------------------------------------------------------------------------
+// Access mode
+
+export type ComposerMode = "manual" | "plan" | "full"
+
+// The approval modes, mapped onto Vector's real state: plan mode and auto-accept (full access).
+export const COMPOSER_MODES: readonly {
+  readonly id: ComposerMode
+  readonly label: string
+  readonly description: string
+  readonly dot: string
+}[] = [
+  {
+    id: "manual",
+    label: "Manual",
+    description: "Ask before editing files or running commands",
+    dot: "#8a8595",
+  },
+  { id: "plan", label: "Plan", description: "Plan and explain only — no file changes", dot: "#9b6cff" },
+  {
+    id: "full",
+    label: "Full access",
+    description: "Edit files, run commands, and use the browser without asking",
+    dot: "#e6a15c",
+  },
+]
+
+/** The mode is derived, never stored: plan mode wins over auto-accept. */
+export function composerModeOf(plan: boolean, accepting: boolean): ComposerMode {
+  if (plan) return "plan"
+  return accepting ? "full" : "manual"
+}
+
+/** What a mode means for the two real switches. */
+export function composerModeTarget(mode: ComposerMode) {
+  return { plan: mode === "plan", accepting: mode === "full" }
+}
+
+export function createComposerMode(input: {
+  plan: Accessor<boolean>
+  setPlan: (enabled: boolean) => void
+  accepting: Accessor<boolean>
+  /** Flips auto-accept for the session, or for the directory before a session exists. */
+  toggleAccepting: () => void
+}) {
+  const value = createMemo(() => composerModeOf(input.plan(), input.accepting()))
+  const setFullAccess = (enabled: boolean) => {
+    if (input.accepting() === enabled) return
+    input.toggleAccepting()
+  }
+  return {
+    options: COMPOSER_MODES,
+    value,
+    meta: createMemo(() => COMPOSER_MODES.find((mode) => mode.id === value()) ?? COMPOSER_MODES[0]!),
+    set(mode: ComposerMode) {
+      const target = composerModeTarget(mode)
+      // Plan leaves full access first, and full access leaves plan first, so the two are never on together.
+      if (target.plan) {
+        setFullAccess(false)
+        input.setPlan(true)
+        return
+      }
+      input.setPlan(false)
+      setFullAccess(target.accepting)
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Effort
+
+/** The Signature track's order. Today's slider keeps the list order, with "default" first. */
+export const EFFORT_ORDER = ["Light", "Default", "Balanced", "Extra", "Max"] as const
+
+/** The UI's own "default" option, then the model's variants. */
+export function effortVariants(list: readonly string[]) {
+  return ["default", ...list]
+}
+
+export function effortIndex(variants: readonly string[], current: string | undefined) {
+  const index = variants.indexOf(current ?? "default")
+  return index < 0 ? 0 : index
+}
+
+/** How far along the track the thumb sits, 0 to 100. */
+export function effortProgress(variants: readonly string[], index: number) {
+  const steps = variants.length - 1
+  return steps <= 0 ? 0 : (index / steps) * 100
+}
+
+/** The lit run covers whole segments: the lowest level is one segment, not an empty bar. */
+export function effortFill(variants: readonly string[], index: number) {
+  return variants.length <= 0 ? 0 : ((index + 1) / variants.length) * 100
+}
+
+/** The variant a slider position or a segment stands for; undefined is the provider's default. */
+export function effortValueAt(variants: readonly string[], index: number) {
+  const value = variants[Math.max(0, Math.min(index, variants.length - 1))]
+  return value === "default" ? undefined : value
+}
+
+export type EffortSegment = {
+  label: string
+  /** The variant this segment sets; undefined is the provider's default. */
+  value: string | undefined
+  /** Its place in `effortVariants`, which is what `select` takes. */
+  index: number
+  checked: boolean
+  /** Lit segments run from the first up to the current one; at Max every segment is lit. */
+  lit: boolean
+}
+
+/**
+ * The segments in board order (Light, Default, Balanced, Extra, Max), mapped by label, so a click writes the same
+ * variant the slider and the cycle command do. Levels the model does not have are left out; a variant with a label
+ * of its own keeps its place after the known ones.
+ */
+export function effortSegments(list: readonly string[], current: string | undefined): EffortSegment[] {
+  const variants = effortVariants(list)
+  const rank = (label: string) => {
+    const index = (EFFORT_ORDER as readonly string[]).indexOf(label)
+    return index < 0 ? EFFORT_ORDER.length : index
+  }
+  const ordered = variants
+    .map((value, index) => ({ label: modelVariantLabel(value), value: value === "default" ? undefined : value, index }))
+    .filter((item, index, all) => all.findIndex((other) => other.label === item.label) === index)
+    .sort((a, b) => rank(a.label) - rank(b.label) || a.index - b.index)
+  const label = modelVariantLabel(current)
+  const at = Math.max(
+    0,
+    ordered.findIndex((item) => item.label === label),
+  )
+  return ordered.map((item, index) => ({ ...item, checked: index === at, lit: index <= at }))
+}
+
+export function createEffort(variant: {
+  list: () => string[]
+  current: () => string | undefined
+  set: (value: string | undefined) => void
+}) {
+  const variants = createMemo(() => effortVariants(variant.list()))
+  const index = createMemo(() => effortIndex(variants(), variant.current()))
+  const label = createMemo(() => modelVariantLabel(variant.current()))
+  return {
+    variants,
+    index,
+    progress: createMemo(() => effortProgress(variants(), index())),
+    fill: createMemo(() => effortFill(variants(), index())),
+    select: (next: number) => variant.set(effortValueAt(variants(), next)),
+    label,
+    description: createMemo(() => modelVariantDescription(variant.current())),
+    isMax: createMemo(() => label() === "Max"),
+    // Check provider variants directly: `variants` also includes the UI-only default option.
+    visible: createMemo(() => variant.list().length > 0),
+    segments: createMemo(() => effortSegments(variant.list(), variant.current())),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Speed
+
+/** The speed a composer shows: what was picked here, else what the session or the repository remembers. */
+export function chosenSpeed(input: {
+  picked: Mode | undefined
+  sessionID: string | undefined
+  messages: readonly Message[]
+  remembered: Mode | undefined
+  hosted: boolean
+}): Mode {
+  const chosen =
+    input.picked ?? (input.sessionID ? (stickyMode(input.messages) ?? "normal") : (input.remembered ?? "normal"))
+  return sendMode(chosen, input.hosted)
+}
+
+/**
+ * The speed is per session. Deep research is sticky: a session whose latest request went to the research agent stays
+ * in it, and a new session starts in it when it was the last mode picked in this repository. Normal, Quick and Fast
+ * last until the composer changes session.
+ */
+export function createSpeed(input: {
+  sessionID: Accessor<string | undefined>
+  directory: Accessor<string>
+  /** The selected model runs on a server someone hosts: Fast is hidden and sent as Normal. */
+  hosted: Accessor<boolean>
+  research: Accessor<boolean>
+  messages: (sessionID: string) => readonly Message[]
+  /** Terminal mode: research is off while the draft is a shell command. */
+  shell: Accessor<boolean>
+  storage?: () => ModeStorage | undefined
+}) {
+  const storage = input.storage ?? browserStorage
+  const [picked, setPicked] = createStore<Record<string, Mode>>({})
+  const key = () => input.sessionID() ?? `new:${input.directory()}`
+  const value = createMemo<Mode>(() => {
+    const sessionID = input.sessionID()
+    return chosenSpeed({
+      picked: picked[key()],
+      sessionID,
+      messages: sessionID ? input.messages(sessionID) : [],
+      remembered: sessionID ? undefined : rememberedMode(storage(), input.directory()),
+      hosted: input.hosted(),
+    })
+  })
+  // The first message of a new session gives this composer its session: the mode picked for it stays.
+  createEffect(
+    on(
+      input.sessionID,
+      (id, previous) => {
+        if (!id || previous !== undefined) return
+        const chosen = picked[`new:${input.directory()}`]
+        if (chosen && !picked[id]) setPicked(id, chosen)
+      },
+      { defer: true },
+    ),
+  )
+  return {
+    modes: createMemo(() => modesFor(input.hosted(), input.research())),
+    value,
+    meta: createMemo(() => MODES.find((mode) => mode.id === value()) ?? MODES[0]!),
+    set(mode: Mode) {
+      setPicked(key(), mode)
+      rememberMode(storage(), input.directory(), mode)
+    },
+    researching: createMemo(() => value() === "research" && !input.shell()),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Send, Queue, Stop
+
+export type SendAction = "send" | "queue" | "stop"
+
+/** A draft with no text, image or line comment sends nothing. */
+export function draftBlank(input: { text: string; images: number; comments: number }) {
+  return input.text.trim().length === 0 && input.images === 0 && input.comments === 0
+}
+
+/** What the button does: Stop while the agent works on an empty draft, Queue or Send otherwise. */
+export function sendAction(input: { working: boolean; blank: boolean; queues: boolean }): SendAction {
+  if (input.working && input.blank) return "stop"
+  return input.working && input.queues ? "queue" : "send"
+}
+
+export function createSendState(input: {
+  working: Accessor<boolean>
+  text: Accessor<string>
+  images: Accessor<number>
+  comments: Accessor<number>
+  /** Whether Enter queues this draft instead of steering the running turn (slash commands and shell input do). */
+  queues: (text: string) => boolean
+}) {
+  const blank = createMemo(() => draftBlank({ text: input.text(), images: input.images(), comments: input.comments() }))
+  const stopping = createMemo(() => input.working() && blank())
+  // While the agent is busy, Enter either steers the running turn or queues the message. Surface which one as "Send"
+  // or "Queue".
+  const queueing = createMemo(() => {
+    if (!input.working() || blank()) return false
+    return input.queues(input.text())
+  })
+  return {
+    blank,
+    stopping,
+    queueing,
+    /** Idle with nothing to send: the button is disabled. */
+    disabled: createMemo(() => !input.working() && blank()),
+    action: createMemo(() => sendAction({ working: input.working(), blank: blank(), queues: queueing() })),
+  }
+}

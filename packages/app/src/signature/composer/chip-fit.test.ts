@@ -1,0 +1,131 @@
+import { describe, expect, test } from "bun:test"
+import { chipFit, chipWidths, whereWidth, type ChipFitInput, type ChipText } from "./chip-fit"
+
+// The text widths the board measures for its 12 px chips (FRAME 8.4).
+const TW = {
+  vector: 35.9,
+  "vectordev.ai": 68.6,
+  "Codium Auto": 73,
+  Manual: 41.9,
+  "Full access": 64.2,
+  Normal: 41.9,
+  Fast: 24.4,
+  "Deep research": 84.2,
+  Balanced: 52.2,
+  main: 29.7,
+  "64%": 24.5,
+}
+
+const text = (mode: "Manual" | "Full access" = "Manual"): ChipText => ({
+  model: TW["Codium Auto"],
+  mode: TW[mode],
+  effort: TW.Balanced,
+  speed: { width: TW.Normal, normal: true, research: false },
+  ring: TW["64%"],
+})
+
+/** The widest composer at which the row has reached `step`. */
+function reached(step: number, input: Omit<ChipFitInput, "composer">) {
+  for (let composer = 800; composer >= 300; composer--)
+    if (chipFit({ ...input, composer }).step >= step) return composer
+  return undefined
+}
+
+const steps = (input: Omit<ChipFitInput, "composer">) => [1, 3, 4, 5].map((step) => reached(step, input))
+
+describe("chip widths", () => {
+  test("the board's default chips", () => {
+    const widths = chipWidths(0, text(), TW["Codium Auto"])
+    expect(widths.model).toBeCloseTo(120, 5)
+    expect(widths.mode).toBeCloseTo(80.9, 5)
+    expect(widths.effort).toBeCloseTo(80.2, 5)
+    expect(widths.speed).toBeCloseTo(80.9, 5)
+    expect(widths.ring).toBeCloseTo(55.5, 5)
+    expect(widths.how).toBeCloseTo(120 + 80.9 + 80.2 + 80.9 + 55.5 + 8, 5)
+  })
+
+  test("each step gives up what the board says it does", () => {
+    expect(chipWidths(1, text(), TW["Codium Auto"]).ring).toBe(26)
+    expect(chipWidths(3, text(), 72).mode).toBeCloseTo(23 + TW.Manual, 5)
+    expect(chipWidths(4, text(), 72).speed).toBe(24)
+    expect(chipWidths(5, text(), 72).model).toBe(26)
+  })
+
+  test("speed keeps its label while it is not Normal, and Deep research is capped at 184", () => {
+    const fast = { ...text(), speed: { width: TW.Fast, normal: false, research: false } }
+    expect(chipWidths(4, fast, 72).speed).toBeCloseTo(23 + TW.Fast, 5)
+    const research = { ...text(), speed: { width: TW["Deep research"], normal: false, research: true } }
+    expect(chipWidths(0, research, TW["Codium Auto"]).speed).toBeCloseTo(23 + TW["Deep research"] + 56 + 16, 5)
+    expect(chipWidths(0, { ...research, speed: { ...research.speed, width: 120 } }, 73).speed).toBe(184)
+  })
+
+  test("the where group", () => {
+    expect(whereWidth(TW.vector)).toBeCloseTo(24 + 2 + 35.9 + 28, 5)
+    expect(whereWidth(TW.vector, TW.main)).toBeCloseTo(24 + 2 + 35.9 + 28 + 2 + 29.7 + 45, 5)
+  })
+})
+
+describe("FRAME 8.4 steps table", () => {
+  test("pickers below, session, project vector", () => {
+    const input = { text: text(), project: TW.vector }
+    expect(chipFit({ ...input, composer: 720 })).toEqual({ step: 0, branch: false, model: undefined })
+    expect(chipFit({ ...input, composer: 528 }).step).toBe(0)
+    expect(chipFit({ ...input, composer: 527 }).step).toBe(1)
+    // Step 2 holds for one pixel only: the name gives up the 0.9 px the row is short, then the chevrons go.
+    const truncated = chipFit({ ...input, composer: 497 })
+    expect(truncated.step).toBe(2)
+    expect(truncated.model).toBeCloseTo(72.1, 5)
+    expect(steps(input)).toEqual([527, 496, 464, 423])
+  })
+
+  test("pickers below, session, project vectordev.ai", () => {
+    expect(steps({ text: text(), project: TW["vectordev.ai"] })).toEqual([560, 529, 497, 456])
+  })
+
+  test("a new session shows the branch chip down to 604, then follows the session thresholds", () => {
+    const input = { text: text(), project: TW.vector, branch: TW.main }
+    expect(chipFit({ ...input, composer: 720 })).toEqual({ step: 0, branch: true, model: undefined })
+    // The table says 604; the widths it lists, each rounded to a tenth, add up to 604.1.
+    expect(whereWidth(TW.vector, TW.main) + 12 + chipWidths(0, text(), TW["Codium Auto"]).how).toBeCloseTo(604.1, 5)
+    expect(chipFit({ ...input, composer: 605 })).toEqual({ step: 0, branch: true, model: undefined })
+    expect(chipFit({ ...input, composer: 603 })).toEqual({ step: 0, branch: false, model: undefined })
+    expect(steps(input)).toEqual([527, 496, 464, 423])
+  })
+
+  test("pickers inside the box", () => {
+    expect(steps({ text: text(), project: TW.vector, inside: { pad: 8 } })).toEqual([545, 514, 482, 442])
+    expect(steps({ text: text(), project: TW.vector, branch: TW.main, inside: { pad: 10 } })).toEqual([
+      549, 518, 486, 446,
+    ])
+  })
+
+  test("Full access moves every step up by about 22", () => {
+    expect(steps({ text: text("Full access"), project: TW.vector })).toEqual([549, 519, 487, 446])
+  })
+
+  test("the composer widths the board draws", () => {
+    const input = { text: text(), project: TW.vector }
+    expect([720, 705, 536].map((composer) => chipFit({ ...input, composer }).step)).toEqual([0, 0, 0])
+    expect(chipFit({ ...input, composer: 465 }).step).toBe(3)
+    expect(chipFit({ ...input, composer: 363 }).step).toBe(5)
+  })
+})
+
+describe("what the row leaves out", () => {
+  test("no effort chip, no speed chip (terminal) and no ring each give their width back", () => {
+    const full = chipWidths(0, text(), 73).how
+    expect(chipWidths(0, { ...text(), effort: undefined }, 73).how).toBeCloseTo(full - 80.2 - 2, 5)
+    expect(chipWidths(0, { ...text(), speed: undefined }, 73).how).toBeCloseTo(full - 80.9 - 2, 5)
+    expect(chipWidths(0, { ...text(), ring: undefined }, 73).how).toBeCloseTo(full - 55.5 - 2, 5)
+  })
+
+  test("with no where group the how group has the whole row", () => {
+    expect(chipFit({ text: text(), composer: 426 }).step).toBe(0)
+    expect(chipFit({ text: text(), composer: 425 }).step).toBe(1)
+  })
+
+  test("a short model name is never widened by truncation", () => {
+    const short = { ...text(), model: 40 }
+    expect(chipFit({ text: short, project: TW.vector, composer: 440 }).model).toBeUndefined()
+  })
+})
