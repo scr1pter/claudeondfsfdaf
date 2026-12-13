@@ -45,7 +45,7 @@ async function run(page: Page, action: Action) {
 }
 
 /** Shoots each input in turn in one browser. */
-/** Shoots each input in turn in one browser; returns the visible text of the app root per input (masked text left out). */
+/** Shoots each input in turn in one browser; returns the visible text of the page per input (masked text left out). */
 export async function shootApp(inputs: ShotInput[], existing?: Browser): Promise<string[]> {
   const texts: string[] = []
   const browser = existing ?? (await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true }))
@@ -85,7 +85,7 @@ export async function shootApp(inputs: ShotInput[], existing?: Browser): Promise
         // Let the sidebar, transcript and model lists settle: two frames after the last network answer.
         await page.waitForTimeout(800)
         await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
-        texts.push(await page.evaluate(pageVisibleText, { root: "#root", masks: state.masks ?? [], origin: { x: 0, y: 0 } }))
+        texts.push(await page.evaluate(pageVisibleText, { root: "body", masks: state.masks ?? [], origin: { x: 0, y: 0 } }))
         await page.screenshot({ path: input.out, animations: "disabled" })
       } finally {
         await context.close()

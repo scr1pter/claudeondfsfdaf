@@ -1,13 +1,11 @@
-// The header data the Chat board draws on top of the base sample (U10): the checkout's branch, six changed files, a
-// Codium session (the usage pill reads "Codium", the context ring 38%), one background task while the agent works,
-// and the board's four Live items. base.ts stays as it is; this file wraps it.
+// The header data the Chat board draws on top of the base sample (U10): the checkout's branch, six changed files, the
+// session's token count (the context ring reads 38%), one background task while the agent works, and the board's four
+// Live items. base.ts stays as it is and already gives the Codium provider and model; this file wraps it.
 
 import type { Route } from "@playwright/test"
 import baseScenario, { minutes, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
 
 export const BRANCH = "scope-evidence"
-/** The provider id the app treats as Codium (Billing.isCodium). */
-const CODIUM = "vector-plan"
 const CHANGED = [
   "packages/app/src/vectorscope/ai-review.ts",
   "packages/app/src/vectorscope/pull-requests.tsx",
@@ -40,11 +38,6 @@ const data = (route: Route) =>
 export function withHeader(scenario: Scenario, options: ScenarioOptions = {}): Scenario {
   const open = projects[0]!
   const busy = options.status === "busy"
-  const provider = scenario.mock.provider as {
-    all: { id: string; models: Record<string, Record<string, unknown>> }[]
-    connected: string[]
-    default: Record<string, string>
-  }
   const extra = LIVE_EXTRA.map((item) => ({
     id: item.id,
     slug: item.id.replace("ses_", ""),
@@ -75,17 +68,6 @@ export function withHeader(scenario: Scenario, options: ScenarioOptions = {}): S
     ...scenario,
     mock: {
       ...scenario.mock,
-      provider: {
-        all: provider.all.map((item) => ({
-          ...item,
-          id: CODIUM,
-          models: Object.fromEntries(
-            Object.entries(item.models).map(([id, model]) => [id, { ...model, providerID: CODIUM }]),
-          ),
-        })),
-        connected: [CODIUM],
-        default: { [CODIUM]: "codium-auto" },
-      },
       sessions,
       sessionStatus: {
         ...(scenario.mock.sessionStatus as Record<string, unknown>),
@@ -101,11 +83,8 @@ export function withHeader(scenario: Scenario, options: ScenarioOptions = {}): S
             info: {
               ...item.info,
               ...(item.info.role === "assistant"
-                ? {
-                    providerID: CODIUM,
-                    tokens: { input: 75_800, output: 200, reasoning: 0, cache: { read: 0, write: 0 } },
-                  }
-                : { model: { providerID: CODIUM, modelID: "codium-auto" } }),
+                ? { tokens: { input: 75_800, output: 200, reasoning: 0, cache: { read: 0, write: 0 } } }
+                : {}),
             },
           })),
         }
