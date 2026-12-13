@@ -47,6 +47,85 @@ test("flag on: two rows, and the toolbar keeps today's hooks", async ({ page }) 
   expect((await box(page, '[data-vxs-part="branch-chip"]')).width).toBeLessThanOrEqual(180)
 })
 
+test("flag on: one of Changes and Panels is lit for the open pane, Terminal for the terminal", async ({ page }) => {
+  await open(page)
+  const tool = (name: string) => page.locator(`[data-vxs-header] [data-vxs-tool="${name}"]`)
+  const pressed = () =>
+    page
+      .locator("[data-vxs-header] [data-vector-session-tool]")
+      .evaluateAll((tools) => tools.map((node) => node.getAttribute("aria-pressed")).join(" "))
+  expect(await pressed()).toBe("false false false false")
+  await expect(tool("changes")).toHaveAttribute("aria-controls", "review-panel")
+  await expect(tool("terminal")).toHaveAttribute("aria-controls", "terminal-panel")
+
+  // Another pane lights Panels and leaves Changes unlit.
+  await tool("panels").click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+  await expect.poll(pressed).toBe("false false false true")
+  await expect(tool("panels")).toHaveAttribute("data-active", "")
+
+  // An unlit Changes brings its pane forward; lit, it closes the panel.
+  await tool("changes").click()
+  await expect(page.locator('#review-panel [data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "review")
+  await expect.poll(pressed).toBe("false true false false")
+  await expect(tool("panels")).not.toHaveAttribute("data-active")
+  await tool("changes").click()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await expect.poll(pressed).toBe("false false false false")
+
+  await tool("terminal").click()
+  await expect(page.locator("#terminal-panel")).toHaveAttribute("aria-hidden", "false")
+  await expect.poll(pressed).toBe("false false true false")
+})
+
+test("flag on: the Panels menu lists the panes with the boards' glyphs and works by keyboard", async ({ page }) => {
+  await open(page)
+  const trigger = page.locator('[data-vxs-header] [data-vxs-tool="panels"]')
+  await trigger.focus()
+  await page.keyboard.press("Enter")
+  const menu = page.locator("[data-vxs-panels-menu]")
+  const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Context/, /^Show side panel/])
+  expect((await box(page, "[data-vxs-panels-menu]")).width).toBe(252)
+  // Browser and Context are the boards' own drawings (FRAME 4.6), not the icon set's.
+  await expect(menu.getByRole("menuitemradio", { name: "Browser" }).locator('svg rect[rx="2.5"]')).toHaveCount(1)
+  await expect(menu.getByRole("menuitemradio", { name: "Context" }).locator('svg[viewBox="0 0 14 14"] circle')).toHaveCount(1)
+
+  // Focus moves in on open; the arrows, Home and End move; Escape hands focus back.
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(rows.last()).toBeFocused()
+  await page.keyboard.press("Home")
+  await page.keyboard.press("ArrowDown")
+  await expect(menu.getByRole("menuitemradio", { name: "Browser" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+
+  // A pick by key opens the pane, closes the menu and hands focus back.
+  await page.keyboard.press("Enter")
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(page.locator('#review-panel [data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "preview")
+  await expect(trigger).toHaveAttribute("aria-pressed", "true")
+
+  // The open pane carries the check, and the last row now hides the panel.
+  await page.keyboard.press("Enter")
+  await expect(menu.getByRole("menuitemradio", { name: "Browser" })).toHaveAttribute("aria-checked", "true")
+  await expect(rows.last()).toHaveText(/^Hide side panel/)
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(rows.last()).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await expect(trigger).toHaveAttribute("aria-pressed", "false")
+})
+
 test("flag on: the session menu takes the keyboard and gives focus back", async ({ page }) => {
   await open(page)
   const trigger = page.getByRole("button", { name: "More options" })

@@ -1,17 +1,19 @@
 // The header's Live pill and its popover (FRAME 4.2, 4.3). The pill shows only while the sidebar is not expanded and
 // something is live; ⌘⇧L (requestLive) opens the popover from it. Every item is listed, needs-you rows first.
+// The list is the sidebar's (data/live-items.ts), so the strip, the rail's Live button and this pill show one list.
 import {
   VxsPopover,
   VxsPopoverCloseButton,
   VxsPopoverContent,
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
-import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { useNavigate } from "@solidjs/router"
+import { createEffect, createSignal, For, on, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { useLiveItems } from "../data/live-items"
 import { liveRequests } from "../frame/nav-order"
 import { useShellSidebar } from "../frame/stores"
-import { useHeaderLive } from "./live"
-import { liveCounts, liveTip } from "./live-model"
+import { liveTip } from "./live-model"
 
 /** The needs-you diamond (FRAME 3.2). */
 export function LiveDiamond(props: { size: number }) {
@@ -37,13 +39,23 @@ export function LiveOrbit(props: { size: number; spin?: boolean }) {
   )
 }
 
+/** The pill's place in row 1. The Live list is read only while the sidebar is not expanded: its own strip reads it then. */
 export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
-  const language = useLanguage()
   const sidebar = useShellSidebar()
-  const live = useHeaderLive()
+  return (
+    <Show when={sidebar.mode() !== "expanded"}>
+      <LivePillButton anchor={props.anchor} />
+    </Show>
+  )
+}
+
+function LivePillButton(props: { anchor: () => HTMLElement | undefined }) {
+  const language = useLanguage()
+  const navigate = useNavigate()
+  const live = useLiveItems()
   const [open, setOpen] = createSignal(false)
-  const counts = createMemo(() => liveCounts(live.items()))
-  const show = () => sidebar.mode() !== "expanded" && live.items().length > 0
+  const counts = () => live.summary()
+  const show = () => live.items().length > 0
   const aria = () =>
     `${language.t("vxs.header.live")}: ${language.t(
       counts().needs === 1 ? "vxs.header.live.needsOne" : "vxs.header.live.needsMany",
@@ -131,14 +143,15 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
                     data-vxs-part="live-row"
                     data-state={item.state}
                     title={liveTip(
-                      item,
+                      { title: item.title, state: item.state, age: item.time },
                       language.t(
                         item.state === "needs" ? "vxs.header.live.status.needs" : "vxs.header.live.status.running",
                       ),
                     )}
                     onClick={() => {
                       setOpen(false)
-                      live.open(item)
+                      // A review or a cloud run has no page of its own yet: its row only closes the list.
+                      if (item.href) navigate(item.href)
                     }}
                   >
                     <span data-vxs-part="live-row-glyph">
@@ -149,7 +162,7 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
                     <span data-vxs-part="live-row-title">{item.title}</span>
                     <Show
                       when={item.state === "needs"}
-                      fallback={<span data-vxs-part="live-row-time">{item.age}</span>}
+                      fallback={<span data-vxs-part="live-row-time">{item.time}</span>}
                     >
                       <span data-vxs-part="live-row-review">{language.t("vxs.header.live.review")}</span>
                     </Show>

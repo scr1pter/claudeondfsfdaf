@@ -1,11 +1,17 @@
-// Browser: today's preview pane (B16: kept). The id stays `preview`.
+// Browser: today's preview pane (B16: kept). The id stays `preview`. The icon set's window is a 16 box drawing, so the
+// glyph is the boards' own (FRAME 4.6; Simulator 316).
 import { definePanel } from "../registry/panels"
 import { PanelSlot } from "../session/panel-slots"
 
 export default definePanel({
   id: "preview",
   label: "vxs.panels.browser",
-  glyph: "window",
+  glyph: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+      <path d="M3.5 9.5h17" />
+    </svg>
+  ),
   shortcut: "mod+alt+2",
   order: 20,
   canOpen: (ctx) => !!ctx.session,

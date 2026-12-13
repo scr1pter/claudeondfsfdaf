@@ -5,7 +5,11 @@
 // panel host (U15) checks: the frame effects of an open pane (the chat column at 600, the panel's frame and strip,
 // the hairline under the header). The iOS Simulator pane itself does not exist yet, so the app opens Context in its
 // place: the chip's glyph and label, and with them where the "+" and the close sit, differ until the Simulator unit
-// adds its pane and its own states (the device, the session, the docks) here.
+// adds its pane and its own states (the device, the docks) here.
+//
+// The header (U10B) is checked here on a board that draws the Panels button: the session is the board's own
+// (signature-scenarios/simulator.ts: its title, `main`, at work, no changed file and no background task), so row 1's
+// title and its four tools sit where the board draws them, with Panels lit and Changes not.
 
 import { SIDEBAR_KEY, type BoardStates } from "./types"
 
@@ -25,7 +29,7 @@ const states: BoardStates = {
   defaults: { state: "driving", logs: "false" },
   base: {
     route: "session",
-    scenario: "panels",
+    scenario: "simulator",
     // The board's agent is at work (status "Working", Stop).
     scenarioOptions: { status: "busy" },
     // This board draws a fixed 264 px sidebar.

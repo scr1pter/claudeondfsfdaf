@@ -12,9 +12,11 @@ import { StatusPopover } from "@/components/status-popover"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
+import { useSessionLayout } from "@/pages/session/session-layout"
 import { BranchChip } from "./branch-popover"
 import { LiveOrbit } from "./live-popover"
-import { PanelsButton } from "./panels-button"
+import { PanelsButton, useSidePanelState } from "./panels-button"
+import { changesActive } from "./panels-menu"
 import { TasksButton } from "./tasks-button"
 
 const tip = (label: string, keybind: string) => [label, keybind].filter(Boolean).join("  ")
@@ -42,8 +44,17 @@ export function SessionTools() {
   const command = useCommand()
   const settings = useSettings()
   const state = useSessionHeaderState()
-  const review = () => state.view().reviewPanel.opened()
+  const layout = useSessionLayout()
+  const panel = useSidePanelState()
+  // Lit only while Changes is the pane on show; another pane lights Panels instead (panels-menu.ts).
+  const review = () => changesActive(panel())
   const terminal = () => state.view().terminal.opened()
+  // An unlit Changes beside another pane brings Changes forward; a lit one closes the panel (Plan 1076).
+  const toggleReview = () => {
+    if (review()) return layout.view().reviewPanel.close()
+    layout.view().reviewPanel.open("other")
+    layout.tabs().setActive("review")
+  }
 
   return (
     <>
@@ -85,7 +96,7 @@ export function SessionTools() {
         aria-expanded={review()}
         aria-controls="review-panel"
         title={tip(language.t("command.review.toggle"), command.keybind("review.toggle"))}
-        onClick={() => state.view().reviewPanel.toggle()}
+        onClick={toggleReview}
         trailing={
           <Show when={state.changedFiles() > 0}>
             <VxsBadge

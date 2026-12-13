@@ -6,26 +6,14 @@
 // The boards draw two strips. Changes alone is today's panel, kept (Changes board; BLEND 5.2): the 2 px gradient
 // line, today's glyphs, no "+". Any other pane in the strip makes it the Signature strip (Simulator, SessionTools,
 // Plan): no gradient, the stage colour, a "+" that opens the Panels menu.
-import { DropdownMenu } from "@kobalte/core/dropdown-menu"
 import { createSortable, SortableProvider } from "@thisbeyond/solid-dnd"
 import { getFilename } from "@vectordevai/core/util/path"
-import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import {
-  VxsMenu,
-  VxsMenuContent,
-  VxsMenuHeading,
-  VxsMenuItem,
-  VxsMenuRadioGroup,
-  VxsMenuRadioItem,
-  VxsMenuSeparator,
-  VxsMenuTrigger,
-} from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, For, Match, Show, Switch, type ComponentProps, type JSX } from "solid-js"
+import { VxsMenu, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
+import { createMemo, For, Show, type JSX } from "solid-js"
 import { formatKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useFrameContext } from "../frame/frame-context"
-import { PANELS_TOGGLE_KEYBIND } from "../header/panels-button"
-import { panelsMenu } from "../header/panels-menu"
+import { PanelGlyph, PanelsMenuContent, usePanelsMenu } from "../header/panels-button"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
 import type { PanelDefinition } from "../registry/panels"
@@ -43,24 +31,11 @@ function usePanelContext(session: () => Session): PanelContext {
   }
 }
 
-// The glyphs as the boards draw them, 14 px, in the strip and in the "+" menu (Simulator 553-557). The icon set's
-// window is a 16 box drawing and it has no ring with an arc, so Browser and Context are drawn here; a pane with no
-// drawing here takes its registry glyph.
+// A chip's glyph is its pane's registry glyph, the one the Panels menus draw (header/panels-button.tsx). The one
+// exception is the Changes board's strip, today's panel kept: its Changes chip keeps today's drawing (Changes 668).
 const ChangesGlyph = () => (
   <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
     <path d="M7 14.5H13M7 7.99512H10.0049M10.0049 7.99512H13M10.0049 7.99512V5M10.0049 7.99512V11M18 18V2L2 2L2 18H18Z" />
-  </svg>
-)
-const ContextGlyph = () => (
-  <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
-    <circle cx="7" cy="7" r="5.5" opacity="0.4" />
-    <path d="M7 1.5a5.5 5.5 0 0 1 4.6 2.5" />
-  </svg>
-)
-const BrowserGlyph = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
-    <path d="M3.5 9.5h17" />
   </svg>
 )
 const FileGlyph = () => (
@@ -68,22 +43,6 @@ const FileGlyph = () => (
     <path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18" />
   </svg>
 )
-
-function PaneGlyph(props: { panel: PanelDefinition; kind: PanelStripKind }) {
-  return (
-    <Switch fallback={<VxsIcon name={props.panel.glyph as ComponentProps<typeof VxsIcon>["name"]} size={14} />}>
-      <Match when={props.panel.id === "review" && props.kind === "changes"}>
-        <ChangesGlyph />
-      </Match>
-      <Match when={props.panel.id === "context"}>
-        <ContextGlyph />
-      </Match>
-      <Match when={props.panel.id === "preview"}>
-        <BrowserGlyph />
-      </Match>
-    </Switch>
-  )
-}
 
 // The two close drawings: today's (Changes board, 20 px view box, square caps) and the Signature one.
 function CloseGlyph(props: { kind: PanelStripKind; size: 14 | 16 }) {
@@ -169,8 +128,7 @@ function FileChip(props: { tab: string; path: string; kind: PanelStripKind; sele
 function AddMenu(props: { active: string; session: () => Session; onPick(id: string): void; onToggle(): void }) {
   const language = useLanguage()
   const ctx = usePanelContext(props.session)
-  const key = (shortcut?: string) => (shortcut ? formatKeybind(shortcut, language.t) : undefined)
-  const rows = createMemo(() => panelsMenu(panels.openable(ctx), { open: true, active: panels.forTab(props.active)?.id }))
+  const menu = usePanelsMenu(ctx, () => ({ open: true, active: panels.forTab(props.active)?.id }))
   return (
     <span data-vxs-part="panel-add">
       <VxsMenu placement="bottom-start" gutter={6}>
@@ -179,47 +137,13 @@ function AddMenu(props: { active: string; session: () => Session; onPick(id: str
             <path d="M12 5.5v13M5.5 12h13" />
           </svg>
         </VxsMenuTrigger>
-        {/* Built inside the portal, so the menu is in the page when focus moves into it (keyboard use). */}
-        <DropdownMenu.Portal>
-          <VxsMenuContent portal={false} width={252} label={language.t("vxs.panels.open")} data-vxs-panel-surface data-vxs-panels-menu>
-            <VxsMenuRadioGroup
-              value={rows().flatMap((row) => (row.type === "panel" && row.checked ? [row.panel.id] : []))[0] ?? ""}
-              onChange={(id) => props.onPick(id)}
-            >
-              <VxsMenuHeading>{language.t("vxs.header.panels.heading")}</VxsMenuHeading>
-              <For each={rows()}>
-                {(row) => (
-                  <Switch>
-                    <Match when={row.type === "panel" && row}>
-                      {(entry) => (
-                        <VxsMenuRadioItem
-                          value={entry().panel.id}
-                          closeOnSelect
-                          icon={<PaneGlyph panel={entry().panel} kind="panes" />}
-                          meta={entry().panel.shortcut ? <span data-part="key">{key(entry().panel.shortcut)}</span> : undefined}
-                        >
-                          {ctx.t(entry().panel.label)}
-                        </VxsMenuRadioItem>
-                      )}
-                    </Match>
-                    <Match when={row.type === "separator"}>
-                      <VxsMenuSeparator />
-                    </Match>
-                    <Match when={row.type === "toggle"}>
-                      <VxsMenuItem
-                        icon={<VxsIcon name="panel-right" size={14} />}
-                        shortcut={key(PANELS_TOGGLE_KEYBIND)}
-                        onSelect={() => props.onToggle()}
-                      >
-                        {language.t("vxs.header.panels.hide")}
-                      </VxsMenuItem>
-                    </Match>
-                  </Switch>
-                )}
-              </For>
-            </VxsMenuRadioGroup>
-          </VxsMenuContent>
-        </DropdownMenu.Portal>
+        <PanelsMenuContent
+          label={language.t("vxs.panels.open")}
+          rows={menu.rows()}
+          surface="panel"
+          onPick={props.onPick}
+          onToggle={props.onToggle}
+        />
       </VxsMenu>
     </span>
   )
@@ -297,7 +221,9 @@ export function SignaturePanelStrip(props: {
               onClose={() => props.onClose(panel.id)}
             >
               <span data-slot="glyph" data-pane={panel.id}>
-                <PaneGlyph panel={panel} kind={kind()} />
+                <Show when={panel.id === "review" && kind() === "changes"} fallback={<PanelGlyph glyph={panel.glyph} />}>
+                  <ChangesGlyph />
+                </Show>
               </span>
               {ctx.t(panel.label)}
               <Show when={panel.id === "review" && props.count !== undefined}>
