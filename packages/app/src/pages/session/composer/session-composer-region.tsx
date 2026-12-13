@@ -19,7 +19,12 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { canAlwaysAllowPermission } from "@/context/permission-policy"
 import { useSDK } from "@/context/sdk"
 import { displayName } from "@/pages/layout/helpers"
-import { SignatureChildNotice, SignatureCommandDock, SignatureWorkLine } from "@/signature/composer/docks"
+import {
+  SignatureChildNotice,
+  SignatureCommandDock,
+  SignatureQueueDock,
+  SignatureWorkLine,
+} from "@/signature/composer/docks"
 import { useSignature } from "@/signature/flag"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
@@ -50,7 +55,14 @@ export function SessionComposerRegion(props: {
     const revert = controller.revert()
     return revert?.items.length ? revert : undefined
   }
-  // The Signature work line always ends with what is happening: the retry notice, the computer line, or "Thinking".
+  // What the one running helper says it is doing, in the engine's own words ("Double-checking 1 finding").
+  const step = () => {
+    if (runningTasks() !== 1) return undefined
+    const agents = backgroundTasks?.cards().flatMap((card) => card.agents) ?? []
+    return agents.find((agent) => agent.status === "running")?.task?.currentStep
+  }
+  // The Signature work line always ends with what is happening: the retry notice, the computer line, the running
+  // helper's step, or "Thinking".
   const status = () => (
     <SessionWorkingStatus
       working={controller.working}
@@ -60,12 +72,15 @@ export function SessionComposerRegion(props: {
       runningTasks={runningTasks}
       computer={computer}
       phrase={() =>
-        controller.phrase() ?? (signature() && !computer() ? language.t("ui.sessionTurn.status.thinking") : undefined)
+        controller.phrase() ??
+        (signature() && !computer() ? (step() ?? language.t("ui.sessionTurn.status.thinking")) : undefined)
       }
     />
   )
   // Signature keeps the box under a permission ask, as the board draws it; a question still takes its place.
   const boxed = () => signature() && !!controller.state.permissionRequest() && !controller.state.questionRequest()
+  // Signature stacks every dock 8 px above the next (FRAME 7.0); the ones that keep the old skin are marked for it.
+  const legacy = () => (signature() ? "legacy" : undefined)
   const project = () => {
     const current = sync().project
     return current ? displayName(current) : getFilename(sdk().directory) || sdk().directory
@@ -95,7 +110,7 @@ export function SessionComposerRegion(props: {
 
         <Show when={controller.state.questionRequest()} keyed>
           {(request) => (
-            <div>
+            <div data-vxs-dock={legacy()}>
               <Show
                 when={plan(request)}
                 fallback={<SessionQuestionDock request={request} onSubmit={controller.onResponseSubmit} />}
@@ -118,7 +133,7 @@ export function SessionComposerRegion(props: {
               <Show
                 when={signature() && request().permission === "bash"}
                 fallback={
-                  <div>
+                  <div data-vxs-dock={legacy()}>
                     <SessionPermissionDock
                       request={request()}
                       responding={controller.state.permissionResponding()}
@@ -142,6 +157,7 @@ export function SessionComposerRegion(props: {
         <Show when={controller.showComposer() || boxed()}>
           <Show when={controller.dock()}>
             <div
+              data-vxs-dock={legacy()}
               classList={{
                 "overflow-hidden": true,
                 "pointer-events-none": controller.dockProgress() < 0.98,
@@ -190,6 +206,7 @@ export function SessionComposerRegion(props: {
             <Show when={rolled()} keyed>
               {(revert) => (
                 <div
+                  data-vxs-dock={legacy()}
                   style={{
                     "margin-top": signature() ? undefined : `${-36 * controller.dockProgress()}px`,
                   }}
@@ -225,14 +242,28 @@ export function SessionComposerRegion(props: {
                 )}
               </Show>
               <Show when={controller.followup()?.items.length}>
-                <SessionFollowupDock
-                  items={controller.followup()!.items}
-                  sending={controller.followup()!.sending}
-                  paused={controller.followup()!.paused}
-                  onSend={controller.followup()!.onSend}
-                  onDelete={controller.followup()!.onDelete}
-                  onResume={controller.followup()!.onResume}
-                />
+                <Show
+                  when={signature()}
+                  fallback={
+                    <SessionFollowupDock
+                      items={controller.followup()!.items}
+                      sending={controller.followup()!.sending}
+                      paused={controller.followup()!.paused}
+                      onSend={controller.followup()!.onSend}
+                      onDelete={controller.followup()!.onDelete}
+                      onResume={controller.followup()!.onResume}
+                    />
+                  }
+                >
+                  <SignatureQueueDock
+                    items={controller.followup()!.items}
+                    sending={controller.followup()!.sending}
+                    paused={controller.followup()!.paused}
+                    onSend={controller.followup()!.onSend}
+                    onDelete={controller.followup()!.onDelete}
+                    onResume={controller.followup()!.onResume}
+                  />
+                </Show>
               </Show>
               <Show
                 when={controller.child()}

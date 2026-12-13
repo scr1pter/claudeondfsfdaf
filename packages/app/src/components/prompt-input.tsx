@@ -103,6 +103,12 @@ import { createComposerMode, createEffort, createSendState, createSpeed } from "
 import { useSignature } from "@/signature/flag"
 import { sessionPermissionRequest } from "@/pages/session/composer/session-request-tree"
 import { SignatureComposerBox } from "@/signature/composer/box"
+import {
+  SignatureAttachments,
+  SignatureContextChips,
+  SignatureDropOverlay,
+  SignatureResearchChips,
+} from "@/signature/composer/box-rows"
 import { SignatureChipRow } from "@/signature/composer/chip-row"
 import { SignatureWhere } from "@/signature/composer/where-chips"
 import { showToast } from "@/utils/toast"
@@ -2041,7 +2047,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             terminal={store.mode === "shell"}
             onSubmit={handleSubmit}
             overlay={
-              <PromptDragOverlay
+              <SignatureDropOverlay
                 type={store.draggingType}
                 label={language.t(
                   store.draggingType === "@mention" ? "prompt.dropzone.file.label" : "prompt.dropzone.label",
@@ -2050,26 +2056,24 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
             }
             above={
               <>
-                <PromptContextItems
+                <SignatureContextChips
                   items={contextItems()}
                   active={(item) => {
                     const active = comments.active()
                     return !!item.commentID && item.commentID === active?.id && item.path === active?.file
                   }}
-                  openComment={openComment}
-                  remove={(item) => {
+                  onOpen={openComment}
+                  onRemove={(item) => {
                     if (item.commentID) comments.remove(item.path, item.commentID)
                     prompt.context.remove(item.key)
                   }}
-                  t={(key) => language.t(key as Parameters<typeof language.t>[0])}
                 />
-                <PromptImageAttachments
+                <SignatureAttachments
                   attachments={imageAttachments()}
                   onOpen={(attachment) =>
                     dialog.show(() => <ImagePreview src={attachment.dataUrl} alt={attachment.filename} />)
                   }
                   onRemove={removeAttachment}
-                  removeLabel={language.t("prompt.attachment.remove")}
                 />
                 {rememberChips()}
               </>
@@ -2096,7 +2100,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     ref={bindEditorRef}
                     role="textbox"
                     aria-multiline="true"
-                    aria-label={designPlaceholder()}
+                    aria-label={language.t("vxs.composer.editor")}
+                    aria-placeholder={designPlaceholder()}
                     aria-autocomplete="list"
                     aria-controls={store.popover ? popoverID : undefined}
                     aria-expanded={store.popover !== null}
@@ -2115,20 +2120,21 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     onBlur={handleBlur}
                     onKeyDown={handleKeyDown}
                   />
-                  {/* Drawn from the attribute, as a field's placeholder is: it is a hint, not text on the page. */}
+                  {/* Drawn from the attribute, as a field's placeholder is: it is a hint, not text on the page. It goes
+                      when something is typed and stays under attached files, as the board draws it. */}
                   <div
                     data-component={newSession() ? "session-new-design-text" : "session-composer-text"}
                     data-slot="placeholder"
                     data-placeholder={designPlaceholder()}
                     aria-hidden="true"
-                    hidden={prompt.dirty()}
+                    hidden={prompt.current().some((part) => part.type !== "image" && part.content !== "")}
                   />
                 </div>
               </div>
             }
             research={
               <Show when={speed.researching()}>
-                <ResearchChips
+                <SignatureResearchChips
                   depth={researchDepth()}
                   scope={researchScope()}
                   cap={researchCap()}

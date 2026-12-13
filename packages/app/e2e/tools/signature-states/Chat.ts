@@ -58,8 +58,15 @@ const states: BoardStates = {
   tweaks: {
     view: {
       session: {},
-      running: { scenarioOptions: { status: "busy" } },
-      permission: { scenarioOptions: { status: "busy", permission: true } },
+      // U12: while the agent works the composer's own data is added (signature-scenarios/composer.ts): the turn's
+      // start, the running task's step and a queued helper, as the board's work line and stop menu write them.
+      running: { scenario: "composer", scenarioOptions: { status: "busy" } },
+      // The dock takes focus when it appears (FRAME 7.1.2, "not drawn"): a click on its title puts the ring away.
+      permission: {
+        scenario: "composer",
+        scenarioOptions: { status: "busy", permission: true },
+        actions: [{ do: "click", selector: '[data-vxs-composer="permission"] [data-slot="title"]' }],
+      },
       new: { route: "new-session" },
     },
     sidebar: {

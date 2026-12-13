@@ -1,7 +1,7 @@
 /*
  * The composer dock in the Signature shell (FRAME 7 and 9, BLEND 4.3 to 4.6): the column the stack sits in, the work
- * line, the permission dock, the box with its buttons, the "/" and "@" popover, the stop menu and the subagent
- * notice. The chips row under the box is chips.css. Every selector starts with html[data-shell="signature"], so the
+ * line, the permission dock, the follow-up queue, the box with its rows and buttons, the "/" and "@" popover, the stop
+ * menu and the subagent notice. The chips row under the box is chips.css. Every selector starts with html[data-shell="signature"], so the
  * old shell never sees a rule from here.
  */
 
@@ -128,6 +128,90 @@ html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="action
   margin-top: 12px;
 }
 
+/* ---- The follow-up queue ---- */
+
+html[data-shell="signature"] [data-vxs-composer="queue"] {
+  max-height: min(48vh, 1080px);
+  margin-bottom: 8px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 12px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  font-family: var(--vxs-font-ui);
+  letter-spacing: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-slot="row"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 6px 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-slot="row"] + [data-slot="row"],
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-slot="paused"] {
+  box-shadow: inset 0 1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-slot="glyph"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-failed] [data-slot="glyph"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-slot="failed"] {
+  flex: none;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-component="vxs-button"] {
+  padding: 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-slot="paused"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 6px 0 12px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="queue"] [data-slot="paused"] > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- The docks that keep the old skin: stacked like the others, 8 px above what follows ---- */
+
+html[data-shell="signature"] [data-component="session-composer-region"] [data-vxs-dock="legacy"],
+html[data-shell="signature"] [data-component="session-composer-region"] [data-component="session-interrupted-dock"] {
+  margin-bottom: 8px;
+}
+
 /* ---- The subagent notice ---- */
 
 html[data-shell="signature"] [data-vxs-composer="child"] {
@@ -174,17 +258,15 @@ html[data-shell="signature"] [data-vxs-composer="box"] {
   transition: border-color 120ms var(--vxs-ease);
 }
 
+/* The rows above the editor: file comments, attached files, remember chips. 8 px under each. */
 html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="above"] {
   order: 0;
+  display: flex;
   flex: 0 0 100%;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
   padding: 0 0 8px;
-}
-
-html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="above"]:not(:has(*)),
-html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="research"]:not(:has(*)),
-html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tools"]:not(:has(*)) {
-  display: none;
 }
 
 html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tools"] {
@@ -192,6 +274,276 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tools"] {
   align-items: center;
   gap: 2px;
   min-width: 0;
+}
+
+/* An empty slot takes no room and no gap. After the rules above: the same weight, so the later one decides. */
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="above"]:not(:has(*)),
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="research"]:not(:has(*)),
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tools"]:not(:has(*)) {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="attachments"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"] {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  box-sizing: border-box;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  transition: border-color 120ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:hover {
+  border-color: var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  overflow: hidden;
+  background: linear-gradient(160deg, #2e2b38 0%, #1b1a20 100%);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="picture"] > [data-slot="name"] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 1px 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: rgba(0, 0, 0, 0.5);
+  font: 400 10px/12px var(--vxs-font-ui);
+  color: #ffffff;
+}
+
+/* Remove waits for the pointer or the keyboard to reach its tile. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"] > [data-slot="remove"] {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--vxs-raised-border);
+  background: var(--vxs-menu);
+  color: var(--vxs-text);
+  opacity: 0;
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:hover > [data-slot="remove"],
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"]:focus-within > [data-slot="remove"] {
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="context"] {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: center;
+  max-width: 200px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-row-hover);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"][data-comment]:hover {
+  border-color: var(--vxs-hairline-strong);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"][data-active] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] > [data-slot="file"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="name"] {
+  font: 500 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: nowrap;
+}
+
+/* The lines follow the name with no gap: "evidence.ts:12-20". */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="range"] {
+  flex: none;
+  margin-left: -6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 16 px to look at, 24 to hit. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="remove"] {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vxs-text-3);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="remove"]::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="remove"]:hover {
+  background: var(--vxs-row-pressed);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] > [data-slot="comment"] {
+  padding: 0 4px 0 20px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+/* Remember chips keep their own markup (prompt-input/remember-chips.tsx); the pills take the box's look. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] {
+  gap: 6px;
+  padding: 0;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"],
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"] {
+  gap: 4px;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline-strong);
+  background: transparent;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"] svg,
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"] svg {
+  width: 12px;
+  height: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] button[data-action="prompt-remember"]:hover,
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember"][aria-pressed="true"] {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-action="prompt-remember-paste-dismiss"] {
+  width: 16px;
+  height: 16px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] [data-slot="prompt-remember-suggest"] {
+  padding: 6px 10px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 8px;
+  background: var(--vxs-row-hover);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+/* The Deep research chips, under the editor. */
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="pills"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="pill"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  background: rgba(255, 255, 255, 0.03);
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="pill"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="pill"]:active,
+html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="pill"][aria-expanded="true"] {
+  background: var(--vxs-row-pressed);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="pill"] > [data-slot="name"],
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="pill"] > svg {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="pill"][data-static] {
+  padding: 0 8px;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--vxs-text-3);
 }
 
 /* Attach: the only tooltip that is a child of the box itself. */
@@ -340,10 +692,26 @@ html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-i
   color: var(--vxs-accent-text);
 }
 
-/* The drop overlay covers the box and keeps its corners. */
-html[data-shell="signature"] [data-vxs-composer="box"] > .absolute.inset-0 {
+/* The drop overlay covers the box, border and all, and keeps its corners. */
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="drop"] {
+  position: absolute;
+  inset: -1px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  border: 1px dashed var(--vxs-focus);
   border-radius: inherit;
-  background: color-mix(in srgb, var(--vxs-raised) 92%, transparent);
+  background: rgba(39, 38, 44, 0.94);
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-composer="box"] > [data-slot="drop"] > svg {
+  flex: none;
   color: var(--vxs-text-2);
 }
 
@@ -477,8 +845,10 @@ html[data-shell="signature"] [data-vxs="menu"][data-vxs-composer="stop"] [data-v
   padding: 0 10px;
 }
 
+/* The `font` shorthand puts the figures back to proportional: the count keeps the recipe's tabular ones. */
 html[data-shell="signature"] [data-vxs="menu"][data-vxs-composer="stop"] [data-vxs="menu-item"] [data-part="meta"] {
   font: 400 12px/16px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
 
@@ -619,10 +989,6 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="empty"] {
     border-color: rgba(182, 159, 247, 0.45) !important;
     box-shadow: var(--vxs-raised-highlight), var(--vxs-shadow-composer) !important;
   }
-  html[data-shell="signature"] [data-vxs-composer="box"][data-dragging] {
-    border-style: dashed !important;
-    border-color: var(--vxs-accent-text) !important;
-  }
 
   html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-input"] {
     font-size: 14px !important;
@@ -647,8 +1013,16 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="empty"] {
   html[data-shell="signature"] [data-vxs-composer="box"] [data-component="vxs-icon-button"] {
     border-radius: 7px !important;
   }
-  html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] > [data-slot="stop"] {
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="dictation"] > [data-slot="stop"],
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="tile"] > [data-slot="remove"] {
     border-radius: 50% !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-slot="chip"] [data-slot="remove"] {
+    border-radius: 4px !important;
+  }
+  html[data-shell="signature"] [data-vxs-composer="box"] button[data-slot="pill"],
+  html[data-shell="signature"] [data-vxs-composer="box"] [data-component="prompt-remember"] button {
+    border-radius: 11px !important;
   }
 
   html[data-shell="signature"] [data-component="vxs-send"] {
