@@ -187,12 +187,7 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-
   stroke: var(--vxs-failed);
 }
 
-/* Menus. The heading is a 24 px block over the rows (the recipe leaves it inline, which loses 6 px). */
-html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips] [data-vxs="menu-heading"] {
-  display: block;
-}
-
-/* A host row: a 14 px glyph, the name, then "Ready" in the row's own size. It shows no check mark. */
+/* Menus. A host row: a 14 px glyph, the name, then "Ready" in the row's own size. It shows no check mark. */
 html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips="host"] [data-vxs="menu-item"] [data-part="glyph"] {
   width: 14px;
   height: 14px;

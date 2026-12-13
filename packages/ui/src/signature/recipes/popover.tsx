@@ -4,7 +4,8 @@ import { mergeProps, Show, splitProps, type ComponentProps, type ParentProps } f
 /**
  * Signature popover recipe (BLEND 2.5: menus and popovers share one surface). Kobalte Popover
  * underneath; the surface CSS lives in recipes/menu.css (data-vxs="popover") and the padding
- * variants in recipes/popover.css. Gutter 6, opens upward when there is no room below.
+ * variants in recipes/popover.css. Gutter 6, opens upward when there is no room below. Opening moves
+ * focus in; Escape or a close hands it back to the trigger.
  */
 
 export type VxsPopoverProps = ComponentProps<typeof Popover>
@@ -26,14 +27,16 @@ export type VxsPopoverContentProps = ParentProps<
     width?: number
     /** Padding 0 instead of the menu's 4, for popovers that draw their own sections. */
     flush?: boolean
-    /** Render in a portal (default true). */
+    /** Render in a portal (default true). Turn off only when the caller mounts the surface itself. */
     portal?: boolean
   }
 >
 
 export function VxsPopoverContent(props: VxsPopoverContentProps) {
   const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children"])
-  const body = (
+  // A function, so the surface is created where it is rendered: inside the portal, once the popover is open. Built
+  // earlier, Kobalte's focus scope has no element and focus neither moves in nor comes back.
+  const body = () => (
     <Popover.Content
       {...rest}
       data-vxs="popover"
@@ -44,8 +47,8 @@ export function VxsPopoverContent(props: VxsPopoverContentProps) {
     </Popover.Content>
   )
   return (
-    <Show when={local.portal !== false} fallback={body}>
-      <Popover.Portal>{body}</Popover.Portal>
+    <Show when={local.portal !== false} fallback={body()}>
+      <Popover.Portal>{body()}</Popover.Portal>
     </Show>
   )
 }

@@ -2,11 +2,17 @@
 
 import { For, Show } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { VxsMenu, VxsMenuHeading, VxsMenuRadioGroup, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
+import {
+  VxsMenu,
+  VxsMenuContent,
+  VxsMenuHeading,
+  VxsMenuRadioGroup,
+  VxsMenuTrigger,
+} from "@vectordevai/ui/signature/recipes/menu"
 import type { createSpeed } from "@/components/prompt-input/chip-state"
 import { useLanguage } from "@/context/language"
 import { PREVIEW, type Mode } from "@/features/research/research-model"
-import { ChipMenuContent, ChipMenuRadioItem } from "./chip-menu"
+import { ChipMenuRadioItem } from "./chip-menu"
 
 export function SpeedChip(props: {
   speed: ReturnType<typeof createSpeed>
@@ -43,8 +49,8 @@ export function SpeedChip(props: {
           <VxsIcon name="chevron-down" size={12} />
         </span>
       </VxsMenuTrigger>
-      <ChipMenuContent
-        chips="speed"
+      <VxsMenuContent
+        data-vxs-chips="speed"
         width={268}
         label={language.t("vxs.composer.speed.heading")}
         data-component="prompt-mode-menu"
@@ -69,7 +75,7 @@ export function SpeedChip(props: {
             )}
           </For>
         </VxsMenuRadioGroup>
-      </ChipMenuContent>
+      </VxsMenuContent>
     </VxsMenu>
   )
 }

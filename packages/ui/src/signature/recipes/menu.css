@@ -188,7 +188,9 @@ html[data-shell="signature"] [data-vxs="menu-separator"] {
   background: var(--vxs-hairline);
 }
 
+/* A 24 px block over the rows (the boards draw a div; Kobalte's group label is a span). */
 html[data-shell="signature"] [data-vxs="menu-heading"] {
+  display: block;
   padding: 6px 10px 4px;
   font: var(--vxs-type-menu-heading);
   color: var(--vxs-text-3);

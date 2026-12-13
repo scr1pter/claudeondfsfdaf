@@ -4,12 +4,11 @@
 
 import { Index } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { VxsPopover, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
+import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import type { createEffort } from "@/components/prompt-input/chip-state"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
-import { ChipPopoverContent } from "./chip-menu"
 
 export function EffortChip(props: {
   effort: ReturnType<typeof createEffort>
@@ -52,7 +51,7 @@ export function EffortChip(props: {
           </VxsPopoverTrigger>
         </VxsTooltip>
       </div>
-      <ChipPopoverContent
+      <VxsPopoverContent
         width={248}
         data-vxs-chips="effort"
         data-max={props.effort.isMax() ? "" : undefined}
@@ -100,7 +99,7 @@ export function EffortChip(props: {
           <span>{segments().at(-1)?.label}</span>
         </div>
         <div data-slot="about">{props.effort.description()}</div>
-      </ChipPopoverContent>
+      </VxsPopoverContent>
     </VxsPopover>
   )
 }

@@ -1,4 +1,4 @@
-// Numeric checks for the Signature overlay recipes (U06) on e2e/fixtures/signature-overlays.html.
+// Numeric and keyboard checks for the Signature overlay recipes (U06, U06B) on e2e/fixtures/signature-overlays.html.
 // Expected boxes come from the More board (menu=view, 1600 x 1000): the View options menu sits at
 // x 292, y 518 and measures 248 x 252 with rows of 28 and separators of 1 plus 4 + 4 margin.
 import { expect, test, type Page } from "@playwright/test"
@@ -268,5 +268,175 @@ test.describe("signature overlays", () => {
     expect(s["padding-left"]).toBe("4px")
     const b = (await box(page, '[data-vxs="popover"]'))
     expect(b.width).toBeCloseTo(280, 0)
+  })
+})
+
+// ?demo=keys: a menu and a popover that start closed and open in the recipes' own portal, as they do in the app.
+test.describe("signature overlays by keyboard", () => {
+  const inside = (page: Page, selector: string) =>
+    page.locator(selector).evaluate((el) => el.contains(document.activeElement))
+
+  // Kobalte gives a newly opened menu's first row the focus on a zero timer. A submenu opened by key has that row
+  // focused before the timer fires, so a key sent in between is undone by it: one trip through the page's timer
+  // queue puts the test behind it.
+  const timers = (page: Page) => page.evaluate(() => new Promise<void>((done) => setTimeout(done, 0)))
+
+  test("a menu takes focus however it is opened, and Escape hands it back", async ({ page }) => {
+    await open(page, "keys")
+    const trigger = page.getByTestId("keys-menu")
+    const menu = page.getByRole("menu", { name: "Mode", exact: true })
+    for (const key of ["Enter", "Space", "ArrowDown"]) {
+      await trigger.focus()
+      await page.keyboard.press(key)
+      await expect(menu).toBeVisible()
+      await expect(menu.getByRole("menuitemradio", { name: "Manual" })).toBeFocused()
+      await page.keyboard.press("Escape")
+      await expect(menu).toHaveCount(0)
+      await expect(trigger).toBeFocused()
+    }
+    await trigger.click()
+    await expect(menu).toBeVisible()
+    await expect.poll(() => inside(page, '[data-vxs="menu"]')).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(menu).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+  })
+
+  test("the arrow keys, Home and End move, and Tab stays in the open menu", async ({ page }) => {
+    await open(page, "keys")
+    await page.getByTestId("keys-menu").focus()
+    await page.keyboard.press("Enter")
+    const menu = page.getByRole("menu", { name: "Mode", exact: true })
+    await expect(menu.getByRole("menuitemradio", { name: "Manual" })).toBeFocused()
+    await page.keyboard.press("ArrowDown")
+    await expect(menu.getByRole("menuitemradio", { name: "Plan" })).toBeFocused()
+    // The keyboard-active row takes the selected fill.
+    expectColor(
+      await menu.getByRole("menuitemradio", { name: "Plan" }).evaluate((el) => getComputedStyle(el).backgroundColor),
+      "rgba(255, 255, 255, 0.085)",
+    )
+    await page.keyboard.press("ArrowUp")
+    await expect(menu.getByRole("menuitemradio", { name: "Manual" })).toBeFocused()
+    await page.keyboard.press("End")
+    await expect(menu.getByRole("menuitem", { name: "Host settings…" })).toBeFocused()
+    await page.keyboard.press("Home")
+    await expect(menu.getByRole("menuitemradio", { name: "Manual" })).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(menu).toBeVisible()
+    expect(await inside(page, '[data-vxs="menu"]')).toBe(true)
+  })
+
+  test("a pick closes the menu and hands focus back to the trigger", async ({ page }) => {
+    await open(page, "keys")
+    const trigger = page.getByTestId("keys-menu")
+    await trigger.focus()
+    await page.keyboard.press("Enter")
+    const menu = page.getByRole("menu", { name: "Mode", exact: true })
+    await expect(menu.getByRole("menuitemradio", { name: "Manual" })).toBeFocused()
+    await page.keyboard.press("ArrowDown")
+    await expect(menu.getByRole("menuitemradio", { name: "Plan" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(menu).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    await expect(trigger).toHaveText("Mode: Plan")
+    // A pick with the pointer closes it too.
+    await trigger.click()
+    await menu.getByRole("menuitemradio", { name: "Full access" }).click()
+    await expect(menu).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    await expect(trigger).toHaveText("Mode: Full access")
+  })
+
+  test("ArrowRight opens a submenu, ArrowLeft closes it, and a pick closes only the submenu", async ({ page }) => {
+    await open(page, "keys")
+    const trigger = page.getByTestId("keys-menu")
+    await trigger.focus()
+    await page.keyboard.press("Enter")
+    const menu = page.getByRole("menu", { name: "Mode", exact: true })
+    const row = menu.getByRole("menuitem", { name: "Density" })
+    const sub = page.getByRole("menu", { name: "Density", exact: true })
+    await expect(menu.getByRole("menuitemradio", { name: "Manual" })).toBeFocused()
+    for (const _ of [1, 2, 3]) await page.keyboard.press("ArrowDown")
+    await expect(row).toBeFocused()
+    await page.keyboard.press("ArrowRight")
+    await expect(sub).toBeVisible()
+    await expect(sub.getByRole("menuitemradio", { name: "Compact" })).toBeFocused()
+    await timers(page)
+    await page.keyboard.press("ArrowLeft")
+    await expect(sub).toHaveCount(0)
+    await expect(row).toBeFocused()
+    await page.keyboard.press("ArrowRight")
+    await expect(sub.getByRole("menuitemradio", { name: "Compact" })).toBeFocused()
+    await timers(page)
+    await page.keyboard.press("End")
+    await expect(sub.getByRole("menuitemradio", { name: "Comfortable" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    // The More board keeps the parent open after a pick in a submenu: the row shows the new value and has the focus.
+    await expect(sub).toHaveCount(0)
+    await expect(menu).toBeVisible()
+    await expect(row).toBeFocused()
+    await expect(row.locator('[data-part="value"]')).toHaveText("Comfortable")
+    await page.keyboard.press("Escape")
+    await expect(menu).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+  })
+
+  test("a heading is a 24 px block, and the menu is named by its label", async ({ page }) => {
+    await open(page, "keys")
+    await page.getByTestId("keys-menu").click()
+    const menu = page.locator('[data-vxs="menu"]')
+    await expect(menu).toBeVisible()
+    const heading = (await box(page, '[data-vxs="menu-heading"]'))
+    expect(heading.height).toBe(24)
+    expect(heading.width).toBe(238)
+    const s = await css(page, '[data-vxs="menu-heading"]', ["padding", "font-size", "line-height", "font-weight", "color"])
+    expect(s.padding).toBe("6px 10px 4px")
+    expect([s["font-size"], s["line-height"], s["font-weight"]]).toEqual(["11px", "14px", "500"])
+    expectColor(s.color, "rgb(149, 146, 156)")
+    // The first row starts right under the heading: border 1, padding 4, heading 24.
+    const first = (await box(page, '[data-vxs="menu-item"]'))
+    const top = (await box(page, '[data-vxs="menu"]')).y
+    expect(first.y - top).toBe(29)
+    // 2 border + 8 padding + 24 heading + 3 rows + a 9 px separator + 2 rows.
+    expect(await menu.evaluate((el) => (el as HTMLElement).offsetHeight)).toBe(2 + 8 + 24 + 3 * 28 + 9 + 2 * 28)
+    await expect(menu).toHaveAttribute("aria-label", "Mode")
+    await expect(page.getByRole("menu", { name: "Mode", exact: true })).toHaveCount(1)
+    await expect(page.getByRole("menu", { name: /Manual/ })).toHaveCount(0)
+  })
+
+  test("check marks: the More board's by default, the Chat board's as `fine`", async ({ page }) => {
+    await open(page, "keys")
+    const trigger = page.getByTestId("keys-menu")
+    const mark = () =>
+      page.locator('[data-vxs="menu-item"][aria-checked="true"] [data-part="check"] svg').evaluate((el) => ({
+        d: el.querySelector("path")!.getAttribute("d"),
+        stroke: el.getAttribute("stroke-width"),
+        size: [el.getBoundingClientRect().width, el.getBoundingClientRect().height],
+      }))
+    await trigger.click()
+    expect(await mark()).toEqual({ d: "M5.5 12.5l4.2 4.2 8.8-9.4", stroke: "2", size: [14, 14] })
+    await page.getByRole("menuitemradio", { name: "Full access" }).click()
+    await expect(page.locator('[data-vxs="menu"]')).toHaveCount(0)
+    await trigger.click()
+    expect(await mark()).toEqual({ d: "M5.5 12.5l4 4 9-9", stroke: "1.75", size: [14, 14] })
+  })
+
+  test("a popover takes focus on open and hands it back on Escape or Close", async ({ page }) => {
+    await open(page, "keys")
+    const trigger = page.getByTestId("keys-popover")
+    const popover = page.getByRole("dialog", { name: "Model effort" })
+    await trigger.focus()
+    await page.keyboard.press("Enter")
+    await expect(popover).toBeVisible()
+    await expect(popover.getByRole("button", { name: "Light" })).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(popover).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    await trigger.click()
+    await expect(popover).toBeVisible()
+    await expect.poll(() => inside(page, '[data-vxs="popover"]')).toBe(true)
+    await popover.getByRole("button", { name: "Close" }).click()
+    await expect(popover).toHaveCount(0)
+    await expect(trigger).toBeFocused()
   })
 })

@@ -1,7 +1,6 @@
 // The Panels button and menu (FRAME 13; PLACES 1.1): header row 1, right after Terminal. The rows come from the
 // panels registry, so a pane appears here when its file is added. PanelsMenuButton only draws; PanelsButton wires it
 // to the session's side panel (today's persisted tabs carry the panel id).
-import { DropdownMenu } from "@kobalte/core/dropdown-menu"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
 import {
@@ -62,52 +61,48 @@ export function PanelsMenuButton(props: {
         aria-label={props.label}
         title={[props.label, props.shortcut].filter(Boolean).join("  ")}
       />
-      {/* Built inside the portal, so the menu is in the page when focus moves into it (keyboard use). */}
-      <DropdownMenu.Portal>
-        <VxsMenuContent portal={false} width={252} label={props.label} data-vxs-header-surface data-vxs-panels-menu>
-          <VxsMenuRadioGroup
-            value={(() => {
-              const row = checked()
-              return row?.type === "panel" ? row.id : ""
-            })()}
-            onChange={(id) => props.onPick(id)}
-          >
-            <VxsMenuHeading>{props.heading}</VxsMenuHeading>
-            <For each={props.rows}>
-              {(row) => (
-                <Switch>
-                  <Match when={row.type === "panel" && row}>
-                    {(panel) => (
-                      <VxsMenuRadioItem
-                        value={panel().id}
-                        closeOnSelect
-                        icon={<Glyph name={panel().glyph} />}
-                        meta={panel().shortcut ? <span data-part="key">{panel().shortcut}</span> : undefined}
-                      >
-                        {panel().label}
-                      </VxsMenuRadioItem>
-                    )}
-                  </Match>
-                  <Match when={row.type === "separator"}>
-                    <VxsMenuSeparator />
-                  </Match>
-                  <Match when={row.type === "toggle" && row}>
-                    {(toggle) => (
-                      <VxsMenuItem
-                        icon={<VxsIcon name="panel-right" size={14} />}
-                        shortcut={toggle().shortcut}
-                        onSelect={() => props.onToggle()}
-                      >
-                        {toggle().label}
-                      </VxsMenuItem>
-                    )}
-                  </Match>
-                </Switch>
-              )}
-            </For>
-          </VxsMenuRadioGroup>
-        </VxsMenuContent>
-      </DropdownMenu.Portal>
+      <VxsMenuContent width={252} label={props.label} data-vxs-header-surface data-vxs-panels-menu>
+        <VxsMenuRadioGroup
+          value={(() => {
+            const row = checked()
+            return row?.type === "panel" ? row.id : ""
+          })()}
+          onChange={(id) => props.onPick(id)}
+        >
+          <VxsMenuHeading>{props.heading}</VxsMenuHeading>
+          <For each={props.rows}>
+            {(row) => (
+              <Switch>
+                <Match when={row.type === "panel" && row}>
+                  {(panel) => (
+                    <VxsMenuRadioItem
+                      value={panel().id}
+                      icon={<Glyph name={panel().glyph} />}
+                      meta={panel().shortcut ? <span data-part="key">{panel().shortcut}</span> : undefined}
+                    >
+                      {panel().label}
+                    </VxsMenuRadioItem>
+                  )}
+                </Match>
+                <Match when={row.type === "separator"}>
+                  <VxsMenuSeparator />
+                </Match>
+                <Match when={row.type === "toggle" && row}>
+                  {(toggle) => (
+                    <VxsMenuItem
+                      icon={<VxsIcon name="panel-right" size={14} />}
+                      shortcut={toggle().shortcut}
+                      onSelect={() => props.onToggle()}
+                    >
+                      {toggle().label}
+                    </VxsMenuItem>
+                  )}
+                </Match>
+              </Switch>
+            )}
+          </For>
+        </VxsMenuRadioGroup>
+      </VxsMenuContent>
     </VxsMenu>
   )
 }

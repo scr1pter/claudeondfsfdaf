@@ -1,6 +1,5 @@
 // The header's Live pill and its popover (FRAME 4.2, 4.3). The pill shows only while the sidebar is not expanded and
 // something is live; ⌘⇧L (requestLive) opens the popover from it. Every item is listed, needs-you rows first.
-import { Popover } from "@kobalte/core/popover"
 import {
   VxsPopover,
   VxsPopoverCloseButton,
@@ -94,85 +93,81 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
           </span>
           {counts().running}
         </VxsPopoverTrigger>
-        {/* The content is built inside the portal, so it is in the page when the popover moves focus into it. */}
-        <Popover.Portal>
-          <VxsPopoverContent
-            portal={false}
-            width={320}
-            aria-label={language.t("vxs.header.live")}
-            data-vxs-header-surface
-            data-vxs-live-popover
-            // Opened with the pointer, the dialog itself takes focus: no ring shows on Close until Tab is pressed.
-            onOpenAutoFocus={(event: Event) => {
-              if (!state.pointer) return
-              event.preventDefault()
-              if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
-            }}
-          >
-            <div data-vxs-part="live-head">
-              <span data-vxs-part="live-title">{language.t("vxs.header.live")}</span>
-              <span data-vxs-part="live-count">{live.items().length}</span>
-              <span data-vxs-part="header-fill" />
-              <VxsPopoverCloseButton
-                data-component="vxs-header-control"
-                data-vxs-part="live-close"
-                aria-label={language.t("vxs.header.live.close")}
+        <VxsPopoverContent
+          width={320}
+          aria-label={language.t("vxs.header.live")}
+          data-vxs-header-surface
+          data-vxs-live-popover
+          // Opened with the pointer, the dialog itself takes focus: no ring shows on Close until Tab is pressed.
+          onOpenAutoFocus={(event: Event) => {
+            if (!state.pointer) return
+            event.preventDefault()
+            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
+          }}
+        >
+          <div data-vxs-part="live-head">
+            <span data-vxs-part="live-title">{language.t("vxs.header.live")}</span>
+            <span data-vxs-part="live-count">{live.items().length}</span>
+            <span data-vxs-part="header-fill" />
+            <VxsPopoverCloseButton
+              data-component="vxs-header-control"
+              data-vxs-part="live-close"
+              aria-label={language.t("vxs.header.live.close")}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
               >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.75"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
-                </svg>
-              </VxsPopoverCloseButton>
-            </div>
-            <ul data-vxs-part="live-list">
-              <For each={live.items()}>
-                {(item) => (
-                  <li>
-                    <button
-                      type="button"
-                      data-component="vxs-header-control"
-                      data-focus-ring="inset"
-                      data-vxs-part="live-row"
-                      data-state={item.state}
-                      title={liveTip(
-                        item,
-                        language.t(
-                          item.state === "needs" ? "vxs.header.live.status.needs" : "vxs.header.live.status.running",
-                        ),
-                      )}
-                      onClick={() => {
-                        setState("open", false)
-                        live.open(item)
-                      }}
-                    >
-                      <span data-vxs-part="live-row-glyph">
-                        <Show when={item.state === "needs"} fallback={<LiveOrbit size={12} />}>
-                          <LiveDiamond size={12} />
-                        </Show>
-                      </span>
-                      <span data-vxs-part="live-row-title">{item.title}</span>
-                      <Show
-                        when={item.state === "needs"}
-                        fallback={<span data-vxs-part="live-row-time">{item.age}</span>}
-                      >
-                        <span data-vxs-part="live-row-review">{language.t("vxs.header.live.review")}</span>
+                <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+              </svg>
+            </VxsPopoverCloseButton>
+          </div>
+          <ul data-vxs-part="live-list">
+            <For each={live.items()}>
+              {(item) => (
+                <li>
+                  <button
+                    type="button"
+                    data-component="vxs-header-control"
+                    data-focus-ring="inset"
+                    data-vxs-part="live-row"
+                    data-state={item.state}
+                    title={liveTip(
+                      item,
+                      language.t(
+                        item.state === "needs" ? "vxs.header.live.status.needs" : "vxs.header.live.status.running",
+                      ),
+                    )}
+                    onClick={() => {
+                      setState("open", false)
+                      live.open(item)
+                    }}
+                  >
+                    <span data-vxs-part="live-row-glyph">
+                      <Show when={item.state === "needs"} fallback={<LiveOrbit size={12} />}>
+                        <LiveDiamond size={12} />
                       </Show>
-                    </button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </VxsPopoverContent>
-        </Popover.Portal>
+                    </span>
+                    <span data-vxs-part="live-row-title">{item.title}</span>
+                    <Show
+                      when={item.state === "needs"}
+                      fallback={<span data-vxs-part="live-row-time">{item.age}</span>}
+                    >
+                      <span data-vxs-part="live-row-review">{language.t("vxs.header.live.review")}</span>
+                    </Show>
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </VxsPopoverContent>
       </VxsPopover>
     </Show>
   )
