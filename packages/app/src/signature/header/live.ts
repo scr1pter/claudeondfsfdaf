@@ -2,7 +2,8 @@
 // question waits) or are running. Needs-you rows come first (live-model.ts holds the pure rules).
 //
 // Stand-in until the sidebar's data/live-items.ts (the Live strip's source) is merged: that module also knows
-// Vectorscope reviews and cloud sessions; the pill and popover should read it then.
+// Vectorscope reviews and cloud sessions; the pill and popover should read it then. A review's own sessions are
+// internal, so the stores never list them and this stand-in cannot show one.
 import { useNavigate } from "@solidjs/router"
 import { createMemo } from "solid-js"
 import { useLayout } from "@/context/layout"
@@ -48,7 +49,6 @@ export function useHeaderLive() {
                 id: session.id,
                 title: sessionTitle(session.title) ?? session.title ?? "",
                 state: needs ? ("needs" as const) : ("running" as const),
-                updated,
                 age: liveAge(now - updated),
                 href: sessionHref(key, session.id),
               },

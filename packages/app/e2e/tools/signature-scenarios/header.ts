@@ -18,9 +18,12 @@ const CHANGED = [
 ]
 /** The board's Live items that are not sessions of the sample (a Vectorscope review, a cloud run): shown as sessions. */
 const LIVE_EXTRA = [
-  // Titled without the "Vectorscope review · " prefix: the app hides sessions with that title (they are helpers).
-  { id: "ses_live_scope", title: "Review PR #2184 with Vectorscope", ago: 1 },
-  { id: "ses_live_cloud", title: "Reproduce Windows packaging limit", ago: 4 },
+  // The board's row reads "Vectorscope review · PR #2184". The stores drop every session with that title (a review's
+  // own sessions are internal), and the Live source that knows reviews is the sidebar's (data/live-items.ts), so the
+  // header's stand-in is given an ordinary session to count as the fourth item. Session ids sort by when a session
+  // was made, and the lists keep that order: these two come after the sample's ses_recheck, as on the board.
+  { id: "ses_review_scope", title: "Review PR #2184 with Vectorscope", ago: 1 },
+  { id: "ses_run_cloud", title: "Reproduce Windows packaging limit", ago: 4 },
 ]
 
 const json = (route: Route, body: unknown) =>

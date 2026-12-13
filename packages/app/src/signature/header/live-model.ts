@@ -21,11 +21,14 @@ export function liveAge(ms: number) {
   return `${Math.floor(hours / 24)}d`
 }
 
-/** Needs-you first, then running; inside each group the most recently changed session first. */
-export function orderLive<T extends { state: LiveState; updated: number }>(items: readonly T[]): T[] {
-  return [...items].sort(
-    (a, b) => Number(b.state === "needs") - Number(a.state === "needs") || b.updated - a.updated,
-  )
+/** Needs-you first, then running; inside each group the order the sessions are listed in, as the board draws it. */
+export function orderLive<T extends { state: LiveState }>(items: readonly T[]): T[] {
+  return [...items.filter((item) => item.state === "needs"), ...items.filter((item) => item.state !== "needs")]
+}
+
+/** A row's tooltip: the status word, the title, and the age on rows that show one (needs-you rows show Review). */
+export function liveTip(item: Pick<LiveItem, "title" | "state" | "age">, word: string) {
+  return [word, item.title, ...(item.state === "needs" ? [] : [item.age])].join(" · ")
 }
 
 export function liveCounts(items: readonly { state: LiveState }[]) {

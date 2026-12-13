@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { liveAge, liveCounts, orderLive } from "./live-model"
+import { branchRows } from "./branch-rows"
+import { liveAge, liveCounts, liveTip, orderLive } from "./live-model"
 import { panelsActive, panelsMenu } from "./panels-menu"
 import type { PanelDefinition } from "../registry/panels"
 
@@ -22,14 +23,19 @@ describe("Live items", () => {
     expect(liveAge(-5)).toBe("now")
   })
 
-  test("needs-you rows come first, then the most recently changed", () => {
+  test("needs-you rows come first; each group keeps the order the sessions are listed in", () => {
     const rows = orderLive([
-      { id: "a", state: "running" as const, updated: 30 },
-      { id: "b", state: "needs" as const, updated: 10 },
-      { id: "c", state: "running" as const, updated: 40 },
-      { id: "d", state: "needs" as const, updated: 20 },
+      { id: "a", state: "running" as const },
+      { id: "b", state: "needs" as const },
+      { id: "c", state: "running" as const },
+      { id: "d", state: "needs" as const },
     ])
-    expect(rows.map((row) => row.id)).toEqual(["d", "b", "c", "a"])
+    expect(rows.map((row) => row.id)).toEqual(["b", "d", "a", "c"])
+  })
+
+  test("a row's tooltip carries the age only where the row shows one", () => {
+    expect(liveTip({ title: "Fix CI", state: "running", age: "12m" }, "Running")).toBe("Running · Fix CI · 12m")
+    expect(liveTip({ title: "Fix CI", state: "needs", age: "2m" }, "Needs you")).toBe("Needs you · Fix CI")
   })
 
   test("the pill counts needs-you and running apart", () => {
@@ -41,20 +47,33 @@ describe("Live items", () => {
   })
 })
 
+describe("Switch-branch rows", () => {
+  const branches = [
+    { name: "main", current: false },
+    { name: "scope-evidence", current: true },
+    { name: "codium", current: false },
+  ]
+
+  test("branches keep the engine's order, the current one in place", () => {
+    expect(branchRows(branches, "").branches.map((branch) => branch.name)).toEqual(["main", "scope-evidence", "codium"])
+  })
+
+  test("a search narrows the rows and offers a new name only", () => {
+    expect(branchRows(branches, "co").branches.map((branch) => branch.name)).toEqual(["scope-evidence", "codium"])
+    expect(branchRows(branches, "co").create).toBe("co")
+    expect(branchRows(branches, "codium").create).toBeUndefined()
+    expect(branchRows(branches, "fix the menu").create).toBe("fix-the-menu")
+  })
+})
+
 describe("Panels menu", () => {
   const defs = [panel("review", 1), panel("preview", 2), panel("plan", 3), panel("context", 9)]
 
   test("panes, then today's tabs under a separator, then the side panel row", () => {
     const rows = panelsMenu(defs, { open: true, active: "plan" })
-    expect(rows.map((row) => (row.type === "panel" ? row.panel.id : row.type === "separator" ? `--${row.id}` : "toggle"))).toEqual([
-      "review",
-      "preview",
-      "plan",
-      "--tail",
-      "context",
-      "--toggle",
-      "toggle",
-    ])
+    expect(
+      rows.map((row) => (row.type === "panel" ? row.panel.id : row.type === "separator" ? `--${row.id}` : "toggle")),
+    ).toEqual(["review", "preview", "plan", "--tail", "context", "--toggle", "toggle"])
     expect(rows.filter((row) => row.type === "panel" && row.checked).length).toBe(1)
     expect(rows.at(-1)).toEqual({ type: "toggle", open: true })
   })

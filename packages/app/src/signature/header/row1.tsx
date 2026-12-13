@@ -7,15 +7,15 @@ import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
 import { Show } from "solid-js"
 import { PresenceBanner } from "@/components/presence-banner"
 import { ProjectTrustPrompt } from "@/components/project-trust-prompt"
-import { BranchPicker } from "@/components/session/branch-picker"
 import { useSessionHeaderState } from "@/components/session/use-session-header-state"
 import { StatusPopover } from "@/components/status-popover"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
-import { BackgroundTasksButton } from "@/features/background-tasks/background-tasks-button"
+import { BranchChip } from "./branch-popover"
 import { LiveOrbit } from "./live-popover"
 import { PanelsButton } from "./panels-button"
+import { TasksButton } from "./tasks-button"
 
 const tip = (label: string, keybind: string) => [label, keybind].filter(Boolean).join("  ")
 
@@ -49,10 +49,16 @@ export function SessionTools() {
     <>
       <ProjectTrustPrompt />
       <PresenceBanner />
-      <Show when={state.hasBranch()} fallback={<span data-vxs-part="header-status">{state.branch()}</span>}>
-        <BranchPicker branch={state.branch()} />
+      {/* A checkout that reports no branch has nothing to switch: the name alone, not a control. */}
+      <Show when={state.hasBranch()} fallback={<span data-vxs-part="branch-static">{state.branch()}</span>}>
+        <BranchChip branch={state.branch()} />
       </Show>
-      <span data-vxs-part="header-status" role="status" data-status={state.activity().status}>
+      <span
+        data-vxs-part="header-status"
+        role="status"
+        aria-label={state.activity().label}
+        data-status={state.activity().status}
+      >
         <Show
           when={state.activity().status === "ready"}
           fallback={
@@ -68,7 +74,7 @@ export function SessionTools() {
       <Show when={settings.visibility.status()}>
         <StatusPopover />
       </Show>
-      <BackgroundTasksButton variant="v2" />
+      <TasksButton />
       <VxsChip
         kind="tool"
         icon={review() ? "review-active" : "review"}

@@ -2,11 +2,10 @@
 // Left: the subagent breadcrumb (root sessions show nothing; the title is on row 1). Right: the usage pill, the
 // context ring and the session menu. message-timeline.tsx renders it under the flag and offsets its rows by 32 px.
 import { Show } from "solid-js"
-import { SessionContextUsage } from "@/components/session-context-usage"
-import { SessionCostReadout } from "@/components/session-cost-readout"
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useLanguage } from "@/context/language"
 import { SessionMenu } from "./session-menu"
+import { SessionUsage } from "./usage"
 
 /**
  * Row 2's height: the offset of the transcript's virtual rows and where its sticky headers stop under the flag
@@ -29,6 +28,7 @@ export function SignatureRow2(props: {
         <nav data-vxs-part="crumb" aria-label={language.t("vxs.header.subagentOf")}>
           <button
             type="button"
+            data-component="vxs-header-control"
             data-vxs-part="crumb-parent"
             data-slot="session-title-parent"
             onClick={() => props.onParent()}
@@ -42,6 +42,7 @@ export function SignatureRow2(props: {
             {(id) => (
               <button
                 type="button"
+                data-component="vxs-header-control"
                 data-vxs-part="crumb-child"
                 data-slot="session-title-child"
                 title={language.t("vxs.header.rename")}
@@ -57,8 +58,7 @@ export function SignatureRow2(props: {
       <Show when={props.sessionID} keyed>
         {(id) => (
           <>
-            <SessionCostReadout />
-            <SessionContextUsage placement="bottom" buttonAppearance="v2" />
+            <SessionUsage />
             <Show when={!props.parentID}>
               <SessionMenu sessionID={id} actions={props.actions} />
             </Show>

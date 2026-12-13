@@ -5,6 +5,39 @@
  * tests read them); the rules below out-rank what vector-premium.css hangs on those hooks.
  */
 
+/*
+ * The legacy v2 component sheets set `* { text-rendering: geometricPrecision }` on every element, which draws 13 px
+ * text 1 px higher than the board (the board has no such rule). The header, row 2 and their menus and popovers go
+ * back to the default. The universal rule has no specificity, so these win without !important.
+ */
+html[data-shell="signature"] [data-vxs-header],
+html[data-shell="signature"] [data-vxs-header] *,
+html[data-shell="signature"] [data-vxs-row2],
+html[data-shell="signature"] [data-vxs-row2] *,
+html[data-shell="signature"] [data-vxs-header-surface],
+html[data-shell="signature"] [data-vxs-header-surface] * {
+  text-rendering: auto;
+}
+
+/*
+ * vector-premium.css keeps a 1 px transparent right border on the conversation column; the board has none, so its
+ * row 2 and transcript are 1 px wider.
+ */
+html[data-shell="signature"] [data-vector-session-conversation] {
+  border-right: 0;
+}
+
+/*
+ * The one fight with legacy !important (index.css draws a focus outline on every input while focus indicators are
+ * on): the branch search field shows its caret only, as the board draws it. The header's own buttons carry
+ * data-component="vxs-header-control", so the Signature focus ring in base-overrides.css is theirs too.
+ */
+@layer base {
+  html[data-shell="signature"] [data-vxs-part="branch-search"] input:focus-visible {
+    outline: none !important;
+  }
+}
+
 /* Row 1. */
 html[data-shell="signature"] [data-vxs-header][data-vector-session-header] {
   justify-content: flex-start;
@@ -40,39 +73,21 @@ html[data-shell="signature"] [data-vxs-part="header-anchor"] {
   min-width: 0;
 }
 
-/* Branch chip (FRAME 5): today's BranchPicker trigger in the header chip look (22 tall, at most 180 wide, mono 11). */
-html[data-shell="signature"] [data-vxs-header] button[data-vector-branch-picker] {
-  flex: none;
-  box-sizing: border-box;
-  height: 22px;
+/* Branch chip (FRAME 4.4): the header chip recipe, at most 180 wide; the chevron takes the chip's colour at 0.7. */
+html[data-shell="signature"] [data-vxs-part="branch-chip"] {
   max-width: 180px;
-  margin: 1px 0;
-  gap: 6px;
-  padding: 0 7px;
-  border: 1px solid var(--vxs-chip-border);
-  border-radius: 6px;
-  background: var(--vxs-chip-fill);
-  font: 400 11px/14px var(--vxs-font-mono);
-  color: var(--vxs-text-2);
-  cursor: default;
 }
-html[data-shell="signature"] [data-vxs-header] button[data-vector-branch-picker]:hover {
-  border-color: var(--vxs-hairline-strong);
-  background: var(--vxs-row-hover);
-  color: var(--vxs-text);
+html[data-shell="signature"] [data-vxs-part="branch-chip"] [data-slot="chevron"] {
+  color: inherit;
+  opacity: 0.7;
 }
-html[data-shell="signature"] [data-vxs-header] button[data-vector-branch-picker][data-expanded] {
-  border-color: var(--vxs-hairline-strong);
-  background: var(--vxs-row-pressed);
-  color: var(--vxs-text);
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-branch-picker]:focus-visible {
-  outline: 2px solid var(--vxs-focus);
-  outline-offset: 2px;
+html[data-shell="signature"] [data-vxs-part="branch-chip"][aria-busy="true"] {
+  cursor: progress;
 }
 
 /* Status chip: not a control, so it has no hover. */
-html[data-shell="signature"] [data-vxs-part="header-status"] {
+html[data-shell="signature"] [data-vxs-part="header-status"],
+html[data-shell="signature"] [data-vxs-part="branch-static"] {
   flex: none;
   box-sizing: border-box;
   height: 22px;
@@ -87,6 +102,12 @@ html[data-shell="signature"] [data-vxs-part="header-status"] {
   font: 400 11px/14px var(--vxs-font-ui);
   color: var(--vxs-text-2);
   white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-part="branch-static"] {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 400 11px/14px var(--vxs-font-mono);
 }
 html[data-shell="signature"] [data-vxs-part="header-status-dot"] {
   width: 6px;
@@ -117,74 +138,10 @@ html[data-shell="signature"] [data-vxs-header] [data-component="vxs-chip"][data-
   outline: 2px solid var(--vxs-focus) !important;
   outline-offset: 2px !important;
 }
-/* Tasks: today's BackgroundTasksButton (it keeps the Hands dot and its names) in the tool button look. */
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch] {
-  flex: none;
-  box-sizing: border-box;
-  height: 24px;
+/* Tasks sits 4 px after the status chip; the Hands dot (background-tasks.css) hangs on its corner. */
+html[data-shell="signature"] [data-vxs-header] [data-vxs-tool="tasks"] {
+  position: relative;
   margin-left: 4px;
-  gap: 5px;
-  padding: 0 7px 0 6px;
-  border: 1px solid transparent;
-  border-radius: 6px !important;
-  background: transparent;
-  font: 400 12px/16px var(--vxs-font-ui);
-  color: var(--vxs-text-2);
-  white-space: nowrap;
-  cursor: default;
-  transition:
-    background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
-    border-color var(--vxs-dur-hover-out) var(--vxs-ease-exit),
-    color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch] > [data-component="icon"],
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch] > [data-component="icon"] svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch] > [data-component="icon"] {
-  color: var(--vxs-icon);
-  stroke-width: 1.5;
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch]:hover {
-  border-color: rgba(255, 255, 255, 0.06);
-  background: var(--vxs-row-hover);
-  color: var(--vxs-text);
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch][data-active="true"] {
-  border-color: var(--vxs-active-border);
-  background: var(--vxs-active-fill);
-  color: var(--vxs-accent-text);
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch]:hover > [data-component="icon"],
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch][data-active="true"] > [data-component="icon"] {
-  color: inherit;
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch]:focus-visible {
-  outline: 2px solid var(--vxs-focus) !important;
-  outline-offset: 2px !important;
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch] [data-vector-session-count] {
-  box-sizing: border-box;
-  display: inline-grid;
-  place-items: center;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 4px;
-  background: var(--vxs-badge-fill);
-  color: var(--vxs-badge-text);
-  font: 600 10px/14px var(--vxs-font-mono);
-  font-variant-numeric: tabular-nums;
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch] [data-vector-session-count][data-running="true"] {
-  background: var(--vxs-badge-accent-fill);
-  color: var(--vxs-badge-accent-text);
-}
-html[data-shell="signature"] [data-vxs-header] button[data-vector-bg-tasks-launch][data-waiting="true"] [data-vector-session-count] {
-  background: var(--vxs-badge-needs-fill);
-  color: var(--vxs-badge-needs-text);
 }
 html[data-shell="signature"] [data-vxs-header] [data-vxs-tool="panels"] {
   gap: 2px;
@@ -223,15 +180,12 @@ html[data-shell="signature"] [data-vxs-part="live-pill"]:hover {
   background: var(--vxs-row-hover);
   transition-duration: var(--vxs-dur-hover-in);
 }
-html[data-shell="signature"] [data-vxs-part="live-pill"][aria-expanded="true"] {
+html[data-shell="signature"] [data-vxs-part="live-pill"]:active,
+html[data-shell="signature"] [data-vxs-part="live-close"]:active,
+html[data-shell="signature"] [data-vxs-part="live-row"]:active,
+html[data-shell="signature"] [data-vxs-part="crumb-parent"]:active,
+html[data-shell="signature"] [data-vxs-part="crumb-child"]:active {
   background: var(--vxs-row-pressed);
-}
-html[data-shell="signature"] [data-vxs-part="live-pill"]:focus-visible,
-html[data-shell="signature"] [data-vxs-part="live-close"]:focus-visible,
-html[data-shell="signature"] [data-vxs-part="crumb-parent"]:focus-visible,
-html[data-shell="signature"] [data-vxs-part="crumb-child"]:focus-visible {
-  outline: 2px solid var(--vxs-focus);
-  outline-offset: 2px;
 }
 html[data-shell="signature"] [data-vxs-part="live-glyph"] {
   display: grid;
@@ -281,7 +235,6 @@ html[data-shell="signature"] [data-vxs-part="live-close"] {
 }
 html[data-shell="signature"] [data-vxs-part="live-close"]:hover {
   background: var(--vxs-row-hover);
-  color: var(--vxs-text);
 }
 html[data-shell="signature"] [data-vxs-part="live-list"] {
   list-style: none;
@@ -306,9 +259,6 @@ html[data-shell="signature"] [data-vxs-part="live-row"] {
 html[data-shell="signature"] [data-vxs-part="live-row"]:hover {
   background: var(--vxs-row-hover);
 }
-html[data-shell="signature"] [data-vxs-part="live-row"]:focus-visible {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--vxs-focus) 85%, transparent);
-}
 html[data-shell="signature"] [data-vxs-part="live-row-glyph"] {
   width: 16px;
   height: 16px;
@@ -325,8 +275,7 @@ html[data-shell="signature"] [data-vxs-part="live-row-title"] {
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text-row);
 }
-html[data-shell="signature"] [data-vxs-part="live-row"][data-state="needs"] [data-vxs-part="live-row-title"],
-html[data-shell="signature"] [data-vxs-part="live-row"]:hover [data-vxs-part="live-row-title"] {
+html[data-shell="signature"] [data-vxs-part="live-row"][data-state="needs"] [data-vxs-part="live-row-title"] {
   color: var(--vxs-text);
 }
 html[data-shell="signature"] [data-vxs-part="live-row-review"] {
@@ -348,26 +297,130 @@ html[data-shell="signature"] [data-vxs-part="live-row-time"] {
   color: var(--vxs-text-2);
 }
 
-/* Branch popover (FRAME 5): today's picker on the Signature menu surface. */
-html[data-shell="signature"] .vector-branch-picker {
-  border-radius: 10px;
-  border-color: var(--vxs-raised-border);
-  background: var(--vxs-menu);
-  box-shadow: var(--vxs-menu-shadow);
-  color: var(--vxs-text-row);
-  font-family: var(--vxs-font-ui);
+/* Switch-branch popover (FRAME 4.4): the popover surface, 300 wide, opening under the chip's left edge. */
+html[data-shell="signature"] [data-vxs-part="branch-search"] {
+  padding: 4px 4px 6px;
 }
-html[data-shell="signature"] .vector-branch-picker input {
+html[data-shell="signature"] [data-vxs-part="branch-search"] label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+html[data-shell="signature"] [data-vxs-part="branch-search"] input {
+  display: block;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--vxs-hairline);
+  background: var(--vxs-row-hover);
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text);
+  outline: none;
 }
-html[data-shell="signature"] .vector-branch-picker input::placeholder {
+html[data-shell="signature"] [data-vxs-part="branch-search"] input::placeholder {
   color: var(--vxs-text-3);
+  opacity: 1;
 }
-html[data-shell="signature"] .vector-branch-picker [data-slot="branch-picker-name"] {
+/* The list scrolls when it is long; its box reaches 4 px into the popover's padding so a row's focus ring fits. */
+html[data-shell="signature"] [data-vxs-part="branch-list"] {
+  max-height: 320px;
+  margin: -4px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+html[data-shell="signature"] [data-vxs-part="branch-row"],
+html[data-shell="signature"] [data-vxs-part="branch-create"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  color: var(--vxs-text-row);
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+html[data-shell="signature"] [data-vxs-part="branch-row"] {
   font: 400 12px/16px var(--vxs-font-mono);
 }
-html[data-shell="signature"] .vector-branch-picker [data-slot="branch-picker-note"] {
+html[data-shell="signature"] [data-vxs-part="branch-create"] {
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+html[data-shell="signature"] [data-vxs-part="branch-row"][aria-current="true"] {
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-part="branch-row"]:hover,
+html[data-shell="signature"] [data-vxs-part="branch-create"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"] [data-vxs-part="branch-row"]:active,
+html[data-shell="signature"] [data-vxs-part="branch-create"]:active {
+  background: var(--vxs-row-pressed);
+}
+/* The row the arrow keys are on, filled like a menu row under the keyboard. */
+html[data-shell="signature"] [data-vxs-part="branch-row"][data-active],
+html[data-shell="signature"] [data-vxs-part="branch-create"][data-active] {
+  background: var(--vxs-row-selected);
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-part="branch-row"]:disabled,
+html[data-shell="signature"] [data-vxs-part="branch-create"]:disabled {
+  background: transparent;
+  color: var(--vxs-text-disabled);
+}
+html[data-shell="signature"] [data-vxs-part="branch-row-name"] {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-shell="signature"] [data-vxs-part="branch-row-meta"] {
+  flex: none;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-part="branch-row-check"] {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--vxs-accent-text);
+  visibility: hidden;
+}
+html[data-shell="signature"] [data-vxs-part="branch-row"][aria-current="true"] [data-vxs-part="branch-row-check"] {
+  visibility: visible;
+}
+html[data-shell="signature"] [data-vxs-part="branch-separator"] {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-part="branch-create-glyph"] {
+  display: grid;
+  place-items: center;
+  color: var(--vxs-icon);
+}
+html[data-shell="signature"] [data-vxs-part="branch-note"] {
+  margin: 0;
   padding: 6px 10px;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-3);
@@ -410,8 +463,13 @@ html[data-shell="signature"] [data-vxs-row2] {
   font-family: var(--vxs-font-ui);
 }
 /* vector-premium.css stretches the row's direct div children to 44 px (!important); here they keep their own size. */
-html[data-shell="signature"] [data-vxs-row2] > div:not([data-component="session-cost-readout"]) {
+html[data-shell="signature"] [data-vxs-row2] > div {
   height: auto !important;
+}
+
+/* The board keeps the menu button's glyph quiet while its menu is open; only the fill marks it. */
+html[data-shell="signature"] [data-vxs-part="session-menu-trigger"][aria-expanded="true"]:not(:hover) {
+  color: var(--vxs-icon);
 }
 
 html[data-shell="signature"] [data-vxs-part="crumb"] {
@@ -441,6 +499,7 @@ html[data-shell="signature"] [data-vxs-part="crumb-parent"] {
   color: var(--vxs-text-3);
 }
 html[data-shell="signature"] [data-vxs-part="crumb-parent"]:hover {
+  background: var(--vxs-row-hover);
   color: var(--vxs-text);
 }
 html[data-shell="signature"] [data-vxs-part="crumb-slash"] {
@@ -454,61 +513,147 @@ html[data-shell="signature"] [data-vxs-part="crumb-child"]:hover {
   background: var(--vxs-row-hover);
 }
 
-/* Usage pill: today's readout, 20 tall. */
-html[data-shell="signature"] [data-vxs-row2] [data-component="session-cost-readout"] {
-  box-sizing: border-box;
+/* Usage pill (FRAME 5.3): a 24 tall button around the 20 tall pill. */
+html[data-shell="signature"] [data-vxs-part="usage"] {
+  flex: none;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  cursor: default;
+}
+html[data-shell="signature"] [data-vxs-part="usage-pill"] {
   height: 20px;
-  margin: 2px 0;
+  display: inline-flex;
+  align-items: center;
   gap: 5px;
   padding: 0 8px;
+  box-sizing: border-box;
   border-radius: 10px;
   border: 1px solid var(--vxs-hairline);
   background: rgba(236, 235, 239, 0.03);
   font: 500 11px/14px var(--vxs-font-ui);
   font-variant-numeric: tabular-nums;
-  color: rgba(236, 235, 239, 0.62);
-}
-html[data-shell="signature"] [data-vxs-row2] [data-component="session-cost-readout"]:hover {
-  border-color: var(--vxs-hairline);
-  color: rgba(236, 235, 239, 0.8);
-}
-html[data-shell="signature"] [data-vxs-row2] [data-component="session-cost-readout"] > span:first-child {
   color: var(--vxs-accent-text);
+  white-space: nowrap;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
-html[data-shell="signature"] [data-vxs-row2] [data-component="session-cost-readout"][data-state="warn"] > span:first-child {
+html[data-shell="signature"] [data-vxs-part="usage-pill"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+html[data-shell="signature"] [data-vxs-part="usage-pill"]:active {
+  background: var(--vxs-row-pressed);
+}
+html[data-shell="signature"] [data-vxs-part="usage"][data-state="warn"] [data-vxs-part="usage-label"] {
   color: var(--vxs-needs);
 }
-html[data-shell="signature"] [data-vxs-row2] [data-component="session-cost-readout"] > span:nth-child(2) {
+/* A session on the user's own key also shows its tokens: quieter, after a faint dot (today's readout). */
+html[data-shell="signature"] [data-vxs-part="usage-dot"] {
   color: rgba(236, 235, 239, 0.25);
 }
+html[data-shell="signature"] [data-vxs-part="usage-tokens"] {
+  color: rgba(236, 235, 239, 0.62);
+}
 
-/* Context ring: today's button at 24, the ring at r 5.5 (the v2 circle is r 6.25, so both circles scale by 0.88). */
-html[data-shell="signature"] [data-vxs-row2] [data-component="icon-button-v2"] {
+/* Context ring: a 24 button around the 14 px ring (track and value at r 5.5). */
+html[data-shell="signature"] [data-vxs-part="ring"] {
+  flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 6px !important;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
-  box-shadow: none;
-  color: var(--vxs-icon);
+  cursor: default;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
 }
-html[data-shell="signature"] [data-vxs-row2] [data-component="icon-button-v2"]:hover {
+html[data-shell="signature"] [data-vxs-part="ring"]:hover {
   background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
 }
-html[data-shell="signature"] [data-vxs-row2] [data-component="icon-button-v2"]:focus-visible {
-  outline: 2px solid var(--vxs-focus);
-  outline-offset: 2px;
+html[data-shell="signature"] [data-vxs-part="ring"]:active {
+  background: var(--vxs-row-pressed);
 }
-html[data-shell="signature"] [data-vxs-row2] [data-component="progress-circle-v2"] circle {
-  transform-origin: 7px 7px;
-  transform: scale(0.88);
-  stroke-width: 1.7045px;
-}
-html[data-shell="signature"] [data-vxs-row2] [data-component="progress-circle-v2"] [data-slot="progress-circle-v2-background"] {
+html[data-shell="signature"] [data-vxs-part="ring-track"] {
   stroke: var(--vxs-hairline-strong);
 }
-html[data-shell="signature"] [data-vxs-row2] [data-component="progress-circle-v2"] [data-slot="progress-circle-v2-progress"] {
+html[data-shell="signature"] [data-vxs-part="ring-value"] {
   stroke: var(--vxs-text-3);
-  stroke-linecap: round;
+}
+
+/* Their hover cards: the menu surface, 4 px under the button, right edges in line; shown after 300 ms. */
+html[data-shell="signature"] [data-vxs-part="usage-tip"],
+html[data-shell="signature"] [data-vxs-part="ring-tip"] {
+  z-index: 70;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--vxs-menu);
+  border: 1px solid var(--vxs-raised-border);
+  box-shadow: var(--vxs-menu-shadow);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+  text-align: left;
+  pointer-events: none;
+}
+html[data-shell="signature"] [data-vxs-part="usage-tip"] {
+  width: 230px;
+}
+html[data-shell="signature"] [data-vxs-part="ring-tip"] {
+  width: 120px;
+}
+html[data-shell="signature"] [data-vxs-part="usage-tip"][data-expanded],
+html[data-shell="signature"] [data-vxs-part="ring-tip"][data-expanded] {
+  animation: vxs-tip-in var(--vxs-dur-pop-in) var(--vxs-ease);
+}
+html[data-shell="signature"] [data-vxs-part="usage-tip"][data-closed],
+html[data-shell="signature"] [data-vxs-part="ring-tip"][data-closed] {
+  animation: vxs-tip-out var(--vxs-dur-pop-out) var(--vxs-ease-exit) forwards;
+}
+html[data-shell="signature"] [data-vxs-part="tip-row"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+html[data-shell="signature"] [data-vxs-part="tip-label"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-part="tip-row"][data-head] [data-vxs-part="tip-label"] {
+  font-weight: 500;
+}
+html[data-shell="signature"] [data-vxs-part="tip-value"] {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text);
+}
+html[data-shell="signature"] [data-vxs-part="tip-note"] {
+  margin-top: 6px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+html[data-shell="signature"] [data-vxs-part="tip-row"] + [data-vxs-part="tip-note"] {
+  padding-top: 6px;
+  border-top: 1px solid var(--vxs-hairline);
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-part="usage-tip"],
+  html[data-shell="signature"] [data-vxs-part="ring-tip"] {
+    animation: none !important;
+  }
 }
 
 /* Below 1100 px the tool labels, the project name and the status chip go (FRAME 4.6); icons and badges stay. */
@@ -525,8 +670,11 @@ html[data-shell="signature"] [data-vxs-row2] [data-component="progress-circle-v2
   html[data-shell="signature"] [data-vxs-header] [data-vxs-part="header-status"] {
     display: none;
   }
+  /* The legacy rule squares the tools to 30 px; the board keeps their padding (Changes 48 wide, Terminal 29). */
   html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool] {
     width: auto;
-    padding: 0 6px;
+  }
+  html[data-shell="signature"] [data-vxs-header] [data-vector-session-tool]:not([data-vxs-tool="panels"]) {
+    padding: 0 7px 0 6px;
   }
 }
