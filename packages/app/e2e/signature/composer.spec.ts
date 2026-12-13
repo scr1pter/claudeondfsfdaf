@@ -33,6 +33,12 @@ test("flag on: the Mode menu takes the keyboard, a pick closes it and the chip h
     return { width: (el as HTMLElement).offsetWidth, height: (el as HTMLElement).offsetHeight, heading: heading.offsetHeight }
   })
   expect(size).toEqual({ width: 248, height: 208, heading: 24 })
+  // The old component sheets set geometricPrecision on every element, which draws the 13 px names a pixel higher
+  // than the board does: a surface and what is in it go back to the default.
+  const rendering = await menu.evaluate((el) =>
+    [el, ...el.querySelectorAll("*")].map((node) => getComputedStyle(node).textRendering).filter((value) => value !== "auto"),
+  )
+  expect(rendering).toEqual([])
   await page.keyboard.press("End")
   await expect(menu.getByRole("menuitemradio", { name: /^Full access/ })).toBeFocused()
   await page.keyboard.press("ArrowUp")
@@ -75,6 +81,39 @@ test("flag on: the effort popover takes the keyboard and Escape hands focus back
   // The popover stays open on a pick: the board's segments do not close it.
   await expect(popover).toBeVisible()
   await expect(chip).toHaveAccessibleName(`Effort: ${next}`)
+  await page.keyboard.press("Escape")
+  await expect(popover).toHaveCount(0)
+  await expect(chip).toBeFocused()
+})
+
+test("flag on: the effort popover opened with the pointer draws no ring, and the arrow keys still move the level", async ({
+  page,
+}) => {
+  await open(page)
+  const chip = page.locator('[data-component="vxs-chip-row"] [data-action="prompt-model-variant"]')
+  await chip.click()
+  const popover = page.getByRole("dialog", { name: "Effort" })
+  await expect(popover).toBeVisible()
+  // The board draws no ring on the level in use: the popover itself has the focus, not a segment.
+  await expect(popover).toBeFocused()
+  expect(await popover.evaluate((el) => el.querySelectorAll(":focus-visible").length)).toBe(0)
+  expect(
+    await popover.evaluate((el) =>
+      [el, ...el.querySelectorAll("*")].map((node) => getComputedStyle(node).textRendering).filter((value) => value !== "auto"),
+    ),
+  ).toEqual([])
+  const segments = popover.getByRole("radiogroup", { name: "Model effort" }).getByRole("radio")
+  const order = await segments.evaluateAll((list) => list.map((el) => el.getAttribute("aria-label")))
+  const before = await popover.getByRole("radio", { checked: true }).getAttribute("aria-label")
+  const step = order.indexOf(before) < order.length - 1 ? 1 : -1
+  await page.keyboard.press(step > 0 ? "ArrowRight" : "ArrowLeft")
+  const next = order[order.indexOf(before) + step]!
+  await expect(popover.getByRole("radio", { name: next, exact: true })).toBeFocused()
+  await expect(popover.getByRole("radio", { name: next, exact: true })).toHaveAttribute("aria-checked", "true")
+  // Tab stays in the popover.
+  await page.keyboard.press("Tab")
+  await expect(popover.getByRole("radio", { name: next, exact: true })).toBeFocused()
+  await expect(popover).toBeVisible()
   await page.keyboard.press("Escape")
   await expect(popover).toHaveCount(0)
   await expect(chip).toBeFocused()

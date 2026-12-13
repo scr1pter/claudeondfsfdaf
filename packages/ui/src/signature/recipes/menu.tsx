@@ -6,6 +6,7 @@ import {
   Show,
   splitProps,
   useContext,
+  type Accessor,
   type ComponentProps,
   type JSX,
   type ParentProps,
@@ -19,7 +20,8 @@ import {
  *
  * Keyboard: a surface is built when its portal renders it, never before, so Kobalte's focus scope finds its element.
  * Opening moves focus in, the arrow keys, Home and End move, ArrowRight and ArrowLeft open and close a submenu, and
- * Escape or a pick hands focus back to the trigger.
+ * Escape or a pick hands focus back to the trigger. In a submenu Escape and a pick close that submenu only (the More
+ * board's View menu) and its row takes the focus.
  */
 
 /**
@@ -55,48 +57,100 @@ export type VxsMenuContentProps = Omit<ComponentProps<typeof DropdownMenu.Conten
   width?: number
   /** The menu's own name, e.g. "View options". With it the menu is no longer named after its trigger. */
   label?: string
-  /** Render in a portal (default true). Turn off only when the caller mounts the surface itself. */
+  /**
+   * Render in a portal (default true). Turn off only inside the menu's own `DropdownMenu.Portal`: a surface that is
+   * on the page before its menu opens takes no focus.
+   */
   portal?: boolean
 }
 
 /**
- * Tells a keyboard-active row (fill `--vxs-row-selected`) from a hovered one (`--vxs-row-hover`):
- * Kobalte marks both data-highlighted, so the content carries data-nav while keys drive it.
+ * What drives a surface. Kobalte marks a hovered row and a keyboard-active row alike (data-highlighted), so the
+ * surface carries data-nav: `pointer` (the row takes `--vxs-row-hover`), `key` (`--vxs-row-selected`) or `rest`,
+ * where the focused row draws no fill: the boards show none on a submenu's row after a pick with the pointer.
  */
-function useNav() {
-  const [nav, setNav] = createSignal<"key" | "pointer">("pointer")
+type Nav = "key" | "pointer" | "rest"
+
+const NavContext = createContext<{ nav: Accessor<Nav>; set(next: Nav): void }>()
+
+/** One per surface, made when the surface opens. `parent` is the surface a submenu hangs from. */
+function useNav(parent?: { set(next: Nav): void }) {
+  const [nav, set] = createSignal<Nav>("pointer")
+  // True once the pointer has been on the surface. A row that takes the focus before that was reached by key: the
+  // first row of a menu opened by key.
+  let touched = false
   return {
     nav,
-    onKeyDown: () => setNav("key"),
-    onPointerMove: () => setNav("pointer"),
+    set,
+    // Keys are heard on the way down, so a row that acts on one already reads `key`. Keys in a submenu drive its
+    // parent too: the row the focus goes back to draws the keyboard fill.
+    listen: (el: HTMLElement) =>
+      el.addEventListener(
+        "keydown",
+        () => {
+          set("key")
+          parent?.set("key")
+        },
+        true,
+      ),
+    focus: (event: FocusEvent) => {
+      if (!touched && event.target !== event.currentTarget) set("key")
+    },
+    pointer: () => {
+      touched = true
+      set("pointer")
+    },
+  }
+}
+
+type SurfaceProps = Pick<VxsMenuContentProps, "width" | "label" | "style" | "onFocusIn" | "onPointerMove" | "onPointerDown">
+type SurfaceEvent<E> = E & { currentTarget: HTMLDivElement; target: Element }
+
+/** What a menu and a submenu surface share: the recipe hooks, the name, the width and what drives the rows. */
+function surface(local: SurfaceProps, nav: ReturnType<typeof useNav>) {
+  return {
+    "data-vxs": "menu",
+    get "data-nav"() {
+      return nav.nav()
+    },
+    get "aria-label"() {
+      return local.label
+    },
+    // Kobalte names a menu after its trigger ("Mode: Manual"); an empty reference leaves the label as the name.
+    get "aria-labelledby"() {
+      return local.label ? "" : undefined
+    },
+    get style() {
+      return { ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }
+    },
+    onFocusIn: (event: SurfaceEvent<FocusEvent>) => {
+      nav.focus(event)
+      if (typeof local.onFocusIn === "function") local.onFocusIn(event)
+    },
+    onPointerMove: (event: SurfaceEvent<PointerEvent>) => {
+      nav.pointer()
+      if (typeof local.onPointerMove === "function") local.onPointerMove(event)
+    },
+    onPointerDown: (event: SurfaceEvent<PointerEvent>) => {
+      nav.pointer()
+      if (typeof local.onPointerDown === "function") local.onPointerDown(event)
+    },
   }
 }
 
 export function VxsMenuContent(props: VxsMenuContentProps) {
-  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onKeyDown", "onPointerMove"])
-  const nav = useNav()
+  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown"])
   // A function, so the surface is created where it is rendered: inside the portal, once the menu is open.
-  const body = () => (
-    <DropdownMenu.Content
-      {...rest}
-      data-vxs="menu"
-      data-nav={nav.nav()}
-      aria-label={local.label}
-      // Kobalte names a menu after its trigger ("Mode: Manual"); an empty reference leaves the label as the name.
-      aria-labelledby={local.label ? "" : undefined}
-      style={{ ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }}
-      onKeyDown={(e: KeyboardEvent & { currentTarget: HTMLDivElement; target: Element }) => {
-        nav.onKeyDown()
-        if (typeof local.onKeyDown === "function") local.onKeyDown(e)
-      }}
-      onPointerMove={(e: PointerEvent & { currentTarget: HTMLDivElement; target: Element }) => {
-        nav.onPointerMove()
-        if (typeof local.onPointerMove === "function") local.onPointerMove(e)
-      }}
-    >
-      {local.children}
-    </DropdownMenu.Content>
-  )
+  const body = () => {
+    const nav = useNav()
+    return (
+      <NavContext.Provider value={nav}>
+        <DropdownMenu.Content {...rest} {...surface(local, nav)} ref={nav.listen}>
+          {local.children}
+        </DropdownMenu.Content>
+      </NavContext.Provider>
+    )
+  }
   return (
     <Show when={local.portal !== false} fallback={body()}>
       <DropdownMenu.Portal>{body()}</DropdownMenu.Portal>
@@ -210,13 +264,14 @@ export type VxsMenuRadioItemProps = ComponentProps<typeof DropdownMenu.RadioItem
 export function VxsMenuRadioItem(props: VxsMenuRadioItemProps) {
   const [x, rest] = splitProps(props, ["icon", "meta", "inset", "mark", "children", "closeOnSelect", "onSelect"])
   const sub = useContext(SubContext)
+  const nav = useContext(NavContext)
   return (
     <DropdownMenu.RadioItem
       {...rest}
       closeOnSelect={x.closeOnSelect ?? !sub}
       onSelect={() => {
         x.onSelect?.()
-        if (x.closeOnSelect !== false) sub?.close()
+        if (x.closeOnSelect !== false) sub?.close(nav?.nav() === "key")
       }}
       data-vxs="menu-item"
       data-trailing=""
@@ -231,8 +286,8 @@ export function VxsMenuRadioItem(props: VxsMenuRadioItemProps) {
 
 export type VxsMenuSubProps = ComponentProps<typeof DropdownMenu.Sub>
 
-/** What a row inside a submenu needs from it: a way to close just that submenu and give its row the focus back. */
-const SubContext = createContext<{ close(): void; setTrigger(el: HTMLElement): void }>()
+/** What the parts of a submenu need from it: a way to close just that submenu, and where its row is. */
+const SubContext = createContext<{ close(keys: boolean): void; setTrigger(el: HTMLElement): void }>()
 
 /**
  * Submenu root. The sub trigger's right edge sits 5 px inside the parent's outer edge, and the boards
@@ -240,23 +295,39 @@ const SubContext = createContext<{ close(): void; setTrigger(el: HTMLElement): v
  */
 export function VxsMenuSub(props: VxsMenuSubProps) {
   const merged = mergeProps({ gutter: 1, shift: -5 }, props)
-  const [open, setOpen] = createSignal(props.defaultOpen ?? false)
+  const parent = useContext(NavContext)
+  const [own, setOwn] = createSignal(props.defaultOpen ?? false)
+  const open = () => props.open ?? own()
   let trigger: HTMLElement | undefined
   const change = (next: boolean) => {
-    setOpen(next)
+    setOwn(next)
     props.onOpenChange?.(next)
+  }
+  // Closes this submenu only and gives its row the focus. After a pick with the pointer the row draws no fill: the
+  // pointer is where the submenu was, not on the row.
+  const close = (keys: boolean) => {
+    change(false)
+    trigger?.focus({ preventScroll: true })
+    parent?.set(keys ? "key" : "rest")
   }
   return (
     <SubContext.Provider
       value={{
-        close: () => {
-          change(false)
-          trigger?.focus({ preventScroll: true })
+        close,
+        setTrigger: (el) => {
+          trigger = el
+          // Escape on the row of an open submenu (opened by hover, the focus is still on the row) closes the submenu
+          // only. Heard on the row itself, before Kobalte's listener on the document closes every level.
+          el.addEventListener("keydown", (event) => {
+            if (event.key !== "Escape" || !open()) return
+            event.stopPropagation()
+            event.preventDefault()
+            close(true)
+          })
         },
-        setTrigger: (el) => (trigger = el),
       }}
     >
-      <DropdownMenu.Sub {...merged} open={props.open ?? open()} onOpenChange={change} />
+      <DropdownMenu.Sub {...merged} open={open()} onOpenChange={change} />
     </SubContext.Provider>
   )
 }
@@ -293,29 +364,39 @@ export type VxsMenuSubContentProps = VxsMenuContentProps
 
 /** Submenu surface: same recipe, 4 px under the parent's edge (the boards overlap 4 px), z above the parent. */
 export function VxsMenuSubContent(props: VxsMenuSubContentProps) {
-  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onKeyDown", "onPointerMove"])
-  const nav = useNav()
-  const body = () => (
-    <DropdownMenu.SubContent
-      {...rest}
-      data-vxs="menu"
-      data-sub=""
-      data-nav={nav.nav()}
-      aria-label={local.label}
-      aria-labelledby={local.label ? "" : undefined}
-      style={{ ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }}
-      onKeyDown={(e: KeyboardEvent & { currentTarget: HTMLDivElement; target: Element }) => {
-        nav.onKeyDown()
-        if (typeof local.onKeyDown === "function") local.onKeyDown(e)
-      }}
-      onPointerMove={(e: PointerEvent & { currentTarget: HTMLDivElement; target: Element }) => {
-        nav.onPointerMove()
-        if (typeof local.onPointerMove === "function") local.onPointerMove(e)
-      }}
-    >
-      {local.children}
-    </DropdownMenu.SubContent>
-  )
+  const [local, rest] = splitProps(props, ["width", "label", "portal", "style", "children", "onFocusIn", "onPointerMove", "onPointerDown"])
+  const sub = useContext(SubContext)
+  const parent = useContext(NavContext)
+  const body = () => {
+    const nav = useNav(parent)
+    return (
+      <NavContext.Provider value={nav}>
+        <DropdownMenu.SubContent
+          {...rest}
+          {...surface(local, nav)}
+          data-sub=""
+          ref={(el: HTMLElement) => {
+            nav.listen(el)
+            // Escape closes this submenu only and its row takes the focus, as on the More board. Kobalte closes
+            // every level from its listener on the document, so the key is taken here, on the way down.
+            el.addEventListener(
+              "keydown",
+              (event) => {
+                if (!sub || event.key !== "Escape") return
+                if (!(event.target instanceof Element) || event.target.closest('[data-vxs="menu"]') !== el) return
+                event.stopPropagation()
+                event.preventDefault()
+                sub.close(true)
+              },
+              true,
+            )
+          }}
+        >
+          {local.children}
+        </DropdownMenu.SubContent>
+      </NavContext.Provider>
+    )
+  }
   return (
     <Show when={local.portal !== false} fallback={body()}>
       <DropdownMenu.Portal>{body()}</DropdownMenu.Portal>

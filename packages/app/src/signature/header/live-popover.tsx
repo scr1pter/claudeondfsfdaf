@@ -6,8 +6,7 @@ import {
   VxsPopoverContent,
   VxsPopoverTrigger,
 } from "@vectordevai/ui/signature/recipes/popover"
-import { createEffect, createMemo, For, on, Show } from "solid-js"
-import { createStore } from "solid-js/store"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { liveRequests } from "../frame/nav-order"
 import { useShellSidebar } from "../frame/stores"
@@ -42,7 +41,7 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
   const language = useLanguage()
   const sidebar = useShellSidebar()
   const live = useHeaderLive()
-  const [state, setState] = createStore({ open: false, pointer: false })
+  const [open, setOpen] = createSignal(false)
   const counts = createMemo(() => liveCounts(live.items()))
   const show = () => sidebar.mode() !== "expanded" && live.items().length > 0
   const aria = () =>
@@ -56,7 +55,7 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
     on(
       liveRequests,
       () => {
-        if (show()) setState({ open: true, pointer: false })
+        if (show()) setOpen(true)
       },
       { defer: true },
     ),
@@ -65,8 +64,8 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
   return (
     <Show when={show()}>
       <VxsPopover
-        open={state.open}
-        onOpenChange={(open) => setState("open", open)}
+        open={open()}
+        onOpenChange={setOpen}
         getAnchorRect={() => props.anchor()?.getBoundingClientRect()}
         placement="bottom-end"
         gutter={-4}
@@ -78,8 +77,6 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
           data-vxs-part="live-pill"
           aria-label={aria()}
           title={`${language.t("vxs.header.live")}  ⌘⇧L`}
-          onPointerDown={() => setState("pointer", true)}
-          onKeyDown={() => setState("pointer", false)}
         >
           <span data-vxs-part="live-glyph" data-state="needs">
             <LiveDiamond size={10} />
@@ -98,12 +95,6 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
           aria-label={language.t("vxs.header.live")}
           data-vxs-header-surface
           data-vxs-live-popover
-          // Opened with the pointer, the dialog itself takes focus: no ring shows on Close until Tab is pressed.
-          onOpenAutoFocus={(event: Event) => {
-            if (!state.pointer) return
-            event.preventDefault()
-            if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
-          }}
         >
           <div data-vxs-part="live-head">
             <span data-vxs-part="live-title">{language.t("vxs.header.live")}</span>
@@ -146,7 +137,7 @@ export function LivePill(props: { anchor: () => HTMLElement | undefined }) {
                       ),
                     )}
                     onClick={() => {
-                      setState("open", false)
+                      setOpen(false)
                       live.open(item)
                     }}
                   >

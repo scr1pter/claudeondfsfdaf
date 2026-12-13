@@ -79,8 +79,13 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
               value={view()}
               onChange={(next) => props.actions.setTranscriptView(next === "verbose" ? "verbose" : "normal")}
             >
-              <VxsMenuRadioItem value="normal">{language.t("vxs.header.menu.transcript.normal")}</VxsMenuRadioItem>
-              <VxsMenuRadioItem value="verbose">{language.t("vxs.header.menu.transcript.verbose")}</VxsMenuRadioItem>
+              {/* The Chat board's lighter check: every mark that board draws is this one. */}
+              <VxsMenuRadioItem value="normal" mark="fine">
+                {language.t("vxs.header.menu.transcript.normal")}
+              </VxsMenuRadioItem>
+              <VxsMenuRadioItem value="verbose" mark="fine">
+                {language.t("vxs.header.menu.transcript.verbose")}
+              </VxsMenuRadioItem>
             </VxsMenuRadioGroup>
           </VxsMenuSubContent>
         </VxsMenuSub>

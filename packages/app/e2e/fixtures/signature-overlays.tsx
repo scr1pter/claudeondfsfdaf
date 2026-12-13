@@ -1,7 +1,7 @@
 // Fixture for the Signature overlay recipes (U06): menu, popover, dialog and scrim, toast, card,
 // route header and empty. Pick one with ?demo=<name>. The View options menu is drawn at the same
 // spot as the More board's menu=view (x 292, y 518, 248 wide) so a spec can compare boxes.
-// ?demo=keys holds a menu and a popover that start closed, for the keyboard checks.
+// ?demo=keys holds a menu and two popovers that start closed, for the keyboard checks.
 import { createSignal, For, onMount } from "solid-js"
 import { render } from "solid-js/web"
 import "../../src/index.css"
@@ -204,8 +204,9 @@ function PopoverDemo() {
 }
 
 /**
- * A menu and a popover as a page has them: closed until their trigger opens them, in the recipes' own portal. The
+ * A menu and two popovers as a page has them: closed until their trigger opens them, in the recipes' own portal. The
  * menu has a heading over a radio group (the last row with the Chat board's lighter mark), a submenu and a plain row.
+ * One popover holds buttons, the other starts with a text field.
  */
 function KeysDemo() {
   const [mode, setMode] = createSignal("Manual")
@@ -240,6 +241,12 @@ function KeysDemo() {
         <VxsPopoverContent width={248} aria-label="Model effort">
           <button type="button">Light</button>
           <VxsPopoverCloseButton aria-label="Close">Close</VxsPopoverCloseButton>
+        </VxsPopoverContent>
+      </VxsPopover>
+      <VxsPopover placement="bottom-start">
+        <VxsPopoverTrigger data-testid="keys-search">Branch</VxsPopoverTrigger>
+        <VxsPopoverContent width={248} aria-label="Switch branch">
+          <input type="search" aria-label="Search branches" />
         </VxsPopoverContent>
       </VxsPopover>
     </div>

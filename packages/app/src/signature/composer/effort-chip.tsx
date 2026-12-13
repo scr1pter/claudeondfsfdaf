@@ -56,28 +56,25 @@ export function EffortChip(props: {
         data-vxs-chips="effort"
         data-max={props.effort.isMax() ? "" : undefined}
         aria-label={language.t("vxs.composer.effort.heading")}
+        // Heard on the popover, not the track: opened with the pointer the popover itself has the focus (no ring on
+        // the level in use, as the board draws it) and the arrow keys still move the level.
+        onKeyDown={(event: KeyboardEvent) => {
+          const delta =
+            event.key === "ArrowRight" || event.key === "ArrowUp"
+              ? 1
+              : event.key === "ArrowLeft" || event.key === "ArrowDown"
+                ? -1
+                : 0
+          if (!delta) return
+          event.preventDefault()
+          move(delta)
+        }}
       >
         <div data-slot="title">
           <span data-slot="name">{language.t("vxs.composer.effort.heading")}</span>
           <span data-slot="value">{props.effort.label()}</span>
         </div>
-        <div
-          ref={track}
-          data-slot="track"
-          role="radiogroup"
-          aria-label={language.t("vxs.composer.effort.group")}
-          onKeyDown={(event) => {
-            const delta =
-              event.key === "ArrowRight" || event.key === "ArrowUp"
-                ? 1
-                : event.key === "ArrowLeft" || event.key === "ArrowDown"
-                  ? -1
-                  : 0
-            if (!delta) return
-            event.preventDefault()
-            move(delta)
-          }}
-        >
+        <div ref={track} data-slot="track" role="radiogroup" aria-label={language.t("vxs.composer.effort.group")}>
           <Index each={segments()}>
             {(segment) => (
               <button
