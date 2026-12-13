@@ -7,12 +7,11 @@
 // store, the glass mirror) use the names from the build plan; the unit that owns them corrects a name here if it
 // differs.
 
-import type { BoardStates, StatePatch } from "./types"
+import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
 
 const TWEAKS_KEY = "vector.signature.tweaks.v1"
 // The frame's stores (U07, signature/frame/stores.tsx): Persist.global keys, which the web build keeps in localStorage
 // as "vector.global.dat:<key>" holding JSON. A partial object is merged with the store's defaults.
-const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 const APPEARANCE_KEY = "vector.global.dat:shell.appearance"
 const tweak = (name: string, value: unknown): StatePatch => ({
   storage: { [TWEAKS_KEY]: JSON.stringify({ [name]: value }) },
@@ -38,6 +37,7 @@ const states: BoardStates = {
     // The Chat board draws its sidebar `flex: 1 1 264px` with no min-width, so the Live rows' nowrap titles widen it to
     // 383 px (measured in the rendered board; More and Simulator use a fixed 264). The app's default stays 264 (plan
     // 1.3, FRAME 3); the Chat states seed the board's rendered width so the stage lines up. Owner decision pending.
+    // 383 is the width with SF Pro: signature-run replaces it with the width the board draws on the machine it runs on.
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
     // The board's version string and the old More lists are not drawn by the app yet; later units add masks.
     masks: [],

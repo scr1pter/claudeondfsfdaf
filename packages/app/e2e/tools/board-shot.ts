@@ -44,6 +44,8 @@ export type BoardShot = {
   errors: string[]
   /** innerText of the window element (clip "window" only), masked text left out. */
   text?: string
+  /** The sidebar's width in the shot, in whole pixels (clip "window" only; undefined when the board draws none). */
+  sidebar?: number
 }
 
 const canvas = resolve(import.meta.dir, "../../../../docs/vector/design/signature/canvas")
@@ -87,6 +89,22 @@ export function prepareBoard(board: string, values: Record<string, string> = {})
 
 /** The window element: the one rounded box with a max-width and a z-index of 1 (every board draws it the same way). */
 const WINDOW = 'div[style*="max-width"][style*="min-height"][style*="border-radius: 12px"][style*="z-index: 1"]'
+
+/**
+ * Pins the board's sidebar to whole pixels and returns that width. Most boards draw it `flex: 1 1 264px`, so its width
+ * follows its text (382.98 with SF Pro, 388.48 with Inter) or its share of the spare room (the rail is 52.75), and
+ * the app's sidebar is always a whole number. Within a pixel of its flex-basis it takes the basis; wider than that,
+ * its own width rounded up, so no row is squeezed.
+ */
+function pinSidebar(selector: string) {
+  const nav = document.querySelector(selector)?.querySelector<HTMLElement>(":scope > nav")
+  if (!nav) return undefined
+  const width = nav.getBoundingClientRect().width
+  const basis = parseFloat(getComputedStyle(nav).flexBasis)
+  const whole = Math.abs(width - basis) < 1 ? Math.round(basis) : Math.ceil(width)
+  if (whole !== width) nav.style.flex = `0 0 ${whole}px`
+  return whole
+}
 
 /** Renders every request in one browser. Requests run one after another so the pixels stay deterministic. */
 export async function shootBoards(requests: BoardRequest[], existing?: Browser): Promise<BoardShot[]> {
@@ -144,14 +162,17 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
       }
       await tab.waitForTimeout(500)
       let text: string | undefined
-      if (request.clip === "window")
+      let sidebar: number | undefined
+      if (request.clip === "window") {
+        sidebar = await tab.evaluate(pinSidebar, WINDOW)
         text = await tab.evaluate(pageVisibleText, { root: WINDOW, masks: request.masks ?? [], origin: { x: rect.x, y: rect.y } })
+      }
       await tab.screenshot({
         path: request.out,
         animations: "disabled",
         ...(request.clip === "window" ? { clip: rect } : {}),
       })
-      shots.push({ out: request.out, rect, errors, text })
+      shots.push({ out: request.out, rect, errors, text, sidebar })
       await tab.close()
     }
     await context.close()
