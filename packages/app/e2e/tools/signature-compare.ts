@@ -57,47 +57,113 @@ export function normalizeText(text: string): string[] {
     .filter(Boolean)
 }
 
-/** Line diff (longest common subsequence) of the board's text against the app's. Any difference fails. */
+/**
+ * Compares the board's visible lines with the app's as two bags of lines: every line the board shows must be shown by
+ * the app the same number of times, and the app may show nothing else. The order of the lines is not compared, because
+ * it is the order of the markup (the app draws a menu at the end of the page, a board draws it in place), and where a
+ * line sits is the pixel comparison's job. Any difference fails.
+ */
 export function diffText(board: string | string[], app: string | string[]): TextComparison {
   const a = typeof board === "string" ? normalizeText(board) : board
   const b = typeof app === "string" ? normalizeText(app) : app
-  const table: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
-  for (let i = a.length - 1; i >= 0; i--)
-    for (let j = b.length - 1; j >= 0; j--)
-      table[i]![j] = a[i] === b[j] ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!)
-  const differences: TextDifference[] = []
-  let i = 0
-  let j = 0
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) (i++, j++)
-    else if (j >= b.length || (i < a.length && table[i + 1]![j]! >= table[i]![j + 1]!)) differences.push({ op: "board-only", text: a[i]!, boardLine: ++i })
-    else differences.push({ op: "app-only", text: b[j]!, appLine: ++j })
-  }
+  const differences: TextDifference[] = [
+    ...unmatched(a, b).map((item) => ({ op: "board-only" as const, text: item.text, boardLine: item.line })),
+    ...unmatched(b, a).map((item) => ({ op: "app-only" as const, text: item.text, appLine: item.line })),
+  ]
   return { pass: differences.length === 0, boardLines: a.length, appLines: b.length, differences }
 }
 
+/** The lines (1-based) of `lines` that have no partner left in `other`; each line of `other` pairs once. */
+function unmatched(lines: string[], other: string[]) {
+  const left = new Map<string, number>()
+  other.forEach((text) => left.set(text, (left.get(text) ?? 0) + 1))
+  return lines.flatMap((text, index) => {
+    const spare = left.get(text) ?? 0
+    if (spare === 0) return [{ text, line: index + 1 }]
+    left.set(text, spare - 1)
+    return []
+  })
+}
+
 /**
- * The page function that reads the visible text of `root` (a selector; the window element of a board, `#root` of the app)
- * as innerText. Text nodes whose box centre lies inside a mask (coordinates relative to `origin`, the window's top
- * left in page pixels) are blanked while reading and restored after. It runs in the browser: keep it free of imports.
+ * The page function that reads the text a person can see inside `root` (a selector; the window element of a board,
+ * `body` of the app, so menus and dialogs drawn outside the app root count too) as innerText. A text node is left out
+ * while reading, and restored after, when none of it is drawn (an ancestor clips it away, as with the spare digits
+ * of a rolling number, a row scrolled out of its list or a screen-reader-only label; an ancestor is fully
+ * transparent; it lies outside the picture) or when the centre of its drawn part lies inside a mask (coordinates
+ * relative to `origin`, the window's top left in page pixels). It runs in the browser: keep it free of imports.
  */
 export function pageVisibleText(input: { root: string; masks: Mask[]; origin: { x: number; y: number } }): string {
   const root = (document.querySelector(input.root) ?? document.body) as HTMLElement
-  const blanked: { node: Text; value: string }[] = []
-  if (input.masks.length) {
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-      if (!node.nodeValue?.trim()) continue
-      const range = document.createRange()
-      range.selectNodeContents(node)
-      const box = range.getBoundingClientRect()
-      const x = box.x + box.width / 2 - input.origin.x
-      const y = box.y + box.height / 2 - input.origin.y
-      if (input.masks.some((m) => x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height)) {
-        blanked.push({ node, value: node.nodeValue })
-        node.nodeValue = ""
-      }
+  // What the picture shows: the root's own box, or the viewport when the root is the page body.
+  const frame =
+    root === document.body ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : root.getBoundingClientRect()
+  const styles = new Map<Element, CSSStyleDeclaration>()
+  const styleOf = (element: Element) => {
+    const known = styles.get(element)
+    if (known) return known
+    const computed = getComputedStyle(element)
+    styles.set(element, computed)
+    return computed
+  }
+  /** The centre of the part of a text node that is drawn, or undefined when none of it is. */
+  const drawn = (node: Text) => {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    const box = range.getBoundingClientRect()
+    const part = {
+      left: Math.max(box.left, frame.left),
+      top: Math.max(box.top, frame.top),
+      right: Math.min(box.right, frame.right),
+      bottom: Math.min(box.bottom, frame.bottom),
     }
+    // The position of the box whose containing block is being looked for: an absolutely placed box is not clipped
+    // by an unpositioned ancestor, and a fixed one only by an ancestor that makes its own containing block.
+    let placed = "static"
+    for (let element = node.parentElement; element; element = element.parentElement) {
+      const style = styleOf(element)
+      if (Number(style.opacity) === 0) return undefined
+      const makesBlock =
+        style.transform !== "none" ||
+        style.filter !== "none" ||
+        style.perspective !== "none" ||
+        /paint|layout|strict|content/.test(style.contain)
+      const holds =
+        makesBlock || (placed === "absolute" && style.position !== "static") || !["absolute", "fixed"].includes(placed)
+      if (holds) {
+        if (style.display !== "inline" && style.display !== "contents") {
+          const outer = element.getBoundingClientRect()
+          if (style.overflowX !== "visible") {
+            part.left = Math.max(part.left, outer.left + element.clientLeft)
+            part.right = Math.min(part.right, outer.left + element.clientLeft + element.clientWidth)
+          }
+          if (style.overflowY !== "visible") {
+            part.top = Math.max(part.top, outer.top + element.clientTop)
+            part.bottom = Math.min(part.bottom, outer.top + element.clientTop + element.clientHeight)
+          }
+        }
+        placed = style.position
+      }
+      if (element === root) break
+    }
+    // Under 2 px either way nothing readable is left (a screen-reader-only label keeps a 1 px box).
+    if (part.right - part.left < 2 || part.bottom - part.top < 2) return undefined
+    return { x: (part.left + part.right) / 2 - input.origin.x, y: (part.top + part.bottom) / 2 - input.origin.y }
+  }
+  const blanked: { node: Text; value: string }[] = []
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    if (!node.nodeValue?.trim()) continue
+    const centre = drawn(node)
+    if (
+      centre &&
+      !input.masks.some(
+        (m) => centre.x >= m.x && centre.x < m.x + m.width && centre.y >= m.y && centre.y < m.y + m.height,
+      )
+    )
+      continue
+    blanked.push({ node, value: node.nodeValue })
+    node.nodeValue = ""
   }
   const text = root.innerText
   for (const item of blanked) item.node.nodeValue = item.value

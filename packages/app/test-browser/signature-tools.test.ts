@@ -110,6 +110,14 @@ describe("signature exact-copy text check", () => {
     ])
   })
 
+  test("the order of the lines is not compared, the number of times a line shows is", () => {
+    expect(diffText("Search\nMore\nLive", "Live\nSearch\nMore").pass).toBe(true)
+    expect(diffText("vector\nvector\nmain", "main\nvector").differences).toEqual([
+      { op: "board-only", text: "vector", boardLine: 2 },
+    ])
+    expect(diffText("main", "main\nmain").differences).toEqual([{ op: "app-only", text: "main", appLine: 2 }])
+  })
+
   test("a lone case or punctuation change fails", () => {
     expect(diffText("Choose a model", "Choose a model.").pass).toBe(false)
     expect(diffText("Send", "send").pass).toBe(false)
