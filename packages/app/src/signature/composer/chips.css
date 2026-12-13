@@ -187,9 +187,14 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="ring"][data-
   stroke: var(--vxs-failed);
 }
 
-/* Menus. The heading is a 24 px block over the rows (the recipe leaves it inline, which loses 6 px). */
-html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips] [data-vxs="menu-heading"] {
-  display: block;
+/*
+ * Menus and popovers. The legacy v2 component sheets set `* { text-rendering: geometricPrecision }` on every element,
+ * which draws 13 px text a pixel higher than the board does. The chips' surfaces go back to the default, as the
+ * header's and the sidebar's do. The universal rule has no specificity, so this wins without !important.
+ */
+html[data-shell="signature"] [data-vxs-chips],
+html[data-shell="signature"] [data-vxs-chips] * {
+  text-rendering: auto;
 }
 
 /* A host row: a 14 px glyph, the name, then "Ready" in the row's own size. It shows no check mark. */

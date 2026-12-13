@@ -1,10 +1,13 @@
-import { Popover } from "@kobalte/core/popover"
-import { mergeProps, Show, splitProps, type ComponentProps, type ParentProps } from "solid-js"
+import { Popover, usePopoverContext } from "@kobalte/core/popover"
+import { createEffect, mergeProps, onCleanup, Show, splitProps, type ComponentProps, type ParentProps } from "solid-js"
 
 /**
  * Signature popover recipe (BLEND 2.5: menus and popovers share one surface). Kobalte Popover
  * underneath; the surface CSS lives in recipes/menu.css (data-vxs="popover") and the padding
  * variants in recipes/popover.css. Gutter 6, opens upward when there is no room below.
+ *
+ * Keyboard: opening moves focus in, Tab stays inside, and Escape or a close hands focus back to the trigger. Opened
+ * by a click with the pointer the surface itself takes the focus, so nothing in it draws a ring until a key is used.
  */
 
 export type VxsPopoverProps = ComponentProps<typeof Popover>
@@ -26,26 +29,67 @@ export type VxsPopoverContentProps = ParentProps<
     width?: number
     /** Padding 0 instead of the menu's 4, for popovers that draw their own sections. */
     flush?: boolean
-    /** Render in a portal (default true). */
+    /** Render in a portal (default true). Turn off only when the caller mounts the surface itself. */
     portal?: boolean
   }
 >
 
+/** The stops Tab makes inside a surface, in page order. */
+const stops = (surface: HTMLElement) =>
+  [...surface.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex], [contenteditable]")].filter(
+    (el) => el.tabIndex >= 0 && !el.hasAttribute("disabled") && el.getClientRects().length > 0,
+  )
+
 export function VxsPopoverContent(props: VxsPopoverContentProps) {
-  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children"])
-  const body = (
+  const [local, rest] = splitProps(props, ["width", "flush", "portal", "style", "children", "onOpenAutoFocus", "onKeyDown"])
+  const context = usePopoverContext()
+  // True from a click on the trigger made with the pointer until the popover closes. A click made by a key has no
+  // click count; a popover opened from code has no click at all.
+  let pointer = false
+  createEffect(() => {
+    const trigger = context.triggerRef()
+    if (!trigger) return
+    const note = (event: MouseEvent) => (pointer = event.detail > 0)
+    trigger.addEventListener("click", note, true)
+    onCleanup(() => trigger.removeEventListener("click", note, true))
+  })
+  createEffect(() => {
+    if (!context.isOpen()) pointer = false
+  })
+  // A function, so the surface is created where it is rendered, once the popover is open. Built earlier, Kobalte's
+  // focus scope has no element and focus neither moves in nor comes back.
+  const body = () => (
     <Popover.Content
       {...rest}
       data-vxs="popover"
       data-flush={local.flush ? "" : undefined}
       style={{ ...(typeof local.style === "object" ? local.style : {}), ...(local.width ? { width: `${local.width}px` } : {}) }}
+      onOpenAutoFocus={(event: Event) => {
+        local.onOpenAutoFocus?.(event)
+        if (event.defaultPrevented || !pointer || !(event.currentTarget instanceof HTMLElement)) return
+        // A text field takes the focus either way: it shows a caret, not a ring.
+        if (stops(event.currentTarget)[0]?.matches("input, textarea, [contenteditable]")) return
+        event.preventDefault()
+        event.currentTarget.focus({ preventScroll: true })
+      }}
+      onKeyDown={(event: KeyboardEvent & { currentTarget: HTMLDivElement; target: Element }) => {
+        if (typeof local.onKeyDown === "function") local.onKeyDown(event)
+        if (event.key !== "Tab" || event.defaultPrevented) return
+        // Tab stays in the open popover, as it does in a menu. The surface is drawn at the end of the page: the stop
+        // after its last one is the page itself, with the popover still open.
+        const list = stops(event.currentTarget)
+        const edge = event.shiftKey ? list[0] : list.at(-1)
+        if (edge && document.activeElement !== edge && !(event.shiftKey && document.activeElement === event.currentTarget)) return
+        event.preventDefault()
+        ;(event.shiftKey ? list.at(-1) : list[0])?.focus({ preventScroll: true })
+      }}
     >
       {local.children}
     </Popover.Content>
   )
   return (
-    <Show when={local.portal !== false} fallback={body}>
-      <Popover.Portal>{body}</Popover.Portal>
+    <Show when={local.portal !== false} fallback={<Show when={context.contentPresent()}>{body()}</Show>}>
+      <Popover.Portal>{body()}</Popover.Portal>
     </Show>
   )
 }

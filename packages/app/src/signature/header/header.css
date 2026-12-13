@@ -428,7 +428,6 @@ html[data-shell="signature"] [data-vxs-part="branch-note"] {
 
 /* Panels menu (FRAME 13): the heading reads in text-2 here, and the pane on screen shows its check before the key. */
 html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-heading"] {
-  display: block;
   color: var(--vxs-text-2);
 }
 html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs="menu-item"] [data-part="check"] {

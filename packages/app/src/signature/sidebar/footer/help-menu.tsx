@@ -1,13 +1,18 @@
 // The Help button and its menu (FRAME 3.9, B14): Take the tour, then Docs, Best practices, Changelog, Send feedback,
 // then Diagnostics and Open debug tools. The menu sits 104 px from the sidebar's left edge and 4 px above the account
 // row, where the boards draw it, whatever the Help button's own place in the row.
-import { VxsMenu, VxsMenuItem, VxsMenuSeparator, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
+import {
+  VxsMenu,
+  VxsMenuContent,
+  VxsMenuItem,
+  VxsMenuSeparator,
+  VxsMenuTrigger,
+} from "@vectordevai/ui/signature/recipes/menu"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { Show } from "solid-js"
 import { usePlatform } from "@/context/platform"
 import { useFrameContext } from "../../frame/frame-context"
 import { HelpGlyph } from "../glyphs"
-import { SidebarMenuContent } from "../menus/menu-content"
 
 const DOCS = "https://vectordev.ai/docs"
 const MENU_LEFT = 104
@@ -35,7 +40,7 @@ export function SidebarHelpMenu(props: { footer: () => HTMLElement | undefined }
       >
         <HelpGlyph />
       </VxsMenuTrigger>
-      <SidebarMenuContent width={MENU_WIDTH} label={ctx.t("vxs.sidebar.help")} data-vxs-sidebar-menu="help">
+      <VxsMenuContent width={MENU_WIDTH} label={ctx.t("vxs.sidebar.help")} data-vxs-sidebar-menu="help">
         <VxsMenuItem title={ctx.t("vxs.sidebar.help.tourTip")} onSelect={() => ctx.bridge.open.tour()}>
           {ctx.t("vxs.sidebar.help.tour")}
         </VxsMenuItem>
@@ -63,7 +68,7 @@ export function SidebarHelpMenu(props: { footer: () => HTMLElement | undefined }
             {ctx.t("vxs.sidebar.help.debugTools")}
           </VxsMenuItem>
         </Show>
-      </SidebarMenuContent>
+      </VxsMenuContent>
     </VxsMenu>
   )
 }

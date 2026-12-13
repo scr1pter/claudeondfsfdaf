@@ -2,7 +2,6 @@
 // on the current one, then "Create branch". It does what today's picker does (components/session/branch-picker.tsx):
 // a plain `git switch`, or a new branch from HEAD when the typed name is new. The engine refuses while an agent runs
 // and in managed agent workspaces; the disabled rows and the note here are hints.
-import { Popover } from "@kobalte/core/popover"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
@@ -148,142 +147,138 @@ export function BranchChip(props: { branch: string }) {
       >
         {store.switching || props.branch}
       </VxsPopoverTrigger>
-      {/* The content is built inside the portal, so it is in the page when the popover moves focus into it. */}
-      <Popover.Portal>
-        <VxsPopoverContent
-          portal={false}
-          width={300}
-          aria-label={language.t("vxs.header.branch.title")}
-          data-vxs-header-surface
-          data-vxs-branch-popover
-          onOpenAutoFocus={(event: Event) => {
-            event.preventDefault()
-            searchRef?.focus()
-          }}
-        >
-          <div data-vxs-part="branch-search">
-            <label for={search}>{placeholder()}</label>
-            <input
-              ref={(el) => (searchRef = el)}
-              id={search}
-              type="search"
-              value={store.search}
-              placeholder={placeholder()}
-              spellcheck={false}
-              autocorrect="off"
-              autocomplete="off"
-              autocapitalize="off"
-              onInput={(event) => setStore({ search: event.currentTarget.value, active: "" })}
-              onKeyDown={(event) => {
-                if (event.altKey || event.metaKey) return
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault()
-                  move(event.key === "ArrowDown" ? 1 : -1)
-                  return
-                }
-                if (event.key !== "Enter" || event.isComposing) return
+      <VxsPopoverContent
+        width={300}
+        aria-label={language.t("vxs.header.branch.title")}
+        data-vxs-header-surface
+        data-vxs-branch-popover
+        onOpenAutoFocus={(event: Event) => {
+          event.preventDefault()
+          searchRef?.focus()
+        }}
+      >
+        <div data-vxs-part="branch-search">
+          <label for={search}>{placeholder()}</label>
+          <input
+            ref={(el) => (searchRef = el)}
+            id={search}
+            type="search"
+            value={store.search}
+            placeholder={placeholder()}
+            spellcheck={false}
+            autocorrect="off"
+            autocomplete="off"
+            autocapitalize="off"
+            onInput={(event) => setStore({ search: event.currentTarget.value, active: "" })}
+            onKeyDown={(event) => {
+              if (event.altKey || event.metaKey) return
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault()
-                choose(active())
-              }}
-            />
-          </div>
-          <div ref={(el) => (listRef = el)} data-vxs-part="branch-list">
-            <For
-              each={rows().branches}
-              fallback={
-                <Show when={!rows().create}>
-                  <p data-vxs-part="branch-note">
-                    {language.t(store.loading ? "vxs.header.branch.loading" : "vxs.header.branch.none")}
-                  </p>
-                </Show>
+                move(event.key === "ArrowDown" ? 1 : -1)
+                return
               }
-            >
-              {(branch) => (
-                <button
-                  type="button"
-                  data-component="vxs-header-control"
-                  data-vxs-part="branch-row"
-                  data-option-key={branch.name}
-                  data-active={active() === branch.name ? "" : undefined}
-                  aria-current={branch.current ? "true" : "false"}
-                  disabled={busy() || (!branch.current && !keys().includes(branch.name))}
-                  title={
-                    branch.checkedOutElsewhere
-                      ? language.t("vxs.header.branch.elsewhereTitle", { path: branch.checkedOutElsewhere })
-                      : managed() && !branch.current
-                        ? managedWorkspaceHint
-                        : branch.name
-                  }
-                  onClick={() => (branch.current ? setOpen(false) : choose(branch.name))}
-                >
-                  <span data-vxs-part="branch-row-name">{branch.name}</span>
-                  <Show when={branch.checkedOutElsewhere}>
-                    {(path) => (
-                      <span data-vxs-part="branch-row-meta">
-                        {language.t("vxs.header.branch.elsewhere", { directory: getFilename(path()) })}
-                      </span>
-                    )}
-                  </Show>
-                  <span data-vxs-part="branch-row-check" aria-hidden="true">
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.75"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    >
-                      <path d="M5.5 12.5l4 4 9-9" />
-                    </svg>
-                  </span>
-                </button>
-              )}
-            </For>
-          </div>
-          <div role="separator" data-vxs-part="branch-separator" />
-          <button
-            type="button"
-            data-component="vxs-header-control"
-            data-vxs-part="branch-create"
-            data-option-key={createRowKey}
-            data-active={active() === createRowKey ? "" : undefined}
-            disabled={busy() || !!store.switching}
-            title={
-              rows().create ? language.t("vxs.header.branch.createTitle", { branch: rows().create ?? "" }) : undefined
-            }
-            // Without a new name in the field there is nothing to create yet: the row sends the user to the field.
-            onClick={() => (rows().create ? choose(createRowKey) : searchRef?.focus())}
-          >
-            <span data-vxs-part="branch-create-glyph" aria-hidden="true">
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.75"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M12 5.5v13M5.5 12h13" />
-              </svg>
-            </span>
-            {language.t("vxs.header.branch.create")}
-          </button>
-          <Show
-            when={busy()}
+              if (event.key !== "Enter" || event.isComposing) return
+              event.preventDefault()
+              choose(active())
+            }}
+          />
+        </div>
+        <div ref={(el) => (listRef = el)} data-vxs-part="branch-list">
+          <For
+            each={rows().branches}
             fallback={
-              <Show when={managed()}>
-                <p data-vxs-part="branch-note">{managedWorkspaceHint}</p>
+              <Show when={!rows().create}>
+                <p data-vxs-part="branch-note">
+                  {language.t(store.loading ? "vxs.header.branch.loading" : "vxs.header.branch.none")}
+                </p>
               </Show>
             }
           >
-            <p data-vxs-part="branch-note">{language.t("vxs.header.branch.blocked")}</p>
-          </Show>
-        </VxsPopoverContent>
-      </Popover.Portal>
+            {(branch) => (
+              <button
+                type="button"
+                data-component="vxs-header-control"
+                data-vxs-part="branch-row"
+                data-option-key={branch.name}
+                data-active={active() === branch.name ? "" : undefined}
+                aria-current={branch.current ? "true" : "false"}
+                disabled={busy() || (!branch.current && !keys().includes(branch.name))}
+                title={
+                  branch.checkedOutElsewhere
+                    ? language.t("vxs.header.branch.elsewhereTitle", { path: branch.checkedOutElsewhere })
+                    : managed() && !branch.current
+                      ? managedWorkspaceHint
+                      : branch.name
+                }
+                onClick={() => (branch.current ? setOpen(false) : choose(branch.name))}
+              >
+                <span data-vxs-part="branch-row-name">{branch.name}</span>
+                <Show when={branch.checkedOutElsewhere}>
+                  {(path) => (
+                    <span data-vxs-part="branch-row-meta">
+                      {language.t("vxs.header.branch.elsewhere", { directory: getFilename(path()) })}
+                    </span>
+                  )}
+                </Show>
+                <span data-vxs-part="branch-row-check" aria-hidden="true">
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.75"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M5.5 12.5l4 4 9-9" />
+                  </svg>
+                </span>
+              </button>
+            )}
+          </For>
+        </div>
+        <div role="separator" data-vxs-part="branch-separator" />
+        <button
+          type="button"
+          data-component="vxs-header-control"
+          data-vxs-part="branch-create"
+          data-option-key={createRowKey}
+          data-active={active() === createRowKey ? "" : undefined}
+          disabled={busy() || !!store.switching}
+          title={
+            rows().create ? language.t("vxs.header.branch.createTitle", { branch: rows().create ?? "" }) : undefined
+          }
+          // Without a new name in the field there is nothing to create yet: the row sends the user to the field.
+          onClick={() => (rows().create ? choose(createRowKey) : searchRef?.focus())}
+        >
+          <span data-vxs-part="branch-create-glyph" aria-hidden="true">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.75"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 5.5v13M5.5 12h13" />
+            </svg>
+          </span>
+          {language.t("vxs.header.branch.create")}
+        </button>
+        <Show
+          when={busy()}
+          fallback={
+            <Show when={managed()}>
+              <p data-vxs-part="branch-note">{managedWorkspaceHint}</p>
+            </Show>
+          }
+        >
+          <p data-vxs-part="branch-note">{language.t("vxs.header.branch.blocked")}</p>
+        </Show>
+      </VxsPopoverContent>
     </VxsPopover>
   )
 }

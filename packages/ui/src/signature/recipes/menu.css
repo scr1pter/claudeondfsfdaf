@@ -102,6 +102,12 @@ html[data-shell="signature"] [data-vxs="menu-item"][data-expanded] {
   color: var(--vxs-text);
 }
 
+/* The row of a submenu that closed on a pick with the pointer keeps the focus, with no fill (the pointer is not on it). */
+html[data-shell="signature"] [data-vxs="menu"][data-nav="rest"] [data-vxs="menu-item"][data-highlighted] {
+  background: transparent;
+  color: var(--vxs-text-row);
+}
+
 html[data-shell="signature"] [data-vxs="menu-item"][data-selected] {
   background: var(--vxs-row-selected);
   box-shadow: var(--vxs-row-selected-shadow);
@@ -188,7 +194,9 @@ html[data-shell="signature"] [data-vxs="menu-separator"] {
   background: var(--vxs-hairline);
 }
 
+/* A 24 px block over the rows (the boards draw a div; Kobalte's group label is a span). */
 html[data-shell="signature"] [data-vxs="menu-heading"] {
+  display: block;
   padding: 6px 10px 4px;
   font: var(--vxs-type-menu-heading);
   color: var(--vxs-text-3);

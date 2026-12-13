@@ -1,7 +1,13 @@
 // The More verb and its menu (FRAME 3.3, B11). Rows come from the More registry (signature/more/*.more.ts) and their
 // meta, tooltip and progress ring from more-details.ts; the menu opens beside the row, 4 px under its right end, and
 // the row stays pressed while it is open. A More place on screen selects the row.
-import { VxsMenu, VxsMenuItem, VxsMenuSeparator, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
+import {
+  VxsMenu,
+  VxsMenuContent,
+  VxsMenuItem,
+  VxsMenuSeparator,
+  VxsMenuTrigger,
+} from "@vectordevai/ui/signature/recipes/menu"
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
 import { createSignal, For, Match, Switch, type JSX } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
@@ -16,7 +22,6 @@ import {
   ProgressRingGlyph,
   RunsGlyph,
 } from "../glyphs"
-import { SidebarMenuContent } from "./menu-content"
 import { moreDetails } from "./more-details"
 
 // The board's own 16 px drawings, by the row's glyph name. A row with a progress share draws the ring instead.
@@ -57,7 +62,7 @@ export function SidebarMoreMenu() {
       >
         {ctx.t("vxs.sidebar.verb.more")}
       </VxsMenuTrigger>
-      <SidebarMenuContent width={240} label={ctx.t("vxs.sidebar.verb.more")} data-vxs-sidebar-menu="more">
+      <VxsMenuContent width={240} label={ctx.t("vxs.sidebar.verb.more")} data-vxs-sidebar-menu="more">
         <For each={moreRows.menu(ctx)}>
           {(entry) => (
             <Switch>
@@ -81,7 +86,7 @@ export function SidebarMoreMenu() {
             </Switch>
           )}
         </For>
-      </SidebarMenuContent>
+      </VxsMenuContent>
     </VxsMenu>
   )
 }

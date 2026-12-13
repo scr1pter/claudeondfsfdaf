@@ -8,13 +8,14 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import {
   VxsMenu,
+  VxsMenuContent,
   VxsMenuHeading,
   VxsMenuItem,
   VxsMenuRadioGroup,
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { VxsPopover, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
+import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { createPromptProjectController, type PromptProjectController } from "@/components/prompt-project-selector"
 import { useLanguage } from "@/context/language"
@@ -27,7 +28,7 @@ import { useSync } from "@/context/sync"
 import { DialogRunOnCloudComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
 import { createPromptProjectControls } from "@/pages/session/composer/session-composer-controls"
-import { ChipMenuContent, ChipMenuRadioItem, ChipPopoverContent } from "./chip-menu"
+import { ChipMenuRadioItem } from "./chip-menu"
 import { useChipRow } from "./chip-row"
 
 const stroke = {
@@ -107,7 +108,7 @@ export function HostChip(props: {
           <HostGlyph cloud={!host().local} />
         </VxsMenuTrigger>
       </VxsTooltip>
-      <ChipMenuContent chips="host" width={240} label={language.t("vxs.composer.host.menu")}>
+      <VxsMenuContent data-vxs-chips="host" width={240} label={language.t("vxs.composer.host.menu")}>
         <VxsMenuRadioGroup value="current">
           <VxsMenuHeading>{language.t("vxs.composer.host.heading")}</VxsMenuHeading>
           <ChipMenuRadioItem
@@ -135,7 +136,7 @@ export function HostChip(props: {
             </>
           )}
         </Show>
-      </ChipMenuContent>
+      </VxsMenuContent>
     </VxsMenu>
   )
 }
@@ -171,7 +172,7 @@ export function ProjectChip() {
           <Chevron />
         </VxsMenuTrigger>
       </VxsTooltip>
-      <ChipMenuContent chips="project" width={240} label={language.t("vxs.composer.project.menu")}>
+      <VxsMenuContent data-vxs-chips="project" width={240} label={language.t("vxs.composer.project.menu")}>
         <div data-vxs-chips="project-head">
           <span data-slot="name">{name()}</span>
           <span data-slot="path">{path()}</span>
@@ -187,7 +188,7 @@ export function ProjectChip() {
         <VxsMenuItem onSelect={() => void navigator.clipboard.writeText(root())}>
           {language.t("vxs.composer.project.copy")}
         </VxsMenuItem>
-      </ChipMenuContent>
+      </VxsMenuContent>
     </VxsMenu>
   )
 }
@@ -240,7 +241,7 @@ export function ProjectPickerChip(props: {
           <Chevron />
         </VxsPopoverTrigger>
       </VxsTooltip>
-      <ChipPopoverContent width={320} data-vxs-chips="projects" aria-label={language.t("vxs.composer.project.choose")}>
+      <VxsPopoverContent width={320} data-vxs-chips="projects" aria-label={language.t("vxs.composer.project.choose")}>
         <input
           ref={props.controller.setSearchRef}
           data-slot="search"
@@ -323,7 +324,7 @@ export function ProjectPickerChip(props: {
             {language.t("vxs.composer.project.clone")}
           </button>
         </Show>
-      </ChipPopoverContent>
+      </VxsPopoverContent>
     </VxsPopover>
   )
 }
@@ -360,7 +361,7 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
             <Chevron />
           </VxsMenuTrigger>
         </VxsTooltip>
-        <ChipMenuContent chips="branch" width={240} label={language.t("vxs.composer.branch.menu")}>
+        <VxsMenuContent data-vxs-chips="branch" width={240} label={language.t("vxs.composer.branch.menu")}>
           <VxsMenuRadioGroup value={props.branch}>
             <VxsMenuHeading>{language.t("vxs.composer.branch.heading")}</VxsMenuHeading>
             <ChipMenuRadioItem value={props.branch} data-row="mono">
@@ -378,7 +379,7 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
               </>
             )}
           </Show>
-        </ChipMenuContent>
+        </VxsMenuContent>
       </VxsMenu>
     </Show>
   )

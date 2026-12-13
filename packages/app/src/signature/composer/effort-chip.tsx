@@ -4,12 +4,11 @@
 
 import { Index } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { VxsPopover, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
+import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import type { createEffort } from "@/components/prompt-input/chip-state"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
-import { ChipPopoverContent } from "./chip-menu"
 
 export function EffortChip(props: {
   effort: ReturnType<typeof createEffort>
@@ -52,33 +51,30 @@ export function EffortChip(props: {
           </VxsPopoverTrigger>
         </VxsTooltip>
       </div>
-      <ChipPopoverContent
+      <VxsPopoverContent
         width={248}
         data-vxs-chips="effort"
         data-max={props.effort.isMax() ? "" : undefined}
         aria-label={language.t("vxs.composer.effort.heading")}
+        // Heard on the popover, not the track: opened with the pointer the popover itself has the focus (no ring on
+        // the level in use, as the board draws it) and the arrow keys still move the level.
+        onKeyDown={(event: KeyboardEvent) => {
+          const delta =
+            event.key === "ArrowRight" || event.key === "ArrowUp"
+              ? 1
+              : event.key === "ArrowLeft" || event.key === "ArrowDown"
+                ? -1
+                : 0
+          if (!delta) return
+          event.preventDefault()
+          move(delta)
+        }}
       >
         <div data-slot="title">
           <span data-slot="name">{language.t("vxs.composer.effort.heading")}</span>
           <span data-slot="value">{props.effort.label()}</span>
         </div>
-        <div
-          ref={track}
-          data-slot="track"
-          role="radiogroup"
-          aria-label={language.t("vxs.composer.effort.group")}
-          onKeyDown={(event) => {
-            const delta =
-              event.key === "ArrowRight" || event.key === "ArrowUp"
-                ? 1
-                : event.key === "ArrowLeft" || event.key === "ArrowDown"
-                  ? -1
-                  : 0
-            if (!delta) return
-            event.preventDefault()
-            move(delta)
-          }}
-        >
+        <div ref={track} data-slot="track" role="radiogroup" aria-label={language.t("vxs.composer.effort.group")}>
           <Index each={segments()}>
             {(segment) => (
               <button
@@ -100,7 +96,7 @@ export function EffortChip(props: {
           <span>{segments().at(-1)?.label}</span>
         </div>
         <div data-slot="about">{props.effort.description()}</div>
-      </ChipPopoverContent>
+      </VxsPopoverContent>
     </VxsPopover>
   )
 }
