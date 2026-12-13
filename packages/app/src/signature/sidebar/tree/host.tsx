@@ -1,0 +1,240 @@
+// One host group (FRAME 3.7; More 205-296): the host row with its glyph, name and state, "View" and "+", then its
+// repositories (or label groups), each with its rows and "Show N more".
+import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
+import { useFrameContext } from "../../frame/frame-context"
+import type { VxsKey } from "../../i18n"
+import { DiamondGlyph } from "../glyphs"
+import { HostAddMenu } from "../menus/host-add"
+import { HostGlyph, HostsMenu } from "../menus/hosts"
+import { ProjectActions } from "../menus/project"
+import { ViewMenu } from "../menus/view"
+import { FoldGlyph, SwitchGlyph } from "./glyphs"
+import { Keyed } from "./keyed"
+import { groupRows, listRows, projectCounts, type TreeRow } from "./model"
+import { SessionRow } from "./row"
+import type { Tree, TreeEntry, TreeGroup, TreeHost } from "./use-tree"
+
+export function HostGroup(props: { tree: Tree; host: TreeHost }) {
+  const ctx = useFrameContext()
+  const [head, setHead] = createSignal<HTMLElement>()
+  const tip = () =>
+    [
+      props.host.name,
+      ctx.t(props.host.online ? "vxs.tree.host.ready" : "vxs.tree.host.offline"),
+      ...(props.tree.switcher() ? [ctx.t("vxs.tree.host.switch")] : []),
+    ].join(" · ")
+  const body = () => (
+    <>
+      <span aria-hidden="true" data-slot="glyph">
+        <HostGlyph kind={props.host.kind} />
+      </span>
+      <span data-slot="name">{props.host.name}</span>
+      <Show when={props.tree.switcher()}>
+        <span aria-hidden="true" data-slot="switch">
+          <SwitchGlyph />
+        </span>
+      </Show>
+      <span aria-hidden="true" data-vxs-part="tree-dot" data-offline={props.host.online ? undefined : ""} />
+      <Show when={!props.host.online}>
+        <span data-slot="offline">{ctx.t("vxs.tree.host.offline")}</span>
+      </Show>
+      <span data-slot="spacer" />
+    </>
+  )
+  const grouped = () => props.tree.view().group !== "project"
+  const sessions = createMemo(() => props.host.groups.flatMap((group) => group.sessions))
+
+  return (
+    <div role="group" data-vxs-part="tree-host" aria-label={props.host.name}>
+      <div data-vxs-part="tree-host-head" ref={setHead}>
+        <Show
+          when={props.tree.switcher()}
+          fallback={
+            <button type="button" data-component="vxs-tree-host" title={tip()}>
+              {body()}
+            </button>
+          }
+        >
+          <HostsMenu tree={props.tree} anchor={head} title={tip()}>
+            {body()}
+          </HostsMenu>
+        </Show>
+        <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
+        <HostAddMenu host={props.host.name} anchor={head} />
+      </div>
+      <Show when={!props.host.online || !props.host.groups.length}>
+        <div data-vxs-part="tree-note">
+          {ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
+        </div>
+      </Show>
+      <Show
+        when={grouped()}
+        fallback={
+          <Keyed each={props.host.groups} by={(group) => group.key}>
+            {(group) => <Group tree={props.tree} group={group()} />}
+          </Keyed>
+        }
+      >
+        <Sections tree={props.tree} sessions={sessions()} />
+      </Show>
+    </div>
+  )
+}
+
+/** "Group by" Status or Recent: the host's rows under a heading per status or per day, each with its count. */
+function Sections(props: { tree: Tree; sessions: TreeEntry[] }) {
+  const ctx = useFrameContext()
+  const view = () => props.tree.view()
+  const sections = createMemo(() => {
+    const group = view().group
+    if (group === "project") return []
+    return groupRows(props.sessions, {
+      group,
+      now: props.tree.now(),
+      selected: props.tree.selected(),
+      view: view(),
+      archived: view().archived,
+      word: props.tree.word,
+    })
+  })
+  const name = (key: string) => ctx.t(`vxs.tree.${view().group === "status" ? "state" : "bucket"}.${key}` as VxsKey)
+  return (
+    <Keyed each={sections()} by={(section) => section.key}>
+      {(section) => (
+        <>
+          <div data-vxs-part="tree-label">
+            <div data-slot="row">
+              <span data-slot="name">{name(section().key)}</span>
+              <span data-slot="count">{section().count}</span>
+            </div>
+          </div>
+          <Rows tree={props.tree} rows={section().rows} sessions={props.sessions} />
+        </>
+      )}
+    </Keyed>
+  )
+}
+
+function Rows(props: { tree: Tree; rows: TreeRow[]; sessions: TreeEntry[] }) {
+  return (
+    <Keyed each={props.rows} by={(row) => row.id}>
+      {(row) => (
+        <SessionRow
+          tree={props.tree}
+          row={row()}
+          directory={props.sessions.find((item) => item.id === row().id)?.directory}
+        />
+      )}
+    </Keyed>
+  )
+}
+
+function Group(props: { tree: Tree; group: TreeGroup }) {
+  const ctx = useFrameContext()
+  const [all, setAll] = createSignal(false)
+  const [armed, setArmed] = createSignal(false)
+  const [open, setOpen] = createSignal(false)
+  const [button, setButton] = createSignal<HTMLElement>()
+  const view = () => props.tree.view()
+  const list = createMemo(() =>
+    listRows(props.group.sessions, {
+      now: props.tree.now(),
+      selected: props.tree.selected(),
+      view: view(),
+      all: all(),
+      archived: view().archived,
+      word: props.tree.word,
+    }),
+  )
+  const counts = createMemo(() => projectCounts(props.group.sessions))
+  const more = () => list().more + (all() ? 0 : (props.group.beyond ?? 0))
+  const tip = () =>
+    [
+      props.group.name,
+      ...(props.group.branch ? [props.group.branch] : []),
+      counts().needs
+        ? ctx.t("vxs.tree.project.needs", { count: counts().needs })
+        : ctx.t("vxs.tree.project.active", { count: counts().active }),
+    ].join(" · ")
+
+  return (
+    <>
+      <Switch>
+        <Match when={props.group.label}>
+          <div data-vxs-part="tree-label">
+            <div data-slot="row">
+              <span data-slot="name">{props.group.name}</span>
+              <span data-slot="count">{counts().active}</span>
+            </div>
+          </div>
+        </Match>
+        <Match when={true}>
+          <div
+            data-vxs-part="tree-project"
+            data-open={open() ? "" : undefined}
+            onPointerEnter={() => setArmed(true)}
+            onFocusIn={() => setArmed(true)}
+          >
+            <button
+              ref={setButton}
+              type="button"
+              data-component="vxs-tree-project"
+              aria-expanded={props.group.expanded}
+              title={tip()}
+              onClick={() => props.tree.toggle(props.group)}
+            >
+              <span aria-hidden="true" data-slot="chevron">
+                <span data-slot="turn">
+                  <FoldGlyph />
+                </span>
+              </span>
+              <span data-slot="name">{props.group.name}</span>
+              <Show when={props.group.branch}>
+                <span data-slot="branch">{props.group.branch}</span>
+              </Show>
+              <span data-slot="spacer" />
+              <span data-slot="meta">
+                <Show when={counts().needs}>
+                  <span data-slot="mark">
+                    <DiamondGlyph size={10} />
+                  </span>
+                </Show>
+                <span>{counts().needs || counts().active}</span>
+              </span>
+            </button>
+            <Show when={armed() && props.group.project}>
+              {(project) => (
+                <span data-vxs-part="tree-actions" data-open={open() ? "" : undefined}>
+                  <ProjectActions
+                    project={project()}
+                    name={props.group.name}
+                    anchor={button}
+                    open={open()}
+                    onOpenChange={setOpen}
+                  />
+                </span>
+              )}
+            </Show>
+          </div>
+        </Match>
+      </Switch>
+      <Show when={props.group.label || props.group.expanded}>
+        <Rows tree={props.tree} rows={list().rows} sessions={props.group.sessions} />
+        <Show when={more() > 0}>
+          <div data-vxs-part="tree-more">
+            <button
+              type="button"
+              data-component="vxs-tree-more"
+              onClick={() => {
+                setAll(true)
+                void props.tree.loadAll(props.group)
+              }}
+            >
+              {ctx.t(list().rows.length ? "vxs.tree.fold.more" : "vxs.tree.fold.sessions", { count: more() })}
+            </button>
+          </div>
+        </Show>
+      </Show>
+    </>
+  )
+}

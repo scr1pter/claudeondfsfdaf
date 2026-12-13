@@ -25,6 +25,7 @@ const sample = JSON.stringify({
     { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
   ],
 })
+const railSample = JSON.stringify({ account: { name: "You", plan: "Max" }, verbs: { automations: "2:00", vectorscope: 3 } })
 const tweak = (name: string, value: unknown): StatePatch => ({
   storage: { [TWEAKS_KEY]: JSON.stringify({ [name]: value }) },
 })
@@ -65,7 +66,14 @@ const states: BoardStates = {
     sidebar: {
       expanded: {},
       // Sidebar store (frame/sidebar-store.ts): "expanded", "rail" or "hidden".
-      rail: { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "rail", width: 383 }) } },
+      // The rail's tiles come from the tree's data (U09): signature-scenarios/sidebar.ts on top of the header's. The
+      // header's data already has the review and the cloud run as sessions, so the rail's sample leaves them out of
+      // its Live items (the badge counts four, as on the board).
+      rail: {
+        scenario: "sidebar",
+        scenarioOptions: { header: true },
+        storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "rail", width: 383 }), [SAMPLE_KEY]: railSample },
+      },
       hidden: { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "hidden", width: 383 }) } },
     },
     pickers: { below: {}, inside: tweak("pickers", "inside") },

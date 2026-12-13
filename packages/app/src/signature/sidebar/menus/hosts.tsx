@@ -1,0 +1,118 @@
+// The Hosts menu (FRAME 3.7, 3.10; More 334-357): with three hosts or more the host row is a switcher. One host at a
+// time or all of them, each with what runs and what needs you there; then Pair a phone and Add server.
+import { useDialog } from "@vectordevai/ui/context/dialog"
+import {
+  VxsMenu,
+  VxsMenuContent,
+  VxsMenuItem,
+  VxsMenuRadioGroup,
+  VxsMenuRadioItem,
+  VxsMenuSeparator,
+  VxsMenuTrigger,
+} from "@vectordevai/ui/signature/recipes/menu"
+import { For, Show, type JSX } from "solid-js"
+import { useFrameContext } from "../../frame/frame-context"
+import { CloudGlyph, DiamondGlyph } from "../glyphs"
+import { LaptopGlyph, RunningMark, ServerGlyph } from "../tree/glyphs"
+import type { Tree, TreeHost } from "../tree/use-tree"
+
+export const HostGlyph = (props: { kind: TreeHost["kind"] }) => (
+  <Show when={props.kind !== "computer"} fallback={<LaptopGlyph />}>
+    <Show when={props.kind === "cloud"} fallback={<ServerGlyph />}>
+      <CloudGlyph size={14} />
+    </Show>
+  </Show>
+)
+
+export function HostsMenu(props: {
+  tree: Tree
+  anchor: () => HTMLElement | undefined
+  /** The host row's own content; the row is the menu's trigger. */
+  children: JSX.Element
+  title: string
+}) {
+  const ctx = useFrameContext()
+  const dialog = useDialog()
+  const words = (host: TreeHost) =>
+    [
+      host.name,
+      ctx.t(host.online ? "vxs.tree.hosts.ready" : "vxs.tree.hosts.offline"),
+      ...(host.running ? [ctx.t("vxs.tree.hosts.running", { count: host.running })] : []),
+      ...(host.needs ? [ctx.t("vxs.tree.hosts.needs", { count: host.needs })] : []),
+    ].join(", ")
+
+  return (
+    <VxsMenu
+      placement="bottom-start"
+      gutter={4}
+      shift={0}
+      flip={false}
+      getAnchorRect={() => props.anchor()?.getBoundingClientRect()}
+    >
+      <VxsMenuTrigger data-component="vxs-tree-host" title={props.title}>
+        {props.children}
+      </VxsMenuTrigger>
+      <VxsMenuContent width={280} label={ctx.t("vxs.tree.hosts")} data-vxs-sidebar-menu="hosts">
+        <VxsMenuRadioGroup value={props.tree.hostChoice()} onChange={(key) => props.tree.setHost(key)}>
+          <For each={props.tree.hosts()}>
+            {(host) => (
+              <VxsMenuRadioItem
+                value={host.key}
+                aria-label={words(host)}
+                title={words(host)}
+                icon={<HostGlyph kind={host.kind} />}
+                meta={
+                  <Show when={host.running || host.needs}>
+                    <span aria-hidden="true" data-vxs-part="menu-counts">
+                      <Show when={host.running}>
+                        <span data-vxs-part="menu-count">
+                          <span data-slot="mark">
+                            <RunningMark size={10} />
+                          </span>
+                          {host.running}
+                        </span>
+                      </Show>
+                      <Show when={host.needs}>
+                        <span data-vxs-part="menu-count" data-kind="needs">
+                          <span data-slot="mark">
+                            <DiamondGlyph size={10} />
+                          </span>
+                          {host.needs}
+                        </span>
+                      </Show>
+                    </span>
+                  </Show>
+                }
+              >
+                <span data-vxs-part="menu-host">
+                  <span data-slot="name">{host.name}</span>
+                  <span aria-hidden="true" data-vxs-part="tree-dot" data-offline={host.online ? undefined : ""} />
+                  <Show when={!host.online}>
+                    <span data-slot="offline">{ctx.t("vxs.tree.host.offline")}</span>
+                  </Show>
+                </span>
+              </VxsMenuRadioItem>
+            )}
+          </For>
+          <VxsMenuSeparator />
+          <VxsMenuRadioItem value="all" inset>
+            {ctx.t("vxs.tree.hosts.all")}
+          </VxsMenuRadioItem>
+        </VxsMenuRadioGroup>
+        <VxsMenuItem inset aria-haspopup="dialog" onSelect={() => ctx.bridge.open.settings()}>
+          {ctx.t("vxs.tree.hosts.pair")}
+        </VxsMenuItem>
+        <VxsMenuItem
+          inset
+          aria-haspopup="dialog"
+          onSelect={async () => {
+            const { DialogSelectServer } = await import("@/components/dialog-select-server")
+            dialog.show(() => <DialogSelectServer />)
+          }}
+        >
+          {ctx.t("vxs.tree.hosts.add")}
+        </VxsMenuItem>
+      </VxsMenuContent>
+    </VxsMenu>
+  )
+}

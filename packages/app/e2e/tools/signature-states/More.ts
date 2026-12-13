@@ -1,19 +1,36 @@
 // More board states (docs/vector/design/signature/canvas/More.dc.html; tweaks in build/maps/board-frame.md 12.3).
 //
 // The app is shot at the board's window size, 1520 x 900, with the Signature flag on. This file holds the states of
-// the sidebar's own parts (U08): the More menu with its optional rows, and the footer. The board's default has the
-// More menu open with the first row hovered, so every state opens it the same way. Other units add the states of
-// their parts (the dialogs, the host menus) to `tweaks`.
+// the sidebar's own parts: the More menu with its optional rows and the footer (U08), the tree and its menus (U09).
+// The board's default has the More menu open with the first row hovered, so every state opens it the same way; a
+// state of another menu closes it first. Other units add the states of their parts (the dialogs) to `tweaks`.
+// The tree's data is signature-scenarios/sidebar.ts on top of base.ts.
 //
 // Sidebar parts with no real feed in a web build read the board's sample values (signature/data/sample.ts, dev builds
 // only): the account, the waiting update, the verb counts, the coordinated runs count, the connected workspace.
 
-import type { BoardStates } from "./types"
+import type { Action, BoardStates } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const ONBOARDING_KEY = "vector.onboarding.v1"
 
-const sample = (more: { runs: boolean; connect: boolean }) => ({
+// The Cloud computer's own sessions have no feed in a web build; the tree lists them from the sample. With a third
+// host (build-box, offline) the host row becomes the Hosts switcher and the tree draws one host at a time.
+const cloud = {
+  name: "Cloud computer",
+  kind: "cloud",
+  groups: [
+    {
+      name: "Morning queue",
+      label: true,
+      sessions: [{ title: "Upgrade the site’s framework on vectordev.ai", state: "queued", time: "6:00" }],
+    },
+    { name: "vector", sessions: [{ title: "Reproduce Windows packaging limit", state: "running", ago: 4 }] },
+  ],
+}
+const box = { name: "build-box", kind: "server", offline: true }
+
+const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean }) => ({
   storage: {
     [SAMPLE_KEY]: JSON.stringify({
       account: { name: "You", plan: "Max" },
@@ -24,9 +41,22 @@ const sample = (more: { runs: boolean; connect: boolean }) => ({
         { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
       ],
       more: { ...(more.runs ? { runs: { total: 2, running: 2 } } : {}), connected: more.connect },
+      tree: { hosts: more.hosts3 ? [cloud, box] : [cloud] },
     }),
   },
 })
+
+// Escape closes the More menu the base opened, and a click on the Live title takes the focus ring off the More row.
+const closeMore: Action[] = [
+  { do: "press", key: "Escape" },
+  { do: "click", selector: '[data-vxs-part="live"] [data-slot="title"]' },
+]
+const openProjectMenu: Action[] = [
+  ...closeMore,
+  { do: "hover", selector: '[data-vxs-part="tree-project"]' },
+  { do: "click", selector: '[data-vxs-part="tree-project"] [aria-haspopup]' },
+  { do: "wait", selector: '[data-vxs-sidebar-menu="project"]' },
+]
 
 const states: BoardStates = {
   board: "More",
@@ -34,7 +64,7 @@ const states: BoardStates = {
   defaults: { open: "more", runs: "true", connect: "true", setup: "true", menu: "none" },
   base: {
     route: "session",
-    scenario: "base",
+    scenario: "sidebar",
     // Getting started shows by default: the model step and the open repository are done, the first task is not.
     storage: {
       ...sample({ runs: true, connect: true }).storage,
@@ -48,7 +78,11 @@ const states: BoardStates = {
     masks: [],
   },
   tweaks: {
-    open: { more: {} },
+    // The open More menu reaches below the Live strip on the board (it has one row more than the app draws, U08), so
+    // its lower edge and shadow lie over the tree's right margin. Nothing of the tree is drawn in that strip.
+    open: {
+      more: { masks: [{ x: 247, y: 384, width: 17, height: 68, note: "More menu's last row and shadow (U08)" }] },
+    },
     runs: { true: {}, false: sample({ runs: false, connect: true }) },
     connect: { true: {}, false: sample({ runs: true, connect: false }) },
     // Getting started shows until its three steps are done or it is hidden.
@@ -56,14 +90,57 @@ const states: BoardStates = {
       true: {},
       false: { storage: { [ONBOARDING_KEY]: JSON.stringify({ tour: true, providerVerified: true, dismissed: true }) } },
     },
-    // The board's Help state has the Help drawer open over the main column and the More menu closed: Escape closes
-    // the menu the base opened, and a click on the Live title takes the focus ring off the More row.
+    // The board's Help state has the Help drawer open over the main column and the More menu closed.
     menu: {
       none: {},
-      help: {
+      help: { actions: closeMore },
+      // The tree's menus (U09). Each opens from its own row: the host row's "+" and "View", the host row itself with
+      // three hosts, the vector repository's "More" and the open session's "More".
+      hostadd: {
         actions: [
-          { do: "press", key: "Escape" },
-          { do: "click", selector: '[data-vxs-part="live"] [data-slot="title"]' },
+          ...closeMore,
+          { do: "hover", selector: '[data-vxs-part="tree-host-head"]' },
+          { do: "click", selector: '[data-vxs-part="tree-host-head"] [data-component="vxs-tree-action"]' },
+          { do: "wait", selector: '[data-vxs-sidebar-menu="host-add"]' },
+        ],
+      },
+      hosts: {
+        ...sample({ runs: true, connect: true, hosts3: true }),
+        actions: [
+          ...closeMore,
+          { do: "click", selector: '[data-vxs-part="tree-host-head"] [data-component="vxs-tree-host"]' },
+          { do: "wait", selector: '[data-vxs-sidebar-menu="hosts"]' },
+        ],
+      },
+      view: {
+        actions: [
+          ...closeMore,
+          { do: "hover", selector: '[data-vxs-part="tree-host-head"]' },
+          { do: "click", selector: '[data-vxs-part="tree-host-head"] [data-component="vxs-tree-view"]' },
+          { do: "wait", selector: '[data-vxs-sidebar-menu="view"]' },
+        ],
+      },
+      // On the board Vector ignores the vector repository's own settings, so its menu offers to trust it.
+      project: {
+        scenarioOptions: { trusted: false },
+        actions: [
+          ...openProjectMenu,
+          { do: "wait", selector: '[data-vxs-sidebar-menu="project"] [data-vxs="menu-item"]:nth-of-type(5)' },
+        ],
+      },
+      edit: {
+        actions: [
+          ...openProjectMenu,
+          { do: "click", selector: '[data-vxs-sidebar-menu="project"] [aria-haspopup="dialog"]' },
+          { do: "wait", selector: ".vxs-sidebar-dialog" },
+        ],
+      },
+      row: {
+        actions: [
+          ...closeMore,
+          { do: "hover", selector: '[data-vxs-part="tree-row"][data-selected]' },
+          { do: "click", selector: '[data-vxs-part="tree-row"][data-selected] [aria-haspopup]' },
+          { do: "wait", selector: '[data-vxs-sidebar-menu="row"]' },
         ],
       },
     },

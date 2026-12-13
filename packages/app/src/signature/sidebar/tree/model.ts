@@ -1,0 +1,302 @@
+// The sidebar tree's rules (FRAME 3.6-3.8, 3.12; SIG 4.2 F), kept apart from the hook so they run without the app
+// around them: a row's status, its meta and second line, which rows a project lists and how many it folds away, the
+// project counts, the child connectors, the other groupings and the rail's attention tiles.
+
+export type RowState = "running" | "needs" | "failed" | "ready" | "queued" | "done" | "archived"
+
+/** What the tree knows about one session. Times are in ms. */
+export type TreeSession = {
+  id: string
+  title: string
+  parentID?: string
+  created: number
+  updated: number
+  archived?: boolean
+  additions?: number
+  deletions?: number
+  /** Files the session changed. A finished session that changed something is ready to review. */
+  files?: number
+  working?: boolean
+  /** What it waits for ("Wants to run pnpm install"); the row's second line. */
+  asks?: string
+  /** An error not seen yet; its message is the row's second line. */
+  failed?: string
+  /** Waits for its turn or its scheduled time. */
+  queued?: boolean
+  unread?: boolean
+  /** Meta text that is not an age (a scheduled time, "6:00"). */
+  time?: string
+  href?: string
+}
+
+export type TreeRow = {
+  id: string
+  title: string
+  state: RowState
+  level: 0 | 1
+  /** Where a child sits among its siblings; decides the connector's trunk. */
+  pos?: "first" | "mid" | "last" | "only"
+  line2?: string
+  unread: boolean
+  selected: boolean
+  /** Selected, needs you, failed or unread: the title reads in the strong colour. */
+  emphasis: boolean
+  diff?: { add: string; del: string }
+  time: string
+  href?: string
+}
+
+export type ViewOptions = {
+  group: "project" | "status" | "recent"
+  sort: "manual" | "recent"
+  line: "attention" | "all"
+  density: "compact" | "default" | "comfortable"
+  archived: boolean
+}
+
+export const defaultView = (): ViewOptions => ({
+  group: "project",
+  sort: "manual",
+  line: "attention",
+  density: "default",
+  archived: false,
+})
+
+/** A project lists what is live plus its most recent rows from the last day; the rest folds under "Show N more". */
+export const RECENT_MS = 24 * 60 * 60_000
+export const RECENT_ROWS = 6
+
+const MINUS = "−"
+
+export function rowState(session: TreeSession): RowState {
+  if (session.archived) return "archived"
+  if (session.asks) return "needs"
+  if (session.working) return "running"
+  if (session.failed) return "failed"
+  if (session.queued) return "queued"
+  if ((session.files ?? 0) > 0) return "ready"
+  return "done"
+}
+
+/** "now", "12m", "3h", "6d", then weeks: "1w". */
+export function rowAge(from: number, now: number) {
+  const minutes = Math.floor(Math.max(0, now - from) / 60_000)
+  if (minutes < 1) return "now"
+  if (minutes < 60) return `${minutes}m`
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)}h`
+  const days = Math.floor(minutes / (60 * 24))
+  if (days < 7) return `${days}d`
+  return `${Math.floor(days / 7)}w`
+}
+
+/** A row's own height by density: one line, or two when it has a second line. */
+export function rowHeight(density: ViewOptions["density"], lines: 1 | 2) {
+  if (density === "compact") return lines === 2 ? 40 : 26
+  if (density === "comfortable") return lines === 2 ? 50 : 32
+  return lines === 2 ? 44 : 28
+}
+
+/**
+ * The trunk of a child's connector, in px from the row's top: it starts 8 px above the first child (to reach the
+ * parent's glyph) and stops at the elbow of the last one.
+ */
+export function connector(pos: TreeRow["pos"], height: number) {
+  const top = pos === "first" || pos === "only" ? -8 : 0
+  const end = pos === "last" || pos === "only" ? 8 : height
+  return { top, height: end - top }
+}
+
+const isAttention = (state: RowState, unread: boolean) =>
+  state === "running" || state === "needs" || state === "failed" || unread
+
+type RowInput = { now: number; selected?: string; view: Pick<ViewOptions, "line"> }
+
+function toRow(session: TreeSession, level: 0 | 1, input: RowInput, word: (state: RowState) => string): TreeRow {
+  const state = rowState(session)
+  const selected = session.id === input.selected
+  const unread = state !== "archived" && !selected && session.unread === true
+  const changed = (session.additions ?? 0) + (session.deletions ?? 0) > 0
+  const line2 = state === "archived" ? undefined : state === "needs" ? session.asks : state === "failed" ? session.failed : undefined
+  return {
+    id: session.id,
+    title: session.title,
+    state,
+    level,
+    line2: line2 ?? (input.view.line === "all" && state !== "archived" ? word(state) : undefined),
+    unread,
+    selected,
+    emphasis: state !== "archived" && (selected || state === "needs" || state === "failed" || unread),
+    diff:
+      changed && state !== "archived"
+        ? { add: `+${session.additions ?? 0}`, del: `${MINUS}${session.deletions ?? 0}` }
+        : undefined,
+    time: session.time ?? rowAge(session.updated, input.now),
+    href: session.href,
+  }
+}
+
+const newestFirst = (a: TreeSession, b: TreeSession) => b.created - a.created || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+const oldestFirst = (a: TreeSession, b: TreeSession) => -newestFirst(a, b)
+
+/** Every session under `rootID` (children of children included), oldest first. */
+function descendants(sessions: readonly TreeSession[], rootID: string) {
+  const found: TreeSession[] = []
+  const seen = new Set([rootID])
+  const walk = (parentID: string) =>
+    sessions
+      .filter((item) => item.parentID === parentID && !seen.has(item.id))
+      .forEach((item) => {
+        seen.add(item.id)
+        found.push(item)
+        walk(item.id)
+      })
+  walk(rootID)
+  return found.sort(oldestFirst)
+}
+
+export type ListInput = RowInput & {
+  /** "Show N more" was pressed: every row is listed. */
+  all?: boolean
+  archived?: boolean
+  word?: (state: RowState) => string
+}
+
+/**
+ * The rows one project lists, in the order they were started (newest first, so a row keeps its place while it works),
+ * each parent followed by its children, and how many root sessions are folded away.
+ */
+export function listRows(sessions: readonly TreeSession[], input: ListInput) {
+  const word = input.word ?? ((state: RowState) => state)
+  const ids = new Set(sessions.map((item) => item.id))
+  const roots = sessions.filter((item) => !item.parentID || !ids.has(item.parentID)).sort(newestFirst)
+  const open = roots.filter((item) => !item.archived)
+  const recent = new Set(
+    open
+      .filter((item) => input.now - item.updated <= RECENT_MS)
+      .sort((a, b) => b.updated - a.updated)
+      .slice(0, RECENT_ROWS)
+      .map((item) => item.id),
+  )
+  const kids = (root: TreeSession) =>
+    descendants(sessions, root.id).filter((item) => {
+      if (item.archived) return false
+      if (item.id === input.selected) return true
+      return rowState(item) !== "done" || item.unread === true || input.now - item.updated <= RECENT_MS
+    })
+  const listed = open.filter((root) => {
+    if (input.all || recent.has(root.id) || root.id === input.selected) return true
+    if (isAttention(rowState(root), root.unread === true)) return true
+    return descendants(sessions, root.id).some(
+      (item) => !item.archived && (item.id === input.selected || isAttention(rowState(item), item.unread === true)),
+    )
+  })
+  const rows = listed.flatMap((root) => {
+    const children = kids(root)
+    return [
+      toRow(root, 0, input, word),
+      ...children.map((child, index) => ({
+        ...toRow(child, 1, input, word),
+        pos:
+          children.length === 1
+            ? ("only" as const)
+            : index === 0
+              ? ("first" as const)
+              : index === children.length - 1
+                ? ("last" as const)
+                : ("mid" as const),
+      })),
+    ]
+  })
+  return {
+    rows: [...rows, ...(input.archived ? roots.filter((item) => item.archived).map((item) => toRow(item, 0, input, word)) : [])],
+    more: open.length - listed.length,
+  }
+}
+
+/** A project's meta: the root sessions that are not done, and whether any session in it needs the user. */
+export function projectCounts(sessions: readonly TreeSession[]) {
+  const ids = new Set(sessions.map((item) => item.id))
+  const open = sessions.filter((item) => !item.archived)
+  return {
+    active: open.filter((item) => (!item.parentID || !ids.has(item.parentID)) && rowState(item) !== "done").length,
+    needs: open.filter((item) => rowState(item) === "needs").length,
+    running: open.filter((item) => rowState(item) === "running").length,
+  }
+}
+
+/** "Sort projects": the order the user gave them, or the one with the latest activity first. */
+export function orderProjects<T extends { sessions: readonly TreeSession[] }>(projects: readonly T[], sort: ViewOptions["sort"]) {
+  if (sort === "manual") return [...projects]
+  const latest = (project: T) => project.sessions.reduce((value, item) => Math.max(value, item.updated), 0)
+  return projects
+    .map((project, index) => ({ project, index, latest: latest(project) }))
+    .sort((a, b) => b.latest - a.latest || a.index - b.index)
+    .map((item) => item.project)
+}
+
+export const STATUS_ORDER: RowState[] = ["needs", "running", "failed", "ready", "queued", "done", "archived"]
+export type RecentBucket = "today" | "yesterday" | "week" | "older"
+export const RECENT_ORDER: RecentBucket[] = ["today", "yesterday", "week", "older"]
+
+export function recentBucket(updated: number, now: number): RecentBucket {
+  const day = 24 * 60 * 60_000
+  const midnight = new Date(now).setHours(0, 0, 0, 0)
+  if (updated >= midnight) return "today"
+  if (updated >= midnight - day) return "yesterday"
+  if (updated >= midnight - 6 * day) return "week"
+  return "older"
+}
+
+/** "Group by" Status or Recent: one host's rows in sections, each with its count. Children stay under their parent. */
+export function groupRows(sessions: readonly TreeSession[], input: ListInput & { group: "status" | "recent" }) {
+  const byID = new Map(sessions.map((item) => [item.id, item]))
+  const { rows } = listRows(sessions, { ...input, all: true })
+  const keyOf = (row: TreeRow) =>
+    input.group === "status" ? row.state : recentBucket(byID.get(row.id)?.updated ?? input.now, input.now)
+  const sections = new Map<string, TreeRow[]>()
+  rows.reduce<string | undefined>((parent, row) => {
+    const key = row.level === 0 ? keyOf(row) : (parent ?? keyOf(row))
+    sections.set(key, [...(sections.get(key) ?? []), row])
+    return key
+  }, undefined)
+  const order: readonly string[] = input.group === "status" ? STATUS_ORDER : RECENT_ORDER
+  return order.flatMap((key) => {
+    const list = sections.get(key)
+    return list ? [{ key, rows: list, count: list.filter((row) => row.level === 0).length }] : []
+  })
+}
+
+export type RailTile = { id: string; title: string; project: string; kind: "needs" | "running" | "unread"; href?: string }
+
+/** The rail's attention tiles: what needs you first, then what runs, then what is unread; tree order inside each. */
+export function railTiles(projects: readonly { name: string; sessions: readonly TreeSession[] }[]): RailTile[] {
+  const rank = { needs: 0, running: 1, unread: 2 }
+  return projects
+    .flatMap((project) =>
+      listRows(project.sessions, { now: 0, all: true, view: { line: "attention" } }).rows.flatMap((row): RailTile[] => {
+        const session = project.sessions.find((item) => item.id === row.id)
+        const kind =
+          row.state === "needs" ? "needs" : row.state === "running" ? "running" : session?.unread ? "unread" : undefined
+        return kind ? [{ id: row.id, title: row.title, project: project.name, kind, href: row.href }] : []
+      }),
+    )
+    .map((tile, index) => ({ tile, index }))
+    .sort((a, b) => rank[a.tile.kind] - rank[b.tile.kind] || a.index - b.index)
+    .map((item) => item.tile)
+}
+
+/** The id of the session a path shows (`/<dir>/session/<id>` or a server route ending the same way). */
+export function sessionInPath(pathname: string) {
+  return /\/session\/([^/?#]+)/.exec(pathname)?.[1]
+}
+
+/** "Recheck keyboard focus, Running", "Fix Codium P8 CI, Needs you: Wants to run pnpm install, unread". */
+export function rowLabel(row: TreeRow, word: string, unread: string) {
+  return `${row.title}, ${word}${row.line2 && row.line2 !== word ? `: ${row.line2}` : ""}${row.unread ? `, ${unread}` : ""}`
+}
+
+/** The row's tooltip: title, status, second line, meta. */
+export function rowTip(row: TreeRow, word: string) {
+  const meta = row.diff ? `${row.diff.add} ${row.diff.del}` : row.time
+  return [row.title, word, ...(row.line2 && row.line2 !== word ? [row.line2] : []), ...(meta ? [meta] : [])].join(" · ")
+}

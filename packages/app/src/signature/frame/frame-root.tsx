@@ -7,6 +7,7 @@ import { commandKeymap, keydownCommand, useCommand, type CommandOption } from "@
 import { commands } from "../registry/load.glob"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { useFrameContext } from "./frame-context"
+import { HiddenSidebarChrome } from "./hidden-chrome"
 import { SignatureOverlays } from "./overlays"
 import { useShellSidebar } from "./stores"
 
@@ -55,6 +56,7 @@ export function SignatureFrame() {
   return (
     <>
       <SignatureSidebar />
+      <HiddenSidebarChrome />
       <SignatureOverlays />
     </>
   )

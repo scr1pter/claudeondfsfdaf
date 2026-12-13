@@ -5,6 +5,7 @@
  */
 @import "./frame/frame.css";
 @import "./sidebar/sidebar.css";
+@import "./sidebar/tree/tree.css";
 @import "./header/header.css";
 @import "./composer/chips.css";
 @import "./session/panel-host.css";

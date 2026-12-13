@@ -28,6 +28,21 @@ export type SignatureSample = {
     vectorscope?: number
   }
   more?: { runs?: { total: number; running: number }; connected?: boolean }
+  /** Hosts the tree lists beside the connected one (the Cloud computer's own sessions, another server). */
+  tree?: {
+    hosts?: {
+      name: string
+      kind: "cloud" | "server"
+      offline?: boolean
+      groups?: {
+        name: string
+        /** A label group ("Morning queue") instead of a repository. */
+        label?: boolean
+        branch?: string
+        sessions: { title: string; state: "running" | "queued" | "ready" | "done"; ago?: number; time?: string }[]
+      }[]
+    }[]
+  }
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
