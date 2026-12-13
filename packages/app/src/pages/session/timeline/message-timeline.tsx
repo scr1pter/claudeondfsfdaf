@@ -1,7 +1,6 @@
 import { FreeModelsLimit } from "@/components/free-models-limit"
 import { CodiumError } from "@/components/codium-error"
 import { BudgetStop } from "@/components/budget-stop"
-import { publicShareError } from "@vectordevai/schema/public-share"
 import {
   createEffect,
   createMemo,
@@ -18,11 +17,9 @@ import {
   type Accessor,
   type JSX,
 } from "solid-js"
-import { createStore, produce } from "solid-js/store"
+import { createStore } from "solid-js/store"
 import { useNavigate } from "@solidjs/router"
-import { useMutation } from "@tanstack/solid-query"
 import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualItem } from "@tanstack/solid-virtual"
-import { Button } from "@vectordevai/ui/button"
 import { Card } from "@vectordevai/ui/card"
 import { ComputerRunCard } from "@vectordevai/session-ui/computer-tool"
 import {
@@ -42,10 +39,7 @@ import { Icon as IconV2 } from "@vectordevai/ui/v2/icon"
 import { IconButtonV2 } from "@vectordevai/ui/v2/icon-button-v2"
 import { DropdownMenu } from "@vectordevai/ui/dropdown-menu"
 import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
-import { Dialog } from "@vectordevai/ui/dialog"
-import { DialogFooter, DialogHeader, DialogTitleGroup, DialogV2 } from "@vectordevai/ui/v2/dialog-v2"
 import { InlineInput } from "@vectordevai/ui/inline-input"
-import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { SessionRetry } from "@vectordevai/session-ui/session-retry"
 import { KnowledgeFooter } from "@vectordevai/session-ui/knowledge-footer"
 import { isScrollKeyTarget, scrollKey, scrollKeyOwner, ScrollView } from "@vectordevai/ui/scroll-view"
@@ -58,21 +52,16 @@ import type {
   ToolPart,
   UserMessage,
 } from "@vectordevai/sdk/v2"
-import { showToast } from "@/utils/toast"
 import { getFilename } from "@vectordevai/core/util/path"
 import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/message-gesture"
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { SessionCostReadout } from "@/components/session-cost-readout"
-import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useLanguage } from "@/context/language"
 import { useSessionKey } from "@/pages/session/session-layout"
-import { createSessionOwnership } from "@/pages/session/session-ownership"
 import { useSettings } from "@/context/settings"
-import { useTabs } from "@/context/tabs"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
-import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { sessionTitle } from "@/utils/session-title"
 import { scheduleConnectedMeasure } from "./measure"
 import { createTimelineProjection } from "./projection"
@@ -82,11 +71,12 @@ import { TurnErrorCard } from "./turn-error-card"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
+import { SIGNATURE_ROW2_HEIGHT, SignatureRow2 } from "@/signature/header/row2"
+import { useSessionActions } from "@/components/session/session-actions"
 import { filterVirtualIndexes } from "./virtual-items"
 import { SubagentTaskChip } from "@/features/background-tasks/subagent-task-chip"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
 import { taskBatchEntries } from "@vectordevai/ui/task-batch"
-import { isInternalSession } from "@/utils/internal-sessions"
 
 const emptyMessages: MessageType[] = []
 const emptyParts: PartType[] = []
@@ -213,13 +203,6 @@ export function MessageTimeline(props: {
   const sdk = useSDK()
   const sync = useSync()
   const settings = useSettings()
-  const tabs = useTabs()
-  const dialog = useDialog()
-  const shareSession = async (sessionID: string) => {
-    const owner = shareOwnership.capture()
-    const { DialogShareSession } = await import("@/components/dialog-share-session")
-    owner.run(() => dialog.show(() => <DialogShareSession sessionID={sessionID} />))
-  }
   const language = useLanguage()
   const backgroundTasks = useBackgroundTasks()
   // Task parts render as Background tasks chips: one per phase, drawn at its
@@ -230,7 +213,6 @@ export function MessageTimeline(props: {
     return backgroundTasks.locate(part.id)
   }
   const { params, sessionKey } = useSessionKey()
-  const shareOwnership = createSessionOwnership(sessionKey)
   const ownerSessionKey = sessionKey()
   const cached = timelineCache.get(ownerSessionKey)
   const initialMeasurements = cached?.measurements
@@ -283,6 +265,9 @@ export function MessageTimeline(props: {
   const showHeader = createMemo(() =>
     settings.general.newLayoutDesigns() ? !!sessionID() : !!(titleValue() || parentID()),
   )
+  // The sticky title row's height plus the gap under it; the virtual rows start below it. Signature draws a
+  // 32 px row with no gap (SESSION 8.2), so the row, the scroll margin and the sticky stop change together.
+  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT : 64) : 0)
   const projection = createTimelineProjection({
     messages: sessionMessages,
     userMessages: () => props.userMessages,
@@ -403,7 +388,7 @@ export function MessageTimeline(props: {
     followOnAppend: true,
     scrollEndThreshold: 80,
     get scrollMargin() {
-      return showHeader() ? 64 : 0
+      return headerOffset()
     },
     overscan: 50,
     paddingEnd: 64,
@@ -520,6 +505,9 @@ export function MessageTimeline(props: {
     menuOpen: false,
   })
   let titleRef: HTMLInputElement | undefined
+  // Share, rename, delete and the title mutation live in components/session/session-actions.ts.
+  const actions = useSessionActions({ onTitleSaved: () => setTitle("editing", false) })
+  const titleMutation = actions.title
 
   const bindListRoot = (root: HTMLDivElement) => {
     if (root === listRoot()) return
@@ -594,35 +582,6 @@ export function MessageTimeline(props: {
     props.setScrollRef(undefined)
   })
 
-  const errorMessage = (err: unknown) => {
-    if (err && typeof err === "object" && "data" in err) {
-      const data = (err as { data?: { message?: string } }).data
-      if (data?.message) return data.message
-    }
-    if (err instanceof Error) return err.message
-    return language.t("common.requestFailed")
-  }
-
-  const titleMutation = useMutation(() => ({
-    mutationFn: (input: { id: string; title: string }) =>
-      sdk().client.session.update({ sessionID: input.id, title: input.title }),
-    onSuccess: (_, input) => {
-      sync().set(
-        produce((draft) => {
-          const index = draft.session.findIndex((s) => s.id === input.id)
-          if (index !== -1) draft.session[index].title = input.title
-        }),
-      )
-      setTitle("editing", false)
-    },
-    onError: (err) => {
-      showToast({
-        title: language.t("common.requestFailed"),
-        description: errorMessage(err),
-      })
-    },
-  }))
-
   createEffect(
     on(
       sessionKey,
@@ -677,222 +636,11 @@ export function MessageTimeline(props: {
     titleMutation.mutate({ id, title: next })
   }
 
-  const navigateAfterSessionRemoval = (sessionID: string, parentID?: string, nextSessionID?: string) => {
-    if (params.id !== sessionID) return
-    const href = (id: string) =>
-      params.serverKey ? sessionHref(requireServerKey(params.serverKey), id) : legacySessionHref(sdk().directory, id)
-    if (parentID) {
-      navigate(href(parentID))
-      return
-    }
-    if (nextSessionID) {
-      navigate(href(nextSessionID))
-      return
-    }
-    if (params.serverKey) {
-      tabs.newDraft({ server: requireServerKey(params.serverKey), directory: sdk().directory })
-      return
-    }
-    navigate(`/${params.dir}/session`)
-  }
-
-  const deleteSession = async (sessionID: string, acknowledgePublicShares = false) => {
-    const session = sync().session.get(sessionID)
-    if (!session) return false
-
-    const sessions = (sync().data.session ?? []).filter(
-      (s) => !s.parentID && !s.time?.archived && !isInternalSession(s),
-    )
-    const index = sessions.findIndex((s) => s.id === sessionID)
-    const nextSession = index === -1 ? undefined : (sessions[index + 1] ?? sessions[index - 1])
-
-    const result = await sdk()
-      .client.session.delete(
-        { sessionID, acknowledgePublicShares: acknowledgePublicShares ? "true" : undefined },
-        { throwOnError: false },
-      )
-      .then((result) => {
-        if (result.error) throw result.error
-        return true
-      })
-      .catch((err) => {
-        const warning = publicShareError(err)
-        if (warning) return warning
-        showToast({
-          title: language.t("session.delete.failed.title"),
-          description: errorMessage(err),
-        })
-        return false
-      })
-
-    if (!result) return false
-    if (result !== true) return result
-
-    const removed = new Set<string>([sessionID])
-    const byParent = new Map<string, string[]>()
-    for (const item of sync().data.session) {
-      const parentID = item.parentID
-      if (!parentID) continue
-      const existing = byParent.get(parentID)
-      if (existing) {
-        existing.push(item.id)
-        continue
-      }
-      byParent.set(parentID, [item.id])
-    }
-
-    const stack = [sessionID]
-    while (stack.length) {
-      const parentID = stack.pop()
-      if (!parentID) continue
-
-      const children = byParent.get(parentID)
-      if (!children) continue
-
-      for (const child of children) {
-        if (removed.has(child)) continue
-        removed.add(child)
-        stack.push(child)
-      }
-    }
-
-    navigateAfterSessionRemoval(sessionID, session.parentID, nextSession?.id)
-
-    sync().set(
-      produce((draft) => {
-        draft.session = draft.session.filter((s) => !removed.has(s.id))
-      }),
-    )
-
-    for (const id of removed) {
-      sync().session.evict(id)
-    }
-    notifySessionTabsRemoved({ directory: sdk().directory, sessionIDs: [...removed] })
-    return true
-  }
-
   const navigateParent = () => {
     const id = parentID()
     if (!id) return
     navigate(
       params.serverKey ? sessionHref(requireServerKey(params.serverKey), id) : legacySessionHref(sdk().directory, id),
-    )
-  }
-
-  function DialogDeleteSession(props: { sessionID: string }) {
-    const name = createMemo(
-      () => sessionTitle(sync().session.get(props.sessionID)?.title) ?? language.t("command.session.new"),
-    )
-    const [warning, setWarning] = createStore({ links: [] as string[] })
-    const handleDelete = async () => {
-      const result = await deleteSession(props.sessionID, warning.links.length > 0)
-      if (result && result !== true) {
-        setWarning("links", [...result.links])
-        return
-      }
-      if (result) dialog.close()
-    }
-    const description = () =>
-      warning.links.length
-        ? language.t("session.delete.publicShare.warning")
-        : language.t("session.delete.confirm", { name: name() })
-    const label = () =>
-      warning.links.length ? language.t("session.delete.publicShare.confirm") : language.t("session.delete.button")
-
-    if (settings.general.newLayoutDesigns())
-      return (
-        <DialogV2 fit>
-          <DialogHeader hideClose>
-            <DialogTitleGroup title={language.t("session.delete.title")} description={description()} />
-            <For each={warning.links}>
-              {(url) => <code class="block break-all text-12-regular select-text">{url}</code>}
-            </For>
-          </DialogHeader>
-          <DialogFooter>
-            <ButtonV2 variant="ghost" onClick={() => dialog.close()}>
-              {language.t("common.cancel")}
-            </ButtonV2>
-            <ButtonV2 variant="danger" onClick={handleDelete}>
-              {label()}
-            </ButtonV2>
-          </DialogFooter>
-        </DialogV2>
-      )
-
-    return (
-      <Dialog title={language.t("session.delete.title")} fit>
-        <div class="flex flex-col gap-4 pl-6 pr-2.5 pb-3">
-          <div class="flex flex-col gap-1">
-            <span class="text-14-regular text-text-strong">{description()}</span>
-            <For each={warning.links}>
-              {(url) => <code class="block break-all text-12-regular select-text">{url}</code>}
-            </For>
-          </div>
-          <div class="flex justify-end gap-2">
-            <Button variant="ghost" size="large" onClick={() => dialog.close()}>
-              {language.t("common.cancel")}
-            </Button>
-            <Button variant="primary" size="large" onClick={handleDelete}>
-              {label()}
-            </Button>
-          </div>
-        </div>
-      </Dialog>
-    )
-  }
-
-  function DialogRenameSession(props: { sessionID: string }) {
-    const current = sessionTitle(sync().session.get(props.sessionID)?.title) ?? language.t("command.session.new")
-    const [value, setValue] = createSignal(current)
-    let input: HTMLInputElement | undefined
-
-    onMount(() => {
-      input?.focus()
-      input?.select()
-    })
-
-    const submit = async (event?: Event) => {
-      event?.preventDefault()
-      const next = value().trim()
-      if (!next || next === current) {
-        dialog.close()
-        return
-      }
-      try {
-        await titleMutation.mutateAsync({ id: props.sessionID, title: next })
-        dialog.close()
-      } catch {
-        // The mutation reports the actionable error through the shared toast.
-      }
-    }
-
-    return (
-      <DialogV2 fit>
-        <DialogHeader>
-          <DialogTitleGroup title={language.t("common.rename")} description="Give this session a clear name." />
-        </DialogHeader>
-        <form class="flex min-w-[360px] flex-col gap-4 self-stretch px-5 pb-2" onSubmit={submit}>
-          <input
-            ref={input}
-            value={value()}
-            onInput={(event) => setValue(event.currentTarget.value)}
-            class="vector-dialog-field h-10 w-full px-3 text-sm text-[color:var(--vx-text)] outline-none"
-            aria-label={language.t("common.rename")}
-          />
-        </form>
-        <DialogFooter>
-          <ButtonV2 variant="ghost" onClick={() => dialog.close()}>
-            {language.t("common.cancel")}
-          </ButtonV2>
-          <ButtonV2
-            variant="contrast"
-            disabled={!value().trim() || titleMutation.isPending}
-            onClick={() => void submit()}
-          >
-            {language.t("common.rename")}
-          </ButtonV2>
-        </DialogFooter>
-      </DialogV2>
     )
   }
 
@@ -1344,7 +1092,7 @@ export function MessageTimeline(props: {
         data-timeline-key={props.rowKey}
         style={{
           position: "absolute",
-          top: `${item().start - (showHeader() ? 64 : 0)}px`,
+          top: `${item().start - headerOffset()}px`,
           left: "0",
           width: "100%",
           height: `${item().size}px`,
@@ -1444,7 +1192,7 @@ export function MessageTimeline(props: {
           onClick={props.onAutoScrollInteraction}
           class="relative min-w-0 w-full h-full"
           style={{
-            "--sticky-accordion-top": showHeader() ? "48px" : "0px",
+            "--sticky-accordion-top": showHeader() ? (vxs() ? `${SIGNATURE_ROW2_HEIGHT}px` : "48px") : "0px",
           }}
         >
           <Show when={settings.general.newLayoutDesigns() && timelineRows().length === 0}>
@@ -1465,7 +1213,17 @@ export function MessageTimeline(props: {
               </div>
             </div>
           </Show>
-          <Show when={showHeader()}>
+          <Show when={showHeader() && vxs()}>
+            <SignatureRow2
+              sessionID={sessionID()}
+              parentID={parentID()}
+              parentTitle={parentTitle()}
+              childTitle={childTitle()}
+              actions={actions}
+              onParent={navigateParent}
+            />
+          </Show>
+          <Show when={showHeader() && !vxs()}>
             <div
               data-session-title
               classList={{
@@ -1600,16 +1358,16 @@ export function MessageTimeline(props: {
                               />
                               <DropdownMenu.Portal>
                                 <DropdownMenu.Content style={{ "min-width": "104px" }}>
-                                  <DropdownMenu.Item onSelect={() => void shareSession(id)}>
+                                  <DropdownMenu.Item onSelect={() => void actions.share(id)}>
                                     <DropdownMenu.ItemLabel>Share publicly…</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
                                   <DropdownMenu.Item
-                                    onSelect={() => dialog.show(() => <DialogRenameSession sessionID={id} />)}
+                                    onSelect={() => actions.rename(id)}
                                   >
                                     <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
                                   <DropdownMenu.Item
-                                    onSelect={() => dialog.show(() => <DialogDeleteSession sessionID={id} />)}
+                                    onSelect={() => actions.remove(id)}
                                   >
                                     <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
@@ -1637,11 +1395,11 @@ export function MessageTimeline(props: {
                             />
                             <MenuV2.Portal>
                               <MenuV2.Content style={{ width: "200px", "min-width": "200px" }}>
-                                <MenuV2.Item onSelect={() => void shareSession(id)}>Share publicly…</MenuV2.Item>
-                                <MenuV2.Item onSelect={() => dialog.show(() => <DialogRenameSession sessionID={id} />)}>
+                                <MenuV2.Item onSelect={() => void actions.share(id)}>Share publicly…</MenuV2.Item>
+                                <MenuV2.Item onSelect={() => actions.rename(id)}>
                                   {language.t("common.rename")}
                                 </MenuV2.Item>
-                                <MenuV2.Item onSelect={() => dialog.show(() => <DialogDeleteSession sessionID={id} />)}>
+                                <MenuV2.Item onSelect={() => actions.remove(id)}>
                                   {language.t("common.delete")}...
                                 </MenuV2.Item>
                               </MenuV2.Content>
