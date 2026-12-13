@@ -17,7 +17,10 @@ html[data-shell="signature"] [data-vxs-sidebar-menu] * {
   text-rendering: auto;
 }
 
-/* Agent | Editor (FRAME 3.1): a 56 x 26 track with a 26 x 22 thumb under the pressed segment. */
+/*
+ * Agent | Editor (FRAME 3.1): a 56 x 26 track with a 26 x 22 thumb under the pressed segment. The group keeps
+ * today's hook (data-vector-mode-switch), which the legacy sheet rings with an inset shadow: none here.
+ */
 html[data-shell="signature"] [data-vxs-part="mode-switch"] {
   position: relative;
   flex: none;
@@ -28,6 +31,7 @@ html[data-shell="signature"] [data-vxs-part="mode-switch"] {
   border: 1px solid var(--vxs-hairline);
   border-radius: 8px;
   background: var(--vxs-seg-track);
+  box-shadow: none;
 }
 
 html[data-shell="signature"] [data-vxs-part="mode-switch"] [data-slot="thumb"] {
@@ -326,7 +330,11 @@ html[data-shell="signature"] [data-component="vxs-account-chip"]:active {
   background: var(--vxs-row-pressed);
 }
 
-/* Account row (FRAME 3.9): the chip takes the room, then Help, Update while one waits, Settings. */
+/*
+ * Account row (FRAME 3.9): the chip takes the room, then Help, Update while one waits, Settings. The row keeps
+ * today's hook (data-vector-nav-footer), which vector-premium.css fills with !important: the row has no fill of its
+ * own, so that fill is taken off the same way.
+ */
 html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
   position: relative;
   box-sizing: border-box;
@@ -337,6 +345,7 @@ html[data-shell="signature"] [data-vxs-part="sidebar-footer"] {
   height: 50px;
   padding: 8px 12px;
   border-top: 1px solid var(--vxs-hairline);
+  background: transparent !important;
 }
 
 html[data-shell="signature"] [data-vxs-part="sidebar-footer"][data-update] {
@@ -418,6 +427,20 @@ html[data-shell="signature"] [data-vxs-part="account-plain"] {
   color: var(--vxs-text-3);
 }
 
+/* Help keeps its quiet glyph on the pressed fill while its menu is open (More board 306 and 1454). */
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-footer"]
+  [data-component="vxs-icon-button"][aria-expanded="true"]:not(:hover) {
+  color: var(--vxs-icon-quiet);
+}
+
+/* Settings on screen: the gear takes the selected row's fill (FRAME 3.9). */
+html[data-shell="signature"] [data-vxs-part="sidebar-footer"] [data-component="vxs-icon-button"][aria-current="page"] {
+  background: var(--vxs-row-selected);
+  box-shadow: var(--vxs-row-selected-shadow);
+  color: var(--vxs-text);
+}
+
 /* Update: the tint button at 24, with the board's 5 px gap and 10 px padding. */
 html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update"] {
   flex: none;
@@ -427,7 +450,10 @@ html[data-shell="signature"] [data-component="vxs-button"][data-vxs-part="update
   white-space: nowrap;
 }
 
+/* The spinner keeps today's hook (data-vector-update-spinner); the legacy sheet's ring around it is taken off. */
 html[data-shell="signature"] [data-vxs-part="update"] [data-vxs-spin] {
+  border: 0;
+  border-radius: 0;
   transform-origin: 6px 6px;
   animation: vxs-orbit 0.9s linear infinite;
 }

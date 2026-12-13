@@ -18,6 +18,7 @@ export type SampleLiveItem = {
 }
 
 export type SignatureSample = {
+  /** `plan` is the plan's own name, as the account bridge gives it ("Max"). */
   account?: { name: string; plan?: string; founding?: boolean }
   update?: { version: string; installing?: boolean }
   live?: SampleLiveItem[]
@@ -25,8 +26,6 @@ export type SignatureSample = {
     automations?: string
     oncall?: { needs: number; working: number; until?: string }
     vectorscope?: number
-    /** The Chat board draws five verbs, without On-call (FRAME 14 item 1). */
-    five?: boolean
   }
   more?: { runs?: { total: number; running: number }; connected?: boolean }
 }

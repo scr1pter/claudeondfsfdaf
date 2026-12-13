@@ -16,7 +16,7 @@ const ONBOARDING_KEY = "vector.onboarding.v1"
 const sample = (more: { runs: boolean; connect: boolean }) => ({
   storage: {
     [SAMPLE_KEY]: JSON.stringify({
-      account: { name: "You", plan: "Codium Max" },
+      account: { name: "You", plan: "Max" },
       update: { version: "2.0.1" },
       verbs: { automations: "2:00", oncall: { needs: 1, working: 2, until: "6:00 PM" }, vectorscope: 3 },
       live: [

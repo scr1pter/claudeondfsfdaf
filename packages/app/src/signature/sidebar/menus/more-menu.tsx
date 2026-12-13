@@ -1,13 +1,7 @@
-// The More verb and its menu (FRAME 3.3, B11). Rows come from the More registry (signature/more/*.more.ts); the
-// menu opens beside the row, 4 px under its right end, and the row stays pressed while it is open. A More place on
-// screen selects the row. Each row keeps today's tour anchor (`data-tour="nav-<id>"`: agent-dashboard, mcp, plugins).
-import {
-  VxsMenu,
-  VxsMenuContent,
-  VxsMenuItem,
-  VxsMenuSeparator,
-  VxsMenuTrigger,
-} from "@vectordevai/ui/signature/recipes/menu"
+// The More verb and its menu (FRAME 3.3, B11). Rows come from the More registry (signature/more/*.more.ts) and their
+// meta, tooltip and progress ring from more-details.ts; the menu opens beside the row, 4 px under its right end, and
+// the row stays pressed while it is open. A More place on screen selects the row.
+import { VxsMenu, VxsMenuItem, VxsMenuSeparator, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
 import { createSignal, For, Match, Switch, type JSX } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
@@ -22,6 +16,8 @@ import {
   ProgressRingGlyph,
   RunsGlyph,
 } from "../glyphs"
+import { SidebarMenuContent } from "./menu-content"
+import { moreDetails } from "./more-details"
 
 // The board's own 16 px drawings, by the row's glyph name. A row with a progress share draws the ring instead.
 const glyphs: Record<string, () => JSX.Element> = {
@@ -32,12 +28,21 @@ const glyphs: Record<string, () => JSX.Element> = {
   connected: ConnectedGlyph,
 }
 
+// Today's hooks, kept on the row that plays the same part (TESTS 2.9): the tour's anchors and the coordinated runs
+// entry. Getting started has none here: its anchor stays on the Help button, where today's sidebar has it.
+const hooks: Record<string, Record<string, string> | undefined> = {
+  "agent-dashboard": { "data-tour": "nav-agent-dashboard" },
+  "coordinated-runs": { "data-vector-nav-coordinated-runs": "" },
+  mcp: { "data-tour": "nav-mcp" },
+  plugins: { "data-tour": "nav-plugins" },
+}
+
 export function SidebarMoreMenu() {
   const ctx = useFrameContext()
   const [open, setOpen] = createSignal(false)
   const onMorePlace = () => places.match(ctx.pathname())?.sidebarSelect === "more"
   const glyph = (row: MoreRowDefinition) => {
-    const share = row.progress?.(ctx)
+    const share = moreDetails[row.id]?.progress?.(ctx)
     if (share !== undefined) return <ProgressRingGlyph share={share} />
     return glyphs[row.glyph]?.()
   }
@@ -52,7 +57,7 @@ export function SidebarMoreMenu() {
       >
         {ctx.t("vxs.sidebar.verb.more")}
       </VxsMenuTrigger>
-      <VxsMenuContent width={240} label={ctx.t("vxs.sidebar.verb.more")} data-vxs-sidebar-menu="more">
+      <SidebarMenuContent width={240} label={ctx.t("vxs.sidebar.verb.more")} data-vxs-sidebar-menu="more">
         <For each={moreRows.menu(ctx)}>
           {(entry) => (
             <Switch>
@@ -62,11 +67,11 @@ export function SidebarMoreMenu() {
               <Match when={entry.type === "row" && entry.row}>
                 {(row) => (
                   <VxsMenuItem
+                    {...hooks[row().id]}
                     icon={glyph(row())}
-                    meta={row().meta?.(ctx)}
-                    title={row().tip?.(ctx) ?? ctx.t(row().label)}
+                    meta={moreDetails[row().id]?.meta?.(ctx)}
+                    title={moreDetails[row().id]?.tip?.(ctx) ?? ctx.t(row().label)}
                     selected={places.match(ctx.pathname())?.id === row().id}
-                    data-tour={`nav-${row().id}`}
                     onSelect={() => row().open(ctx)}
                   >
                     {ctx.t(row().label)}
@@ -76,7 +81,7 @@ export function SidebarMoreMenu() {
             </Switch>
           )}
         </For>
-      </VxsMenuContent>
+      </SidebarMenuContent>
     </VxsMenu>
   )
 }

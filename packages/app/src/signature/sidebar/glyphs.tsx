@@ -217,8 +217,9 @@ export const UpdateGlyph = () => (
   </svg>
 )
 
+/** The Update button's 12 px spinner (FRAME 3.9), with today's hook. */
 export const SpinnerGlyph = () => (
-  <svg data-vxs-spin width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+  <svg data-vxs-spin data-vector-update-spinner width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
     <circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" opacity="0.3" />
     <path d="M6 1.5a4.5 4.5 0 0 1 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
   </svg>

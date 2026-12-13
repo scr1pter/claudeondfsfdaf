@@ -1,6 +1,7 @@
 // What the account row shows (FRAME 3.9): the name, the Codium plan and the Founding pill, from the desktop's account
 // bridge exactly as today's sidebar reads it. Pure helpers are exported for tests.
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { CodiumPlan } from "@vectordevai/schema/codium-plan"
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { usePlatform } from "@/context/platform"
 import { accountChip, onCodiumChange, type VectorAccountStatus } from "@/vector-account"
@@ -10,7 +11,20 @@ export type AccountRow =
   /** No account bridge (a web build): a plain line of text. */
   | { kind: "workspace" }
   | { kind: "signed-out"; pending: boolean }
-  | { kind: "account"; name: string; plan?: string; founding: boolean; initial: string; photo?: string; email?: string }
+  | {
+      kind: "account"
+      name: string
+      /** The plan's own name ("Max"), or "Free" without a subscription; left out until Vector has read it. */
+      plan?: string
+      /** On a plan Vector sells: the row then reads "Codium Max". */
+      subscribed: boolean
+      founding: boolean
+      initial: string
+      photo?: string
+      email?: string
+    }
+
+const subscribed = (plan: string | undefined) => plan !== undefined && plan !== CodiumPlan.FREE
 
 export function accountRow(input: {
   bridge: boolean
@@ -24,6 +38,7 @@ export function accountRow(input: {
     kind: "account",
     name: chip.label,
     plan: chip.plan,
+    subscribed: subscribed(chip.plan),
     founding: chip.founding !== undefined,
     initial: chip.initial.toUpperCase(),
     photo: chip.photo,
@@ -32,7 +47,7 @@ export function accountRow(input: {
 }
 
 /** "You, Codium Max, Founding member": the words after "Account:" in the row's accessible name. */
-export function accountWords(row: Extract<AccountRow, { kind: "account" }>, foundingMember: string) {
+export function accountWords(row: { name: string; plan?: string; founding: boolean }, foundingMember: string) {
   return [row.name, ...(row.plan ? [row.plan] : []), ...(row.founding ? [foundingMember] : [])].join(", ")
 }
 
@@ -85,6 +100,7 @@ export function useAccountRow() {
         kind: "account",
         name: sample.name,
         plan: sample.plan,
+        subscribed: subscribed(sample.plan),
         founding: sample.founding === true,
         initial: sample.name.charAt(0).toUpperCase(),
       }

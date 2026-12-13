@@ -1,5 +1,6 @@
 // The account row at the foot of the sidebar (FRAME 3.9): the account chip, Help with its menu, Update while an
-// update is waiting (B14, with the real version), and Settings.
+// update is waiting (B14, with the real version), and Settings. Today's hooks stay on the parts that play the same
+// role (TESTS 2.9): the footer, the chip and its plan, Update and its spinner, Settings.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
@@ -7,7 +8,9 @@ import { createSignal, Match, Show, Switch } from "solid-js"
 import { createUpdateRestart } from "@/components/updater-action"
 import { signatureSample } from "../../data/sample"
 import { useFrameContext } from "../../frame/frame-context"
+import { parsePlacePath } from "../../registry/places"
 import { SettingsGlyph, SpinnerGlyph, UpdateGlyph } from "../glyphs"
+import { shortcut } from "../keys"
 import { accountWords, useAccountRow } from "./account"
 import { SidebarHelpMenu } from "./help-menu"
 
@@ -24,18 +27,27 @@ export function SidebarFooter() {
     install: () => ctx.bridge.update.install(),
     runningAgents: () => ctx.bridge.update.runningAgents(),
   })
-  const keys = (mac: string, other: string) => (ctx.platform.os === "macos" || !ctx.platform.os ? mac : other)
   const signedOut = () => {
     const row = account()
     return row.kind === "signed-out" ? row : undefined
   }
+  // The plan reads "Codium Max" on a plan Vector sells and "Free" without one.
   const signedIn = () => {
     const row = account()
-    return row.kind === "account" ? row : undefined
+    if (row.kind !== "account") return undefined
+    return {
+      ...row,
+      plan: row.plan && row.subscribed ? ctx.t("vxs.sidebar.account.plan", { plan: row.plan }) : row.plan,
+    }
   }
 
   return (
-    <div data-vxs-part="sidebar-footer" data-update={pending() ? "" : undefined} ref={setFooter}>
+    <div
+      data-vxs-part="sidebar-footer"
+      data-vector-nav-footer
+      data-update={pending() ? "" : undefined}
+      ref={setFooter}
+    >
       <Switch>
         <Match when={account().kind === "workspace"}>
           <span data-vxs-part="account-plain">{ctx.t("vxs.sidebar.account.workspace")}</span>
@@ -81,8 +93,12 @@ export function SidebarFooter() {
               <span data-slot="text">
                 <span data-slot="name">{row().name}</span>
                 <Show when={row().plan}>
-                  <span data-slot="dot">{" · "}</span>
-                  <span data-slot="plan">{row().plan}</span>
+                  <span data-slot="plan" data-vector-account-plan>
+                    <span data-slot="dot" aria-hidden="true">
+                      {" · "}
+                    </span>
+                    {row().plan}
+                  </span>
                 </Show>
               </span>
               <Show when={row().founding}>
@@ -122,7 +138,8 @@ export function SidebarFooter() {
         size={28}
         tone="quiet"
         label={ctx.t("vxs.sidebar.settings")}
-        title={`${ctx.t("vxs.sidebar.settings")}  ${keys("⌘,", "Ctrl+,")}`}
+        title={`${ctx.t("vxs.sidebar.settings")}  ${shortcut(ctx, "⌘,", "Ctrl+,")}`}
+        aria-current={parsePlacePath(ctx.pathname())?.id === "settings" ? "page" : undefined}
         data-vector-settings
         onClick={() => ctx.bridge.open.settings()}
       >

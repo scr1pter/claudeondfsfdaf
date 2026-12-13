@@ -5,13 +5,12 @@ import { useLocation } from "@solidjs/router"
 import { createEffect, untrack } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import { AgentGlyph, BackGlyph, EditorGlyph, ForwardGlyph, HideSidebarGlyph } from "../glyphs"
+import { shortcut } from "../keys"
 import { canBack, canForward, followHistory, historyBack, historyForward } from "./history"
 
 export function SidebarChromeRow() {
   const ctx = useFrameContext()
   const location = useLocation()
-  // "⌘B" on a Mac, "Ctrl+B" elsewhere.
-  const keys = (mac: string, other: string) => (ctx.platform.os === "macos" || !ctx.platform.os ? mac : other)
   const editor = () => ctx.bridge.workspaceMode() === "editor"
 
   createEffect(() => {
@@ -24,7 +23,7 @@ export function SidebarChromeRow() {
       <VxsIconButton
         size={28}
         label={ctx.t("vxs.frame.sidebar.hide")}
-        title={`${ctx.t("vxs.frame.sidebar.hide")}  ${keys("⌘B", "Ctrl+B")}`}
+        title={`${ctx.t("vxs.frame.sidebar.hide")}  ${shortcut(ctx, "⌘B", "Ctrl+B")}`}
         onClick={() => ctx.sidebar.toggle()}
       >
         <HideSidebarGlyph />
@@ -32,7 +31,7 @@ export function SidebarChromeRow() {
       <VxsIconButton
         size={28}
         label={ctx.t("vxs.frame.back")}
-        title={`${ctx.t("vxs.frame.back")}  ${keys("⌘[", "Ctrl+[")}`}
+        title={`${ctx.t("vxs.frame.back")}  ${shortcut(ctx, "⌘[", "Ctrl+[")}`}
         disabled={!canBack()}
         onClick={() => historyBack(ctx.trigger)}
       >
@@ -41,7 +40,7 @@ export function SidebarChromeRow() {
       <VxsIconButton
         size={28}
         label={ctx.t("vxs.frame.forward")}
-        title={`${ctx.t("vxs.frame.forward")}  ${keys("⌘]", "Ctrl+]")}`}
+        title={`${ctx.t("vxs.frame.forward")}  ${shortcut(ctx, "⌘]", "Ctrl+]")}`}
         disabled={!canForward()}
         onClick={() => historyForward(ctx.trigger)}
       >
@@ -51,6 +50,7 @@ export function SidebarChromeRow() {
         role="group"
         aria-label={ctx.t("vxs.sidebar.mode.group")}
         data-vxs-part="mode-switch"
+        data-vector-mode-switch
         data-mode={editor() ? "editor" : "agent"}
       >
         <span data-slot="thumb" aria-hidden="true" />
@@ -59,7 +59,7 @@ export function SidebarChromeRow() {
           data-component="vxs-mode-segment"
           aria-label={ctx.t("vxs.sidebar.mode.agent")}
           aria-pressed={!editor()}
-          title={`${ctx.t("vxs.sidebar.mode.agent")}  ${keys("⌘⇧E", "Ctrl+Shift+E")}`}
+          title={`${ctx.t("vxs.sidebar.mode.agent")}  ${shortcut(ctx, "⌘⇧E", "Ctrl+Shift+E")}`}
           onClick={() => ctx.bridge.open.agentMode()}
         >
           <AgentGlyph />
@@ -69,7 +69,7 @@ export function SidebarChromeRow() {
           data-component="vxs-mode-segment"
           aria-label={ctx.t("vxs.sidebar.mode.editor")}
           aria-pressed={editor()}
-          title={`${ctx.t("vxs.sidebar.mode.editor")}  ${keys("⌘⇧E", "Ctrl+Shift+E")}`}
+          title={`${ctx.t("vxs.sidebar.mode.editor")}  ${shortcut(ctx, "⌘⇧E", "Ctrl+Shift+E")}`}
           onClick={() => ctx.bridge.open.codeEditor()}
         >
           <EditorGlyph />

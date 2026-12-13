@@ -12,12 +12,6 @@ export type MoreRowDefinition = {
   sepBefore?: boolean
   visible(ctx: FrameContext): boolean
   open(ctx: FrameContext): void
-  /** Right-hand meta ("2 running", "2/3"). Nothing is drawn without it. */
-  meta?(ctx: FrameContext): string | undefined
-  /** Tooltip. The label when left out. */
-  tip?(ctx: FrameContext): string | undefined
-  /** A share from 0 to 1: the glyph slot draws a progress ring in place of `glyph`. */
-  progress?(ctx: FrameContext): number | undefined
 }
 
 export function defineMoreRow(def: MoreRowDefinition): MoreRowDefinition {

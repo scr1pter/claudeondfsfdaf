@@ -9,10 +9,14 @@ import { onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
 /** The ring's circumference at radius 5.5 in a 14 box (FRAME 3.3). */
 export const RING_LENGTH = 34.6
 
-/** `stroke-dasharray` for a share from 0 to 1: the drawn arc, then the full length. */
+/**
+ * `stroke-dasharray` for a share from 0 to 1: the drawn arc, then the full length. The arc is cut to a tenth as the
+ * boards write it (2/3 is "23 34.6", 64% is "22.1 34.6").
+ */
 export function ringDash(share: number, length = RING_LENGTH) {
   const clamped = Math.min(1, Math.max(0, Number.isFinite(share) ? share : 0))
-  return `${Number((clamped * length).toFixed(1))} ${length}`
+  // The small addend keeps a product such as 17.299999999999997 from dropping a tenth.
+  return `${Math.floor(clamped * length * 10 + 1e-6) / 10} ${length}`
 }
 
 /** The share left, when the status carries a plan that reports one. */

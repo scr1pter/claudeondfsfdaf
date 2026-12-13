@@ -14,12 +14,12 @@ const TWEAKS_KEY = "vector.signature.tweaks.v1"
 // as "vector.global.dat:<key>" holding JSON. A partial object is merged with the store's defaults.
 const APPEARANCE_KEY = "vector.global.dat:shell.appearance"
 // U08: the board's sample values for sidebar parts with no real feed in a web build (signature/data/sample.ts, dev
-// builds only): the account, the verb counts, the review and cloud rows of the Live strip. `five` is the board's five
-// verbs (it draws no On-call), so the Live strip lines up.
+// builds only): the account, the verb counts, the review and cloud rows of the Live strip. The app draws six verbs
+// and this board five (no On-call, FRAME 14 item 1), so below Automations the app's sidebar sits 30 px lower.
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const sample = JSON.stringify({
-  account: { name: "You", plan: "Codium Max" },
-  verbs: { automations: "2:00", vectorscope: 3, five: true },
+  account: { name: "You", plan: "Max" },
+  verbs: { automations: "2:00", vectorscope: 3 },
   live: [
     { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
     { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },

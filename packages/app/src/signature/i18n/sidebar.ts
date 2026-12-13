@@ -39,6 +39,7 @@ export const sidebar = {
   "vxs.sidebar.more.gettingStarted.tip": "Getting started · {{done}} of {{total}} first steps done",
   "vxs.sidebar.account": "Account",
   "vxs.sidebar.account.label": "Account: {{name}}",
+  "vxs.sidebar.account.plan": "Codium {{plan}}",
   "vxs.sidebar.account.founding": "Founding",
   "vxs.sidebar.account.foundingMember": "Founding member",
   "vxs.sidebar.account.signIn": "Sign in to Vector",
