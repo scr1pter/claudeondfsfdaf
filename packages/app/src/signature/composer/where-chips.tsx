@@ -8,27 +8,26 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import {
   VxsMenu,
-  VxsMenuContent,
   VxsMenuHeading,
   VxsMenuItem,
   VxsMenuRadioGroup,
-  VxsMenuRadioItem,
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
+import { VxsPopover, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import { createPromptProjectController, type PromptProjectController } from "@/components/prompt-project-selector"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
-import { isLoopbackServerUrl, serverName } from "@/context/server"
+import { isLoopbackServerUrl, serverName, ServerConnection, useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
 import { DialogRunOnCloudComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { displayName } from "@/pages/layout/helpers"
 import { createPromptProjectControls } from "@/pages/session/composer/session-composer-controls"
+import { ChipMenuContent, ChipMenuRadioItem, ChipPopoverContent } from "./chip-menu"
 import { useChipRow } from "./chip-row"
 
 const stroke = {
@@ -71,6 +70,18 @@ export function homePath(path: string, home: string | undefined) {
   return `~${path.slice(home.length)}`
 }
 
+/** How a host is named: the computer the app runs on is "This Mac" (or "This computer"), any other by its own name. */
+function useHostName() {
+  const language = useLanguage()
+  const platform = usePlatform()
+  return (server: ServerConnection.Any) => {
+    const local = server.type === "sidecar" || (server.type === "http" && isLoopbackServerUrl(server.http.url))
+    if (!local) return { local, label: serverName(server) }
+    const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
+    return { local, label: language.t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer") }
+  }
+}
+
 /** The host this composer runs on. Its menu names it and, in a session, offers the move to a cloud computer. */
 export function HostChip(props: {
   /** Left out where there is no session to move (a new session). */
@@ -78,49 +89,41 @@ export function HostChip(props: {
   prompt?: () => string
 }) {
   const language = useLanguage()
-  const platform = usePlatform()
   const serverSDK = useServerSDK()
   const dialog = useDialog()
-  const local = createMemo(() => {
-    const server = serverSDK().server
-    return server.type === "sidecar" || (server.type === "http" && isLoopbackServerUrl(server.http.url))
-  })
-  const label = createMemo(() => {
-    if (!local()) return serverName(serverSDK().server)
-    const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
-    return language.t(mac ? "vxs.composer.host.mac" : "vxs.composer.host.computer")
-  })
+  const hostName = useHostName()
+  const host = createMemo(() => hostName(serverSDK().server))
   return (
     <VxsMenu placement="top-start" modal={false}>
-      <VxsTooltip label={label()} placement="top">
+      <VxsTooltip label={host().label} placement="top">
         <VxsMenuTrigger
           type="button"
           data-component="vxs-chip"
           data-kind="blend"
           data-chip="host"
           data-action="prompt-host"
-          aria-label={label()}
+          aria-label={host().label}
         >
-          <HostGlyph cloud={!local()} />
+          <HostGlyph cloud={!host().local} />
         </VxsMenuTrigger>
       </VxsTooltip>
-      <VxsMenuContent width={240} label={language.t("vxs.composer.host.menu")}>
+      <ChipMenuContent chips="host" width={240} label={language.t("vxs.composer.host.menu")}>
         <VxsMenuRadioGroup value="current">
           <VxsMenuHeading>{language.t("vxs.composer.host.heading")}</VxsMenuHeading>
-          <VxsMenuRadioItem
+          <ChipMenuRadioItem
             value="current"
-            icon={<HostGlyph cloud={!local()} />}
+            plain
+            icon={<HostGlyph cloud={!host().local} />}
             meta={language.t("vxs.composer.host.ready")}
           >
-            {label()}
-          </VxsMenuRadioItem>
+            {host().label}
+          </ChipMenuRadioItem>
         </VxsMenuRadioGroup>
         <Show when={props.computer?.shown() ? props.computer : undefined}>
           {(computer) => (
             <>
               <VxsMenuSeparator />
               <VxsMenuItem
-                icon={<HostGlyph cloud />}
                 onSelect={() =>
                   void dialog.show(() => (
                     <DialogRunOnCloudComputer computer={computer()} prompt={props.prompt?.() ?? ""} />
@@ -132,7 +135,7 @@ export function HostChip(props: {
             </>
           )}
         </Show>
-      </VxsMenuContent>
+      </ChipMenuContent>
     </VxsMenu>
   )
 }
@@ -168,7 +171,7 @@ export function ProjectChip() {
           <Chevron />
         </VxsMenuTrigger>
       </VxsTooltip>
-      <VxsMenuContent width={240} label={language.t("vxs.composer.project.menu")}>
+      <ChipMenuContent chips="project" width={240} label={language.t("vxs.composer.project.menu")}>
         <div data-vxs-chips="project-head">
           <span data-slot="name">{name()}</span>
           <span data-slot="path">{path()}</span>
@@ -184,7 +187,7 @@ export function ProjectChip() {
         <VxsMenuItem onSelect={() => void navigator.clipboard.writeText(root())}>
           {language.t("vxs.composer.project.copy")}
         </VxsMenuItem>
-      </VxsMenuContent>
+      </ChipMenuContent>
     </VxsMenu>
   )
 }
@@ -196,21 +199,31 @@ export function ProjectPickerChip(props: {
   startFrom?: JSX.Element
 }) {
   const language = useLanguage()
+  const server = useServer()
+  const serverSDK = useServerSDK()
   const serverSync = useServerSync()
   const row = useChipRow()
+  const hostName = useHostName()
   const name = createMemo(() => {
     const selected = props.controller.selected()
     return selected ? displayName(selected) : language.t("vxs.composer.project.choose")
   })
   createEffect(() => row?.setWhere("project", name()))
   onCleanup(() => row?.setWhere("project", undefined))
+  // Projects sit under the host they are on, one heading per host, as the board lists them.
   const groups = createMemo(() => {
+    const projects = props.controller.projects()
     const servers = props.controller.servers()
-    if (servers.length <= 1) return [{ name: undefined, projects: props.controller.projects() }]
-    return servers.map((server) => ({
-      name: server?.name,
-      projects: props.controller.projects().filter((project) => project.server?.key === server?.key),
-    }))
+    if (servers.length <= 1) return projects.length ? [{ host: hostName(serverSDK().server), projects }] : []
+    return servers
+      .map((item) => {
+        const conn = server.list.find((entry) => ServerConnection.key(entry) === item?.key)
+        return {
+          host: conn ? hostName(conn) : { local: false, label: item?.name ?? "" },
+          projects: projects.filter((project) => project.server?.key === item?.key),
+        }
+      })
+      .filter((group) => group.projects.length)
   })
   return (
     <VxsPopover placement="top-start" gutter={6} open={props.controller.open()} onOpenChange={props.controller.setOpen}>
@@ -227,11 +240,11 @@ export function ProjectPickerChip(props: {
           <Chevron />
         </VxsPopoverTrigger>
       </VxsTooltip>
-      <VxsPopoverContent width={320} data-vxs-chips="projects" aria-label={language.t("vxs.composer.project.choose")}>
+      <ChipPopoverContent width={320} data-vxs-chips="projects" aria-label={language.t("vxs.composer.project.choose")}>
         <input
           ref={props.controller.setSearchRef}
           data-slot="search"
-          type="text"
+          type="search"
           placeholder={language.t("vxs.composer.project.search")}
           aria-label={language.t("vxs.composer.project.search")}
           value={props.controller.search()}
@@ -248,18 +261,18 @@ export function ProjectPickerChip(props: {
           <For each={groups()}>
             {(group) => (
               <>
-                <Show when={group.name}>
-                  <div data-slot="group">
-                    <HostGlyph />
-                    {group.name}
-                  </div>
-                </Show>
+                <div data-slot="group">
+                  <HostGlyph cloud={!group.host.local} />
+                  {group.host.label}
+                </div>
                 <For each={group.projects}>
                   {(project) => (
                     <button
                       type="button"
+                      data-component="vxs-picker-row"
+                      data-focus-ring="inset"
                       data-slot="row"
-                      aria-current={props.controller.selected() === project ? "true" : undefined}
+                      aria-pressed={props.controller.selected() === project}
                       onClick={() => props.controller.select(project)}
                     >
                       <span data-slot="name">{displayName(project)}</span>
@@ -280,7 +293,13 @@ export function ProjectPickerChip(props: {
         </div>
         {props.startFrom}
         <div data-slot="rule" />
-        <button type="button" data-slot="row" onClick={() => props.controller.add()}>
+        <button
+          type="button"
+          data-component="vxs-picker-row"
+          data-focus-ring="inset"
+          data-slot="action"
+          onClick={() => props.controller.add()}
+        >
           <span data-slot="glyph" aria-hidden="true">
             <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
               <path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
@@ -289,7 +308,13 @@ export function ProjectPickerChip(props: {
           {language.t("vxs.composer.project.open")}
         </button>
         <Show when={props.controller.canClone()}>
-          <button type="button" data-slot="row" onClick={() => props.controller.clone()}>
+          <button
+            type="button"
+            data-component="vxs-picker-row"
+            data-focus-ring="inset"
+            data-slot="action"
+            onClick={() => props.controller.clone()}
+          >
             <span data-slot="glyph" aria-hidden="true">
               <svg width="14" height="14" viewBox="0 0 24 24" {...stroke}>
                 <path d="M12 4v10M8 10.5l4 4 4-4M5 19.5h14" />
@@ -298,7 +323,7 @@ export function ProjectPickerChip(props: {
             {language.t("vxs.composer.project.clone")}
           </button>
         </Show>
-      </VxsPopoverContent>
+      </ChipPopoverContent>
     </VxsPopover>
   )
 }
@@ -335,25 +360,25 @@ export function BranchChip(props: { branch: string; start?: StartFrom }) {
             <Chevron />
           </VxsMenuTrigger>
         </VxsTooltip>
-        <VxsMenuContent width={240} label={language.t("vxs.composer.branch.menu")}>
+        <ChipMenuContent chips="branch" width={240} label={language.t("vxs.composer.branch.menu")}>
           <VxsMenuRadioGroup value={props.branch}>
             <VxsMenuHeading>{language.t("vxs.composer.branch.heading")}</VxsMenuHeading>
-            <VxsMenuRadioItem value={props.branch} data-row="mono">
+            <ChipMenuRadioItem value={props.branch} data-row="mono">
               {props.branch}
-            </VxsMenuRadioItem>
+            </ChipMenuRadioItem>
           </VxsMenuRadioGroup>
           <Show when={props.start}>
             {(start) => (
               <>
                 <VxsMenuSeparator />
                 <VxsMenuRadioGroup value={start().value === "create" ? "create" : "main"} onChange={start().onChange}>
-                  <VxsMenuRadioItem value="main">{language.t("vxs.composer.branch.local")}</VxsMenuRadioItem>
-                  <VxsMenuRadioItem value="create">{language.t("vxs.composer.branch.worktree")}</VxsMenuRadioItem>
+                  <ChipMenuRadioItem value="main">{language.t("vxs.composer.branch.local")}</ChipMenuRadioItem>
+                  <ChipMenuRadioItem value="create">{language.t("vxs.composer.branch.worktree")}</ChipMenuRadioItem>
                 </VxsMenuRadioGroup>
               </>
             )}
           </Show>
-        </VxsMenuContent>
+        </ChipMenuContent>
       </VxsMenu>
     </Show>
   )

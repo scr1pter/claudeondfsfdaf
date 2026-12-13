@@ -128,4 +128,20 @@ describe("what the row leaves out", () => {
     const short = { ...text(), model: 40 }
     expect(chipFit({ text: short, project: TW.vector, composer: 440 }).model).toBeUndefined()
   })
+
+  test("a long model name counts as the 200 px it is drawn at", () => {
+    // 47 + 200, then mode 80.9, effort 80.2, speed 80.9 and three 2 px gaps: 495.
+    const long = { ...text(), ring: undefined, model: 250 }
+    expect(chipFit({ text: long, composer: 496 }).step).toBe(0)
+    expect(chipFit({ text: long, composer: 494 }).step).toBe(2)
+  })
+
+  test("a compact row (no where group, no ring) draws the model name at most 96 wide", () => {
+    // 47 + 96, then the same three chips and gaps: 391.
+    const long = { ...text(), ring: undefined, model: 150 }
+    expect(chipFit({ text: long, modelMax: 96, composer: 392 }).step).toBe(0)
+    const tight = chipFit({ text: long, modelMax: 96, composer: 390 })
+    expect(tight.step).toBe(2)
+    expect(tight.model).toBeCloseTo(95, 5)
+  })
 })

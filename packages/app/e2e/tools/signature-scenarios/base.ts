@@ -123,7 +123,7 @@ const provider = (effort: boolean) => ({
             limit: { context: 200_000 },
             cost: { input: 0, output: 0 },
             // Light, Balanced, Extra and Max; "Default" is the composer's own first level.
-            variants: effort ? { low: {}, medium: {}, high: {}, max: {} } : {},
+            variants: effort ? { low: {}, medium: {}, high: {}, xhigh: {} } : {},
           },
         ]),
       ),
@@ -252,6 +252,11 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
       directory: open.directory,
       project: project(open),
       provider: provider(options.effort !== false),
+      // The research agent is what puts Deep research in the speed menu.
+      agents: [
+        { name: "build", mode: "primary" },
+        { name: "research", mode: "all" },
+      ],
       sessions: rows,
       sessionStatus: status,
       permissions: asks,
@@ -285,6 +290,22 @@ export default function scenario(options: ScenarioOptions = {}): Scenario {
           contentType: "application/json",
           headers: { "access-control-allow-origin": "*" },
           body: JSON.stringify(projects.map(project)),
+        })
+      })
+      // The boards write paths from the home folder (~/vector); the mock's own home is not under /Users/you.
+      await page.route(/\/path(?:\?|$)/, (route) => {
+        if (!data(route)) return route.fallback()
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: { "access-control-allow-origin": "*" },
+          body: JSON.stringify({
+            state: open.directory,
+            config: open.directory,
+            worktree: open.directory,
+            directory: open.directory,
+            home: root,
+          }),
         })
       })
       await page.route(/\/session(?:\?|$)/, (route) => {

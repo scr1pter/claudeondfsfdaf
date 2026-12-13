@@ -32,6 +32,8 @@ export type ChipFitInput = {
   branch?: number
   /** The chips sit in the box's bottom bar instead of under it (the `pickers` tweak). */
   inside?: { pad: number; terminal?: boolean; dictating?: boolean; stopMenu?: boolean }
+  /** The widest the model name is drawn before any step: 200 px, or 96 in a compact row. */
+  modelMax?: number
 }
 
 export type ChipFit = {
@@ -44,6 +46,8 @@ export type ChipFit = {
 
 const CHEVRON = 16
 const MODEL_MIN = 72
+export const MODEL_MAX = 200
+export const MODEL_MAX_COMPACT = 96
 
 /** Chip widths at a step: 6 px sides, 5 px gaps, a 14 px glyph or 6 px dot, a 12 px chevron pulled in by 1. */
 export function chipWidths(step: number, text: ChipText, model: number) {
@@ -70,7 +74,7 @@ export function whereWidth(project: number, branch?: number) {
 }
 
 export function chipFit(input: ChipFitInput): ChipFit {
-  const name = input.text.model
+  const name = Math.min(input.text.model, input.modelMax ?? MODEL_MAX)
   const full = chipWidths(0, input.text, name).how
   const where = (branch: boolean) =>
     input.project === undefined ? 0 : whereWidth(input.project, branch ? input.branch : undefined)
@@ -139,7 +143,12 @@ export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<Chip
  * The fit for a row: recomputed when the row's width changes (the composer's width, not the window's), when a label
  * changes, and once the fonts have loaded.
  */
-export function createChipFit(row: Accessor<HTMLElement | undefined>, labels: Accessor<ChipLabels>) {
+export function createChipFit(
+  row: Accessor<HTMLElement | undefined>,
+  labels: Accessor<ChipLabels>,
+  /** A compact row: no where group, no ring, and the model name at most 96 px wide. */
+  compact: Accessor<boolean>,
+) {
   const [fit, setFit] = createSignal<ChipFit>({ step: 0, branch: labels().branch !== undefined })
   const [width, setWidth] = createSignal(0)
   const [fonts, setFonts] = createSignal(0)
@@ -158,7 +167,11 @@ export function createChipFit(row: Accessor<HTMLElement | undefined>, labels: Ac
     fonts()
     // A row that is not laid out yet (width 0) keeps every chip whole.
     if (!element || width() <= 0) return
-    const next = chipFit({ composer: width(), ...measureChipText(element, labels()) })
+    const next = chipFit({
+      composer: width(),
+      modelMax: compact() ? MODEL_MAX_COMPACT : MODEL_MAX,
+      ...measureChipText(element, labels()),
+    })
     setFit((current) =>
       current.step === next.step && current.branch === next.branch && current.model === next.model ? current : next,
     )

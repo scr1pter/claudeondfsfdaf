@@ -2,17 +2,11 @@
 
 import { For, Show } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import {
-  VxsMenu,
-  VxsMenuContent,
-  VxsMenuHeading,
-  VxsMenuRadioGroup,
-  VxsMenuRadioItem,
-  VxsMenuTrigger,
-} from "@vectordevai/ui/signature/recipes/menu"
+import { VxsMenu, VxsMenuHeading, VxsMenuRadioGroup, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import type { createSpeed } from "@/components/prompt-input/chip-state"
 import { useLanguage } from "@/context/language"
 import { PREVIEW, type Mode } from "@/features/research/research-model"
+import { ChipMenuContent, ChipMenuRadioItem } from "./chip-menu"
 
 export function SpeedChip(props: {
   speed: ReturnType<typeof createSpeed>
@@ -49,12 +43,17 @@ export function SpeedChip(props: {
           <VxsIcon name="chevron-down" size={12} />
         </span>
       </VxsMenuTrigger>
-      <VxsMenuContent width={268} label={language.t("vxs.composer.speed.heading")} data-component="prompt-mode-menu">
+      <ChipMenuContent
+        chips="speed"
+        width={268}
+        label={language.t("vxs.composer.speed.heading")}
+        data-component="prompt-mode-menu"
+      >
         <VxsMenuRadioGroup value={props.speed.value()} onChange={(value) => props.speed.set(value as Mode)}>
           <VxsMenuHeading data-row="described">{language.t("vxs.composer.speed.heading")}</VxsMenuHeading>
           <For each={props.speed.modes()}>
             {(mode) => (
-              <VxsMenuRadioItem
+              <ChipMenuRadioItem
                 value={mode.id}
                 data-row="described"
                 icon={<span data-slot="dot" style={{ "--vxs-chip-dot": mode.dot }} />}
@@ -66,11 +65,11 @@ export function SpeedChip(props: {
                   </Show>
                 </span>
                 <span data-slot="about">{mode.description}</span>
-              </VxsMenuRadioItem>
+              </ChipMenuRadioItem>
             )}
           </For>
         </VxsMenuRadioGroup>
-      </VxsMenuContent>
+      </ChipMenuContent>
     </VxsMenu>
   )
 }

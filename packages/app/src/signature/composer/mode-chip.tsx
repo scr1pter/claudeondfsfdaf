@@ -3,16 +3,10 @@
 
 import { For } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import {
-  VxsMenu,
-  VxsMenuContent,
-  VxsMenuHeading,
-  VxsMenuRadioGroup,
-  VxsMenuRadioItem,
-  VxsMenuTrigger,
-} from "@vectordevai/ui/signature/recipes/menu"
+import { VxsMenu, VxsMenuHeading, VxsMenuRadioGroup, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import type { ComposerMode, createComposerMode } from "@/components/prompt-input/chip-state"
 import { useLanguage } from "@/context/language"
+import { ChipMenuContent, ChipMenuRadioItem } from "./chip-menu"
 
 export function ModeChip(props: {
   mode: ReturnType<typeof createComposerMode>
@@ -37,23 +31,23 @@ export function ModeChip(props: {
           <VxsIcon name="chevron-down" size={12} />
         </span>
       </VxsMenuTrigger>
-      <VxsMenuContent width={248} label={language.t("vxs.composer.mode.heading")}>
+      <ChipMenuContent chips="mode" width={248} label={language.t("vxs.composer.mode.heading")}>
         <VxsMenuRadioGroup value={props.mode.value()} onChange={(value) => props.mode.set(value as ComposerMode)}>
           <VxsMenuHeading data-row="described">{language.t("vxs.composer.mode.heading")}</VxsMenuHeading>
           <For each={props.mode.options}>
             {(option) => (
-              <VxsMenuRadioItem
+              <ChipMenuRadioItem
                 value={option.id}
                 data-row="described"
                 icon={<span data-slot="dot" style={{ "--vxs-chip-dot": option.dot }} />}
               >
                 <span data-slot="name">{option.label}</span>
                 <span data-slot="about">{option.description}</span>
-              </VxsMenuRadioItem>
+              </ChipMenuRadioItem>
             )}
           </For>
         </VxsMenuRadioGroup>
-      </VxsMenuContent>
+      </ChipMenuContent>
     </VxsMenu>
   )
 }

@@ -44,12 +44,16 @@ export function SignatureChipRow(props: {
   terminal: boolean
   /** The where group's chips. */
   where: JSX.Element
-  /** No where group: the row carries only the how group, kept to the right. */
+  /**
+   * For a composer in a narrow place that already names the host and project (the floating chat card): no where
+   * group, no Codium ring, and the model name at most 96 px wide. The how group keeps to the right.
+   */
   compact?: boolean
 }) {
   const [row, setRow] = createSignal<HTMLElement>()
   const [where, setWhere] = createStore<WhereLabels>({})
-  const ring = useRing(() => props.model.providerID)
+  const account = useRing(() => props.model.providerID)
+  const ring = () => (props.compact ? undefined : account())
   const effort = () => !props.model.loading && props.effort.visible()
   const labels = createMemo<ChipLabels>(() => ({
     model: props.model.name,
@@ -66,7 +70,7 @@ export function SignatureChipRow(props: {
     project: where.project,
     branch: where.branch,
   }))
-  const fit = createChipFit(row, labels)
+  const fit = createChipFit(row, labels, () => !!props.compact)
   return (
     <ChipRowContext.Provider value={{ fit, setWhere: (chip, label) => setWhere(chip, label) }}>
       <div
@@ -74,6 +78,7 @@ export function SignatureChipRow(props: {
         data-component="vxs-chip-row"
         data-step={fit().step}
         data-terminal={props.terminal ? "" : undefined}
+        data-compact={props.compact ? "" : undefined}
       >
         <Show when={!props.compact}>
           <div data-part="where">{props.where}</div>

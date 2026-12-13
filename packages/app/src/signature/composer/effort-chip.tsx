@@ -4,11 +4,12 @@
 
 import { Index } from "solid-js"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
+import { VxsPopover, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
 import type { createEffort } from "@/components/prompt-input/chip-state"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
+import { ChipPopoverContent } from "./chip-menu"
 
 export function EffortChip(props: {
   effort: ReturnType<typeof createEffort>
@@ -27,28 +28,31 @@ export function EffortChip(props: {
   }
   return (
     <VxsPopover placement="top-end" gutter={6}>
-      <VxsTooltip
-        label={`${props.effort.label()} · ${props.effort.description()}`}
-        keys={command.keybind("model.variant.cycle")}
-        placement="top"
-      >
-        <VxsPopoverTrigger
-          type="button"
-          data-component="vxs-chip"
-          data-kind="blend"
-          data-chip="effort"
-          data-action="prompt-model-variant"
-          data-cc={props.quiet ? "" : undefined}
-          data-max={props.effort.isMax() ? "" : undefined}
-          aria-label={language.t("vxs.composer.effort.aria", { label: props.effort.label() })}
+      {/* The old chip's hook (COMPOSER 12.7): specs and the editor's composer find the control by it. */}
+      <div data-component="prompt-variant-control">
+        <VxsTooltip
+          label={`${props.effort.label()} · ${props.effort.description()}  ${language.t("command.model.variant.cycle")}`}
+          keys={command.keybind("model.variant.cycle")}
+          placement="top"
         >
-          <span data-slot="label">{props.effort.label()}</span>
-          <span data-slot="chevron" aria-hidden="true">
-            <VxsIcon name="chevron-down" size={12} />
-          </span>
-        </VxsPopoverTrigger>
-      </VxsTooltip>
-      <VxsPopoverContent
+          <VxsPopoverTrigger
+            type="button"
+            data-component="vxs-chip"
+            data-kind="blend"
+            data-chip="effort"
+            data-action="prompt-model-variant"
+            data-cc={props.quiet ? "" : undefined}
+            data-max={props.effort.isMax() ? "" : undefined}
+            aria-label={language.t("vxs.composer.effort.aria", { label: props.effort.label() })}
+          >
+            <span data-slot="label">{props.effort.label()}</span>
+            <span data-slot="chevron" aria-hidden="true">
+              <VxsIcon name="chevron-down" size={12} />
+            </span>
+          </VxsPopoverTrigger>
+        </VxsTooltip>
+      </div>
+      <ChipPopoverContent
         width={248}
         data-vxs-chips="effort"
         data-max={props.effort.isMax() ? "" : undefined}
@@ -96,7 +100,7 @@ export function EffortChip(props: {
           <span>{segments().at(-1)?.label}</span>
         </div>
         <div data-slot="about">{props.effort.description()}</div>
-      </VxsPopoverContent>
+      </ChipPopoverContent>
     </VxsPopover>
   )
 }
