@@ -1,14 +1,21 @@
 // The Signature composer's chips by keyboard (U06B): a chip's menu and the effort popover are the ui recipes, so
 // opening one moves focus into it, the arrow keys move, and a pick or Escape hands focus back to the chip. The sizes
 // are the Chat board's: the Mode menu is 248 x 208 with a 24 px heading, the effort popover 248 wide.
+//
+// And the box itself (U12): Send is off while the box is empty and on with text, Enter sends, attach opens the file
+// picker, the "/" list opens above the whole stack and follows the arrow keys while the editor keeps the focus, and
+// the stop menu beside Stop takes the keyboard like any other menu.
+//
+// And what stands on the box and in it: the work line's words, a command ask that takes the focus and hands it back,
+// the follow-up queue, an attached file's tile and the Deep research chips.
 // Run: bunx playwright test e2e/signature/composer.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import composer from "../tools/signature-scenarios/composer"
 import scenario from "../tools/signature-scenarios/header"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, NOW, type Scenario, type ScenarioOptions } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
-async function open(page: Page) {
-  const setup = scenario()
+async function open(page: Page, options: ScenarioOptions = {}, setup: Scenario = scenario(options)) {
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -17,7 +24,9 @@ async function open(page: Page) {
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
-test("flag on: the Mode menu takes the keyboard, a pick closes it and the chip has the focus again", async ({ page }) => {
+test("flag on: the Mode menu takes the keyboard, a pick closes it and the chip has the focus again", async ({
+  page,
+}) => {
   await open(page)
   const chip = page.locator('[data-component="vxs-chip-row"] [data-action="prompt-mode"]')
   await expect(chip).toHaveAccessibleName("Mode: Manual")
@@ -30,13 +39,19 @@ test("flag on: the Mode menu takes the keyboard, a pick closes it and the chip h
   await expect(menu.getByRole("menuitemradio", { name: /^Manual/ })).toHaveAttribute("aria-checked", "true")
   const size = await menu.evaluate((el) => {
     const heading = el.querySelector<HTMLElement>('[data-vxs="menu-heading"]')!
-    return { width: (el as HTMLElement).offsetWidth, height: (el as HTMLElement).offsetHeight, heading: heading.offsetHeight }
+    return {
+      width: (el as HTMLElement).offsetWidth,
+      height: (el as HTMLElement).offsetHeight,
+      heading: heading.offsetHeight,
+    }
   })
   expect(size).toEqual({ width: 248, height: 208, heading: 24 })
   // The old component sheets set geometricPrecision on every element, which draws the 13 px names a pixel higher
   // than the board does: a surface and what is in it go back to the default.
   const rendering = await menu.evaluate((el) =>
-    [el, ...el.querySelectorAll("*")].map((node) => getComputedStyle(node).textRendering).filter((value) => value !== "auto"),
+    [el, ...el.querySelectorAll("*")]
+      .map((node) => getComputedStyle(node).textRendering)
+      .filter((value) => value !== "auto"),
   )
   expect(rendering).toEqual([])
   await page.keyboard.press("End")
@@ -99,7 +114,9 @@ test("flag on: the effort popover opened with the pointer draws no ring, and the
   expect(await popover.evaluate((el) => el.querySelectorAll(":focus-visible").length)).toBe(0)
   expect(
     await popover.evaluate((el) =>
-      [el, ...el.querySelectorAll("*")].map((node) => getComputedStyle(node).textRendering).filter((value) => value !== "auto"),
+      [el, ...el.querySelectorAll("*")]
+        .map((node) => getComputedStyle(node).textRendering)
+        .filter((value) => value !== "auto"),
     ),
   ).toEqual([])
   const segments = popover.getByRole("radiogroup", { name: "Model effort" }).getByRole("radio")
@@ -117,4 +134,250 @@ test("flag on: the effort popover opened with the pointer draws no ring, and the
   await page.keyboard.press("Escape")
   await expect(popover).toHaveCount(0)
   await expect(chip).toBeFocused()
+})
+
+test("flag on: Send is off while the box is empty, on with text, and Enter sends", async ({ page }) => {
+  await open(page)
+  const box = page.locator('[data-vxs-composer="box"]')
+  await expect(box).toHaveAttribute("data-component", "session-composer")
+  await expect(box).toHaveAttribute("data-layout", "inline")
+  const send = box.locator('[data-action="prompt-submit"]')
+  await expect(send).toHaveAccessibleName("Send")
+  await expect(send).toBeDisabled()
+  // The hint is drawn from an attribute, as a field's placeholder is, so it is never text on the page.
+  const hint = box.locator('[data-component="session-composer-text"]')
+  await expect(hint).toBeVisible()
+  await expect(hint).toHaveText("")
+  await expect(hint).toHaveAttribute("data-placeholder", "Ask anything, / for commands, @ for context...")
+
+  const editor = box.locator('[data-component="prompt-input"]')
+  // Named for what it is; the hint is its placeholder, not its name.
+  await expect(editor).toHaveAccessibleName("Message Vector")
+  await editor.click()
+  await page.keyboard.type("Check the evidence dates")
+  await expect(hint).toBeHidden()
+  await expect(send).toBeEnabled()
+  const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().includes("/prompt_async"))
+  await page.keyboard.press("Enter")
+  expect((await sent).postData()).toContain("Check the evidence dates")
+  await expect(editor).toHaveText("")
+})
+
+test("flag on: attach sits first in the box and opens the file picker", async ({ page }) => {
+  await open(page)
+  const box = page.locator('[data-vxs-composer="box"]')
+  const attach = box.locator('[data-action="prompt-attach"]')
+  await expect(attach).toHaveAccessibleName("Add files")
+  const order = await box.evaluate((el) => {
+    const left = (selector: string) => el.querySelector(selector)!.getBoundingClientRect().left
+    return left('[data-action="prompt-attach"]') < left('[data-component="prompt-input"]')
+  })
+  expect(order).toBe(true)
+  // The web build has no native dialog, so the picker falls back to the box's own file input.
+  const chooser = page.waitForEvent("filechooser")
+  await attach.click()
+  expect((await chooser).isMultiple()).toBe(true)
+})
+
+test("flag on: the / list opens above the stack, follows the arrow keys and Escape closes it", async ({ page }) => {
+  await open(page, { status: "busy" })
+  const editor = page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')
+  await expect(editor).toHaveAttribute("aria-expanded", "false")
+  await editor.click()
+  await page.keyboard.type("/")
+  const list = page.getByRole("listbox", { name: "Commands" })
+  await expect(list).toBeVisible()
+  await expect(editor).toHaveAttribute("aria-expanded", "true")
+  expect(await editor.getAttribute("aria-controls")).toBe(await list.getAttribute("id"))
+  const rows = list.getByRole("option")
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.press("ArrowDown")
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true")
+  await expect(rows.first()).toHaveAttribute("aria-selected", "false")
+  await page.keyboard.press("ArrowUp")
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true")
+  // The editor keeps the focus the whole time.
+  await expect(editor).toBeFocused()
+  // As wide as the column and 8 px above everything in it, the work line included.
+  const place = await list.evaluate((el) => {
+    const column = el.closest('[data-component="session-composer-region"]')!.getBoundingClientRect()
+    const work = document.querySelector('[data-vxs-composer="work"]')!.getBoundingClientRect()
+    const own = el.getBoundingClientRect()
+    return {
+      left: own.left - column.left,
+      width: own.width - column.width,
+      gap: work.top - own.bottom,
+      row: el.querySelector('[role="option"]')!.getBoundingClientRect().height,
+    }
+  })
+  expect(place).toEqual({ left: 0, width: 0, gap: 8, row: 28 })
+  await page.keyboard.press("Escape")
+  await expect(list).toHaveCount(0)
+  await expect(editor).toHaveAttribute("aria-expanded", "false")
+})
+
+test("flag on: the stop menu takes the keyboard, Escape hands focus back and a pick stops the turn", async ({
+  page,
+}) => {
+  await open(page, { status: "busy" })
+  const box = page.locator('[data-vxs-composer="box"]')
+  await expect(box.locator('[data-action="prompt-submit"]')).toHaveAccessibleName("Stop")
+  await expect(page.locator('[data-vxs-composer="work"]')).toContainText("1 running task")
+  const trigger = box.locator('[data-action="prompt-stop-menu"]')
+  await expect(trigger).toHaveAccessibleName("Choose what to stop")
+  await trigger.focus()
+  await page.keyboard.press("Enter")
+  const menu = page.getByRole("menu", { name: "Choose what to stop", exact: true })
+  await expect(menu).toBeVisible()
+  await expect(menu.getByRole("menuitem", { name: "Stop the main turn" })).toBeFocused()
+  expect(await menu.evaluate((el) => (el as HTMLElement).offsetWidth)).toBe(232)
+  await page.keyboard.press("ArrowDown")
+  await expect(menu.getByRole("menuitem", { name: /^Stop including helpers/ })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+
+  await page.keyboard.press("Enter")
+  await expect(menu.getByRole("menuitem", { name: "Stop the main turn" })).toBeFocused()
+  const stopped = page.waitForRequest((request) => request.method() === "POST" && request.url().includes("/abort"))
+  await page.keyboard.press("Enter")
+  await stopped
+  await expect(menu).toHaveCount(0)
+})
+
+test("flag on: the work line says how long, which model, how many tasks and the running task's step", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date(NOW))
+  await open(page, {}, composer({ status: "busy" }))
+  await expect(page.locator('[data-vxs-composer="work"]')).toHaveText(
+    "1m 12s · Codium · 1 running task · Double-checking 1 finding",
+  )
+  // A queued helper is not a running task, but "Stop including helpers" stops it too: the menu counts 2.
+  await page.locator('[data-vxs-composer="box"] [data-action="prompt-stop-menu"]').click()
+  const count = page
+    .getByRole("menu", { name: "Choose what to stop", exact: true })
+    .getByRole("menuitem", { name: /^Stop including helpers/ })
+    .locator('[data-part="meta"]')
+  await expect(count).toHaveText("2")
+  expect(await count.evaluate((el) => getComputedStyle(el).fontVariantNumeric)).toBe("tabular-nums")
+})
+
+test("flag on: a command ask takes the focus when it appears and the editor has it again once answered", async ({
+  page,
+}) => {
+  const setup = composer({ status: "busy", permission: true })
+  const asks = setup.mock.permissions as { id: string; sessionID: string }[]
+  const ask = asks.find((item) => item.sessionID === setup.sessionID)!
+  const events = setup.mock.events
+  let answered = false
+  setup.mock.permissions = () => (answered ? asks.filter((item) => item !== ask) : asks)
+  setup.mock.events = () => [
+    ...(events?.() ?? []),
+    ...(answered
+      ? [
+          {
+            directory: setup.directory,
+            payload: { type: "permission.replied", properties: { sessionID: ask.sessionID, requestID: ask.id } },
+          },
+        ]
+      : []),
+  ]
+  await open(page, {}, setup)
+  const dock = page.getByRole("region", { name: "Permission required" })
+  await expect(dock).toBeVisible()
+  await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Tab")
+  await expect(dock.getByRole("button", { name: "Allow once" })).toBeFocused()
+  const reply = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname.endsWith(`/permissions/${ask.id}`),
+  )
+  await page.keyboard.press("Enter")
+  expect((await reply).postDataJSON()).toEqual({ response: "once" })
+  answered = true
+  await expect(dock).toHaveCount(0)
+  await expect(page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')).toBeFocused()
+})
+
+test("flag on: a message sent while an ask is open waits in the follow-up queue above the box", async ({ page }) => {
+  await open(page, {}, composer({ status: "busy", permission: true }))
+  const box = page.locator('[data-vxs-composer="box"]')
+  const editor = box.locator('[data-component="prompt-input"]')
+  await editor.click()
+  await page.keyboard.type("While you wait, check the labels too")
+  await page.keyboard.press("Enter")
+  const queue = page.getByRole("region", { name: "Follow-up queue" })
+  await expect(queue).toBeVisible()
+  await expect(queue.locator('[data-slot="row"]')).toHaveCount(1)
+  await expect(queue.locator('[data-slot="text"]')).toHaveText("While you wait, check the labels too")
+  await expect(queue.getByRole("button", { name: "Steer" })).toHaveAttribute(
+    "title",
+    "Send now and steer the current turn",
+  )
+  // One hairline box of 36 px rows, 8 px above the composer box and under the ask.
+  const place = await queue.evaluate((el) => {
+    const own = el.getBoundingClientRect()
+    const below = document.querySelector('[data-vxs-composer="box"]')!.getBoundingClientRect()
+    const ask = document.querySelector('[data-vxs-composer="permission"]')!.getBoundingClientRect()
+    return {
+      gap: below.top - own.bottom,
+      above: own.top - ask.bottom,
+      width: own.width - below.width,
+      row: el.querySelector('[data-slot="row"]')!.getBoundingClientRect().height,
+    }
+  })
+  expect(place).toEqual({ gap: 8, above: 8, width: 0, row: 36 })
+  await queue.getByRole("button", { name: "Remove from queue" }).click()
+  await expect(queue).toHaveCount(0)
+})
+
+test("flag on: an attached picture is a 48 px tile with its name and its own Remove", async ({ page }) => {
+  await open(page)
+  const box = page.locator('[data-vxs-composer="box"]')
+  await box.locator('input[type="file"]').setInputFiles({
+    name: "panel.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  })
+  const tile = box.locator('[data-slot="tile"]')
+  await expect(tile).toHaveCount(1)
+  await expect(tile.getByRole("img", { name: "panel.png" })).toBeVisible()
+  await expect(tile.locator('[data-slot="name"]')).toHaveText("panel.png")
+  expect(await tile.evaluate((el) => [el.getBoundingClientRect().width, el.getBoundingClientRect().height])).toEqual([
+    48, 48,
+  ])
+  // A file alone can be sent, and the hint stays until something is typed.
+  await expect(box.locator('[data-action="prompt-submit"]')).toBeEnabled()
+  await expect(box.locator('[data-component="session-composer-text"]')).toBeVisible()
+  const remove = tile.getByRole("button", { name: "Remove panel.png" })
+  await remove.focus()
+  await page.keyboard.press("Enter")
+  await expect(tile).toHaveCount(0)
+  await expect(box.locator('[data-action="prompt-submit"]')).toBeDisabled()
+})
+
+test("flag on: Deep research puts its Depth and Sources chips in the box, each a menu", async ({ page }) => {
+  await open(page)
+  const box = page.locator('[data-vxs-composer="box"]')
+  await page.locator('[data-component="vxs-chip-row"] [data-action="prompt-execution-mode"]').click()
+  await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
+  const chips = box.getByRole("group", { name: "Deep research options" })
+  await expect(chips).toBeVisible()
+  const depth = chips.getByRole("button", { name: /^Depth/ })
+  const sources = chips.getByRole("button", { name: /^Sources/ })
+  await expect(sources).toBeVisible()
+  expect(await depth.evaluate((el) => el.getBoundingClientRect().height)).toBe(22)
+  await depth.focus()
+  await page.keyboard.press("Enter")
+  const menu = page.getByRole("menu", { name: "Research depth", exact: true })
+  await expect(menu).toBeVisible()
+  const checked = menu.getByRole("menuitemradio", { checked: true })
+  await expect(checked).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await expect(depth).toBeFocused()
 })

@@ -8,7 +8,7 @@
 // differs.
 
 import { cloudHost } from "./More"
-import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
+import { SIDEBAR_KEY, type Action, type BoardStates, type StatePatch } from "./types"
 
 const TWEAKS_KEY = "vector.signature.tweaks.v1"
 // The frame's stores (U07, signature/frame/stores.tsx): Persist.global keys, which the web build keeps in localStorage
@@ -69,8 +69,15 @@ const states: BoardStates = {
   tweaks: {
     view: {
       session: {},
-      running: { scenarioOptions: { status: "busy" } },
-      permission: { scenarioOptions: { status: "busy", permission: true } },
+      // U12: while the agent works the composer's own data is added (signature-scenarios/composer.ts): the turn's
+      // start, the running task's step and a queued helper, as the board's work line and stop menu write them.
+      running: { scenario: "composer", scenarioOptions: { status: "busy" } },
+      // The dock takes focus when it appears (FRAME 7.1.2, "not drawn"): a click on its title puts the ring away.
+      permission: {
+        scenario: "composer",
+        scenarioOptions: { status: "busy", permission: true },
+        actions: [{ do: "click", selector: '[data-vxs-composer="permission"] [data-slot="title"]' }],
+      },
       new: { route: "new-session" },
     },
     sidebar: {
@@ -109,6 +116,25 @@ const states: BoardStates = {
     { view: "new", sidebar: "hidden" },
     // The pressed toolbar button follows `active` while the agent works.
     { view: "running", active: "neutral" },
+  ],
+}
+
+// U12: the two composer surfaces that only an action opens. The board has no tweak for either, and signature-run
+// shoots the board by its tweaks alone, so these are not tweak values: a tool that presses the same things on the
+// board (type "/" in `#vx-prompt`, press "Choose what to stop") runs these on the app and compares the two.
+export const composer: Record<"slash" | "stop", Action[]> = {
+  // The "/" popover: type "/" in the editor.
+  slash: [
+    { do: "click", selector: '[data-component="prompt-input"]' },
+    { do: "type", selector: '[data-component="prompt-input"]', text: "/" },
+    { do: "wait", selector: '[data-vxs-composer="popover"]' },
+  ],
+  // The stop menu, on view=running or view=permission: the chevron beside Stop, then the pointer off it (the board
+  // draws the open button's fill, which its hover fill would cover).
+  stop: [
+    { do: "click", selector: '[data-action="prompt-stop-menu"]' },
+    { do: "wait", selector: '[data-vxs-composer="stop"]' },
+    { do: "hover", selector: '[data-component="prompt-input"]' },
   ],
 }
 
