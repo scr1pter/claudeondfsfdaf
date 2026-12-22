@@ -615,7 +615,7 @@ export const restore = Effect.fnUntraced(function* (
       at: input.at,
       action: "rollback",
       actor: input.actor,
-      detail: { version: source.version, previousVersion: skill.version },
+      detail: { version: source.version, previousVersion: skill.version, newVersion: version },
     })
     .run()
   return version
