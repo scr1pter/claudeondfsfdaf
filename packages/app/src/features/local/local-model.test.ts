@@ -19,6 +19,7 @@ import {
   LOOSENING,
   NOT_COVERED,
   NOT_ENCRYPTED,
+  NOT_LOGGED,
   NO_VISION,
   OFF_STATE,
   PROGRAMS,
@@ -38,7 +39,9 @@ import {
   exportName,
   identityChanged,
   logDescription,
+  logEmpty,
   logRows,
+  logSettings,
   modelFacts,
   notCovered,
   offInLocal,
@@ -553,6 +556,153 @@ describe("the network log", () => {
     expect(ids({ result: "all", text: "CDN.EXAMPLE" })).toEqual(["e3"])
   })
 
+  test("shows no sign of zero data retention in a log Vector Local alone kept", () => {
+    expect(logSettings(events)).toEqual(["local"])
+    const rows = logRows(events, { filter: { result: "all", text: "" }, sources })
+    expect(rows.every((row) => !row.also && !row.task && row.decidedBy === "Vector Local")).toBe(true)
+  })
+
+  test("with zero data retention on, says what each model call was for, whose it was and which setting decided", () => {
+    const agreement = {
+      decision: "allow",
+      rule: "agreement",
+      reason: "Your agreement with Anthropic covers this.",
+    } as const
+    const zdr = [
+      event({
+        id: "z1",
+        time: 1_000,
+        source: "cloud-inference",
+        class: "internet",
+        origin: "https://api.anthropic.com",
+        rule: "zero-data-retention",
+        reason: agreement.reason,
+        zdr: agreement,
+        settings: ["zdr"],
+        provider: "Anthropic",
+        agent: "title",
+      }),
+      event({
+        id: "z2",
+        time: 2_000,
+        source: "vector-free-models",
+        class: "internet",
+        origin: "https://vectordev.ai",
+        decision: "block",
+        rule: "zero-data-retention",
+        reason: "Free models may keep or train on what they are sent.",
+        zdr: {
+          decision: "block",
+          rule: "refused",
+          reason: "Free models may keep or train on what they are sent.",
+          refusal: "free-model",
+        },
+        settings: ["local", "zdr"],
+        provider: "Vector",
+        agent: "build",
+      }),
+      event({
+        id: "z3",
+        time: 3_000,
+        source: "share",
+        purpose: "share",
+        class: "internet",
+        origin: "https://vectordev.ai",
+        decision: "block",
+        rule: "vector-service",
+        reason: "Vector Local blocks requests to Vector's own services unless you allow one.",
+        zdr: { decision: "allow", rule: "not-a-model-call", reason: "This isn't a model call." },
+        settings: ["local", "zdr"],
+      }),
+      event({
+        id: "z4",
+        time: 4_000,
+        zdr: { decision: "allow", rule: "this-computer", reason: "This model server runs on this computer." },
+        settings: ["local", "zdr"],
+      }),
+      event({
+        id: "z5",
+        time: 5_000,
+        source: "webfetch",
+        purpose: "web-page",
+        class: "internet",
+        origin: "unknown",
+        decision: "block",
+        rule: "zero-data-retention",
+        reason: "Agents can't use the web.",
+        zdr: { decision: "block", rule: "refused", reason: "Agents can't use the web." },
+        settings: ["zdr"],
+      }),
+      event({
+        id: "z6",
+        time: 6_000,
+        source: "research-browser",
+        purpose: "browser",
+        class: "internet",
+        origin: "https://example.org",
+        decision: "block",
+        rule: "window-rule",
+        reason: "The window's own rule stopped it.",
+        zdr: { decision: "allow", rule: "web-allowed", reason: "You let agents use the web." },
+        settings: ["zdr"],
+      }),
+      event({
+        id: "z7",
+        time: 7_000,
+        class: "this-computer",
+        rule: "zero-data-retention",
+        reason: "This model server runs on this computer.",
+        zdr: { decision: "allow", rule: "this-computer", reason: "This model server runs on this computer." },
+        settings: ["zdr"],
+        agent: "summary",
+      }),
+    ]
+    expect(logSettings(zdr)).toEqual(["local", "zdr"])
+    expect(logSettings(zdr.slice(0, 1))).toEqual(["zdr"])
+    const rows = Object.fromEntries(
+      logRows(zdr, { filter: { result: "all", text: "" }, sources }).map((row) => [row.id, row]),
+    )
+    expect(rows.z1).toMatchObject({
+      what: "Cloud AI services",
+      task: "Conversation title",
+      host: "api.anthropic.com",
+      where: "Anthropic · Internet",
+      reason: "Your agreement with Anthropic covers this.",
+      decidedBy: "Zero data retention",
+    })
+    expect(rows.z1!.also).toBeUndefined()
+    expect(rows.z2).toMatchObject({ result: "Blocked", task: "Agent: build", decidedBy: "Zero data retention" })
+    expect(rows.z3).toMatchObject({ result: "Blocked", decidedBy: "Vector Local" })
+    expect(rows.z3!.also).toBeUndefined()
+    expect(rows.z4).toMatchObject({
+      decidedBy: "Vector Local, Zero data retention",
+      also: "Zero data retention: This model server runs on this computer.",
+    })
+    expect(rows.z5).toMatchObject({ host: "Not known", where: "" })
+    expect(rows.z6!.decidedBy).toBe("Vector")
+    // There is no list with Vector Local off, so the server is named by where it runs.
+    expect(rows.z4!.what).toBe("Model servers on your list")
+    expect(rows.z7).toMatchObject({ what: "Model servers on this computer", task: "Conversation summary" })
+
+    const ids = (filter: Parameters<typeof logRows>[1]["filter"]) =>
+      logRows(zdr, { filter, sources }).map((row) => row.id)
+    expect(ids({ result: "all", text: "", setting: "local" })).toEqual(["z4", "z3"])
+    expect(ids({ result: "all", text: "", setting: "zdr" })).toEqual(["z7", "z5", "z4", "z2", "z1"])
+    expect(ids({ result: "blocked", text: "", setting: "zdr" })).toEqual(["z5", "z2"])
+    expect(ids({ result: "all", text: "conversation title" })).toEqual(["z1"])
+    expect(ids({ result: "all", text: "anthropic" })).toEqual(["z1"])
+  })
+
+  test("names the settings the log was kept for, and what it cannot list", () => {
+    expect(logDescription(30, ["zdr"])).toBe(
+      "The latest 2,000 requests Vector decided while zero data retention was on: where each went or would have gone, never what it said. Export includes every request kept on this computer. Kept for 30 days on this computer.",
+    )
+    expect(logDescription(7, ["local", "zdr"])).toContain("while Vector Local or zero data retention was on")
+    expect(logEmpty()).toBe("Nothing yet. The log records requests while Vector Local is on.")
+    expect(logEmpty(["zdr"])).toBe("Nothing yet. The log records requests while zero data retention is on.")
+    expect(NOT_LOGGED).toContain("Vector doesn't see those, so they aren't listed here.")
+  })
+
   test("exports under a dated name", () => {
     expect(exportName("csv", Date.UTC(2026, 9, 23))).toBe("vector-network-log-2026-10-23.csv")
     expect(exportName("jsonl", Date.UTC(2026, 9, 23))).toBe("vector-network-log-2026-10-23.jsonl")
@@ -708,6 +858,7 @@ describe("copy", () => {
     LOOSENING,
     NOT_COVERED,
     NOT_ENCRYPTED,
+    NOT_LOGGED,
     NO_VISION,
     OFF_STATE,
     PROGRAMS,

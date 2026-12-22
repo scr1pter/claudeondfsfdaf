@@ -2463,7 +2463,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => void openZdrSettings()}
+                      reader={zdr}
+                      sessionID={props.controls.session.id}
+                      sessionTitle={sessionTitle}
+                      onSettings={() => void openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -2893,7 +2896,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => void openZdrSettings()}
+                          reader={zdr}
+                          sessionID={props.controls.session.id}
+                          sessionTitle={sessionTitle}
+                          onSettings={() => void openZdrSettings()}
                         />
                       </Show>
                     </Show>

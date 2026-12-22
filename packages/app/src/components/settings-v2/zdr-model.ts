@@ -1,6 +1,7 @@
-import type { ZdrAttestation, ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
+import type { EgressEvent, ZdrAttestation, ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { FREE_MODELS_DATA_POLICY } from "@vectordevai/core/free-model-choice"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import { count, retention } from "@/features/local/local-model"
 
 // Settings › Zero data retention, the agreement dialog, the model picker's "Not zero data retention" group and the
 // composer's chip and banner, as data. The engine decides every model (GET /zdr); nothing here decides a route, so a
@@ -33,6 +34,7 @@ export const STICKY = {
   label: "Zero data retention",
   title: "This conversation started under zero data retention and stays under it.",
 }
+export const LOG_CARD = "Network log"
 export const TAG: Record<ZdrModel["status"], string> = {
   ready: "Ready",
   "needs-agreement": "Needs your agreement",
@@ -45,6 +47,20 @@ export function preview(status: Pick<ZdrStatus, "models">) {
   const ready = status.models.filter((model) => model.status === "ready").length
   if (ready === 0) return "No models are ready yet. Add an agreement below, or run a model on this computer."
   return `Keeps ${ready} of ${status.models.length} models. The rest are hidden from the model picker while this is on.`
+}
+
+/** What Settings says about the network log, which Vector Local keeps too. */
+export function logCardText(days: number) {
+  return `What Vector sent and what was refused: where each request went and why, never what it said. ${retention(days)} The log records while zero data retention is on. It doesn't list connections that commands, MCP servers and other programs on this computer make themselves.`
+}
+
+/** The chip's counts: a session's, with its subagents and helpers, or this Vector's. Undefined when they can't be read. */
+export function logCounts(events: readonly Pick<EgressEvent, "decision">[] | undefined, session: boolean) {
+  if (!events) return "Vector could not read the network log."
+  const whose = session ? "This session, with its subagents and helpers" : "This Vector"
+  if (events.length === 0) return `${whose}: no requests yet.`
+  const sent = events.filter((event) => event.decision === "allow").length
+  return `${whose}: ${count(sent, "request")} sent, ${events.length - sent} not sent.`
 }
 
 /** The card offering to copy the review settings' agreements, or nothing when there are none to copy. */
