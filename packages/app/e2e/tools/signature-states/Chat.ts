@@ -56,7 +56,7 @@ const states: BoardStates = {
   },
   base: {
     route: "session",
-    // base.ts plus the header's data (branch, changed files, Codium usage, the Live items): signature-scenarios/header.ts.
+    // base.ts plus the header's data (branch, changed files, Codium usage): signature-scenarios/header.ts.
     scenario: "header",
     // The Chat board draws its sidebar `flex: 1 1 264px` with no min-width, so the Live rows' nowrap titles widen it to
     // 383 px (measured in the rendered board; More and Simulator use a fixed 264). The app's default stays 264 (plan
@@ -83,11 +83,9 @@ const states: BoardStates = {
     sidebar: {
       expanded: {},
       // Sidebar store (frame/sidebar-store.ts): "expanded", "rail" or "hidden".
-      // The rail's tiles come from the tree's data (U09): signature-scenarios/sidebar.ts on top of the header's. That
-      // file leaves out the two sessions header.ts stands in for the review and the cloud run (they are no rows of
-      // this Mac's tree: five tiles, as on the board); the sample gives both to the Live count (the badge reads four)
-      // and the cloud run to the Cloud computer. The header's own Live source knows sessions only, so its pill counts
-      // two fewer running here than the board until it reads data/live-items.ts.
+      // The rail's tiles come from the tree's data (U09): signature-scenarios/sidebar.ts on top of the header's. The
+      // review and the cloud run are no sessions of this Mac (five tiles, as on the board); the sample gives both to
+      // the Live count (the badge and the header's pill read one list) and the cloud run to the Cloud computer.
       rail: {
         scenario: "sidebar",
         scenarioOptions: { header: true },

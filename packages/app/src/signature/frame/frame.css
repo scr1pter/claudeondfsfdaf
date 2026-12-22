@@ -107,11 +107,16 @@ html[data-shell="signature"] [data-vxs-header] button {
   app-region: no-drag;
 }
 
-html[data-shell="signature"] [data-vxs-part="header-sidebar-group"] {
+/*
+ * Hidden sidebar: the room of the frame's three 28 px buttons (hidden-chrome.tsx, sidebar/tree/tree.css). On the
+ * desktop app it is cut out of the header's drag region too, so the buttons over it take their clicks.
+ */
+html[data-shell="signature"] [data-vxs-part="header-sidebar-room"] {
   flex: none;
-  display: flex;
-  align-items: center;
+  width: 84px;
+  height: 28px;
   margin-right: 8px;
+  app-region: no-drag;
 }
 
 html[data-shell="signature"] [data-vxs-part="header-title-group"] {

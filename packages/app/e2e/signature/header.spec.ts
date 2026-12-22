@@ -8,6 +8,14 @@ import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/s
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
+// The board's two Live items that are no sessions of this server: the dev sample gives them (signature/data/sample.ts).
+const SAMPLE_KEY = "vector.signature.sample.v1"
+const LIVE_SAMPLE = JSON.stringify({
+  live: [
+    { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
+    { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
+  ],
+})
 
 async function open(
   page: Page,
@@ -185,7 +193,8 @@ test("flag on: the branch chip opens Switch branch with the search field focused
 })
 
 test("flag on, rail: the Live pill opens its list from the keyboard, needs-you first", async ({ page }) => {
-  await open(page, { mode: "rail" })
+  const setup = scenario()
+  await open(page, { mode: "rail", setup: { ...setup, storage: { ...setup.storage, [SAMPLE_KEY]: LIVE_SAMPLE } } })
   const pill = page.locator('[data-vxs-part="live-pill"]')
   await expect(pill).toHaveAttribute("aria-label", "Live: 1 needs you, 3 running")
   await pill.focus()
@@ -202,9 +211,20 @@ test("flag on, rail: the Live pill opens its list from the keyboard, needs-you f
   await expect(pill).toBeFocused()
 })
 
-test("flag on, hidden: Show sidebar, Back and Forward lead row 1 with the sidebar's drawings", async ({ page }) => {
+test("flag on, hidden: Show sidebar, Back and Forward sit in row 1's room with the sidebar's drawings", async ({
+  page,
+}) => {
   await open(page, { mode: "hidden" })
-  const group = page.locator('[data-vxs-header] [data-vxs-part="header-sidebar-group"]')
+  // The frame draws the one set (frame/hidden-chrome.tsx); the header keeps its room and has no buttons of its own.
+  const group = page.locator('[data-vxs-part="hidden-chrome"]')
+  await expect(page.getByRole("button", { name: /^(Show sidebar|Back|Forward)$/ })).toHaveCount(3)
+  const rect = (selector: string) =>
+    page.locator(selector).evaluate((node) => {
+      const { x, y, width, height } = node.getBoundingClientRect()
+      return { x, y, width, height }
+    })
+  expect(await rect('[data-vxs-part="hidden-chrome"]')).toEqual({ x: 78, y: 8, width: 84, height: 28 })
+  expect(await rect('[data-vxs-part="header-sidebar-room"]')).toEqual({ x: 78, y: 8, width: 84, height: 28 })
   const button = (name: string) => group.getByRole("button", { name })
   expect(
     await group
