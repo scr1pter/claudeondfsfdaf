@@ -10,6 +10,7 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import baseScenario, { minutes, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
 import { withHeader } from "./header"
 import { withPanels } from "./panels"
+import { SIM_ID, SIM_TITLE, withSimulator } from "./simulator"
 
 type Options = ScenarioOptions & {
   /** Also the header's data (Chat board states). */
@@ -36,12 +37,6 @@ const data = (route: Route) =>
   route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
 
 export const PINNED_ID = "ses_older_0"
-export const SIM_ID = "ses_sim"
-
-// header.ts lists the board's review and cloud run as two sessions of the open repository, because the header's own
-// Live source knows sessions only. In the sidebar they are not rows of this Mac's vector repository: the review is no
-// session of the tree at all and the run belongs to the Cloud computer, so both come from the sample instead.
-const STAND_INS = ["ses_review_scope", "ses_run_cloud"]
 
 /** Minutes since each vector session was started. The tree lists a repository's sessions newest first. */
 const STARTED: Record<string, number> = {
@@ -76,11 +71,13 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
       slug: "sim",
       projectID: open.id,
       directory: open.directory,
-      title: "Check Remote’s Sessions screen on iPhone",
+      title: SIM_TITLE,
       version: "dev",
+      // simulator.ts already has this session, with its usage; the tree adds when it was started.
+      ...inner.mock.sessions.find((row) => row.id === SIM_ID),
       time: { created: minutes(61), updated: minutes(sim && busy ? 1 : 60) },
     },
-    ...inner.mock.sessions.filter((row) => !STAND_INS.includes(row.id)),
+    ...inner.mock.sessions.filter((row) => row.id !== SIM_ID),
   ]
   const sessions = rows.map((row) => ({
     ...row,
@@ -93,11 +90,10 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
   const started = sessions
     .filter((row) => row.parentID)
     .map((info) => ({ directory: info.directory, payload: { type: "session.created", properties: { info } } }))
-  // Which sessions work: the base's without the stand-ins, and with `open: "sim"` the simulator session in place of
-  // the Warn session.
+  // Which sessions work: the base's, and with `open: "sim"` the simulator session in place of the Warn session.
   const working = Object.fromEntries(
     Object.entries((inner.mock.sessionStatus ?? {}) as Record<string, unknown>).filter(
-      ([id]) => !STAND_INS.includes(id) && !(sim && id === WARN_ID),
+      ([id]) => !(sim && id === WARN_ID),
     ),
   )
 
@@ -126,7 +122,11 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
       }),
       // The repository was asked about once and left as it is, so the question does not open on its own.
       ...(options.trusted === false
-        ? { "vector.global.dat:project-trust": JSON.stringify({ answers: { [`local\u0000${open.directory}`]: "dismissed" } }) }
+        ? {
+            "vector.global.dat:project-trust": JSON.stringify({
+              answers: { [`local\u0000${open.directory}`]: "dismissed" },
+            }),
+          }
         : {}),
     },
     setup: async (page, baseURL) => {
@@ -150,7 +150,9 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
         sandboxes: [],
         ...(item === open ? { commands: { start: "bun install" } } : {}),
       })
-      await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, projects.map(record)) : route.fallback()))
+      await page.route(/\/project(?:\?|$)/, (route) =>
+        data(route) ? json(route, projects.map(record)) : route.fallback(),
+      )
       await page.route(/\/project\/current(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()
         const directory = new URL(route.request().url()).searchParams.get("directory")
@@ -184,7 +186,11 @@ export function withSidebar(inner: Scenario, options: Options = {}): Scenario {
 
 export default function scenario(options: Options = {}): Scenario {
   const base = baseScenario(options)
-  if (options.panels) return withSidebar(withPanels(withHeader(base, options)), options)
+  if (options.panels) {
+    const panels = withPanels(withHeader(base, options))
+    // The simulator session brings its own transcript, a clean checkout on main and no task (simulator.ts).
+    return withSidebar(options.open === "sim" ? withSimulator(panels, options) : panels, options)
+  }
   if (options.header) return withSidebar(withHeader(base, options), options)
   return withSidebar(base, options)
 }

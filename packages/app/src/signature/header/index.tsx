@@ -1,16 +1,12 @@
-// Header row 1 (FRAME 4): 44 tall, left padding 20 / 26 / 78 by sidebar mode, the Show sidebar group when the sidebar
-// is hidden (3.11), then the route's own parts. A session draws its title, chips and toolbar (row1.tsx); New session
-// and places draw a plain title. The Live pill sits before the toolbar whenever the sidebar is not expanded.
-// session.tsx, new-session.tsx and home.tsx render <SignatureHeader/>; row 2 lives in the transcript (row2.tsx).
-import { useLocation } from "@solidjs/router"
-import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
-import { createEffect, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
+// Header row 1 (FRAME 4): 44 tall, left padding 20 / 26 / 78 by sidebar mode, the room of the frame's Show sidebar,
+// Back and Forward while the sidebar is hidden (3.11; frame/hidden-chrome.tsx draws them), then the route's own parts.
+// A session draws its title, chips and toolbar (row1.tsx); New session and places draw a plain title. The Live pill
+// sits before the toolbar whenever the sidebar is not expanded. session.tsx, new-session.tsx and home.tsx render
+// <SignatureHeader/>; row 2 lives in the transcript (row2.tsx).
+import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useFrameContext } from "../frame/frame-context"
 import { headerPaddingLeft } from "../frame/sidebar-store"
-import { BackGlyph, ForwardGlyph, HideSidebarGlyph } from "../sidebar/glyphs"
-import { shortcut } from "../sidebar/keys"
-import { canBack, canForward, followHistory, historyBack, historyForward } from "../sidebar/top/history"
 import { LivePill } from "./live-popover"
 import { SessionTitle, SessionTools } from "./row1"
 
@@ -26,17 +22,7 @@ export function SignatureHeader(props: SignatureHeaderProps) {
   let ref: HTMLElement | undefined
   let scroller: HTMLElement | undefined
   const ctx = useFrameContext()
-  const location = useLocation()
   const [state, setState] = createStore({ scrolled: false })
-
-  // The hidden sidebar takes its chrome row, and the row's history follower, off the page: the group below is the
-  // same three buttons (FRAME 3.11), so it follows history in the row's place and Forward stays dimmed until there
-  // is somewhere to go. One follower at a time: the row follows while the sidebar is expanded.
-  createEffect(() => {
-    if (ctx.sidebar.mode() !== "hidden") return
-    const current = `${location.pathname}${location.search}${location.hash}`
-    untrack(() => followHistory(current))
-  })
 
   // The hairline under row 1 appears once the transcript has scrolled (FRAME 4.1). Scroll events do not bubble, so
   // this listens in the capture phase and only reads the scroller that holds row 2.
@@ -72,34 +58,7 @@ export function SignatureHeader(props: SignatureHeaderProps) {
       style={{ "padding-left": `${headerPaddingLeft(ctx.sidebar.mode())}px` }}
     >
       <Show when={ctx.sidebar.mode() === "hidden"}>
-        <div data-vxs-part="header-sidebar-group">
-          <VxsIconButton
-            size={28}
-            label={ctx.t("vxs.frame.sidebar.show")}
-            title={`${ctx.t("vxs.frame.sidebar.show")}  ${shortcut(ctx, "⌘B", "Ctrl+B")}`}
-            onClick={() => ctx.sidebar.toggle()}
-          >
-            <HideSidebarGlyph />
-          </VxsIconButton>
-          <VxsIconButton
-            size={28}
-            label={ctx.t("vxs.frame.back")}
-            title={`${ctx.t("vxs.frame.back")}  ${shortcut(ctx, "⌘[", "Ctrl+[")}`}
-            disabled={!canBack()}
-            onClick={() => historyBack(ctx.trigger)}
-          >
-            <BackGlyph />
-          </VxsIconButton>
-          <VxsIconButton
-            size={28}
-            label={ctx.t("vxs.frame.forward")}
-            title={`${ctx.t("vxs.frame.forward")}  ${shortcut(ctx, "⌘]", "Ctrl+]")}`}
-            disabled={!canForward()}
-            onClick={() => historyForward(ctx.trigger)}
-          >
-            <ForwardGlyph />
-          </VxsIconButton>
-        </div>
+        <span data-vxs-part="header-sidebar-room" />
       </Show>
       <Show
         when={props.kind === "session"}

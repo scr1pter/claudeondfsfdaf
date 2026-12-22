@@ -9,8 +9,10 @@
 //
 // The header (U10B) is checked here on a board that draws the Panels button: the session is the board's own
 // (signature-scenarios/simulator.ts: its title, `main`, at work, no changed file and no background task), so row 1's
-// title and its four tools sit where the board draws them, with Panels lit and Changes not.
+// title and its four tools sit where the board draws them, with Panels lit and Changes not. The tree (U09) lists the
+// same session among the other repositories' and the Cloud computer's.
 
+import { cloudHost } from "./More"
 import { SIDEBAR_KEY, type BoardStates } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
@@ -21,6 +23,7 @@ const sample = JSON.stringify({
     { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
     { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
   ],
+  tree: { hosts: [cloudHost] },
 })
 
 const states: BoardStates = {
@@ -29,9 +32,10 @@ const states: BoardStates = {
   defaults: { state: "driving", logs: "false" },
   base: {
     route: "session",
-    scenario: "simulator",
+    // The tree's data (signature-scenarios/sidebar.ts) around the board's own session (simulator.ts).
+    scenario: "sidebar",
     // The board's agent is at work (status "Working", Stop).
-    scenarioOptions: { status: "busy" },
+    scenarioOptions: { status: "busy", panels: true, open: "sim" },
     // This board draws a fixed 264 px sidebar.
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 264 }), [SAMPLE_KEY]: sample },
     // The Panels menu opens the stand-in pane beside the chat.

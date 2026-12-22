@@ -364,7 +364,9 @@ html[data-shell="signature"] [data-component="vxs-tree-row"][data-lines="2"] {
   min-height: 44px;
 }
 
-html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="compact"] [data-component="vxs-tree-row"] {
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="compact"]
+  [data-component="vxs-tree-row"] {
   min-height: 26px;
   padding-top: 4px;
   padding-bottom: 4px;
@@ -376,7 +378,9 @@ html[data-shell="signature"]
   min-height: 40px;
 }
 
-html[data-shell="signature"] [data-vxs-part="sidebar-scroller"][data-density="comfortable"] [data-component="vxs-tree-row"] {
+html[data-shell="signature"]
+  [data-vxs-part="sidebar-scroller"][data-density="comfortable"]
+  [data-component="vxs-tree-row"] {
   min-height: 32px;
   padding-top: 7px;
   padding-bottom: 7px;
@@ -611,7 +615,10 @@ html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-count"
   color: var(--vxs-running);
 }
 
-html[data-shell="signature"] [data-vxs-sidebar-menu] [data-vxs-part="menu-count"][data-kind="needs"] [data-slot="mark"] {
+html[data-shell="signature"]
+  [data-vxs-sidebar-menu]
+  [data-vxs-part="menu-count"][data-kind="needs"]
+  [data-slot="mark"] {
   color: var(--vxs-needs);
 }
 
@@ -831,7 +838,7 @@ html[data-shell="signature"] [data-vxs-part="rail-fill"] {
 /*
  * Hidden sidebar (FRAME 3.11): Show sidebar, Back and Forward at the window's top left, where the header keeps 78 px
  * for the traffic lights and then the room of three 28 px buttons. The frame draws them, so they are there on every
- * route; the header's own group (header/index.tsx) keeps its room and draws nothing, so there is one set of controls.
+ * route; the header (header/index.tsx) only keeps their room, so there is one set of controls.
  * They sit on the sidebar's layer (50): over the header (20), under dialogs, tooltips (70) and toasts (60).
  */
 html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
@@ -842,10 +849,6 @@ html[data-shell="signature"] [data-vxs-part="hidden-chrome"] {
   display: flex;
   align-items: center;
   app-region: no-drag;
-}
-
-html[data-shell="signature"] [data-vxs-part="header-sidebar-group"] {
-  visibility: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {
