@@ -4812,6 +4812,7 @@ noLLMServer.instance(
       ])
       expect(yield* sessions.messages({ sessionID: session.id })).toHaveLength(1)
     }),
+  { trusted: true, config: cfg },
   30_000,
 )
 
