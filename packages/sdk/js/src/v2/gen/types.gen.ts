@@ -3626,6 +3626,8 @@ export type LocalConfirmError = {
   }
 }
 
+export type EgressSetting = "local" | "zdr"
+
 export type EgressClass = "this-computer" | "your-network" | "listed" | "internet"
 
 export type EgressDecision = "allow" | "ask" | "block"
@@ -3655,11 +3657,29 @@ export type EgressRule =
   | "web-port"
   | "proxy-environment"
   | "window-rule"
+  | "zero-data-retention"
 
 export type EgressCarried = {
   personal: number
   documents: number
   repository: number
+}
+
+export type EgressZdrRule =
+  | "agreement"
+  | "this-computer"
+  | "refused"
+  | "web-allowed"
+  | "not-a-model-call"
+  | "unchecked"
+  | "unlabelled"
+
+export type EgressZdr = {
+  decision: "allow" | "block"
+  rule: EgressZdrRule
+  reason: string
+  refusal?: string
+  agreement?: string
 }
 
 export type EgressEvent = {
@@ -3681,6 +3701,10 @@ export type EgressEvent = {
   carried: EgressCarried
   frame?: string
   resource?: "page" | "subresource"
+  zdr?: EgressZdr
+  settings?: Array<EgressSetting>
+  provider?: string
+  agent?: string
 }
 
 export type EgressSummary = {
@@ -5718,6 +5742,11 @@ export type ZdrStatus = {
     attested: Array<string | ZdrAttestation>
   }
   models: Array<ZdrModel>
+  log: {
+    directory: string
+    retain_days: number
+    problem?: string
+  }
 }
 
 export type ZdrError = {
@@ -15766,6 +15795,7 @@ export type LocalEgressListData = {
     since?: number
     session?: string
     blocked?: boolean | "true" | "false"
+    setting?: EgressSetting
   }
   url: "/local/egress"
 }
@@ -15834,6 +15864,7 @@ export type LocalEgressExportData = {
     since?: number
     session?: string
     blocked?: boolean | "true" | "false"
+    setting?: EgressSetting
     format?: "jsonl" | "csv"
   }
   url: "/local/egress/export"

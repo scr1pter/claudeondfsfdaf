@@ -7961,6 +7961,14 @@
               ]
             },
             "required": false
+          },
+          {
+            "name": "setting",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EgressSetting"
+            },
+            "required": false
           }
         ],
         "responses": {
@@ -7999,7 +8007,7 @@
             }
           }
         },
-        "description": "The last 2,000 requests Vector decided while Vector Local was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule. Never a path, a query, a header or a body.",
+        "description": "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body.",
         "summary": "List what Vector sent",
         "x-codeSamples": [
           {
@@ -8141,7 +8149,7 @@
             }
           }
         },
-        "description": "Model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
+        "description": "While Vector Local is on: model calls by origin, pages read and the other hosts they loaded, searches, the memory requests carried, and blocked requests by source. A session's counters include its subagents and helpers.",
         "summary": "Summarize what Vector sent",
         "x-codeSamples": [
           {
@@ -8202,6 +8210,14 @@
                   "enum": ["true", "false"]
                 }
               ]
+            },
+            "required": false
+          },
+          {
+            "name": "setting",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/EgressSetting"
             },
             "required": false
           },
@@ -8312,7 +8328,7 @@
             }
           }
         },
-        "description": "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local, added to this Vector's network log whatever this Vector's own Vector Local setting is.",
+        "description": "Requests the desktop app's own windows made or blocked, which its main process decides and records while it applies Vector Local or zero data retention, added to this Vector's network log whatever this Vector's own settings are.",
         "summary": "Add events to the network log",
         "requestBody": {
           "content": {
@@ -43493,6 +43509,10 @@
         "required": ["name", "data"],
         "additionalProperties": false
       },
+      "EgressSetting": {
+        "type": "string",
+        "enum": ["local", "zdr"]
+      },
       "EgressClass": {
         "type": "string",
         "enum": ["this-computer", "your-network", "listed", "internet"]
@@ -43527,7 +43547,8 @@
           "private-destination",
           "web-port",
           "proxy-environment",
-          "window-rule"
+          "window-rule",
+          "zero-data-retention"
         ]
       },
       "EgressCarried": {
@@ -43547,6 +43568,33 @@
           }
         },
         "required": ["personal", "documents", "repository"],
+        "additionalProperties": false
+      },
+      "EgressZdrRule": {
+        "type": "string",
+        "enum": ["agreement", "this-computer", "refused", "web-allowed", "not-a-model-call", "unchecked", "unlabelled"]
+      },
+      "EgressZdr": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": ["allow", "block"]
+          },
+          "rule": {
+            "$ref": "#/components/schemas/EgressZdrRule"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "refusal": {
+            "type": "string"
+          },
+          "agreement": {
+            "type": "string"
+          }
+        },
+        "required": ["decision", "rule", "reason"],
         "additionalProperties": false
       },
       "EgressEvent": {
@@ -43609,6 +43657,21 @@
           "resource": {
             "type": "string",
             "enum": ["page", "subresource"]
+          },
+          "zdr": {
+            "$ref": "#/components/schemas/EgressZdr"
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EgressSetting"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
           }
         },
         "required": [
@@ -49941,6 +50004,22 @@
             "items": {
               "$ref": "#/components/schemas/ZdrModel"
             }
+          },
+          "log": {
+            "type": "object",
+            "properties": {
+              "directory": {
+                "type": "string"
+              },
+              "retain_days": {
+                "type": "number"
+              },
+              "problem": {
+                "type": "string"
+              }
+            },
+            "required": ["directory", "retain_days"],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -49954,7 +50033,8 @@
           "unreadable",
           "legacy",
           "review",
-          "models"
+          "models",
+          "log"
         ],
         "additionalProperties": false
       },
