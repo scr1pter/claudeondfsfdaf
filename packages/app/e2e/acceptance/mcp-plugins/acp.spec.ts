@@ -138,17 +138,9 @@ test("an editor's MCP server is the editor session's: once the editor quits, the
   expect(starts(log).length).toBe(started)
 })
 
-// Bug: `vector acp` takes the folder's command list once per process (acp/directory.ts caches the snapshot and
-// nothing calls refresh), before session/new registers the editor's MCP servers (acp/service.ts newSession), so their
-// prompts are never offered to the editor; and a prompt whose "/name" is not in that cached list does nothing
-// (service.ts prompt returns without a turn when the command is unknown and not "compact").
-// Repro: an editor runs `vector acp`, session/new with mcpServers [{name: "editor", command: <a server with a prompt
-// "summarize">}], then session/prompt "/editor:summarize release-notes": the prompt ends with no model turn, the server
-// is never asked for the prompt, and available_commands_update never lists editor:summarize.
 test("the editor's MCP server's prompt is offered as a command, and running it sends the prompt to the model", async ({
   model,
 }) => {
-  test.fail(true, "bug: an editor's MCP prompts are never offered, and running one as /server:prompt does nothing")
   const project = await newProject("acp-mcp-prompt")
   const server = stdioServer()
   const log = server.log("prompt")

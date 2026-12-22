@@ -705,6 +705,69 @@ describe("ACP service sessions", () => {
     expect(calls).toEqual(["abort", "remove", "remove"])
   })
 
+  it("offers and runs the prompts of the MCP servers an editor gave a session", async () => {
+    const lists: unknown[] = []
+    const ran: unknown[] = []
+    const updates: SessionNotification[] = []
+    const sdk = mcpSdk((input) => ({ data: { [input.name]: { status: "connected" } } }))
+    let created = 0
+    Object.assign(sdk.session, {
+      create: () => Promise.resolve({ data: { id: `ses_${++created}` } }),
+      command: (input: unknown) => {
+        ran.push(input)
+        return Promise.resolve({
+          data: { info: assistantInfo({ input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } }) },
+        })
+      },
+    })
+    Object.assign(sdk.command, {
+      // As the engine answers: a session's own servers' prompts only when asked for that session.
+      list: (input: { sessionID?: string }) => {
+        lists.push(input)
+        return Promise.resolve({
+          data: [
+            { name: "init", description: "Set up", source: "command", template: "", hints: [] },
+            ...(input.sessionID === "ses_1"
+              ? [{ name: "editor:summarize", description: "Summarize", source: "mcp", template: "", hints: [] }]
+              : []),
+          ],
+        })
+      },
+    })
+    const service = ACPService.make({
+      sdk,
+      connection: {
+        sessionUpdate: (update: SessionNotification) => {
+          updates.push(update)
+          return Promise.resolve()
+        },
+      } as Pick<AgentSideConnection, "sessionUpdate">,
+    })
+    const offered = (sessionId: string) =>
+      updates.flatMap((item) =>
+        item.sessionId === sessionId && item.update.sessionUpdate === "available_commands_update"
+          ? [item.update.availableCommands.map((command) => command.name)]
+          : [],
+      )
+
+    const own = await Effect.runPromise(
+      service.newSession({
+        cwd: "/workspace",
+        mcpServers: [{ name: "editor", command: "node", args: ["editor.js"], env: [] }],
+      }),
+    )
+    const other = await Effect.runPromise(service.newSession({ cwd: "/workspace", mcpServers: [] }))
+    expect(lists).toEqual([{ directory: "/workspace" }, { directory: "/workspace", sessionID: "ses_1" }])
+    await Bun.sleep(5)
+    expect(offered(own.sessionId)).toEqual([["editor:summarize", "init"]])
+    expect(offered(other.sessionId)).toEqual([["init"]])
+
+    await Effect.runPromise(
+      service.prompt({ sessionId: own.sessionId, prompt: [{ type: "text", text: "/editor:summarize release-notes" }] }),
+    )
+    expect(ran).toMatchObject([{ sessionID: "ses_1", command: "editor:summarize", arguments: "release-notes" }])
+  })
+
   // The engine refuses a raw credential in an MCP header, so an editor's values travel as credentials that the config
   // only refers to.
   it("hands an editor's MCP header and environment values to the engine as credentials", async () => {

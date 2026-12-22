@@ -162,6 +162,18 @@ export function make(input: {
     return loaded
   })
 
+  // Gives a session the MCP servers its editor sent, then offers its commands, which those servers' prompts are part of.
+  const openSession = Effect.fnUntraced(function* (
+    state: ACPSession.Info,
+    snapshot: Directory.Snapshot,
+    servers: readonly McpServer[],
+  ) {
+    yield* registerMcpServers(input.sdk, registeredMcp, state.cwd, state.id, servers)
+    const own = registeredMcp.get(state.id)?.size ? yield* withMcpPrompts(input.sdk, state, snapshot) : snapshot
+    sessionSnapshots.set(state.id, own)
+    yield* sendAvailableCommands(input.connection, state.id, own)
+  })
+
   const newSession = Effect.fn("ACP.newSession")(function* (params: NewSessionRequest) {
     const started = performance.now()
     const snapshot = yield* directorySnapshot(params.cwd)
@@ -193,10 +205,7 @@ export function make(input: {
       variant,
       modeId,
     })
-    sessionSnapshots.set(state.id, snapshot)
-
-    yield* registerMcpServers(input.sdk, registeredMcp, params.cwd, state.id, params.mcpServers)
-    yield* sendAvailableCommands(input.connection, state.id, snapshot)
+    yield* openSession(state, snapshot, params.mcpServers)
 
     const response = {
       sessionId: state.id,
@@ -230,10 +239,7 @@ export function make(input: {
       variant: restored.variant ?? selectVariant(snapshot, model),
       modeId: restored.modeId ?? (snapshot.availableModes.length > 0 ? snapshot.defaultModeID : undefined),
     })
-    sessionSnapshots.set(state.id, snapshot)
-
-    yield* registerMcpServers(input.sdk, registeredMcp, params.cwd, state.id, params.mcpServers)
-    yield* sendAvailableCommands(input.connection, state.id, snapshot)
+    yield* openSession(state, snapshot, params.mcpServers)
     yield* replayMessages(events, messages)
 
     return {
@@ -315,10 +321,7 @@ export function make(input: {
       variant: restored.variant ?? selectVariant(snapshot, model),
       modeId: restored.modeId ?? (snapshot.availableModes.length > 0 ? snapshot.defaultModeID : undefined),
     })
-    sessionSnapshots.set(state.id, snapshot)
-
-    yield* registerMcpServers(input.sdk, registeredMcp, params.cwd, state.id, params.mcpServers ?? [])
-    yield* sendAvailableCommands(input.connection, state.id, snapshot)
+    yield* openSession(state, snapshot, params.mcpServers ?? [])
 
     return {
       configOptions: configOptions(snapshot, {
@@ -385,10 +388,7 @@ export function make(input: {
       variant: restored.variant ?? selectVariant(snapshot, model),
       modeId: restored.modeId ?? (snapshot.availableModes.length > 0 ? snapshot.defaultModeID : undefined),
     })
-    sessionSnapshots.set(state.id, snapshot)
-
-    yield* registerMcpServers(input.sdk, registeredMcp, params.cwd, state.id, params.mcpServers ?? [])
-    yield* sendAvailableCommands(input.connection, state.id, snapshot)
+    yield* openSession(state, snapshot, params.mcpServers ?? [])
     yield* replayMessages(events, messages)
 
     return {
@@ -497,7 +497,7 @@ export function make(input: {
     setSessionModel,
     prompt: Effect.fn("ACP.prompt")(function* (params: PromptRequest) {
       const current = yield* session.get(params.sessionId)
-      const snapshot = yield* directorySnapshot(current.cwd)
+      const snapshot = yield* configSnapshot(current)
       const selected = current.model ?? (yield* selectDefaultModel(snapshot))
       if (!current.model) {
         yield* session.setModel(params.sessionId, selected)
@@ -788,6 +788,31 @@ async function loadDirectorySnapshot(sdk: VectorClient, directory: string) {
       ...(defaultModel ? { defaultModel } : {}),
     })
   })
+}
+
+// The folder's snapshot is shared by its sessions and read once, so the prompts of a session's own MCP servers are read
+// for that session. Without an answer it offers the folder's commands.
+function withMcpPrompts(sdk: VectorClient, session: ACPSession.Info, snapshot: Directory.Snapshot) {
+  return request(
+    () => sdk.command.list({ directory: session.cwd, sessionID: session.id }, { throwOnError: true }),
+    "command",
+  ).pipe(
+    Effect.map((listed) => {
+      const prompts = (listed as Command.Info[]).filter((command) => command.source === "mcp")
+      const rest = snapshot.availableCommands.filter(
+        (command) => command.source !== "mcp" && !prompts.some((prompt) => prompt.name === command.name),
+      )
+      return {
+        ...snapshot,
+        availableCommands: [...rest, ...prompts].toSorted((a, b) => a.name.localeCompare(b.name)),
+      }
+    }),
+    Effect.catch((error) =>
+      Effect.logWarning("could not list the prompts of editor MCP servers", { error: String(error) }).pipe(
+        Effect.as(snapshot),
+      ),
+    ),
+  )
 }
 
 function defaultModelFromConfig(
