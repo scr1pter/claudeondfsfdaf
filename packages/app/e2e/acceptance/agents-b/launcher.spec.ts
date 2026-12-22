@@ -180,13 +180,8 @@ desktopTest("a launched Vector agent's session shows its work in Vector's chat",
 desktopTest(
   "a launched Vector agent whose model cannot run is reported failed, not complete",
   async ({ page, model, desktop }) => {
-    desktopTest.fail(true, "bug: a launched Vector agent whose model cannot run is reported complete with no changes")
-    // Repro: from a session, launch a Vector agent (window.api.parallelWorkspaces.create, then run, as Launch agent does)
-    // on a model the engine cannot run, here scripted/retired-model. The engine logs "Failed to drain Session ...
-    // Model unavailable" and records no assistant message, so engineTurnFailure finds nothing to report and the
-    // workspace ends "complete", "Agent completed with no file changes": a green result for a run that never started.
-    // Expected: status "failed", with the engine's reason. The launcher always sends the session's own model, so the
-    // create call is made here directly: a model the picker no longer lists cannot be picked in the page.
+    // The launcher always sends the session's own model, so the create call is made here directly: a model the picker no
+    // longer lists cannot be picked in the page.
     const project = await newProject("launcher-retired")
     const hello = token("hello")
     const mission = token("retired")

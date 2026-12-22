@@ -65,7 +65,7 @@ const engineState = {
   activePolls: 0,
   activeFails: false,
   spend: (_sessionId: string): unknown => ({}),
-  // The session's messages, none unless set.
+  // The session's messages, newest first as the engine lists them. A prompted session has answered unless set.
   messages: (_sessionId: string): unknown[] => [],
   // Whether a prompted session is busy, else busy for the first poll only.
   busy: undefined as (() => boolean) | undefined,
@@ -156,7 +156,8 @@ beforeEach(() => {
   engineState.activePolls = 0
   engineState.activeFails = false
   engineState.spend = () => ({})
-  engineState.messages = () => []
+  engineState.messages = (sessionId) =>
+    engineState.prompted.has(sessionId) ? [{ type: "assistant", id: "msg_0002", finish: "stop" }] : []
   engineState.busy = undefined
   engineState.cost = 0.42
   engineState.tokens = { input: 100, output: 20 }
@@ -211,6 +212,7 @@ async function headroomSeenByAnotherRun() {
 describe("a Vector-runtime parallel agent's spend", () => {
   test("a guard stop fails the run, and its measured cost reaches the ledger and the card", async () => {
     engineState.spend = (sessionId) => (engineState.prompted.has(sessionId) ? stoppedSnapshot(sessionId) : {})
+    engineState.messages = () => [{ type: "assistant", id: "msg_0002", finish: "tool-calls" }]
     const headroom = await headroomSeenByAnotherRun()
     const created = await launch("stopped")
 
@@ -580,4 +582,46 @@ test("with LLM-as-a-judge on, a Vector-runtime agent is not told to use a judge,
   expect(record.logs).toContain(
     "LLM-as-a-judge does not check parallel workspaces. Only the repository checks run here.",
   )
+})
+
+describe("how a Vector-runtime parallel agent's turn ended", () => {
+  const user = { type: "user", id: "msg_0001" }
+  const failed = {
+    type: "assistant",
+    id: "msg_0003",
+    finish: "error",
+    error: { type: "unknown", message: "Model unavailable: scripted/retired-model" },
+  }
+  const finished = () => {
+    engineState.spend = (sessionId) =>
+      engineState.prompted.has(sessionId)
+        ? { data: { ...stoppedSnapshot(sessionId).data, state: "ok", message: undefined } }
+        : {}
+  }
+
+  test("a turn whose last step failed fails the run with the engine's reason, whatever came before it", async () => {
+    finished()
+    engineState.messages = () => [failed, { type: "assistant", id: "msg_0002", finish: "tool-calls" }, user]
+
+    const record = await settle((await launch("failed-last")).id)
+
+    expect(record).toMatchObject({ status: "failed", error: "Model unavailable: scripted/retired-model" })
+  })
+
+  test("a turn that recovered from a failed step is not a failure", async () => {
+    finished()
+    engineState.messages = () => [{ type: "assistant", id: "msg_0004", finish: "stop" }, failed, user]
+
+    expect((await settle((await launch("recovered")).id)).status).not.toBe("failed")
+  })
+
+  test("a turn that left no answer at all fails the run", async () => {
+    finished()
+    engineState.messages = () => [user]
+
+    expect(await settle((await launch("no-answer")).id)).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("The agent stopped before it answered"),
+    })
+  })
 })

@@ -252,13 +252,6 @@ test("an automation whose model can no longer run fails with the reason instead 
   model,
   desktop,
 }) => {
-  // bug: a V2 session whose model cannot be resolved fails its drain before any assistant message exists. The
-  // scheduler's waitForSessionCompletion (scheduled-agents.ts) only settles on an assistant message, so it polls
-  // /api/session/active and /context every 1.5 s until its six-hour limit: the automation reads "running" all that time,
-  // with no error, and holds its in-flight slot. Repro: create an automation on a model the config no longer lists
-  // (here scripted/retired-model), run it (tray "Run scheduled task now" or its time coming): the engine logs "Failed to
-  // drain Session ... Model unavailable: scripted/retired-model" at once, and results[0] stays "running".
-  test.fail(true, "bug: an automation whose model is unavailable stays running for six hours instead of failing")
   const project = await newProject("automations-retired-model")
   const task = token("retired")
   shareScriptedProvider()
