@@ -12,7 +12,7 @@ import { useSync } from "@/context/sync"
 import { useLanguage } from "@/context/language"
 import { useProviders } from "@/hooks/use-providers"
 import { useSDK } from "@/context/sdk"
-import { getSessionContext } from "@/components/session/session-context-metrics"
+import { useSessionContext } from "@/components/session/use-session-context"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createSessionTabs } from "@/pages/session/helpers"
 import { sessionSpend, sessionTokens } from "@/utils/session-cost"
@@ -71,7 +71,7 @@ export function SessionContextUsage(props: SessionContextUsageProps) {
       }),
   )
 
-  const context = createMemo(() => getSessionContext(messages(), [...providers.all().values()]))
+  const context = useSessionContext().reading
   // The same task totals as the cost beside it: the session's own tokens plus what its subagents and Vector's helpers
   // used for it.
   const children = () =>

@@ -1,0 +1,116 @@
+import type { Message, SessionContext } from "@vectordevai/sdk/v2/client"
+import type { getSessionContext } from "./session-context-metrics"
+
+/** What the engine measured of the session's context (GET /session/:id/context), arranged for the Context tab. */
+
+type Reading = NonNullable<ReturnType<typeof getSessionContext>>
+type EngineKey = SessionContext["groups"][number]["key"]
+// The latest reply is a reply to the reader: the engine lists it apart because it is not in the last request.
+export type ContextKey = Exclude<EngineKey, "reply">
+export type ContextRow = {
+  key: ContextKey
+  tokens: number
+  tools?: number
+  items: NonNullable<SessionContext["groups"][number]["items"]>
+}
+
+/** Sent with every request, whatever was said. The bar keeps this order; the list puts the largest first. */
+export const SENT: readonly ContextKey[] = ["system", "rules", "memory", "skills", "tools", "mcp", "unmeasured"]
+/** The conversation itself. */
+export const SPOKEN: readonly ContextKey[] = ["summary", "prompts", "replies", "results", "files", "notes"]
+
+/** The groups that hold anything, in the bar's order. */
+export function contextRows(info: SessionContext): ContextRow[] {
+  return [...SENT, ...SPOKEN].flatMap((key) => {
+    const own = info.groups.filter((group) => group.key === key || (key === "replies" && group.key === "reply"))
+    const tokens = own.reduce((sum, group) => sum + group.tokens, 0)
+    if (tokens === 0) return []
+    const tools = own.reduce((sum, group) => sum + (group.tools ?? 0), 0)
+    return [{ key, tokens, ...(tools > 0 ? { tools } : {}), items: own.flatMap((group) => group.items ?? []) }]
+  })
+}
+
+/** What every size is a share of: the model's window, or what is in use when the window is not known. */
+export function contextWhole(info: SessionContext) {
+  return Math.max(info.window ?? 0, info.tokens)
+}
+
+// A server that takes this much of the room there is before auto-compact is worth a sentence of its own.
+const LARGE_SHARE = 0.1
+
+export function largeServers(info: SessionContext) {
+  const room = info.compact.at || info.window || info.tokens
+  if (room <= 0) return []
+  return (info.groups.find((group) => group.key === "mcp")?.items ?? []).filter(
+    (server) => server.tokens / room >= LARGE_SHARE,
+  )
+}
+
+/** The gauge's reading with the engine's numbers in place of the ones worked out from the messages. */
+export function measuredContext(reading: Reading | undefined, info: SessionContext | undefined): Reading | undefined {
+  if (!reading || !info) return reading
+  const limit = info.window ?? reading.limit
+  return { ...reading, limit, tokens: info.tokens, usage: limit ? Math.round((info.tokens / limit) * 100) : null }
+}
+
+/** The messages up to the request the engine describes: an undone turn after it is not the latest one any more. */
+export function describedMessages(messages: Message[], info: SessionContext | undefined) {
+  const last = info?.last?.messageID
+  if (!last) return messages
+  return messages.filter((message) => message.id <= last)
+}
+
+/**
+ * Changes whenever the engine would answer differently: a step reported its usage, a compaction finished, or messages
+ * were undone or brought back.
+ */
+export function contextRevision(
+  messages: readonly Message[],
+  revert: { messageID: string; partID?: string } | undefined,
+) {
+  const last = messages.findLast(
+    (message) =>
+      message.role === "assistant" &&
+      message.tokens.input + message.tokens.output + message.tokens.cache.read + message.tokens.cache.write > 0,
+  )
+  return [
+    last?.id ?? "",
+    last?.role === "assistant" ? `${last.tokens.input}/${last.tokens.output}/${last.finish ?? ""}` : "",
+    revert ? `${revert.messageID}/${revert.partID ?? ""}` : "",
+  ].join(" ")
+}
+
+// The engine counts anything below 64,000 as 64,000.
+const LIMITS = [64_000, 100_000, 150_000, 200_000, 300_000, 500_000]
+// Above this window the default stops short of the whole window, so using all of it is a choice of its own.
+const DEFAULT_LIMIT = 200_000
+
+/** Where auto-compact may be told to run: undefined is the default, 0 the whole window, the rest a size in tokens. */
+export function compactChoices(info: SessionContext): (number | undefined)[] {
+  const window = info.window
+  if (window === undefined || !info.compact.auto) return []
+  const set = info.compact.limit
+  const sizes = [...new Set([...LIMITS.filter((size) => size < window), ...(set ? [set] : [])])].toSorted(
+    (a, b) => a - b,
+  )
+  return [undefined, ...sizes, ...(window > DEFAULT_LIMIT || set === 0 ? [0] : [])]
+}
+
+export function contextFormat(locale: string) {
+  const whole = new Intl.NumberFormat(locale)
+  const short = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 })
+  const fine = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 })
+  const coarse = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 })
+  return {
+    tokens: (value: number) => whole.format(value),
+    short: (value: number) => short.format(value),
+    /** One decimal below ten percent, so a small part does not read as nothing. */
+    share: (value: number, of: number) => {
+      if (of <= 0 || value <= 0) return coarse.format(0)
+      const share = value / of
+      if (share < 0.001) return `<${fine.format(0.001)}`
+      return (share < 0.0995 ? fine : coarse).format(share)
+    },
+    percent: (value: number) => coarse.format(value / 100),
+  }
+}
