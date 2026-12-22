@@ -1,6 +1,7 @@
-import { expect, mock, beforeEach } from "bun:test"
+import { afterAll, expect, mock, beforeEach } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Cause, Effect, Exit, Layer } from "effect"
+import { restoreMcpSdk } from "../fixture/mcp-sdk"
 import { testEffect } from "../lib/effect"
 
 // Mock UnauthorizedError to match the SDK's class
@@ -142,6 +143,8 @@ void mock.module("@modelcontextprotocol/sdk/client/auth.js", () => ({
   ...realAuth,
   UnauthorizedError: MockUnauthorizedError,
 }))
+
+afterAll(restoreMcpSdk)
 
 beforeEach(() => {
   transportCalls.length = 0
