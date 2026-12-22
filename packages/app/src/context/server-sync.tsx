@@ -496,7 +496,9 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
   }
 
   const updateConfigMutation = useMutation(() => ({
-    mutationFn: (config: Config) => serverSDK.client.global.config.update({ config }),
+    // A setting goes back to its default by name: a field left out of a config is left as it is.
+    mutationFn: (input: Config | { reset: "compaction.max_context" }) =>
+      serverSDK.client.global.config.update("reset" in input ? { reset: input.reset, config: {} } : { config: input }),
     onSuccess: (result) => {
       // The update returns the global config as it stands after the save, every global file merged as a fetch would
       // read it, so a switch that saved it reads the new value at once instead of the old one until the reload below

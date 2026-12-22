@@ -109,7 +109,7 @@ export const estimate = Effect.fn("SessionCompaction.estimate")(function* (input
 
 // These are preflight visual-token estimates; exact usage is reported by the provider after the request.
 // Unknown dimensions use the ordinary attachment limit, without fetching remote media or decoding image pixels.
-function imageTokens(model: Provider.Model, size: ImageSize = { width: 2000, height: 2000 }) {
+export function imageTokens(model: Provider.Model, size: ImageSize = { width: 2000, height: 2000 }) {
   const id = model.api.id.toLowerCase()
   const npm = model.api.npm.toLowerCase()
   if (npm.includes("anthropic") || id.includes("claude")) {
@@ -168,7 +168,7 @@ function validSize(width: number, height: number) {
 }
 
 /** Reads only a bounded header; malformed or unsupported formats fall back to saved metadata or the default estimate. */
-function imageSize(data: unknown): ImageSize | undefined {
+export function imageSize(data: unknown): ImageSize | undefined {
   const header =
     typeof data === "string"
       ? /^https?:/i.test(data)

@@ -663,6 +663,9 @@ import type {
   SessionCommandData,
   SessionCommandErrors,
   SessionCommandResponses,
+  SessionContextData,
+  SessionContextErrors,
+  SessionContextResponses,
   SessionCreateData,
   SessionCreateErrors,
   SessionCreateResponses,
@@ -4785,6 +4788,18 @@ export class Session2 extends HeyApiClient {
   public todo<ThrowOnError extends boolean = false>(options: Options<SessionTodoData, ThrowOnError>) {
     return (options.client ?? this.client).get<SessionTodoResponses, SessionTodoErrors, ThrowOnError>({
       url: "/session/{id}/todo",
+      ...options,
+    })
+  }
+
+  /**
+   * Get session context
+   *
+   * Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.
+   */
+  public context<ThrowOnError extends boolean = false>(options: Options<SessionContextData, ThrowOnError>) {
+    return (options.client ?? this.client).get<SessionContextResponses, SessionContextErrors, ThrowOnError>({
+      url: "/session/{id}/context",
       ...options,
     })
   }

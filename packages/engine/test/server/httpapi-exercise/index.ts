@@ -2660,6 +2660,19 @@ const scenarios: Scenario[] = [
       check(stable(body) === stable(ctx.state.todos), "todos should match seeded state")
     }),
   http.protected
+    .get("/session/{sessionID}/context", "session.context")
+    .seeded((ctx) => ctx.session({ title: "Context session" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/context", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.state === "empty" && body.tokens === 0, "a session no model answered has nothing to break down")
+      array(body.groups)
+      check(body.groups.length === 0, "an empty context has no groups")
+    }),
+  http.protected
     .get("/session/{sessionID}/diff", "session.diff")
     .seeded((ctx) => ctx.session({ title: "Diff session" }))
     .at((ctx) => ({ path: route("/session/{sessionID}/diff", { sessionID: ctx.state.id }), headers: ctx.headers() }))

@@ -33,6 +33,7 @@ import { reviewRequestProjection } from "./review-request-size"
 import { type Tool as AITool, tool, jsonSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
+import { SessionContextBreakdown } from "./context-breakdown"
 import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { Plugin } from "../plugin"
@@ -408,6 +409,7 @@ const layer = Layer.effect(
     const freeCredentials = yield* FreeModels.CredentialsService
     const processor = yield* SessionProcessor.Service
     const compaction = yield* SessionCompaction.Service
+    const breakdown = yield* SessionContextBreakdown.Service
     const plugin = yield* Plugin.Service
     const commands = yield* Command.Service
     const config = yield* Config.Service
@@ -3673,6 +3675,19 @@ const layer = Layer.effect(
             ...(session.internal === "brain.distill" ? { purpose: "brain" as const } : {}),
             ...(pinnedReview ? { pinnedContext: true as const } : {}),
             answering: () => Deferred.doneUnsafe(answering, Effect.succeed(true)),
+            prepared: (request) =>
+              breakdown.record({
+                sessionID,
+                messageID: handle.message.id,
+                model,
+                request,
+                entries: warm?.system ?? system,
+                history:
+                  stepAgent.name === "autocomplete"
+                    ? history.filter((message) => message.info.role === "user").slice(-1)
+                    : history,
+                dropMedia,
+              }),
             // The digest in the system prompt carries the owner's rules, MEMORY.md and pinned entries too.
             carried: carried && { ...carried, personal: carried.personal + snapshot.personal },
           })
@@ -5768,6 +5783,7 @@ export const node = LayerNode.make({
     FreeModels.credentialsNode,
     SessionProcessor.node,
     SessionCompaction.node,
+    SessionContextBreakdown.node,
     Plugin.node,
     Command.node,
     Config.node,

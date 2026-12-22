@@ -2995,6 +2995,7 @@ export type ExperimentalCapabilities = {
   codeReviewAfterTask?: boolean
   connections?: boolean
   zeroDataRetention?: boolean
+  sessionContext?: boolean
 }
 
 export type ToolListItem = {
@@ -5086,6 +5087,74 @@ export type NotFoundError = {
   data: {
     message: string
   }
+}
+
+export type SessionContextItem = {
+  /**
+   * An MCP server's name, or a rules file's path, relative to the project when it is inside it
+   */
+  name: string
+  tokens: number
+  tools?: number
+}
+
+export type SessionContextGroup = {
+  key:
+    | "system"
+    | "rules"
+    | "memory"
+    | "skills"
+    | "tools"
+    | "mcp"
+    | "unmeasured"
+    | "summary"
+    | "prompts"
+    | "replies"
+    | "results"
+    | "files"
+    | "notes"
+    | "reply"
+  tokens: number
+  tools?: number
+  items?: Array<SessionContextItem>
+}
+
+export type SessionContext = {
+  /**
+   * empty: no model has answered yet. measured: the parts add up to the tokens the provider reported for the last request and its reply. estimated: the history was compacted since, so the total is an estimate too.
+   */
+  state: "empty" | "measured" | "estimated"
+  /**
+   * Tokens of the context in use
+   */
+  tokens: number
+  /**
+   * Tokens of the last request, cached ones included
+   */
+  input: number
+  window?: number
+  free?: number
+  compact: {
+    auto: boolean
+    at?: number
+    /**
+     * Tokens of the window that auto-compact keeps free
+     */
+    reserved: number
+    limit?: number
+  }
+  groups: Array<SessionContextGroup>
+  last?: {
+    messageID: string
+    providerID: string
+    modelID: string
+    agent: string
+    time: number
+  }
+  /**
+   * Vector Codium answered it, whose usage is shown in percent only
+   */
+  codium: boolean
 }
 
 export type SessionBusyError = {
@@ -12671,7 +12740,9 @@ export type GlobalConfigGetResponse = GlobalConfigGetResponses[keyof GlobalConfi
 export type GlobalConfigUpdateData = {
   body?: Config
   path?: never
-  query?: never
+  query?: {
+    reset?: "compaction.max_context"
+  }
   url: "/global/config"
 }
 
@@ -20671,6 +20742,44 @@ export type SessionTodoResponses = {
 }
 
 export type SessionTodoResponse = SessionTodoResponses[keyof SessionTodoResponses]
+
+export type SessionContextData = {
+  body?: never
+  path: {
+    id: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/session/{id}/context"
+}
+
+export type SessionContextErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+  /**
+   * NotFoundError
+   */
+  404: NotFoundError
+}
+
+export type SessionContextError = SessionContextErrors[keyof SessionContextErrors]
+
+export type SessionContextResponses = {
+  /**
+   * What the session's context is made of
+   */
+  200: SessionContext
+}
+
+export type SessionContextResponse = SessionContextResponses[keyof SessionContextResponses]
 
 export type SessionDiffData = {
   body?: never

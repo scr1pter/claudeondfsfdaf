@@ -26,6 +26,7 @@ import { SessionStatus } from "@/session/status"
 import { SessionRunState } from "@/session/run-state"
 import { SessionProcessor } from "@/session/processor"
 import { SessionCompaction } from "@/session/compaction"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { SessionRevert } from "@/session/revert"
 import { SessionSummary } from "@/session/summary"
 import { SessionPrompt } from "@/session/prompt"
@@ -105,6 +106,7 @@ export const AppLayer = AppNodeBuilderV1.build(
     SessionRunState.node,
     SessionProcessor.node,
     SessionCompaction.node,
+    SessionContextBreakdown.node,
     SessionRevert.node,
     SessionSummary.node,
     SessionPrompt.node,

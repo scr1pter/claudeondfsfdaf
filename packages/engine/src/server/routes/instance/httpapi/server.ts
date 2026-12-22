@@ -54,6 +54,7 @@ import { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { SessionCodeReview } from "@/session/code-review"
 import { SessionCompaction } from "@/session/compaction"
+import { SessionContextBreakdown } from "@/session/context-breakdown"
 import { Instruction } from "@/session/instruction"
 import { LLM } from "@/session/llm"
 import { SessionProcessor } from "@/session/processor"
@@ -338,6 +339,7 @@ const app = LayerNode.group([
   SessionRunState.node,
   SessionProcessor.node,
   SessionCompaction.node,
+  SessionContextBreakdown.node,
   SessionRevert.node,
   SessionSummary.node,
   SessionPrompt.node,

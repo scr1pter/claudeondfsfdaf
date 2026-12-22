@@ -548,7 +548,17 @@
       "patch": {
         "tags": ["global"],
         "operationId": "global.config.update",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "reset",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": ["compaction.max_context"]
+            },
+            "required": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successfully updated global config",
@@ -20156,6 +20166,96 @@
           {
             "lang": "js",
             "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.todo({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/session/{sessionID}/context": {
+      "get": {
+        "tags": ["session"],
+        "operationId": "session.context",
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "schema": {
+              "type": "string",
+              "pattern": "^ses"
+            },
+            "required": true
+          },
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the session's context is made of",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionContext"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "ForbiddenError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForbiddenError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFoundError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFoundError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Break the session's last model request down by what fills it: the system prompt, rules files, skills, tools, MCP servers and messages. Sizes are token estimates scaled to the provider's count; no text is returned.",
+        "summary": "Get session context",
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createVectorClient } from \"@vectordevai/sdk\"\n\nconst client = createVectorClient()\nawait client.session.context({\n  ...\n})"
           }
         ]
       }
@@ -41589,6 +41689,9 @@
           },
           "zeroDataRetention": {
             "type": "boolean"
+          },
+          "sessionContext": {
+            "type": "boolean"
           }
         },
         "required": ["backgroundSubagents"],
@@ -47962,6 +48065,150 @@
             }
           }
         }
+      },
+      "SessionContextItem": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "An MCP server's name, or a rules file's path, relative to the project when it is inside it"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tools": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["name", "tokens"],
+        "additionalProperties": false
+      },
+      "SessionContextGroup": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "system",
+              "rules",
+              "memory",
+              "skills",
+              "tools",
+              "mcp",
+              "unmeasured",
+              "summary",
+              "prompts",
+              "replies",
+              "results",
+              "files",
+              "notes",
+              "reply"
+            ]
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tools": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextItem"
+            }
+          }
+        },
+        "required": ["key", "tokens"],
+        "additionalProperties": false
+      },
+      "SessionContext": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["empty", "measured", "estimated"],
+            "description": "empty: no model has answered yet. measured: the parts add up to the tokens the provider reported for the last request and its reply. estimated: the history was compacted since, so the total is an estimate too."
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tokens of the context in use"
+          },
+          "input": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Tokens of the last request, cached ones included"
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "free": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "compact": {
+            "type": "object",
+            "properties": {
+              "auto": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "reserved": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Tokens of the window that auto-compact keeps free"
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": ["auto", "reserved"],
+            "additionalProperties": false
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionContextGroup"
+            }
+          },
+          "last": {
+            "type": "object",
+            "properties": {
+              "messageID": {
+                "type": "string"
+              },
+              "providerID": {
+                "type": "string"
+              },
+              "modelID": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "time": {
+                "type": "number"
+              }
+            },
+            "required": ["messageID", "providerID", "modelID", "agent", "time"],
+            "additionalProperties": false
+          },
+          "codium": {
+            "type": "boolean",
+            "description": "Vector Codium answered it, whose usage is shown in percent only"
+          }
+        },
+        "required": ["state", "tokens", "input", "compact", "groups", "codium"],
+        "additionalProperties": false
       },
       "SessionBusyError": {
         "type": "object",

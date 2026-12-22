@@ -1136,9 +1136,12 @@ const layer = Layer.effect(
         const timeout = requestTimeout(s, clientName, mcpConfig, defaultTimeout)
         for (const mcpTool of listed) {
           const key = McpCatalog.toolName(clientName, mcpTool.name)
-          result[key] = McpCatalog.convertTool(mcpTool, client, timeout, {
-            onSettled: (error, signal) => bridge.promise(settle(s, clientName, client, error, signal)),
-          })
+          result[key] = McpCatalog.fromServer(
+            McpCatalog.convertTool(mcpTool, client, timeout, {
+              onSettled: (error, signal) => bridge.promise(settle(s, clientName, client, error, signal)),
+            }),
+            clientName,
+          )
         }
       }
       return result
