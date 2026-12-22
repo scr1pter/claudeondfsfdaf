@@ -225,6 +225,12 @@ export const loadAgentsQuery = (scope: ServerScope, directory: string | null, sd
     queryFn: () => retry(() => sdk.app.agents().then((x) => normalizeAgentList(x.data))),
   })
 
+export const loadCommandsQuery = (scope: ServerScope, directory: string, sdk: VectorClient) =>
+  queryOptions({
+    queryKey: [scope, directory, "commands"],
+    queryFn: () => retry(() => sdk.command.list().then((x) => x.data ?? [])),
+  })
+
 export const loadPathQuery = (scope: ServerScope, directory: string | null, sdk: VectorClient) =>
   queryOptions<Path>({
     queryKey: [scope, directory, "path"],
@@ -331,7 +337,11 @@ export async function bootstrapDirectory(input: {
             if (next) input.vcsCache.setStore("value", next)
           }),
         ),
-      input.mcp && (() => retry(() => input.sdk.command.list().then((x) => input.setStore("command", x.data ?? [])))),
+      input.mcp &&
+        (() =>
+          fetchLatest(input.queryClient, loadCommandsQuery(input.scope, input.directory, input.sdk), restart).then(
+            (data) => input.setStore("command", data),
+          )),
       () => fetchLatest(input.queryClient, loadReferencesQuery(input.scope, input.directory, input.sdk), restart),
       () =>
         retry(() =>

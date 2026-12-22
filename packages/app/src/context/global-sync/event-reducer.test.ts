@@ -699,10 +699,11 @@ describe("applyDirectoryEvent", () => {
   })
 })
 
-// The engine publishes mcp.tools.changed when a server's connection closes, it stops answering, or its tools change.
-// The status the app shows has to be read again then, or a crashed server keeps showing Connected and its switch
-// disconnects it instead of connecting it.
-test("an MCP tools change reloads the directory's MCP status", () => {
+// The engine publishes mcp.tools.changed when a server is added, connected, disabled or removed, its connection closes,
+// it stops answering, or its tools change. The status the app shows has to be read again then, or a crashed server
+// keeps showing Connected and its switch disconnects it instead of connecting it, and so has the command list, or a
+// server added in the app never offers its prompts as slash commands.
+test("an MCP tools change reloads the directory's MCP status and its commands", () => {
   const [store, setStore] = createStore(baseState())
   const pushes: string[] = []
   const loads: string[] = []
@@ -714,8 +715,9 @@ test("an MCP tools change reloads the directory's MCP status", () => {
     directory: "/tmp",
     loadLsp: () => loads.push("lsp"),
     loadMcp: () => loads.push("mcp"),
+    loadCommands: () => loads.push("commands"),
   })
-  expect(loads).toEqual(["mcp"])
+  expect(loads).toEqual(["mcp", "commands"])
   expect(pushes).toEqual([])
 })
 

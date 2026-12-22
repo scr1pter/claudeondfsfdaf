@@ -1405,7 +1405,16 @@ const layer = Layer.effect(
 
         const s = yield* InstanceState.get(state)
         yield* auth.clearOAuthState(mcpName)
-        return yield* storeClient(s, mcpName, client, listed, client.getInstructions()?.trim(), mcpConfig.timeout)
+        const stored = yield* storeClient(
+          s,
+          mcpName,
+          client,
+          listed,
+          client.getInstructions()?.trim(),
+          mcpConfig.timeout,
+        )
+        yield* events.publish(ToolsChanged, { server: mcpName }).pipe(Effect.ignore)
+        return stored
       }
 
       // Start the callback server with custom redirectUri if configured
@@ -1468,7 +1477,9 @@ const layer = Layer.effect(
 
       const mcpConfig = yield* requireMcpConfig(mcpName)
 
-      return yield* createAndStore(mcpName, { ...mcpConfig, enabled: true })
+      const signedIn = yield* createAndStore(mcpName, { ...mcpConfig, enabled: true })
+      yield* events.publish(ToolsChanged, { server: mcpName }).pipe(Effect.ignore)
+      return signedIn
     })
 
     const removeAuth = Effect.fn("MCP.removeAuth")(function* (mcpName: string) {
