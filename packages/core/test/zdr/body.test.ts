@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test"
+import path from "node:path"
 import { zdrFeatureRefusal, zdrPathRefusal } from "@vectordevai/core/review/privacy"
 import { ZdrBody } from "@vectordevai/core/zdr/body"
-import { capture, file, SDKS, type Fixture } from "./fixtures/capture"
+import { DIRECTORY, file, SDKS, type Fixture } from "./fixtures/capture"
 
 // Zero data retention's request checks for the SDKs privacy.ts had no format for. The fixtures are the requests each
 // pinned SDK sends for Vector's calls, captured by a model server on 127.0.0.1 (fixtures/capture.ts): every one must
@@ -35,7 +36,19 @@ describe("ZdrBody fixtures", () => {
   })
 
   test("the SDKs still send what the fixtures hold", async () => {
-    const captured = await capture()
+    // In a process of its own: a mock of an SDK that an earlier test file left behind must not answer for it here.
+    const child = Bun.spawn([process.execPath, path.join(DIRECTORY, "capture.ts"), "--print"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [output, errors, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    expect(code, errors).toBe(0)
+    const captured: Fixture[] = JSON.parse(output)
+    expect(captured.map((item) => item.sdk)).toEqual(SDKS.map((item) => item.sdk))
     for (const [index, item] of captured.entries())
       expect(
         item,

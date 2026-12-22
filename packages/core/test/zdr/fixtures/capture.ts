@@ -4,7 +4,8 @@
 // path its own base URL has, so nothing leaves this computer and the path is the one the SDK would use.
 //
 // body.test.ts checks every stored fixture against ZdrBody and captures them again to see that the SDKs still send
-// them. After an SDK upgrade changes a request, run `bun test/zdr/fixtures/capture.ts` from packages/core to write
+// them. It runs this file with `--print` in a process of its own, because other test files replace some of these SDKs
+// with mocks (mock.module), which stay for every file that runs after them in the same process. After an SDK upgrade changes a request, run `bun test/zdr/fixtures/capture.ts` from packages/core to write
 // the fixtures again, and review what changed before you widen any allowlist in src/zdr/body.ts.
 
 import path from "node:path"
@@ -222,7 +223,7 @@ const CALLS: Record<Call, (sdk: SDK) => { stream: boolean; options: LanguageMode
 }
 
 /** Every SDK's request for each call, recorded by a model server on 127.0.0.1. */
-export async function capture(): Promise<Fixture[]> {
+async function capture(): Promise<Fixture[]> {
   const seen: { path: string; body: string }[] = []
   using server = Bun.serve({
     hostname: "127.0.0.1",
@@ -257,5 +258,9 @@ export function file(sdk: string) {
   return path.join(DIRECTORY, `${sdk.replace(/^@/, "").replace(/\//g, "-")}.json`)
 }
 
-if (import.meta.main)
-  for (const fixture of await capture()) await Bun.write(file(fixture.sdk), JSON.stringify(fixture, null, 2) + "\n")
+if (import.meta.main) {
+  const fixtures = await capture()
+  if (process.argv.includes("--print")) await Bun.write(Bun.stdout, JSON.stringify(fixtures))
+  if (!process.argv.includes("--print"))
+    for (const fixture of fixtures) await Bun.write(file(fixture.sdk), JSON.stringify(fixture, null, 2) + "\n")
+}
