@@ -132,18 +132,21 @@ const layer = Layer.effect(
     })
     yield* Effect.addFinalizer(() => unsubscribe)
 
-    const record = Effect.fn("SessionContextBreakdown.record")(function* (input: RecordInput) {
-      const place = yield* InstanceState.context
-      const known = yield* load(input.sessionID)
-      yield* save(input.sessionID, [
-        {
-          messageID: input.messageID,
-          fixed: measureFixed({ ...input.request, entries: input.entries, place }),
-          messages: measureMessages(input.history, input.model, input.dropMedia),
-        },
-        ...known.filter((item) => item.messageID !== input.messageID).slice(0, RECORDS_KEPT - 1),
-      ])
-    }, Effect.catchCause((cause) => Effect.logWarning("could not measure the context", { cause })))
+    const record = Effect.fn("SessionContextBreakdown.record")(
+      function* (input: RecordInput) {
+        const place = yield* InstanceState.context
+        const known = yield* load(input.sessionID)
+        yield* save(input.sessionID, [
+          {
+            messageID: input.messageID,
+            fixed: measureFixed({ ...input.request, entries: input.entries, place }),
+            messages: measureMessages(input.history, input.model, input.dropMedia),
+          },
+          ...known.filter((item) => item.messageID !== input.messageID).slice(0, RECORDS_KEPT - 1),
+        ])
+      },
+      Effect.catchCause((cause) => Effect.logWarning("could not measure the context", { cause })),
+    )
 
     const copy = Effect.fn("SessionContextBreakdown.copy")(function* (input: { from: SessionID; to: SessionID }) {
       const records = yield* load(input.from)
@@ -235,14 +238,7 @@ const layer = Layer.effect(
 export const node = LayerNode.make({
   service: Service,
   layer,
-  deps: [
-    Storage.node,
-    Provider.node,
-    Config.node,
-    RuntimeFlags.node,
-    EventV2Bridge.node,
-    Database.node,
-  ],
+  deps: [Storage.node, Provider.node, Config.node, RuntimeFlags.node, EventV2Bridge.node, Database.node],
 })
 
 /** The messages an undo leaves in view. One that an undo cuts inside of stays, as its first parts do. */
@@ -283,7 +279,10 @@ function leaves(input: {
     size: input.messages[key],
   }))
   if (!input.fixed)
-    return [{ key: "unmeasured", size: input.unmeasured ?? Math.max(0, (input.input ?? 0) - sum(messages)) }, ...messages]
+    return [
+      { key: "unmeasured", size: input.unmeasured ?? Math.max(0, (input.input ?? 0) - sum(messages)) },
+      ...messages,
+    ]
   return [
     { key: "system", size: input.fixed.system },
     ...input.fixed.rules.map((rule) => ({ key: "rules" as const, name: rule.name, size: rule.size })),
@@ -358,12 +357,19 @@ export function measureFixed(input: {
   const files = input.entries.flatMap((entry) => {
     if (!entry.startsWith(RULES)) return []
     const end = entry.indexOf("\n")
-    return [{ name: ruleName(entry.slice(RULES.length, end < 0 ? undefined : end), input.place), size: tokens(entry.length) }]
+    return [
+      { name: ruleName(entry.slice(RULES.length, end < 0 ? undefined : end), input.place), size: tokens(entry.length) },
+    ]
   })
   const digest = input.entries.filter((entry) => entry.startsWith(MEMORY)).flatMap(digestSections)
-  const rules = [...files, ...digest.flatMap((part) => (part.rule ? [{ name: part.rule, size: tokens(part.length) }] : []))]
+  const rules = [
+    ...files,
+    ...digest.flatMap((part) => (part.rule ? [{ name: part.rule, size: tokens(part.length) }] : [])),
+  ]
   const memory = tokens(digest.reduce((total, part) => total + (part.rule ? 0 : part.length), 0))
-  const skills = tokens(input.entries.reduce((total, entry) => total + (entry.startsWith(SKILLS) ? entry.length : 0), 0))
+  const skills = tokens(
+    input.entries.reduce((total, entry) => total + (entry.startsWith(SKILLS) ? entry.length : 0), 0),
+  )
   const instructions = input.entries.filter((entry) => entry.startsWith(SERVERS)).flatMap(serverSections)
   // "invalid" answers a malformed call and is never sent.
   const tools = Object.entries(input.tools)
@@ -403,7 +409,9 @@ function ruleName(source: string, place: { directory: string; worktree: string }
   }
   const inside = (root: string) => {
     const relative = path.relative(root, source)
-    return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative.replaceAll("\\", "/") : undefined
+    return relative && !relative.startsWith("..") && !path.isAbsolute(relative)
+      ? relative.replaceAll("\\", "/")
+      : undefined
   }
   const home = inside(Global.Path.home)
   // A folder outside git reports the file system's root as its worktree.
@@ -421,7 +429,10 @@ function digestSections(entry: string) {
     const repository = /^Repository rules \((.+)\):$/.exec(line)?.[1]
     if (repository) return [...sections, { rule: repository, length }]
     if (/^Your rules \(RULES\.md/.test(line)) return [...sections, { rule: "RULES.md", length }]
-    if (/^(What the user told you about themselves \(MEMORY\.md\)|Pinned memory):$/.test(line) || /^Vector also remembers \d/.test(line))
+    if (
+      /^(What the user told you about themselves \(MEMORY\.md\)|Pinned memory):$/.test(line) ||
+      /^Vector also remembers \d/.test(line)
+    )
       return [...sections, { length }]
     const last = sections.at(-1)
     if (!last) return [{ length }]
@@ -496,7 +507,8 @@ function assistantSizes(
       return [{ key: summary ? "summary" : "replies", size: part.text.length / CHARS_PER_TOKEN }]
     if (part.type !== "tool") return []
     const call = part.tool.length + JSON.stringify(part.state.input ?? {}).length
-    if (part.state.status === "error") return [{ key: "results", size: (call + part.state.error.length) / CHARS_PER_TOKEN }]
+    if (part.state.status === "error")
+      return [{ key: "results", size: (call + part.state.error.length) / CHARS_PER_TOKEN }]
     if (part.state.status !== "completed") return [{ key: "results", size: call / CHARS_PER_TOKEN }]
     if (part.state.time.compacted)
       return [{ key: "results", size: (call + "[Old tool result content cleared]".length) / CHARS_PER_TOKEN }]

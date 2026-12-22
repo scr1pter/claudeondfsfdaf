@@ -586,7 +586,7 @@ describe("a setting put back to its default", () => {
         expect((await set.json()).compaction).toEqual({ prune: false, max_context: 100_000 })
         expect((await Bun.file(file).json()).compaction).toEqual({ prune: false, max_context: 100_000 })
 
-        const reset = await patch("/global/config?reset=compaction.max_context", tmp.path, {})
+        const reset = await patch("/global/config?reset=compaction.max_context", tmp.path, { compaction: {} })
         expect(reset.status).toBe(200)
         expect((await reset.json()).compaction).toEqual({ prune: false })
         const saved = await Bun.file(file).json()

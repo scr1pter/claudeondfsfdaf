@@ -182,43 +182,45 @@ const read = Effect.fn("test.read")(function* (sessionID: SessionID) {
 const total = (info: SessionContext.Info) => info.groups.reduce((sum, group) => sum + group.tokens, 0)
 const group = (info: SessionContext.Info, key: SessionContext.GroupKey) => info.groups.find((item) => item.key === key)
 
-it.instance("a new session has nothing to show, and one request shows its parts, adding up to the provider's count", () =>
-  Effect.gen(function* () {
-    const { llm, session } = yield* setup()
-    const empty = yield* read(session.id)
-    expect(empty).toMatchObject({ state: "empty", tokens: 0, groups: [], compact: { auto: true, reserved: 0 } })
-    expect(empty.last).toBeUndefined()
+it.instance(
+  "a new session has nothing to show, and one request shows its parts, adding up to the provider's count",
+  () =>
+    Effect.gen(function* () {
+      const { llm, session } = yield* setup()
+      const empty = yield* read(session.id)
+      expect(empty).toMatchObject({ state: "empty", tokens: 0, groups: [], compact: { auto: true, reserved: 0 } })
+      expect(empty.last).toBeUndefined()
 
-    yield* llm.text("The layout is simple.", { usage: { input: 40_000, output: 500 } })
-    const answer = yield* ask(session.id, "Describe the folder layout")
-    const info = yield* read(session.id)
+      yield* llm.text("The layout is simple.", { usage: { input: 40_000, output: 500 } })
+      const answer = yield* ask(session.id, "Describe the folder layout")
+      const info = yield* read(session.id)
 
-    expect(info.state).toBe("measured")
-    expect(info.input).toBe(40_000)
-    expect(info.tokens).toBe(40_500)
-    expect(total(info)).toBe(40_500)
-    expect(group(info, "reply")?.tokens).toBe(500)
-    expect(info.window).toBe(100_000)
-    // 100,000 less the 10,000 the reply may take is where auto-compact runs.
-    expect(info.compact).toEqual({ auto: true, at: 90_000, reserved: 10_000 })
-    expect(info.free).toBe(49_500)
-    expect(info.last).toMatchObject({ messageID: answer.info.id, modelID: "test-model", agent: "build" })
-    expect(info.codium).toBe(false)
+      expect(info.state).toBe("measured")
+      expect(info.input).toBe(40_000)
+      expect(info.tokens).toBe(40_500)
+      expect(total(info)).toBe(40_500)
+      expect(group(info, "reply")?.tokens).toBe(500)
+      expect(info.window).toBe(100_000)
+      // 100,000 less the 10,000 the reply may take is where auto-compact runs.
+      expect(info.compact).toEqual({ auto: true, at: 90_000, reserved: 10_000 })
+      expect(info.free).toBe(49_500)
+      expect(info.last).toMatchObject({ messageID: answer.info.id, modelID: "test-model", agent: "build" })
+      expect(info.codium).toBe(false)
 
-    // The project's file by its path, the user's own rules by name, and what Vector remembers beside them.
-    expect(group(info, "rules")?.items?.map((item) => item.name)).toEqual(["AGENTS.md", "RULES.md"])
-    expect(group(info, "memory")?.tokens).toBeGreaterThan(0)
-    expect(group(info, "system")?.tokens).toBeGreaterThan(0)
-    expect(group(info, "tools")?.tools).toBeGreaterThan(5)
-    const servers = group(info, "mcp")
-    expect(servers?.tools).toBe(3)
-    expect(servers?.items?.map((item) => [item.name, item.tools])).toEqual([
-      ["github", 2],
-      ["docs", 1],
-    ])
-    expect(group(info, "prompts")?.tokens).toBeGreaterThan(0)
-    expect(group(info, "unmeasured")).toBeUndefined()
-  }),
+      // The project's file by its path, the user's own rules by name, and what Vector remembers beside them.
+      expect(group(info, "rules")?.items?.map((item) => item.name)).toEqual(["AGENTS.md", "RULES.md"])
+      expect(group(info, "memory")?.tokens).toBeGreaterThan(0)
+      expect(group(info, "system")?.tokens).toBeGreaterThan(0)
+      expect(group(info, "tools")?.tools).toBeGreaterThan(5)
+      const servers = group(info, "mcp")
+      expect(servers?.tools).toBe(3)
+      expect(servers?.items?.map((item) => [item.name, item.tools])).toEqual([
+        ["github", 2],
+        ["docs", 1],
+      ])
+      expect(group(info, "prompts")?.tokens).toBeGreaterThan(0)
+      expect(group(info, "unmeasured")).toBeUndefined()
+    }),
 )
 
 it.instance("only names and sizes are kept, and a copy of them is on disk", () =>
@@ -295,7 +297,11 @@ it.instance("a compaction leaves an estimate of what stays, until the next reque
     yield* llm.text("A summary of the work so far.", { usage: { input: 50_000, output: 10 } })
     yield* compaction.create({ sessionID: session.id, agent: "build", model: ref(), auto: false })
     yield* prompt.loop({ sessionID: session.id })
-    expect((yield* sessions.messages({ sessionID: session.id })).some((item) => "summary" in item.info && item.info.summary === true)).toBe(true)
+    expect(
+      (yield* sessions.messages({ sessionID: session.id })).some(
+        (item) => "summary" in item.info && item.info.summary === true,
+      ),
+    ).toBe(true)
 
     const info = yield* read(session.id)
     expect(info.state).toBe("estimated")
@@ -386,7 +392,9 @@ describe("apportion", () => {
 
 describe("measureMessages", () => {
   const message = (role: "user" | "assistant", parts: object[], info: object = {}) =>
-    ({ info: { role, ...info }, parts }) as unknown as Parameters<typeof SessionContextBreakdown.measureMessages>[0][number]
+    ({ info: { role, ...info }, parts }) as unknown as Parameters<
+      typeof SessionContextBreakdown.measureMessages
+    >[0][number]
   const text = (value: string, extra: object = {}) => ({ type: "text", text: value, ...extra })
 
   test("tells what you typed from the files you attached and the notes Vector adds", () => {
