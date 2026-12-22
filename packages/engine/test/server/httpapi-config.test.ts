@@ -10,6 +10,7 @@ import { Global } from "@vectordevai/core/global"
 import { WorkspaceTrust } from "@vectordevai/core/workspace-trust/workspace-trust"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
 import { AppRuntime, type AppServices } from "@/effect/app-runtime"
+import { registerDisposer } from "@/effect/instance-registry"
 import { Permission } from "@/permission"
 import { InstanceStore } from "@/project/instance-store"
 import { SessionID } from "@/session/schema"
@@ -94,6 +95,72 @@ const edit = (directory: string, model = "test/edited-model") =>
 afterEach(async () => {
   await disposeAllInstances()
   await resetDatabase()
+})
+
+/** Two open folders, the first of which takes until `release` to close, with the user's `username` setting saved. */
+const openFolders = Effect.fnUntraced(function* () {
+  const slow = yield* tmpdirEffect({ config: { formatter: false } })
+  const tmp = yield* tmpdirEffect({ config: { formatter: false } })
+  const request = requestIn(tmp.path)
+  const save = (username: string) =>
+    request("/global/config", { method: "PATCH", body: JSON.stringify({ username }) }).pipe(
+      Effect.tap((saved) => Effect.sync(() => expect(saved.status).toBe(200))),
+    )
+  yield* save("before")
+  yield* Effect.addFinalizer(() => save("restored").pipe(Effect.ignore))
+  expect((yield* requestIn(slow.path)("/config")).body.username).toBe("before")
+  expect((yield* request("/config")).body.username).toBe("before")
+  const gate = Promise.withResolvers<void>()
+  const unregister = registerDisposer((directory) => (directory === slow.path ? gate.promise : Promise.resolve()))
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      gate.resolve()
+      unregister()
+    }),
+  )
+  const session: string = (yield* request("/session", { method: "POST", body: "{}" })).body.id
+  return {
+    request,
+    save,
+    directory: tmp.path,
+    username: request("/config").pipe(Effect.map((config) => config.body.username)),
+    prompt: request(`/session/${session}/message`, {
+      method: "POST",
+      body: JSON.stringify({ noReply: true, parts: [{ type: "text", text: "hello" }] }),
+    }).pipe(Effect.tap((sent) => Effect.sync(() => expect(sent.status).toBe(200)))),
+  }
+})
+
+describe("a global settings change", () => {
+  // The save answers before every open folder has reloaded, and they reload one after another. A prompt sent right after
+  // it ran on the settings its folder had loaded, for as long as the folders before it took.
+  it.live(
+    "is in effect for the next prompt, though a folder before it is slow to reload",
+    Effect.gen(function* () {
+      const open = yield* openFolders()
+      yield* open.save("after")
+      // The other folder still holds the reload up, so this one has not been reached.
+      expect(yield* open.username).toBe("before")
+      yield* open.prompt
+      expect(yield* open.username).toBe("after")
+    }),
+  )
+
+  it.live(
+    "leaves the folder's running work alone when another prompt is sent there",
+    Effect.gen(function* () {
+      const open = yield* openFolders()
+      const work = yield* busyWithAsk(open.directory, open.request)
+      yield* open.save("after")
+      yield* open.prompt
+      expect((yield* open.request("/permission")).body).toHaveLength(1)
+      expect(yield* open.username).toBe("before")
+      yield* work.idle
+      yield* open.prompt
+      expect(yield* open.username).toBe("after")
+      yield* Fiber.join(work.asked)
+    }),
+  )
 })
 
 describe("config HttpApi", () => {

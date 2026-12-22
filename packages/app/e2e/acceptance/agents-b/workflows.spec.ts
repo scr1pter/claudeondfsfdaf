@@ -301,17 +301,8 @@ test("a prompt sent right after Workflows is switched off no longer offers the w
   page,
   model,
 }) => {
-  // bug: the global config update (engine server/routes/instance/httpapi/handlers/global.ts configUpdate) answers
-  // before the reload it starts: it forks disposeAllInstancesAndEmitGlobalDisposed, which invalidates every location
-  // and then disposes the open folders one after another, the newest last. Until the project's folder is reloaded its
-  // prompts run on the old config. Repro: switch Settings > Agents > Workflows off, close Settings and send a prompt at
-  // once: the model is offered the workflow tool (run4: the prompt started 2.9 s after the save, while the reload was
-  // still disposing other folders). Expected: a prompt sent after the switch shows off runs without the tool. The window
-  // grows with the number of open folders, so a run with few of them can pass.
-  test.fail(true, "bug: a prompt sent right after Settings turns Workflows off still gets the workflow tool")
-  // Folders the engine has open before the project, as a user with several repositories has: the reload disposes them
-  // first, which holds the window open long enough for a prompt typed at a user's pace (run5, with few folders open, the
-  // project reloaded 1.1 s after the save and the prompt came 3.8 s after it).
+  // Folders the engine has open before the project, as a user with several repositories has: the save answers before
+  // they have reloaded, and they reload first, so a prompt typed at a user's pace reaches the project before its turn.
   const others = path.join(harness().root, "home", `workflow-others-${Date.now().toString(36)}`)
   for (const index of Array.from({ length: 24 }, (_, index) => index)) {
     await mkdir(path.join(others, String(index)), { recursive: true })
