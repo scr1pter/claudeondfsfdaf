@@ -660,12 +660,53 @@ describe("ACP service sessions", () => {
     )
 
     expect(adds).toHaveLength(2)
+    expect(adds[0]).toMatchObject({ sessionID: "ses_1" })
     expect(JSON.stringify(adds[0])).toContain("one.js")
+    expect(adds[1]).toMatchObject({ sessionID: "ses_2" })
     expect(JSON.stringify(adds[1])).toContain("two.js")
   })
 
-  // The engine refuses a raw credential in an MCP header and would write a raw environment value into the project's
-  // integration store, so an editor's values travel as encrypted vault credentials that the config only refers to.
+  it("adds an editor's MCP servers for its session alone, and removes them when it closes the session", async () => {
+    const removed: unknown[] = []
+    const sdk = mcpSdk((input) => ({
+      data: { [input.name]: { status: input.name === "broken" ? "failed" : "connected" } },
+    }))
+    const calls: string[] = []
+    Object.assign(sdk.mcp, {
+      remove: (input: unknown) => {
+        removed.push(input)
+        calls.push("remove")
+        return Promise.resolve({ data: { success: true } })
+      },
+    })
+    Object.assign(sdk.session, {
+      abort: () => {
+        calls.push("abort")
+        return Promise.resolve({ data: true })
+      },
+    })
+    const service = ACPService.make({ sdk })
+    const local = (name: string) => ({ name, command: "node", args: [`${name}.js`], env: [] })
+
+    const created = await Effect.runPromise(
+      service.newSession({ cwd: "/workspace", mcpServers: [local("tools"), local("broken")] }),
+    )
+    expect(removed).toEqual([])
+    await Effect.runPromise(service.closeSession({ sessionId: created.sessionId }))
+
+    expect(removed).toHaveLength(2)
+    expect(removed).toEqual(
+      expect.arrayContaining([
+        { directory: "/workspace", name: "tools", sessionID: created.sessionId },
+        { directory: "/workspace", name: "broken", sessionID: created.sessionId },
+      ]),
+    )
+    // The turn that may still call the servers stops first.
+    expect(calls).toEqual(["abort", "remove", "remove"])
+  })
+
+  // The engine refuses a raw credential in an MCP header, so an editor's values travel as credentials that the config
+  // only refers to.
   it("hands an editor's MCP header and environment values to the engine as credentials", async () => {
     const adds: { name: string; config: unknown; secrets?: Record<string, string> }[] = []
     const service = ACPService.make({

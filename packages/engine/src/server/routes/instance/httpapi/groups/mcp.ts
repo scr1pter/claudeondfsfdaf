@@ -1,17 +1,28 @@
 import { MCP } from "@/mcp"
 import { ConfigMCPV1 } from "@vectordevai/core/v1/config/mcp"
+import { SessionID } from "@/session/schema"
 import { Schema } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiError, HttpApiGroup, OpenApi } from "effect/unstable/httpapi"
 import { McpServerNotFoundError } from "../errors"
 import { Authorization } from "../middleware/authorization"
 import { InstanceContextMiddleware } from "../middleware/instance-context"
-import { WorkspaceRoutingMiddleware, WorkspaceRoutingQuery } from "../middleware/workspace-routing"
+import {
+  WorkspaceRoutingMiddleware,
+  WorkspaceRoutingQuery,
+  WorkspaceRoutingQueryFields,
+} from "../middleware/workspace-routing"
 import { described } from "./metadata"
 
 export const AddPayload = Schema.Struct({
   name: Schema.String,
   config: ConfigMCPV1.Info,
   secrets: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  sessionID: Schema.optional(SessionID),
+})
+
+export const RemoveQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
+  sessionID: Schema.optional(SessionID),
 })
 
 export const StatusMap = Schema.Record(Schema.String, MCP.Status)
@@ -66,7 +77,8 @@ export const McpApi = HttpApi.make("mcp")
           OpenApi.annotations({
             identifier: "mcp.add",
             summary: "Add MCP server",
-            description: "Dynamically add a new Model Context Protocol (MCP) server to the system.",
+            description:
+              "Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.",
           }),
         ),
         HttpApiEndpoint.post("authStart", McpPaths.auth, {
@@ -143,14 +155,15 @@ export const McpApi = HttpApi.make("mcp")
         ),
         HttpApiEndpoint.delete("remove", McpPaths.remove, {
           params: { name: Schema.String },
-          query: WorkspaceRoutingQuery,
+          query: RemoveQuery,
           success: described(RemoveResponse, "MCP server removed successfully"),
           error: McpServerNotFoundError,
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "mcp.remove",
             summary: "Remove MCP server",
-            description: "Disconnect and remove a dynamically added Model Context Protocol (MCP) server.",
+            description:
+              "Disconnect and remove a dynamically added Model Context Protocol (MCP) server. A server added for one session takes that session's ID.",
           }),
         ),
       )

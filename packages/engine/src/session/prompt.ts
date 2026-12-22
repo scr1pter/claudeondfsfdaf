@@ -589,7 +589,11 @@ const layer = Layer.effect(
             : ReviewMcp.restrictedFamily(session, sessions.get).pipe(
                 Effect.andThen((restricted) =>
                   TaskPlace.within(sessionID)(
-                    restricted ? Effect.provideService(effect, ReviewMcp.Restricted, true) : effect,
+                    restricted
+                      ? Effect.provideService(effect, ReviewMcp.Restricted, true)
+                      : Effect.flatMap(rootSession(session), (root) =>
+                          Effect.provideService(effect, MCP.ForSession, root.id),
+                        ),
                   ),
                 ),
               ),

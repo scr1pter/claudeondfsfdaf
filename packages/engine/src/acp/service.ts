@@ -86,7 +86,7 @@ export function make(input: {
 }): Interface {
   const session = input.session ?? makeSessionService()
   const directoryService = input.directory ?? makeDirectoryService(input.sdk)
-  const registeredMcp = new Map<string, Set<string>>()
+  const registeredMcp: RegisteredMcp = new Map()
   const sessionSnapshots = new Map<string, Directory.Snapshot>()
   const events = input.connection
     ? ACPEvent.start({ sdk: input.sdk, connection: input.connection, session })
@@ -342,11 +342,13 @@ export function make(input: {
 
   const closeSession = Effect.fn("ACP.closeSession")(function* (params: CloseSessionRequest) {
     const removed = yield* session.remove(params.sessionId)
+    const servers = [...(registeredMcp.get(params.sessionId)?.keys() ?? [])]
     registeredMcp.delete(params.sessionId)
     sessionSnapshots.delete(params.sessionId)
     if (!removed) return {}
 
     yield* abortBackingSession(removed)
+    yield* removeMcpServers(input.sdk, removed, servers)
     return {}
   })
 
@@ -982,15 +984,19 @@ function sendAvailableCommands(
   })
 }
 
+// By session, the name of each server it was given and the key of the config it runs, or undefined while it does not.
+type RegisteredMcp = Map<string, Map<string, string | undefined>>
+
+// ACP hands these servers to one session, so the engine adds them for that session alone, and they end with it.
 function registerMcpServers(
   sdk: VectorClient,
-  registered: Map<string, Set<string>>,
+  registered: RegisteredMcp,
   directory: string,
   sessionId: string,
   servers: readonly McpServer[],
 ) {
   const started = performance.now()
-  const current = registered.get(sessionId) ?? new Set<string>()
+  const current = registered.get(sessionId) ?? new Map<string, string | undefined>()
   registered.set(sessionId, current)
   const pending = new Set<string>()
 
@@ -1001,8 +1007,9 @@ function registerMcpServers(
         return { server, ...entry, key: mcpRegistrationKey(server.name, entry) }
       })
       .filter((entry) => {
-        if (current.has(entry.key) || pending.has(entry.key)) return false
+        if (current.get(entry.server.name) === entry.key || pending.has(entry.key)) return false
         pending.add(entry.key)
+        current.set(entry.server.name, undefined)
         return true
       })
       .map((entry) =>
@@ -1014,6 +1021,7 @@ function registerMcpServers(
                 name: entry.server.name,
                 config: entry.config,
                 secrets: entry.secrets,
+                sessionID: sessionId,
               },
               { throwOnError: true },
             ),
@@ -1028,7 +1036,7 @@ function registerMcpServers(
                 server: entry.server.name,
                 error: status.error,
               })
-            return Effect.sync(() => current.add(entry.key))
+            return Effect.sync(() => current.set(entry.server.name, entry.key))
           }),
           Effect.catch((error) =>
             Effect.logWarning("could not add editor MCP server", { server: entry.server.name, error: String(error) }),
@@ -1048,13 +1056,29 @@ function registerMcpServers(
   )
 }
 
+function removeMcpServers(sdk: VectorClient, session: ACPSession.Info, names: readonly string[]) {
+  return Effect.forEach(
+    names,
+    (name) =>
+      request(
+        () => sdk.mcp.remove({ directory: session.cwd, name, sessionID: session.id }, { throwOnError: true }),
+        "mcp",
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("could not remove editor MCP server", { server: name, error: String(error) }),
+        ),
+      ),
+    { concurrency: "unbounded", discard: true },
+  )
+}
+
 function mcpRegistrationKey(name: string, entry: ReturnType<typeof mcpConfig>) {
   return `${name}:${stableStringify(entry)}`
 }
 
-// The engine refuses a raw credential in an MCP header and saves an added server's config in the project's
-// integration store, so every header and environment value the editor sends travels as an encrypted vault credential
-// that the config only refers to. An empty value has nothing to protect and the vault refuses it, so it stays as is.
+// The engine refuses a raw credential in an MCP header, so every header and environment value the editor sends travels
+// as a credential that the config only refers to. An empty value has nothing to protect and is no credential, so it
+// stays as is.
 function mcpConfig(server: McpServer) {
   const values = "type" in server ? server.headers : server.env
   const prefix = "type" in server ? "HEADER" : "ENV"

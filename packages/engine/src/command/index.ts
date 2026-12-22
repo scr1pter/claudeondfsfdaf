@@ -200,15 +200,27 @@ const layer = Layer.effect(
     )
     // The list follows the project's MCP servers: once one was added, connected, disabled or removed, or its connection
     // closed, the connected clients are no longer the ones it was read from, and it is read again.
+    const forProject = Effect.fnUntraced(
+      function* (restricted: boolean) {
+        const ctx = yield* InstanceState.context
+        const built = yield* InstanceState.get(restricted ? reviewState : state)
+        return yield* SynchronizedRef.updateAndGetEffect(built, (current) =>
+          Effect.flatMap(MCP.modelCatalog(mcp, restricted).clients(), (clients) =>
+            sameClients(current.clients, clients) ? Effect.succeed(current) : init(ctx, restricted),
+          ),
+        )
+      },
+      // Whichever session asks, the shared list holds the project's servers alone.
+      Effect.provideService(MCP.ForSession, undefined),
+    )
     const forSession = Effect.fnUntraced(function* (internal?: string) {
       const restricted = ReviewMcp.restrictsModel(internal) || (yield* ReviewMcp.blocked)
-      const ctx = yield* InstanceState.context
-      const built = yield* InstanceState.get(restricted ? reviewState : state)
-      return yield* SynchronizedRef.updateAndGetEffect(built, (current) =>
-        Effect.flatMap(MCP.modelCatalog(mcp, restricted).clients(), (clients) =>
-          sameClients(current.clients, clients) ? Effect.succeed(current) : init(ctx, restricted),
-        ),
-      )
+      const project = yield* forProject(restricted)
+      if (!(yield* MCP.ForSession)) return project
+      // A session given servers of its own has their prompts too, read for it each time and never shared.
+      const clients = yield* MCP.modelCatalog(mcp, restricted).clients()
+      if (sameClients(project.clients, clients)) return project
+      return yield* init(yield* InstanceState.context, restricted)
     })
 
     const get = Effect.fn("Command.get")(function* (name: string, internal?: string) {

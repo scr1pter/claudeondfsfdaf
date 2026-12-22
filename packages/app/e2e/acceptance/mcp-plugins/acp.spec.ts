@@ -113,16 +113,9 @@ test("an editor starts `vector acp`, gives it an MCP server, and a prompt runs t
   expect(session.directory).toBe(project)
 })
 
-// Bug: `vector acp` registers an editor's MCP servers with the engine's ordinary MCP add (acp/service.ts
-// registerMcpServers calls sdk.mcp.add), which saves them in the project's integration store. ACP's mcpServers are the
-// servers for that session, yet they outlive it: once the editor quits, the app lists the editor's server for the
-// project and starts it.
-// Repro: from an editor, `vector acp` then session/new with mcpServers [{name: "editor", command: ...}] in a project;
-// quit the editor; open that project in the app and open the MCP dialog: "editor" is listed and its command runs again.
 test("an editor's MCP server is the editor session's: once the editor quits, the app does not list or start it", async ({
   page,
 }) => {
-  test.fail(true, "bug: an editor's ACP MCP server is saved in the project's store and outlives the editor session")
   const project = await newProject("acp-editor-scope")
   const server = stdioServer()
   const log = server.log("scoped")
