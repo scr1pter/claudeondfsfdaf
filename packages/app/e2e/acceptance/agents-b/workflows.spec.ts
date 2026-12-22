@@ -127,13 +127,6 @@ test("Stop ends a running workflow and Resume finishes it, reusing the agents th
   page,
   model,
 }) => {
-  test.fail(true, "bug: Resume on a stopped workflow fails it at once and never reruns the stopped stage")
-  // Repro: start a workflow of two explore stages, one answering at once and one held; press Stop on its card in
-  // Background tasks while the held stage runs, open the stopped card under Finished and press Resume. Expected: the
-  // stopped stage runs again (the quick one is reused) and the run completes. Actual: no model request is made, the
-  // card turns "Failed" with "A workflow agent was stopped." and the stopped stage shows "0/1 · 1 skipped". The
-  // runner keeps a cancelled node as final even with retryFailed (engine/src/orchestration/runner.ts, the `reused`
-  // check), then stops the run on it.
   const project = await newProject("workflow-stop")
   const ask = token("stop-run")
   const quick = token("quick-part")
