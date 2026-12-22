@@ -8,7 +8,7 @@ import { createStore } from "solid-js/store"
 import plugin, { spendCapLabel } from "../../src/feature-plugins/sidebar/context"
 import { tmpdir } from "../fixture/fixture"
 import { createTuiPluginApi } from "../fixture/tui-plugin"
-import { directory, mount, wait } from "../cli/cmd/tui/sync-fixture"
+import { directory, json, mount, wait } from "../cli/cmd/tui/sync-fixture"
 
 const warning = RGBA.fromInts(250, 170, 20)
 const muted = RGBA.fromInts(90, 90, 90)
@@ -88,6 +88,80 @@ test("the sidebar updates context for a cached zero-output turn without changing
       { ...previous, id: "msg_pending", tokens: { ...previous.tokens, input: 0, output: 0 } },
     ])
     await shows("1,000 tokens")
+  } finally {
+    app.renderer.destroy()
+  }
+})
+
+test("the sidebar shows the engine's reading, which knows about an undo or a compaction", async () => {
+  await using tmp = await tmpdir()
+  await Bun.write(`${tmp.path}/kv.json`, "{}")
+  const message: AssistantMessage = {
+    id: "msg_reply",
+    sessionID: "ses_root",
+    role: "assistant",
+    parentID: "msg_user",
+    providerID: "openai",
+    modelID: "gpt-test",
+    mode: "build",
+    agent: "build",
+    path: { cwd: "/repo", root: "/repo" },
+    time: { created: 1, completed: 2 },
+    finish: "stop",
+    cost: 0.1,
+    tokens: { input: 1500, output: 100, reasoning: 0, cache: { read: 0, write: 0 } },
+  }
+  const slot: { render?: (ctx: unknown, props: { session_id: string }) => JSX.Element } = {}
+  const base = createTuiPluginApi({
+    state: {
+      session: {
+        messages: () => [message],
+        get: () => ({ id: "ses_root", title: "Context test", cost: 1.25 }) as Session,
+      },
+    },
+  })
+  const api = {
+    ...base,
+    state: {
+      ...base.state,
+      provider: [{ id: "openai", models: { "gpt-test": { limit: { context: 4000 } } } }],
+    },
+    slots: {
+      register(input: { slots: { sidebar_content: NonNullable<typeof slot.render> } }) {
+        slot.render = input.slots.sidebar_content
+      },
+    },
+  } as unknown as TuiPluginApi
+  await plugin.tui(api, undefined, undefined as never)
+  const { app } = await mount(
+    (url) => {
+      if (url.pathname === "/experimental/capabilities") return json({ sessionContext: true })
+      if (url.pathname !== "/session/ses_root/context") return
+      return json({
+        state: "estimated",
+        tokens: 300,
+        input: 1500,
+        window: 2000,
+        free: 1700,
+        compact: { auto: false, reserved: 0 },
+        groups: [],
+        last: { messageID: "msg_reply", providerID: "openai", modelID: "gpt-test", agent: "build", time: 1 },
+        codium: false,
+      })
+    },
+    tmp.path,
+    undefined,
+    undefined,
+    () => slot.render?.({}, { session_id: "ses_root" }),
+  )
+  const shows = (text: string) =>
+    wait(() => {
+      app.renderer.requestRender()
+      return app.captureSpans().lines.some((line) => line.spans.some((span) => span.text.includes(text)))
+    })
+  try {
+    await shows("300 tokens")
+    await shows("15% of context used")
   } finally {
     app.renderer.destroy()
   }

@@ -89,6 +89,7 @@ describe("tui sync", () => {
           workflows: false,
           backgroundShells: true,
           connections: false,
+          sessionContext: false,
         })
       } finally {
         app.renderer.destroy()
