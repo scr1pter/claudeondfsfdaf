@@ -290,6 +290,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector가 브라우저에서 로그인 페이지를 열었습니다. 승인하면 Vector 엔진이 다른 컴퓨터에서 실행 중이므로 브라우저가 로드되지 않는 페이지로 이동합니다. 주소 표시줄에서 그 페이지의 전체 주소를 복사해 여기에 붙여 넣으세요.",
   "mcp.signIn.field": "로드되지 않은 페이지의 주소",
+  "mcp.signIn.noBrowser": "Vector가 브라우저를 열지 못했습니다. 로그인하려면 이 컴퓨터에서 다음 링크를 여세요: {{url}}",
+  "mcp.signIn.open": "로그인 페이지 열기",
   "mcp.signIn.openAgain": "로그인 페이지 다시 열기",
   "mcp.signIn.finish": "로그인 완료",
   "mcp.signIn.problem.invalid": "웹 주소가 아닙니다. 브라우저 주소 표시줄의 전체 주소를 붙여 넣으세요.",

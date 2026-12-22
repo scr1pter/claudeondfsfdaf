@@ -48,7 +48,7 @@ import { useGlobal } from "./global"
 import { ServerConnection, useServer } from "./server"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
-import { addMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
+import { addMcp, authenticateMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
 import { createServerSession } from "./server-session"
 import {
   NO_CAPABILITIES,
@@ -590,7 +590,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         await queryClient.refetchQueries(queryOptionsApi.mcp(key))
         await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
       },
-      toggle: async (directory: string, name: string) => {
+      toggle: async (directory: string, name: string, showSignInLink: (url: string) => void) => {
         const key = directoryKey(directory)
         const sdk = sdkFor(key)
         const status = children.child(key, { bootstrap: false })[0].mcp[name].status
@@ -602,9 +602,16 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           disconnect: async () => {
             await sdk.mcp.disconnect({ name })
           },
-          authenticate: async () => {
-            await sdk.mcp.auth.authenticate({ name })
-          },
+          authenticate: () =>
+            authenticateMcp({
+              mcp: sdk.mcp,
+              name,
+              listen: (heard) =>
+                serverSDK.event.listen((e) => {
+                  if (directoryKey(e.name) === key) heard(e.details)
+                }),
+              show: showSignInLink,
+            }),
           refresh: async () => {
             await queryClient.refetchQueries(queryOptionsApi.mcp(key))
             await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))

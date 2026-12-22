@@ -316,6 +316,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector oturum açma sayfasını tarayıcınızda açtı. Onayladıktan sonra tarayıcı yüklenmeyen bir sayfaya gider, çünkü Vector'ın motoru başka bir bilgisayarda çalışıyor. Bu sayfanın tam adresini adres çubuğundan kopyalayıp buraya yapıştırın.",
   "mcp.signIn.field": "Yüklenmeyen sayfanın adresi",
+  "mcp.signIn.noBrowser": "Vector bir tarayıcı açamadı. Oturum açmak için bu bağlantıyı bu bilgisayarda açın: {{url}}",
+  "mcp.signIn.open": "Oturum açma sayfasını aç",
   "mcp.signIn.openAgain": "Oturum açma sayfasını yeniden aç",
   "mcp.signIn.finish": "Oturum açmayı bitir",
   "mcp.signIn.problem.invalid": "Bu bir web adresi değil. Tarayıcının adres çubuğundaki tam adresi yapıştırın.",

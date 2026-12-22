@@ -290,6 +290,9 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector がブラウザでサインインページを開きました。承認すると、Vector のエンジンが別のコンピューターで動いているため、ブラウザは読み込まれないページに移動します。そのページの完全なアドレスをアドレスバーからコピーして、ここに貼り付けてください。",
   "mcp.signIn.field": "読み込まれなかったページのアドレス",
+  "mcp.signIn.noBrowser":
+    "Vector はブラウザを開けませんでした。サインインするには、このコンピューターで次のリンクを開いてください: {{url}}",
+  "mcp.signIn.open": "サインインページを開く",
   "mcp.signIn.openAgain": "サインインページをもう一度開く",
   "mcp.signIn.finish": "サインインを完了",
   "mcp.signIn.problem.invalid":
