@@ -30,7 +30,18 @@ export function panelsMenu(
   ]
 }
 
-/** The Panels button is lit while the side panel shows any pane but Changes (the Changes button lights for that). */
+/**
+ * The Panels button is lit while the side panel shows any pane but Changes (Plan 1039, Artifacts, Commands and
+ * Walkthrough: `panelOpen && pane !== 'changes'`; Simulator and SessionTools light it for their one pane).
+ */
 export function panelsActive(state: { open: boolean; active?: string }) {
   return state.open && !!state.active && state.active !== "review"
+}
+
+/**
+ * The Changes button is lit only while the side panel shows the Changes pane (Plan 1076, the Changes board), which
+ * its file tabs belong to: with the panel open, one of the two buttons is lit and never both.
+ */
+export function changesActive(state: { open: boolean; active?: string }) {
+  return state.open && !panelsActive(state)
 }

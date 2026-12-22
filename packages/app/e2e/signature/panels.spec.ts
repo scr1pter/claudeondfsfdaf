@@ -95,6 +95,62 @@ test("flag on: the Panels menu opens a pane, + lists the panes, and the last chi
   await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
 })
 
+test("flag on: the + menu is the Panels menu and works by keyboard", async ({ page }) => {
+  await open(page)
+  await page.locator('[data-vxs-tool="panels"]').click()
+  // The header's menu draws each pane's glyph from the registry; the strip's menu must draw the same ones.
+  const glyphs = () =>
+    page
+      .locator('[data-vxs-panels-menu] [role="menuitemradio"] [data-part="glyph"]')
+      .evaluateAll((nodes) => nodes.map((node) => node.innerHTML))
+  const drawn = await glyphs()
+  expect(drawn).toHaveLength(3)
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(strip(page)).toHaveAttribute("data-kind", "panes")
+  // The strip's chip draws that glyph too.
+  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[2])
+
+  const add = strip(page).getByRole("button", { name: "Open a panel" })
+  await add.focus()
+  await page.keyboard.press("Enter")
+  const menu = page.locator("[data-vxs-panels-menu]")
+  await expect(menu).toHaveCount(1)
+  // The recipe's own portal: the menu is drawn outside the panel, and focus moves into it.
+  await expect(page.locator("#review-panel [data-vxs-panels-menu]")).toHaveCount(0)
+  await expect(menu).toHaveAttribute("data-vxs-panel-surface", "")
+  expect(await glyphs()).toEqual(drawn)
+  const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Context/, /^Hide side panel/])
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(rows.last()).toBeFocused()
+  await page.keyboard.press("Home")
+  await page.keyboard.press("ArrowDown")
+  await expect(menu.getByRole("menuitemradio", { name: "Browser" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await expect(add).toBeFocused()
+  await expect(chips(page)).toHaveCount(1)
+
+  // A pick by key opens the pane beside the first, closes the menu and hands focus back to "+".
+  await page.keyboard.press("Enter")
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(menu).toHaveCount(0)
+  await expect(add).toBeFocused()
+  await expect(chips(page)).toHaveCount(2)
+  await expect(strip(page).getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true")
+
+  // The last row hides the side panel.
+  await page.keyboard.press("Enter")
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(rows.last()).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(panel(page)).toHaveAttribute("aria-hidden", "true")
+})
+
 test("flag on: Changes beside a file tab closes the panel from its chip, a file chip closes only itself", async ({
   page,
 }) => {

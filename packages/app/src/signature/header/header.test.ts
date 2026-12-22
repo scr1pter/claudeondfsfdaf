@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { branchRows } from "./branch-rows"
 import { liveAge, liveCounts, liveTip, orderLive } from "./live-model"
-import { panelsActive, panelsMenu } from "./panels-menu"
+import { changesActive, panelsActive, panelsMenu } from "./panels-menu"
 import type { PanelDefinition } from "../registry/panels"
 
 const panel = (id: string, order: number): PanelDefinition => ({
@@ -93,5 +93,18 @@ describe("Panels menu", () => {
     expect(panelsActive({ open: true, active: "review" })).toBe(false)
     expect(panelsActive({ open: false, active: "plan" })).toBe(false)
     expect(panelsActive({ open: true })).toBe(false)
+  })
+
+  test("Changes lights for its own pane and its file tabs, never beside Panels", () => {
+    expect(changesActive({ open: true, active: "review" })).toBe(true)
+    // A file tab is no registry pane: it belongs to the Changes panel.
+    expect(changesActive({ open: true })).toBe(true)
+    expect(changesActive({ open: true, active: "context" })).toBe(false)
+    expect(changesActive({ open: false, active: "review" })).toBe(false)
+    expect(
+      [{ open: true, active: "review" }, { open: true, active: "plan" }, { open: true }].map(
+        (state) => changesActive(state) !== panelsActive(state),
+      ),
+    ).toEqual([true, true, true])
   })
 })

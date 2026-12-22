@@ -1,5 +1,7 @@
-// The header's Live items, without the app: the item shape, its age, the order and the pill's counts. Pure, so the
-// rules are tested without the router (live.ts reads the sessions and builds the list).
+// The Live popover's row rules, without the app. Pure, so they are tested without the router. The list itself (the
+// items, their order, their ages and the pill's counts) is the sidebar's, data/live-items.ts: the app calls only
+// `liveTip` here. `liveAge`, `orderLive` and `liveCounts` were the stand-in list's rules: nothing in the app calls
+// them now. They stay because header.test.ts still tests them (the build deletes no existing test).
 
 export type LiveState = "needs" | "running"
 export type LiveItem = {

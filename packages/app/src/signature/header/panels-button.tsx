@@ -1,6 +1,6 @@
-// The Panels button and menu (FRAME 13; PLACES 1.1): header row 1, right after Terminal. The rows come from the
-// panels registry, so a pane appears here when its file is added. PanelsMenuButton only draws; PanelsButton wires it
-// to the session's side panel (today's persisted tabs carry the panel id).
+// The Panels button and menu (FRAME 4.6, 13; PLACES 1.1): header row 1, right after Terminal. The rows come from the
+// panels registry, so a pane appears here when its file is added. The strip's "+" opens the same menu
+// (session/panel-host.tsx), so the rows, the glyphs and the list are drawn once, here.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsChip } from "@vectordevai/ui/signature/recipes/chip"
 import {
@@ -21,109 +21,40 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
+import type { PanelDefinition } from "../registry/panels"
 import { panelsActive, panelsMenu } from "./panels-menu"
 
 /** The command that shows or hides the side panel (⌥⌘0). */
 export const PANELS_TOGGLE_KEYBIND = "mod+alt+0"
 
 export type PanelsMenuRow =
-  | { type: "panel"; id: string; label: string; glyph: string; shortcut?: string; checked: boolean }
+  | { type: "panel"; id: string; label: string; glyph: PanelDefinition["glyph"]; shortcut?: string; checked: boolean }
   | { type: "separator"; id: string }
   | { type: "toggle"; label: string; shortcut?: string }
 
-// Registry glyphs are icon names (registry/common.ts). VxsIcon throws on a name it does not know in a development
-// build and draws nothing in production.
-const Glyph = (props: { name: string }) => (
-  <VxsIcon name={props.name as ComponentProps<typeof VxsIcon>["name"]} size={14} />
-)
-
-export function PanelsMenuButton(props: {
-  label: string
-  heading: string
-  shortcut?: string
-  rows: PanelsMenuRow[]
-  active?: boolean
-  defaultOpen?: boolean
-  onPick(id: string): void
-  onToggle(): void
-}) {
-  const checked = () => props.rows.find((row) => row.type === "panel" && row.checked)
-  return (
-    <VxsMenu placement="bottom-end" gutter={6} defaultOpen={props.defaultOpen}>
-      <VxsMenuTrigger
-        as={VxsChip}
-        kind="tool"
-        icon="panel-right"
-        chevron
-        active={props.active}
-        data-vector-session-tool
-        data-vxs-tool="panels"
-        aria-label={props.label}
-        title={[props.label, props.shortcut].filter(Boolean).join("  ")}
-      />
-      <VxsMenuContent width={252} label={props.label} data-vxs-header-surface data-vxs-panels-menu>
-        <VxsMenuRadioGroup
-          value={(() => {
-            const row = checked()
-            return row?.type === "panel" ? row.id : ""
-          })()}
-          onChange={(id) => props.onPick(id)}
-        >
-          <VxsMenuHeading>{props.heading}</VxsMenuHeading>
-          <For each={props.rows}>
-            {(row) => (
-              <Switch>
-                <Match when={row.type === "panel" && row}>
-                  {(panel) => (
-                    <VxsMenuRadioItem
-                      value={panel().id}
-                      icon={<Glyph name={panel().glyph} />}
-                      meta={panel().shortcut ? <span data-part="key">{panel().shortcut}</span> : undefined}
-                    >
-                      {panel().label}
-                    </VxsMenuRadioItem>
-                  )}
-                </Match>
-                <Match when={row.type === "separator"}>
-                  <VxsMenuSeparator />
-                </Match>
-                <Match when={row.type === "toggle" && row}>
-                  {(toggle) => (
-                    <VxsMenuItem
-                      icon={<VxsIcon name="panel-right" size={14} />}
-                      shortcut={toggle().shortcut}
-                      onSelect={() => props.onToggle()}
-                    >
-                      {toggle().label}
-                    </VxsMenuItem>
-                  )}
-                </Match>
-              </Switch>
-            )}
-          </For>
-        </VxsMenuRadioGroup>
-      </VxsMenuContent>
-    </VxsMenu>
-  )
+/**
+ * A pane's glyph at 14 px, from its registry entry. A name is drawn from the icon set (VxsIcon throws on a name it
+ * does not know in a development build); a pane with its own drawing draws it.
+ */
+export function PaneGlyph(props: { glyph: PanelDefinition["glyph"] }) {
+  const glyph = props.glyph
+  if (typeof glyph === "string") return <VxsIcon name={glyph as ComponentProps<typeof VxsIcon>["name"]} size={14} />
+  return glyph()
 }
 
-export function PanelsButton() {
-  const frame = useFrameContext()
-  const language = useLanguage()
-  const command = useCommand()
-  const sdk = useSDK()
-  const { params, view, tabs } = useSessionLayout()
-  const ctx: PanelContext = {
-    ...frame,
-    get session() {
-      return params.id ? { id: params.id, directory: sdk().directory, server: params.serverKey } : undefined
-    },
-  }
-  const key = (shortcut?: string) => (shortcut ? formatKeybind(shortcut, language.t) : undefined)
-  const state = () => ({
-    open: view().reviewPanel.opened(),
-    active: panels.forTab(tabs().active() ?? "review")?.id,
+/** The side panel as the header reads it: open or not, and the registry pane on show (none for a file tab). */
+export function useSidePanelState() {
+  const layout = useSessionLayout()
+  return () => ({
+    open: layout.view().reviewPanel.opened(),
+    active: panels.forTab(layout.tabs().active() ?? "review")?.id,
   })
+}
+
+/** The Panels menu's rows in the user's words and keys, for the panes the registry offers this session. */
+export function usePanelsMenu(ctx: PanelContext, state: () => { open: boolean; active?: string }) {
+  const language = useLanguage()
+  const key = (shortcut?: string) => (shortcut ? formatKeybind(shortcut, language.t) : undefined)
   const openable = createMemo(() => panels.openable(ctx))
   const rows = createMemo(() =>
     panelsMenu(openable(), state()).map((entry): PanelsMenuRow => {
@@ -137,31 +68,112 @@ export function PanelsButton() {
       return {
         type: "panel",
         id: entry.panel.id,
-        label: frame.t(entry.panel.label),
+        label: ctx.t(entry.panel.label),
         glyph: entry.panel.glyph,
         shortcut: key(entry.panel.shortcut),
         checked: entry.checked,
       }
     }),
   )
+  return { openable, rows }
+}
+
+/**
+ * The menu itself, inside a VxsMenu: the heading, a radio row per pane, then the row that hides or shows the side
+ * panel. `surface` names the sheet that sets the menu's text rendering (header.css or panel-host.css).
+ */
+export function PanelsMenuContent(props: {
+  label: string
+  rows: PanelsMenuRow[]
+  surface: "header" | "panel"
+  onPick(id: string): void
+  onToggle(): void
+}) {
+  const language = useLanguage()
+  return (
+    <VxsMenuContent
+      width={252}
+      label={props.label}
+      data-vxs-panels-menu
+      data-vxs-header-surface={props.surface === "header" ? "" : undefined}
+      data-vxs-panel-surface={props.surface === "panel" ? "" : undefined}
+    >
+      <VxsMenuRadioGroup
+        value={props.rows.flatMap((row) => (row.type === "panel" && row.checked ? [row.id] : []))[0] ?? ""}
+        onChange={(id) => props.onPick(id)}
+      >
+        <VxsMenuHeading>{language.t("vxs.header.panels.heading")}</VxsMenuHeading>
+        <For each={props.rows}>
+          {(row) => (
+            <Switch>
+              <Match when={row.type === "panel" && row}>
+                {(panel) => (
+                  <VxsMenuRadioItem
+                    value={panel().id}
+                    icon={<PaneGlyph glyph={panel().glyph} />}
+                    meta={panel().shortcut ? <span data-part="key">{panel().shortcut}</span> : undefined}
+                  >
+                    {panel().label}
+                  </VxsMenuRadioItem>
+                )}
+              </Match>
+              <Match when={row.type === "separator"}>
+                <VxsMenuSeparator />
+              </Match>
+              <Match when={row.type === "toggle" && row}>
+                {(toggle) => (
+                  <VxsMenuItem
+                    icon={<VxsIcon name="panel-right" size={14} />}
+                    shortcut={toggle().shortcut}
+                    onSelect={() => props.onToggle()}
+                  >
+                    {toggle().label}
+                  </VxsMenuItem>
+                )}
+              </Match>
+            </Switch>
+          )}
+        </For>
+      </VxsMenuRadioGroup>
+    </VxsMenuContent>
+  )
+}
+
+export function PanelsButton() {
+  const frame = useFrameContext()
+  const language = useLanguage()
+  const command = useCommand()
+  const sdk = useSDK()
+  const layout = useSessionLayout()
+  const ctx: PanelContext = {
+    ...frame,
+    get session() {
+      return layout.params.id
+        ? { id: layout.params.id, directory: sdk().directory, server: layout.params.serverKey }
+        : undefined
+    },
+  }
+  const state = useSidePanelState()
+  const menu = usePanelsMenu(ctx, state)
+  const label = () => language.t("vxs.header.panels")
 
   const pick = (id: string) => {
-    view().reviewPanel.open("other")
-    if (id !== "review") void tabs().open(id)
-    tabs().setActive(id)
+    layout.view().reviewPanel.open("other")
+    if (id !== "review") void layout.tabs().open(id)
+    layout.tabs().setActive(id)
   }
 
   // ⌥⌘0 shows or hides the side panel with whatever pane it last held. Registered here, not in commands/, because
   // the command needs this session's layout; it exists only while the button does.
   command.register("vector-signature-panels", () =>
-    openable().length > 0
+    menu.openable().length > 0
       ? [
           {
             id: "panels.toggle",
             title: language.t("vxs.header.panels.toggle"),
             category: language.t("vxs.frame.group.navigation"),
             keybind: PANELS_TOGGLE_KEYBIND,
-            onSelect: () => view().reviewPanel.toggle(),
+            onSelect: () => layout.view().reviewPanel.toggle(),
           },
         ]
       : [],
@@ -169,16 +181,28 @@ export function PanelsButton() {
 
   // Until a pane file exists the registry is empty and there is nothing to list, so the button stays out.
   return (
-    <Show when={openable().length > 0}>
-      <PanelsMenuButton
-        label={language.t("vxs.header.panels")}
-        heading={language.t("vxs.header.panels.heading")}
-        shortcut={key(PANELS_TOGGLE_KEYBIND)}
-        rows={rows()}
-        active={panelsActive(state())}
-        onPick={pick}
-        onToggle={() => view().reviewPanel.toggle()}
-      />
+    <Show when={menu.openable().length > 0}>
+      <VxsMenu placement="bottom-end" gutter={6}>
+        <VxsMenuTrigger
+          as={VxsChip}
+          kind="tool"
+          icon="panel-right"
+          chevron
+          active={panelsActive(state())}
+          data-vector-session-tool
+          data-vxs-tool="panels"
+          aria-label={label()}
+          aria-pressed={panelsActive(state())}
+          title={[label(), formatKeybind(PANELS_TOGGLE_KEYBIND, language.t)].filter(Boolean).join("  ")}
+        />
+        <PanelsMenuContent
+          label={label()}
+          rows={menu.rows()}
+          surface="header"
+          onPick={pick}
+          onToggle={() => layout.view().reviewPanel.toggle()}
+        />
+      </VxsMenu>
     </Show>
   )
 }

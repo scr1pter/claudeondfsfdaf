@@ -3,13 +3,17 @@
 // Run: bunx playwright test e2e/signature/header.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
 
-async function open(page: Page, input: { on?: boolean; mode?: "expanded" | "rail"; width?: number } = {}) {
-  const setup = scenario()
+async function open(
+  page: Page,
+  input: { on?: boolean; mode?: "expanded" | "rail" | "hidden"; width?: number; setup?: Scenario } = {},
+) {
+  const setup = input.setup ?? scenario()
   await page.setViewportSize({ width: input.width ?? 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
@@ -45,6 +49,114 @@ test("flag on: two rows, and the toolbar keeps today's hooks", async ({ page }) 
   const chip = page.locator('[data-vxs-part="branch-chip"]')
   await expect(chip).toHaveAttribute("aria-haspopup", "dialog")
   expect((await box(page, '[data-vxs-part="branch-chip"]')).width).toBeLessThanOrEqual(180)
+})
+
+test("flag on: one of Changes and Panels is lit for the open pane, Terminal for the terminal", async ({ page }) => {
+  await open(page)
+  const tool = (name: string) => page.locator(`[data-vxs-header] [data-vxs-tool="${name}"]`)
+  const pressed = () =>
+    page
+      .locator("[data-vxs-header] [data-vector-session-tool]")
+      .evaluateAll((tools) => tools.map((node) => node.getAttribute("aria-pressed")).join(" "))
+  expect(await pressed()).toBe("false false false false")
+  await expect(tool("changes")).toHaveAttribute("aria-controls", "review-panel")
+  await expect(tool("terminal")).toHaveAttribute("aria-controls", "terminal-panel")
+
+  // Another pane lights Panels and leaves Changes unlit.
+  await tool("panels").click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+  await expect.poll(pressed).toBe("false false false true")
+  await expect(tool("panels")).toHaveAttribute("data-active", "")
+  // Changes still says the panel it controls is open.
+  await expect(tool("changes")).toHaveAttribute("aria-expanded", "true")
+
+  // An unlit Changes brings its pane forward; lit, it closes the panel.
+  await tool("changes").click()
+  await expect(page.locator('#review-panel [data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "review")
+  await expect.poll(pressed).toBe("false true false false")
+  await expect(tool("panels")).not.toHaveAttribute("data-active")
+  await tool("changes").click()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await expect.poll(pressed).toBe("false false false false")
+  await expect(tool("changes")).toHaveAttribute("aria-expanded", "false")
+
+  await tool("terminal").click()
+  await expect(page.locator("#terminal-panel")).toHaveAttribute("aria-hidden", "false")
+  await expect.poll(pressed).toBe("false false true false")
+})
+
+test("flag on: a session with no changed file and no task draws no count badge", async ({ page }) => {
+  // The Simulator board's session (signature-scenarios/simulator.ts): at work on `main` in a clean checkout.
+  await open(page, { setup: simulator({ status: "busy" }) })
+  const header = page.locator("[data-vxs-header]")
+  await expect(header.locator("[data-vector-session-title]")).toHaveText(SIM_TITLE)
+  await expect(header.locator('[data-vxs-part="branch-chip"]')).toContainText(SIM_BRANCH)
+  await expect(header.locator('[data-vxs-tool="tasks"]')).toBeVisible()
+  await expect(header.locator("[data-vector-session-count]")).toHaveCount(0)
+
+  // Beside Context only Panels is lit, and still no badge.
+  await header.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(header.locator('[data-vxs-tool="panels"]')).toHaveAttribute("aria-pressed", "true")
+  await expect(header.locator('[data-vxs-tool="changes"]')).toHaveAttribute("aria-pressed", "false")
+  await expect(header.locator("[data-vector-session-count]")).toHaveCount(0)
+
+  // Changes brought forward agrees with the header: its chip counts nothing and the pane lists no file.
+  await header.locator('[data-vxs-tool="changes"]').click()
+  const chip = page.locator('#review-panel [data-vxs-part="panel-strip"]').getByRole("tab", { name: "Changes" })
+  await expect(chip).toHaveAttribute("aria-selected", "true")
+  await expect(chip).toHaveText("Changes")
+  await expect(page.locator('#review-panel [data-vxs-part="panel-body"]')).toContainText("0 files changed")
+})
+
+test("flag on: the Panels menu lists the panes with the boards' glyphs and works by keyboard", async ({ page }) => {
+  await open(page)
+  const trigger = page.locator('[data-vxs-header] [data-vxs-tool="panels"]')
+  await trigger.focus()
+  await page.keyboard.press("Enter")
+  const menu = page.locator("[data-vxs-panels-menu]")
+  const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Context/, /^Show side panel/])
+  expect((await box(page, "[data-vxs-panels-menu]")).width).toBe(252)
+  // Browser and Context are the boards' own drawings (FRAME 4.6), not the icon set's.
+  await expect(menu.getByRole("menuitemradio", { name: "Browser" }).locator('svg rect[rx="2.5"]')).toHaveCount(1)
+  await expect(
+    menu.getByRole("menuitemradio", { name: "Context" }).locator('svg[viewBox="0 0 14 14"] circle'),
+  ).toHaveCount(1)
+
+  // Focus moves in on open; the arrows, Home and End move; Escape hands focus back.
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(rows.last()).toBeFocused()
+  await page.keyboard.press("Home")
+  await page.keyboard.press("ArrowDown")
+  await expect(menu.getByRole("menuitemradio", { name: "Browser" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+
+  // A pick by key opens the pane, closes the menu and hands focus back.
+  await page.keyboard.press("Enter")
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expect(page.locator('#review-panel [data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "preview")
+  await expect(trigger).toHaveAttribute("aria-pressed", "true")
+
+  // The open pane carries the check, and the last row now hides the panel.
+  await page.keyboard.press("Enter")
+  await expect(menu.getByRole("menuitemradio", { name: "Browser" })).toHaveAttribute("aria-checked", "true")
+  await expect(rows.last()).toHaveText(/^Hide side panel/)
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(rows.last()).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await expect(trigger).toHaveAttribute("aria-pressed", "false")
 })
 
 test("flag on: the session menu takes the keyboard and gives focus back", async ({ page }) => {
@@ -88,6 +200,51 @@ test("flag on, rail: the Live pill opens its list from the keyboard, needs-you f
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog", { name: "Live" })).toHaveCount(0)
   await expect(pill).toBeFocused()
+})
+
+test("flag on, hidden: Show sidebar, Back and Forward lead row 1 with the sidebar's drawings", async ({ page }) => {
+  await open(page, { mode: "hidden" })
+  const group = page.locator('[data-vxs-header] [data-vxs-part="header-sidebar-group"]')
+  const button = (name: string) => group.getByRole("button", { name })
+  expect(
+    await group
+      .getByRole("button")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => `${node.getAttribute("aria-label")} ${node.clientWidth}x${node.clientHeight}`),
+      ),
+  ).toEqual(["Show sidebar 28x28", "Back 28x28", "Forward 28x28"])
+  // The board's plain sidebar (FRAME 3.1, 3.11): a 16 px box with one divider, stroke 1.75. No arrow inside.
+  const glyph = button("Show sidebar").locator("svg")
+  await expect(glyph).toHaveAttribute("width", "16")
+  await expect(glyph).toHaveAttribute("stroke-width", "1.75")
+  await expect(glyph.locator('rect[x="3"][y="4.5"][width="18"][height="15"][rx="3"]')).toHaveCount(1)
+  await expect(glyph.locator("path")).toHaveAttribute("d", "M9 4.5v15")
+  await expect(button("Back").locator("svg path")).toHaveAttribute("d", "M14.5 6l-6 6 6 6")
+  await expect(button("Forward").locator("svg path")).toHaveAttribute("d", "M9.5 6l6 6-6 6")
+
+  // A session opened by its address has Home behind it and nothing ahead: Forward is dimmed (FRAME 3.1).
+  await expect(button("Back")).toBeEnabled()
+  await expect(button("Forward")).toBeDisabled()
+  expect(await button("Forward").evaluate((node) => getComputedStyle(node).color)).toBe("rgb(93, 91, 99)")
+
+  // Another session opened from the Live list goes on top; Back returns here and lights Forward, Forward dims it.
+  const path = () => new URL(page.url()).pathname
+  const session = path()
+  await page.locator('[data-vxs-part="live-pill"]').click()
+  await page.locator('[data-vxs-part="live-row"]').first().click()
+  await expect.poll(path).not.toBe(session)
+  const other = path()
+  await expect(button("Forward")).toBeDisabled()
+  await button("Back").click()
+  await expect.poll(path).toBe(session)
+  await expect(button("Forward")).toBeEnabled()
+  await button("Forward").click()
+  await expect.poll(path).toBe(other)
+  await expect(button("Forward")).toBeDisabled()
+
+  await button("Show sidebar").click()
+  await expect(group).toHaveCount(0)
+  await expect(page.locator('[data-vxs-sidebar][data-mode="expanded"]')).toBeVisible()
 })
 
 test("flag on, 1100 wide: the toolbar labels fold away and the branch chip stays", async ({ page }) => {
