@@ -49,14 +49,6 @@ test.afterAll(() => restartEngine())
 const JUDGE = "Compare these independent implementations"
 
 test("a race runs two labs in separate worktrees and a third lab judges them", async ({ page, model }) => {
-  // bug: the race's judge stage runs on the read-only "review" agent (core race/spec.ts), whose permissions deny every
-  // tool outside grep, glob, list, read, webfetch, websearch and bash (engine agent/agent.ts readonlySpecialist). Its
-  // StructuredOutput call, the only way a stage with an output schema can answer, comes back "Model tried to call
-  // unavailable tool 'invalid'. Available tools: bash, glob, grep, read, webfetch.", the stage is retried, fails again,
-  // and the race ends "Background task failed: Model race" with no winner, though both lanes finished. Repro: run Race
-  // models with three labs; the judge's first reply calls StructuredOutput with { winner: "lane_1", ... }; GET
-  // /session/<judge session>/message shows that tool part in error, and the run's status is "failed".
-  test.fail(true, "bug: the race judge cannot call StructuredOutput, so every race fails without a verdict")
   const project = await newProject("race")
   const hello = token("hello")
   const request = token("race-request")
