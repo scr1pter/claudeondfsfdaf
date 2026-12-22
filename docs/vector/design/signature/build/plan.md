@@ -1,3 +1,5 @@
+> **New here? Read [START-HERE.md](START-HERE.md) first.** [lanes.md](lanes.md) replaces the schedule in section 9 and the order of units (2026-12-22). [OWNERS.md](OWNERS.md) says who builds what.
+
 # Vector Signature build plan (Dec 9 to Dec 31, 2026)
 
 Status: architect's plan, written 2026-12-09 on branch `redesign`. Inputs: the seven maps in `build/maps/` (short names below: SHELL, SESSION, COMPOSER, STYLING, TESTS, FRAME = `board-frame.md`, INDEX = `board-index.md`) and the specs (SIG, BLEND, SCREENS, PLACES, MAP = `specs/1..5`). Every path is relative to the repo root. Boards are `docs/vector/design/signature/canvas/<Board>.dc.html`.
