@@ -159,7 +159,7 @@ export function sandboxAvailability(
     return {
       supported: false,
       mechanism: "none",
-      reason: which("bwrap")
+      reason: namedOnPath().length
         ? "the bubblewrap (bwrap) on PATH is one a command could have replaced (not root's own, or in a package cache, a temporary folder or a folder the command may write), so no sandbox can be applied"
         : "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
     }
@@ -443,15 +443,21 @@ function bubblewrap(writable: readonly string[] = [], trusted = rootOnly) {
     canonical(Global.Path.cache),
     ...CACHES.map((entry) => canonical(path.join(home, entry))),
   ]
-  const found = (process.env.PATH ?? "")
+  const found = namedOnPath().flatMap((named) => {
+    const binary = trusted(named)
+    return binary !== undefined && !unsafe.some((entry) => containsOrSame(binary, entry)) ? [binary] : []
+  })
+  return found[0] ?? null
+}
+
+// Every bwrap on PATH, in its order. core's which also looks in Vector's binary folder, so only an answer from the
+// folder asked about counts. It runs on Node.js too, where the desktop app runs the engine and Bun.which is missing.
+function namedOnPath() {
+  return (process.env.PATH ?? "")
     .split(path.delimiter)
     .filter((folder) => path.isAbsolute(folder))
-    .flatMap((folder) => {
-      const named = which("bwrap", { PATH: folder })
-      const binary = named === null ? undefined : trusted(named)
-      return binary !== undefined && !unsafe.some((entry) => containsOrSame(binary, entry)) ? [binary] : []
-    })
-  return found[0] ?? null
+    .map((folder) => path.join(folder, "bwrap"))
+    .filter((file) => which("bwrap", { PATH: path.dirname(file) }) === file)
 }
 
 /**
