@@ -867,7 +867,7 @@ const CHECKING = "You asked Vector to read this server."
 export const ZDR_THIS_COMPUTER = "This model server runs on this computer."
 const ZDR_UNCHECKED = "This model call didn't go through zero data retention's check."
 const ZDR_WEB = "You let agents use the web."
-const ZDR_NOT_A_MODEL_CALL = "This isn't a model call. Zero data retention lets it through."
+const ZDR_NOT_A_MODEL_CALL = "This isn't a model call, so it goes through."
 const ZDR_UNLABELLED = "No part of Vector named this request. Zero data retention lists it and lets it through."
 
 function checkKey(source: string | undefined, input: string | URL) {
