@@ -7,6 +7,7 @@ import { Flag } from "@vectordevai/core/flag/flag"
 import type { ZdrPolicy } from "@vectordevai/core/zdr/policy"
 import { cmd } from "./cmd"
 import { effectCmd, fail } from "../effect-cmd"
+import { eventLine, loggedEvents, logOptions } from "./local"
 import { UI } from "../ui"
 
 // `vector zdr`: zero data retention in a terminal, the same settings the zdr routes (GET and PUT /zdr) change in the
@@ -22,6 +23,8 @@ export const HELD =
   "A change to zero data retention in your config file is waiting for you to confirm. Until then, the stricter setting stays on."
 export const NOT_COVERED =
   "Commands the agent runs in the terminal aren't covered. Use permissions or Vector Local to limit them."
+export const NOT_LOGGED =
+  "Commands an agent runs, MCP servers and other programs on this computer make their own connections, which Vector doesn't see and this log doesn't list."
 const CHANGED = "The change your config holds is different now. Look at it again before you confirm it."
 
 export const ZdrCommand = cmd({
@@ -34,6 +37,7 @@ export const ZdrCommand = cmd({
       .command(ZdrOffCommand)
       .command(ZdrWebCommand)
       .command(ZdrAttestCommand)
+      .command(ZdrLogCommand)
       .command(ZdrConfirmCommand)
       .command(ZdrDiscardCommand)
       .demandCommand(),
@@ -51,7 +55,8 @@ export const ZdrStatusCommand = effectCmd({
     const state = ZdrState.status()
     // A config Vector can't read lists no providers, so the models are left out rather than guessed.
     const models = state.unreadable.length > 0 ? undefined : yield* zdrModels()
-    const status = { ...state, locked: yield* locked(), ...(models ? { models } : {}) }
+    const { Config } = yield* Effect.promise(() => import("@/config/config"))
+    const status = { ...state, locked: yield* locked(), log: Config.localLog(), ...(models ? { models } : {}) }
     if (args.json) return void process.stdout.write(`${JSON.stringify(status, null, 2)}${EOL}`)
     describe(status)
   }),
@@ -152,6 +157,36 @@ export const ZdrAttestCommand = effectCmd({
         `Only add this if ${added.operator} has confirmed zero data retention for your account. Vector can't check this for you; you're telling Vector it's true.`,
       ),
     )
+  }),
+})
+
+export const ZdrLogCommand = effectCmd({
+  command: "log",
+  describe: "show what Vector sent or refused while zero data retention was on (origins only)",
+  instance: false,
+  builder: (yargs) => logOptions(yargs, "only refused requests"),
+  handler: Effect.fn("Cli.zdr.log")(function* (args) {
+    const events = yield* loggedEvents("zdr", args)
+    if (args.json) return void process.stdout.write(`${JSON.stringify(events, null, 2)}${EOL}`)
+    if (events.length === 0) UI.println("Nothing in the network log matches.")
+    // A request Vector Local stopped while both were on names it, since its reason is not zero data retention's.
+    events.forEach((event) =>
+      UI.println(
+        eventLine(
+          event,
+          [
+            event.provider,
+            event.agent,
+            event.decision !== "allow" && event.zdr?.decision === "allow"
+              ? `Vector Local: ${event.reason}`
+              : (event.zdr?.reason ?? event.reason),
+          ]
+            .filter((part) => part !== undefined)
+            .join(" · "),
+        ),
+      ),
+    )
+    UI.println(`${UI.Style.TEXT_DIM}${NOT_LOGGED}${UI.Style.TEXT_NORMAL}`)
   }),
 })
 
@@ -308,6 +343,7 @@ function describe(status: {
   readonly unreadable: readonly string[]
   readonly forced: boolean
   readonly locked: boolean
+  readonly log?: { readonly directory: string; readonly retain_days: number }
   readonly models?: readonly Model[]
 }) {
   const policy = status.policy
@@ -342,4 +378,8 @@ function describe(status: {
     providerLines(status.models).forEach((line) => UI.println(`  ${line}`))
   }
   if (policy.enabled) UI.println(`${UI.Style.TEXT_DIM}${NOT_COVERED}${UI.Style.TEXT_NORMAL}`)
+  if (status.log)
+    UI.println(
+      `${UI.Style.TEXT_DIM}Network log: kept for ${status.log.retain_days} days in ${status.log.directory} while zero data retention is on (vector zdr log).${UI.Style.TEXT_NORMAL}`,
+    )
 }
