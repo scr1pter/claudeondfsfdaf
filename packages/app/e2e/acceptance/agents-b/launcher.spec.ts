@@ -138,12 +138,6 @@ desktopTest(
 )
 
 desktopTest("a launched Vector agent's session shows its work in Vector's chat", async ({ page, model, desktop }) => {
-  desktopTest.fail(true, "bug: a launched Vector agent's session opens empty; its answer never shows in Vector's chat")
-  // Repro: from a session in the desktop app, New workspace, Launch agent with instructions; the page opens the agent's
-  // session. The agent runs on the V2 session engine (desktop parallel-workspaces.ts prompts /api/session/<id>/prompt)
-  // and finishes, and GET /api/session/<id>/message holds its answer, but the session view reads the classic
-  // /session/<id>/message, which has no part with it: the view keeps "What can I do for you?", before and after a
-  // reload, while the workspace card says "needs review · 1 files".
   const project = await newProject("launcher-transcript")
   const hello = token("hello")
   const mission = token("transcript")

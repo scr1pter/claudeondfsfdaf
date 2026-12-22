@@ -139,8 +139,7 @@ test("an automation made on Home runs on its schedule, and Pause, Resume and Del
   expect(turns[0].body.model).toBe("test-model")
   const sessionID = ran.results?.[0]?.sessionId ?? ran.sessionId ?? ""
   expect((await engineJSON<{ directory: string }>(`/session/${sessionID}`)).directory).toBe(project)
-  // Automations run on the V2 session engine, which keeps the run's transcript under /api/session. (The app's session
-  // view reads the classic route, which lacks it: launcher.spec.ts shows that bug.)
+  // Automations run on the V2 session engine, which keeps the run's transcript under /api/session.
   expect(JSON.stringify(await engineJSON(`/api/session/${sessionID}/message?limit=20`))).toContain(
     "The morning report is written.",
   )

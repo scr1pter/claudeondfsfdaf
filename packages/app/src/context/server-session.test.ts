@@ -156,6 +156,31 @@ describe("server session", () => {
     expect(ctx.store.lineage.peek("child")).toEqual(result)
   })
 
+  // The V2 engine runs the agents the desktop launches, and sends no message.updated for them.
+  test("reads an open conversation again as the V2 engine records its steps", async () => {
+    const prompt = { info: userMessage("msg_1"), parts: [textPart("msg_1")] }
+    const answer = { info: userMessage("msg_2"), parts: [textPart("msg_2", { text: "Done" })] }
+    const pending = deferredResponse()
+    const client = messageClient(response([prompt]), pending.promise, response([prompt, answer]))
+    const store = createServerSession(client)
+    const step = { type: "session.next.step.ended", properties: { sessionID: "child" } }
+    store.apply(step)
+    await store.sync("child")
+    expect(client.requests).toHaveLength(1)
+
+    store.apply({ type: "session.next.prompted", properties: { sessionID: "child" } })
+    store.apply({ type: "session.next.tool.called", properties: { sessionID: "child" } })
+    await client.requested(2)
+    // Steps recorded while that read is under way are in the next one, however many they are.
+    store.apply(step)
+    store.apply(step)
+    pending.resolve(response([prompt]))
+    await client.requested(3)
+    await store.sync("child")
+    expect(client.requests).toHaveLength(3)
+    expect(store.data.message.child?.map((message) => message.id)).toEqual(["msg_1", "msg_2"])
+  })
+
   test("ancillary spend re-reads only that session's metadata", async () => {
     const sessions = { root: session("root") }
     const ctx = setup(sessions)

@@ -773,6 +773,26 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
     walk(data.info[sessionID]?.parentID)
   }
 
+  // The V2 engine runs the agents the desktop launches. It announces the steps it records, not the messages they change,
+  // so an open conversation is read again: once for the events that arrive while a read is under way, and with room for
+  // the messages added since the last one.
+  const rereads = new Set<string>()
+  const reread = (sessionID: string) => {
+    if (rereads.has(sessionID)) return
+    if (data.message[sessionID] === undefined && !inflight.has(sessionID)) return
+    rereads.add(sessionID)
+    void (inflight.get(sessionID) ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => {
+        rereads.delete(sessionID)
+        if (data.message[sessionID] === undefined) return
+        return runInflight(inflight, sessionID, () =>
+          loadMessages(sessionID, (meta.limit[sessionID] ?? initialMessagePageSize) + 20),
+        )
+      })
+      .catch(() => {})
+  }
+
   const apply = (event: { type: string; properties?: unknown }) => {
     const eventID = eventSessionID(event)
     // A helper may already have been running when we reconnected, so learn its parent before refreshing ancestors.
@@ -830,6 +850,14 @@ export function createServerSession(client: VectorClient, options?: { retry?: ty
       // when no title follows. Re-read that one session; a directory re-bootstrap reloads the whole model catalog.
       case "session.next.ancillary.usage": {
         if (eventID && data.info[eventID]) void resolve(eventID, { force: true }).catch(() => {})
+        return
+      }
+      case "session.next.prompted":
+      case "session.next.tool.called":
+      case "session.next.step.ended":
+      case "session.next.step.failed":
+      case "session.next.compaction.ended": {
+        if (eventID) reread(eventID)
         return
       }
       case "message.updated": {
