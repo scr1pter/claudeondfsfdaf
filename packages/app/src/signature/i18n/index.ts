@@ -4,6 +4,7 @@ import { frame } from "./frame"
 import { header } from "./header"
 import { panels } from "./panels"
 import { sidebar } from "./sidebar"
+import { tree } from "./tree"
 
 export const signature = {
   ...frame,
@@ -11,6 +12,7 @@ export const signature = {
   ...header,
   ...composer,
   ...panels,
+  ...tree,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */
