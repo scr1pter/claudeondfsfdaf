@@ -182,8 +182,9 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             server that Vector does not start shows why in its status.
           </p>
           <p>
-            <a href="/docs/zdr">Zero data retention</a> is a separate setting. It lets model calls go to cloud providers
-            you have a zero data retention agreement with, refuses the rest, and does not cover shell commands either.
+            {release121.since} <a href="/docs/zdr">zero data retention</a> is a separate setting. It lets model calls go to
+            cloud providers you have a zero data retention agreement with, refuses the rest, and does not cover shell
+            commands.
           </p>
 
           <h2 id="log">What Vector sent</h2>

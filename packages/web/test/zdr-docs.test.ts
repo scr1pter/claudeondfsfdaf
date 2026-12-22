@@ -37,3 +37,15 @@ test("the configuration, models, Vectorscope and Vector Local pages link to zero
   for (const name of ["configuration", "models", "vectorscope", "local"])
     expect(await Bun.file(path.join(docs, `${name}.astro`)).text()).toContain('href="/docs/zdr"')
 })
+
+// The site deploys before the release that has it, so what those pages say of it starts with the release label, as
+// test/release-121-docs.test.ts holds the rest of that release to.
+test("those pages say zero data retention is coming until the download page offers it", async () => {
+  for (const [name, claim] of [
+    ["configuration", "zero data retention , read only from your own settings."],
+    ["models", "zero data retention , when you turn it on, refuses these models"],
+    ["vectorscope", "while zero data retention is on, a review on this computer uses only models it lets through"],
+    ["local", "zero data retention is a separate setting."],
+  ] as const)
+    expect(await text(name)).toContain(`{release121.since} ${claim}`)
+})
