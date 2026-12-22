@@ -511,6 +511,18 @@ async function engineRequest<T>(
   return (text ? JSON.parse(text) : undefined) as T
 }
 
+/**
+ * Whether zero data retention is on, as the engine holds it for this computer (GET /zdr). Rejects when the engine does
+ * not say, which keeps the user's own coding agents from starting.
+ */
+export async function engineZeroDataRetention(engine: ParallelWorkspaceEngine) {
+  const status = await engineRequest<{ enabled?: unknown } | undefined>(engine, "/zdr", {
+    signal: AbortSignal.timeout(20_000),
+  })
+  if (typeof status?.enabled !== "boolean") throw new Error("Vector's engine did not report zero data retention.")
+  return status.enabled
+}
+
 // Aborting a run's requests does not stop the model work the engine admitted, so Stop, Discard and a failed run
 // interrupt the session too. Each waits at most 5 seconds for the engine to confirm, so an engine that never answers
 // cannot hang them or a swarm waiting on its workers. The request itself is never cancelled: the engine's HTTP server
@@ -1903,6 +1915,7 @@ async function runExternalWorkspacePass(input: {
   id: string
   record: ParallelWorkspaceRecord
   prompt: string
+  engine: ParallelWorkspaceEngine
   controller: AbortController
   turnId: string
   resumeSessionId?: string
@@ -1963,6 +1976,7 @@ async function runExternalWorkspacePass(input: {
     prompt: input.prompt,
     resumeSessionId: input.resumeSessionId,
     model: input.model,
+    zeroDataRetention: () => engineZeroDataRetention(input.engine),
     signal: input.controller.signal,
     // Persisted the moment it appears rather than at close: a crash or a user
     // stop mid-turn must still leave a resumable conversation behind.
@@ -2030,6 +2044,7 @@ async function runExternalWorkspacePass(input: {
 async function executeExternalParallelWorkspace(
   id: string,
   initial: ParallelWorkspaceRecord,
+  engine: ParallelWorkspaceEngine,
   controller: AbortController,
   runId: string,
   followUp?: string,
@@ -2088,6 +2103,7 @@ async function executeExternalParallelWorkspace(
     id,
     record,
     turnId,
+    engine,
     controller,
     resumeSessionId,
     model,
@@ -2281,7 +2297,15 @@ async function executeParallelWorkspace(id: string, engine: ParallelWorkspaceEng
       const prepared = await prepareParallelWorkspaceContext(initial)
       // An external agent's CLI runs in this process, out of the engine's sight, so it keeps the computer awake itself.
       await whileDesktopWorks(() =>
-        executeExternalParallelWorkspace(id, prepared, controller, runId, followUp, queuedRun?.externalAgentRunner),
+        executeExternalParallelWorkspace(
+          id,
+          prepared,
+          engine,
+          controller,
+          runId,
+          followUp,
+          queuedRun?.externalAgentRunner,
+        ),
       )
       return
     }

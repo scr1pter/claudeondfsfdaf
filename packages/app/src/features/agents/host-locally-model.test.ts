@@ -8,7 +8,9 @@ import {
   filterHostRows,
   HOST_FOOTNOTE,
   HOST_LOCALLY_ELSEWHERE,
+  HOST_LOCALLY_ZDR,
   hostLocallyRefusal,
+  hostLocallyZdr,
   hostRows,
   hostState,
   installOptions,
@@ -113,6 +115,16 @@ describe("who may start an agent", () => {
     expect(hostLocallyRefusal({ local: false, username: "vector" })).toBe(HOST_LOCALLY_ELSEWHERE)
     expect(hostLocallyRefusal({ local: true, username: "guest" })).toBe(HOST_LOCALLY_ELSEWHERE)
     expect(HOST_LOCALLY_ELSEWHERE).toContain("only on this computer")
+  })
+
+  test("zero data retention keeps them off while it is on or cannot be read, and only then", () => {
+    expect(hostLocallyZdr({ enabled: true, failed: false })).toBe(HOST_LOCALLY_ZDR.on)
+    // The last answer stands while a later read is on its way or failed.
+    expect(hostLocallyZdr({ enabled: true, failed: true })).toBe(HOST_LOCALLY_ZDR.on)
+    expect(hostLocallyZdr({ enabled: undefined, failed: true })).toBe(HOST_LOCALLY_ZDR.unread)
+    expect(hostLocallyZdr({ enabled: false, failed: false })).toBeUndefined()
+    // Not read yet, or an engine without it: nothing is shown as off, and desktop decides at the start.
+    expect(hostLocallyZdr({ enabled: undefined, failed: false })).toBeUndefined()
   })
 })
 

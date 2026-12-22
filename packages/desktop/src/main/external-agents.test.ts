@@ -24,6 +24,7 @@ import {
   externalModelValue,
   modelRejected,
   externalAgentOffInLocal,
+  externalAgentOffInZdr,
   resolveAgentPath,
   runCli,
   runExternalCodingAgent,
@@ -67,6 +68,7 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
     await chmod(join(directory, "claude"), 0o755)
     const run = () =>
       runExternalCodingAgent({
+        zeroDataRetention: async () => false,
         runtime: "claude-code",
         cwd: directory,
         prompt: "fixture only",
@@ -83,6 +85,77 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
     expect((await run()).exitCode).toBe(0)
     expect((await Bun.file(join(directory, "started")).text()).trim()).toBe("yes")
   }, 20_000)
+})
+
+describe("zero data retention", () => {
+  // The program sends the prompt and files to its own provider, so Vector asks its engine before every start. Real
+  // executables are installed here, so the refusal is the gate's, not a missing program's.
+  const refusals = [
+    { read: async () => true, reason: externalAgentOffInZdr.on },
+    { read: () => Promise.reject(new Error("engine unreachable")), reason: externalAgentOffInZdr.unread },
+  ]
+
+  test("an outside agent does not start in Vector's chat while it is on or cannot be read, and starts while it is off", async () => {
+    const directory = join(root, "zdr-chat")
+    const started = join(directory, "started")
+    await mkdir(directory, { recursive: true })
+    await writeFile(
+      join(directory, "claude"),
+      `#!/bin/sh
+echo yes > "${started}"
+printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}'
+`,
+    )
+    await chmod(join(directory, "claude"), 0o755)
+    const run = (zeroDataRetention: () => Promise<boolean>, resumeSessionId?: string) =>
+      runExternalCodingAgent({
+        runtime: "claude-code",
+        cwd: directory,
+        prompt: "fixture only",
+        resumeSessionId,
+        zeroDataRetention,
+        env: { HOME: root, PATH: `${directory}:/usr/bin:/bin` },
+        timeoutMs: 15_000,
+      })
+    for (const { read, reason } of refusals) {
+      await expect(run(read)).rejects.toThrow(reason("Claude Code"))
+      await expect(run(read, "s")).rejects.toThrow(reason("Claude Code"))
+    }
+    expect(await Bun.file(started).exists()).toBe(false)
+    expect((await run(async () => false)).exitCode).toBe(0)
+    expect((await Bun.file(started).text()).trim()).toBe("yes")
+  }, 20_000)
+
+  test("Host locally prepares nothing for a terminal agent while it is on or cannot be read, nor under Vector Local", async () => {
+    const directory = join(root, "zdr-terminal")
+    await installFakeCli(directory, "gemini")
+    const prepared: string[] = []
+    const launch = (zeroDataRetention: () => Promise<boolean>) =>
+      launchAgentTerminal(
+        { id: "gemini", projectPath: "/repo" },
+        {
+          zeroDataRetention,
+          env: { HOME: root, PATH: `${directory}:/usr/bin:/bin` },
+          platform: "linux",
+          runs: join(directory, "runs"),
+          prepare: async (projectPath) => {
+            prepared.push(projectPath)
+            await mkdir(join(directory, "runs", "one"), { recursive: true })
+            return { path: join(directory, "runs", "one", "workspace"), isolation: "copy" }
+          },
+        },
+      )
+    for (const { read, reason } of refusals) await expect(launch(read)).rejects.toThrow(reason("Gemini CLI"))
+    Egress.configure({ ...LocalPolicy.OFF, enabled: true })
+    try {
+      await expect(launch(async () => false)).rejects.toThrow(externalAgentOffInLocal("Gemini CLI"))
+    } finally {
+      Egress.configure(LocalPolicy.OFF)
+    }
+    expect(prepared).toEqual([])
+    expect((await launch(async () => false)).launch.title).toBe("Gemini CLI")
+    expect(prepared).toEqual(["/repo"])
+  })
 })
 
 describe("structured external chat", () => {
@@ -213,6 +286,7 @@ describe("structured external chat", () => {
       const controller = new AbortController()
       const chats: ReturnType<ReturnType<typeof createAgentChat>>[] = []
       const result = await runExternalCodingAgent({
+        zeroDataRetention: async () => false,
         runtime: "cursor",
         cwd: root,
         prompt: "fixture only",
@@ -307,6 +381,7 @@ describe("structured external chat", () => {
       await chmod(path, 0o755)
       const chats: ReturnType<ReturnType<typeof createAgentChat>>[] = []
       const result = await runExternalCodingAgent({
+        zeroDataRetention: async () => false,
         runtime: fixture.runtime,
         cwd: root,
         prompt: "fixture only",
@@ -652,6 +727,7 @@ describe("finishing a turn on the protocol's final event", () => {
     const clock = finalEventClock()
     const chats: ReturnType<ReturnType<typeof createAgentChat>>[] = []
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: directory,
       prompt: "fixture only",
@@ -695,6 +771,7 @@ describe("finishing a turn on the protocol's final event", () => {
       ].join("\n"),
     )
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "pi",
       cwd: directory,
       prompt: "fixture only",
@@ -727,6 +804,7 @@ describe("finishing a turn on the protocol's final event", () => {
     )
     const clock = finalEventClock()
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "fixture only",
@@ -751,6 +829,7 @@ describe("finishing a turn on the protocol's final event", () => {
     )
     const clock = finalEventClock()
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "cursor",
       cwd: root,
       prompt: "fixture only",
@@ -781,6 +860,7 @@ describe("finishing a turn on the protocol's final event", () => {
       ].join("\n"),
     )
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "claude-code",
       cwd: root,
       prompt: "fixture only",
@@ -795,7 +875,13 @@ describe("finishing a turn on the protocol's final event", () => {
 
   test("the captured signed-out Claude Code run fails with sign-in guidance", async () => {
     const { env } = await fakeCli("claude-signed-out", "claude", `${printLines(captured.claudeSignedOut)}\nexit 1`)
-    const result = await runExternalCodingAgent({ runtime: "claude-code", cwd: root, prompt: "fixture only", env })
+    const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
+      runtime: "claude-code",
+      cwd: root,
+      prompt: "fixture only",
+      env,
+    })
     expect(result.exitCode).toBe(1)
     expect(result.error).toContain("Claude Code is installed but not signed in")
     expect(result.sessionId).toBe("4235e1e7-0234-49f4-83e0-9c8cc827c840")
@@ -1222,6 +1308,7 @@ describe("capturing a session id from a live run", () => {
       '#!/bin/sh\necho \'{"type":"thread.started","thread_id":"first"}\'\ni=0\nwhile [ $i -lt 400 ]; do echo \'{"type":"item.completed"}\'; i=$((i+1)); done\n',
     )
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "go",
@@ -1238,6 +1325,7 @@ describe("capturing a session id from a live run", () => {
     )
     const seen: string[] = []
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "go",
@@ -1254,6 +1342,7 @@ describe("capturing a session id from a live run", () => {
       "#!/bin/sh\necho 'error: unknown option --resume' >&2\necho 'Usage limit reached. Upgrade your plan or try again later.' >&2\nexit 2\n",
     )
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "go",
@@ -1277,6 +1366,7 @@ describe("capturing a session id from a live run", () => {
       ].join("\n"),
     )
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "go",
@@ -1295,6 +1385,7 @@ describe("capturing a session id from a live run", () => {
     )
     const env = { HOME: root, PATH: `${directory}:/usr/bin:/bin` }
     const refused = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "go",
@@ -1304,7 +1395,13 @@ describe("capturing a session id from a live run", () => {
     expect(refused.resumeRejected).toBe(true)
     // Without a resume id the same output is an ordinary failure: an "unknown
     // option" inside agent output must never downgrade a working conversation.
-    const plain = await runExternalCodingAgent({ runtime: "codex", cwd: root, prompt: "go", env })
+    const plain = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
+      runtime: "codex",
+      cwd: root,
+      prompt: "go",
+      env,
+    })
     expect(plain.resumeRejected).toBeFalsy()
   })
 
@@ -1312,6 +1409,7 @@ describe("capturing a session id from a live run", () => {
     const directory = await installStreamingCli("codex", "#!/bin/sh\ntrap '' TERM\nwhile true; do sleep 1; done\n")
     const startedAt = Date.now()
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "codex",
       cwd: root,
       prompt: "go",
@@ -1448,9 +1546,15 @@ describe("external agent detection through the env seam", () => {
 
   test("a terminal-only agent never reaches a headless spawn", async () => {
     const { env } = await fakeAgents("terminal-only", { kilo: `echo should-not-run` })
-    await expect(runExternalCodingAgent({ runtime: "kilo" as never, cwd: root, prompt: "x", env })).rejects.toThrow(
-      "runs in Vector's terminal only",
-    )
+    await expect(
+      runExternalCodingAgent({
+        zeroDataRetention: async () => false,
+        runtime: "kilo" as never,
+        cwd: root,
+        prompt: "x",
+        env,
+      }),
+    ).rejects.toThrow("runs in Vector's terminal only")
   })
 })
 
@@ -1636,7 +1740,7 @@ describe("commands for the built-in terminal", () => {
     const runs = join(root, "terminal-runs")
     const result = await launchAgentTerminal(
       { id: "gemini", projectPath: "/repo", model: "pro" },
-      { env: gemini.env, platform: "linux", prepare, runs },
+      { zeroDataRetention: async () => false, env: gemini.env, platform: "linux", prepare, runs },
     )
     expect(prepared).toEqual(["/repo"])
     expect(result.workspace).toEqual({ path: join(root, "isolated"), isolation: "copy" })
@@ -1650,13 +1754,22 @@ describe("commands for the built-in terminal", () => {
     // Nothing is prepared for a launch that cannot start.
     const kimi = await fakeCli("kimi", "kimi")
     await expect(
-      launchAgentTerminal({ id: "kimi", projectPath: "/repo", model: "x" }, { env: kimi.env, prepare, runs }),
+      launchAgentTerminal(
+        { id: "kimi", projectPath: "/repo", model: "x" },
+        { zeroDataRetention: async () => false, env: kimi.env, prepare, runs },
+      ),
     ).rejects.toThrow("has no model setting")
     await expect(
-      launchAgentTerminal({ id: "gemini", projectPath: "/repo", model: "a b" }, { env: gemini.env, prepare, runs }),
+      launchAgentTerminal(
+        { id: "gemini", projectPath: "/repo", model: "a b" },
+        { zeroDataRetention: async () => false, env: gemini.env, prepare, runs },
+      ),
     ).rejects.toThrow("is not a model name")
     await expect(
-      launchAgentTerminal({ id: "junie", projectPath: "/repo" }, { env: gemini.env, prepare, runs }),
+      launchAgentTerminal(
+        { id: "junie", projectPath: "/repo" },
+        { zeroDataRetention: async () => false, env: gemini.env, prepare, runs },
+      ),
     ).rejects.toThrow("is not installed")
     expect(prepared).toEqual(["/repo"])
   })
@@ -1720,12 +1833,15 @@ describe("commands for the built-in terminal", () => {
     }
     // Three in Vector's chat and one in a terminal.
     await expect(
-      launchAgentTerminal({ id: "gemini", projectPath: "/repo" }, { env: gemini.env, prepare, runs, chatRunning: 3 }),
+      launchAgentTerminal(
+        { id: "gemini", projectPath: "/repo" },
+        { zeroDataRetention: async () => false, env: gemini.env, prepare, runs, chatRunning: 3 },
+      ),
     ).rejects.toThrow(ExternalAgent.RUN_LIMIT_MESSAGE)
     expect(prepared).toEqual([])
     const started = await launchAgentTerminal(
       { id: "gemini", projectPath: "/repo" },
-      { env: gemini.env, prepare, runs, chatRunning: 2 },
+      { zeroDataRetention: async () => false, env: gemini.env, prepare, runs, chatRunning: 2 },
     )
     expect(started.launch.args[1]).toContain(join(runs, "next", "terminal-agent.pid"))
     expect(await runningTerminalAgents(runs)).toBe(2)
@@ -1733,7 +1849,7 @@ describe("commands for the built-in terminal", () => {
     await expect(
       launchAgentTerminal(
         { id: "gemini", projectPath: "/repo" },
-        { env: gemini.env, prepare, runs, chatRunning: () => 2 },
+        { zeroDataRetention: async () => false, env: gemini.env, prepare, runs, chatRunning: () => 2 },
       ),
     ).rejects.toThrow(ExternalAgent.RUN_LIMIT_MESSAGE)
   })
@@ -1886,11 +2002,24 @@ describe("choosing the model an external CLI runs", () => {
       const { directory, env } = await argvCli(`${runtime}-flag`, clis[runtime], printLines([finals[runtime]]))
       const argv = async () => (await Bun.file(join(directory, "argv")).text()).trim().split("\n")
 
-      await runExternalCodingAgent({ runtime, cwd: root, prompt: "fixture only", env, model: "fixture-model" })
+      await runExternalCodingAgent({
+        zeroDataRetention: async () => false,
+        runtime,
+        cwd: root,
+        prompt: "fixture only",
+        env,
+        model: "fixture-model",
+      })
       const chosen = await argv()
       expect(chosen[chosen.indexOf("--model") + 1]).toBe("fixture-model")
 
-      await runExternalCodingAgent({ runtime, cwd: root, prompt: "fixture only", env })
+      await runExternalCodingAgent({
+        zeroDataRetention: async () => false,
+        runtime,
+        cwd: root,
+        prompt: "fixture only",
+        env,
+      })
       expect(await argv()).not.toContain("--model")
     }, 20_000)
   }
@@ -1902,6 +2031,7 @@ describe("choosing the model an external CLI runs", () => {
       "echo 'Cannot use this model: fixture-nope. Run cursor-agent models to see what you can use.' >&2\nexit 1",
     )
     const result = await runExternalCodingAgent({
+      zeroDataRetention: async () => false,
       runtime: "cursor",
       cwd: root,
       prompt: "fixture only",
@@ -1918,7 +2048,14 @@ describe("choosing the model an external CLI runs", () => {
   test("an unsafe model value never spawns the CLI", async () => {
     const { directory, env } = await argvCli("claude-unsafe", "claude", printLines([finals["claude-code"]]))
     await expect(
-      runExternalCodingAgent({ runtime: "claude-code", cwd: root, prompt: "x", env, model: "--permission-mode" }),
+      runExternalCodingAgent({
+        zeroDataRetention: async () => false,
+        runtime: "claude-code",
+        cwd: root,
+        prompt: "x",
+        env,
+        model: "--permission-mode",
+      }),
     ).rejects.toThrow("is not a model name")
     expect(await Bun.file(join(directory, "argv")).exists()).toBe(false)
   })

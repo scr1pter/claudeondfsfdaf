@@ -573,6 +573,7 @@ export type TerminalAgentInput = { id: string; projectPath: string; model?: stri
 // `chatRunning` is how many of the user's agents are running in Vector's chat;
 // with the ones open in a terminal they may not pass ExternalAgent.MAX_RUNNING.
 // `runs` is the folder of isolated runs, the test seam for that count.
+// Like a chat run, it does not start under Vector Local or zero data retention (requireAgentAllowed).
 export function launchAgentTerminal(...args: Parameters<typeof prepareAgentTerminal>) {
   return serializeExternalAgentStart(() => prepareAgentTerminal(...args))
 }
@@ -580,12 +581,14 @@ export function launchAgentTerminal(...args: Parameters<typeof prepareAgentTermi
 async function prepareAgentTerminal(
   input: TerminalAgentInput,
   options: {
+    zeroDataRetention: ZeroDataRetentionReader
     prepare?: (projectPath: string) => Promise<PrepareWorkspaceResult>
     chatRunning?: number | (() => number)
     runs?: string
-  } & AgentLookup = {},
+  } & AgentLookup,
 ): Promise<ExternalAgent.TerminalAgentLaunch> {
   const agent = requireAgent(input?.id)
+  await requireAgentAllowed(agent.name, options.zeroDataRetention)
   const args = ExternalAgent.interactiveArguments(agent, externalModelValue(input.model))
   const platform = catalogPlatform(options.platform ?? process.platform)
   const env = options.env ?? agentEnvironment()
@@ -835,6 +838,8 @@ export type RunExternalAgentInput = {
   // The value for the CLI's own model flag. Unset runs the model the CLI is
   // configured to use, with no flag at all.
   model?: string
+  /** Read before every start. Required, so no caller can leave the check out. */
+  zeroDataRetention: ZeroDataRetentionReader
   signal?: AbortSignal
   onEvent?: (event: ExternalAgentEvent) => void
   onChat?: (chat: AgentChat) => void
@@ -1088,11 +1093,32 @@ export function externalAgentOffInLocal(label: string) {
   return `${label} does not start while Vector Local is on. It makes its own connections, usually to its maker's cloud models, and Vector Local does not see them. Turn Vector Local off in Settings to use it.`
 }
 
+/**
+ * Why an external agent does not start while zero data retention is on, or while Vector cannot tell: the program sends
+ * the prompt and the files it reads to a provider of its own, whose agreement Vector does not have and cannot check.
+ */
+export const externalAgentOffInZdr = {
+  on: (label: string) =>
+    `${label} does not start while zero data retention is on. It would send your prompt and files to its own provider, and Vector can't check an agreement for that. Nothing was sent. Turn zero data retention off in Settings to use it.`,
+  unread: (label: string) =>
+    `${label} did not start, because Vector could not read whether zero data retention is on. Nothing was sent. Try again, or restart Vector.`,
+}
+
+/** Whether zero data retention is on, as Vector's engine holds it. A read that fails counts as on. */
+export type ZeroDataRetentionReader = () => Promise<boolean>
+
+async function requireAgentAllowed(label: string, zeroDataRetention: ZeroDataRetentionReader) {
+  // Vector Local also holds starts requested outside the launcher.
+  if (Egress.policy().enabled) throw new Error(externalAgentOffInLocal(label))
+  const on = await zeroDataRetention().catch(() => undefined)
+  if (on === undefined) throw new Error(externalAgentOffInZdr.unread(label))
+  if (on) throw new Error(externalAgentOffInZdr.on(label))
+}
+
 export async function runExternalCodingAgent(input: RunExternalAgentInput): Promise<ExternalAgentRunResult> {
   const agent = chatAgent(input.runtime)
   const setup = { label: agent.name }
-  // Vector Local also holds starts requested outside the launcher.
-  if (Egress.policy().enabled) throw new Error(externalAgentOffInLocal(setup.label))
+  await requireAgentAllowed(setup.label, input.zeroDataRetention)
   const env = input.env ?? agentEnvironment()
   const found = await findAgentBinary(agent, { env: input.env })
   if (!found) {
