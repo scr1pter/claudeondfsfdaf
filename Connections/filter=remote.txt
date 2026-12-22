@@ -1,0 +1,85 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Y
+You · Codium Max
+Connected tools
+vector · 14 tools
+Everything Vector can use or hand work to
+
+Where each tool runs, where it sends your code, and whether it can work right now. Every tool still asks before it acts, as it does today.
+
+Vector Local is off. Tools that send code to Vector’s cloud or a provider can run.
+Vector Local settings
+All
+14
+This computer
+11
+GitHub Actions
+1
+Vector cloud
+1
+Remote
+1
+Tool
+Runs on
+Sends your code to
+State
+MCP servers
+Manage MCP servers
+docs
+Remote URL
+Remote server
+What the agent passes its tools
+Needs you
+Needs authorization
+Authorize
+
+Reviews never get MCP tools or plugin tools. Fixes from findings always ask before they write.

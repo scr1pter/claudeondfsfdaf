@@ -1,0 +1,97 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Y
+You · Codium Max
+Automations
+3 scheduled · 1 paused
+New automation
+Work Vector repeats without you
+
+An automation is one task Vector runs again and again on a schedule. Write the task, pick the repositories it runs in — and in each one whether it starts a new session or continues one you already have — then choose how often it repeats.
+
+Across repositories
+One task, one schedule, every repository you select. Each run reports back separately.
+New or existing sessions
+Keep adding to a thread you already started, or open a fresh session for every run.
+While you are away
+Vector stays in the tray after you close the window, so runs fire without you here.
+
+Runs that fall due while Vector is fully closed are not replayed one by one — the next start catches up with a single run and says how many it skipped.
+
+Your automations
+Nightly branch review
+Every day at 2:00 AM · next in 9h · 1 repository
+
+Review the scope-evidence branch against main with Vectorscope. List anything blocking and open the findings in this session.
+
+vector · continue: Warn on review model evidence · not run yet
+Morning repo brief
+Weekdays at 8:00 AM · next tomorrow at 8:00 AM · 2 repositories
+
+Summarise what changed since yesterday and open issues for anything broken.
+
+vector · new session each run · completed
+vectordev.ai · new session each run · failed
+Open run
+Caught up with a single run; 2 earlier runs were missed while Vector was closed and will not be replayed.
+Weekly review
+Paused
+Fridays at 4:00 PM · paused · 1 repository
+
+Write a short review of the week’s merged work and what is still open.
+
+vector · continue: Release 1.99.114 checklist · completed
+Start from a suggestion
+Morning repo brief · Weekdays at 8:00 AM
+Summarise what changed since yesterday and open issues for anything broken.
+Dependency check · Mondays at 9:00 AM
+Check for outdated or vulnerable dependencies and propose safe updates.
+Automation created · first run Nov 12, 2:00 AM

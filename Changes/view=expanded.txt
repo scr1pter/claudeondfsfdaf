@@ -1,0 +1,152 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Y
+You · Codium Max
+Warn on review model evidence
+vector
+scope-evidence
+Ready
+Tasks
+Changes
+6
+Terminal
+Codium
+
+Edited 2 files
++125 −18
+Rewind
+Review
+packages/app/src/features/pull-requests/
+ai-review.ts
++84 −12
+Open diff ›
+packages/app/src/features/pull-requests/
+pull-requests.tsx
++41 −6
+Open diff ›
+Shell
+pnpm --filter @vector/app typecheck
+passed · 41s
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Vectorscope review
+1 finding
+Vectorscope
+·
+Concern
+correctness
+Double-checked
+Stale evidence is labelled as checked
+packages/app/src/features/pull-requests/ai-review.ts:147
+outside the changed lines
+
+When the evidence timestamp is older than the head commit on this branch, the row still says ‘Evidence checked’. Compare it with the head commit time before calling it current.
+
+Suggested change
+−      : "checked"
++      : verified.at < ctx.head.committedAt ? "stale" : "checked"
+Apply fix
+Ask the agent
+Fix in a new workspace
+Dismiss
+ai-review.ts
++9 −2
+Open diff ›
+
+Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.
+
+Vectorscope re-checked · no open findings
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%
+Changes
+6
+6 files changed
++318
+−32
+ai-review.ts
+packages/app/src/features/pull-requests
+1
++93
+−14
+pull-requests.tsx
+packages/app/src/features/pull-requests
++41
+−6
+@@ -1611,3 +1611,7 @@ function FindingCard(props: { finding: Finding }) {
+   <FindingHeader finding={props.finding} />
++  <Show when={props.finding.evidence !== "checked"}>
++    <EvidenceNote state={props.finding.evidence} />
++  </Show>
+   <FindingBody finding={props.finding} />
+⋯ 2 more hunks
+Open diff →
+model-evidence.ts
+packages/core/src/review
++38
+−9
+config.ts
+packages/core/src/review
++12
+−3
+en.ts
+packages/app/src/i18n
++6
+−0
+model-evidence.test.ts
+packages/core/test/review
++128
+Working tree vs HEAD, untracked files included
+Commit to main

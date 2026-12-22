@@ -1,0 +1,93 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Slack: Checkout button does nothing on narrow screens
+6m
+Reproduce Windows packaging limit
+4m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Slack: Checkout button does nothing on narrow screens
+6m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+On-call
+On call · weekdays 9 AM to 6 PM
+Requests
+Rules
+Sources
+On call
+Opens pull requests for you to review
+·
+Never merges or deploys
+Vector's servers never hold your code
+Schedule
+Hours
+This Mac picks up Slack, Linear and Jira requests during these hours.
+Weekdays
+Every day
+Custom
+to
+Time zone
+This Mac's time zone
+Outside these hours
+Vector replies that it is off call. Requests can't wait overnight: a request's text is kept for at most 2 hours. GitHub mentions still run in GitHub Actions.
+Stay awake to take jobs while plugged in
+A closed lid still means queued until you open it.
+Where jobs run
+This Mac first
+Slack, Linear and Jira requests run here while Vector is open.
+On
+GitHub mentions
+Run in your repository’s GitHub Actions, as @vector does.
+When this Mac is off, wait for it
+Up to about 2 hours, 10 minutes for Jira.
+Then your GitHub Actions
+Private repositories only.
+Later
+Your cloud computer
+It would keep your code on Vector-hosted disks.
+Not at launch
+Results
+Push the branch and open a draft pull request
+With your GitHub login, on private repositories. In a public repository the branch stays on this Mac until you confirm.
+Never, whatever you choose

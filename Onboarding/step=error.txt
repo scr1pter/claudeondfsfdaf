@@ -1,0 +1,4 @@
+Vector didn’t finish starting.
+
+Reload
+Restart Vector

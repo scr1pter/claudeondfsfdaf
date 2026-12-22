@@ -1,0 +1,131 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Memory
+
+What Vector remembers, the skills it learned and the defaults it tuned. Anything new waits for your review.
+
+Memory
+2
+Skills
+1
+Workflow insights
+Documents
+Backup
+How Vector learns skills
+Drafts wait for your review.
+Review first
+When a model may word a skill’s draft
+A model words drafts only with Vector Local on.
+Only with Vector Local
+
+A learned skill’s steps stay out of public session shares and exports, and out of requests to models that may train on your prompts.
+
+Needs review
+learned-typecheck-app
+Draft
+Expires in 58 days
+Turned bun typecheck green in 2 sessions, last 3 days ago
+1. cd packages/app
+2. bun typecheck
+3. If generated types fail, run bun run gen first
+Check: bun typecheck passes after it. Every command still goes through your permission rules.
+Edit
+Reject
+Approve
+In use
+learned-windows-test-timeout
+v2
+9 loads · 8 passes · used 2d ago
+learned-lockfile-install
+v1
+Fading
+6 loads · 1 pass after it · used 9d ago
+Archived and shared
+learned-release-notes
+Shared to the repository
+Archived Nov 3 · kept in .vector/skills

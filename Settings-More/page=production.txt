@@ -1,0 +1,109 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Vector Codium
+Production
+
+Checks on your production sites and releases, run by Vector. Vector’s agent is on call, not a person.
+
+On Call and Ship Desk alert your phone. Turn alerts on in the phone app.
+Open the phone app
+Incidents
+Releases
+Ship Desk
+Domains and URLs
+A release of vectordev.ai broke checks that passed before
+Open
+production, c41e2a9: /docs (HTTP 500) · 6m ago
+Undoes 2 commits:
+c41e2a9 Move the pricing cards into a grid
+7d03b18 Store the pricing plan on each account
+
+It touches database migrations (migrations/0042_account_plan.sql). Check what undoing them does to your data before you merge.
+
+Open revert pull request #2207
+Undo here
+Fix it
+Snooze 1 h
+Snooze 4 h
+Snooze 24 h

@@ -1,0 +1,32 @@
+New session
+Search
+Automations
+On-call
+Vectorscope
+More
+This Mac
+No projects yet
+Open a folder…
+Clone from GitHub…
+Finish signing in in your browser
+New session
+Terminal
+What should we build?
+Get set up
+0 of 3
+Connect a model
+Finish signing in in your browser, then return to Vector.
+Cancel
+2
+Open a project
+Choose a folder on this Mac or clone one from GitHub.
+Open a folder…
+Clone from GitHub…
+3
+Try a safe first task
+Vector reads the project and explains it without changing files.
+Choose a project
+Choose a model
+Manual
+Balanced
+Normal

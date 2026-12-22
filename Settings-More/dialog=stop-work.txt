@@ -1,0 +1,126 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Agents & environment
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Subagents and subagent specialists
+
+Vector’s agent can hand independent parts of a task to other agents and keep working. There are two kinds, and you will see both in the chat and in Background tasks.
+
+Subagents, Subagent specialists and Limits are above this point (drawn on Settings-General).
+
+Workflows
+
+A workflow runs many subagents in stages from a declarative plan, which Vector shows you before anything runs. A plan past these limits, one that follows web or MCP content, or one an agent’s program asked for, asks every time, whatever you choose here.
+
+Workflows
+Let the agent run workflows, and let you start saved ones with /workflow. Off removes the workflow tool.
+Before a run
+Whether a plan within these limits waits for your approval.
+Ask before each run
+Agents per run
+Agents at once
+Model steps per run
+Model steps per agent
+Minutes per run
+Runs at once per conversation
+Spend per run (USD)
+Tokens per run
+Reset to defaults
+Save workflow limits
+Vector Playbooks
+Install a checked workflow in your personal configuration. Review its plan before running it with /workflow.
+Refresh
+Flaky test hunt
+Version 2
+Install
+Docs drift check
+Version 1 · Installed
+Installed
+Dependency sweep
+Replace personal file
+
+Save workflow limits?
+
+3 sessions are working right now, subagents included. That work keeps the current setting until it ends; the new setting applies after that.
+
+Cancel
+Save anyway

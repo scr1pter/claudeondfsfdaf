@@ -1,0 +1,98 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Check the Codium page at tablet width
+4m
+Stack the Codium plan cards on phones
++14
+−6
+Show 1 more
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+Y
+You · Codium Max
+Stack the Codium plan cards on phones
+vectordev.ai
+main
+Ready
+Tasks
+Changes
+1
+Terminal
+Codium
+Make the Codium plan cards stack cleanly on a phone. The plan name wraps under its badge.
+
+I’ll open the Codium page at phone width and check the cards.
+
+Browser
+Opened localhost:4321/codium · Phone 390 × 844
+4 steps
+src/components/plan-card.ts
++14
+−6
+Open diff ›
+Write
+codium-breakpoints.svg
+
+The cards now stack in one column and the badge stays on one line. Before and after screenshots, the page and a breakpoint diagram are in Artifacts.
+
+vectordev.ai
+Codium Auto
+Manual
+Balanced
+Normal
+Browser
+Artifacts
+7
+Plan cards, phone layout
+Page · Stack the Codium plan cards on phones · 11:58
+1/7
+Open
+Vector
+Vector Codium
+Coding models included in one plan.
+Plus
+Choose Plus
+Pro
+Choose Pro
+Max
+Most picked
+Choose Max
+Ultra
+Choose Ultra

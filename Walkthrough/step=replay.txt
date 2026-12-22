@@ -1,0 +1,119 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+Y
+You · Codium Max
+Take the tour
+Docs
+Best practices
+Changelog
+Send feedback
+Diagnostics
+Open debug tools
+Warn on review model evidence
+vector
+scope-evidence
+Ready
+Tasks
+Changes
+6
+Terminal
+Codium
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.
+
+Explored
+1 search, 2 reads
+Read
+File not found: packages/app/src/vectorscope/findings.ts
+
+That path moved; findings are built in ai-review.ts.
+
+Edited 2 files
++134 −20
+Review
+packages/app/src/features/pull-requests/ai-review.ts
++93 −14
+Open diff ›
+packages/app/src/features/pull-requests/pull-requests.tsx
++41 −6
+Open diff ›
+Edited 4 files
++184 −12
+Review
+packages/app/src/features/pull-requests/evidence-state.ts
++62 −0
+Open diff ›
+packages/app/src/features/pull-requests/ai-review.test.ts
++71 −4
+Open diff ›
+packages/core/src/review/model-evidence.ts
++38 −6
+Open diff ›
+packages/app/src/i18n/en.ts
++13 −2
+Open diff ›
+Shell
+pnpm --filter @vector/app typecheck
+passed · 41s
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Vectorscope review
+1 finding · fixed
+1m 02s
+
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%

@@ -1,0 +1,139 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site's framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 1.99.113
+Desktop
+General
+
+Manage what Vector does while it works, diagnostics, verification defaults, and the terminal shell. Memory has a page of its own.
+
+While Vector works
+
+What a message you send, and Stop, do while Vector is working. These apply on this device only.
+
+Follow-up behavior
+Steer, the default, joins your message to the running turn at its next step. Queue holds it until the turn ends. Alt+Enter (Option+Enter on a Mac) does the other for one message; slash commands and shell input always queue.
+Steer
+Stop button
+What Stop, Esc and Ctrl+G stop. Helpers are the subagents, workflow runs and background commands this conversation started; their partial work is kept, and agent workspaces keep running.
+Stop the main turn
+Crash diagnostics
+
+Optional technical error reports. Disabled until you explicitly enable them.
+
+Share crash diagnostics
+Send Vector's version, operating system, and stack traces to Vector's crash reporting service when the interface crashes. Request, user, breadcrumb, and extra fields are removed; repository files, prompts, terminal output, and provider credentials are not intentionally attached.
+Usage counts
+
+Counted under a random install ID, and your Vector account when you are signed in. On by default.
+
+Share usage counts
+Sends daily session counts and your token use by model, with your app version and OS. Never your prompts, code or files.
+Local data
+
+Preferences stored on this device. Repository files are never touched.
+
+Restore default settings
+Verified completion
+
+Have Vector prove its work matches what you asked before it reports done.
+
+Automatic model routing
+Let Vector switch to a stronger model when it judges a task complex. This spends your own provider key at that model's rate, which can be many times higher than the one you picked. Off by default; the composer always shows the model actually in use.
+LLM-as-a-judge
+When Vector finishes a task that changed files, a separate judge compares the result against your request. On a failed verdict Vector repairs it and the judge looks again, up to three rounds. Choose below which tasks it checks; greetings and questions are never judged. Costs extra model calls.
+Tasks the judge checks
+Large tasks are the ones Vector runs as Thorough: when you ask it to be thorough, or when the agent raises an exceptionally hard request to Thorough. Ordinary work, even when Vector hands parts of it to subagents, is checked only with "Every task that changes files", which also covers small fixes.
+Large tasks
+Terminal
+
+The terminal and the composer's shell mode both use this shell.
+
+Terminal Shell
+Choose the shell used for your terminal. Compatible shells are also used for agent tool calls.
+Auto (Default)

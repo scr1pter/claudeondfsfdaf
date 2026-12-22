@@ -1,0 +1,72 @@
+Back
+Y
+You
+Settings
+Personal
+Account
+General
+Memory
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+Agents
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 1.99.113
+Desktop
+Account
+
+Your Vector sign-in, your Vector Codium plan and billing, and what is left of this month's usage.
+
+Y
+You · Codium Max
+
+Signed in to Vector
+
+Sign out
+Vector Codium
+
+Coding models included in your Vector Codium plan. Usage shows as a share of this month.
+
+Plan
+Codium Max
+This month
+64% of this month's usage left
+Renews
+Dec 1
+View usage
+Change plan
+Cancel plan
+Manage billing and invoices
+Refresh
+Monthly plans
+
+Each plan renews every month. Usage shows as a share of the month.
+
+Plus · $10 a month
+Plus starts on your renewal date.
+Switch at renewal
+Pro · $50 a month
+Pro starts on your renewal date.
+Switch at renewal
+Max · $100 a month
+Current plan
+Ultra · $200 a month
+Upgrade to Ultra: $200 today, then monthly from today. Keeps what's left of this month.
+Upgrade
+Delete account
+
+Deleting removes your sign-in, stops your CLI tokens and ends any Codium plan. It cannot be undone.
+
+Delete account…

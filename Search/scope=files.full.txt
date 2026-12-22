@@ -1,0 +1,143 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Warn on review model evidence
+vector
+scope-evidence
+Ready
+Tasks
+Changes
+6
+Terminal
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.
+
+Explored
+1 search, 2 reads
+Read
+File not found: packages/app/src/vectorscope/findings.ts
+
+That path moved; findings are built in ai-review.ts.
+
+Edited 2 files
++125
+−18
+Rewind
+Review
+packages/app/src/features/pull-requests/ai-review.ts
++84
+−12
+Open diff ›
+packages/app/src/features/pull-requests/pull-requests.tsx
++41
+−6
+Open diff ›
+Shell
+pnpm --filter @vector/app typecheck
+passed · 41s
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Vectorscope review
+1 finding
+Vectorscope
+·
+Concern
+correctness
+Double-checked
+Stale evidence is labelled as checked
+packages/app/src/features/pull-requests/ai-review.ts:147
+outside the changed lines
+
+When the evidence timestamp is older than the head commit on this branch, the row still says ‘Evidence checked’. Compare it with the head commit time before calling it current.
+
+Suggested change
+−      : "checked"
++      : verified.at < ctx.head.committedAt ? "stale" : "checked"
+Apply fix
+Ask the agent
+Fix in a new workspace
+Dismiss
+packages/app/src/features/pull-requests/ai-review.ts
++9
+−2
+Open diff ›
+
+Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.
+
+Vectorscope re-checked · no open findings
+Codium
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%
+Files
+model
+Files
+packages/core/src/review/
+model-evidence.ts
+packages/core/test/review/
+model-evidence.test.ts
+packages/app/src/components/settings-v2/
+models.tsx

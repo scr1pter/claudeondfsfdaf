@@ -1,0 +1,98 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Check Remote’s Sessions screen on iPhone
+1h
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+Update
+Deploy
+vector · hosting and database
+vector
+Refresh
+Overview
+Deploy and observe
+Deployments
+Logs
+Observability
+Domains
+Environment variables
+Data services
+Database
+Authentication
+Storage
+Edge functions
+Database logs
+Security
+Setup
+Connections
+Hosting settings
+Your accounts
+Cloud connections
+
+Connect your hosting and database accounts once, then publish, link projects and configure your database here or by asking Vector. Access tokens stay encrypted on this device.
+
+Source control
+
+Commit this repository and push it to a new or existing remote through your connected account.
+
+Push to GitHub
+Push to GitLab
+Hosting
+Connected
+Account authorized
+Disconnect
+Database
+Not connected
+
+Create a token in your database account’s settings, for the projects you want Vector to manage. Vector validates it, encrypts it in the local credential vault, and never shows it again after saving.
+
+Open token settings
+Database access token
+Save and connect
+Cancel
+Connect

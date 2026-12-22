@@ -1,0 +1,43 @@
+New session
+Search
+Automations
+On-call
+Vectorscope
+More
+This Mac
+No projects yet
+Open a folder…
+Clone from GitHub…
+Sign in to Vector
+New session
+Terminal
+What should we build?
+Get set up
+0 of 3
+1
+Connect a model
+Use your Codium plan, free models, your own key or models you host.
+Sign in to Vector
+Use my own API key
+Models I host
+2
+Open a project
+Choose a folder on this Mac or clone one from GitHub.
+Open a folder…
+Clone from GitHub…
+3
+Try a safe first task
+Vector reads the project and explains it without changing files.
+Choose a project
+Choose a model
+Manual
+Balanced
+Normal
+Connect
+
+Enter your 
+ API key to connect your account and use 
+ models in Vector.
+
+API key
+Continue

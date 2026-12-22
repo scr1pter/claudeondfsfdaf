@@ -1,0 +1,133 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Check the Codium page at tablet width
+4m
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Check the Codium page at tablet width
+4m
+Stack the Codium plan cards on phones
++14
+−6
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Y
+You · Codium Max
+Check the Codium page at tablet width
+vectordev.ai
+main
+Agent working
+Tasks
+Changes
+Terminal
+Codium
+Check that the Codium page reads well at tablet width, then find what our docs say about site permissions.
+
+I’ll open the Codium page at 768 px, check the plan cards, then look up site permissions in the docs.
+
+Browser
+Opened localhost:4321/codium · Tablet 768 × 1024
+5 steps
+Vector
+Docs · Models · Codium · Download
+Vector Codium
+Coding models included in one plan.
+Plus
+Pro
+Max
+Ultra
+Vector Codium
+Vector Codium
++2
+
+The Max and Ultra cards wrap their buttons at 768 px. Checking the docs next.
+
+Browser
+Typing into Search docs · vectordev.ai/docs/browser
+Vector
+Docs
+Search docs
+Getting started
+Agents
+Browser
+Vectorscope
+Codium
+Browser
+Site permissions
+41s · Codium · Typing into Search docs
+vectordev.ai
+Codium Auto
+Manual
+Balanced
+Normal
+Codium · localhost:4321
+Browser · vectordev.ai
+vectordev.ai/docs/browser
+Shared
+Take over
+Vector
+Docs
+site permis
+Vector
+Getting started
+Agents
+Browser
+Vectorscope
+Codium
+Browser
+Site permissions
+Steps
+7
+Typing into “Search docs”
+1
+Vector Codium
+Opened localhost:4321/codium
+0:02
+2
+Resized to 768 × 1024
+0:04
+3
+Took a screenshot
+0:05
+4
+Read the page
+0:06
+5
+Clicked “Max”
+0:09
+Browser
+Opened in a background tab vectordev.ai/docs/browser

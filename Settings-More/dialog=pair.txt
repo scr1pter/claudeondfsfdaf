@@ -1,0 +1,121 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Vector Codium
+Remote
+
+Watch and answer this computer’s agents from your phone, end-to-end encrypted through Vector’s relay. The phone app is at remote.vectordev.ai.
+
+On this computer
+
+Your plan pairs up to 3 computers.
+
+Vector Remote
+While it is on and a phone is paired, this computer keeps one encrypted connection to Vector’s relay.
+Connected. Your paired phones can reach this computer.
+Pair a phone
+Pair a phone
+Pairing needs this computer and the phone side by side.
+Pair a phone
+Paired phones
+iPhone
+Connected · paired Nov 12, 2026
+Remove
+Disconnect all phones
+Pair a phone
+
+Pairing needs this computer and the phone side by side.
+
+On your phone, open remote.vectordev.ai. On iPhone, add it to your Home Screen and open it from there.
+Sign in with the same Vector account, choose Devices, then Pair a computer.
+Scan this code, then check that both screens show the same six digits.
+
+This code works for 4:52.
+
+Work phone wants to pair. Check that it shows the same six digits:
+
+482 913
+
+They match
+They don’t match
+Cancel

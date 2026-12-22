@@ -1,0 +1,129 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Memory
+
+What Vector remembers, the skills it learned and the defaults it tuned. Anything new waits for your review.
+
+Memory
+2
+Skills
+1
+Workflow insights
+Documents
+Backup
+Back up your memory
+
+Vector backs up once a day, in the small hours, or soon after you open it when it missed a night.
+
+Where backups go
+Backups go to Brain Vault on Vector.
+Vector vault
+Private GitHub repository
+Back up every night while Vector is open
+Next backup tonight at 2:00.
+5% of your Brain Vault used
+Included in Codium Max.
+Versions and restore
+
+Each version holds your memory, learned skills and workflow insights.
+
+Back up now
+Tonight 2:00
+From this computer · latest
+Restore
+Yesterday 2:00
+From this computer
+Restore
+Nov 18 2:00
+From this computer
+Restore
+
+Documents are not part of a restore: add their files again for Vector to read them.
+
+Recovery code
+
+Shown once when the vault was made. You need it to restore on another computer.
+
+Make a new recovery code
+Delete the vault…

@@ -1,0 +1,134 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Vector Codium
+Roadmap vote
+
+Max and Ultra choose what Vector builds next. You get one ballot a quarter and can change it until the vote closes.
+
+This quarter’s ballot
+
+Voting closes Dec 31, 2026. You can change your vote until then.
+
+Session replay
+Step back through a finished session, one tool call at a time.
+Saved prompts
+Keep prompts you reuse and insert them with /.
+Offline docs search
+Search Vector’s docs without a connection.
+Pull request summaries
+A short summary of what changed at the top of every Vectorscope review.
+Vote
+Latest results
+
+The vote closed Oct 1, 2026.
+
+Faster file search
+46%
+Dictation in more languages
+31%
+Copy a session as Markdown
+23%
+
+You voted for Faster file search.
+
+If the winning feature adds to the free workspace, that part ships free for everyone.
+
+Nominate a feature
+
+Ultra can nominate one feature a quarter for the next ballot.
+
+Feature
+What it would do (optional)
+Nominate

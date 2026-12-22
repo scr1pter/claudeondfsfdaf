@@ -1,0 +1,129 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Memory
+
+What Vector remembers, the skills it learned and the defaults it tuned. Anything new waits for your review.
+
+Memory
+2
+Skills
+1
+Workflow insights
+Documents
+Backup
+Let Vector learn as it works
+Vector will learn as it works. New entries wait for your review before it uses them.
+This repository
+Your memory
+In use
+14
+Needs review
+2
+Archived
+5
+Everything
+Lesson
+Remember
+Needs review
+Run bun typecheck from the package folder, not the root
+From what you typed · 2d
+Edit
+Reject
+Approve
+Windows tests need --timeout 30000
+From a failing check · 5d
+Edit
+Reject
+Approve
+Pinned
+Keep the Changes panel layout as it is
+Pinned: it goes with every request · from what you typed
+Recently learned
+Vectorscope findings carry an evidence state: checked, missing or stale
+From a session · 1d
+Release notes live in docs/vector/release/
+From what you typed · 3d
+Run the app typecheck before asking for a review
+From a passing check · 4d
+Show 10 more

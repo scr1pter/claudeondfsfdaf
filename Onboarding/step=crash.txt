@@ -1,0 +1,13 @@
+Something went wrong
+
+An error occurred while loading the application.
+
+Copy
+Restart
+Export Logs
+Report Error
+Check for updates
+Please report this error to Vector
+Report this issue
+
+Version: 2.0.0

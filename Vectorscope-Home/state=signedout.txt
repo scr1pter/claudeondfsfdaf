@@ -1,0 +1,110 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+More
+Live
+3
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Y
+You · Codium Max
+Vectorscope
+Create, review with Vectorscope, and merge without leaving Vector
+Reviews send the diff to
+Vector Codium
+·
+Nothing is posted anywhere
+Overview
+Your changes
+3 uncommitted files · +84 −12
+Pull requests
+
+Sign in to GitHub to see and review this repository’s pull requests.
+
+Connect GitHub
+Overview
+
+vector · branch scope-evidence · last review 52m ago
+
+Your changes
+Check again
+3 uncommitted files · +84 −12 · compared with your last commit
+packages/engine/src/cli/cmd/review.format.ts
++52
+−6
+packages/engine/test/cli/review.format.test.ts
++24
+−2
+docs/vector/review.md
++8
+−4
+Clean
+52m ago · coder-large on
+your model server gpu-box
+your network
+Review my changes
+No GitHub sign-in needed · nothing is posted anywhere
+Review model
+Codium Auto
+Change
+Chosen because
+Vectorscope role model
+Sends the diff to
+Vector Codium
+Cost
+Codium
+Triage model
+None
+Rules
+.vector/RULES.md · 3 rules
+
+A model set in this repository’s .vector/review.json wins. vector sets none.
+
+Review pull requests with Vectorscope
+
+A reviewer reads each change and the code around it, a security reviewer joins when sensitive files change, and nothing is posted until you choose to.
+
+Vector works with pull requests through your own GitHub account. Sign in once, and Vector encrypts the token with your system’s keychain.
+
+Connect GitHub
+Not now

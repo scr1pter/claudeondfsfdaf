@@ -1,0 +1,136 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Slack: Checkout button does nothing on narrow screens
+6m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+On-call
+On call · weekdays 9 AM to 6 PM
+Requests
+Rules
+Sources
+On call
+Opens pull requests for you to review
+·
+Never merges or deploys
+Vector's servers never hold your code
+All
+8
+Needs you
+1
+Working
+1
+Done
+6
+Today
+Add an empty state to Automations
+Linear · VEC-118 · you assigned it · 1m
+Picked up
+Checkout button does nothing on narrow screens
+Slack · #support · you asked · 6m
+PR opened
+vectordev.ai/pricing failed twice in a row
+Production check · vectordev.ai/pricing · 31m
+Needs you
+Settings search misses Default models
+GitHub · vectordev.ai · issue #2203 · you commented /vector · 38m
+PR opened
+Rotate the staging certificates
+Jira · OPS-42 · a teammate assigned it · 2h
+Declined
+Yesterday
+Fix the lint error
+GitHub · vectordev.ai · PR #2188 · you commented · 1d
+Done
+Why is the nightly build slow?
+Slack · direct message · you asked · 1d
+Done
+Rename the Coordinated runs copy
+Linear · VEC-112 · you assigned it · 1d
+Didn’t finish
+Slack · #support · you asked · 10:42
+Open in Slack
+Checkout button does nothing on narrow screens
+PR opened
+On this Mac · vector · branch vector/ve-3f9a2c1d7e04
+Request
+@Vector the checkout button does nothing on narrow screens, can you take a look?
+
+Thread: 6 messages read once as context, kept only for this job.
+
+Vector's plan
+
+Shown here only. Slack sees progress steps, never this text.
+
+Find the checkout handler
+Reproduce with a test
+Fix the click target
+Run the tests
+Push a branch and open a draft PR
+Progress
+Picked up on this Mac
+10:42
+Editing · 2 files
+10:44
+Testing
+10:45
+Pushing
+10:47
+Draft PR opened
+10:47
+Reply posted in the thread
+10:48
+Result
+Draft PR #2191 · Fix checkout button on narrow screens
+vector/ve-3f9a2c1d7e04 → main
++24 −6 · 2 files
+Checks didn’t run: Vector’s commits skip CI. Start them on GitHub.
+Open PR
+Review with Vectorscope
+Continue in a new session
+Posted in #support

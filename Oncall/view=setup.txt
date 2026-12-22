@@ -1,0 +1,66 @@
+New session
+Search
+Automations
+2:00
+On-call
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+Y
+You · Codium Max
+On-call
+Let Vector take requests
+
+Ask Vector from GitHub, Slack, Linear or Jira, or assign it an issue. It works on a new branch and answers with a pull request for you to review.
+
+Local first
+Slack, Linear and Jira jobs run on this Mac. Vector's servers never hold your code.
+Never merges
+Vector never merges or deploys. You do.
+Your hours
+Set when this Mac takes requests.
+Set up On-call
+How it works
+
+Vector's agent is on call, not a person.

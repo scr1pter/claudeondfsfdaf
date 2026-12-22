@@ -1,0 +1,113 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+More
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Updates & about
+
+Keep Vector current, review this build, and find product notices.
+
+Vector 2.0.1 is ready
+
+Restart Vector to finish installing the downloaded update.
+
+Restart to update
+Latest installers
+Release notes
+Updates
+Asks first in Vector Local
+Checks for and downloads new versions
+Allow…
+Vector 2.0.0
+
+Local-first AI engineering workspace for macOS, Windows, and Linux.
+
+Vector software license
+
+Vector is free to download and use with a Vector account.
+
+License terms
+Terms of service
+Third-party licenses
+
+Vector includes open-source components under their original licenses. Those licenses remain in effect for those components.
+
+Read bundled third-party notices

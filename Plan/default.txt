@@ -1,0 +1,118 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
+4m
+Plan ready for you
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+Warn on review model evidence
+vector
+scope-evidence
+Needs you
+Tasks
+Changes
+Terminal
+Codium
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll look at how findings are built and write a plan before changing anything.
+
+Explored
+1 search, 2 reads
+Plan
+Ready for you · 5 steps · 4 files
+Plan ready · 5 steps · 4 files
+Open plan
+Approve and run
+Plan · Step 3
+Use the words ‘Evidence may be stale’.
+vector
+Codium Auto
+Plan
+Balanced
+Normal
+Changes
+Plan
+Warn on review model evidence
+Ready for you
+5 steps · touches 4 files · Codium Auto · Plan mode
+Goal
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+Steps
+1
+Find where findings are built
+Search the app for modelEvidence and read the files that build and show findings.
+ai-review.ts
+Search for modelEvidence in packages/app/src
+Read ai-review.ts and pull-requests.tsx
+2
+Add an evidence state to each finding
+Each finding records whether its model evidence is checked, missing or stale.
+ai-review.ts
+model-evidence.ts
+Checked, missing or stale
+Stale when the evidence is older than the head commit
+3
+Show a note on the finding card
+The review card shows a short note when evidence is missing or stale.
+pull-requests.tsx
+A note for missing and stale evidence
+Keep the panel layout as it is
+Use the words ‘Evidence may be stale’.
+1
+4
+Add tests
+Cover checked, missing and stale evidence.
+model-evidence.test.ts
+new
+5
+Typecheck and ask Vectorscope to review
+Run the app typecheck, then ask Vectorscope to review the change.
+Run in
+Manual
+Send 1 comment
+Edit
+Approve and run

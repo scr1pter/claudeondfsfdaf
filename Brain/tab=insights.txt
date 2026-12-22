@@ -1,0 +1,140 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Memory
+
+What Vector remembers, the skills it learned and the defaults it tuned. Anything new waits for your review.
+
+Memory
+2
+Skills
+1
+Workflow insights
+Documents
+Backup
+Learned workflow defaults
+Vector applies learned defaults.
+Apply
+Observe only
+Off
+Explore cheaper settings
+Vector will not explore.
+By task size
+Reset
+Light
+Your default
+Low effort · solo · Codium Auto
+Learned
+No runs of this size yet.
+Standard
+Your default
+Balanced effort · subagents when the agent decides · Codium Auto
+Learned
+No learned default yet
+Thorough
+Applied
+Your default
+Max effort · 3 helpers · Codium Auto
+Learned
+Balanced effort · solo · Codium Auto
+Passed as often in the last 20 runs, for less of your Codium.
+Thorough · last 20 runs
+Effort · split · model
+Runs
+Pass rate
+Checked
+Average cost
+Max · 3 helpers · Codium Auto
+Your default
+8
+75%
+8
+Codium
+Balanced · solo · Codium Auto
+Learned
+12
+75%
+12
+Codium
+
+Your own picks always win. Learned defaults only drop Thorough’s extra effort, skip subagents or use a cheaper subagent model; spend caps are unchanged.

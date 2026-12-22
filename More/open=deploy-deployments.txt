@@ -1,0 +1,117 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Check Remote’s Sessions screen on iPhone
+1h
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+Update
+Deploy
+vector · hosting and database
+vector
+Refresh
+Overview
+Deploy and observe
+Deployments
+Logs
+Observability
+Domains
+Environment variables
+Data services
+Database
+Authentication
+Storage
+Edge functions
+Database logs
+Security
+Setup
+Connections
+Hosting settings
+Live on the internet
+Deployments
+
+Vector ships this repository itself. It runs the build, drives the deploy and hands you the live link. You authorize your account once; Vector does the rest.
+
+Publish this repository
+
+A preview never changes production. A production build is checked first, and production moves to it only if the checks pass.
+
+Preview
+Production
+Publish preview →
+
+Publishes to the hosting project vector.
+
+Release pipeline
+Finished
+Preparing
+Preparing vector for the hosting project vector.
+Building
+Production build: bun run build
+Checking
+All required release checks passed.
+Complete
+Production release is live.
+Agent workspace previews
+
+Deploy an isolated agent worktree before merging it. Your repository stays untouched.
+
+1 workspace
+Swarm worker 2
+Running
+swarm-worker-2
+Editing menu.tsx
+Publish preview
+Latest deployments
+Production · main · c41e2a9
+Healthy · 2h ago
+Roll back
+Preview · scope-evidence · 9f8e7d6
+Building · 1m
+Preview · codium-cards · 5d21b07
+Health check failed · 5h
+Fix this deploy

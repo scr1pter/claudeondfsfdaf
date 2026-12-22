@@ -1,0 +1,149 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Agents & environment
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+GitHub
+
+Give Vector a task in GitHub, in your own repo, on your own Actions minutes.
+
+GitHub connection
+Connected as @you
+Setting up and starting runs requires write access to the repository.
+Update GitHub permissions
+Workflow setup
+
+Preview the exact workflow before opening a pull request. Merge it on the default branch to apply these settings.
+
+Run with
+Your own key
+
+Your own key works with a free Vector account. Add provider keys and VECTOR_CLI_TOKEN as repository secrets.
+
+Provider/model
+Provider secret names, separated by commas
+Review pull requests automatically
+Include a share link in results
+Preview workflow
+Check again
+.github/workflows/vector.yml
+name: vector
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    env:
+      VECTOR_MODE: own-key
+      MODEL: company/coder-large
+      VECTOR_CLI_TOKEN: ${{ secrets.VECTOR_CLI_TOKEN }}
+      COMPANY_API_KEY: ${{ secrets.COMPANY_API_KEY }}
+    steps:
+      - uses: actions/setup-node@v4
+      - name: Install Vector
+Repository secrets to add
+VECTOR_CLI_TOKEN
+Signs the workflow in to your Vector account. Create one at vectordev.ai/auth/cli.
+Open secrets
+COMPANY_API_KEY
+Your model provider’s API key.
+Open setup pull request
+Run in GitHub
+
+vector · Codium · Runs in your own repo, on your own Actions minutes. Up to 30 minutes, from this workflow’s timeout.
+
+This repository is public: its Actions logs are public.
+What should Vector do?
+Include repository Brain for this run
+Preview the exact repository memory and skills before approving them. Upload starts only when you start this run.
+12 entries · 4 skills · 18,240 bytes
+memory · Run bun typecheck from the package folder, not the root
+memory · Windows tests need --timeout 30000
+skill · release-checklist (approved)
+skill · fix-lint (approved)
+
+Review this content for public repository use before approving it.
+
+I approve this exact Brain content for this repository and this run.
+Close
+Start run

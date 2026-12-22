@@ -1,0 +1,130 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Check Remote’s Sessions screen on iPhone
+1h
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+Agent Dashboard
+Every workspace, agent and review in one place
+3 running·2 need you·3 done
+Board
+List
+Status
+Group
+Where
+Pull request
+8 agents
+·
+23 files touched
+·
+1 file conflict
+Two agents are editing the same file
+packages/app/src/components/menu.tsx · Swarm worker 2, Recheck keyboard focus across menu reads
+Review one workspace before merging the other.
+Menu keyboard pass
+3 messages
+Messages between agents
+Swarm worker 2→
+Recheck keyboard focus:I’m changing the tab order in menu.tsx; leave lines 40-90 to me.
+Recheck keyboard focus·replied:Understood, I’ll only read popover.tsx until you’re done.
+Coordinator→
+Swarm worker 2:Add a test for the new order before you hand back.
+Task
+Where
+Role
+Activity
+Changed
+Elapsed
+Recheck keyboard focus across menu reads
+This Mac · Vector
+worker
+Reading popover.tsx
+4 files
+12m
+Swarm worker 2
+This Mac · Vector
+worker
+Editing menu.tsx
++142−18
+9m
+Reproduce Windows packaging limit
+Cloud computer · Vector
+—
+Running the packaging dry run
+—
+4m
+Fix Codium P8 CI
+This Mac · Vector
+—
+Wants to run pnpm install --frozen-lockfile
+—
+2m
+Give the packaging dry-run a Windows-sized limit
+This Mac · Vector
+—
+Checks failed · 3
+—
+2h
+Warn on review model evidence
+This Mac · Vector
+—
+Ready to review
++318−32
+1h
+Review: Hands Windows fixes
+This Mac · Vector
+review
+1 finding
+—
+12m
+Shorten Windows installer progress copy
+This Mac · Installed agent
+—
+Done · 3 files changed
+3 files
+3h

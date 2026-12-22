@@ -1,0 +1,45 @@
+New session
+Search
+Automations
+On-call
+Vectorscope
+More
+This Mac
+No projects yet
+Open a folder…
+Clone from GitHub…
+Y
+You · Codium Max
+New session
+Terminal
+What should we build?
+Get set up
+1 of 3
+Connect a model
+Codium Auto, from your Codium Max plan.
+2
+Open a project
+Choose a folder on this Mac or clone one from GitHub.
+Open a folder…
+Clone from GitHub…
+3
+Try a safe first task
+Vector reads the project and explains it without changing files.
+Choose a project
+Codium Auto
+Manual
+Balanced
+Normal
+100%
+Open a folder
+
+Choose the folder Vector should work in.
+
+Folder
+vector
+main
+vectordev.ai
+main
+notes
+Cancel
+Open

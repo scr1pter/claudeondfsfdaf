@@ -1,0 +1,171 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+3
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Y
+You · Codium Max
+Vectorscope
+vector · 3 open pull requests
+New pull request
+Y
+@you
+Reviews send the diff to
+Vector Codium
+·
+Nothing is posted until you choose Comment, Request changes or Approve
+Review model: Codium Auto
+Change
+Overview
+Your changes
+3 uncommitted files · +84 −12
+Pull requests
+3
+Warn on review model evidence
+#2184 · @you · 5m ago
++372 −36
+Review required
+Recheck keyboard focus across menu reads
+#2179 · @you · 1d ago
++142 −18
+Approved
+Shorten Windows installer progress copy
+#2171 · @you · 2d ago
+Draft
++12 −9
+Review required
+Automatic reviews
+On: every pull request is reviewed
+Checks
+scope-evidence
+CI · build
+success
+CI · test
+Hide
+test › review.render · TypeError
+FAIL  packages/engine/test/cli/review.render.test.ts
+  ✕ prints saved findings without evidence (4 ms)
+    TypeError: Cannot read properties of undefined (reading 'text')
+Copy fix prompt for the agent
+Open
+#2184
+Warn on review model evidence
+
+@you wants to merge into
+main
+from
+scope-evidence
+·
++372 −36
+·
+8 files
+·
+updated 5m ago
+
+GitHub
+AI review
+Reviewed a1c4e02 · Codium Auto · Codium · 2m 04s
+Run 2 of 2
+Review again
+This run sent the diff to
+Vector Codium
+·
+Nothing is posted until you choose Comment, Request changes or Approve
+Since the review of 9f8e7d6
+1 fixed
+1 still open
+3 new
+Only the files that changed since the last review were reviewed again; 2 findings were carried over from the others.
+
+One blocking finding: the new CLI report reads evidence from findings saved before the field existed, so vector review stops with an error. One concern about how stale evidence is coloured, and two nits.
+
+Double-checked 1 · 0 dropped
+1 failing CI check read
+14 call sites read
+Repository rules applied
+The double-check stopped at its step limit before it reached 1 finding. That finding reads as not double-checked.
+Cost by pass
+Review · Codium Auto · Codium
+Double-check · Codium Auto · Codium
+Risk
+High
+1 blocking
+·
+1 concern
+·
+2 nits
+Findings
+All 4
+Blocking 1
+Concerns 1
+Nits 2
+Evidence
+Checked 1
+Missing 2
+Stale 1
+Blocking 1
+Vectorscope
+·
+Blocking
+New
+correctness
+Double-checked
+The CLI report reads evidence from findings saved before it existed
+packages/engine/src/cli/cmd/review.render.ts:88
+85
+function findingLine(finding: Finding, width: number) {
+86
+  const where = `${finding.line}`.padStart(4)
+87
+  const severity = SEVERITY_LABEL[finding.severity]
+88
+  const label = EVIDENCE_LABEL[finding.evidence]
+89
+  return `${where}  ${severity}  ${label.text}  ${finding.title}`
+90
+}
+91

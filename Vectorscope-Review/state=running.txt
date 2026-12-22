@@ -1,0 +1,150 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Y
+You · Codium Max
+Vectorscope
+vector · 3 open pull requests
+New pull request
+Y
+@you
+Reviews send the diff to
+Vector Codium
+·
+Nothing is posted until you choose Comment, Request changes or Approve
+Review model: Codium Auto
+Change
+Overview
+Your changes
+3 uncommitted files · +84 −12
+Pull requests
+3
+Warn on review model evidence
+#2184 · @you · 5m ago
++372 −36
+Review required
+Recheck keyboard focus across menu reads
+#2179 · @you · 1d ago
++142 −18
+Approved
+Shorten Windows installer progress copy
+#2171 · @you · 2d ago
+Draft
++12 −9
+Review required
+Automatic reviews
+On: every pull request is reviewed
+Checks
+scope-evidence
+CI · build
+success
+CI · test
+Hide
+test › review.render · TypeError
+FAIL  packages/engine/test/cli/review.render.test.ts
+  ✕ prints saved findings without evidence (4 ms)
+    TypeError: Cannot read properties of undefined (reading 'text')
+Copy fix prompt for the agent
+Open
+#2184
+Warn on review model evidence
+
+@you wants to merge into
+main
+from
+scope-evidence
+·
++372 −36
+·
+8 files
+·
+updated 5m ago
+
+GitHub
+AI review
+Reviewing a1c4e02 · Codium Auto
+Stop review
+Double-checking 2 findings…
+Codium so far
+Description
+
+Adds an evidence state to each Vectorscope finding: checked, missing or stale. The review card and the CLI report show a note when evidence is missing or older than the head commit.
+
+Stale is decided against the head commit time, so carried findings read as stale until they are double-checked again.
+
+Files changed
+8
+packages/app/src/features/pull-requests/ai-review.ts
++93 −14
+packages/app/src/features/pull-requests/pull-requests.tsx
++41 −6
+packages/core/src/review/model-evidence.ts
++38 −9
+packages/core/src/review/config.ts
++12 −3
+packages/app/src/i18n/en.ts
++6 −0
+packages/core/test/review/model-evidence.test.ts
++128 −0
+packages/engine/src/cli/cmd/review.render.ts
++23 −4
+packages/engine/test/cli/review.render.test.ts
++31 −0
+Conversation
+1
+Y
+@you
+2h ago
+
+Pushed a fix for the stale label and the CLI output.
+
+Merge
+
+Merges only the commits shown here. If anything is pushed first, GitHub refuses the merge.

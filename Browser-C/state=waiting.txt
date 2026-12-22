@@ -1,0 +1,124 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+5
+Stack the Codium plan cards on phones
+Review
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+Y
+You · Codium Max
+Stack the Codium plan cards on phones
+vectordev.ai
+main
+Agent working
+Tasks
+Changes
+1
+Terminal
+Codium
+Make the Codium plan cards stack cleanly on a phone. The plan name wraps under its badge.
+
+I’ll open the Codium page at phone width and check the console first.
+
+Browser
+Opened localhost:4321/codium · Phone 375 × 812
+3 steps
+
+The console shows a TypeError in plan-card.ts:41: the Ultra card has no label yet. Pick the card you mean, or I’ll fix all four.
+
+1
+div.plan-card
+keep the badge on one line
+
+I’ll check how the docs lay out plan badges before I change the card.
+
+Browser
+Clicking “Docs” · localhost:4321/codium
+Waiting for you
+44s · Codium · Waiting for you to answer
+Permission required
+Open vectordev.ai in Vector’s browser
+Allow always remembers this site. Local servers never ask.
+Deny
+Allow always
+Allow once
+vectordev.ai
+Codium Auto
+Manual
+Balanced
+Normal
+Codium · localhost:4321
+Shared
+375 × 812 · 65%
+Vector is waiting for you · Open vectordev.ai?
+Review
+Vector
+Docs
+Models
+Codium
+Download
+Vector Codium
+Coding models included in one plan.
+Plus
+Choose Plus
+Most popular
+Pro
+Choose Pro
+Max
+Choose Max
+Ultra
+vectordev.ai · localhost:4321/codium
+Console
+2
+Network
+Server log
+Send to chat
+Uncaught TypeError: Cannot read properties of undefined (reading 'label')
+plan-card.ts:41
+Failed to load resource: the server responded with a status of 404 (Not Found) /og/codium.png
+codium:1
+Image without width and height shifts layout: hero.webp
+codium:88
+[vector] preview attached · localhost:4321

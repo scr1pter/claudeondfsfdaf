@@ -1,0 +1,155 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Memory
+
+What Vector remembers, the skills it learned and the defaults it tuned. Anything new waits for your review.
+
+Memory
+2
+Skills
+1
+Workflow insights
+Documents
+Backup
+All documents
+Codium tiers v3.pdf
+Ready
+
+PDF · 14 pages · 2.1 MB · about 9,800 tokens if sent · You added this 2 days ago
+
+Private: kept from invited guests and from models that may train on prompts.
+
+Read 14/14 pages
+Structured 9 sections
+Linked 3 files
+Learned
+Outline
+Pages
+Code links
+History
+7 requirements · 3 constraints · 2 decisions · 1 open question
+Find more with a model…
+6 suggestions from Codium Auto
+Keep all
+Review
+All
+Requirements
+7
+Constraints
+3
+Decisions
+2
+Open questions
+1
+Requirement
+p.3 · Usage display
+Pinned
+r7c2k9m4x8q1d
+
+Show how much of the month’s Codium is used as a percentage.
+
+Used in 4 runs · 3 passed
+
+Edit
+Unpin
+Forget
+Constraint
+p.5 · Brain helpers
+r3n8w5t2h6v9a
+
+Used in 2 runs · 2 passed
+
+Save
+Cancel
+Decision
+p.7 · Plans
+r9b4f7s1z5e2k
+
+Plus includes four smaller models; Max and Ultra add the larger ones.
+
+Not used yet
+
+Edit
+Pin
+Forget

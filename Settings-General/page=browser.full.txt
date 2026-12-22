@@ -1,0 +1,140 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site's framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Settings
+Workspace
+Personal
+Account
+General
+Memory
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+Agents
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 1.99.113
+Desktop
+Browser
+
+How Vector's own browser behaves. It is separate from the browser you use.
+
+Access
+
+What the agent may do in Vector's browser, site by site.
+
+Vector can use the browser
+Lets the agent open, read and click pages in Vector's browser.
+New sites
+What happens the first time the agent goes to a site that is not in the list below.
+Ask
+Sites
+3
+Sites you have already decided on. Vector asks about any other site.
+vectordev.ai
+Use and click
+Remove
+localhost
+Never asks
+Use and click
+Remove
+docs.example.com
+Read only
+Remove
+Profile
+
+Vector's browser keeps its own profile on this computer.
+
+Remember sign-ins between sessions
+Saves cookies in Vector's browser profile on this computer.
+Clear browsing data…
+Links
+
+Links in the chat, in tool output and in pages the agent opens.
+
+Open external links in
+⌘-click a link to use the other one.
+Vector
+Checks
+
+Let Vector look at its own web changes before it calls them done.
+
+Check changes in the browser after each edit
+After Vector edits a page it opens it on your local server and looks for errors.
+Local servers
+
+Dev servers Vector found or started in this project.
+
+vectordev.ai web
+localhost:4321 · pnpm dev
+Running
+Stop

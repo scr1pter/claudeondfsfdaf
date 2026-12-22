@@ -1,0 +1,95 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Check Remote’s Sessions screen on iPhone
+1h
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+Warn on review model evidence
+vector
+scope-evidence
+Ready
+Tasks
+Changes
+Terminal
+Codium
+
+ai-review.ts
++9
+−2
+Open diff ›
+
+Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.
+
+Vectorscope re-checked · no open findings
+Merge main into scope-evidence first.
+Stream closed before the reply finished: connection reset (ECONNRESET)
+Run the full app test suite and fix what fails.
+Shell
+pnpm --filter @vector/app test
+3 failed · 2m 10s
+Budget stop
+Step limit reached: 60 of 60 steps used for this run.
+Continue with a new step limit
+Continuing starts a new run with its own cap.
+2 rolled back messages
+Rename evidenceState to findingEvidence everywhere.
+Restore message
+Then update the tests to match.
+Restore message
+1 subagent stopped when Vector restarted. Nothing resumes on its own.
+Resume all
+Dismiss
+Suggested for bug fixes: Codium Auto · Balanced effort
+Use
+Not now
+vector
+Codium Auto
+Manual
+Extra
+Normal
+64%

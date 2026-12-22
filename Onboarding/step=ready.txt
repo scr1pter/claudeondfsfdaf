@@ -1,0 +1,30 @@
+New session
+Search
+Automations
+On-call
+Vectorscope
+More
+This Mac
+vector
+No sessions yet
+Y
+You · Codium Max
+New session
+Terminal
+What should we build?
+Get set up
+2 of 3
+Connect a model
+Codium Auto, from your Codium Max plan.
+Open a project
+vector · ~/code/vector
+3
+Try a safe first task
+Vector reads the project and explains it without changing files.
+Try it
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+100%

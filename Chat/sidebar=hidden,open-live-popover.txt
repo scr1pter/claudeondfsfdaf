@@ -1,0 +1,74 @@
+Warn on review model evidence
+vector
+1
+·
+3
+scope-evidence
+Ready
+Tasks
+Changes
+6
+Terminal
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Codium
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.
+
+Explored
+1 search, 2 reads
+Read
+File not found: packages/app/src/vectorscope/findings.ts
+
+That path moved; findings are built in ai-review.ts.
+
+Edited 2 files
++125
+−18
+Rewind
+Review
+packages/app/src/features/pull-requests/ai-review.ts
++84
+−12
+Open diff ›
+packages/app/src/features/pull-requests/pull-requests.tsx
++41
+−6
+Open diff ›
+Shell
+pnpm --filter @vector/app typecheck
+passed · 41s
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Vectorscope review
+1 finding
+Vectorscope
+·
+Concern
+correctness
+Double-checked
+Stale evidence is labelled as checked
+packages/app/src/features/pull-requests/ai-review.ts:147
+outside the changed lines
+
+When the evidence timestamp is older than the head commit on this branch, the row still says ‘Evidence checked’. Compare it with the head commit time before calling it current.
+
+Suggested change
+−      : "checked"
+
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%

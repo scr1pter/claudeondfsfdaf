@@ -1,0 +1,173 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Settings
+Agents & environment
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Vector Hands
+
+Let Vector use apps on your computer.
+
+Use Vector Hands
+Vector Hands lets Vector see and use apps on this computer to do what you ask. It asks before it uses each app, and again before anything you can’t undo.
+Ready
+Permissions
+
+In each list, turn on Vector Hands.
+
+Open System Settings
+Check again
+Screen Recording
+So it can see the app it’s using.
+Granted
+Accessibility
+So it can click, type and use menus.
+Granted
+While it works
+Mode
+It uses the mouse and keyboard in front of you, the most reliable choice.
+Take the screen
+Alongside me
+When it needs the mouse
+Ask me first
+Just take it
+Keep the screen awake while it works
+While Vector Hands is working, your screen stays on and your computer won’t lock by itself. If you step away, lock it; Vector Hands pauses.
+Notify me when it starts and finishes
+Stop
+Esc stops Vector Hands while it’s using your mouse and keyboard. This shortcut stops it any time: 
+⌘⇧Esc
+Change
+Always-allowed apps
+Remove all
+Notes
+Added Nov 3, 2026
+Remove
+Calendar
+Added Nov 9, 2026
+Remove
+Blocked apps
+
+Vector Hands never uses an app on these lists, and it never types passwords.
+
+Built-in blocks
+Terminals and script tools
+Vector uses its own terminal
+Vector
+System Settings and security prompts
+Password managers and Keychain
+Remote desktop and virtual machine viewers
+Vector can’t see which apps run inside them
+Blocked by default
+Trading and crypto apps
+Allow
+Disk Utility
+Allow
+Find My
+Allow
+Migration Assistant
+Allow
+Your blocked apps
+Messages
+Added Nov 6, 2026
+Unblock
+Block an app…
+Screenshots
+
+Screenshots stay in your conversations on this computer and go only to the model you picked. They’re left out when you share a conversation.
+
+Keep screenshots for
+7 days
+Delete all screenshots

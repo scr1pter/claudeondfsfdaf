@@ -1,0 +1,58 @@
+5
+Y
+Warn on review model evidence
+vector
+1
+·
+4
+scope-evidence
+Agent working
+Tasks
+1
+Changes
+6
+Terminal
+Codium
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.
+
+Explored
+1 search, 2 reads
+Read
+File not found: packages/app/src/vectorscope/findings.ts
+
+That path moved; findings are built in ai-review.ts.
+
+Edited 2 files
++125
+−18
+Rewind
+Review
+packages/app/src/features/pull-requests/ai-review.ts
++84
+−12
+Open diff ›
+packages/app/src/features/pull-requests/pull-requests.tsx
++41
+−6
+Open diff ›
+Shell
+pnpm --filter @vector/app typecheck
+passed · 41s
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Vectorscope review
+41s
+Specialist · Review · 2 agents
+Shell
+pnpm --filter @vector/core test model-evidence
+12s
+1m 12s · Codium · 1 running task · Double-checking 1 finding
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%

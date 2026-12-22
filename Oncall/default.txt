@@ -1,0 +1,124 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Slack: Checkout button does nothing on narrow screens
+6m
+Reproduce Windows packaging limit
+4m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Slack: Checkout button does nothing on narrow screens
+6m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+On-call
+On call · weekdays 9 AM to 6 PM
+Requests
+Rules
+Sources
+On call
+Opens pull requests for you to review
+·
+Never merges or deploys
+Vector's servers never hold your code
+All
+8
+Needs you
+1
+Working
+2
+Done
+5
+Today
+Add an empty state to Automations
+Linear · VEC-118 · you assigned it · 1m
+Picked up
+Checkout button does nothing on narrow screens
+Slack · #support · you asked · 6m
+Working
+vectordev.ai/pricing failed twice in a row
+Production check · vectordev.ai/pricing · 31m
+Needs you
+Settings search misses Default models
+GitHub · vectordev.ai · issue #2203 · you commented /vector · 38m
+PR opened
+Rotate the staging certificates
+Jira · OPS-42 · a teammate assigned it · 2h
+Declined
+Yesterday
+Fix the lint error
+GitHub · vectordev.ai · PR #2188 · you commented · 1d
+Done
+Why is the nightly build slow?
+Slack · direct message · you asked · 1d
+Done
+Rename the Coordinated runs copy
+Linear · VEC-112 · you assigned it · 1d
+Didn’t finish
+Slack · #support · you asked · 10:42
+Open in Slack
+Checkout button does nothing on narrow screens
+Working
+On this Mac · vector · branch vector/ve-3f9a2c1d7e04
+Request
+@Vector the checkout button does nothing on narrow screens, can you take a look?
+
+Thread: 6 messages read once as context, kept only for this job.
+
+Vector's plan
+
+Shown here only. Slack sees progress steps, never this text.
+
+Find the checkout handler
+Reproduce with a test
+Fix the click target
+4
+Run the tests
+5
+Push a branch and open a draft PR
+Progress
+Picked up on this Mac
+10:42
+Editing · 2 files
+10:44
+Stop
+Dismiss

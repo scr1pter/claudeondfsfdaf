@@ -1,0 +1,138 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Draft the Codium FAQ
+now
+Show 1 more
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Y
+You · Codium Max
+Draft the Codium FAQ
+vectordev.ai
+main
+Ready
+Tasks
+Changes
+Terminal
+Codium
+Draft the Codium FAQ for vectordev.ai. Start from what people actually ask before they choose a plan.
+
+I’ll research what people ask first, then draft the FAQ from the report. Here’s the plan. Change anything before I start.
+
+Research plan
+Started · Deep · 3 sub-questions
+11:14
+Research
+3 researchers read 12 sources · a judge checked the notes
+9m
+Research report
+Preview
+Kept in brain
+What people ask about Codium
+12 sources
+
+Most questions are about what the monthly percentage means, which models each plan includes, and what happens when Codium runs out.
+
+Open
+Export
+Forget
+
+The report is in Artifacts and kept in your brain. Next I can draft the FAQ page from it.
+
+vectordev.ai
+Manual
+Balanced
+Deep research
+Preview
+Artifacts
+1
+Sources
+What people ask about Codium
+Report · Draft the Codium FAQ · 11:23
+Research report
+Preview
+Kept in brain
+What people ask about Codium
+
+What do people ask before choosing a Codium plan? · 12 sources · Nov 20
+
+Before choosing a plan, people mostly ask what the monthly percentage means, which models each plan includes, and what happens when Codium runs out. 
+2
+3
+
+Which limits confuse people most?
+High
+
+People often read the percentage as a count of requests rather than a share of the month. Questions about running out gather in the last week before renewal. 
+3
+5
+11
+
+What do they compare plans on?
+Medium
+
+Which models each plan includes comes first, then whether Max and Ultra differ beyond a larger share of the month. 
+2
+4
+6
+
+What do they ask after buying?
+Medium
+
+Whether unused Codium carries over, what happens when they switch plans mid-month, and where to see what is left. 
+1
+8
+9
+
+Sources
+Does unused Codium carry over to next month? · github.com
+Codium plans · vectordev.ai
+What does the Codium percentage count? · github.com
+Choosing a Codium plan · vectordev.ai
+Ran out of Codium a week before renewal · github.com
+Max and Ultra: what is the difference? · github.com
+Codium runs out faster on long runs · github.com
+Switching plans in the middle of a month · github.com
+Where to see what is left · vectordev.ai
+Codium in the changelog · vectordev.ai
+Plan limits, explained · vectordev.ai
+Which models are in Plus? · github.com

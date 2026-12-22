@@ -1,0 +1,257 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+3
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Vectorscope
+vector · 3 open pull requests
+Waiting for you to start the review…
+New pull request
+Y
+@you
+Reviews send the diff to
+Vector Codium
+·
+Nothing is posted until you choose Comment, Request changes or Approve
+Overview
+Your changes
+64 uncommitted files
+Pull requests
+3
+Warn on review model evidence
+#2184
+· @you · 5m ago
++372
+−36
+Review required
+Recheck keyboard focus across menu reads
+#2179
+· @you · 1d ago
++142
+−18
+Approved
+Shorten Windows installer progress copy
+#2171
+Draft
+· @you · 2d ago
++12
+−9
+Review required
+Automatic reviews
+On: every pull request is reviewed
+Checks
+scope-evidence
+CI · build
+success
+CI · test
+failure
+Inspect
+Overview
+
+vector · branch scope-evidence · last review 4m ago
+
+Your changes
+Check again
+64 uncommitted files · compared with your last commit
+packages/engine/src/cli/cmd/review.format.ts
++52
+−6
+packages/engine/test/cli/review.format.test.ts
++24
+−2
+docs/vector/review.md
++8
+−4
+61 more files
+Clean
+52m ago · coder-large on
+your model server gpu-box
+your network
+Your uncommitted changes touch 64 files. Runs on your Vector Codium plan.
+Start review
+Cancel
+Review model
+Codium Auto
+Change
+Chosen because
+Vectorscope role model
+Sends the diff to
+Vector Codium
+Cost
+Codium
+Triage model
+None
+Rules
+.vector/RULES.md · 3 rules
+
+A model set in this repository’s .vector/review.json wins. vector sets none.
+
+Recent runs
+All
+Pull requests
+Your changes
+Blocking
+Pull request #2184
+a1c4e02
+Codium Auto
+·
+Vector Codium
+·
+Codium
+·
+2m 04s
+·
+1 blocking
+·
+1 concern
+·
+2 nits
+Vectorscope · Review again: 1 fixed · 1 still open · 3 new
+4m ago
+Clean
+Your changes
+3 files
+coder-large
+·
+your model server gpu-box
+your network
+·
+no charge (local model)
+·
+3m 40s
+·
+no findings
+vector review --uncommitted, in the terminal
+52m ago
+Findings
+Pull request #2184
+9f8e7d6
+Codium Auto
+·
+Vector Codium
+·
+Codium
+·
+1m 52s
+·
+1 concern
+·
+1 nit
+Vectorscope
+2h ago
+Not reviewed
+Branch scope-evidence vs main
+Codium Auto
+·
+nothing was sent
+Automation “Nightly branch review” · Vector Local was on, so cloud models were refused
+15h ago
+Clean
+Pull request #2179
+51d0b7a
+Codium Auto
+·
+Vector Codium
+·
+Codium
+·
+1m 10s
+·
+no findings
+Vectorscope
+yesterday
+Incomplete
+Your changes
+2 files
+coder-small
+·
+this computer
+local
+·
+no charge (local model)
+·
+10m 00s
+·
+1 nit
+/vectorscope in “Recheck keyboard focus across menu reads” · Stopped at the 10-minute time limit; 1 file not reviewed
+yesterday
+
+Vector keeps the last 20 runs for each repository on this computer.
+
+Pull requests
+3
+Warn on review model evidence
+#2184 · @you · +372 −36 · 8 files
+Review required
+Blocking
+4m ago
+Open
+Recheck keyboard focus across menu reads
+#2179 · @you · +142 −18 · 5 files
+Approved
+Clean
+yesterday
+Open
+Shorten Windows installer progress copy
+#2171 · Draft · @you · +12 −9 · 2 files
+Review required
+Not reviewed
+Review with Vector
+Automatic reviews
+On: every pull request is reviewed
+View the workflow
+Actions secrets

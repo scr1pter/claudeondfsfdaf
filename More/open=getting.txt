@@ -1,0 +1,124 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Check Remote’s Sessions screen on iPhone
+1h
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+Update
+Warn on review model evidence
+vector
+scope-evidence
+Ready
+Tasks
+Changes
+Terminal
+Codium
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.
+
+Edited 2 files
++125
+−18
+Rewind
+Review
+packages/app/src/features/pull-requests/ai-review.ts
++84
+−12
+Open diff ›
+packages/app/src/features/pull-requests/pull-requests.tsx
++41
+−6
+Open diff ›
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.
+
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%
+Getting started
+
+2 of 3 first steps. Vector checks these off as you do them.
+
+Connect a model
+Codium Max is connected.
+Open a repository
+vector is open.
+Try a safe first task
+Ask Vector to look through this repository and explain it without changing files.
+Try it
+Take the tour
+Hide Getting started
+Where things are
+New session
+Sidebar › New session, or ⌘N
+Several agents at once
+Project + › New workspace, or ⇧⌘W
+Code it yourself
+The Agent | Editor switch at the top of the sidebar
+Browser, plan and artifacts
+The Panels button next to Terminal
+Review changes
+Changes in the header, or ⇧⌘R
+Rewind code and chat
+Rewind on an edited-files card
+Terminal
+Terminal in the header, or ⌃`
+Scheduled runs
+Sidebar › Automations
+MCP and plugins
+Sidebar › More
+Deploy
+Sidebar › More › Deploy
+Push to GitHub
+Session … › Push to GitHub…

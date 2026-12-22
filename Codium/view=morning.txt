@@ -1,0 +1,98 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Check Remote’s Sessions screen on iPhone
+1h
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+Reproduce Windows packaging limit
+vector
+main
+Working
+Tasks
+Changes
+Terminal
+Codium
+Reproduce the Windows packaging limit on a clean machine and tell me which step runs out of room.
+
+I’ll move this to the cloud computer, run the packaging dry run there and watch the disk.
+
+Cloud computer
+Started · Standard
+38s
+4m · Codium · Using the cloud computer
+Vector is using its cloud computer
+Reproduce Windows packaging limit · Working
+Watch
+Take over
+Files
+Stop
+Done by Morning: jobs and reports
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%
+Done by Morning
+
+A computer Vector runs for you: close the laptop and Vector finishes the job. Watch it live and take over whenever you like.
+
+What should Vector do?
+Success criteria, one per line (the report says whether each one was met)
+Size
+Standard
+Large (counts double)
+Longest job
+1 hour
+Aims to deliver by
+
+The computer’s time for this job uses at most 2–5% of your month. Its Codium requests count too.
+
+Queued jobs and reports
+Cancel
+Queue it

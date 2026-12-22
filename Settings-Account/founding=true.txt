@@ -1,0 +1,130 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+Y
+You · Codium Max
+Founding
+Settings
+Personal
+Personal
+Account
+General
+Memory
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+Agents
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 1.99.113
+Desktop
+Account
+
+Your Vector sign-in, your Vector Codium plan and billing, and what is left of this month's usage.
+
+Y
+You · Codium Max
+Founding
+
+Signed in to Vector
+
+Sign out
+Vector Codium
+
+Coding models included in your Vector Codium plan. Usage shows as a share of this month.
+
+Plan
+Codium Max
+This month
+64% of this month's usage left
+Renews
+Dec 1
+Founding member
+#214
+
+Your price won't go up while you stay subscribed.
+
+View usage
+Change plan
+Cancel plan
+Manage billing and invoices
+Refresh
+Monthly plans
+
+Each plan renews every month. Usage shows as a share of the month.
+
+Plus · $10 a month
+Plus starts on your renewal date.
+Switch at renewal
+Pro · $50 a month
+Pro starts on your renewal date.
+Switch at renewal
+Max · $100 a month
+Current plan
+Ultra · $200 a month
+Upgrade to Ultra: $200 today, then monthly from today. Keeps what's left of this month.
+Upgrade
+Your reports
+
+Bug reports you sent from this computer in the last 180 days, and what became of each.
+
+Tasks pane jumps when a card finishes
+Sent Nov 9
+Fixed in 1.99.113
+c41e2a9

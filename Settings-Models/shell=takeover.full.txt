@@ -1,0 +1,110 @@
+Back
+Y
+You
+Settings
+Personal
+Account
+General
+Memory
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+Agents
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 1.99.113
+Desktop
+Models
+
+Choose which models show up in the model picker, and which model does each job.
+
+Vector Codium
+
+Models included in your Codium Max plan. Usage shows as a share of this month.
+
+64% of this month left
+Codium Auto
+Default
+Picks a Codium model for each step.
+Plus and up
+Plus and up
+Plus and up
+Plus and up
+Max and up
+Ultra
+Not in your plan
+Codium usage never shows tokens or prices.
+View usage
+Your providers
+
+Models from providers you connected. Keys live in Providers & keys.
+
+Providers & keys
+Your API key
+API key
+4 of 12 in the picker
+Show 8 more
+Custom provider
+Custom
+2 of 3 in the picker
+Local models
+
+Models on servers you or your company host. Servers are added in Vector Local.
+
+Vector Local
+gpu-box
+http://gpu-box:8000
+Reachable
+3 models
+coder-large
+128k context · tool calls
+coder-medium
+64k context · tool calls
+embed-small
+Embeddings only
+This computer
+http://localhost:8080
+Reachable
+1 model
+coder-small
+32k context · tool calls
+Add server
+Model for each job
+
+The model each part of Vector uses. Check runs the role's real tools against the model, two or three requests to its server, only when you press it. The same setting as Vector Local › Roles.
+
+Main agent
+The agent you talk to.
+Same as the session's model
+Subagents
+The agents it starts for parts of the work.
+Same as the session's model
+Judge
+Checks finished work and Deep research's citations.
+Same as the session's model
+Vectorscope
+Reviews changes you run in Vector.
+Sends the diff to
+Vector Codium
+Triage model: none
+set in .vector/review.json
+A model set in this repository's .vector/review.json wins. vector sets none.
+Codium Auto
+Check
+Titles and summaries
+Short helper requests, sent with a small reply limit.
+Picked by Vector from the allowed models
+Deep research
+Researches and writes cited reports.
+Same as the session's model

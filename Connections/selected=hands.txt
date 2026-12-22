@@ -1,0 +1,136 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Y
+You · Codium Max
+Connected tools
+vector · 14 tools
+Everything Vector can use or hand work to
+
+Where each tool runs, where it sends your code, and whether it can work right now. Every tool still asks before it acts, as it does today.
+
+Vector Local is off. Tools that send code to Vector’s cloud or a provider can run.
+Vector Local settings
+All
+14
+This computer
+11
+GitHub Actions
+1
+Vector cloud
+1
+Remote
+1
+Tool
+Runs on
+Sends your code to
+State
+Agents
+Vectorscope
+Reviews changes and finds defects before you ship
+This computer
+Vector Codium
+Ready
+Codium Auto
+Open
+Subagent specialists
+Explore, Review, Test, Debug, Security, Performance
+This computer
+Vector Codium
+Ready
+6 on
+Manage
+Tools
+Browser
+Opens, reads and clicks pages in Vector’s browser
+This computer
+Sends no code
+Ready
+Open
+Vector Hands
+Uses apps on your computer
+This computer
+Vector Codium
+screenshots, which often show code
+Busy
+Working in Vector Dev
+Watch
+Permissions
+Screen Recording: Granted · Accessibility: Granted
+Mode
+Alongside me
+Screenshots kept
+Until the task ends
+Always-allowed apps
+Vector Dev
+Watch
+Hands settings
+Deep research
+Researches and writes cited reports
+This computer
+Vector Codium
+what it reads from this repository’s brain and files
+Ready
+Services
+Cloud computer
+A computer Vector runs for you
+Vector cloud
+Vector’s cloud computer
+asks every time
+Busy
+1 running · 1 queued
+Watch
+Automatic reviews
+Reviews every pull request in GitHub Actions
+GitHub Actions
+The model in .github/workflows/vector.yml
+Ready
+On
+View the workflow

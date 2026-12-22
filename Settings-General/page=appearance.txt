@@ -1,0 +1,103 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+Y
+You · Codium Max
+Settings
+Workspace
+Personal
+Account
+General
+Memory
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+Agents
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 1.99.113
+Desktop
+Appearance
+
+How Vector's window is framed and spaced, and what the sidebar does when you hide it.
+
+Window
+
+These apply to every window on this device.
+
+Frame
+Flush runs the sidebar edge to edge beside the stage. Inset card lifts the stage into a card with a rounded top corner.
+Flush
+Inset card
+Density
+Row heights in the sidebar: 26, 28 or 32 px. Density never changes on its own.
+Compact
+Default
+Comfortable
+Translucent sidebar
+Let the desktop show softly through the sidebar. Off draws it solid, which also helps with reduced transparency.
+Sidebar
+
+⌘B hides and shows it. Live work moves to a pill in the header while it is hidden.
+
+When the sidebar is hidden
+Hide completely gives the stage the whole window. A slim rail keeps status glyphs, the account and Settings at the edge.
+Hide completely
+Show open sessions as tabs
+Adds a tab strip above the stage for the sessions you have open. The sidebar stays the main way to move between them.

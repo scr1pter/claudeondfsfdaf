@@ -1,0 +1,237 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+3
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site's framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Vectorscope
+vector · 3 open pull requests
+New pull request
+Y
+@you
+Reviews send the diff to
+Vector Codium
+·
+Nothing is posted until you choose Comment, Request changes or Approve
+Review model: Codium Auto
+Change
+Overview
+Your changes
+3 uncommitted files · +84 −12
+Pull requests
+3
+Warn on review model evidence
+#2184 · @you · 5m ago
++372 −36
+Review required
+Recheck keyboard focus across menu reads
+#2179 · @you · 1d ago
++142 −18
+Approved
+Shorten Windows installer progress copy
+#2171 · @you · 2d ago
+Draft
++12 −9
+Review required
+Automatic reviews
+On: every pull request is reviewed
+Checks
+scope-evidence
+CI · build
+success
+CI · test
+Hide
+test › review.render · TypeError
+FAIL  packages/engine/test/cli/review.render.test.ts
+  ✕ prints saved findings without evidence (4 ms)
+    TypeError: Cannot read properties of undefined (reading 'text')
+Copy fix prompt for the agent
+Open
+#2184
+Warn on review model evidence
+
+@you wants to merge into
+main
+from
+scope-evidence
+·
++372 −36
+·
+8 files
+·
+updated 5m ago
+
+GitHub
+AI review
+Reviewed a1c4e02 · Codium Auto · Codium · 2m 04s
+Run 2 of 2
+Review again
+This run sent the diff to
+Vector Codium
+·
+Nothing is posted until you choose Comment, Request changes or Approve
+Since the review of 9f8e7d6
+1 fixed
+1 still open
+3 new
+Only the files that changed since the last review were reviewed again; 2 findings were carried over from the others.
+
+One blocking finding: the new CLI report reads evidence from findings saved before the field existed, so vector review stops with an error. One concern about how stale evidence is coloured, and two nits.
+
+Double-checked 1 · 0 dropped
+1 failing CI check read
+14 call sites read
+Repository rules applied
+The double-check stopped at its step limit before it reached 1 finding. That finding reads as not double-checked.
+Cost by pass
+Review · Codium Auto · Codium
+Double-check · Codium Auto · Codium
+Risk
+High
+1 blocking
+·
+1 concern
+·
+2 nits
+Findings
+All 4
+Blocking 1
+Concerns 1
+Nits 2
+Evidence
+Checked 1
+Missing 2
+Stale 1
+Nits 2
+Vectorscope
+·
+Nit
+Still open
+naming
+Evidence may be stale
+evidenceAt duplicates checkedAt
+packages/core/src/review/model-evidence.ts:61
+carried over: this file did not change
+
+Both fields hold the time the evidence was recorded. Keep checkedAt and drop evidenceAt so callers read one name.
+
+Ask the agent
+Fix in a new workspace
+Dismiss
+Vectorscope
+·
+Nit
+New
+tests
+Not double-checked
+The new test builds findings by hand instead of the shared fixture
+packages/engine/test/cli/review.render.test.ts:14
+
+review.render.test.ts writes each finding inline, so it misses fields the fixture keeps current, which is how the missing evidence case slipped through. Use fixtureFinding() and override what the test needs.
+
+Ask the agent
+Fix in a new workspace
+Dismiss
+Prefer stale over old in copy
+Intended behaviour
+Undo
+Not reviewed: pnpm-lock.yaml (lockfile)
+Comment
+Request changes
+Approve
+Approve is off while a blocking finding stands.
+·
+Posting as @you
+Description
+
+Adds an evidence state to each Vectorscope finding: checked, missing or stale. The review card and the CLI report show a note when evidence is missing or older than the head commit.
+
+Stale is decided against the head commit time, so carried findings read as stale until they are double-checked again.
+
+Files changed
+8
+packages/app/src/features/pull-requests/ai-review.ts
++93 −14
+packages/app/src/features/pull-requests/pull-requests.tsx
++41 −6
+packages/core/src/review/model-evidence.ts
++38 −9
+packages/core/src/review/config.ts
++12 −3
+packages/app/src/i18n/en.ts
++6 −0
+packages/core/test/review/model-evidence.test.ts
++128 −0
+packages/engine/src/cli/cmd/review.render.ts
++23 −4
+packages/engine/test/cli/review.render.test.ts
++31 −0
+Conversation
+1
+Y
+@you
+2h ago
+
+Pushed a fix for the stale label and the CLI output.
+
+Merge
+
+Merges only the commits shown here. If anything is pushed first, GitHub refuses the merge.
+
+Squash
+Merge commit
+Rebase
+Merge…

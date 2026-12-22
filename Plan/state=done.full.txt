@@ -1,0 +1,164 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Warn on review model evidence
+vector
+scope-evidence
+Ready
+Tasks
+Changes
+6
+Terminal
+Codium
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll look at how findings are built and write a plan before changing anything.
+
+Explored
+1 search, 2 reads
+Plan
+5 steps · 4 files
+Approved
+Run in Manual · 5 steps
+Read
+File not found: packages/app/src/vectorscope/findings.ts
+
+That path moved; findings are built in ai-review.ts.
+
+Edited 2 files
++131 −20
+Review
+packages/app/src/features/pull-requests/ai-review.ts
++93 −14
+Open diff ›
+packages/core/src/review/model-evidence.ts
++38 −6
+Open diff ›
+Edited 4 files
++187 −12
+Review
+packages/app/src/features/pull-requests/pull-requests.tsx
++41 −6
+Open diff ›
+packages/app/src/features/pull-requests/evidence-state.ts
++62 −0
+Open diff ›
+packages/core/src/review/model-evidence.test.ts
++71 −4
+Open diff ›
+packages/app/src/i18n/en.ts
++13 −2
+Open diff ›
+Shell
+pnpm --filter @vector/app typecheck
+passed · 41s
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Vectorscope review
+1 finding · fixed
+1m 02s
+
+Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.
+
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+Changes
+6
+Plan
+Warn on review model evidence
+Done
+5 steps · touches 4 files · Codium Auto · Plan mode
+Goal
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+Steps
+Find where findings are built
+Search the app for modelEvidence and read the files that build and show findings.
+ai-review.ts
+Search for modelEvidence in packages/app/src
+Read ai-review.ts and pull-requests.tsx
+Add an evidence state to each finding
+Each finding records whether its model evidence is checked, missing or stale.
+ai-review.ts
+model-evidence.ts
+Checked, missing or stale
+Stale when the evidence is older than the head commit
+Show a note on the finding card
+The review card shows a short note when evidence is missing or stale.
+pull-requests.tsx
+A note for missing and stale evidence
+Keep the panel layout as it is
+Add tests
+Cover checked, missing and stale evidence.
+model-evidence.test.ts
+new
+Typecheck and ask Vectorscope to review
+Run the app typecheck, then ask Vectorscope to review the change.
+pnpm --filter @vector/app typecheck
+Also changed: evidence-state.ts, en.ts
+Done · 5 of 5 steps · 6 files changed
+Review changes
+New plan

@@ -1,0 +1,124 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Vector Local
+
+Run Vector’s AI features on model servers you or your company host.
+
+Vector Local
+With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research, memory search and the helpers that write titles and summaries use only the model servers on your list. Vector blocks its own requests to vectordev.ai and to AI services that are not on your list, unless you allow one.
+Set up Vector Local…
+What Vector Local covers
+Local · your network
+Web access
+Web access
+Only your network and sites your company lists.
+Your network only
+Model servers
+
+Models on servers you or your company host.
+
+Add server
+gpu-box
+http://gpu-box:8000
+Your network
+3 models · Reachable
+Remove
+This computer
+http://localhost:8080
+This computer
+coder-small · Reachable
+Remove
+Roles
+
+The model each part of Vector uses.
+
+Main agent
+The agent you talk to.
+coder-medium
+Subagents
+The agents it starts for parts of the work.
+coder-medium
+Vectorscope
+Reviews changes you run in Vector.
+Same as the session’s model

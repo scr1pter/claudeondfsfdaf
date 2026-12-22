@@ -1,0 +1,38 @@
+New session
+Search
+Automations
+On-call
+Vectorscope
+More
+This Mac
+vector
+No sessions yet
+Y
+You · Codium Max
+New session
+Terminal
+What should we build?
+Get set up
+2 of 3
+Connect a model
+Codium Auto, from your Codium Max plan.
+Open a project
+vector · ~/code/vector
+3
+Try a safe first task
+Vector reads the project and explains it without changing files.
+Try it
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+100%
+Trust this repository?
+
+Trusting vector lets Vector load the settings it comes with, like its own agents, commands, plugins and MCP servers, which can run code on this computer.
+
+Until you trust it, Vector ignores these settings, your language servers and formatters stay off in it and your MCP servers start outside it. You can trust it later from the project’s ⋯ menu or in Settings, under Repository trust.
+
+Not now
+Trust this repository

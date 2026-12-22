@@ -1,0 +1,81 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Draft the Codium FAQ
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Draft the Codium FAQ
+1m
+Research plan waiting
+Show 1 more
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+Y
+You · Codium Max
+Draft the Codium FAQ
+vectordev.ai
+main
+Needs you
+Tasks
+Changes
+Terminal
+Codium
+Draft the Codium FAQ for vectordev.ai. Start from what people actually ask before they choose a plan.
+
+I’ll research what people ask first, then draft the FAQ from the report. Here’s the plan. Change anything before I start.
+
+Research plan
+Preview
+Deep: up to 4 researchers and a judge
+Question
+Sub-questions
+1.
+2.
+3.
+Sites to prefer
+vectordev.ai
+github.com
+Time window
+Reply to the plan
+Start research
+vectordev.ai
+Codium Auto
+Manual
+Balanced
+Deep research
+Preview
+64%

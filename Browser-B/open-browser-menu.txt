@@ -1,0 +1,132 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Check the Codium page at tablet width
+4m
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Check the Codium page at tablet width
+4m
+Stack the Codium plan cards on phones
++14
+−6
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Y
+You · Codium Max
+Check the Codium page at tablet width
+vectordev.ai
+main
+Agent working
+Tasks
+Changes
+Terminal
+Browser · vectordev.ai
+Vector is driving
+Take over
+Check changes in the browser after each edit
+Browsing data…
+Site permissions…
+Open in system browser
+Hide the sidebar
+⌘B
+Downloads, camera, microphone and location are off in Vector’s browser.
+vectordev.ai/docs/browser
+Shared
+Vector
+Docs
+Models
+Codium
+Changelog
+Download
+site permissions
+/
+3 results
+Site permissions
+Browser › Site permissions
+Allow always remembers a site
+Browser › Site permissions
+Local servers never ask
+Browser › Local servers
+Typing
+Vector
+Getting started
+Agents
+Browser
+Overview
+Site permissions
+Local servers
+Privacy
+Vectorscope
+Codium
+Docs / Browser
+Browser
+Site permissions
+Setting
+What Vector can do
+Use and click
+Read only
+Blocked
+Local servers
+On this page
+Overview
+Site permissions
+Local servers
+Privacy
+Step 7
+Typing “site permissions” into Search docs
+Chat
+Steps
+7
+Codium
+Check that the Codium page reads well at tablet width, then find what our docs say about site permissions.
+
+I’ll open the Codium page at 768 px, check the plan cards, then look up site permissions in the docs.
+
+Browser
+Opened localhost:4321/codium · Tablet 768 × 1024
+5 steps
++2
+
+The Max and Ultra cards wrap their buttons at 768 px. Checking the docs next.
+
+Browser
+Typing into Search docs · vectordev.ai/docs/browser
+Step 7
+41s · Codium · Typing into Search docs
+Codium Auto
+Manual
+Normal

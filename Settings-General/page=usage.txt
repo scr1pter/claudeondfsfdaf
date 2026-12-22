@@ -1,0 +1,138 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+General
+Memory
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+Agents
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 1.99.113
+Desktop
+Usage & streak
+
+What is left of this month's Vector Codium usage, and how often you work with Vector.
+
+Vector Codium
+
+Coding models included in your Codium Max plan. Usage shows as a share of this month.
+
+Plan
+Codium Max
+Renews
+Dec 1
+This month
+36% used · 64% left
+Today
+12% · resets 4:00 PM
+Notify me when 80% of this month's usage is used
+Vector never shows Codium tokens or dollars.
+Activity
+
+Counted on this device and your Vector account.
+
+Codium
+Lifetime tokens
+128
+Completed chats
+41
+Conversations
+5 days
+Current streak
+12 days
+Longest streak
+Codium
+Recorded cost
+3m 10s
+Average time per run
+Codium
+Average own tokens per chat
+5 day streak
+Your longest is 12 days. Today already counts.
+T
+F
+S
+S
+M
+T
+W
+Model activity
+Chats per day, last 40 weeks · Codium Auto
+Mar
+Apr
+May
+Jun
+Jul
+Aug
+Sep
+Oct
+Nov
+Mon
+Wed
+Fri
+Less
+More

@@ -1,0 +1,79 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Y
+You · Codium Max
+Stack the Codium plan cards on phones
+vectordev.ai
+main
+Ready
+Tasks
+Changes
+1
+Terminal
+Codium
+Make the Codium plan cards stack cleanly on a phone. The plan name wraps under its badge.
+
+Start the site and I’ll open it at phone width.
+
+vectordev.ai
+Codium Auto
+Manual
+Balanced
+Normal
+New tab
+375 × 812 · 69%
+vector-web
+:4321
+Console
+Network
+Server log
+Send to chat
+Nothing logged yet

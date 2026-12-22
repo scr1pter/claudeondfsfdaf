@@ -1,0 +1,187 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Vector Local
+
+Run Vector’s AI features on model servers you or your company host.
+
+Vector Local
+With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research, memory search and the helpers that write titles and summaries use only the model servers on your list. Vector blocks its own requests to vectordev.ai and to AI services that are not on your list, unless you allow one.
+Set up Vector Local…
+What Vector Local covers
+Local · your network
+Web access
+Web access
+Only your network and sites your company lists.
+Your network only
+Model servers
+
+Models on servers you or your company host.
+
+Add server
+gpu-box
+http://gpu-box:8000
+Your network
+3 models · Reachable
+Remove
+This computer
+http://localhost:8080
+This computer
+coder-small · Reachable
+Remove
+Roles
+
+The model each part of Vector uses.
+
+Main agent
+The agent you talk to.
+coder-medium
+Subagents
+The agents it starts for parts of the work.
+coder-medium
+Vectorscope
+Reviews changes you run in Vector.
+Same as the session’s model
+Allowed services
+
+Services you or your company let through while Vector Local is on.
+
+Vector Remote
+Added by you
+Reason: Vector Remote: your paired phones watch and answer this computer’s agents
+Remove
+GitHub pull requests
+Added by you
+Reason: Pull requests and reviews on GitHub
+Remove
+Production checks
+Added by you
+Reason: Production checks: On Call’s incidents and domains, Release Guard’s releases and Ship Desk’s cards
+Remove
+Off in Vector Local
+
+What Vector Local keeps off or asks about while it is on, from every connection Vector makes. Allow… appears where you may let one through.
+
+Updates
+Asks first
+Checks for and downloads new versions
+Allow…
+Help assistant
+Off in Vector Local
+The help assistant sends your question to vectordev.ai, so it is off while Vector Local is on. The Vector docs answer most questions without it.
+Certificates
+
+Vector adds these certificate files to the ones this computer trusts, for model servers and company services that use your company’s certificate authority. The desktop app asks you before it trusts one from your own config; your company’s apply without asking. The app’s windows use this computer’s certificate store.
+
+Your config lists no certificate files. A company lists them in its policy file as local.ca.files.
+
+Network log
+
+What Vector sent: where each request went and why, never what it said. Kept for 30 days on this computer. The log records while Vector Local is on.
+
+Open
+Model calls: 214 to gpu-box:8000, 38 to localhost:8080
+Web: 12 pages, 31 other hosts they loaded, 6 searches
+Memory sent: 18 repository excerpts, to 2 model servers
+Blocked: 3 (Updates 2, Help assistant 1)
+Including 46 helper requests
+Run a check
+
+Reads every layer of Vector Local, one row each: the switch, the policy, the network guard, Vector’s own services, Web access, each server on your list and the network log.
+
+Run a check

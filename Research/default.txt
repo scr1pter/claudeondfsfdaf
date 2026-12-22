@@ -1,0 +1,124 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Draft the Codium FAQ
+6m
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Draft the Codium FAQ
+6m
+Show 1 more
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+Y
+You · Codium Max
+Draft the Codium FAQ
+vectordev.ai
+main
+Working
+Tasks
+Changes
+Terminal
+Codium
+Draft the Codium FAQ for vectordev.ai. Start from what people actually ask before they choose a plan.
+
+I’ll research what people ask first, then draft the FAQ from the report. Here’s the plan. Change anything before I start.
+
+Research plan
+Started · Deep · 3 sub-questions
+11:14
+Researcher 1
+Reading github.com · Which limits confuse people most?
+5 sources
+Researcher 2
+Reading vectordev.ai · What do they compare plans on?
+4 sources
+Researcher 3
+Searching · What do they ask after buying?
+3 sources
+Judge
+Checks the notes when the researchers finish
+6m · Codium · Researching
+vectordev.ai
+Manual
+Balanced
+Deep research
+Preview
+Artifacts
+Sources
+Research run · 3 researchers
+Stop researcher
+Research browsers
+View only
+Researcher 1 · github.com
+Researcher 2 · vectordev.ai
+Researcher 3 · searching
+Discussions
+›
+Q&A
+Does unused Codium carry over to next month?
+Asked 3 days ago · 6 replies
+I’m on Pro and had a good share left on renewal day. Did it roll into the new month, or reset?
+Sources
+12
+9 searches so far
+Does unused Codium carry over to next month?
+1 · github.com
+read · 2 notes
+Codium plans
+2 · vectordev.ai
+read · 2 notes
+What does the Codium percentage count?
+3 · github.com
+read · 2 notes
+Choosing a Codium plan
+4 · vectordev.ai
+read · 1 note
+Ran out of Codium a week before renewal
+5 · github.com
+read · 2 notes
+Max and Ultra: what is the difference?
+6 · github.com
+read · 2 notes
+Codium runs out faster on long runs
+7 · github.com
+read · 1 note
+Switching plans in the middle of a month
+8 · github.com
+read · 1 note
+Where to see what is left
+9 · vectordev.ai
+read · 1 note

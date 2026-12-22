@@ -1,0 +1,87 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Check Remote’s Sessions screen on iPhone
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+1m
+Wants to use the iOS Simulator
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Check Remote’s Sessions screen on iPhone
+vector
+main
+Needs you
+Tasks
+Changes
+Terminal
+Codium
+Check Remote’s Sessions screen on iPhone. The Done tab looks empty even when sessions finished today.
+
+I’ll build Remote, open Sessions in the simulator and tap through the tabs.
+
+Permission required
+Use the iOS Simulator
+Vector can install and open apps in the simulator, tap, type and take screenshots there. It can’t reach anything outside the simulator.
+Deny
+Allow always
+Allow once
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+iOS Simulator
+iPhone 17 Pro
+Vector Remote
+Build and run
+Vector is waiting for you · Use the iOS Simulator?
+Review
+No app running
+Build and run Vector Remote, or ask Vector to.
+Build and run
+iPhone 17 Pro · iOS 27 · 72%
+Logs
+No logs yet

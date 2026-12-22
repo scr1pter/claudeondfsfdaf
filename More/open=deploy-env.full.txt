@@ -1,0 +1,132 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Check Remote’s Sessions screen on iPhone
+1h
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+Y
+You · Codium Max
+Update
+Deploy
+vector · hosting and database
+vector
+Refresh
+Overview
+Deploy and observe
+Deployments
+Logs
+Observability
+Domains
+Environment variables
+Data services
+Database
+Authentication
+Storage
+Edge functions
+Database logs
+Security
+Setup
+Connections
+Hosting settings
+Secrets and config
+Environment variables
+
+Manage variables for vector. Write them locally, and manage the hosting project’s variables per environment.
+
+Add a variable
+
+Values are encrypted on this device. Server-only values can never use a browser-visible name such as VITE_ or NEXT_PUBLIC_.
+
+From the name
+Add
+14 variables
+Write to .env
+DATABASE_URL=••••••••••••
+Server only
+Reveal
+DATABASE_SERVICE_KEY=••••••••••••
+Server only
+Reveal
+VITE_DATABASE_URL=••••••••••••
+Public
+Reveal
+VITE_DATABASE_ANON_KEY=••••••••••••
+Public
+Reveal
+SESSION_SECRET=••••••••••••
+Server only
+Reveal
+BILLING_SECRET_KEY=••••••••••••
+Server only
+Reveal
+BILLING_WEBHOOK_SECRET=••••••••••••
+Server only
+Reveal
+GITHUB_APP_ID=••••••••••••
+Server only
+Reveal
+GITHUB_APP_PRIVATE_KEY=••••••••••••
+Server only
+Reveal
+CODIUM_API_URL=••••••••••••
+Server only
+Reveal
+NOTIFY_API_KEY=••••••••••••
+Server only
+Reveal
+LOG_LEVEL=••••••••••••
+Server only
+Reveal
+VITE_SITE_URL=••••••••••••
+Public
+Reveal
+VITE_RELEASE_CHANNEL=••••••••••••
+Public
+Reveal

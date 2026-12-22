@@ -1,0 +1,22 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+This Mac
+No sessions yet
+Y
+You · Codium Max
+Update
+Deploy
+Hosting and database
+No repositories yet
+
+Open a folder or clone a repository to deploy it.
+
+Open a folder…
+Clone from GitHub…

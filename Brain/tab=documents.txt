@@ -1,0 +1,123 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Warn on review model evidence
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+25m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Wants to edit .vector/agents/review.md
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Y
+You · Codium Max
+Settings
+Personal
+Personal
+Account
+Roadmap vote
+Remote
+Production
+General
+Memory
+3
+Vector Local
+Usage & streak
+Spend limits
+Agents & environment
+GitHub
+Agents
+Vector Hands
+Providers & keys
+Default models
+Environment & servers
+Workspace
+Repository trust
+Keyboard shortcuts
+Notifications
+Accessibility
+Appearance
+Browser
+More
+Updates & about
+Vector 2.0
+Desktop
+Memory
+
+What Vector remembers, the skills it learned and the defaults it tuned. Anything new waits for your review.
+
+Memory
+2
+Skills
+1
+Workflow insights
+Documents
+Backup
+
+Add a spec, a runbook or an API description, and Vector brings in the parts that bear on each request. Documents are read on this computer and stay private.
+
+Add documents
+Read this repository’s docs
+Vector reads the docs folder and READMEs in this repository.
+Keep copies of added files
+Off: Vector reads each file where it is.
+Documents
+Codium tiers v3.pdf
+Private
+14 pages · read · 6 suggestions
+Review 6
+docs/vector/release/README.md
+Repository
+From this repository · read
+Brain helpers
+
+A model reads a bounded preview and suggests records. Nothing is sent before you see the preview, and nothing is put in use without your review.
+
+Use Codium for Brain helpers
+Let Codium help word skill drafts, learn from your corrections, and suggest records from documents. These helpers send bounded excerpts to a qualified model with zero data retention. They share a separate cap of about 10% of the month’s Codium. Subscribing never turns this on. Learning and individual helper Off settings still apply. Vector Local keeps helpers local.
+Off until you choose to enable it.
+Suggest records from documents
+Suggests decisions, constraints and contracts from your documents, for your review.
+Prepare preview
+Bootstrap this repository
+Reads this repository once and suggests what Vector should remember about it.
+Prepare preview

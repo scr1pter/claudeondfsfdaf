@@ -1,0 +1,141 @@
+New session
+Search
+Automations
+2:00
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+4
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Y
+You · Codium Max
+Warn on review model evidence
+vector
+scope-evidence
+Ready
+Tasks
+3
+Changes
+6
+Terminal
+Codium
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.
+
+Explored
+1 search, 2 reads
+Read
+File not found: packages/app/src/vectorscope/findings.ts
+
+That path moved; findings are built in ai-review.ts.
+
+Edited 2 files
++125 −18
+Rewind
+Review
+packages/app/src/features/pull-requests/
+ai-review.ts
++84 −12
+Open diff ›
+packages/app/src/features/pull-requests/
+pull-requests.tsx
++41 −6
+Open diff ›
+Shell
+pnpm --filter @vector/app typecheck
+passed · 41s
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Vectorscope review
+1 finding
+Vectorscope
+·
+Concern
+correctness
+Double-checked
+Stale evidence is labelled as checked
+packages/app/src/features/pull-requests/ai-review.ts:147
+outside the changed lines
+
+When the evidence timestamp is older than the head commit on this branch, the row still says ‘Evidence checked’. Compare it with the head commit time before calling it current.
+
+Suggested change
+−      : "checked"
++      : verified.at < ctx.head.committedAt ? "stale" : "checked"
+
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%
+Background tasks
+3 of 8 running · 1 waiting · 5 of 12 started this request
+Subagent spend · Codium
+Vector Hands
+Working
+From Recheck keyboard focus across menu reads
+Open that task
+Pressing Tab through Settings › Default models in Vector Dev
+Live
+Vector Dev
+1m 48s · 9 actions
+Watch
+Take over
+Stop
+Cloud computer 1
+Working
+From Reproduce Windows packaging limit
+Open that task
+Vector is using its cloud computer
+4m · Standard · 3% of this month's cloud computer hours used
+Watch
+Take over
+Files
+Stop
+Done by Morning: 1 queued job · 6:00
+Running
+Vectorscope review · PR #2184

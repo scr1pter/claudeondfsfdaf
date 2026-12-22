@@ -1,0 +1,215 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+5
+Fix Codium P8 CI
+Review
+Check Remote’s Sessions screen on iPhone
+1m
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
++1 more
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Check Remote’s Sessions screen on iPhone
+1m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+vector-hands
+hands
+5
+vectordev.ai
+2
+Cloud computer
+Morning queue
+1
+Upgrade the site’s framework on vectordev.ai
+6:00
+vector
+1
+Reproduce Windows packaging limit
+4m
+Y
+You · Codium Max
+Warn on review model evidence
+vector
+scope-evidence
+Ready
+Tasks
+Changes
+Terminal
+Codium
+Warn in the Vectorscope review panel when a finding’s model evidence is missing or older than the diff. Keep the panel layout as it is.
+
+I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.
+
+Explored
+1 search, 2 reads
+Edited 2 files
++125
+−18
+Rewind
+Review
+packages/app/src/features/pull-requests/ai-review.ts
++84
+−12
+Open diff ›
+packages/app/src/features/pull-requests/pull-requests.tsx
++41
+−6
+Open diff ›
+Shell
+pnpm --filter @vector/app typecheck
+passed · 41s
+
+Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.
+
+Vectorscope review
+1 finding
+
+Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.
+
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%
+Review Swarm worker 2
+Needs review
+
+Vector · vector-parallel/swarm-worker-2-4b1e9c07 · Codium Auto
+
+Files
+3
+Added
++142
+Removed
+−18
+Risk
+Medium
+Compare agent outputs
+
+Measured checks, risk, diff size, and reported runtime cost. Vector does not invent a quality score.
+
+2 results
+Vector
+Swarm worker 2
+3 files
+842s
++142
+−18
+Medium risk
+Codium
+Vector
+Recheck keyboard focus across menu reads
+2 files
+518s
++36
+−9
+Low risk
+Codium
+Agent summary
+
+Arrow keys in menu.tsx now skip disabled items, Home and End jump to the first and last enabled item, and closing a popover returns focus to its trigger. Added a test for Home. Guardrails: 3 deterministic checks passed.
+
+Validation
+Passed
+Typecheck
+pnpm
+Test
+pnpm
+Lint
+pnpm
+Vector activity
+4 events
+Agent tree
+Main
+Side-by-side
+Selective review
+
+Approve only the exact changes you trust.
+
+2 of 3 files approved
+Merge approved
+3 files
+menu.tsx
++96
+−12
+popover.tsx
++30
+−4
+menu.test.ts
++16
+−2
+packages/app/src/components/menu.tsx
++96
+−12
+@@ -40,24 +40,108 @@ export function Menu(props: MenuProps) {
+Approve this change
+Before
+After
+40
+ export function Menu(props: MenuProps) {
+40
+ export function Menu(props: MenuProps) {
+41
+   const items = () => props.items.filter((i) => !i.hidden)
+41
+   const items = () => props.items.filter((i) => !i.hidden)
+42
+−  const [active, setActive] = createSignal(0)
+42
++  const [active, setActive] = createSignal(firstEnabled(items()))
+43
+   const onKeyDown = (event: KeyboardEvent) => {
+43
+   const onKeyDown = (event: KeyboardEvent) => {
+44
+−    if (event.key === "ArrowDown") setActive((i) => i + 1)
+44
++    if (event.key === "ArrowDown") setActive((i) => nextEnabled(items(), i, 1))
+45
+−    if (event.key === "ArrowUp") setActive((i) => i - 1)
+45
++    if (event.key === "ArrowUp") setActive((i) => nextEnabled(items(), i, -1))
+ 
+ 
+Open Vector
+View preview
+Open PR
+Discard
+Merge all

@@ -1,0 +1,79 @@
+New session
+Search
+Automations
+2:00
+On-call
+1
+Vectorscope
+3
+More
+Live
+4
+Fix Codium P8 CI
+Review
+Recheck keyboard focus across menu reads
+12m
+Vectorscope review · PR #2184
+1m
+Reproduce Windows packaging limit
+4m
+Pinned
+Release 1.99.114 checklist
+1d
+This Mac
+vector
+5
+Put the Codium bugs in a note
+1m
+Recheck keyboard focus across menu reads
+12m
+Swarm worker 2
++142
+−18
+Review: Hands Windows fixes
+12m
+Warn on review model evidence
++318
+−32
+Give the packaging dry-run a Windows-sized limit
+2h
+Checks failed · 3
+Shorten Windows installer progress copy
+3h
+Show 7 more
+vector-codium
+codium
+1
+Fix Codium P8 CI
+2m
+Wants to run pnpm install --frozen-lockfile
+Y
+You · Codium Max
+Put the Codium bugs in a note
+vector
+main
+Ready
+Tasks
+Changes
+Terminal
+Codium
+Put the five Codium bugs from today’s review into a new note called “Codium bugs” in Notes.
+
+I can’t use your apps yet. Type /computer and I’ll do it in Notes, or I can write the list here.
+
+vector
+Codium Auto
+Manual
+Balanced
+Normal
+64%
+Commands
+Let Vector use your computer
+Run on your cloud computer
+Toggle iOS Simulator
+⌥⌘5
+Toggle Browser
+⌥⌘2
+Sessions
+Put the Codium bugs in a note
+vector · 1m
