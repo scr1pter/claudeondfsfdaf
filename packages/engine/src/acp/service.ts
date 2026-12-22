@@ -506,8 +506,10 @@ export function make(input: {
       const modeId = current.modeId ?? (snapshot.availableModes.length > 0 ? snapshot.defaultModeID : undefined)
       const parts = promptContentToParts(params.prompt)
       const command = detectSlashCommand(parts)
+      const known = snapshot.availableCommands.find((item) => item.name === command?.name)
 
-      if (!command) {
+      // Text that starts with a slash but names no command, such as a path, is a message like any other.
+      if (!command || (!known && command.name !== "compact")) {
         const response = yield* request(
           () =>
             input.sdk.session.prompt(
@@ -530,7 +532,6 @@ export function make(input: {
         return yield* promptResponse(response.info, params.messageId, messages)
       }
 
-      const known = snapshot.availableCommands.find((item) => item.name === command.name)
       if (known) {
         const response = yield* request(
           () =>
@@ -552,22 +553,19 @@ export function make(input: {
         return yield* promptResponse(response.info, params.messageId, messages)
       }
 
-      if (command.name === "compact") {
-        yield* request(
-          () =>
-            input.sdk.session.summarize(
-              {
-                sessionID: current.id,
-                directory: current.cwd,
-                providerID: selected.providerID,
-                modelID: selected.modelID,
-              },
-              { throwOnError: true },
-            ),
-          "session",
-        )
-      }
-
+      yield* request(
+        () =>
+          input.sdk.session.summarize(
+            {
+              sessionID: current.id,
+              directory: current.cwd,
+              providerID: selected.providerID,
+              modelID: selected.modelID,
+            },
+            { throwOnError: true },
+          ),
+        "session",
+      )
       yield* sendUsageUpdate(input.usage, input.sdk, input.connection, current.id, current.cwd)
       return yield* promptResponse(undefined, params.messageId, undefined)
     }),

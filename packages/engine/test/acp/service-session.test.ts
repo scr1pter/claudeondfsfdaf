@@ -1497,6 +1497,21 @@ describe("ACP service sessions", () => {
     expect(commands).toMatchObject([{ command: "init", arguments: "now" }])
   })
 
+  it("a message that starts with a slash but names no command is an ordinary prompt", async () => {
+    const { service, prompts, commands, summarizes } = makeService()
+    const session = await Effect.runPromise(service.newSession({ cwd: "/workspace", mcpServers: [] }))
+    const text = "/tmp/notes.txt has the notes, read them"
+
+    const result = await Effect.runPromise(
+      service.prompt({ sessionId: session.sessionId, prompt: [{ type: "text", text }] }),
+    )
+
+    expect(prompts).toMatchObject([{ sessionID: session.sessionId, parts: [{ type: "text", text }] }])
+    expect(commands).toEqual([])
+    expect(summarizes).toEqual([])
+    expect(result).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 100 } })
+  })
+
   it("compact slash command calls summarize path", async () => {
     const { service, prompts, commands, summarizes } = makeService()
     const session = await Effect.runPromise(service.newSession({ cwd: "/workspace", mcpServers: [] }))

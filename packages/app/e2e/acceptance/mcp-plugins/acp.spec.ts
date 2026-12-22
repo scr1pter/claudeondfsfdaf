@@ -159,13 +159,7 @@ test("the editor's MCP server's prompt is offered as a command, and running it s
   await expect.poll(() => commandNames(acp, sessionId)).toContain("editor:summarize")
 })
 
-// Bug: `vector acp` treats any prompt whose text starts with "/" as a command (acp/service.ts detectSlashCommand), and
-// when the name is not a known command and not "compact" it returns without sending anything: the editor gets
-// end_turn, no turn runs, and the message is lost.
-// Repro: from an editor, session/prompt with the text "/tmp/notes.txt has the notes, read them": the prompt ends at
-// once with stopReason end_turn, no agent message comes back, and the model is never asked.
 test("a message that starts with a slash but names no command still reaches the model", async ({ model }) => {
-  test.fail(true, "bug: a prompt that starts with a path is taken for an unknown command and silently dropped")
   const project = await newProject("acp-slash-text")
   const { acp } = await editor(project)
   const { sessionId } = await acp.request<{ sessionId: string }>("session/new", { cwd: project, mcpServers: [] })
