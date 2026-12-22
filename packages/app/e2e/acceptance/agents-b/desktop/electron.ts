@@ -13,7 +13,7 @@ mkdirSync(userData, { recursive: true })
 
 type MenuItem = { label?: string; enabled?: boolean; type?: string; click?: () => void }
 
-class Tray {
+export class Tray {
   static created: Tray[] = []
   tooltip = ""
   menu: MenuItem[] = []
@@ -37,7 +37,7 @@ class Tray {
   }
 }
 
-class Notification {
+export class Notification {
   static shown: { title: string; body: string }[] = []
   static isSupported() {
     return true
@@ -59,7 +59,7 @@ const image = () => ({
   resize: () => image(),
 })
 
-const app = {
+export const app = {
   quitCalls: 0,
   isPackaged: false,
   getPath: () => userData,

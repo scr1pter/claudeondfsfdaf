@@ -6,12 +6,14 @@
 // window-all-closed decision).
 //
 //   bun --preload ./electron.ts ./sidecar.ts <engine URL>    prints {"port":<n>} once it listens on 127.0.0.1
-import { Notification, Tray, app } from "electron"
 import { backgroundModeStatus, requestQuit, setBackgroundModePreference } from "../../../../../desktop/src/main/background-mode"
 import { agentCommands, detectExternalAgents, listAgentModels } from "../../../../../desktop/src/main/external-agents"
 import { saveRepoRule } from "../../../../../desktop/src/main/repo-rules"
 import { createScheduledAgents } from "../../../../../desktop/src/main/scheduled-agents"
 import { createTray, notifyScheduledRunFinished, updateTray } from "../../../../../desktop/src/main/tray"
+// The stand-in itself, already loaded by --preload, for what it records: the desktop's modules get the same objects as
+// "electron".
+import { Notification, Tray, app } from "./electron"
 
 const engine = { url: process.argv[2] ?? "", username: null, password: null }
 if (!engine.url) throw new Error("Usage: sidecar.ts <engine URL>")
