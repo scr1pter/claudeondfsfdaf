@@ -14,6 +14,9 @@ const TICK_INTERVAL_MS = 20_000
 const COMPLETION_POLL_MS = 1_500
 const COMPLETION_TIMEOUT_MS = 6 * 60 * 60_000
 const STARTUP_GRACE_MS = 3_000
+// How long a session may sit idle with nothing answered before its turn is taken for over: under load the engine starts
+// a prompt it admitted seconds later, and it may still be writing the last step.
+const UNANSWERED_MS = 20_000
 // Ceiling on how far a missed schedule is walked forward when catching up. Two
 // years of daily occurrences fit comfortably; past that the record re-anchors
 // wherever the walk stopped rather than spinning on a pathological rule.
@@ -407,6 +410,7 @@ export function createScheduledAgents(
   ) {
     const startedAt = clock().getTime()
     let observedActive = false
+    let idleSince: number | undefined
     while (clock().getTime() - startedAt < COMPLETION_TIMEOUT_MS) {
       const record = readRecords().find((item) => item.id === recordId)
       if (!record || record.status === "canceled") {
@@ -420,6 +424,7 @@ export function createScheduledAgents(
       const sessions = activeSessionMap(await request(engine, "/api/session/active"))
       const active = Boolean(sessions[sessionId])
       if (active) observedActive = true
+      idleSince = active ? undefined : (idleSince ?? clock().getTime())
       if (!active && (observedActive || clock().getTime() - startedAt >= STARTUP_GRACE_MS)) {
         const messages = await request<EngineMessageResponse | undefined>(
           engine,
@@ -427,6 +432,12 @@ export function createScheduledAgents(
         )
         const outcome = assistantFailure(messages ?? {}, afterMessageId)
         if (!outcome.settled) {
+          // The engine's loop ended without recording an answer, and nothing will bring one: the session could not
+          // start, or the engine restarted during the turn.
+          if (idleSince !== undefined && clock().getTime() - idleSince >= UNANSWERED_MS)
+            throw new Error(
+              "The scheduled agent stopped before it answered. Check that its model is still available, then run it again.",
+            )
           await delay(COMPLETION_POLL_MS)
           continue
         }

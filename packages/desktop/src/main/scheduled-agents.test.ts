@@ -805,6 +805,24 @@ describe("engine message shapes", () => {
     expect(harnessed.contextPolls()).toBe(2)
   })
 
+  test("a turn that ended without an answer fails the run instead of holding it for hours", async () => {
+    const at = new Date(2026, 7, 19, 9, 0, 0, 0)
+    const harnessed = harness({
+      at,
+      records: [scheduledRecord({ recurrence: { kind: "daily", time: "09:00" } })],
+      incompleteAssistantPolls: Number.POSITIVE_INFINITY,
+    })
+
+    await harnessed.runtime.tick()
+
+    expect(harnessed.record()).toMatchObject({
+      status: "scheduled",
+      results: [{ status: "failed", error: expect.stringContaining("stopped before it answered") }],
+    })
+    expect(harnessed.clock.at.getTime() - at.getTime()).toBeLessThan(60_000)
+    expect(harnessed.runtime.workState().inFlightRuns).toBe(0)
+  })
+
   // The legacy envelope is still accepted so a future route change cannot
   // silently strand the poller the way calling v2 did.
   test("a legacy { info: { role } } assistant message still settles the run", async () => {
