@@ -1,5 +1,6 @@
 export * as Sandbox from "./sandbox"
 
+import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -14,6 +15,7 @@ import { GithubAgents } from "@vectordevai/core/github-agents"
 import { Global } from "@vectordevai/core/global"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Shell } from "@vectordevai/core/shell"
+import { which } from "@vectordevai/core/util/which"
 import { lazy } from "@/util/lazy"
 import { UnattendedSeccomp } from "./unattended-seccomp"
 
@@ -157,7 +159,7 @@ export function sandboxAvailability(
     return {
       supported: false,
       mechanism: "none",
-      reason: Bun.which("bwrap", { PATH: process.env.PATH ?? "" })
+      reason: namedOnPath().length
         ? "the bubblewrap (bwrap) on PATH is one a command could have replaced (not root's own, or in a package cache, a temporary folder or a folder the command may write), so no sandbox can be applied"
         : "bubblewrap (bwrap) is not on PATH, so no sandbox can be applied",
     }
@@ -441,15 +443,21 @@ function bubblewrap(writable: readonly string[] = [], trusted = rootOnly) {
     canonical(Global.Path.cache),
     ...CACHES.map((entry) => canonical(path.join(home, entry))),
   ]
-  const found = (process.env.PATH ?? "")
+  const found = namedOnPath().flatMap((named) => {
+    const binary = trusted(named)
+    return binary !== undefined && !unsafe.some((entry) => containsOrSame(binary, entry)) ? [binary] : []
+  })
+  return found[0] ?? null
+}
+
+// Every bwrap on PATH, in its order. core's which also looks in Vector's binary folder, so only an answer from the
+// folder asked about counts. It runs on Node.js too, where the desktop app runs the engine and Bun.which is missing.
+function namedOnPath() {
+  return (process.env.PATH ?? "")
     .split(path.delimiter)
     .filter((folder) => path.isAbsolute(folder))
-    .flatMap((folder) => {
-      const named = Bun.which("bwrap", { PATH: folder })
-      const binary = named === null ? undefined : trusted(named)
-      return binary !== undefined && !unsafe.some((entry) => containsOrSame(binary, entry)) ? [binary] : []
-    })
-  return found[0] ?? null
+    .map((folder) => path.join(folder, "bwrap"))
+    .filter((file) => which("bwrap", { PATH: path.dirname(file) }) === file)
 }
 
 /**
@@ -485,34 +493,30 @@ function bubblewrapStarts(binary: string) {
 // Starts /bin/sh in the namespaces wrap gives a command with the network open: only exit 0 within ten seconds counts,
 // and a bubblewrap that cannot be started at all counts as one that does not start a sandbox.
 function probe(binary: string) {
-  try {
-    return (
-      Bun.spawnSync(
-        [
-          binary,
-          "--die-with-parent",
-          "--unshare-ipc",
-          "--unshare-uts",
-          "--unshare-pid",
-          "--ro-bind",
-          "/",
-          "/",
-          "--dev",
-          "/dev",
-          "--proc",
-          "/proc",
-          "--tmpfs",
-          "/tmp",
-          "/bin/sh",
-          "-c",
-          ":",
-        ],
-        { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 10_000 },
-      ).exitCode === 0
-    )
-  } catch {
-    return false
-  }
+  return (
+    spawnSync(
+      binary,
+      [
+        "--die-with-parent",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--unshare-pid",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "/bin/sh",
+        "-c",
+        ":",
+      ],
+      { env: { PATH: "/usr/bin:/bin" }, stdio: "ignore", timeout: 10_000 },
+    ).status === 0
+  )
 }
 
 // The sandbox's own why there is no sandbox to run a command in, or undefined where there is one.
