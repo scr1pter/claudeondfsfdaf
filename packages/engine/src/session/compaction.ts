@@ -20,6 +20,7 @@ import { isOverflow as overflow, usable } from "./overflow"
 import { serviceUse } from "@vectordevai/core/effect/service-use"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { ZdrLog } from "@/zdr/log"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { ModelV2 } from "@vectordevai/core/model"
 import { buildPrompt } from "@vectordevai/core/session/compaction"
@@ -542,7 +543,14 @@ const layer = Layer.effect(
           : SessionCodiumAuto.isAuto(agent.model)
             ? yield* autoSummary(input.sessionID, input.messages)
             : agent.model
-      const model = own ? yield* provider.getModel(own.providerID, own.modelID).pipe(Effect.orDie) : primary
+      const model = own
+        ? yield* provider
+            .getModel(own.providerID, own.modelID)
+            .pipe(
+              Effect.tapError(ZdrLog.notOffered(provider, { sessionID: input.sessionID, agent: "compaction" })),
+              Effect.orDie,
+            )
+        : primary
       // A summary gains little from the high reasoning budget a session may run at, so compaction stops at medium.
       const variant =
         ["high", "xhigh", "max"].includes(userMessage.model.variant ?? "") && model.variants?.medium

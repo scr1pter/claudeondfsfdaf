@@ -404,8 +404,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const info = yield* requireSession(ctx.params.sessionID)
       // A share link stores the conversation on Vector's servers, so none is made while zero data retention is on or
       // for a conversation that has sent under it.
-      if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata))
+      if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata)) {
+        PublicSessionShare.refusedShare(info.id)
         return yield* new InvalidRequestError({ message: ZdrCopy.SHARE, kind: "SharingUnavailable" })
+      }
       if (!ShareNext.enabled((yield* config.get()).share)) {
         return yield* new InvalidRequestError({ message: ShareNext.disabledReason(), kind: "SharingUnavailable" })
       }
@@ -415,8 +417,10 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     // Sending a share's updates stores the conversation on Vector's servers too.
     const shareFlush = Effect.fn("SessionHttpApi.shareFlush")(function* (ctx: { params: { sessionID: SessionID } }) {
       const info = yield* session.get(ctx.params.sessionID).pipe(Effect.option)
-      if (ReviewRoutes.held(ctx.params.sessionID) || (Option.isSome(info) && ZdrState.sticky(info.value.metadata)))
+      if (ReviewRoutes.held(ctx.params.sessionID) || (Option.isSome(info) && ZdrState.sticky(info.value.metadata))) {
+        PublicSessionShare.refusedShare(ctx.params.sessionID)
         return yield* new PublicSession.Error({ code: "INVALID", message: ZdrCopy.SHARE })
+      }
       return yield* publicSharing.flush(ctx.params.sessionID)
     })
 
