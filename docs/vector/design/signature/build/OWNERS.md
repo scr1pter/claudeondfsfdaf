@@ -4,11 +4,13 @@ Set by the redesign lead on 2026-12-22. The owner asked the lead to decide. If a
 
 **Goal:** Vector v2 looks and works exactly like the design boards, 1:1, and ships by January 1, 2027.
 
-**The two builders**
-- **Lead:** has the design history. Keeps the parts every other screen sits on, the parts with the most judgement, and the final check.
-- **Partner:** has more usage. Takes most of the screens and all the heavy back-end work.
+**Four builders, one per account** (updated 2026-12-22, evening). Each may run several agents at once.
+- **Lead:** Claude. Has the design history. Merges, compares every screen with its board, keeps the frame, and does the final sweep.
+- **A:** the second Claude account.
+- **B:** the first Codex account.
+- **C:** the second Codex account.
 
-Sizes are the token caps in `plan.md`. Lead: 4.4M (27%). Partner: 11.65M (73%).
+New here? Read `START-HERE.md`, then this page. `lanes.md` has each unit's size, files and states, and `contracts.md` the code to plug into.
 
 ## See the designs
 
@@ -47,56 +49,39 @@ A state passes at 0.5% differing pixels or less, no differing block over 24 by 2
 
 ## The split
 
-### Lead
+Work down your own list, several units at once if you can. When yours is empty or blocked, take from the shared list, then from anyone's unclaimed units. A claim (below) decides who has a unit. `plan.md` says every Stage 3 unit waits for U16: that no longer applies.
 
-| Unit | What | Why the lead |
+| Builder | Start now | Then |
 |---|---|---|
-| U14 | New session and Home (in progress) | Part of the frame |
-| U16 | Frame check: sidebar, header, composer | Every screen sits on it |
-| U17 | Settings frame and navigation (next) | Unblocks six Settings units |
-| U43 | Commands: `/computer`, `/cloud`, `/simulator`, `/plan`, the "/" menu, ⌘K | Shares the composer's files |
-| U44 | Plan pane | New behaviour, needs the design history |
-| U45 | Artifacts pane | New behaviour, needs the design history |
-| U50-U55 | Full comparison of every board, fixes, final review, switching the new design on | The last word on 1:1 |
+| **Lead** | U14 New session and Home; one row per session in the sidebar; the 383 px sidebar | U16 frame check, every merge, U50 to U55 |
+| **A** | **U17 Settings frame (first: twelve units wait for it)**, U07B doors and bridge, U20 Browser, U19 Tasks | U21, U22A, U22B, U43A and U43B commands, U44 Plan, U45 Artifacts, U46A to U46C iOS Simulator |
+| **B** | U53A first CI run of `redesign`, U27 Vectorscope, U34C, U25A Agent Dashboard | U28, U34A, U34B, U35, U25B, U26A to U26C Workflows, U32 Codium, U47A and U47B On-call, U49 Cloud computer pane |
+| **C** | U24A Model picker, U18 Changes | U24B, U23 Search, and after U17 the Settings pages U37A to U42B |
+| **Shared** | U31A, U31B Connections and Automations, U36 other More screens | U29A, U29B Brain, U30A, U30B Onboarding, U33 Research, U48 Walkthrough, U56 screens no board shows |
 
-### Partner
+- **U33, U43 to U49 and U56 need their document first.** First versions are on the branch `redesign-features` and are being reviewed. Start when they are on `redesign`.
+- **U17 and U07B touch files the lead owns.** A may edit them for these two units. The lead reviews both the same day.
+- **U46 needs a Mac with the full Xcode app.** Build against a fake first; it must be checked on a real simulator before launch.
 
-**Start now.** What these need is already merged. `plan.md` says every Stage 3 unit waits for U16; that no longer applies to any partner unit.
+**Dates:** every unit merged by the evening of December 28. December 29 to 31 is for the full comparison, fixes and switching the new design on.
 
-| Order | Unit | What |
-|---|---|---|
-| 1 | U20, then U21, U22 | Browser pane, in its three views |
-| 2 | U24 | Model picker |
-| 3 | U19 | Tasks pane |
-| 4 | U18 | Changes pane |
-| 5 | U34, then U35 | Session tools: context, editor, terminal, find, share, fork, push |
+## Decided by the owner
 
-**Next.** Their briefs come first, in `briefs/`.
-
-| Group | Units |
-|---|---|
-| Full screens | U27 and U28 Vectorscope, U25 Agent Dashboard (after U24), U26 Workflows (after U19 and U25), U31 Connections and Automations, U36 the other More screens |
-| Panels and flows | U23 Search (after U17), U29 Brain (after U17), U30 Onboarding (after U14), U32 Codium (after U19 and U38), U48 Walkthrough |
-| Settings pages, after U17 | U37, U38, U39, U40, U41, U42 |
-| New features with back-end work | U46 iOS Simulator, U47 On-call, U49 Cloud computer pane, U33 Research |
-| Screens no board shows | The ones its own pull requests add (Permissions, Zero data retention, the engine-stopped notice and others) |
-
-Detailed plans for U33 and U43 to U49, and for the screens no board shows, are being written on the branch `redesign-features`. Do not start those units before their document is on `redesign`.
-
-**U46 needs a Mac with the full Xcode app.** The lead's Mac does not have it. Build against a fake first; the owner checks it on a real simulator.
+- **The sidebar starts at 383 px wide**, in the app and on every board (2026-12-22; this replaces 264 everywhere else in these files). 17 boards still draw 264, and the lead is changing them. Your screen must work at any sidebar width from 228 to 460. Compare your own part with `--region`; the compare tool uses the width the board draws.
+- **A running session shows once in the sidebar:** in Live while it runs or needs you, otherwise in its project. The lead is changing the boards' sidebars. Do not build or fix sidebar parts.
 
 ## Working together
 
 1. **Claim a unit first.** Create `redesign-uNN` from `origin/redesign`. Make the first commit add `status/uNN.md` with one line: who and when. Push it without force. If the push is rejected or the branch exists, the unit is taken.
 2. **One pull request per unit, into `redesign`.** Open it as a draft at the start. Put questions there.
 3. **To finish:** put in the pull request the compare results for every state, board and app pictures side by side, the tests you ran, and what is left. Fill in `status/uNN.md`.
-4. **Merging:** the partner may merge its own unit when its states pass and checks are green, except in the case below. Merge one at a time, with a merge commit, after merging the latest `redesign` into the branch. The lead compares merged screens with the boards and sends back anything that is off.
+4. **Merging:** a builder may merge its own unit when its states pass and checks are green, except in the case below. Merge one at a time, with a merge commit, after merging the latest `redesign` into the branch. The lead compares merged screens with the boards and sends back anything that is off.
 5. **Ask the lead before changing** `signature/frame/`, `signature/sidebar/`, `signature/header/`, `signature/composer/`, `signature/registry/`, or a file whose owner in `plan.md` 1.6 is someone else. Such a pull request waits for the lead.
 6. **Never wait for an answer.** If a decision is missing, take the default in `plan.md` section 8, or the simplest choice that matches the board, write it in the pull request, and go on.
 7. **Fetch before every push.** Someone else may have pushed.
 8. **Near a usage limit:** commit, push, and write in the status file what is done and what is next.
 
-**Pull requests into `main`:** #191, #192 and #193 change nine files the redesign also changes. Get them finished first. The lead then brings `main` into `redesign`.
+**Pull requests into `main`:** #191, #192 and #193 change nine files the redesign also changes. Whoever opened them gets them passing first. The lead then brings `main` into `redesign`.
 
 ## Rules for everyone
 

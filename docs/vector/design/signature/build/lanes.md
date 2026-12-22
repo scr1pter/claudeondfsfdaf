@@ -286,7 +286,7 @@ The owner may change any of these. Build on them; do not wait.
 
 1. **Boards disagree about a shared frame part** (header chips, status words, badges, the hairline): **the Chat board wins.** It is the main screen, and the owner likes its header buttons. So: chips before Tasks, "Agent working", Chat's badges, the hairline after scroll (and while a pane is open).
 2. **A unit's own board wins for its own content.**
-3. The sidebar is **264 px** wide by default. Some boards draw it wider because of long rows; the gate seeds the drawn width.
+3. The sidebar is **383 px** wide by default (owner, 2026-12-22). Boards that still draw 264 are being changed; the gate seeds the drawn width.
 4. **O1:** the alternates `pickers=inside`, `attach=right`, `active=neutral` are not built.
 5. **O2:** Vector everywhere is a Settings row right after Remote; On-call's Sources links to it.
 6. **O3, confirmed by the owner:** U55 deletes the deploy console. Never the cloud computer, cloud workspaces or cloud agents.
@@ -297,7 +297,7 @@ The owner may change any of these. Build on them; do not wait.
 
 ## 6. Schedule
 
-**The lead must give units away.** OWNERS.md gives the lead 7 helper-days before the freeze. Even building full time, with no merging, that ends at noon on Dec 29, whatever the number of helpers. At half time, which is what merging leaves, it ends in January. So every table below assumes that **the lead builds only U14 and U16**, and that helpers take U17, U07B, U53A, U43A, U43B, U44 and U45. This needs one edit to OWNERS.md by the lead. Until then those units stay the lead's.
+**Done on 2026-12-22:** the lead gave its other units away, so it builds only U14 and U16 and merges. OWNERS.md has the split over four accounts, each able to run several helpers. The tables below assume exactly that.
 
 **Critical path:** the plan documents and briefs → the feature units → the freeze → U50 → U51 → U54 → U55. No chain of units before the freeze is longer than about two and a half days, so the date depends on **the number of helpers and on fast merging**. The documents may land as late as the evening of Dec 24 without moving the end, if helpers fill the time with other units.
 
