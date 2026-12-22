@@ -254,7 +254,9 @@ describe("config HttpApi", () => {
       const request = requestIn(tmp.path)
       const sub = requestIn(path.join(tmp.path, "sub"))
       expect((yield* request("/config/trust")).body).toMatchObject({ trusted: true, ignored: false })
-      expect((yield* sub("/config/trust")).body).toMatchObject({ workspace: tmp.path, trusted: true, ignored: false })
+      // Trust names a workspace by its folded path on Windows (workspace-trust.ts, canonicalize).
+      const workspace = process.platform === "win32" ? tmp.path.toLowerCase() : tmp.path
+      expect((yield* sub("/config/trust")).body).toMatchObject({ workspace, trusted: true, ignored: false })
       expect((yield* request("/config")).body.model).toBe("test/project-model")
       expect((yield* sub("/config")).body.model).toBe("test/project-model")
       const work = yield* busyWithAsk(tmp.path, request)
