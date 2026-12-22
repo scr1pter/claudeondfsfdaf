@@ -116,8 +116,15 @@ test("a race runs two labs in separate worktrees and a third lab judges them", a
   const judgePrompt = lastUserText(judge[0].body)
   expect(judgePrompt).toContain("Report A: added a.txt")
   expect(judgePrompt).toContain("Report B: added b.txt")
-  const folders = await Promise.all(lanes.map((hit: Hit) => engineJSON<{ directory: string }>(`/session/${hit.session}`)))
-  const directories = folders.map((folder) => folder.directory)
+  // A lane's session stays listed under the project; the folder it worked in is the one on its answer.
+  const directories = await Promise.all(
+    lanes.map(async (hit: Hit) => {
+      const messages = await engineJSON<{ info: { role: string; path?: { cwd: string } } }[]>(
+        `/session/${hit.session}/message`,
+      )
+      return messages.find((message) => message.info.role === "assistant")?.info.path?.cwd ?? project
+    }),
+  )
   expect(new Set(directories).size).toBe(2)
   expect(directories).not.toContain(project)
 
