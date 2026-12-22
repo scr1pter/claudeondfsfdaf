@@ -13,7 +13,13 @@ const shots = process.env.HOST_LOCALLY_SHOTS
 
 type Recorded = { calls: { method: string; input?: unknown }[] }
 
-async function setup(page: Page, options: { detectDelay?: number } = {}) {
+type SetupOptions = {
+  detectDelay?: number
+  /** What GET /zdr answers from an engine that has zero data retention; without it the engine is an older one. */
+  zdr?: () => { status: number; body: Record<string, unknown> }
+}
+
+async function setup(page: Page, options: SetupOptions = {}) {
   const events: { directory: string; payload: Record<string, unknown> }[] = []
   const ptys: { method: string; body?: Record<string, unknown> }[] = []
   await mockVectorServer(page, {
@@ -32,7 +38,23 @@ async function setup(page: Page, options: { detectDelay?: number } = {}) {
     pageMessages: () => ({ items: [] }),
     events: () => events.splice(0, 1),
     eventRetry: 50,
+    ...(options.zdr ? { capabilities: { zeroDataRetention: true } } : {}),
   })
+  if (options.zdr) {
+    const answer = options.zdr
+    await page.route(
+      (url) => url.pathname === "/zdr",
+      (route) => {
+        const reply = answer()
+        return route.fulfill({
+          status: reply.status,
+          contentType: "application/json",
+          headers: { "access-control-allow-origin": "*" },
+          body: JSON.stringify(reply.body),
+        })
+      },
+    )
+  }
   await page.route(
     (url) => url.pathname === "/pty" || url.pathname.startsWith("/pty/"),
     async (route) => {
@@ -459,4 +481,68 @@ test("a terminal agent starts in the session's terminal, in its isolated copy", 
   })
   await expect(host).toHaveCount(0)
   await expect(page.locator("#terminal-panel")).toHaveAttribute("aria-hidden", "false")
+})
+
+const zdrStatus = (enabled: boolean) => ({
+  status: 200,
+  body: {
+    enabled,
+    web: false,
+    attested: [],
+    forced: false,
+    locked: false,
+    held: [],
+    problems: [],
+    unreadable: [],
+    legacy: [],
+    review: { privacy: "standard", attested: [] },
+    models: [],
+  },
+})
+
+test("zero data retention shows the user's own agents as off, with why, and starts none of them", async ({ page }) => {
+  const fixture = await setup(page, { zdr: () => zdrStatus(true) })
+  const off = fixture.launcher.locator('[data-component="zdr-off"]')
+  await expect(off).toContainText("Off with zero data retention")
+  await off.getByRole("button", { name: "Why" }).click()
+  await expect(off).toContainText("They would send your prompt and files to their own providers")
+
+  const refusal = "Coding agents from Host locally do not start while zero data retention is on."
+  const host = await openHost(page)
+  await expect(host.locator('[data-slot="host-notice"]')).toContainText(refusal)
+  // A chat agent, and one that opens in the terminal.
+  await host.getByRole("button", { name: /^Claude Code,/ }).click()
+  await expect(host.locator("[data-host-refusal]")).toContainText(refusal)
+  await expect(host.getByRole("button", { name: "Use Claude Code", exact: true })).toBeDisabled()
+  await expect(host.getByRole("button", { name: "Start in terminal", exact: true })).toBeDisabled()
+  await host.getByRole("button", { name: "Back to coding agents" }).click()
+  await host.getByRole("button", { name: /^Kimi Code,/ }).click()
+  await expect(host.locator("[data-host-refusal]")).toContainText(refusal)
+  await expect(host.getByRole("button", { name: "Start in terminal", exact: true })).toBeDisabled()
+  expect((await calls(page)).filter((call) => ["create", "launchTerminal"].includes(call.method))).toEqual([])
+  expect(fixture.ptys.filter((call) => call.method === "POST /pty")).toEqual([])
+})
+
+test("agents stay off while zero data retention cannot be read, and come back once it reads as off", async ({
+  page,
+}) => {
+  const engine: { reply: ReturnType<NonNullable<SetupOptions["zdr"]>> } = {
+    reply: { status: 500, body: { name: "UnknownError", data: { message: "fixture" } } },
+  }
+  const fixture = await setup(page, { zdr: () => engine.reply })
+  const off = fixture.launcher.locator('[data-component="zdr-off"]')
+  await off.getByRole("button", { name: "Why" }).click()
+  await expect(off).toContainText("until Vector can read whether zero data retention is on")
+
+  // Opening the launcher again reads it again.
+  engine.reply = zdrStatus(false)
+  await page.keyboard.press("Escape")
+  await expect(fixture.launcher).toHaveCount(0)
+  await page.getByRole("button", { name: "New workspace", exact: true }).click()
+  await expect(fixture.launcher).toBeVisible()
+  await expect(off).toHaveCount(0)
+  const host = await openHost(page)
+  await expect(host.locator('[data-slot="host-notice"]')).toHaveCount(0)
+  await host.getByRole("button", { name: /^Claude Code,/ }).click()
+  await expect(host.getByRole("button", { name: "Use Claude Code", exact: true })).toBeEnabled()
 })

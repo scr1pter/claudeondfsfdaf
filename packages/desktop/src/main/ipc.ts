@@ -185,6 +185,7 @@ import {
 import {
   createParallelWorkspace,
   discardParallelWorkspace,
+  engineZeroDataRetention,
   followUpParallelWorkspace,
   listParallelWorkspaces,
   mainWorkingTreeDiff,
@@ -826,7 +827,10 @@ export function registerIpcHandlers(deps: Deps) {
   )
   handle("external-agents-commands", (_event, id: string) => agentCommands(id))
   handle("external-agents-launch-terminal", (_event, input: TerminalAgentInput) =>
-    launchAgentTerminal(input, { chatRunning: runningChatAgents }),
+    launchAgentTerminal(input, {
+      chatRunning: runningChatAgents,
+      zeroDataRetention: async () => engineZeroDataRetention(await deps.awaitInitialization()),
+    }),
   )
   handle("external-agents-open-editor", (_event: IpcMainInvokeEvent, input: OpenInEditorInput) => openInEditor(input))
   handle("external-agents-prepare-workspace", (_event: IpcMainInvokeEvent, projectPath: string) =>

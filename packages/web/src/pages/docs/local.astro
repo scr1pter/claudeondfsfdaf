@@ -1,6 +1,6 @@
 ---
 import DocsPage from "../../layouts/DocsPage.astro"
-import { release111, release113 } from "../../data/vector-releases"
+import { release111, release113, release121 } from "../../data/vector-releases"
 import policyJson from "../../data/local/vector.json?raw"
 import policyProfile from "../../data/local/ai.vector.managed.mobileconfig?raw"
 
@@ -77,18 +77,28 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             at all.
           </p>
           <p>
-            While Vector Local is on, the agent's shell commands run in Vector's sandbox on macOS, and on Linux where
-            bubblewrap can start one, so they cannot change Vector's config, its record of what you confirmed, the
-            programs and files Vector keeps in its cache folder, or company policy. Nor can they add a program to a
-            folder on your PATH inside a package cache, such as <code>~/.cargo/bin</code> or <code>~/.bun/bin</code>,
-            so <code>cargo install</code> or <code>bun add -g</code> fails there. Vector does not run a command the
-            sandbox cannot wrap. It keeps two copies of that record and writes back one that is removed, so a removed
-            copy never turns Vector Local off. On Linux, Vector uses only a bubblewrap that root owns, outside package
-            caches and temporary folders. On Windows, and on Linux without a bubblewrap that works, shell commands run
-            without the sandbox as before, except with Web access None, where Vector does not run them.
+            Up to desktop 1.99.112, only Web access None puts the agent's shell commands in Vector's sandbox (see <a
+            href="#not-covered">What Vector Local does not cover</a>).
           </p>
           <p>
-            In the sandbox, commands cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and
+            {release121.since} while Vector Local is on, the shell commands of a conversation and its subagents run in
+            Vector's sandbox on macOS, and on Linux where bubblewrap can start one, so they cannot change Vector's
+            config, its record of what you confirmed, the programs and files Vector keeps in its cache folder, or
+            company policy. Nor can they add a program to a folder on your PATH inside a package cache, such as
+            <code>~/.cargo/bin</code> or <code>~/.bun/bin</code>, so <code>cargo install</code> or <code>bun add
+            -g</code> fails there. Vector does not run a command the sandbox cannot wrap. It keeps two copies of that
+            record and writes back one that is removed, so a removed copy never turns Vector Local off. On Linux, Vector
+            uses only a bubblewrap that root owns, outside package caches and temporary folders. On Windows, and on
+            Linux without a bubblewrap that works, shell commands run without the sandbox as before, except with Web
+            access None, where Vector does not run them.
+          </p>
+          <p>
+            <a href="/docs/parallel-agents">Agent workspaces</a>, Swarms and automations run their shell commands
+            outside the sandbox, whatever Web access is set to. Vector asks before one of those commands that may use
+            the network, but does not limit what it changes or where it connects once you allow it.
+          </p>
+          <p>
+            {release121.since} in the sandbox, commands cannot read SSH or GPG keys or the logins of tools such as gh, npm, Docker and
             cloud command-line tools, so <code>git push</code> over SSH or <code>gh pr create</code> fails there. On
             Linux, a program a command leaves running in the background stops when that command ends. In a linked
             working tree, such as an agent's own, the sandbox keeps the main repository's objects and refs read-only,
@@ -155,12 +165,21 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
             <li><strong>Everything outside Vector</strong><span>The operating system, other apps, and the DNS resolver for names Vector is allowed to look up.</span></li>
             <li><strong>It is a policy inside Vector, not a firewall</strong><span>A person with administrator rights on this computer can change it. Companies should pair it with network controls.</span></li>
           </ul>
+          <p class="note">
+            {release121.since} Web access None holds the programs the agent starts as the list says. Up to desktop
+            1.99.112, the shell sandbox blocks the agent's shell commands on macOS and Linux; MCP servers and language
+            servers run outside it, and Windows has no such block. In every version, the shell commands of agent
+            workspaces, Swarms and automations run outside it.
+          </p>
           <p>
-            With Web access None, the agent's shell commands run in Vector's sandbox, and so do the stdio MCP servers and
-            language servers Vector starts. On macOS they can reach servers on this computer only; on Linux, where the
-            sandbox needs bubblewrap (the <code>bwrap</code> command), they reach no network at all, and without
-            bubblewrap Vector does not run them. Either way they can write only in this repository, the working folder,
-            temporary folders and package caches. An MCP server that Vector does not start shows why in its status.
+            With Web access None, the shell commands of a conversation and its subagents run in Vector's sandbox. On
+            macOS they can reach servers on this computer only; on Linux, where the sandbox needs bubblewrap (the
+            <code>bwrap</code> command), they reach no network at all, and without bubblewrap Vector does not run them.
+            Either way they can write only in this repository, the working folder, temporary folders and package caches.
+          </p>
+          <p>
+            {release121.since} the same holds for the stdio MCP servers and language servers Vector starts, and an MCP
+            server that Vector does not start shows why in its status.
           </p>
           <p>
             <a href="/docs/zdr">Zero data retention</a> is a separate setting. It lets model calls go to cloud providers
@@ -241,12 +260,12 @@ Set-ItemProperty -Path $key -Name Config -Value $json -Type String`
           </p>
           <h3 id="catalog">A model catalog of your own</h3>
           <p>
-            <code>local.catalog_path</code> names a model catalog file, in the format of Vector's own
+            {release121.since} <code>local.catalog_path</code> names a model catalog file, in the format of Vector's own
             <code>https://vectordev.ai/models/api.json</code>, for Vector in a terminal and the desktop app's engine to read
             instead of downloading one. A relative path is read from the folder of the file that names it. Only your
             policy can name one, and it applies whether Vector Local is on or not. Vector reads it when it starts. If it
             cannot read the file, it uses the catalog it was built with, says so in Vector Local's warnings, and downloads
-            nothing in its place.
+            nothing in its place. Up to desktop 1.99.112, Vector does not read this setting.
           </p>
           <p class="note">
             <code>local.models_dir</code>, for the memory-search and dictation model files, is not read yet.

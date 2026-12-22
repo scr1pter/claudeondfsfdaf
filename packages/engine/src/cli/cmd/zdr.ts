@@ -321,7 +321,7 @@ function describe(status: {
   if (policy.attested.length > 0) UI.println("Agreements:")
   policy.attested.forEach((entry) =>
     UI.println(
-      `  ${entry.operator} for ${entry.id}${entry.project ? `, project ${entry.project}` : ""}${entry.attestedAt ? `, added ${entry.attestedAt}` : ""}`,
+      `  ${entry.operator} for ${entry.id}${entry.project ? `, covering ${entry.project}` : ""}${entry.attestedAt ? `, added ${entry.attestedAt}` : ""}`,
     ),
   )
   if (status.held.length > 0)

@@ -9,6 +9,7 @@ import {
   onMount,
   Show,
   Suspense,
+  untrack,
   type ParentProps,
 } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -75,10 +76,18 @@ import { useSettings } from "@/context/settings"
 import { agentCostLabel, type TeamConversation } from "@/features/agents/agent-dashboard-model"
 import { AgentBadge, AgentStatusPill } from "@/features/agents/agent-badge"
 import { externalAgentsApi } from "@/features/agents/external-agent-desktop"
-import { canStart, hostLocallyRefusal, hostRows, STATUS_LABEL } from "@/features/agents/host-locally-model"
+import {
+  canStart,
+  hostLocallyRefusal,
+  hostLocallyZdr,
+  hostRows,
+  STATUS_LABEL,
+} from "@/features/agents/host-locally-model"
 import { ExternalAgent } from "@vectordevai/schema/external-agent"
 import { OffInLocal } from "@/features/local/off-in-local"
 import { useLocalStatus } from "@/features/local/use-local"
+import { OffInZdr } from "@/features/zdr/off-in-zdr"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
 import {
   externalRuntimeReady,
   EXTERNAL_RUNTIME_IDS,
@@ -679,6 +688,11 @@ export default function NewLayout(props: ParentProps) {
   // while it is on (desktop main refuses them too). Their tiles stay, labelled Off in Vector Local.
   const localReader = useLocalStatus()
   const externalOffInLocal = () => localReader.status()?.policy.enabled === true
+  // They also send the prompt and files to providers Vector has no agreement for, so they do not start while zero data
+  // retention is on or cannot be read (desktop main asks the engine again before every start).
+  const zdrReader = useZdrStatus()
+  const externalOffInZdr = () =>
+    hostLocallyZdr({ enabled: zdrReader.status()?.enabled, failed: zdrReader.failure() !== undefined })
   const [parallelFilter, setParallelFilter] = createSignal("")
   const [parallelBusy, setParallelBusy] = createSignal(false)
   const [parallelError, setParallelError] = createSignal("")
@@ -827,6 +841,10 @@ export default function NewLayout(props: ParentProps) {
     if (externalAgentStatuses().length || externalAgentsAttempted) return
     externalAgentsAttempted = true
     void detectExternalRuntimes()
+  })
+  // A failed read of zero data retention keeps outside agents off, so each time the composer opens it is read again.
+  createEffect(() => {
+    if (parallelComposerOpen() && untrack(zdrReader.failure)) zdrReader.refresh()
   })
   const [parallelDetailTab, setParallelDetailTab] = createSignal<"session" | "review">("session")
   const [diffViewMode, setDiffViewMode] = createSignal<DiffViewMode>("agent")
@@ -1548,7 +1566,7 @@ export default function NewLayout(props: ParentProps) {
     runtime === "vector" ? undefined : externalAgentStatuses().find((agent) => agent.id === runtime)
 
   const externalReady = (runtime: ParallelAgentRuntime) =>
-    !externalOffInLocal() && externalRuntimeReady(externalRuntimeStatus(runtime))
+    !externalOffInLocal() && !externalOffInZdr() && externalRuntimeReady(externalRuntimeStatus(runtime))
 
   const parallelRuntimeReady = () =>
     parallelRuntime() === "vector" ? parallelModelOptions().length > 0 : externalReady(parallelRuntime())
@@ -1579,13 +1597,13 @@ export default function NewLayout(props: ParentProps) {
   const hostLocallyBlocked = () =>
     externalOffInLocal()
       ? "Off in Vector Local: coding agents from Host locally are unavailable."
-      : hostLocallyRefusal({
+      : (hostLocallyRefusal({
           local:
             platform.platform === "desktop"
               ? Boolean(server.current && ServerConnection.builtin(server.current))
               : server.isLocal(),
           username: server.current?.http.username,
-        })
+        }) ?? externalOffInZdr())
   // The user's own coding agents running in Vector's chat. Desktop also counts the ones open in a terminal and refuses
   // past the cap; this lets a launch say so before it creates anything.
   const runningOwnAgents = () =>
@@ -2113,6 +2131,11 @@ export default function NewLayout(props: ParentProps) {
     const offInLocal = externalOffInLocal() ? runtimes.find((runtime) => runtime !== "vector") : undefined
     if (offInLocal) {
       setParallelError(`${parallelRuntimeLabel(offInLocal)} does not start while Vector Local is on.`)
+      return
+    }
+    const offInZdr = runtimes.some((runtime) => runtime !== "vector") ? externalOffInZdr() : undefined
+    if (offInZdr) {
+      setParallelError(offInZdr)
       return
     }
     const missingRuntime = runtimes.find((runtime) => runtime !== "vector" && !externalReady(runtime))
@@ -3965,14 +3988,17 @@ export default function NewLayout(props: ParentProps) {
         composer={
           <Show when={record().mergeState === "none"}>
             <Show
-              when={!externalOffInLocal()}
+              when={!externalOffInLocal() && !externalOffInZdr()}
               fallback={
-                <OffInLocal
-                  source="external-agents"
-                  status={localReader.status()}
-                  client={localReader.client()}
-                  named
-                />
+                <>
+                  <OffInLocal
+                    source="external-agents"
+                    status={localReader.status()}
+                    client={localReader.client()}
+                    named
+                  />
+                  <Show when={externalOffInZdr()}>{(why) => <OffInZdr why={why()} name={copy().label} />}</Show>
+                </>
               }
             >
               <ExternalAgentComposer
@@ -4749,6 +4775,13 @@ export default function NewLayout(props: ParentProps) {
                         client={localReader.client()}
                       />
                     </div>
+                  </Show>
+                  <Show when={externalOffInZdr()}>
+                    {(why) => (
+                      <div class="mt-2" data-component="parallel-external-off-in-zdr">
+                        <OffInZdr why={why()} />
+                      </div>
+                    )}
                   </Show>
                   <Show
                     when={!parallelCompareRuntimes() && externalReady(parallelRuntime()) && launchExternalRuntime()}

@@ -89,6 +89,21 @@ export function hostLocallyRefusal(connection: { local: boolean; username?: stri
 export const HOST_LOCALLY_ELSEWHERE =
   "Coding agents from Host locally run only on this computer, for the person using it. Vector is connected to a server elsewhere or as a guest, so they are off here."
 
+/** Why zero data retention keeps these agents off: it is on, or Vector cannot read whether it is. */
+export const HOST_LOCALLY_ZDR = {
+  on: "Coding agents from Host locally do not start while zero data retention is on. They would send your prompt and files to their own providers, and Vector can't check an agreement for that.",
+  unread:
+    "Coding agents from Host locally do not start until Vector can read whether zero data retention is on. Try again, or restart Vector.",
+}
+
+/** Zero data retention's reason to keep these agents off, from what the engine answered (useZdrStatus), or undefined
+    when it has none. Desktop asks the engine again before every start; this only says so before anyone tries. */
+export function hostLocallyZdr(zdr: { enabled: boolean | undefined; failed: boolean }) {
+  if (zdr.enabled) return HOST_LOCALLY_ZDR.on
+  if (zdr.enabled === undefined && zdr.failed) return HOST_LOCALLY_ZDR.unread
+  return undefined
+}
+
 /** The launcher's fine print. Vector names these agents only to say which installed command runs. */
 export const HOST_FOOTNOTE =
   "Vector runs each agent's own command and never reads its credentials. Vector is independent and is not affiliated with, endorsed by or sponsored by these companies. Their names are trademarks of their owners."

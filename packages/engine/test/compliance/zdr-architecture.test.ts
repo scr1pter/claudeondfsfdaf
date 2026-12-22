@@ -10,7 +10,8 @@ import path from "node:path"
 const SRC = path.join(import.meta.dir, "../../src")
 const files = await Promise.all(
   [...new Bun.Glob("**/*.{ts,tsx}").scanSync({ cwd: SRC })].map(async (file) => ({
-    file,
+    // Named with "/" on Windows too, as the lists below name them.
+    file: file.split(path.sep).join("/"),
     text: await Bun.file(path.join(SRC, file)).text(),
   })),
 )
