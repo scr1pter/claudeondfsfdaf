@@ -518,7 +518,7 @@ test("zero data retention shows the user's own agents as off, with why, and star
   await host.getByRole("button", { name: "Back to coding agents" }).click()
   await host.getByRole("button", { name: /^Kimi Code,/ }).click()
   await expect(host.locator("[data-host-refusal]")).toContainText(refusal)
-  await expect(host.getByRole("button", { name: "Start in terminal", exact: true })).toBeDisabled()
+  await expect(host.getByRole("button", { name: "Start Kimi Code", exact: true })).toBeDisabled()
   expect((await calls(page)).filter((call) => ["create", "launchTerminal"].includes(call.method))).toEqual([])
   expect(fixture.ptys.filter((call) => call.method === "POST /pty")).toEqual([])
 })
