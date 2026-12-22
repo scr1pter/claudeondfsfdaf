@@ -33,6 +33,20 @@ test("the zero data retention page says what Vector checks, cannot verify and do
   expect(page).not.toMatch(/guarantee|compliant|certified/i)
 })
 
+test("the zero data retention page says what the network log lists, and what it cannot", async () => {
+  const page = await text("zdr")
+  expect(page).toContain("While zero data retention is on, Vector writes down every request it decides")
+  expect(page).toContain("A request that was refused before anything was sent is listed too.")
+  expect(page).toContain("The log lists what Vector decides, not everything that leaves this computer.")
+  expect(page).toContain("make their own connections, which Vector does not see.")
+  expect(page).toContain("Nothing is written while both are off")
+  expect(page).not.toMatch(/\bproves?\b|nothing leaves/i)
+  // What it says to run is what the command line has.
+  const cli = await Bun.file(path.join(import.meta.dir, "../../engine/src/cli/cmd/zdr.ts")).text()
+  expect(cli).toContain('command: "log"')
+  expect(page).toContain("vector zdr log")
+})
+
 test("the configuration, models, Vectorscope and Vector Local pages link to zero data retention", async () => {
   for (const name of ["configuration", "models", "vectorscope", "local"])
     expect(await Bun.file(path.join(docs, `${name}.astro`)).text()).toContain('href="/docs/zdr"')
