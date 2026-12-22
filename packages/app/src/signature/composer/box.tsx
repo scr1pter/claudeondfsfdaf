@@ -47,7 +47,8 @@ export function SignatureComposerBox(props: {
   dictation?: { onStop: () => void }
   /** The turn is running with helpers live: the menu that chooses what Stop stops. */
   stop?: { helpers: number; onStop: (scope: StopScope) => void }
-  send: { kind: SendKind; disabled: boolean; tabIndex?: number }
+  /** `tip` replaces the hover line while the message still needs something: "Choose a project to send". */
+  send: { kind: SendKind; disabled: boolean; tabIndex?: number; tip?: string }
 }) {
   const language = useLanguage()
   const sendLabel = () => {
@@ -105,8 +106,8 @@ export function SignatureComposerBox(props: {
           {(stop) => <StopMenu helpers={stop().helpers} onStop={(scope) => stop().onStop(scope)} />}
         </Show>
         <VxsTooltip
-          label={props.send.kind === "run" ? language.t("vxs.composer.send.runTip") : sendLabel()}
-          keys={props.send.kind === "stop" ? language.t("vxs.composer.key.esc") : "↵"}
+          label={props.send.tip ?? (props.send.kind === "run" ? language.t("vxs.composer.send.runTip") : sendLabel())}
+          keys={props.send.tip ? undefined : props.send.kind === "stop" ? language.t("vxs.composer.key.esc") : "↵"}
           placement="top"
         >
           <button

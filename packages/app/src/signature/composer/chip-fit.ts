@@ -48,6 +48,9 @@ const CHEVRON = 16
 const MODEL_MIN = 72
 export const MODEL_MAX = 200
 export const MODEL_MAX_COMPACT = 96
+/** Longer project and branch names end in an ellipsis (chips.css draws the same widths). */
+export const PROJECT_MAX = 200
+export const BRANCH_MAX = 160
 
 /** Chip widths at a step: 6 px sides, 5 px gaps, a 14 px glyph or 6 px dot, a 12 px chevron pulled in by 1. */
 export function chipWidths(step: number, text: ChipText, model: number) {
@@ -134,8 +137,8 @@ export function measureChipText(row: HTMLElement, labels: ChipLabels): Omit<Chip
       speed: labels.speed && { ...labels.speed, width: ui(labels.speed.label, 500) },
       ring: labels.ring === undefined ? undefined : ui(labels.ring, 400, 11),
     },
-    project: labels.project === undefined ? undefined : ui(labels.project, 400),
-    branch: labels.branch === undefined ? undefined : width(labels.branch, `400 12px ${mono}`),
+    project: labels.project === undefined ? undefined : Math.min(PROJECT_MAX, ui(labels.project, 400)),
+    branch: labels.branch === undefined ? undefined : Math.min(BRANCH_MAX, width(labels.branch, `400 12px ${mono}`)),
   }
 }
 

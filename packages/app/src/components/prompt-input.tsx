@@ -246,10 +246,21 @@ export interface PromptInputProps {
   /** Signature: no where group, for a composer that sits where the host and project are already named. */
   compact?: boolean
   /**
-   * A prompt handed to this composer to send as soon as models and agents have
-   * loaded. It is sent only while the composer still holds exactly this text.
+   * Signature, New session: the page itself says how to connect a model, so the composer's own card for that stays
+   * away, and a message that has no model to go to opens this instead.
    */
-  autoSubmit?: string
+  connect?: () => void
+  /**
+   * Signature, New session: what a message still needs before it can go out. Send says so and opens it instead of
+   * sending. `folder` means no project is chosen yet, so there are no files to mention either.
+   */
+  needs?: { tip: string; open: () => void; folder?: boolean }
+  /**
+   * A prompt handed to this composer to send as soon as models and agents have
+   * loaded. It is sent only while the composer still holds exactly this text;
+   * `true` sends whatever the composer holds.
+   */
+  autoSubmit?: string | true
   /** Called once when that automatic submission starts. */
   onAutoSubmit?: () => void
 }
@@ -1159,7 +1170,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const pinned: AtOption[] = open.map((path) => ({ type: "file", path, display: path, recent: true }))
       if (!query.trim()) return [...references, ...agents, ...feature, ...apps, ...mcpResources, ...pinned]
       // That refresh reuses this query's file search instead of searching again.
-      if (fileSearch?.query !== query) fileSearch = { query, paths: files.searchFilesAndDirectories(query) }
+      if (fileSearch?.query !== query)
+        fileSearch = { query, paths: props.needs?.folder ? Promise.resolve([]) : files.searchFilesAndDirectories(query) }
       const paths = await fileSearch.paths
       const fileOptions: AtOption[] = paths
         .filter((path) => !seen.has(path))
@@ -1617,7 +1629,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const needsModel = createMemo(() => sync().data.provider_loaded && props.controls.model.selection.list().length === 0)
   const [modelStartNudge, setModelStartNudge] = createSignal(0)
 
-  const { abort, handleSubmit } =
+  const submission =
     props.submission ??
     createPromptSubmit({
       prompt,
@@ -1661,7 +1673,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           disabled: serverSync().globalConfig()?.agent?.vectorscope?.disable,
         }),
       autoModelRouting: settings.general.autoModelRouting,
-      connectProvider: () => setModelStartNudge((count) => count + 1),
+      connectProvider: () => (props.connect ? props.connect() : setModelStartNudge((count) => count + 1)),
       localMode: () => localMode.status()?.policy.enabled === true,
       openComputerSetup: setupComputer,
       switchModel: () => command.trigger("model.choose"),
@@ -1693,6 +1705,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         })
       },
     })
+  const { abort } = submission
+  const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
+    const needs = props.needs
+    if (!needs) return submission.handleSubmit(event, options)
+    event.preventDefault()
+    if (!send.blank()) needs.open()
+  }
 
   // A prompt another surface handed over to send (Fix this deploy, for example)
   // goes through the same submission as pressing Enter, so it gets the user's
@@ -1709,7 +1728,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       props.onAutoSubmit?.()
       // A composer the user changed since keeps what they wrote, and an empty
       // one is never submitted, since that would stop a running turn.
-      if (!holdsHandoff(prompt.current(), text)) return
+      if (text === true ? send.blank() : !holdsHandoff(prompt.current(), text)) return
       void handleSubmit(new Event("submit"))
     })
   })
@@ -1981,7 +2000,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         newLayoutDesigns={props.controls.newLayoutDesigns}
         t={(key) => language.t(key as Parameters<typeof language.t>[0], { name: Hands.NAME, mention: Hands.MENTION })}
       />
-      <Show when={needsModel()}>
+      <Show when={needsModel() && !props.connect}>
         <FreeModelStart directory={sdk().directory} nudge={modelStartNudge()} />
       </Show>
       <Show when={showDelegationChip()}>
@@ -2171,11 +2190,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               kind: send.stopping() ? "stop" : store.mode === "shell" ? "run" : send.queueing() ? "queue" : "send",
               disabled: !working() && send.blank(),
               tabIndex: store.mode === "normal" ? undefined : -1,
+              tip: props.needs?.tip,
             }}
           />
           <SignatureChipRow
             model={{
-              name: currentModelName(),
+              name: props.controls.model.selection.current()
+                ? currentModelName()
+                : language.t("vxs.composer.model.choose"),
+              missing: !props.controls.model.selection.current(),
+              onConnect: needsModel() ? props.connect : undefined,
               title: modelChipTitle(),
               keys: command.keybind("model.choose"),
               providerID: props.controls.model.selection.current()?.provider?.id,
