@@ -31,7 +31,7 @@ export function outsideRepository(
 
 // The folder holding `.git` at or above `dir`: the work tree a command in `dir` may write.
 function repository(dir: string): string | undefined {
-  if (statSync(path.join(dir, ".git"), { throwIfNoEntry: false })) return dir
+  if (stat(path.join(dir, ".git"))) return dir
   const parent = path.dirname(dir)
   return parent === dir ? undefined : repository(parent)
 }
@@ -45,8 +45,18 @@ function real(file: string) {
 }
 
 function executable(file: string, platform: NodeJS.Platform) {
-  const info = statSync(file, { throwIfNoEntry: false })
+  const info = stat(file)
   return info?.isFile() === true && (platform === "win32" || (info.mode & 0o111) !== 0)
+}
+
+// Any error means "not here", as a shell reads PATH: an entry can be a file (ENOTDIR), a folder this user may not enter
+// (EACCES, EPERM) or a link to itself (ELOOP), and the program is then further along.
+function stat(file: string) {
+  try {
+    return statSync(file)
+  } catch {
+    return undefined
+  }
 }
 
 function within(file: string, folder: string) {
