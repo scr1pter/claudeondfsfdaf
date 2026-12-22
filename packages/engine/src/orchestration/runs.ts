@@ -546,8 +546,10 @@ const layer = Layer.effect(
             revision,
             callerAgent: call.ctx.agent,
             permissionKey: WorkflowPlan.key(prepared.parent.permission ?? []),
+            // A run the owner starts finishes quietly. One the owner resumes reports as it did before: the main agent
+            // that started it was told a report would come.
             ...(call.ctx.extra?.[WorkflowMarkers.USER_START] === true
-              ? { quiet: input.quiet ?? true }
+              ? { quiet: input.quiet ?? (previous?.workflow?.role === "run" ? previous.workflow.quiet === true : true) }
               : previous?.workflow?.role === "run" && previous.workflow.quiet
                 ? { quiet: true }
                 : {}),
