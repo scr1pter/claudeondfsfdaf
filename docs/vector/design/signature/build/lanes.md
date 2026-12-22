@@ -64,7 +64,7 @@ Everything waits for U17, which is medium-sized: do it first. After it, the page
 | **U42B** | Settings: Vector everywhere and VectorScope | partner | M | fast | after U17 | no board: recipe audit against Settings-More page=hands | `settings/pages/{everywhere,review}.page.tsx` | - |
 | **U29A** | Memory page (Brain) | partner | L | fast | after U17 | Brain tab=skills, memory, insights, documents, document, backup; guard=true | `settings/pages/memory.page.tsx`, `screens/brain/*`, `signature-states/Brain.ts` | U29B |
 
-- **U17:** Place and page registries are merged. Build `parts.tsx` first (page title, section, card, row with a control, note) from the General and Settings-More boards, and push it within two hours: ten page units copy it. `/place/settings/<page>` opens a page. Until U07B lands, open it by address.
+- **U17:** Place and page registries are merged. Build `parts.tsx` first (page title, section, card, row with a control, note) from the General and Settings-More boards, and push it within two hours: twelve units copy it. `ctx.openPlace("settings", "<page>")` opens a page. Opening it by address fails until U07B's first commit (the place fix) is merged, and nothing in the frame opens it until the rest of U07B is.
 - **U37A:** Includes the Second opinion and Verified completion rows, built from code (no board).
 - **U37B:** Translucent sidebar binds to `useShellAppearance()`. Frame, Density, When hidden and Open sessions as tabs need stores: ask lane A for frame changes.
 - **U38A:** Reuse `models.tsx` logic. Read-only on the picker files (U24A owns them).
