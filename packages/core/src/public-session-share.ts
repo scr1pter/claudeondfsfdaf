@@ -15,11 +15,11 @@ import { SessionTable } from "./session/sql"
 import { SessionAudience } from "./session/audience"
 import { PublicSessionShareTable, PublicSessionConsentTable } from "./share/public.sql"
 import { SessionArchive } from "./share/archive"
-import { accountOwner, encodedBody, makeShareTransport, shareID } from "./share/transport"
+import { accountOwner, encodedBody, makeShareTransport, refusedShare, shareID } from "./share/transport"
 import { ComputerScreenshots } from "./util/computer-screenshots"
 import { ZdrCopy } from "./zdr/copy"
 
-export { shareID }
+export { refusedShare, shareID }
 export interface Interface extends SessionArchive.Interface {
   readonly publish: (
     input: SessionArchive.Selection & PublicSession.Publish,
@@ -54,7 +54,10 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           message: "Private conversations cannot be published or publicly exported.",
         })
       const archive = yield* SessionArchive.Service
-      const zdrRefusal = () => new PublicSession.Error({ code: "INVALID", message: ZdrCopy.SHARE })
+      const zdrRefusal = (sessionID: string) => {
+        refusedShare(sessionID)
+        return new PublicSession.Error({ code: "INVALID", message: ZdrCopy.SHARE })
+      }
       // The local export reads the history and its privacy flag in one read snapshot, with no write lock. A fence only
       // adds rows and comes before any private bytes, so a snapshot that does not show it holds none of them. Building,
       // encoding and scanning the public archive run after that snapshot is released: a live share captures about once
@@ -223,7 +226,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             message: "This public session has expired. Unshare it before creating a new link.",
           })
         if (row.state === "active" && !row.updates) return info(row)
-        if (yield* zdrHeld(db, SessionSchema.ID.make(row.session_id))) return yield* zdrRefusal()
+        if (yield* zdrHeld(db, SessionSchema.ID.make(row.session_id))) return yield* zdrRefusal(row.session_id)
         // The network sends only these captured bytes, which a later fence cannot reach.
         const snapshot = yield* captureArchive({
           sessionID: SessionSchema.ID.make(row.session_id),
@@ -351,7 +354,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
         lock(input.sessionID).withPermit(
           Effect.gen(function* () {
             if (yield* audience.isPrivate(input.sessionID)) return yield* privateShare()
-            if (yield* zdrHeld(db, input.sessionID)) return yield* zdrRefusal()
+            if (yield* zdrHeld(db, input.sessionID)) return yield* zdrRefusal(input.sessionID)
             if (!Schema.is(PublicSession.Consent)(input.consent))
               return yield* new PublicSession.Error({
                 code: "CONSENT_REQUIRED",
