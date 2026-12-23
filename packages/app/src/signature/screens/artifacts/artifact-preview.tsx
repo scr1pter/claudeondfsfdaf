@@ -30,6 +30,8 @@ export function ArtifactPreview(props: {
   position: { at: number; of: number }
   /** Opened from its card in the chat: neither Back nor the pager. */
   card: boolean
+  /** The list stands beside it, so there is nothing to go back to. */
+  beside?: boolean
   guest: boolean
   loader: BodyLoader
   actions: ArtifactActions
@@ -72,7 +74,7 @@ export function ArtifactPreview(props: {
   return (
     <>
       <div data-part="preview-head">
-        <Show when={!props.card}>
+        <Show when={!props.card && !props.beside}>
           <button
             type="button"
             ref={props.ref}
@@ -169,7 +171,11 @@ export function ArtifactPreview(props: {
           )}
         </Show>
         <VxsMenu placement="bottom-end">
-          <VxsMenuTrigger as={VxsIconButton} label={props.t("vxs.artifacts.more")} title={props.t("vxs.artifacts.more")}>
+          <VxsMenuTrigger
+            as={VxsIconButton}
+            label={props.t("vxs.artifacts.more")}
+            title={props.t("vxs.artifacts.more")}
+          >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
               <rect x="2.2" y="7.2" width="1.6" height="1.6" rx="0.4" />
               <rect x="7.2" y="7.2" width="1.6" height="1.6" rx="0.4" />
@@ -261,11 +267,7 @@ function ArtifactBody(props: {
   const key = () => `${props.item.id}:${props.item.updated}`
 
   return (
-    <Switch
-      fallback={
-        <div data-part="frame" role="status" aria-label={props.t("vxs.artifacts.body.loading")} />
-      }
-    >
+    <Switch fallback={<div data-part="frame" role="status" aria-label={props.t("vxs.artifacts.body.loading")} />}>
       <Match when={as("image")}>
         {(body) => (
           <span data-part="picture">

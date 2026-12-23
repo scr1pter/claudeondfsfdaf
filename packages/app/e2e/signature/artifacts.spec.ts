@@ -302,3 +302,46 @@ test("flag off: no pane, no button in the chat, no request", async ({ page }) =>
   await expect(page.locator('[data-vxs-part="chat-artifact"]')).toHaveCount(0)
   expect(asked).toEqual([])
 })
+
+const toPlace = async (page: Page) => {
+  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Artifacts" }).click()
+  await expect(pane(page).locator('[data-part="stage"] [data-part="preview-head"]')).toBeVisible()
+}
+
+test("the sidebar row opens the full screen: list and preview side by side", async ({ page }) => {
+  await open(page)
+  await toPlace(page)
+  await expect(page).toHaveURL(/\/place\/artifacts/)
+  const side = pane(page).locator('[data-part="side"]')
+  const head = pane(page).locator('[data-part="preview-head"]')
+  await expect(side.getByRole("button", { name: /^Page: Plan cards/ })).toBeVisible()
+  await expect(side.getByRole("group", { name: "Scope" })).toHaveCount(0)
+  await expect(head.getByRole("button", { name: "Back to Artifacts" })).toHaveCount(0)
+  await expect(head).toContainText("1/7")
+  await side.getByRole("button", { name: /^Document: Tablet check notes/ }).click()
+  await expect(head).toContainText("Tablet check notes")
+  await expect(pane(page).getByRole("heading", { name: "Findings" })).toBeVisible()
+  await head.getByRole("button", { name: "Next artifact" }).click()
+  await expect(head).toContainText("What people ask about Codium")
+  await side.getByRole("button", { name: /^Project: / }).click()
+  await expect(page.getByRole("menuitemradio", { checked: true })).toHaveCount(1)
+  await page.getByRole("menuitemradio", { checked: false }).first().click()
+  await expect(page).toHaveURL(/\/place\/artifacts\/.+/)
+})
+
+test("on the full screen, Open and Add to chat finish in the artifact's own session", async ({ page }) => {
+  await open(page)
+  await toPlace(page)
+  await pane(page).getByRole("button", { name: /^Diagram: Card breakpoints/ }).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitem", { name: "Add to chat" }).click()
+  await expect(page).toHaveURL(/\/session\//)
+  await expect(pane(page).getByText("Added to chat")).toBeVisible()
+  // The chip shortens the name.
+  await expect(page.locator('[data-component="session-prompt-dock"]')).toContainText(/codium-br.*\.svg/)
+  await toPlace(page)
+  await pane(page).getByRole("button", { name: /^Diagram: Card breakpoints/ }).click()
+  await pane(page).getByRole("button", { name: "Open", exact: true }).click()
+  await expect(page).toHaveURL(/\/session\//)
+  await expect(page.getByRole("tab", { name: /codium-breakpoints\.svg/ }).first()).toBeVisible()
+})

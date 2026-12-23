@@ -35,12 +35,12 @@ export function useArtifacts(ctx: PanelContext) {
   const [loading, setLoading] = createSignal(false)
   const [project, setProject] = createSignal<Listed>()
   const [own, setOwn] = createSignal<{ sessionID: string; items: Artifact.Info[] }>()
-  const scope = (): Scope => (access() === "guest" || access() === "missing" ? "session" : store.scope)
+  const scope = (): Scope =>
+    access() === "guest" || access() === "missing" ? "session" : sessionID() ? store.scope : "project"
 
   const run = { id: 0, abort: undefined as AbortController | undefined }
   const refresh = async () => {
     const id = sessionID()
-    if (!id) return
     run.abort?.abort()
     const abort = new AbortController()
     const turn = ++run.id
@@ -57,7 +57,7 @@ export function useArtifacts(ctx: PanelContext) {
     // the session is too old to be in it.
     const guest = all.status === 401 || all.status === 403
     const covered = isList(all.data) && all.data.items.some((item) => item.sessionID === id)
-    const one = guest || (isList(all.data) && !covered) ? await ask({ sessionID: id }) : undefined
+    const one = id && (guest || (isList(all.data) && !covered)) ? await ask({ sessionID: id }) : undefined
     if (turn !== run.id) return
     batch(() => {
       setLoading(false)
@@ -76,7 +76,7 @@ export function useArtifacts(ctx: PanelContext) {
         setAccess((before) => before ?? "owner")
         setFailed(true)
       }
-      if (one && isList(one.data)) setOwn({ sessionID: id, items: [...one.data.items] })
+      if (id && one && isList(one.data)) setOwn({ sessionID: id, items: [...one.data.items] })
     })
   }
   onCleanup(() => run.abort?.abort())
@@ -137,9 +137,7 @@ export function useArtifacts(ctx: PanelContext) {
     const id = sessionID()
     if (!id) return []
     const complete =
-      sync().data.message[id] !== undefined &&
-      !sync().session.history.more(id) &&
-      Object.keys(helpers()).length === 0
+      sync().data.message[id] !== undefined && !sync().session.history.more(id) && Object.keys(helpers()).length === 0
     return mergeSession(
       live(),
       listed().filter((item) => item.sessionID === id),
@@ -166,7 +164,7 @@ export function useArtifacts(ctx: PanelContext) {
     type: () => store.type,
     setType: (value: TypeFilter) => setStore("type", value),
     items: (value: Scope) => (value === "session" ? mine() : everything()),
-        sessionTitle,
+    sessionTitle,
     /** `loading` only until the first answer: a later refresh keeps the rows on show. */
     state: (): "loading" | "ready" | "partial" =>
       failed() ? "partial" : access() === undefined && loading() ? "loading" : "ready",

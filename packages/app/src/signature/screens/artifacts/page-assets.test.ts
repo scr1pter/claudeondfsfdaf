@@ -65,13 +65,15 @@ describe("capturePageInput", () => {
   })
 
   test("file types a page does not draw are left out", async () => {
-    expect((await capture(`<img src=".env"><script src="secrets.json"></script><img src="id_rsa">`, {})).read).toEqual([])
+    expect((await capture(`<img src=".env"><script src="secrets.json"></script><img src="id_rsa">`, {})).read).toEqual(
+      [],
+    )
   })
 
   test("stops at the file and size limits", async () => {
     const many = Array.from({ length: MAX_FILES + 10 }, (_, index) => `<img src="${index}.png">`).join("")
     expect((await capture(many, {})).read).toHaveLength(MAX_FILES)
-    const big = "A".repeat(Math.ceil(MAX_BYTES * 0.6 * (4 / 3) / 4) * 4)
+    const big = "A".repeat(Math.ceil((MAX_BYTES * 0.6 * (4 / 3)) / 4) * 4)
     const files = Object.fromEntries(
       ["a", "b"].map((name) => [`site/${name}.png`, { type: "binary", content: big, encoding: "base64" } as const]),
     )

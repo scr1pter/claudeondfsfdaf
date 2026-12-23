@@ -1,11 +1,14 @@
-import { createSignal } from "solid-js"
+import { createEffect, createRoot, createSignal } from "solid-js"
 import type { FrameContext } from "../../registry/context"
 
 export type ArtifactRequest = {
   id: string
   /** `card`: a report opened from its card in the chat, which shows neither Back nor the pager. */
   from?: "card"
+  /** What the full-screen list was asked to do, which needs the session's file tabs, message box or sources drawer. */
+  then?: SessionStep
 }
+export type SessionStep = "open" | "chat" | "sources"
 
 const COMMAND = "panels.open.artifacts"
 const [request, setRequest] = createSignal<ArtifactRequest>()
@@ -26,4 +29,23 @@ export function openArtifact(ctx: Pick<FrameContext, "has" | "trigger">, id: str
   setRequest({ id, from })
   ctx.trigger(COMMAND)
   return true
+}
+
+/** Goes to the artifact's session, opens it in the pane there, and finishes what was asked for. */
+export function openInSession(
+  ctx: Pick<FrameContext, "has" | "trigger" | "navigate" | "pathname">,
+  input: { href: string; sessionID: string; id: string; then: SessionStep },
+) {
+  ctx.navigate(input.href)
+  // The caller's screen is gone by the time the session is there, so this lives on its own until then.
+  createRoot((dispose) => {
+    const timer = setTimeout(dispose, 15_000)
+    createEffect(() => {
+      if (!ctx.pathname().endsWith(`/session/${input.sessionID}`) || !ctx.has(COMMAND)) return
+      clearTimeout(timer)
+      setRequest({ id: input.id, then: input.then })
+      ctx.trigger(COMMAND)
+      queueMicrotask(dispose)
+    })
+  })
 }

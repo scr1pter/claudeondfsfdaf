@@ -72,7 +72,10 @@ describe("files", () => {
   test("a file known to be missing, too big or a PDF is never read", async () => {
     const it = setup(() => ({ type: "text", content: "" }))
     expect(await it.load(doc("a.md", { exists: false }))).toEqual({ type: "none", reason: "missing" })
-    expect(await it.load(doc("b.md", { exists: true, size: MAX_PREVIEW + 1 }))).toEqual({ type: "none", reason: "large" })
+    expect(await it.load(doc("b.md", { exists: true, size: MAX_PREVIEW + 1 }))).toEqual({
+      type: "none",
+      reason: "large",
+    })
     expect(await it.load(doc("c.pdf"))).toEqual({ type: "none", reason: "pdf" })
     expect(it.asked).toEqual([])
   })

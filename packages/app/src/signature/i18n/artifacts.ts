@@ -86,5 +86,10 @@ export const artifacts = {
   "vxs.artifacts.body.desktop": "Page previews need the Vector desktop app.",
   "vxs.artifacts.body.pdf": "Open this PDF to read it.",
   "vxs.artifacts.body.offline": "Vector is offline.",
+  "vxs.artifacts.place.project": "Project: {{name}}",
+  "vxs.artifacts.place.projects": "Projects",
+  "vxs.artifacts.place.failed": "Couldn’t load the artifacts.",
+  "vxs.artifacts.place.guest": "Only the owner can see a whole project’s artifacts. Open your session to see what it made.",
+  "vxs.artifacts.place.missing": "This server can’t list a project’s artifacts yet. Open a session to see what it made.",
   "vxs.artifacts.fromChat": "Open in Artifacts",
 }

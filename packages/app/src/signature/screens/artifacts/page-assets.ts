@@ -61,7 +61,8 @@ export async function capturePageInput(input: {
       if (budget.bytes + bytes > MAX_BYTES) continue
       budget.bytes += bytes
       assets[ref.key] = { mime, base64 }
-      if (nested && mime === "text/css" && content.type === "text") await load(resolveAll(ref, styleFiles(content.content)), false)
+      if (nested && mime === "text/css" && content.type === "text")
+        await load(resolveAll(ref, styleFiles(content.content)), false)
     }
   }
   await load(resolveAll({ key: "index.html", path: input.path }, pageFiles(input.html)), true)

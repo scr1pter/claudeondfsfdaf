@@ -63,7 +63,12 @@ export function sortItems(items: readonly Artifact.Info[]) {
   return items.toSorted((a, b) => RANK[a.kind] - RANK[b.kind] || a.created - b.created || (a.id < b.id ? -1 : 1))
 }
 
-export function matches(item: Artifact.Info, title: string, session: string, filter: { type: TypeFilter; text: string }) {
+export function matches(
+  item: Artifact.Info,
+  title: string,
+  session: string,
+  filter: { type: TypeFilter; text: string },
+) {
   if (filter.type !== "all" && item.kind !== filter.type) return false
   const text = filter.text.trim().toLowerCase()
   if (!text) return true

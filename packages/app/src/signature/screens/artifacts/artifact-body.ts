@@ -80,7 +80,8 @@ export function createBodyLoader(source: BodySource) {
         ? part.state.attachments?.find((entry) => entry.mime.startsWith("image/"))
         : undefined
     // Only a picture carried in the message itself: an address here would make the app fetch it.
-    if (!file || !/^data:image\/(?:png|jpeg|webp|gif);base64,/.test(file.url)) return { type: "none", reason: "missing" }
+    if (!file || !/^data:image\/(?:png|jpeg|webp|gif);base64,/.test(file.url))
+      return { type: "none", reason: "missing" }
     return { type: "image", url: file.url }
   }
 

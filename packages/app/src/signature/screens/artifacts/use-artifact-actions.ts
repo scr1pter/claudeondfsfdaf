@@ -13,6 +13,7 @@ import { uuid } from "@/utils/uuid"
 import type { PanelContext } from "../../registry/context"
 import { imageBlob, saveBlob, type BodyLoader } from "./artifact-body"
 import { fileName } from "./artifacts-model"
+import { openInSession, type SessionStep } from "./open"
 
 export type Notify = (text: string, failed?: boolean) => void
 
@@ -23,17 +24,37 @@ export function openTarget(item: Artifact.Info) {
   return item.source.url && /^https?:/i.test(item.source.url) ? "browser" : undefined
 }
 
+/** The open session's file tabs, message box and drawers. Only for a pane inside a session. */
+export function useSessionTarget() {
+  const file = useFile()
+  const prompt = usePrompt()
+  const layout = useSessionLayout()
+  return {
+    ready: () => prompt.ready(),
+    openFile(path: string) {
+      const tab = file.tab(path)
+      batch(() => {
+        void layout.tabs().open(tab)
+        layout.tabs().setActive(tab)
+      })
+      void file.load(path)
+    },
+    addFile: (path: string) => prompt.context.add({ type: "file", path }),
+    attach: (part: { filename: string; mime: string; dataUrl: string }) =>
+      prompt.set([...prompt.current(), { type: "image", id: uuid(), ...part }], prompt.cursor()),
+  }
+}
+
 export function useArtifactActions(input: {
   ctx: PanelContext
   loader: BodyLoader
   title(item: Artifact.Info): string
   notify: Notify
+  /** Undefined on the full screen, which goes to the artifact's own session for these. */
+  target?: ReturnType<typeof useSessionTarget>
 }) {
   const sdk = useSDK()
   const sync = useSync()
-  const file = useFile()
-  const prompt = usePrompt()
-  const layout = useSessionLayout()
   const session = useSessionActions()
   const t = input.ctx.t
 
@@ -66,19 +87,18 @@ export function useArtifactActions(input: {
       t("vxs.artifacts.report.exported"),
     )
 
-  const attach = (part: { filename: string; mime: string; dataUrl: string }) =>
-    prompt.set([...prompt.current(), { type: "image", id: uuid(), ...part }], prompt.cursor())
+  const away = (item: Artifact.Info, then: SessionStep) =>
+    openInSession(input.ctx, { href: session.href(item.sessionID), sessionID: item.sessionID, id: item.id, then })
 
   return {
+    ready: () => input.target?.ready() ?? true,
     open(item: Artifact.Info) {
+      if (!input.target) {
+        away(item, "open")
+        return
+      }
       if (item.source.type === "file") {
-        const path = item.source.path
-        const tab = file.tab(path)
-        batch(() => {
-          void layout.tabs().open(tab)
-          layout.tabs().setActive(tab)
-        })
-        void file.load(path)
+        input.target.openFile(item.source.path)
         return
       }
       if (openTarget(item) !== "browser" || item.source.type === "report") return
@@ -116,9 +136,14 @@ export function useArtifactActions(input: {
     },
     addToChat(item: Artifact.Info) {
       const source = item.source
+      const target = input.target
       const added = t("vxs.artifacts.added")
+      if (!target) {
+        away(item, "chat")
+        return
+      }
       if (source.type === "file") {
-        prompt.context.add({ type: "file", path: source.path })
+        target.addFile(source.path)
         input.notify(added)
         return
       }
@@ -126,7 +151,7 @@ export function useArtifactActions(input: {
       if (source.type !== "report") {
         void attempt(
           picture(item).then((dataUrl) =>
-            attach({ filename, mime: /^data:([^;]+)/.exec(dataUrl)?.[1] ?? "image/png", dataUrl }),
+            target.attach({ filename, mime: /^data:([^;]+)/.exec(dataUrl)?.[1] ?? "image/png", dataUrl }),
           ),
           added,
         )
@@ -141,7 +166,7 @@ export function useArtifactActions(input: {
           const text: unknown = result.data
           if (typeof text !== "string") throw new Error("The report did not arrive as text")
           const bytes = Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("")
-          attach({ filename, mime: "text/plain", dataUrl: `data:text/plain;base64,${btoa(bytes)}` })
+          target.attach({ filename, mime: "text/plain", dataUrl: `data:text/plain;base64,${btoa(bytes)}` })
         })(),
         added,
       )
@@ -153,10 +178,7 @@ export function useArtifactActions(input: {
         loaded ??
         (
           await sdk()
-            .client.session.message(
-              { sessionID: item.sessionID, messageID: item.messageID },
-              { throwOnError: false },
-            )
+            .client.session.message({ sessionID: item.sessionID, messageID: item.messageID }, { throwOnError: false })
             .catch(() => undefined)
         )?.data?.info
       const id = message?.role === "assistant" ? message.parentID : message?.id
@@ -164,6 +186,10 @@ export function useArtifactActions(input: {
     },
     sources(item: Artifact.Info, source?: { source: string; note: string }) {
       if (item.source.type !== "report") return
+      if (!input.target) {
+        away(item, "sources")
+        return
+      }
       openSources({ sessionID: item.sessionID, runID: item.source.runID, ...source })
     },
     async forget(runID: string) {

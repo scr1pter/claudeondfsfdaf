@@ -1,7 +1,8 @@
-// The six verbs (FRAME 3.2, B13): New session, Search, Automations, On-call, Vectorscope, More. A verb whose place is
+// The six verbs (FRAME 3.2, B13): New session, Search, Automations, Artifacts, Vectorscope, More. A verb whose place is
 // on screen is the selected row. Automations opens its place once a screen unit registers it; Vectorscope opens
 // today's panel until then and keeps today's tour anchor. On-call comes after the release, so its row is not drawn
-// until its place exists. Counts come from data/sidebar-facts.ts and hide when empty.
+// until its place exists, and Artifacts has its row. Counts come from data/sidebar-facts.ts and hide when empty.
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
 import { Show } from "solid-js"
 import { sidebarFacts } from "../../data/sidebar-facts"
@@ -66,6 +67,16 @@ export function SidebarVerbs() {
       >
         {ctx.t("vxs.sidebar.verb.automations")}
       </VxsRow>
+      <Show when={places.get("artifacts")}>
+        <VxsRow
+          glyph={<VxsIcon name="artifact" size={16} />}
+          title={ctx.t("vxs.artifacts.title")}
+          selected={onPlace("artifacts")}
+          onClick={() => openPlace("artifacts")}
+        >
+          {ctx.t("vxs.artifacts.title")}
+        </VxsRow>
+      </Show>
       <Show when={places.get("oncall")}>
         <VxsRow
           glyph={<OncallGlyph />}

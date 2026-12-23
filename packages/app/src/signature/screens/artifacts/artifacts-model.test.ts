@@ -43,10 +43,17 @@ describe("partRows", () => {
 
   test("keeps completed tool calls only, in time order", () => {
     const parts: Record<string, Part[]> = {
-      a: [tool("late", 9), { id: "x", type: "text", text: "hi" } as unknown as Part, tool("run", 1, { status: "running" })],
+      a: [
+        tool("late", 9),
+        { id: "x", type: "text", text: "hi" } as unknown as Part,
+        tool("run", 1, { status: "running" }),
+      ],
       b: [tool("early", 3)],
     }
-    expect(partRows([message("a"), message("b")], (id) => parts[id] ?? []).map((row) => row.id)).toEqual(["early", "late"])
+    expect(partRows([message("a"), message("b")], (id) => parts[id] ?? []).map((row) => row.id)).toEqual([
+      "early",
+      "late",
+    ])
   })
 
   test("says whether a picture came with it, and never carries the picture", () => {
