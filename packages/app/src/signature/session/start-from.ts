@@ -31,6 +31,8 @@ export function createStartFrom(input: {
   directory: Accessor<string>
   branch: Accessor<string | undefined>
   worktrees: Accessor<readonly string[]>
+  /** The repository's own folder, which the menu calls the local checkout. */
+  root: Accessor<string>
 }): Accessor<StartFrom> {
   const language = useLanguage()
   const serverSDK = useServerSDK()
@@ -62,8 +64,23 @@ export function createStartFrom(input: {
       )
   }
 
-  const change = (branch: string) =>
-    void client()
+  // The folder the draft was given stays in the list when it is gone, so the menu says what is chosen and another can be.
+  const worktrees = () => {
+    const value = input.value()
+    const list = input.worktrees()
+    return ["main", "create", input.root()].includes(value) || list.includes(value) ? list : [...list, value]
+  }
+  const running = { switch: undefined as Promise<boolean> | undefined }
+  const change = (branch: string) => {
+    // One after the other: the branch picked last is the one the folder ends on.
+    const turn = Promise.resolve(running.switch).then(() => switchTo(branch))
+    running.switch = turn
+    void turn.finally(() => {
+      if (running.switch === turn) running.switch = undefined
+    })
+  }
+  const switchTo = (branch: string) =>
+    client()
       .vcs.switch({ branch, create: false })
       .then((result) => {
         if (result.error || !result.data) throw result.error
@@ -72,8 +89,9 @@ export function createStartFrom(input: {
           icon: "circle-check",
           title: language.t("vxs.header.branch.switched", { branch: result.data.branch ?? branch }),
         })
+        return true
       })
-      .catch((error: unknown) =>
+      .catch((error: unknown) => {
         showToast({
           variant: "error",
           title: language.t("vxs.header.branch.switchFailed"),
@@ -82,15 +100,17 @@ export function createStartFrom(input: {
             language.t,
             language.t("vxs.header.branch.switchFailed.detail", { branch }),
           ),
-        }),
-      )
+        })
+        return false
+      })
 
   return createMemo(() => ({
     value: input.value(),
     onChange: input.onChange,
-    worktrees: input.worktrees(),
+    worktrees: worktrees(),
     branches: startBranches(store.branches, { busy: busy(), managed: managed() }),
     onBranch: change,
+    switching: () => running.switch,
     note: busy() ? language.t("vxs.composer.branch.busy") : managed() ? managedWorkspaceHint : undefined,
     onOpen: read,
   }))

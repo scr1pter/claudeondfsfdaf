@@ -142,13 +142,20 @@ test("the project picker works from the keyboard: search, arrow keys, Enter, Esc
   await open(page)
   await chip(page, "project").focus()
   await page.keyboard.press("Enter")
-  const search = picker(page).getByRole("searchbox")
+  const search = picker(page).getByRole("combobox")
+  const marked = picker(page).locator("[data-active]")
   await expect(search).toBeFocused()
   await expect(picker(page).getByText("~/vector-hands")).toBeVisible()
+  // The keyboard stays in the field, which names the row Enter takes; the arrow keys mark another one and go round.
+  await expect(marked).toHaveCount(0)
   await page.keyboard.press("ArrowDown")
-  await expect(picker(page).getByRole("button", { name: /^vector ~/ })).toBeFocused()
-  await page.keyboard.press("ArrowUp")
+  await expect(marked).toHaveText(/^vector-codium/)
+  await expect(search).toHaveAttribute("aria-activedescendant", (await marked.getAttribute("id")) ?? "")
   await expect(search).toBeFocused()
+  await page.keyboard.press("ArrowUp")
+  await expect(marked).toHaveText(/^vector\W*~/)
+  await page.keyboard.press("ArrowUp")
+  await expect(marked).toHaveText(/Clone from GitHub/)
   await page.keyboard.type("hands")
   await expect(picker(page).locator('[data-slot="row"]')).toHaveCount(1)
   await page.keyboard.press("Enter")
@@ -162,6 +169,80 @@ test("the project picker works from the keyboard: search, arrow keys, Enter, Esc
   await expect(picker(page)).toHaveCount(0)
   await expect(chip(page, "project")).toBeFocused()
 })
+
+test("Enter in the picker keeps the repository that is chosen", async ({ page }) => {
+  await open(page)
+  await pills(page).filter({ hasText: "vector-hands" }).click()
+  await expect(chip(page, "project")).toHaveText("vector-hands")
+  await chip(page, "project").click()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(picker(page)).toHaveCount(0)
+  await expect(chip(page, "project")).toHaveText("vector-hands")
+})
+
+test("with no repository chosen Enter in the picker takes only a marked row", async ({ page }) => {
+  await open(page, { home: true })
+  await chip(page, "project").click()
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await page.waitForTimeout(300)
+  await expect(picker(page)).toBeVisible()
+  await expect(chip(page, "project")).toHaveText("Choose a repository")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(chip(page, "project")).toHaveText("vector")
+})
+
+test("a message that waited goes out as the chips showed it: speed, access, effort and terminal mode", async ({
+  page,
+}) => {
+  const sent = await open(page, { home: true })
+  const shells: string[] = []
+  await page.route(/\/session\/[^/]+\/shell(?:\?|$)/, (route) => {
+    shells.push(route.request().postData() ?? "")
+    return route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } })
+  })
+  const more = (name: string) =>
+    page.locator(`[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="${name}"]`)
+  await more("mode").click()
+  await page.getByRole("menuitemradio", { name: /Full access/ }).click()
+  await editor(page).click()
+  await page.keyboard.type("!")
+  await page.keyboard.type("git status")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => shells.length).toBe(1)
+  expect(shells[0]).toContain("git status")
+  expect(sent.prompts).toEqual([])
+  expect(sent.created).toEqual([`${HOME}/vector-codium`])
+  await expect(page.locator('[data-chip="mode"]')).toHaveText(/Full access/)
+})
+
+for (const noResearch of [false, true])
+  test(`a message that waited ${noResearch ? "stays in the box where Deep research cannot run" : "keeps Deep research"}`, async ({
+    page,
+  }) => {
+    const sent = await open(page, { home: true, noResearch })
+    await page.locator('[data-vxs-part="new-dock"] [data-component="vxs-chip"][data-chip="speed"]').click()
+    await page.getByRole("menuitemradio", { name: /^Deep research/ }).click()
+    await editor(page).click()
+    await page.keyboard.type("Explain the release script")
+    await page.keyboard.press("Enter")
+    await expect(picker(page).getByRole("combobox")).toBeFocused()
+    await page.keyboard.type("codium")
+    await page.keyboard.press("Enter")
+    if (!noResearch) {
+      await expect.poll(() => sent.prompts.length).toBe(1)
+      expect(sent.prompts[0]!.body).toContain('"agent":"research"')
+      return
+    }
+    await expect(toast(page).filter({ hasText: "Your message was not sent" })).toBeVisible()
+    await expect(editor(page)).toHaveText("Explain the release script")
+    expect(sent.prompts).toEqual([])
+  })
 
 test("Enter sends the first message and the draft becomes the session", async ({ page }) => {
   const sent = await open(page)
@@ -283,6 +364,49 @@ test("the first run shows the card, and every button in it leads somewhere", asy
   await expect(editor(page)).toBeVisible()
 })
 
+test("a sign-in that fails in the browser says why; an account without models leads to a key", async ({ page }) => {
+  await page.addInitScript(() => {
+    const listeners = new Set<(status: unknown) => void>()
+    const state = { now: { authenticated: false, pending: false } as unknown }
+    const change = (next: unknown) => {
+      state.now = next
+      listeners.forEach((listener) => listener(next))
+      return next
+    }
+    const account = {
+      status: async () => state.now,
+      start: async () => change({ authenticated: false, pending: true }),
+      cancel: async () => change({ authenticated: false, pending: false }),
+      onChange: (listener: (status: unknown) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+    Object.defineProperty(Object.prototype, "vectorAccount", {
+      configurable: true,
+      get() {
+        return this && this.platform === "web" && typeof this.openLink === "function" ? account : undefined
+      },
+      set(value) {
+        Object.defineProperty(this, "vectorAccount", { configurable: true, enumerable: true, writable: true, value })
+      },
+    })
+    Object.assign(window, { signInEnds: change })
+  })
+  const ends = (status: object) =>
+    page.evaluate((next) => (window as unknown as { signInEnds: (status: object) => void }).signInEnds(next), status)
+  await open(page, { first: true })
+  await step(page, 1).getByRole("button", { name: "Sign in to Vector" }).click()
+  await expect(step(page, 1)).toContainText("Finish signing in in your browser")
+  await ends({ authenticated: false, pending: false, error: "The link may have expired; start sign-in again." })
+  await expect(step(page, 1)).toContainText("The link may have expired; start sign-in again.")
+  await expect(step(page, 1).getByRole("button").first()).toHaveText("Sign in to Vector")
+
+  await ends({ authenticated: true, pending: false, name: "You" })
+  await expect(step(page, 1)).toContainText("your account has no models to use here yet")
+  await expect(step(page, 1).getByRole("button")).toHaveText(["Use my own API key", "Models I host"])
+})
+
 test("with a model and a project the card offers the safe first task and puts it in the composer", async ({ page }) => {
   const sent = await open(page, { setup: true })
   await expect(card(page).getByText("2 of 3")).toBeVisible()
@@ -362,6 +486,40 @@ test("the branch menu switches the branch or starts in a new worktree", async ({
   await menu.getByRole("menuitemradio", { name: "scope-evidence" }).click()
   await expect.poll(() => switched).toEqual(["scope-evidence"])
   await expect(toast(page).filter({ hasText: "scope-evidence" })).toBeVisible()
+})
+
+test("a message waits for the branch that is being switched to, and stays when the switch fails", async ({ page }) => {
+  const sent = await open(page)
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  const asked: string[] = []
+  await page.route(/\/vcs\/switch(?:\?|$)/, async (route) => {
+    const turn = asked.push(route.request().postDataJSON().branch) - 1
+    await gates[turn]!.promise
+    const headers = { "access-control-allow-origin": "*" }
+    if (turn === 0) return route.fulfill({ status: 409, json: { name: "Conflict", data: { message: "No" } }, headers })
+    return route.fulfill({ json: { branch: "scope-evidence" }, headers })
+  })
+  const button = page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
+  await page.keyboard.type("Rename the sync helpers")
+  const pick = async () => {
+    await chip(page, "branch").click()
+    await page.getByRole("menu").getByRole("menuitemradio", { name: "scope-evidence" }).click()
+    await editor(page).click()
+    await page.keyboard.press("Enter")
+    await expect(button).toHaveAttribute("aria-busy", "true")
+  }
+  await pick()
+  gates[0]!.resolve()
+  await expect(button).toBeEnabled()
+  await page.waitForTimeout(300)
+  expect(sent.created).toEqual([])
+  await expect(editor(page)).toHaveText("Rename the sync helpers")
+  await pick()
+  await page.waitForTimeout(300)
+  expect(sent.created).toEqual([])
+  gates[1]!.resolve()
+  await expect.poll(() => sent.created).toEqual([`${HOME}/vector`])
+  expect(asked).toEqual(["scope-evidence", "scope-evidence"])
 })
 
 test("a draft that asks for a new worktree starts with it chosen", async ({ page }) => {
@@ -474,6 +632,28 @@ test("a draft moved to another repository during a failed start does not take th
   await editor(page).click()
   await page.keyboard.press("Enter")
   await expect.poll(() => sent.created).toEqual([`${HOME}/vector-codium`])
+})
+
+test("a draft whose worktree is gone says which one, and Local checkout can be picked", async ({ page }) => {
+  const draft = { type: "draft", draftID: "left-behind", server: "http://127.0.0.1:4096", directory: `${HOME}/vector` }
+  const sent = await open(
+    page,
+    {},
+    {
+      path: `/new-session?draftId=${draft.draftID}`,
+      storage: {
+        "vector.window.browser.dat:tabs": JSON.stringify([{ ...draft, worktree: `${HOME}/vector-worktrees/gone` }]),
+      },
+    },
+  )
+  await chip(page, "branch").click()
+  const place = (name: string) => page.getByRole("menu").getByRole("menuitemradio", { name })
+  await expect(place("gone")).toHaveAttribute("aria-checked", "true")
+  await place("Local checkout").click()
+  await editor(page).click()
+  await page.keyboard.type("Rename the sync helpers")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sent.created).toEqual([`${HOME}/vector`])
 })
 
 test("the choice of a new worktree is still there after another page", async ({ page }) => {

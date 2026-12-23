@@ -180,13 +180,42 @@ test("flag on: the session menu takes the keyboard and gives focus back", async 
   await expect(trigger).toBeFocused()
 })
 
+test("flag on: the branch search names the row Enter takes, and none before a key or a letter", async ({ page }) => {
+  // No agent works here, so the branches can be switched.
+  const idle = scenario()
+  await open(page, {
+    setup: {
+      ...idle,
+      setup: async (page, baseURL) => {
+        await idle.setup?.(page, baseURL)
+        await page.route(/\/session\/status(?:\?|$)/, (route) =>
+          route.fulfill({ json: {}, headers: { "access-control-allow-origin": "*" } }),
+        )
+      },
+    },
+  })
+  await page.locator('[data-vxs-part="branch-chip"]').click()
+  const dialog = page.getByRole("dialog", { name: "Switch branch" })
+  const field = dialog.getByRole("combobox")
+  const marked = dialog.locator("[data-active]")
+  await expect(field).toBeFocused()
+  await expect(field).not.toHaveAttribute("aria-activedescendant")
+  await expect(marked).toHaveCount(0)
+  for (const key of ["ArrowDown", "z"]) {
+    await page.keyboard.press(key)
+    await expect(marked).toHaveCount(1)
+    await expect(field).toHaveAttribute("aria-activedescendant", (await marked.getAttribute("id")) ?? "")
+  }
+  await expect(marked).toHaveText("Create branch")
+})
+
 test("flag on: the branch chip opens Switch branch with the search field focused", async ({ page }) => {
   await open(page)
   await page.locator('[data-vxs-part="branch-chip"]').click()
   const dialog = page.getByRole("dialog", { name: "Switch branch" })
   await expect(dialog).toBeVisible()
   expect((await box(page, "[data-vxs-branch-popover]")).width).toBe(300)
-  await expect(dialog.getByRole("searchbox")).toBeFocused()
+  await expect(dialog.getByRole("combobox")).toBeFocused()
   await expect(dialog.locator('[data-vxs-part="branch-row"][aria-current="true"]')).toHaveCount(1)
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)

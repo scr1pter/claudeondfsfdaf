@@ -135,7 +135,11 @@ export default function NewSessionPage() {
   const worktreeMade: NewSessionWorktreeMade = (directory, from) => {
     if (!from.draft) return chooseWorktree(directory)
     const place = { server: from.draft.server, directory: from.directory }
-    if (sameRepository(draftTab(from.draft.id), place)) chooseWorktree(directory, from.draft.id)
+    const tab = draftTab(from.draft.id)
+    // A choice made while the send was under way is newer than what came of it.
+    if (!sameRepository(tab, place) || (store.worktree[from.draft.id] ?? tab?.worktree) !== "create") return
+    setStore("worktree", from.draft.id, directory)
+    tabs.updateDraft(from.draft.id, { worktree: directory }, place)
   }
 
   // Today's composer block. The Signature screen (seam 8) shares all of the state above and builds its own chips.

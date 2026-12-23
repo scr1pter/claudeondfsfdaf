@@ -21,6 +21,8 @@ export type NewSessionOptions = ScenarioOptions & {
   home?: boolean
   /** The engine answers nothing about its health. */
   offline?: boolean
+  /** The engine has no research agent in vector-codium, so Deep research cannot run there. */
+  noResearch?: boolean
   /** The open project has a very long name, and five more follow it. */
   long?: boolean
 }
@@ -128,6 +130,12 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
         await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       }
+      if (options.noResearch)
+        await page.route(/\/agent(?:\?|$)/, (route) =>
+          data(route) && folder(route)?.endsWith("vector-codium")
+            ? json(route, [{ name: "build", mode: "primary" }])
+            : route.fallback(),
+        )
       if (options.offline)
         await page.route(/\/global\/health(?:\?|$)/, (route) => (data(route) ? json(route, {}, 503) : route.fallback()))
     },

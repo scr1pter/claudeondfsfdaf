@@ -101,6 +101,7 @@ import { PromptDragOverlay } from "./prompt-input/drag-overlay"
 import { FreeModelStart } from "./prompt-input/free-model-start"
 import { promptPlaceholder } from "./prompt-input/placeholder"
 import { createPromptInputTransientState } from "./prompt-input/transient-state"
+import { keepSettings, restoreSettings, type KeptSettings } from "@/signature/composer/kept-settings"
 import { createComposerMode, createEffort, createSendState, createSpeed } from "./prompt-input/chip-state"
 import { useSignature } from "@/signature/flag"
 import { openDoor } from "@/signature/frame/doors"
@@ -279,7 +280,11 @@ export interface PromptInputProps {
    * Signature, New session: what a message still needs before it can go out. Send says so and opens it instead of
    * sending. `folder` means no project is chosen yet, so there are no files to mention either.
    */
-  needs?: { tip: string; open: () => void; folder?: boolean }
+  needs?: { tip: string; open: (settings: KeptSettings) => void; folder?: boolean }
+  /** What the chips showed when the message that `autoSubmit` sends was held. It goes out only with all of it back. */
+  autoSettings?: KeptSettings
+  /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
+  before?: () => Promise<boolean> | undefined
   /**
    * A prompt handed to this composer to send as soon as models and agents have
    * loaded. It is sent only while the composer still holds exactly this text;
@@ -2017,12 +2022,41 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       },
     })
   const { abort } = submission
-  const sending = () => submission.sending?.() === true
+  // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
+  const [waitingFirst, setWaitingFirst] = createSignal(false)
+  const sending = () => waitingFirst() || submission.sending?.() === true
+  const chips = {
+    controls: () => props.controls,
+    shell: () => store.mode === "shell",
+    setShell: (shell: boolean) => setStore("mode", shell ? "shell" : "normal"),
+    access,
+    speed,
+    depth: researchDepth,
+    setDepth: setResearchDepth,
+    scope: researchScope,
+    setScope: setResearchScope,
+  }
+  const composerGone = { value: false }
+  onCleanup(() => (composerGone.value = true))
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
     const needs = props.needs
+    const before = needs ? undefined : props.before?.()
+    if (before) {
+      event.preventDefault()
+      if (send.blank() || waitingFirst()) return
+      const target = prompt.capture()
+      setWaitingFirst(true)
+      return before
+        .then((done) => {
+          // Another draft or repository is open by now: the message stays in the box it was written in.
+          if (!done || composerGone.value || prompt.capture() !== target) return
+          return submission.handleSubmit(event, options)
+        })
+        .finally(() => setWaitingFirst(false))
+    }
     if (!needs) return submission.handleSubmit(event, options)
     event.preventDefault()
-    if (!send.blank()) needs.open()
+    if (!send.blank()) needs.open(keepSettings(chips))
   }
 
   // A prompt another surface handed over to send (Fix this deploy, for example)
@@ -2036,8 +2070,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     // Wait for the default model to be chosen, unless there is none to choose.
     const selection = props.controls.model.selection
     if (!selection.current() && selection.list().length > 0) return
+    const kept = props.autoSettings
     untrack(() => {
       props.onAutoSubmit?.()
+      if (kept) {
+        void restoreSettings(chips, kept).then((restored) => {
+          if (composerGone.value || send.blank()) return
+          if (restored) return void sendDraft(new Event("submit"))
+          showToast({ title: language.t("vxs.new.waiting.title"), description: language.t("vxs.new.waiting.detail") })
+        })
+        return
+      }
       // A composer the user changed since keeps what they wrote, and an empty
       // one is never submitted, since that would stop a running turn.
       if (text === true ? send.blank() : !holdsHandoff(prompt.current(), text)) return

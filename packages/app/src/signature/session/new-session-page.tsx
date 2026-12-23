@@ -27,7 +27,9 @@ import { ONBOARDING_UPDATED_EVENT, readOnboardingFlags } from "@/features/onboar
 import { displayName } from "@/pages/layout/helpers"
 import { composerTakes, handoffPrompt } from "@/utils/composer-handoff"
 import { showToast } from "@/utils/toast"
-import { BranchChip, HostChip, homePath, ProjectPickerChip, StartFromRows, useHostName } from "../composer/where-chips"
+import { BranchChip, HostChip, ProjectPickerChip, StartFromRows, useHostName } from "../composer/where-chips"
+import { homePath } from "../composer/home-path"
+import type { KeptSettings } from "../composer/kept-settings"
 import { withFirstEffort } from "./first-effort"
 import { SignatureNewSession } from "./new-session"
 import { missing, setupSteps, showsSetup } from "./new-session-model"
@@ -37,7 +39,7 @@ import { createStartFrom } from "./start-from"
 
 // The draft whose message waits for a project: Send opened the picker, and the message goes out once one is chosen
 // (concept 4.7). It is kept here because choosing a project opens the draft again, in that project.
-const waiting = { draft: undefined as string | undefined }
+const waiting = { draft: undefined as string | undefined, settings: undefined as KeptSettings | undefined }
 
 export function SignatureNewSessionPage(props: {
   controls: PromptInputControls
@@ -122,9 +124,11 @@ export function SignatureNewSessionPage(props: {
     },
   }
   const [chosen, setChosen] = createSignal(false)
+  const [settings, setSettings] = createSignal<KeptSettings>()
   createEffect(() => {
     if (!project() || !waiting.draft || waiting.draft !== search.draftId) return
     waiting.draft = undefined
+    setSettings(() => waiting.settings)
     setChosen(true)
   })
 
@@ -189,9 +193,10 @@ export function SignatureNewSessionPage(props: {
       return {
         folder: true,
         tip: language.t("vxs.new.need.project"),
-        open: () => {
+        open: (kept: KeptSettings) => {
           props.projects.setOpen(true)
           waiting.draft = search.draftId
+          waiting.settings = kept
         },
       }
     if (need === "server") return { tip: language.t("vxs.new.offline.title"), open: () => offline()?.onReconnect() }
@@ -206,6 +211,7 @@ export function SignatureNewSessionPage(props: {
     directory: () => (["main", "create"].includes(props.worktree) ? props.root : props.worktree),
     branch: () => props.branch,
     worktrees: () => sync().project?.sandboxes ?? [],
+    root: () => props.root,
   })
 
   const setup = createMemo(() => showsSetup(flags))
@@ -241,6 +247,7 @@ export function SignatureNewSessionPage(props: {
             model: sync().data.provider_loaded && local.model.list().length > 0,
             project: !!project(),
           })}
+          modelsRead={sync().data.provider_loaded && !props.controls.model.loading}
           project={folder()}
           host={host()}
           onOwnKey={() => void connect()}
@@ -264,7 +271,12 @@ export function SignatureNewSessionPage(props: {
           onNewSessionWorktreeMade={props.onWorktreeMade}
           onSubmit={() => comments.clear()}
           autoSubmit={props.autoSubmit}
-          onAutoSubmit={() => props.onAutoSubmit(undefined)}
+          autoSettings={settings()}
+          before={start().switching}
+          onAutoSubmit={() => {
+            setSettings(undefined)
+            props.onAutoSubmit(undefined)
+          }}
           connect={() => void connect()}
           needs={needs()}
           where={

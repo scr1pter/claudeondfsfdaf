@@ -14,7 +14,8 @@ export type AccountUsage = { left?: number; at: number; ends: boolean; notice?: 
 export type AccountRow =
   /** No account bridge (a web build): a plain line of text. */
   | { kind: "workspace" }
-  | { kind: "signed-out"; pending: boolean }
+  /** `error` is why the last sign-in did not finish, in the desktop's words. */
+  | { kind: "signed-out"; pending: boolean; error?: string }
   | {
       kind: "account"
       name: string
@@ -38,7 +39,12 @@ export function accountRow(input: {
 }): AccountRow {
   if (!input.bridge) return { kind: "workspace" }
   const chip = accountChip(input.status, input.codium)
-  if (!input.status.authenticated || !chip.label) return { kind: "signed-out", pending: input.status.pending }
+  if (!input.status.authenticated || !chip.label)
+    return {
+      kind: "signed-out",
+      pending: input.status.pending,
+      ...(input.status.error && !input.status.pending ? { error: input.status.error } : {}),
+    }
   return {
     kind: "account",
     name: chip.label,

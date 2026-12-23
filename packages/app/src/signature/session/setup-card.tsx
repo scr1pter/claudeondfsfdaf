@@ -15,6 +15,8 @@ import type { setupSteps } from "./new-session-model"
 
 export function SetupCard(props: {
   steps: ReturnType<typeof setupSteps>
+  /** The models have been read, so an account without one is known to have none. */
+  modelsRead: boolean
   /** The chosen project, "vector · ~/code/vector". */
   project?: string
   /** The computer the folder is picked on, as the sentence has it: "this Mac". */
@@ -33,6 +35,12 @@ export function SetupCard(props: {
     const row = account()
     return props.steps.model !== "done" && row.kind === "signed-out" && row.pending
   })
+  const failure = () => {
+    const row = account()
+    return row.kind === "signed-out" ? row.error : undefined
+  }
+  // Signed in, and still nothing to send a message to: signing in again would not help, a key does.
+  const none = () => props.steps.model !== "done" && props.modelsRead && account().kind === "account"
   let card: HTMLElement | undefined
 
   // A step's buttons leave with it; the keyboard goes on to the next one instead of back to the top of the window.
@@ -63,7 +71,8 @@ export function SetupCard(props: {
       })
     void platform.vectorAccount
       .start()
-      .then((status) => status.error && failed(status.error))
+      // The card says why itself; a status without a listener's news would leave the click without an answer.
+      .then((status) => status.error && !failure() && failed(status.error))
       .catch(() => failed())
   }
 
@@ -90,6 +99,8 @@ export function SetupCard(props: {
             <Switch fallback={language.t("vxs.new.setup.model.detail")}>
               <Match when={props.steps.model === "done"}>{model()}</Match>
               <Match when={signing()}>{language.t("vxs.new.setup.model.signing")}</Match>
+              <Match when={none()}>{language.t("vxs.new.setup.model.none")}</Match>
+              <Match when={failure()}>{(message) => <span data-slot="error">{message()}</span>}</Match>
             </Switch>
           }
         >
@@ -105,10 +116,17 @@ export function SetupCard(props: {
               </VxsButton>
             </Match>
             <Match when={props.steps.model !== "done"}>
-              <VxsButton kind="primary" size={24} data-action="setup-sign-in" onClick={signIn}>
-                {language.t("vxs.new.setup.model.signIn")}
-              </VxsButton>
-              <VxsButton kind="ghost" size={24} data-action="setup-own-key" onClick={() => props.onOwnKey()}>
+              <Show when={!none()}>
+                <VxsButton kind="primary" size={24} data-action="setup-sign-in" onClick={signIn}>
+                  {language.t("vxs.new.setup.model.signIn")}
+                </VxsButton>
+              </Show>
+              <VxsButton
+                kind={none() ? "primary" : "ghost"}
+                size={24}
+                data-action="setup-own-key"
+                onClick={() => props.onOwnKey()}
+              >
                 {language.t("vxs.new.setup.model.ownKey")}
               </VxsButton>
               <VxsButton kind="ghost" size={24} data-action="setup-host" onClick={() => props.onHost()}>
