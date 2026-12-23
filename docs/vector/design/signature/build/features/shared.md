@@ -100,18 +100,6 @@ The order says who goes first when both are open. **It is not a wait:** each ste
 | `packages/engine/src/tool/registry.ts`, `packages/engine/src/agent/agent.ts` | append only: U44.3, U44.4, U46C |
 | `packages/app/src/features/research/report-card.tsx` | U33.4 only |
 
-## 7. Where these documents say more than units.md
-
-These documents read the code later than units.md did. For their own units, their file lists and tips are the ones to build from; the lead updates units.md.
-
-- **U44:** the plan comes from two small engine tools, not from the todo list, which has no ids, files or details.
-- **U45:** the project list needs one engine route (U45.4). Without it, only "This session" is offered.
-- **U46:** driving uses its own ordinary ask, not the Hands gate. Touch needs a Swift runner (U46B.1, U46B.5).
-- **U47B:** a journal in desktop main, not an engine endpoint.
-- **U43B:** the first-run dialog is a normal dialog, not an overlay file.
-- **Shared order:** `hosted-composer.tsx` takes U49 and U43A before U32, because U32 waits for U19 and U38B.
-- **Size:** these units hold more work than PLAN.md's sizes. Give their steps to several helpers.
-
-## 8. The owner's decisions of Dec 22
+## 7. The owner's decisions of Dec 22
 
 The sidebar starts at 383 px, every screen must work from 228 to 460, and a running session shows once. Boards that still draw 264 are being changed, so **the `--region` numbers in these documents were measured at 264**: read the pane's position again after a board changes. Nothing here builds sidebar parts.

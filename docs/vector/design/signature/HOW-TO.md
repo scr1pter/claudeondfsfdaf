@@ -51,7 +51,8 @@ gh pr create --draft --base redesign --title "[U18] Changes panel states" --body
 3. **One writer per file.** Edit only the files your unit owns. Shared files and their order are at the end of build/units.md. Need a change in `signature/{frame,sidebar,header,composer,registry}`? Ask the lead first (below).
 4. Every visible word goes in `packages/app/src/signature/i18n/<area>.ts`, in plain, short, sentence-case English.
 5. Never edit old CSS: `index.css`, `vector-premium.css`, `product-suite.css`, `packages/ui/src/{components,v2,theme}`. Every selector you write starts with `html[data-shell="signature"]`.
-6. Commit and push at least every two hours. Unpushed work does not exist.
+6. When you rebuild a control, keep today's `data-` attributes and accessible names. That keeps most of the existing browser tests working.
+7. Commit and push at least every two hours. Unpushed work does not exist.
 
 ## Prove it
 
