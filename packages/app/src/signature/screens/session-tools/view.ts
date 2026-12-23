@@ -50,6 +50,8 @@ export type CodeEditorView = {
   loaded: boolean
   error?: string
   draft: string
+  /** Not a text file. */
+  readOnly: boolean
   /** The selected file's diff in this session. */
   patch?: string
   unsaved: (path: string) => boolean

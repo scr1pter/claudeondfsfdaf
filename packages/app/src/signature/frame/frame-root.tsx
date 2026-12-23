@@ -58,7 +58,7 @@ export function SignatureFrame() {
   const language = useLanguage()
 
   // The toast region sits over the stage (recipes/toast.css reads --vxs-toast-left).
-  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${sidebar.column()}px`))
+  createEffect(() => document.documentElement.style.setProperty("--vxs-toast-left", `${document.documentElement.dataset.vxsSurface ? 0 : sidebar.column()}px`))
   onCleanup(() => document.documentElement.style.removeProperty("--vxs-toast-left"))
 
   return (

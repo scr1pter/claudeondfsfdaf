@@ -52,6 +52,7 @@ describe("browser permission rules", () => {
     expect(newSitesPatch({ browser_external: "ask", browser_interact: { "*": "ask" } }, "read")).toEqual({
       browser_external: "allow",
       browser_interact: { "*": "deny" },
+      "browser:read": { "*": "allow" },
     })
     expect(sitesWritable({ browser_external: "ask" })).toBe(false)
     expect(newSites({ browser_external: "allow", browser_interact: "deny" })).toBe("read")
@@ -87,5 +88,31 @@ describe("browser permission rules", () => {
     }
     expect(sites(rules).map((site) => site.host)).toEqual(["a.example"])
     expect(removable(rules)).toBe(false)
+  })
+
+  test("only Read only writes browser:read, and the other choices take it back", () => {
+    expect(newSitesPatch({}, "block")).not.toHaveProperty(["browser:read"])
+    expect(sitePatch({}, "https://a.example", "blocked")).not.toHaveProperty(["browser:read"])
+    expect(sitePatch({}, "https://a.example", "read")["browser:read"]).toEqual({
+      "*": "deny",
+      "https://a.example": "allow",
+    })
+    const read = { "browser:read": { "*": "allow" } }
+    expect(newSitesPatch(read, "ask")["browser:read"]).toEqual({ "*": "deny" })
+    expect(sitePatch(read, "https://a.example", "use")["browser:read"]).toEqual({ "https://a.example": "deny" })
+  })
+
+  test("Read only for new sites lets no listed site be read that could not be before", () => {
+    const rules = { browser_external: { "*": "ask", "https://a.example": "ask" }, browser_interact: { "*": "deny" } }
+    expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", "https://a.example": "deny" })
+  })
+
+  test("an allow for everything does not count as a rule that lets a listed site be read", () => {
+    const rules = {
+      "*": "allow",
+      browser_external: { "*": "ask", "https://a.example": "allow" },
+      browser_interact: { "*": "ask", "https://a.example": "deny" },
+    }
+    expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", "https://a.example": "deny" })
   })
 })
