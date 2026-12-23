@@ -63,7 +63,7 @@ export type SelectV2Props<T> = Omit<
   overlayZIndex?: number
   /** Keep a dialog-hosted popup inside that dialog's focus and accessibility boundary. */
   portalMount?: HTMLElement
-  /** Where the listbox is portalled. Inside a dialog, pass its content so the list opens above the dialog's layer. */
+  /** Where the listbox is portalled: the content of the dialog that holds the select, or the body outside a dialog. */
   mount?: HTMLElement
 }
 
@@ -125,6 +125,7 @@ export function SelectV2<T>(props: SelectV2Props<T>) {
   onCleanup(stop)
 
   const grouped = createMemo(() => groupOptions(local.options, local.groupBy))
+  let trigger: HTMLDivElement | undefined
 
   return (
     <Kobalte<T, { category: string; options: T[] }>
@@ -182,6 +183,7 @@ export function SelectV2<T>(props: SelectV2Props<T>) {
       }}
     >
       <Kobalte.Trigger
+        ref={trigger}
         as="div"
         data-component="select-v2"
         data-appearance={local.appearance ?? "base"}
@@ -207,7 +209,16 @@ export function SelectV2<T>(props: SelectV2Props<T>) {
           <ChevronDown />
         </span>
       </Kobalte.Trigger>
-      <Kobalte.Portal mount={local.portalMount ?? local.mount}>
+      {/* A modal dialog takes the focus back from a list portalled to the body, which closes it, and marks it
+          aria-hidden under its own layer, so a list opened in a dialog goes into that dialog's content. */}
+      <Kobalte.Portal
+        mount={
+          local.portalMount ??
+          local.mount ??
+          trigger?.closest<HTMLElement>('[data-slot="dialog-content"]') ??
+          undefined
+        }
+      >
         <Kobalte.Content
           data-component="menu-v2-content"
           data-slot="select-v2-content"
