@@ -782,6 +782,9 @@ test.describe("Send feedback", () => {
 })
 
 test.describe("release notes", () => {
+  const seenVersion = (page: Page) =>
+    page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").version, NOTES_KEY)
+
   test("open after an update, page by mouse and arrows, and show once", async ({ page }) => {
     await open(page, { notes: NOTES })
     const dialog = notes(page)
@@ -815,16 +818,25 @@ test.describe("release notes", () => {
     await open(page, { notes: NOTES, answer: gate.promise })
     await fromHelp(page, "Send feedback")
     await feedback(page).getByRole("textbox", { name: "Bug report" }).fill("Half a report")
+    const answered = page.waitForResponse("https://vectordev.ai/changelog.json")
     gate.resolve()
-    // The version is marked as seen at the moment the notes open.
-    await expect
-      .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").version, NOTES_KEY))
-      .not.toBe("0.0.1")
+    await answered
+    await wait(page)
     await expect(notes(page)).toHaveCount(0)
+    // Not shown yet, so not read: a window closed now has them again the next time.
+    expect(await seenVersion(page)).toBe("0.0.1")
     await expect(feedback(page).getByRole("textbox", { name: "Bug report" })).toHaveValue("Half a report")
     await feedback(page).getByRole("button", { name: "Cancel" }).click()
     await expect(notes(page)).toBeVisible()
     await expect(notes(page).getByRole("button", { name: "Next" })).toBeFocused()
+    await expect.poll(() => seenVersion(page)).not.toBe("0.0.1")
+  })
+
+  test("a long word stays inside", async ({ page }) => {
+    const word = "x".repeat(200)
+    await open(page, { notes: [{ title: word, description: `See ${word}.` }] })
+    await expect(notes(page)).toContainText(word)
+    expect(await notes(page).locator('[data-part="text"]').evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
   })
 
   test("Don’t show these in the future is kept", async ({ page }) => {
@@ -849,8 +861,24 @@ test.describe("release notes", () => {
 })
 
 test.describe("restart to update", () => {
+  /** A web build has no updater. The app's platform object inherits this one, which installs nothing and counts. */
+  const updater = (page: Page) =>
+    page.addInitScript(() => {
+      const calls = { installs: 0 }
+      const state = { status: "ready", version: "2.0.1" }
+      const install = async () => void calls.installs++
+      Object.assign(window, { updaterCalls: calls })
+      Object.defineProperty(Object.prototype, "updater", {
+        value: { state: () => state, check: async () => state, install },
+        writable: true,
+        configurable: true,
+      })
+    })
+  const installs = (page: Page) =>
+    page.evaluate(() => (window as unknown as { updaterCalls: { installs: number } }).updaterCalls.installs)
+
   test("asks first while agents work; Later keeps them and the focus goes back", async ({ page }) => {
-    await open(page, { agents: 3 })
+    await open(page, { agents: 3, before: updater })
     const button = page.locator("[data-vector-update]")
     await button.click()
     const dialog = page.getByRole("alertdialog", { name: "Restart to update to Vector 2.0.1?" })
@@ -866,15 +894,21 @@ test.describe("restart to update", () => {
     await button.click()
     await press(page, "Tab")
     await expect(dialog.getByRole("button", { name: "Restart now" })).toBeFocused()
+    expect(await installs(page)).toBe(0)
     await page.keyboard.press("Enter")
     await expect(dialog).toHaveCount(0)
+    await expect.poll(() => installs(page)).toBe(1)
+    await wait(page)
+    expect(await installs(page)).toBe(1)
   })
 
-  test("asks nothing with no agent at work", async ({ page }) => {
-    await open(page, { agents: 0 })
+  test("asks nothing with no agent at work: it restarts at once", async ({ page }) => {
+    await open(page, { agents: 0, before: updater })
     await page.locator("[data-vector-update]").click()
+    await expect.poll(() => installs(page)).toBe(1)
     await wait(page)
     await expect(update(page)).toHaveCount(0)
+    expect(await installs(page)).toBe(1)
   })
 })
 

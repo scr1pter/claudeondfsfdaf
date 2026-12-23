@@ -2,11 +2,12 @@
 // and opens this; a page per note, "Don’t show these in the future" and the reports an update fixed are today's.
 //
 // The notes arrive whenever the website has answered, so they wait for whatever is open by then: a report half
-// written, the quick tour, one of today's dialogs. That is why opening them closes no other overlay.
+// written, the quick tour, one of today's dialogs. That is why opening them closes no other overlay, and why they count
+// as read only once they show: a window closed before that shows them the next time.
 import { Dialog } from "@kobalte/core/dialog"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { createSignal, For, Show } from "solid-js"
+import { createEffect, createSignal, For, Show } from "solid-js"
 import type { Highlight } from "@/components/dialog-release-notes"
 import { usePlatform } from "@/context/platform"
 import { useSettings } from "@/context/settings"
@@ -18,7 +19,7 @@ import { BoardDialog } from "../screens/dialogs/board-dialog"
 import { shortVersion } from "../screens/release-notes/marks"
 import { ReleasePicture } from "../screens/release-notes/picture"
 
-function ReleaseNotes(props: OverlayProps<{ highlights: Highlight[] }>) {
+function ReleaseNotes(props: OverlayProps<{ highlights: Highlight[]; onShow?: () => void }>) {
   const ctx = useFrameContext()
   const platform = usePlatform()
   const settings = useSettings()
@@ -28,6 +29,10 @@ function ReleaseNotes(props: OverlayProps<{ highlights: Highlight[] }>) {
   let primary: HTMLButtonElement | undefined
   const last = () => index() >= props.highlights.length - 1
   const version = () => signatureSample().settings?.version ?? platform.version
+
+  createEffect(() => {
+    if (alone()) props.onShow?.()
+  })
 
   const next = () => {
     if (!last()) setIndex(index() + 1)

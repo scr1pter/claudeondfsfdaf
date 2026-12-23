@@ -189,6 +189,7 @@ html[data-shell="signature"] [data-vxs-dialog="release-notes"] > [data-part="tex
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-wrap: anywhere;
   padding: 16px 16px 4px;
 }
 
