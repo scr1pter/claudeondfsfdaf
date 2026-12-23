@@ -12,6 +12,9 @@ import type {
   AppSkillsData,
   AppSkillsErrors,
   AppSkillsResponses,
+  ArtifactListData,
+  ArtifactListErrors,
+  ArtifactListResponses,
   AuthExistsData,
   AuthExistsErrors,
   AuthExistsResponses,
@@ -2068,6 +2071,20 @@ export class Event extends HeyApiClient {
   public subscribe<ThrowOnError extends boolean = false>(options?: Options<EventSubscribeData, ThrowOnError>) {
     return (options?.client ?? this.client).sse.get<EventSubscribeResponses, EventSubscribeErrors, ThrowOnError>({
       url: "/event",
+      ...options,
+    })
+  }
+}
+
+export class Artifact extends HeyApiClient {
+  /**
+   * List artifacts
+   *
+   * List the pages, documents, diagrams, reports and screenshots made in one session, or in the most recently updated sessions of this directory. Never carries file contents or images.
+   */
+  public list<ThrowOnError extends boolean = false>(options?: Options<ArtifactListData, ThrowOnError>) {
+    return (options?.client ?? this.client).get<ArtifactListResponses, ArtifactListErrors, ThrowOnError>({
+      url: "/artifact",
       ...options,
     })
   }
@@ -6442,6 +6459,11 @@ export class VectorClient extends HeyApiClient {
   private _event?: Event
   get event(): Event {
     return (this._event ??= new Event({ client: this.client }))
+  }
+
+  private _artifact?: Artifact
+  get artifact(): Artifact {
+    return (this._artifact ??= new Artifact({ client: this.client }))
   }
 
   private _computer?: Computer
