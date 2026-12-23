@@ -153,15 +153,24 @@ describe("Codium pricing", () => {
       expect(visible.includes("Everything in Pro, plus:")).toBe(index >= 2)
     }
     const row = (name: string) => html.match(new RegExp(`<th scope="row">${name}</th>(.*?)</tr>`))![1]!
-    for (const name of PLANNED_EVERYDAY) expect(row(name).match(/>Included</g)).toHaveLength(4)
+    for (const name of PLANNED_EVERYDAY) expect(row(name).match(/>Planned</g)).toHaveLength(4)
     for (const name of PLANNED_PREMIUM) {
-      expect(row(name).match(/>Included</g)).toHaveLength(2)
+      expect(row(name).match(/>Planned</g)).toHaveLength(2)
       expect(row(name).match(/>Not included</g)).toHaveLength(2)
     }
     expect(text(html)).toContain("Each model joins once it has a zero-data-retention endpoint.")
     // The server's own list replaces the planned one completely.
     expect(html).toContain("GPT Terra")
     expect(render(full)).not.toMatch(new RegExp([...PLANNED_EVERYDAY, ...PLANNED_PREMIUM].join("|")))
+  })
+
+  test("a plan without a model says so once the server lists models for other plans", () => {
+    const only = cards(render({ ...full, models: [{ ...models[0]!, plans: ["vector-200"] }] }))
+    for (const card of only.slice(0, 3)) {
+      expect(text(card)).toContain("Models No models listed for this plan yet")
+      expect(card).not.toMatch(/<ul[^>]*><\/ul>/)
+    }
+    expect(text(only[3]!)).toContain("Models Basic coder")
   })
 
   test("every plan states its cloud computer hours, from the plan limits, as Coming until the server lists them", () => {
@@ -175,6 +184,14 @@ describe("Codium pricing", () => {
       if (hosted) expect(listed).toContain(`${hosted.hours} hours a month, jobs up to`)
     }
     expect(text(render(empty))).toContain("Hours a month — Not included — Not included 20 hours 60 hours")
+    expect(text(render(empty))).toContain(
+      "Max gets 20 hours a month and Ultra gets 60, on a computer Vector runs for you, once cloud computers open.",
+    )
+    // The table and the answer follow the listing.
+    expect(render(full)).not.toContain('<th scope="row">Hours a month</th>')
+    expect(text(render(full))).toContain(
+      "Max gets 20 hours a month and Ultra gets 60, on a computer Vector runs for you.",
+    )
   })
 
   test("cards keep tagline, usage, headlines, models, Coming and limits in that order", () => {
@@ -228,7 +245,6 @@ describe("Codium pricing", () => {
       "Usage",
       "Headline perks",
       "Models",
-      "Cloud computer",
       "Typical tasks a month",
       "Limits",
       "Coming",

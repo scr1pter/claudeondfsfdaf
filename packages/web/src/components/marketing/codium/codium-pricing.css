@@ -406,6 +406,12 @@ body:has(.cx-page) {
   color: var(--cx-accent);
 }
 
+@media (forced-colors: active) {
+  .cx-tick {
+    color: CanvasText;
+  }
+}
+
 .cx-footnote {
   margin-top: auto;
   padding-top: var(--cx-v);
