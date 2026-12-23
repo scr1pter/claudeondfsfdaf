@@ -133,6 +133,7 @@ export type OpsAPI = {
 }
 
 import type { HostedActionResult, HostedResult } from "../main/hosted-client"
+import type { HostedPaneState, PaneBounds } from "../main/hosted-pane"
 export type { HostedActionResult, HostedResult } from "../main/hosted-client"
 
 /**
@@ -144,6 +145,13 @@ export type HostedAPI = {
   liveView: (input: { id: string; mode: "view" | "control" }) => Promise<HostedActionResult>
   files: (input: { id: string }) => Promise<HostedActionResult>
   open: (input: { kind: "pull-request" | "recording"; url: string }) => Promise<HostedActionResult>
+  /** The live view over the Cloud computer pane (U49): the app gives a run and a rectangle, and hears its phase. */
+  pane: {
+    open: (input: { id: string; mode: "view" | "control"; bounds: PaneBounds }) => Promise<HostedActionResult>
+    place: (input: { id: string; bounds: PaneBounds; visible: boolean }) => void
+    close: (id: string) => void
+    onChange: (callback: (state: HostedPaneState) => void) => () => void
+  }
 }
 
 /** Brain Vault on this computer (WP A45): Settings → Memory → Backup. The vault key stays in the main process. */

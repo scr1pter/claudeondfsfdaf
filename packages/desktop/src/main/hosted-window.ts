@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from "electron"
+import { app, BrowserWindow, WebContentsView, type WebContents } from "electron"
 import { egressFilter, type Step } from "./egress-filter"
 import {
   liveViewStep,
@@ -7,6 +7,7 @@ import {
   liveViewWindowOptions,
   type LiveViewTarget,
 } from "./hosted-client"
+import { createHostedPanes } from "./hosted-pane"
 import { write as writeLog } from "./logging"
 
 // The cloud computer's live view window (WP A56): Electron's half of hosted-client.ts. One window per session; asking
@@ -14,6 +15,7 @@ import { write as writeLog } from "./logging"
 // window shows only the computer's own viewer page: every request to anywhere else is cancelled before it leaves
 // (liveViewStep), new windows and downloads are refused, every permission is denied, and its in-memory session is
 // cleared when it closes. Under Vector Local the window's requests are the `cloud-computer` source, which is blocked.
+// The Cloud computer pane (hosted-pane.ts) shows the same page beside the chat, under the same rules (hardenLiveView).
 
 const windows = new Map<string, BrowserWindow>()
 const owned = new WeakSet<BrowserWindow>()
@@ -40,29 +42,8 @@ export function openLiveViewWindow(input: LiveViewTarget, parent?: BrowserWindow
   })
   owned.add(window)
   windows.set(target.session, window)
-  const contents = window.webContents
-  const view = contents.session
-  const keep = (url: string) => {
-    const allowed = liveViewStep(url, target.origin) === "load"
-    if (!allowed) writeLog("hosted", "kept a request out of the live view window", { origin: URL.parse(url)?.origin }, "warn")
-    return allowed
-  }
-  view.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  view.setPermissionCheckHandler(() => false)
-  const unregister = egressFilter.register(view, liveViewRequests(target.origin), { kind: "cloud-computer" })
-  contents.on("will-navigate", (event) => {
-    if (!keep(event.url)) event.preventDefault()
-  })
-  contents.on("will-redirect", (event) => {
-    if (!keep(event.url)) event.preventDefault()
-  })
-  contents.on("will-frame-navigate", (event) => {
-    if (!keep(event.url)) event.preventDefault()
-  })
-  contents.setWindowOpenHandler(() => ({ action: "deny" }))
-  view.on("will-download", (event) => event.preventDefault())
-  // The window's title stays Vector's, so it always says whose computer this is.
-  contents.on("page-title-updated", (event) => event.preventDefault())
+  const view = window.webContents.session
+  const unregister = hardenLiveView(window.webContents, target.origin)
   const show = () => {
     if (!window.isDestroyed() && !window.isVisible()) window.show()
   }
@@ -74,6 +55,53 @@ export function openLiveViewWindow(input: LiveViewTarget, parent?: BrowserWindow
     void view.clearStorageData().catch(() => undefined)
   })
   void window.loadURL(target.url).catch(() => undefined)
+}
+
+/**
+ * The rules for a page that shows the computer's screen, in its window or in the pane: it stays on the viewer's own
+ * origin, and gets no permission, new window, download or title of its own. `contents` must have a session no other
+ * page uses. Returns what takes the origin rule off that session again, for when the page is gone; the rest stays.
+ */
+export function hardenLiveView(contents: WebContents, origin: string) {
+  const view = contents.session
+  const keep = (url: string) => {
+    const allowed = liveViewStep(url, origin) === "load"
+    if (!allowed) writeLog("hosted", "kept a request out of the live view window", { origin: URL.parse(url)?.origin }, "warn")
+    return allowed
+  }
+  view.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  view.setPermissionCheckHandler(() => false)
+  const unregister = egressFilter.register(view, liveViewRequests(origin), { kind: "cloud-computer" })
+  contents.on("will-navigate", (event) => {
+    if (!keep(event.url)) event.preventDefault()
+  })
+  contents.on("will-redirect", (event) => {
+    if (!keep(event.url)) event.preventDefault()
+  })
+  contents.on("will-frame-navigate", (event) => {
+    if (!keep(event.url)) event.preventDefault()
+  })
+  contents.setWindowOpenHandler(() => ({ action: "deny" }))
+  // One listener for the session, whose later pages (the pane's next link) come here again.
+  view.removeListener("will-download", refuse)
+  view.on("will-download", refuse)
+  // The window's title stays Vector's, so it always says whose computer this is.
+  contents.on("page-title-updated", refuse)
+  return unregister
+}
+
+function refuse(event: { preventDefault(): void }) {
+  event.preventDefault()
+}
+
+/** The Cloud computer pane's screens on Electron. */
+export function hostedPanes() {
+  return createHostedPanes({
+    packaged: app.isPackaged,
+    create: (webPreferences) => new WebContentsView({ webPreferences }),
+    register: hardenLiveView,
+    changed: (owner, state) => owner.send("hosted-pane-changed", state),
+  })
 }
 
 /** The window's step on its session's requests: the viewer's own origin only (its page, script and socket). */
