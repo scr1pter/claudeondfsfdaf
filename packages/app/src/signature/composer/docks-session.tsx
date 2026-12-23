@@ -4,10 +4,12 @@
 // before a command, and the queue. The look is in docks-session.css.
 
 import {
+  createEffect,
   createSignal,
   createUniqueId,
   For,
   Match,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -15,6 +17,7 @@ import {
   type ComponentProps,
   type JSX,
 } from "solid-js"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
@@ -31,56 +34,69 @@ import { useLanguage } from "@/context/language"
 /** How long an ask stands before it can be answered: the wait an ask to use the computer has had all along. */
 const WAIT_MS = 700
 
-/** The buttons that answer an ask. An ask to use the computer has its own wait, and its Deny works at once. */
+/** The buttons that answer an ask. "Deny" for an ask to use the computer works at once, as it has all along. */
 const ANSWERS = {
-  question: '[data-slot="question-footer"] button',
+  // The second is a research plan's.
+  question: '[data-slot="question-footer"] button, [data-slot="actions"] button',
   permission: '[data-slot="actions"] button, [data-slot="permission-footer-actions"] button',
-  computer: undefined,
+  computer: '[data-slot="permission-footer-actions"] button:not(:first-child)',
 }
 
 /**
  * Around every ask, so that none is answered by accident. A click, an Enter or an Escape that was meant for something
- * else lands on whatever has just appeared under it, so an ask takes no answer for its first moment, or until Tab
- * says that the keyboard is meant for it. A key held down never answers, and a letter typed at an ask goes to the
- * message box. Each ask gets a guard of its own, so one that takes another's place starts to wait again.
+ * else lands on whatever has just appeared under it, so an ask takes no answer for its first moment. That moment
+ * starts again when the ask moves (the docks stand on the bottom edge, so when one below goes the ask slides under the
+ * pointer), when a question turns its page, and, for the keys, when the person comes back to the window. A key held
+ * down never answers, and a letter typed at an ask goes to the message box. Each ask has a guard of its own.
  */
-export function SignatureAsk(props: { kind: keyof typeof ANSWERS; children: JSX.Element }) {
+export function SignatureAsk(props: {
+  kind: keyof typeof ANSWERS
+  /** The page of a question: the next one's button stands where this one's was. */
+  page?: number
+  children: JSX.Element
+}) {
   const [armed, setArmed] = createSignal(false)
-  // Someone answering one ask keeps their place when another arrives.
-  const before = document.activeElement
   let root!: HTMLDivElement
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // When the person came back to the window: what they press right then was for the one they left.
+  let back = -WAIT_MS
   // The press under way began before the ask could be answered.
   let early = false
   let held = false
-  const timer = setTimeout(() => setArmed(true), WAIT_MS)
-  onCleanup(() => clearTimeout(timer))
+  let answer: HTMLButtonElement | undefined
+  let place: number[] | undefined
 
+  const wait = () => {
+    setArmed(false)
+    clearTimeout(timer)
+    timer = setTimeout(() => setArmed(true), WAIT_MS)
+  }
+  const settle = () => {
+    const rect = root.firstElementChild?.getBoundingClientRect()
+    if (!rect) return
+    const last = place
+    place = [rect.left, rect.right, rect.bottom]
+    if (last && place.some((edge, index) => Math.abs(edge - last[index]!) >= 1)) wait()
+  }
+  const keys = () => armed() && performance.now() - back >= WAIT_MS
   const editor = () =>
     root
       .closest('[data-component="session-composer-region"]')
       ?.querySelector<HTMLElement>('[data-component="prompt-input"]')
-  const answers = (event: Event) => {
-    const selector = ANSWERS[props.kind]
-    return !!selector && event.target instanceof Element && !!event.target.closest(selector)
-  }
+  const answers = (event: Event) => event.target instanceof Element && !!event.target.closest(ANSWERS[props.kind])
   const stop = (event: Event) => {
     event.preventDefault()
     event.stopPropagation()
   }
 
   const onKey = (event: KeyboardEvent) => {
-    if (event.isComposing) return
-    if (event.key === "Tab") {
-      setArmed(true)
-      return
-    }
     const mod = event.ctrlKey || event.metaKey
     // Escape dismisses a question and the shortcut sends it, wherever the focus is in the dock.
-    if (!armed() && (event.key === "Escape" || (mod && event.key === "Enter"))) return stop(event)
+    if (!keys() && (event.key === "Escape" || (mod && event.key === "Enter"))) return stop(event)
     if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) return
     const press = event.key === "Enter" || event.key === " "
     if (press && event.repeat) return stop(event)
-    if (press && answers(event)) early = !armed()
+    if (press && answers(event)) early = !keys()
     if (!press && event.key.length === 1 && !mod && !event.altKey) {
       editor()?.focus({ preventScroll: true })
       return
@@ -88,17 +104,25 @@ export function SignatureAsk(props: { kind: keyof typeof ANSWERS; children: JSX.
     // An ask to use the computer takes Enter as "allow" whatever has the focus. Here a button means what it says.
     if (props.kind !== "computer" || event.key !== "Enter" || !(event.target instanceof HTMLButtonElement)) return
     stop(event)
-    if (armed() && !mod && !event.altKey && !event.shiftKey) event.target.click()
+    if (keys() && !mod && !event.altKey && !event.shiftKey) event.target.click()
   }
   const onPress = (event: PointerEvent) => {
+    settle()
     if (answers(event)) early = !armed()
   }
   const onClick = (event: MouseEvent) => {
-    if (!answers(event) || (armed() && !early)) return
+    if (!(event.target instanceof Element) || !answers(event)) return
+    if (armed() && !early) {
+      answer = event.target.closest("button") ?? undefined
+      return
+    }
     early = false
     stop(event)
   }
 
+  wait()
+  createEffect(on(() => props.page, wait, { defer: true }))
+  makeEventListener(window, "focus", () => (back = performance.now()))
   onMount(() => {
     // Before anything inside hears of it, Solid's own handlers included.
     root.addEventListener("keydown", onKey, true)
@@ -106,17 +130,25 @@ export function SignatureAsk(props: { kind: keyof typeof ANSWERS; children: JSX.
     root.addEventListener("click", onClick, true)
     root.addEventListener("focusin", () => (held = true))
     root.addEventListener("focusout", (event) => {
-      // A pressed button that turns disabled drops the focus, and so does another window in front.
-      if (event.target instanceof HTMLButtonElement && event.target.disabled) return
-      if (document.hasFocus()) held = false
+      // A pressed button that turns disabled drops the focus: that is not the person leaving.
+      if (!(event.target instanceof HTMLButtonElement && event.target.disabled)) held = false
     })
-    if (!(before instanceof HTMLElement) || !before.closest("[data-vxs-ask]")) return
-    queueMicrotask(() => {
-      if (before.isConnected) before.focus({ preventScroll: true })
+    // Whatever moves the ask, one of the boxes it stands in changes its size.
+    const size = new ResizeObserver(settle)
+    for (let box = root.parentElement; box; box = box.parentElement) size.observe(box)
+    // An answer that could not be sent turns the buttons on again: the one that was pressed takes its focus back.
+    const failed = new MutationObserver(() => {
+      if (held && answer?.isConnected && !answer.disabled && document.activeElement === document.body) answer.focus()
+    })
+    failed.observe(root, { subtree: true, attributeFilter: ["disabled"] })
+    onCleanup(() => {
+      size.disconnect()
+      failed.disconnect()
     })
   })
   // Answered, the ask goes and the focus with it: the message box takes the focus back.
   onCleanup(() => {
+    clearTimeout(timer)
     const active = document.activeElement
     if (root.contains(active) || (held && (!active || active === document.body)))
       editor()?.focus({ preventScroll: true })
@@ -130,17 +162,25 @@ export function SignatureAsk(props: { kind: keyof typeof ANSWERS; children: JSX.
 }
 
 /** Someone with a draft in a field, inside a dialog or a menu, or answering another ask keeps the focus. */
-function focusFree() {
+export function focusFree() {
   const active = document.activeElement
   if (active?.closest('[role="dialog"], [role="menu"], [role="listbox"], [data-vxs-ask]')) return false
   if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return false
-  return !(active instanceof HTMLElement && active.isContentEditable && active.textContent?.trim())
+  if (!(active instanceof HTMLElement) || !active.isContentEditable) return true
+  // Attached files are a draft too.
+  return !active.textContent?.trim() && !active.closest('[data-vxs-composer="box"]')?.querySelector('[data-slot="attachments"]')
 }
 
 /** The round or square mark in front of an answer. */
-function Mark(props: { multi: boolean; picked: boolean }) {
+function Mark(props: { multi: boolean; picked: boolean; onClick?: (event: MouseEvent) => void }) {
   return (
-    <span data-slot="mark" data-type={props.multi ? "checkbox" : "radio"} data-picked={props.picked} aria-hidden="true">
+    <span
+      data-slot="mark"
+      data-type={props.multi ? "checkbox" : "radio"}
+      data-picked={props.picked}
+      aria-hidden="true"
+      onClick={props.onClick}
+    >
       <Show when={props.multi} fallback={<span data-slot="dot" />}>
         <svg
           width="10"
@@ -175,7 +215,7 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
   const placeholder = () => language.t("ui.question.custom.placeholder")
   let field: HTMLTextAreaElement | undefined
   return (
-    <SignatureAsk kind="question">
+    <SignatureAsk kind="question" page={store.tab}>
       <section
         ref={dock.setRoot}
         data-component="session-question-dock"
@@ -267,11 +307,12 @@ export function SignatureQuestionDock(props: ComponentProps<typeof SessionQuesti
               disabled={dock.sending()}
               onFocus={() => dock.onOptionFocus(dock.options().length)}
               onClick={() => {
-                dock.customToggle()
-                if (dock.on()) field?.focus()
+                dock.customOpen()
+                field?.focus()
               }}
             >
-              <Mark multi={dock.multi()} picked={dock.on()} />
+              {/* Its box takes the tick away again; the rest of the row opens what was typed. */}
+              <Mark multi={dock.multi()} picked={dock.on()} onClick={dock.toggleCustomMark} />
               <span data-slot="question-option-main">
                 <span data-slot="option-label">{language.t("ui.messagePart.option.typeOwnAnswer")}</span>
                 <Show when={!dock.on()}>
@@ -367,6 +408,15 @@ export function SignatureToolAsk(props: ComponentProps<typeof SessionPermissionD
   )
 }
 
+/** What the mark in front of a todo says, for those who do not see it. */
+const STATES = {
+  pending: "vxs.composer.todo.pending",
+  in_progress: "vxs.composer.todo.inProgress",
+  completed: "vxs.composer.todo.completed",
+  cancelled: "vxs.composer.todo.cancelled",
+} as const
+const isState = (status: string): status is keyof typeof STATES => status in STATES
+
 /** The agent's todo list: how far it is and what it is on, then the list, which the head opens and closes. */
 export function SignatureTodoDock(props: Omit<ComponentProps<typeof SessionTodoDock>, "dockProgress">) {
   const language = useLanguage()
@@ -412,7 +462,10 @@ export function SignatureTodoDock(props: Omit<ComponentProps<typeof SessionTodoD
                       <OrbitGlyph />
                     </Match>
                   </Switch>
-                  <span>{todo.content}</span>
+                  <span>
+                    {todo.content}
+                    <span data-slot="state">{language.t(STATES[isState(todo.status) ? todo.status : "pending"])}</span>
+                  </span>
                 </li>
               )}
             </For>

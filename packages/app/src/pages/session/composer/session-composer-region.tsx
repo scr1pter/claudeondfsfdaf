@@ -131,7 +131,16 @@ export function SessionComposerRegion(props: {
                   </Show>
                 }
               >
-                {(data) => <ResearchPlanCard request={request} data={data()} onSubmit={controller.onResponseSubmit} />}
+                {(data) => {
+                  const card = () => (
+                    <ResearchPlanCard request={request} data={data()} onSubmit={controller.onResponseSubmit} />
+                  )
+                  return (
+                    <Show when={signature()} fallback={card()}>
+                      <SignatureAsk kind="question">{card()}</SignatureAsk>
+                    </Show>
+                  )
+                }}
               </Show>
             </div>
           )}
@@ -145,7 +154,7 @@ export function SessionComposerRegion(props: {
               return controller.state.decide(response, requestID)
             }
             return (
-              // Under the Signature shell a command ask is the board's dock; every other ask keeps today's.
+              // Under the Signature shell a command ask is the board's dock; any other one is today's, in the same look.
               <Show
                 when={signature() && request().permission === "bash"}
                 fallback={

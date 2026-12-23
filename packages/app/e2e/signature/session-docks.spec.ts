@@ -6,7 +6,7 @@
 // its first moment, and one that takes another's place starts to wait again. `pressAtOnce` is that early press: it runs
 // in the page the moment the ask is there, so a slow machine cannot make it late.
 // Run: bunx playwright test e2e/signature/session-docks.spec.ts
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { Hands } from "@vectordevai/schema/hands"
 import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
@@ -30,13 +30,38 @@ const commandAsk: Ask = {
   metadata: {},
 }
 
+const handsAsk: Ask = {
+  permission: "computer_app",
+  patterns: ["app:macos:com.apple.notes"],
+  always: ["app:macos:com.apple.notes"],
+  metadata: {
+    action: "use_app",
+    level: "interact",
+    target: {
+      appName: "Notes",
+      appKey: "app:macos:com.apple.notes",
+      platform: "macos",
+      publisher: "Apple Inc.",
+      teamId: "APPLE12345",
+      verified: true,
+      category: "office",
+    },
+    canAlways: true,
+    mentioned: true,
+    reason: "Organize the notes you selected",
+  },
+}
+/** Three tasks that need not wait for each other: the suggestion to delegate them comes up over the message box. */
+const SPLIT = "Run typecheck in parallel; run the app tests; run the packaging dry-run"
+
 /** The app on a session, with what it was asked to do and a way to tell it that something happened. */
 async function open(
   page: Page,
   options: Options,
-  input: { on?: boolean; width?: number; sidebar?: number; zdr?: ZdrStatus } = {},
+  input: { on?: boolean; width?: number; height?: number; sidebar?: number; zdr?: ZdrStatus; questions?: unknown[] } = {},
 ) {
   const setup: Scenario = docks(options)
+  if (input.questions) setup.mock.questions = [{ id: QUESTION_ID, sessionID: WARN_ID, questions: input.questions }]
   if (input.zdr) setup.mock.capabilities = { ...setup.mock.capabilities, zeroDataRetention: true }
   const directory = setup.mock.directory
   const pending: unknown[] = []
@@ -59,7 +84,7 @@ async function open(
     if (!/\/(permissions?|question|prompt_async|resume|revert|unrevert|abort)(\/|$)/.test(path)) return
     posts.push({ path, body: request.postDataJSON() })
   })
-  await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
+  await page.setViewportSize({ width: input.width ?? 1520, height: input.height ?? 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   if (input.zdr)
@@ -188,7 +213,21 @@ test("a question: its pages, an answer of one's own, and one reply with all of i
   await expect(field).toBeFocused()
   await page.keyboard.type("The e2e smoke run")
 
+  // A second Enter opens what was typed again: it does not take the answer away.
+  const own = dock.getByRole("checkbox", { name: "Type your own answer" })
+  await page.keyboard.press("Enter")
+  await expect(own).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(field).toBeFocused()
+  await expect(own).toHaveAttribute("aria-checked", "true")
+  // Its box does.
+  await own.locator('[data-slot="mark"]').click()
+  await expect(own).toHaveAttribute("aria-checked", "false")
+  await own.click()
+  await expect(field).toHaveValue("The e2e smoke run")
+
   // Back and forth keeps every answer.
+  await armed(page, "2 of 2")
   await dock.getByRole("button", { name: "Back" }).click()
   await expect(dock.getByRole("radio").nth(1)).toHaveAttribute("aria-checked", "true")
   await dock.getByRole("button", { name: "Questions 2" }).click()
@@ -196,6 +235,7 @@ test("a question: its pages, an answer of one's own, and one reply with all of i
   await expect(dock.getByRole("checkbox", { name: "Typecheck" })).toHaveAttribute("aria-checked", "true")
   await expect(dock.getByRole("checkbox", { name: "App tests" })).toHaveAttribute("aria-checked", "false")
 
+  await armed(page, "2 of 2")
   await dock.getByRole("button", { name: "Submit" }).click()
   await expect.poll(app.answers).toEqual([
     {
@@ -235,6 +275,7 @@ test("the shortcut goes on to the next question and then sends", async ({ page }
   await expect(dock).toContainText("2 of 2 questions")
   expect(app.answers()).toEqual([])
   await dock.getByRole("checkbox", { name: "App tests" }).click()
+  await armed(page, "2 of 2")
   await page.keyboard.press("ControlOrMeta+Enter")
   await expect.poll(app.answers).toEqual([
     { path: `/question/${QUESTION_ID}/reply`, body: { answers: [["`scope-evidence` (current)"], ["App tests"]] } },
@@ -392,13 +433,27 @@ for (const item of [
     await expect(app.editor).toBeFocused()
   })
 
-test("Tab says that the keyboard is meant for the ask, so an answer need not wait", async ({ page }) => {
+test("Tab and Enter that were meant for the place the focus came from answer nothing", async ({ page }) => {
   const app = await open(page, { ...busy })
+  await page.locator("[data-vxs-header] button").first().focus()
   app.ask("per_live", fetchAsk)
   const dock = page.getByRole("region", { name: "Permission required" })
   await expect(dock.getByRole("button", { name: "Deny" })).toBeFocused()
+  // The keys go down in the page beside the ask's own timer, so they are never late.
+  await page.evaluate(() => {
+    const ask = document.querySelector("[data-vxs-ask]")!
+    const press = (key: string) =>
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
+    press("Tab")
+    const always = ask.querySelectorAll<HTMLElement>('[data-slot="permission-footer-actions"] button')[1]!
+    always.focus()
+    if (press("Enter")) always.click()
+  })
+  await armed(page, "https://example.com/docs")
+  expect(app.answers()).toEqual([])
+  // Once it can be answered, the keyboard does it alone.
+  await dock.getByRole("button", { name: "Deny" }).focus()
   await page.keyboard.press("Tab")
-  await expect(page.locator("[data-vxs-ask]")).toHaveAttribute("data-armed", "")
   await expect(dock.getByRole("button", { name: "Allow always" })).toBeFocused()
   await page.keyboard.press("Enter")
   await expect.poll(app.answers).toEqual([
@@ -438,29 +493,34 @@ test("a second ask waits behind the first, and the click that answered the first
   })
 })
 
-test("a Space that went down too early answers nothing when it comes up later", async ({ page }) => {
-  const app = await open(page, { ...busy })
-  // The key goes down in the page the moment the ask is there. The browser clicks when it comes up.
-  await page.evaluate(() => {
-    const observer = new MutationObserver(() => {
-      const button = document.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button:last-child')
-      if (!button) return
-      observer.disconnect()
-      button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }))
-    })
-    observer.observe(document.body, { childList: true, subtree: true })
+for (const press of ["Space", "finger"])
+  test(`a ${press} that went down too early answers nothing when it comes up later`, async ({ page }) => {
+    const app = await open(page, { ...busy })
+    // It goes down in the page the moment the ask is there. The browser clicks when it comes up.
+    await page.evaluate((press) => {
+      const observer = new MutationObserver(() => {
+        const button = document.querySelector<HTMLElement>('[data-slot="permission-footer-actions"] button:last-child')
+        if (!button) return
+        observer.disconnect()
+        const box = button.getBoundingClientRect()
+        const under = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+        if (press === "finger") under?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+        if (press === "Space")
+          button.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }))
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    }, press)
+    app.ask("per_live", fetchAsk)
+    await armed(page, "https://example.com/docs")
+    const dock = page.getByRole("region", { name: "Permission required" })
+    await dock.getByRole("button", { name: "Allow once" }).evaluate((el) => (el as HTMLElement).click())
+    // The next press is a new one, and the only answer.
+    await dock.getByRole("button", { name: "Deny" }).focus()
+    await page.keyboard.press("Space")
+    await expect.poll(app.answers).toEqual([
+      { path: `/session/${WARN_ID}/permissions/per_live`, body: { response: "reject" } },
+    ])
   })
-  app.ask("per_live", fetchAsk)
-  await armed(page, "https://example.com/docs")
-  const dock = page.getByRole("region", { name: "Permission required" })
-  await dock.getByRole("button", { name: "Allow once" }).evaluate((el) => (el as HTMLElement).click())
-  // The next press is a new one, and the only answer.
-  await dock.getByRole("button", { name: "Deny" }).focus()
-  await page.keyboard.press("Space")
-  await expect.poll(app.answers).toEqual([
-    { path: `/session/${WARN_ID}/permissions/per_live`, body: { response: "reject" } },
-  ])
-})
 
 test("a command ask that takes a tool ask's place starts to wait again", async ({ page }) => {
   const app = await open(page, { ...busy, ask: fetchAsk })
@@ -488,30 +548,192 @@ for (const item of [
     expect(app.answers()).toEqual([])
   })
 
+/**
+ * Presses a button and then goes on pressing on that spot, as a second click does, until 300 ms after a button of an
+ * ask that reads `onto` first lay there. It runs in the page beside the ask's own timer, so it is never late. Says how
+ * often it pressed that button: 0 when none came there in ten seconds.
+ */
+function clickOnto(target: Locator, onto: string, height = 0.5) {
+  return target.evaluate(
+    (el, input) =>
+      new Promise<number>((done) => {
+        const box = el.getBoundingClientRect()
+        const landed = { count: 0 }
+        const press = () => {
+          const button = document
+            .elementFromPoint(box.x + box.width / 2, box.y + box.height * input.height)
+            ?.closest<HTMLElement>("[data-vxs-ask] button")
+          if (button?.textContent?.trim() !== input.onto) return
+          if (!landed.count++) setTimeout(() => (clearInterval(timer), done(landed.count)), 300)
+          button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
+          button.click()
+        }
+        const timer = setInterval(press, 20)
+        setTimeout(() => (clearInterval(timer), done(landed.count)), 10_000)
+        ;(el as HTMLElement).click()
+        press()
+      }),
+    { onto, height },
+  )
+}
+
+// The docks stand on the bottom edge: when one below an ask goes, the ask slides down, its buttons under the pointer.
+for (const item of [
+  { name: "a tool", ask: fetchAsk, text: "https://example.com/docs", allow: "Allow once" },
+  { name: "a command", ask: commandAsk, text: "model-evidence", allow: "Allow once" },
+  { name: "the computer", ask: handsAsk, text: "Notes", allow: "Allow" },
+])
+  test(`the ask before ${item.name} slides under the pointer, and a second click does not answer it`, async ({ page }) => {
+    const app = await open(page, { ...busy, ask: item.ask, queue: "waiting" })
+    const remove = page.getByRole("button", { name: "Remove from queue" })
+    await armed(page, item.text)
+    expect(await clickOnto(remove.first(), item.allow, 0.25)).toBeGreaterThan(1)
+    await expect(remove).toHaveCount(1)
+    expect(app.answers()).toEqual([])
+
+    await remove.click()
+    await expect(remove).toHaveCount(0)
+    await app.editor.click()
+    await page.keyboard.type(SPLIT)
+    const notNow = page.getByRole("button", { name: "Not now" })
+    await expect(notNow).toBeVisible()
+    await armed(page, item.text)
+    expect(await clickOnto(notNow, item.allow)).toBeGreaterThan(1)
+    await armed(page, item.text)
+    expect(app.answers()).toEqual([])
+
+    // Standing still again, one click is an answer.
+    await page.getByRole("button", { name: item.allow, exact: true }).click()
+    await expect.poll(() => app.answers().length).toBe(1)
+  })
+
+test("a question turns its page or slides under the pointer, and a second click does not send it", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true, ask: commandAsk })
+  const question = page.getByRole("region", { name: "Question from Vector" })
+  await armed(page, "1 of 2")
+  // Next and Submit are one button in one place.
+  expect(await clickOnto(question.getByRole("button", { name: "Next" }), "Submit")).toBeGreaterThan(1)
+  await armed(page, "2 of 2")
+  expect(app.answers()).toEqual([])
+
+  // The command is allowed, its ask goes, and the question's Submit is where Allow once was.
+  await armed(page, "model-evidence")
+  const landed = clickOnto(page.getByRole("button", { name: "Allow once" }), "Submit")
+  await expect.poll(() => app.answers().length).toBe(1)
+  app.answered("per_tool")
+  expect(await landed).toBeGreaterThan(1)
+  await armed(page, "2 of 2")
+  expect(app.answers()).toEqual([{ path: `/session/${WARN_ID}/permissions/per_tool`, body: { response: "once" } }])
+})
+
+test("back at the window, the key that was still for the other one answers nothing", async ({ page }) => {
+  const app = await open(page, { ...busy, ask: fetchAsk })
+  const deny = page.getByRole("button", { name: "Deny" })
+  await expect(deny).toBeFocused()
+  await armed(page, "https://example.com/docs")
+  await page.getByRole("button", { name: "Allow once" }).evaluate((el) => {
+    window.dispatchEvent(new Event("focus"))
+    if (el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })))
+      (el as HTMLElement).click()
+  })
+  expect(app.answers()).toEqual([])
+  await page.waitForTimeout(800)
+  await deny.press("Enter")
+  await expect.poll(app.answers).toEqual([
+    { path: `/session/${WARN_ID}/permissions/per_tool`, body: { response: "reject" } },
+  ])
+})
+
+for (const item of [
+  { name: "a tool", ask: fetchAsk, text: "https://example.com/docs" },
+  { name: "a command", ask: commandAsk, text: "model-evidence" },
+])
+  test(`the ask before ${item.name}: the focus after an answer, after a failed one, and in another field`, async ({ page }) => {
+    const app = await open(page, { ...busy, ask: item.ask })
+    const once = page.getByRole("button", { name: "Allow once" })
+    await armed(page, item.text)
+    // Typed with the focus nowhere, a letter is for the message box here too.
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
+    await page.keyboard.type("hello")
+    await expect(app.editor).toHaveText("hello")
+
+    // The answer does not get through: the button that was pressed has the focus again.
+    const path = new RegExp(`/session/${WARN_ID}/permissions/per_tool$`)
+    await page.route(path, (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({ status: 500, json: {}, headers: { "access-control-allow-origin": "*" } })
+        : route.fallback(),
+    )
+    await once.focus()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => app.answers().length).toBe(1)
+    await expect(once).toBeEnabled()
+    await expect(once).toBeFocused()
+    await page.unroute(path)
+
+    // Someone who has gone on to another field by the time the ask goes stays there.
+    await once.click()
+    await expect.poll(() => app.answers().length).toBe(2)
+    await page.evaluate(() => {
+      const field = document.createElement("input")
+      field.id = "elsewhere"
+      field.style.cssText = "position: fixed; top: 80px; left: 900px; z-index: 9999"
+      document.body.append(field)
+    })
+    await page.locator("#elsewhere").click()
+    app.answered("per_tool")
+    await expect(once).toHaveCount(0)
+    await expect(page.locator("#elsewhere")).toBeFocused()
+  })
+
+test("a picture in the message box is a draft: an ask leaves the focus there", async ({ page }) => {
+  const app = await open(page, { ...busy })
+  await app.editor.click()
+  await app.editor.evaluate((el) => {
+    const data = new DataTransfer()
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    data.items.add(new File([Uint8Array.from(atob(png), (char) => char.charCodeAt(0))], "a.png", { type: "image/png" }))
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(page.locator('[data-vxs-composer="box"] [data-slot="attachments"]')).toBeVisible()
+  app.ask("per_live", fetchAsk)
+  await armed(page, "https://example.com/docs")
+  await expect(app.editor).toBeFocused()
+})
+
+const lines = Array.from({ length: 45 }, (_, index) => `${index + 1}. A line of the plan that needs a yes.`)
+const wordy = Array.from({ length: 14 }, (_, index) => ({
+  label: `Option ${index + 1}, with a label that goes on and on so that it has to wrap in a narrow window`,
+  description: "And a description that says what it means in a few more words than fit on the line",
+}))
+for (const size of [
+  { width: 1520, height: 900 },
+  { width: 1000, height: 500 },
+])
+  for (const item of [
+    { name: "text", question: lines.join("\n"), options: [{ label: "Yes, go", description: "" }, { label: "No", description: "" }] },
+    { name: "list of answers", question: "Which of these should run?", options: wordy },
+  ])
+    test(`a question with a long ${item.name} fits a window of ${size.width} by ${size.height}`, async ({ page }) => {
+      await open(page, { ...busy, question: true }, { ...size, questions: [{ header: "Plan", ...item }] })
+      const dock = page.getByRole("region", { name: "Question from Vector" })
+      await expect(dock).toBeVisible()
+      const box = async (target: Locator) => (await target.boundingBox())!
+      const header = await box(page.locator("[data-vxs-header]"))
+      expect((await box(dock)).y).toBeGreaterThanOrEqual(header.y + header.height)
+      const options = await box(dock.locator('[data-slot="question-options"]'))
+      expect(options.height).toBeGreaterThan(60)
+      const submit = await box(dock.getByRole("button", { name: "Submit" }))
+      expect(submit.y).toBeGreaterThanOrEqual(options.y + options.height)
+      const editor = await box(page.locator('[data-component="session-composer-region"] [data-component="prompt-input"]'))
+      expect(editor.y).toBeGreaterThan(submit.y + submit.height)
+      expect(editor.y + editor.height).toBeLessThanOrEqual(size.height)
+    })
+
 test("an ask to use the computer: Enter does what the focused button says", async ({ page }) => {
   const app = await open(page, {
     ...busy,
-    ask: {
-      permission: "computer_app",
-      patterns: ["app:macos:com.apple.notes"],
-      always: ["app:macos:com.apple.notes"],
-      metadata: {
-        action: "use_app",
-        level: "interact",
-        target: {
-          appName: "Notes",
-          appKey: "app:macos:com.apple.notes",
-          platform: "macos",
-          publisher: "Apple Inc.",
-          teamId: "APPLE12345",
-          verified: true,
-          category: "office",
-        },
-        canAlways: true,
-        mentioned: true,
-        reason: "Organize the notes you selected",
-      },
-    },
+    ask: handsAsk,
   })
   const dock = page.getByRole("region", { name: "Permission required" })
   await expect(dock.getByRole("heading", { name: `Allow ${Hands.NAME} to use Notes?` })).toBeVisible()
@@ -533,7 +755,8 @@ test("the todo list opens and closes, and says what is done", async ({ page }) =
   await expect(head).toContainText("Show the note in the review card")
   await expect(head).toHaveAttribute("aria-expanded", "true")
   await expect(dock.getByRole("listitem")).toHaveCount(5)
-  await expect(dock.locator('li[aria-current="step"]')).toHaveText("Show the note in the review card")
+  // The marks in front say it to those who see them; the words are for everybody else.
+  await expect(dock.getByRole("listitem")).toHaveText([/Done$/, /Done$/, /^Show the note in the review card\s*In progress$/, /To do$/, /To do$/])
   await expect(dock.locator('li[data-state="completed"]')).toHaveCount(2)
   await head.click()
   await expect(head).toHaveAttribute("aria-expanded", "false")
