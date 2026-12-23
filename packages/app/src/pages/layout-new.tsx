@@ -3226,7 +3226,8 @@ export default function NewLayout(props: ParentProps) {
     )
   })
   const observeCodium = observeCodiumTurns(codiumTurnEnded)
-  // The 80% usage alert runs here, once for the app, so it does not wait for Settings → Usage to be open.
+  // The 80% usage alert runs here, so it does not wait for Settings → Usage to be open. Every window checks; the
+  // desktop's main process lets one of them send it (platform.usageAlerts).
   onCleanup(
     watchUsageAlerts({
       platform,

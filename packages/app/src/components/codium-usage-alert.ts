@@ -5,23 +5,16 @@ import { onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
 import { usageShare } from "./settings-v2/codium-usage-model"
 
 /**
- * What every check in this app has sent this app's lifetime, shared by Settings → Usage and the app-wide watcher, so
- * reopening Settings or a check from either never repeats an alert for this account and billing period.
- */
-export const usageAlertsSent = { periods: new Set<string>(), phone: new Set<string>() }
-
-/**
  * Checks the 80% usage alert while the app runs, not only while Settings → Usage is open: 15 seconds after a Codium
  * turn ends (the Usage card's own wait for the gateway's meter) and whenever the plan may have changed. With both
  * switches off it reads nothing. One read at a time; a turn that ends while one is waiting or running adds none.
  * Returns the stop.
  */
 export function watchUsageAlerts(input: {
-  platform: Pick<Platform, "notify" | "vectorAccount">
+  platform: Pick<Platform, "notify" | "usageAlerts" | "vectorAccount">
   desktop: () => boolean
   phone: () => boolean
   sendPhone: (alert: PhoneAlert) => Promise<boolean>
-  sent?: { periods: Set<string>; phone: Set<string> }
   schedule?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>
   cancel?: (timer: ReturnType<typeof setTimeout>) => void
 }) {
@@ -48,7 +41,6 @@ export function watchUsageAlerts(input: {
       identity,
       desktop: input.desktop(),
       phone: input.phone(),
-      sent: input.sent ?? usageAlertsSent,
       platform: input.platform,
       sendPhone: input.sendPhone,
     })
@@ -75,24 +67,26 @@ export function watchUsageAlerts(input: {
  * until the person turns them on. The threshold is the whole-percentage share the Usage card shows (H5), and neither
  * title names an amount (P1).
  *
- * `sent.periods` is A24's dedupe for this app's lifetime: one alert per account, plan and renewal, and a desktop
- * notification that fails removes its key so the next read tries again. `sent.phone` holds the periods whose phone
- * alert went or is on its way, so that retry never repeats the phone alert (F28). Its key is added before the send, so
- * overlapping reads cannot send twice, and removed only when `sendPhoneAlert` held the alert back or the send failed,
- * so a later retry (while the desktop notification keeps failing) tries the phone again, as before.
+ * One alert per account, plan and renewal, for every window and across restarts: `platform.usageAlerts` keeps what went
+ * (A24's dedupe), and only the window that claims the period sends. A desktop notification that fails gives the period
+ * back, so the next read tries again. The phone alert has a claim of its own, so that retry never repeats it (F28). It
+ * is taken before the send, so overlapping reads cannot send twice, and given back only when `sendPhoneAlert` held the
+ * alert back or the send failed, so a later retry (while the desktop notification keeps failing, or is off) tries the
+ * phone again.
  */
-export function sendUsageAlert(input: {
+export async function sendUsageAlert(input: {
   status: ModelPlanStatus.Status | undefined
   identity: string | undefined
   desktop: boolean
   phone: boolean
-  sent: { periods: Set<string>; phone: Set<string> }
-  platform: Pick<Platform, "notify">
+  platform: Pick<Platform, "notify" | "usageAlerts">
   sendPhone: (alert: PhoneAlert) => Promise<boolean>
 }) {
   const status = input.status
   const share = usageShare(status?.plan?.left)
+  const alerts = input.platform.usageAlerts
   if (
+    !alerts ||
     (!input.desktop && !input.phone) ||
     !input.identity ||
     !status?.signedIn ||
@@ -102,15 +96,20 @@ export function sendUsageAlert(input: {
     share.used < 80
   )
     return
-  const key = `${input.identity}:${status.plan.id}:${status.plan.renewsAt}`
-  if (input.sent.periods.has(key)) return
-  input.sent.periods.add(key)
-  if (input.phone && !input.sent.phone.has(key)) {
-    input.sent.phone.add(key)
-    void input.sendPhone({ event: "usage", title: "You've used 80% of this month's Codium usage" }).then((went) => {
-      if (!went) input.sent.phone.delete(key)
-    })
-  }
+  const period = `${input.identity}:${status.plan.id}:${status.plan.renewsAt}`
+  const phone = `phone:${period}`
+  const claim = (key: string) => alerts.claim(key).catch(() => false)
+  const release = (key: string) => alerts.release(key).catch(() => undefined)
+  if (!(await claim(period))) return
+  if (input.phone && (await claim(phone)))
+    void input
+      .sendPhone({ event: "usage", title: "You've used 80% of this month's Codium usage" })
+      .then(async (went) => {
+        if (went) return
+        await release(phone)
+        // With this computer's own notification off, nothing went for the period.
+        if (!input.desktop) await release(period)
+      })
   if (!input.desktop) return
   return input.platform
     .notify(
@@ -119,5 +118,5 @@ export function sendUsageAlert(input: {
       undefined,
       { force: true },
     )
-    .catch(() => void input.sent.periods.delete(key))
+    .catch(() => release(period))
 }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { resetPhoneAlerts, sendPhoneAlert, type PhoneAlert } from "@/context/phone-alerts"
-import type { Platform } from "@/context/platform"
+import type { Platform, UsageAlertsPlatform } from "@/context/platform"
 import type { QuietHours } from "@/context/settings"
 import { codiumChanged, codiumTurnEnded, type VectorAccountPlatform } from "@/vector-account"
 import { sendUsageAlert, watchUsageAlerts } from "./codium-usage-alert"
@@ -48,8 +48,22 @@ const both = { desktop: true, phone: true }
 const desktopOnly = { desktop: true, phone: false }
 const off = { desktop: false, phone: false }
 
+/** What the desktop's main process remembers of the alerts sent (usage-alerts.ts), for every window and every start. */
+function memory(sent = new Set<string>()): UsageAlertsPlatform {
+  return {
+    claim: async (key) => {
+      if (sent.has(key)) return false
+      sent.add(key)
+      return true
+    },
+    release: async (key) => {
+      sent.delete(key)
+    },
+  }
+}
+
 /**
- * One app window: its alert state, a desktop `notify` that rejects (never throws) while `fails` says so, and the real
+ * One app window: what main remembers, a desktop `notify` that rejects (never throws) while `fails` says so, and the real
  * `sendPhoneAlert` over a fake phone sender, so `phone` holds what `platform.phoneAlerts.send` was handed. `quiet` is
  * the quiet hours `sendPhoneAlert` reads at each send.
  */
@@ -62,7 +76,6 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
     options?: { force?: boolean }
     delivered: boolean
   }[] = []
-  const sent = { periods: new Set<string>(), phone: new Set<string>() }
   const choices = { quiet: null as QuietHours | null }
   const platform = {
     notify: async (title: string, description?: string, href?: string, options?: { force?: boolean }) => {
@@ -78,8 +91,9 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
         return { sent: true as const }
       },
     },
+    usageAlerts: memory(),
     vectorAccount: { codium: async () => listed },
-  } satisfies Pick<Platform, "notify" | "phoneAlerts"> & { vectorAccount: Pick<VectorAccountPlatform, "codium"> }
+  } satisfies Pick<Platform, "notify" | "phoneAlerts" | "usageAlerts"> & { vectorAccount: Pick<VectorAccountPlatform, "codium"> }
   return {
     phone,
     desktop,
@@ -95,7 +109,6 @@ function app(fails: boolean[] = [], phoneFails: boolean[] = []) {
         identity: account ?? undefined,
         desktop: switches.desktop,
         phone: switches.phone,
-        sent,
         platform,
         // `sendPhoneAlert` takes the whole `Platform`; the fake above is checked against the parts it reads.
         sendPhone: (alert) =>
@@ -245,13 +258,29 @@ describe("the Codium 80% usage alert", () => {
     expect(phoneFirst.phone).toHaveLength(1)
     expect(phoneFirst.desktop).toHaveLength(0)
   })
+
+  test("phone only: an alert quiet hours held back goes at a later read, since nothing went for the period", async () => {
+    const card = app()
+    card.choices.quiet = lunch
+    await card.read(status(0.19), { desktop: false, phone: true })
+    expect(card.phone).toEqual([])
+    card.choices.quiet = null
+    await card.read(status(0.18), { desktop: false, phone: true })
+    await card.read(status(0.17), { desktop: false, phone: true })
+    expect(card.phone).toEqual([{ event: "usage", title: PHONE_TITLE }])
+    expect(card.desktop).toEqual([])
+  })
 })
 
 /**
  * The app-wide watcher over the real Codium turn and plan-change hooks: a fake desktop account whose plan read is
  * counted, its notifications and phone sends recorded, and timers run when the test says.
  */
-function watched(switches: { desktop: boolean; phone: boolean }, read: () => ModelPlanStatus.Status) {
+function watched(
+  switches: { desktop: boolean; phone: boolean },
+  read: () => ModelPlanStatus.Status,
+  usageAlerts = memory(),
+) {
   const desktop: string[] = []
   const phone: PhoneAlert[] = []
   const reads = { codium: 0 }
@@ -266,6 +295,7 @@ function watched(switches: { desktop: boolean; phone: boolean }, read: () => Mod
         return { sent: true as const }
       },
     },
+    usageAlerts,
     vectorAccount: {
       codium: async () => {
         reads.codium++
@@ -285,7 +315,6 @@ function watched(switches: { desktop: boolean; phone: boolean }, read: () => Mod
         alert,
         noon,
       ),
-    sent: { periods: new Set<string>(), phone: new Set<string>() },
     schedule: (callback, ms) => {
       timers.push({ callback, ms })
       return timers.length as unknown as ReturnType<typeof setTimeout>
@@ -363,10 +392,34 @@ describe("the 80% usage alert without Settings open", () => {
     app.stop()
   })
 
-  test("Settings → Usage and the watcher share one dedupe", async () => {
+  test("two windows and a restart in the same billing period send it once", async () => {
+    const sent = new Set<string>()
+    const windows = [watched(both, at85, memory(sent)), watched(both, at85, memory(sent))]
+    codiumTurnEnded()
+    await Promise.all(windows.map((window) => window.elapse()))
+    expect(windows.map((window) => window.reads.codium > 0)).toEqual([true, true])
+    expect(windows.flatMap((window) => window.desktop)).toEqual([DESKTOP_TITLE])
+    expect(windows.flatMap((window) => window.phone)).toEqual([{ event: "usage", title: PHONE_TITLE }])
+    windows.forEach((window) => window.stop())
+    // Vector starts again: main reads what it kept, and the next turn in this period sends nothing.
+    const restarted = watched(both, at85, memory(sent))
+    codiumTurnEnded()
+    await restarted.elapse()
+    expect(restarted.reads.codium).toBeGreaterThan(0)
+    expect(restarted.desktop).toEqual([])
+    expect(restarted.phone).toEqual([])
+    restarted.stop()
+  })
+
+  test("Settings → Usage and the watcher share one memory: the platform's", async () => {
+    const app = watched(both, at85)
+    codiumTurnEnded()
+    await app.elapse()
+    expect(app.desktop).toEqual([DESKTOP_TITLE])
     const source = await Bun.file(`${import.meta.dir}/settings-vector-codium.tsx`).text()
-    expect(source).toContain("sent: usageAlertsSent,")
+    expect(source.slice(source.indexOf("sendUsageAlert({"))).toMatch(/^sendUsageAlert\(\{[^}]*\n {6}platform,\n/)
     const layout = await Bun.file(`${import.meta.dir}/../pages/layout-new.tsx`).text()
     expect(layout).toContain("watchUsageAlerts({")
+    app.stop()
   })
 })

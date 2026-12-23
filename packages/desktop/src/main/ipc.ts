@@ -26,6 +26,7 @@ import { isRendererStoreName } from "./store-keys"
 import { write } from "./logging"
 import { listReports, reportStatuses, sendBugReport } from "./bug-report"
 import { REMOTE_STARTING, refreshEverywhereJobs, remoteLink, remoteNotify } from "./remote-runtime"
+import { USAGE_ALERTS_STORE, claimUsageAlert, releaseUsageAlert } from "./usage-alerts"
 import { EverywherePreferenceWire } from "@vectordevai/core/everywhere/preferences"
 import { READ_EVERYWHERE_PREFERENCES, updateEverywherePreferences } from "./everywhere-preference-control"
 import { broadcastRendererStatus } from "./renderer-status"
@@ -501,6 +502,8 @@ export function registerIpcHandlers(deps: Deps) {
     "phone-alert-send",
     (_event, alert: unknown) => remoteNotify()?.send(alert) ?? { sent: false, reason: "not-paired" as const },
   )
+  handle("usage-alert-claim", (_event, key: unknown) => claimUsageAlert(getStore(USAGE_ALERTS_STORE), key))
+  handle("usage-alert-release", (_event, key: unknown) => releaseUsageAlert(getStore(USAGE_ALERTS_STORE), key))
   // Brain Vault (WP A45). The vault key stays in the main process; the renderer gets status and results, and a new
   // vault's recovery code once, from the backup that created it.
   const vault = () => {
