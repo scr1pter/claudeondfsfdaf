@@ -21,6 +21,7 @@ import {
   site,
   type Draft,
 } from "./research-model"
+import { REPLY_LIMIT } from "./use-plan-question"
 import { PreviewPill } from "./signature-parts"
 
 /**
@@ -194,6 +195,7 @@ export function SignaturePlanCard(props: PlanCardProps) {
               aria-label={language.t("vxs.research.plan.reply")}
               placeholder={language.t("vxs.research.plan.reply.placeholder")}
               value={reply()}
+              maxlength={REPLY_LIMIT}
               disabled={answer.isPending}
               onInput={(event) => setReply(event.currentTarget.value)}
               onKeyDown={(event) => {

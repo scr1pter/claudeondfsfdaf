@@ -1,4 +1,4 @@
-import { For, Show, Suspense, createComputed, createEffect, createMemo, createSignal, createUniqueId, type JSX } from "solid-js"
+import { For, Show, Suspense, createComputed, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, type JSX } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
 import type { Part, ToolPart } from "@vectordevai/sdk/v2/client"
 import { useLanguage } from "@/context/language"
@@ -95,6 +95,28 @@ export function useLanes(group: () => RunGroup | undefined, load: () => boolean 
   return () => store.lanes
 }
 
+const SETTLE = 10_000
+
+/**
+ * True once a run has been idle for a while. A lead that has ended its turn is woken with what its background
+ * researchers found up to five seconds after the last of them (HOLD in the engine's task/note-window.ts), and right
+ * after a reload no session's status is known, so a run that is idle now has not ended yet.
+ */
+export function useSettled(idle: () => boolean) {
+  const [settled, setSettled] = createSignal(false)
+  createEffect(
+    on(createMemo(idle), (idle) => {
+      setSettled(false)
+      if (!idle) return
+      const timer = setTimeout(() => setSettled(true), SETTLE)
+      onCleanup(() => clearTimeout(timer))
+    }),
+  )
+  return settled
+}
+
+export const atWork = (lane: Lane) => lane.state === "reading" || lane.state === "searching" || lane.state === "queued"
+
 // Nothing to draw. The row's own gap goes with it (signature.css).
 const Folded = () => <div data-vxs-research="folded" hidden />
 
@@ -188,11 +210,13 @@ function RunRows(props: { part: ToolPart; group: RunGroup }) {
   const last = () => !props.group.reported && researchers().at(-1)?.partID === props.part.id
   const ending = () => (working() ? undefined : props.group.ending)
   // A Deep plan has a judge at its end. Its row waits under the researchers until it has a session of its own.
+  const live = () => lanes().some(atWork)
+  const settled = useSettled(() => !working() && !live())
   const expected = () =>
     last() &&
     props.group.plan?.depth === "deep" &&
     !props.group.tasks.some((task) => task.kind === "judge") &&
-    (working() || !!ending())
+    (!settled() || !!ending())
   const ended = () => last() && ending() === "failed"
 
   return (
@@ -200,7 +224,7 @@ function RunRows(props: { part: ToolPart; group: RunGroup }) {
       when={covered()}
       fallback={
         <Show when={own().length > 0 || judgeShown()} fallback={<Folded />}>
-          <div data-vxs-research="rows" data-live={working() ? "" : undefined}>
+          <div data-vxs-research="rows" data-live={working() || live() ? "" : undefined}>
             <For each={own()}>{(lane) => <LaneRow lane={lane} />}</For>
             <Show when={judgeShown()}>
               <JudgeRow state={judging()} />

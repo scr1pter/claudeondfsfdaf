@@ -185,6 +185,12 @@ describe("the runs of a session", () => {
     expect(found[0]?.tasks.map((task) => task.subquestion)).toEqual(["Question a?", "Question b?"])
   })
 
+  test("a run planned again after its report is not done", () => {
+    const again = plan("p2", "run_1")
+    const found = groups([plan("p1", "run_1"), report("r", { runID: "run_1", version: 1 }), again])
+    expect([found.length, found[0]?.reported, found[0]?.end]).toEqual([1, false, undefined])
+  })
+
   test("a report that was refused or not saved is no report", () => {
     expect(groups([plan("p", "run_1"), report("r", { runID: "run_1", refused: true })])[0]?.reported).toBe(false)
     expect(groups([plan("p", "run_1"), report("r", {})])[0]?.reported).toBe(false)
@@ -209,9 +215,12 @@ describe("the runs of a session", () => {
   test("the store's running run is only running while something works", () => {
     const [group] = groups([plan("p", "run_1")])
     const at = (over: Partial<Parameters<typeof runStatus>[0]>) =>
-      runStatus({ saved: "running", group, working: false, live: 0, ...over })
+      runStatus({ saved: "running", group, working: false, live: 0, settled: true, ...over })
     expect(at({ working: true })).toBe("running")
     expect(at({})).toBe("failed")
+    // Its researchers may just have come back, or no status has been read yet.
+    expect(at({ settled: false })).toBe("running")
+    expect(at({ settled: false, group: { ...group!, ending: "stopped" } })).toBe("stopped")
     expect(at({ group: { ...group!, ending: "stopped" } })).toBe("stopped")
     expect(at({ group: { ...group!, reported: true } })).toBe("done")
     expect(at({ saved: "done", live: 1 })).toBe("running")
