@@ -6,6 +6,7 @@ export const vxsCopy = {
   shellPassed: "passed",
   shellFailed: "failed",
   handsStopped: "Stopped",
+  handsChooseModel: "Choose a model that can see",
   handsStep: (step: number, label: string) => `Step ${step} · ${label}`,
 }
 

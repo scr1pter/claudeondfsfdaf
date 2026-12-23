@@ -212,12 +212,19 @@ export function computerRunLine(
   return { state: "done", text, total: [actions, ms].filter(Boolean).join(" · ") }
 }
 
+/** Whether a step of the run was refused because the model cannot see pictures. */
+export function computerNeedsVision(parts: readonly ToolPart[]) {
+  return parts.some((part) => part.state.status !== "pending" && record(part.state.metadata)?.needs === "vision")
+}
+
 /** The run's last two pictures with the number and label of the call each belongs to. */
 export function computerThumbs(parts: readonly ToolPart[], t: Translate) {
   return parts
     .flatMap((part, index) => {
       const shot = computerShot(part)
-      return shot ? [{ part, step: index + 1, label: computerSteps(part.state, t)[0]?.label ?? "", image: shot.image }] : []
+      return shot
+        ? [{ part, step: index + 1, label: computerSteps(part.state, t)[0]?.label ?? "", image: shot.image }]
+        : []
     })
     .slice(-2)
 }

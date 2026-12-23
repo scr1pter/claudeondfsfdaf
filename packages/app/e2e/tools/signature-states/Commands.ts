@@ -21,8 +21,8 @@ const pill: Action[] = [
   { do: "type", selector: EDITOR, text: "put the five Codium bugs into a new note in Notes" },
   { do: "press", key: "Home" },
   ...[..."@hands"].map((key): Action => ({ do: "press", key })),
-  { do: "wait", selector: '[data-computer-row="feature"]' },
-  { do: "press", key: "Enter" },
+  // Clicked, because Enter may come before the list has filtered and pick another row.
+  { do: "click", selector: '[data-computer-row="feature"]' },
 ]
 
 const states: BoardStates = {

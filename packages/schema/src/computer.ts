@@ -758,6 +758,8 @@ export const ComputerPartMetadata = Schema.Struct({
   blocked: optional(Schema.Struct({ reason: BlockReason })),
   handoff: optional(Schema.Struct({ reason: HandoffReason })),
   setup: optional(Schema.Boolean),
+  /** A step was refused because the active model cannot see pictures; the app offers to choose one that can. */
+  needs: optional(Schema.Literal("vision")),
   code: optional(ComputerErrorCode),
   /**
    * How many of the call's steps ran, as its action log recorded them, on every exit: done, paused, handed off,

@@ -1318,9 +1318,9 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       executor.close()
       takeover.close()
       overlay.close()
+      connection.closing = Promise.allSettled([bridge.stop(), backend.close()]).then(() => {})
       // After everything is released: a store that cannot write must not hold that up.
       alongside?.dispose()
-      connection.closing = Promise.allSettled([bridge.stop(), backend.close()]).then(() => {})
       return connection.closing
     },
   }

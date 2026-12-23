@@ -5,6 +5,7 @@ import { dict } from "@vectordevai/ui/i18n/en"
 import {
   agentNote,
   computerLabel,
+  computerNeedsVision,
   computerRing,
   computerRun,
   computerRunLine,
@@ -785,5 +786,12 @@ describe("the Signature row", () => {
     ])
     expect(thumbs[1]!.label).toBe("Scrolled in Numbers")
     expect(computerThumbs([click, running], t)).toEqual([])
+  })
+
+  test("a run says that it needs a model that can see only when the engine recorded it", () => {
+    const refused = completed({ action: "scroll", app: NUMBERS, code: "unsupported_action" })
+    const blind = completed({ action: "scroll", app: NUMBERS, code: "unsupported_action", needs: "vision" })
+    expect(computerNeedsVision([toolPart("a", refused)])).toBe(false)
+    expect(computerNeedsVision([toolPart("a", blind), toolPart("b", completed({ action: "click" }))])).toBe(true)
   })
 })

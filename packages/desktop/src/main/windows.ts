@@ -136,8 +136,9 @@ export function getPinchZoomEnabled() {
 
 /** The size a main window had before it was set beside another app; see alongside.ts. */
 export const alongsideStore: AlongsideStore = {
-  read: () => readAlongside(getStore().get(ALONGSIDE_KEY)),
-  write: (value) => (value ? getStore().set(ALONGSIDE_KEY, value) : getStore().delete(ALONGSIDE_KEY)),
+  read: (id) => readAlongside(getStore().get(`${ALONGSIDE_KEY}.${id}`)),
+  write: (id, value) =>
+    value ? getStore().set(`${ALONGSIDE_KEY}.${id}`, value) : getStore().delete(`${ALONGSIDE_KEY}.${id}`),
 }
 
 export function getWindowID(win: BrowserWindow) {
@@ -252,8 +253,12 @@ export function createMainWindow(id: string = randomUUID()) {
   })
 
   state.manage(win)
-  // The saved state still holds the docked size until the next close, which a crash would skip.
-  if (before) state.saveState(win)
+  // The saved state still holds the docked size until the next close, which a crash would skip. It takes sizes from a
+  // normal window only: one that opened maximized or full screen keeps the record for the next launch.
+  if (before && win.isNormal() && !win.isFullScreen()) {
+    state.saveState(win)
+    alongsideStore.write(id, undefined)
+  }
   registerWindow(win, id)
   wireZoom(win)
 

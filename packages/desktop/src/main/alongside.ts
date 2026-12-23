@@ -17,9 +17,13 @@ export type AlongsideWindow = {
 }
 
 /** Written before the window moves, so a crash, a quit or a closed window can still give the old size back. */
-export type AlongsideSaved = { windowID: string; before: Rect; docked: Rect }
+export type AlongsideSaved = { before: Rect; docked: Rect }
 
-export type AlongsideStore = { read(): AlongsideSaved | undefined; write(value: AlongsideSaved | undefined): void }
+/** One record per main window: a minimized window may still wait for its old size while another one docks. */
+export type AlongsideStore = {
+  read(windowID: string): AlongsideSaved | undefined
+  write(windowID: string, value: AlongsideSaved | undefined): void
+}
 
 /** The phases a docked window stays docked in. Anything else ends the run or hands the screen to the person. */
 const STAYS = new Set<Computer.ComputerPhase>(["working", "asking", "paused", "waiting"])
@@ -57,12 +61,12 @@ export function createAlongside(deps: {
   function putBack(window: AlongsideWindow) {
     // A closed window keeps its record: createMainWindow gives the size back when it opens again.
     if (window.isDestroyed()) return
-    const saved = deps.saved.read()
-    if (saved?.windowID !== window.id) return
+    const saved = deps.saved.read(window.id)
+    if (!saved) return
     // Minimized, maximized or full screen, it still has the docked size underneath: put it back once that shows.
-    if (!window.isNormal()) return window.whenNormal(() => run.docked || putBack(window))
+    if (!window.isNormal()) return window.whenNormal(() => run.docked?.id === window.id || putBack(window))
     if (sameBounds(window.getBounds(), saved.docked)) window.setBounds(saved.before)
-    deps.saved.write(undefined)
+    deps.saved.write(window.id, undefined)
   }
 
   async function dock(state: Computer.ComputerState) {
@@ -86,11 +90,11 @@ export function createAlongside(deps: {
       normal: window.isNormal(),
     })
     if (!docked) return
-    deps.saved.write({ windowID: window.id, before, docked })
+    deps.saved.write(window.id, { before, docked })
     window.setBounds(docked)
     run.docked = window
     // The system may round or limit a size; what it settled on is what "not moved since" compares with.
-    deps.saved.write({ windowID: window.id, before, docked: window.getBounds() })
+    deps.saved.write(window.id, { before, docked: window.getBounds() })
   }
 
   function docks(state: Computer.ComputerState) {
@@ -120,18 +124,21 @@ export function createAlongside(deps: {
 
 /** A saved record as the store gives it back, or nothing when any part of it is not what was written. */
 export function readAlongside(value: unknown): AlongsideSaved | undefined {
-  if (!value || typeof value !== "object" || !("windowID" in value) || !("before" in value) || !("docked" in value))
-    return undefined
-  if (typeof value.windowID !== "string" || !isRect(value.before) || !isRect(value.docked)) return undefined
-  return { windowID: value.windowID, before: value.before, docked: value.docked }
+  if (!value || typeof value !== "object" || !("before" in value) || !("docked" in value)) return undefined
+  if (!isRect(value.before) || !isRect(value.docked)) return undefined
+  return { before: value.before, docked: value.docked }
 }
 
-/** The size a main window had before a run, when it last closed still docked; nothing when its own is right. */
+/**
+ * The size a main window had before a run, when it last closed still docked; nothing when its own is right. The record
+ * stays until the caller has the old size on disk (see createMainWindow).
+ */
 export function reopenedBounds(id: string, bounds: Rect, saved: AlongsideStore) {
-  const record = saved.read()
-  if (record?.windowID !== id) return undefined
-  saved.write(undefined)
-  return sameBounds(bounds, record.docked) ? record.before : undefined
+  const record = saved.read(id)
+  if (!record) return undefined
+  if (sameBounds(bounds, record.docked)) return record.before
+  saved.write(id, undefined)
+  return undefined
 }
 
 function isRect(value: unknown): value is Rect {

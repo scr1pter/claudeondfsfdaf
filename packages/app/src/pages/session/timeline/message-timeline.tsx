@@ -56,7 +56,9 @@ import { getFilename } from "@vectordevai/core/util/path"
 import { shouldMarkBoundaryGesture, normalizeWheelDelta } from "@/pages/session/message-gesture"
 import { SessionContextUsage } from "@/components/session-context-usage"
 import { SessionCostReadout } from "@/components/session-cost-readout"
+import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
+import { useLocal } from "@/context/local"
 import { useSessionKey } from "@/pages/session/session-layout"
 import { useSettings } from "@/context/settings"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
@@ -70,6 +72,7 @@ import { TimelineDiffSummaryRow } from "./diff-summary-row"
 import { TurnErrorCard } from "./turn-error-card"
 import { handsLive } from "@/signature/screens/commands/hands-live"
 import { useComputerState } from "@/features/computer/use-computer-state"
+import { supportsImageInput } from "@/utils/task-intelligence"
 import { SignatureAppearanceProvider, useSignatureAppearance } from "@vectordevai/ui/signature/appearance"
 import { Orbit } from "@vectordevai/session-ui/signature/tool-glyph"
 import { useSignature } from "@/signature/flag"
@@ -208,6 +211,8 @@ export function MessageTimeline(props: {
   const language = useLanguage()
   const backgroundTasks = useBackgroundTasks()
   const computerState = useComputerState()
+  const command = useCommand()
+  const local = useLocal()
   // Desktop main draws the glow and the banner and does not know which shell is on, so the app tells it.
   const shell = useSignature()
   createEffect(
@@ -652,6 +657,11 @@ export function MessageTimeline(props: {
     )
   }
 
+  /** The chosen model cannot see pictures, which computer use needs for some steps. */
+  const blind = createMemo(() => {
+    const model = vxs() ? local.model.current() : undefined
+    return !!model && !supportsImageInput(model)
+  })
   const workingTurn = (userMessageID: string) => sessionStatus().type !== "idle" && activeMessageID() === userMessageID
 
   const turnDurationMs = (userMessageID: string) => {
@@ -745,6 +755,11 @@ export function MessageTimeline(props: {
           onOpenChange={(value) => setToolOpen(openKey(), value)}
           busy={busy()}
           live={vxs() && busy() ? handsLive(computerState?.state(), sessionID(), language.t) : undefined}
+          onChooseModel={
+            row().userMessageID === props.userMessages.at(-1)?.id && blind()
+              ? () => command.trigger("model.choose")
+              : undefined
+          }
           onSizeChange={onSizeChange}
           footer={
             <Show when={footer()}>
@@ -1383,14 +1398,10 @@ export function MessageTimeline(props: {
                                   <DropdownMenu.Item onSelect={() => void actions.share(id)}>
                                     <DropdownMenu.ItemLabel>Share publicly…</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    onSelect={() => actions.rename(id)}
-                                  >
+                                  <DropdownMenu.Item onSelect={() => actions.rename(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.rename")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
-                                  <DropdownMenu.Item
-                                    onSelect={() => actions.remove(id)}
-                                  >
+                                  <DropdownMenu.Item onSelect={() => actions.remove(id)}>
                                     <DropdownMenu.ItemLabel>{language.t("common.delete")}</DropdownMenu.ItemLabel>
                                   </DropdownMenu.Item>
                                 </DropdownMenu.Content>

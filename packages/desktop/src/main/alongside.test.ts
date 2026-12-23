@@ -33,7 +33,7 @@ function fixture(patch: Partial<Parameters<typeof createAlongside>[0]> = {}) {
       getBounds: () => ({ ...window.bounds }),
       setBounds(bounds) {
         // The record is on disk before the window moves.
-        if (window.moves === 0) expect(store.value).toEqual({ windowID: "main", before: BEFORE, docked: DOCKED })
+        if (window.moves === 0) expect(store.value).toEqual({ before: BEFORE, docked: DOCKED })
         window.moves++
         window.bounds = { ...bounds }
       },
@@ -47,7 +47,7 @@ function fixture(patch: Partial<Parameters<typeof createAlongside>[0]> = {}) {
     skin: () => "signature",
     saved: {
       read: () => store.value,
-      write(value) {
+      write(_id, value) {
         store.value = value
         store.writes.push(value)
       },
@@ -132,6 +132,42 @@ describe("createAlongside", () => {
     expect(f.store.value).toBeUndefined()
   })
 
+  test("a minimized window still gets its size back when the next run docks another window", async () => {
+    const open = (id: string) => ({ id, bounds: { ...BEFORE }, normal: true, again: [] as (() => void)[] })
+    const windows = { a: open("a"), b: open("b") }
+    const front = { current: windows.a }
+    const records = new Map<string, AlongsideSaved>()
+    const f = fixture({
+      window: () => {
+        const window = front.current
+        return {
+          id: window.id,
+          isDestroyed: () => false,
+          isNormal: () => window.normal,
+          getBounds: () => window.bounds,
+          setBounds: (bounds) => void (window.bounds = bounds),
+          whenNormal: (callback) => void window.again.push(callback),
+        }
+      },
+      saved: {
+        read: (id) => records.get(id),
+        write: (id, value) => void (value ? records.set(id, value) : records.delete(id)),
+      },
+    })
+    await f.state()
+    windows.a.normal = false
+    await f.state({ phase: "done" })
+    front.current = windows.b
+    await f.state({ lease: 2 })
+    expect([windows.a.bounds, windows.b.bounds]).toEqual([DOCKED, DOCKED])
+    windows.a.normal = true
+    windows.a.again.forEach((callback) => callback())
+    expect([windows.a.bounds, windows.b.bounds]).toEqual([BEFORE, DOCKED])
+    await f.state({ lease: 2, phase: "done" })
+    expect(windows.b.bounds).toEqual(BEFORE)
+    expect(records.size).toBe(0)
+  })
+
   test("nothing moves when the person took over, or was asked, while the app was looked up", async () => {
     for (const patch of [{ phase: "paused" }, { phase: "asking" }, { mode: "foreground" }] as const) {
       const lookups = [Promise.withResolvers<typeof NOTES>(), Promise.withResolvers<typeof NOTES>()]
@@ -180,30 +216,36 @@ describe("createAlongside", () => {
     await f.state()
     f.window.destroyed = true
     await f.state({ phase: "done" })
-    expect(f.store.value).toEqual({ windowID: "main", before: BEFORE, docked: DOCKED })
+    expect(f.store.value).toEqual({ before: BEFORE, docked: DOCKED })
   })
 })
 
 describe("after a crash or a restart", () => {
-  const store = (value: AlongsideSaved | undefined) => {
-    const held = { value }
-    return { held, read: () => held.value, write: (next: AlongsideSaved | undefined) => void (held.value = next) }
+  const store = (value: AlongsideSaved) => {
+    const held = new Map([["main", value]])
+    return {
+      held,
+      read: (id: string) => held.get(id),
+      write: (id: string, next: AlongsideSaved | undefined) => void (next ? held.set(id, next) : held.delete(id)),
+    }
   }
-  const record = { windowID: "main", before: BEFORE, docked: DOCKED }
+  const record = { before: BEFORE, docked: DOCKED }
 
-  test("a window that closed docked opens at its old size, and the record is used once", () => {
+  test("a window that closed docked opens at its old size, until its own file has that size", () => {
     const saved = store(record)
+    // Opened maximized, the file keeps the docked size, so the next launch asks again.
     expect(reopenedBounds("main", DOCKED, saved)).toEqual(BEFORE)
-    expect(saved.held.value).toBeUndefined()
-    expect(reopenedBounds("main", DOCKED, saved)).toBeUndefined()
+    expect(reopenedBounds("main", DOCKED, saved)).toEqual(BEFORE)
+    expect(reopenedBounds("main", BEFORE, saved)).toBeUndefined()
+    expect(saved.held.size).toBe(0)
   })
 
   test("a window moved since keeps its place, and another window leaves the record alone", () => {
     const saved = store(record)
     expect(reopenedBounds("other", DOCKED, saved)).toBeUndefined()
-    expect(saved.held.value).toEqual(record)
+    expect(saved.held.get("main")).toEqual(record)
     expect(reopenedBounds("main", { ...DOCKED, x: 90 }, saved)).toBeUndefined()
-    expect(saved.held.value).toBeUndefined()
+    expect(saved.held.size).toBe(0)
   })
 
   test("a damaged record counts as none", () => {
@@ -212,7 +254,6 @@ describe("after a crash or a restart", () => {
       undefined,
       "x",
       {},
-      { ...record, windowID: 1 },
       { ...record, before: { ...BEFORE, width: 0 } },
       { ...record, docked: { ...DOCKED, x: "40" } },
     ])

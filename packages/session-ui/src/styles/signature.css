@@ -399,6 +399,22 @@ html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-thumb"]
   cursor: zoom-in;
 }
 
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-model"] {
+  box-sizing: border-box;
+  align-self: flex-start;
+  width: fit-content;
+  height: 24px;
+  margin: 6px 0 0 24px;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  background: var(--vxs-raised);
+  font: var(--vxs-type-tool-detail);
+  letter-spacing: 0;
+  color: var(--vxs-text-1);
+  cursor: pointer;
+}
+
 html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-hands-thumb"] img {
   display: block;
   width: 100%;

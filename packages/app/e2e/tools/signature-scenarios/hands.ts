@@ -23,6 +23,8 @@ export const NOTES_DRAFT = "put the five Codium bugs into a new note in Notes"
 export type HandsOptions = ScenarioOptions & {
   /** The message with the pill is sent and the agent works in Notes: on the screen, or behind the person's windows. */
   run?: "screen" | "alongside" | "paused" | "stopped"
+  /** The chosen model cannot see pictures, and the engine refused a step of the run for it. */
+  blind?: boolean
   /** Computer use is set up (consented, granted, on). Default: only while `run` is set. */
   ready?: boolean
   /** The permissions read as granted, with or without consent. */
@@ -228,6 +230,17 @@ export function withHands(scenario: Scenario, options: HandsOptions = {}): Scena
           ),
           call("prt_notes_1", "click", 4, {}, "done"),
           call("prt_notes_2", "type", 5, {}, "done"),
+          ...(options.blind
+            ? [
+                call(
+                  "prt_notes_blind",
+                  "scroll",
+                  1,
+                  { code: "unsupported_action", executed: 0, needs: "vision" },
+                  "done",
+                ),
+              ]
+            : []),
           call("prt_notes_3", "type", 1, {}, busy ? "running" : "stopped"),
         ],
       },
@@ -244,7 +257,10 @@ export function withHands(scenario: Scenario, options: HandsOptions = {}): Scena
     all: provider.all.map((item) => ({
       ...item,
       models: Object.fromEntries(
-        Object.entries(item.models).map(([id, model]) => [id, { ...model, modalities: { input: ["text", "image"] } }]),
+        Object.entries(item.models).map(([id, model]) => [
+          id,
+          { ...model, modalities: { input: options.blind ? ["text"] : ["text", "image"] } },
+        ]),
       ),
     })),
   }

@@ -4,7 +4,12 @@
 import { expect, test, type Page } from "@playwright/test"
 import { calls, pushState, type ComputerTestWindow } from "../utils/fake-computer"
 import { installScenario } from "../tools/signature-scenarios/base"
-import scenario, { computerState, NOTES_DRAFT, type HandsOptions } from "../tools/signature-scenarios/hands"
+import scenario, {
+  computerState,
+  NOTES_DRAFT,
+  permissions,
+  type HandsOptions,
+} from "../tools/signature-scenarios/hands"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: HandsOptions = {}, seed: { on?: boolean } = {}) {
@@ -128,6 +133,41 @@ test("every step can be done with the keyboard alone", async ({ page }) => {
   expect((await calls(page)).at(-1)).toMatchObject({ method: "setPrefs", prefs: { enabled: true } })
 })
 
+test("Reset asks the system again for the one permission, after an update broke it", async ({ page }) => {
+  const denied = permissions("denied")
+  const rows = denied.rows.map((row) => ({ ...row, status: "reset-after-update" as const }))
+  await open(page, { computer: { permissions: { ...denied, rows, canReset: true } } })
+  await ask(page)
+  await setup(page, "Let Vector use your apps").getByRole("button", { name: "Turn on Vector Hands" }).click()
+  const row = setup(page, "Permissions").locator('[data-onboarding-row="reset-accessibility"]')
+  await row.getByRole("button", { name: "Reset" }).click()
+  await expect.poll(async () => (await calls(page)).at(-1)).toEqual({ method: "reset", id: "accessibility" })
+  await row.getByRole("button", { name: "Reset" }).press("Enter")
+  await expect.poll(async () => (await calls(page)).filter((call) => call.method === "reset")).toHaveLength(2)
+})
+
+test("from Settings, the picked example goes into the message box and is not sent", async ({ page }) => {
+  await open(page, { granted: true })
+  await page.getByRole("button", { name: "Settings", exact: true }).click()
+  const settings = page.locator(".settings-v2")
+  await settings.getByRole("tab", { name: "Vector Hands", exact: true }).click()
+  await settings.getByRole("switch", { name: "Use Vector Hands" }).press("Space")
+  await setup(page, "Let Vector use your apps").getByRole("button", { name: "Turn on Vector Hands" }).click()
+  await setup(page, "Permissions").getByRole("button", { name: "Continue" }).click()
+  const dialog = setup(page, "Try it")
+  const examples = dialog.getByRole("group", { name: "Examples" }).getByRole("button")
+  await expect(examples.nth(0)).toHaveAttribute("aria-pressed", "true")
+  await examples.nth(2).press("Space")
+  await expect(examples.nth(2)).toHaveAttribute("aria-pressed", "true")
+  await examples.nth(1).click()
+  await expect(examples.nth(1)).toHaveAttribute("aria-pressed", "true")
+  await expect(examples.nth(0)).toHaveAttribute("aria-pressed", "false")
+  await dialog.getByRole("button", { name: "Finish" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(editor(page)).toContainText("copy the Q3 chart into my Keynote deck")
+  expect((await calls(page)).filter((call) => call.method === "command")).toEqual([])
+})
+
 const looks = (page: Page) =>
   page.evaluate(() => [...(window as ComputerTestWindow).__vectorE2E!.computerControl!.looks])
 
@@ -180,11 +220,27 @@ test("a stopped run says so and how long it took", async ({ page }) => {
   await expect(run(page).getByRole("button", { name: /^Vector Hands/ })).toHaveText(/Vector Hands\s*Stopped\s*1m 48s/)
 })
 
+for (const way of ["mouse", "keyboard"] as const)
+  test(`a step the model could not see offers to choose another model, by ${way}`, async ({ page }) => {
+    await open(page, { status: "busy", run: "screen", blind: true })
+    const choose = run(page).getByRole("button", { name: "Choose a model that can see" })
+    if (way === "mouse") await choose.click()
+    if (way === "keyboard") await choose.press("Enter")
+    await expect(page.getByPlaceholder(/search models/i)).toBeVisible()
+  })
+
+test("a model that sees gets no offer", async ({ page }) => {
+  await open(page, { status: "busy", run: "screen" })
+  await expect(run(page)).toContainText("9 actions")
+  await expect(run(page).getByRole("button", { name: "Choose a model that can see" })).toHaveCount(0)
+})
+
 test("with the switch off, the chat keeps today's card", async ({ page }) => {
-  await open(page, { status: "busy", run: "screen" }, { on: false })
+  await open(page, { status: "busy", run: "screen", blind: true }, { on: false })
   await expect(run(page).locator('[data-slot="computer-run-title"]')).toContainText("Vector Hands · Notes · 9 actions")
   await expect(run(page).locator('[data-slot="computer-run-thumb"]')).toHaveCount(1)
   await expect(page.locator('[data-highlight="computer"], [data-slot^="vxs-hands"]')).toHaveCount(0)
+  await expect(page.getByText("Choose a model that can see")).toHaveCount(0)
   expect(await looks(page)).not.toContain("signature")
 })
 

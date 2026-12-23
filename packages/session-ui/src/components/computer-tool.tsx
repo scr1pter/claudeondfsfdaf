@@ -13,6 +13,7 @@ import { useData } from "../context"
 import { vxsCopy } from "../signature/copy"
 import {
   agentNote,
+  computerNeedsVision,
   computerRing,
   computerRunLine,
   computerRunTitle,
@@ -46,6 +47,8 @@ export function ComputerRunCard(props: {
    * means it waits for the person. Without it the row reads the run's own parts.
    */
   live?: { text?: string; held: boolean }
+  /** Signature only: opens the model picker. Given while the chosen model cannot see pictures and this is the last turn. */
+  onChooseModel?: () => void
   /** The turn's copy button, details and reply footer, when the turn's copy target is a note in this run. */
   footer?: JSX.Element
 }) {
@@ -118,6 +121,13 @@ export function ComputerRunCard(props: {
         </Collapsible.Trigger>
         <Show when={vxs() && !open()}>
           <SignatureThumbs tools={tools()} t={t} preview={preview} />
+        </Show>
+        <Show when={vxs() && computerNeedsVision(tools()) && props.onChooseModel}>
+          {(choose) => (
+            <button type="button" data-slot="vxs-hands-model" onClick={() => choose()()}>
+              {vxsCopy.handsChooseModel}
+            </button>
+          )}
         </Show>
         <Show when={!vxs() && !open()}>
           <div data-slot="computer-run-peek">
