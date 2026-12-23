@@ -1,4 +1,5 @@
-// A host's "+" (FRAME 3.7, 3.10; More 326-332): New session on the host, Open a folder, Clone from GitHub. Opening a
+// A host's "+" (FRAME 3.7, 3.10; More 326-332): New session on the host, New workspace (the agent launcher; the board
+// has no way into it), Open a folder, Clone from GitHub. Opening a
 // folder is the bridge's (NewLayout); cloning runs the way Home's does (components/dialog-clone-github.tsx).
 import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
 import { useCloneFromGithub } from "@/components/dialog-clone-github"
@@ -32,6 +33,13 @@ export function HostAddMenu(props: { host: string; anchor: () => HTMLElement | u
       >
         <VxsMenuItem shortcut={shortcut(ctx, "⌘N", "Ctrl+N")} onSelect={() => ctx.bridge.open.newSession()}>
           {label()}
+        </VxsMenuItem>
+        <VxsMenuItem
+          aria-haspopup="dialog"
+          shortcut={shortcut(ctx, "⇧⌘W", "Ctrl+Shift+W")}
+          onSelect={() => ctx.bridge.open.launcher()}
+        >
+          {ctx.t("vxs.tree.add.workspace")}
         </VxsMenuItem>
         <VxsMenuItem aria-haspopup="dialog" onSelect={() => ctx.bridge.open.folder()}>
           {ctx.t("vxs.tree.add.open")}

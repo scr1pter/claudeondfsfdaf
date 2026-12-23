@@ -26,7 +26,10 @@ export const cloudHost = {
       label: true,
       sessions: [{ title: "Upgrade the site’s framework on vectordev.ai", state: "queued", time: "6:00" }],
     },
-    { name: "vector", sessions: [{ id: "cloud-packaging", title: "Reproduce Windows packaging limit", state: "running", ago: 4 }] },
+    {
+      name: "vector",
+      sessions: [{ id: "cloud-packaging", title: "Reproduce Windows packaging limit", state: "running", ago: 4 }],
+    },
   ],
 }
 // The two Live items that are no session of this Mac: a review, and the Cloud computer's own session, which Live draws
@@ -134,13 +137,16 @@ const states: BoardStates = {
         scenarioOptions: { trusted: false },
         actions: [
           ...openProjectMenu,
-          { do: "wait", selector: '[data-vxs-sidebar-menu="project"] [data-vxs="menu-item"]:nth-of-type(5)' },
+          { do: "wait", selector: '[data-vxs-sidebar-menu="project"] [data-vxs="menu-item"]:nth-of-type(6)' },
         ],
       },
       edit: {
         actions: [
           ...openProjectMenu,
-          { do: "click", selector: '[data-vxs-sidebar-menu="project"] [aria-haspopup="dialog"]' },
+          {
+            do: "click",
+            selector: '[data-vxs-sidebar-menu="project"] [aria-haspopup="dialog"] + [aria-haspopup="dialog"]',
+          },
           { do: "wait", selector: ".vxs-sidebar-dialog" },
         ],
       },
@@ -157,3 +163,12 @@ const states: BoardStates = {
 }
 
 export default states
+
+/** Wanted differences for the button check (signature-controls.ts), each with its reason. */
+export const controls = ["menu=hostadd", "menu=project"].map((state) => ({
+  problem: "extra" as const,
+  role: "menuitem",
+  name: "New workspace…",
+  state,
+  reason: "The way to the launcher (audit 1, finding 5): the Workflows and Search boards draw it, this board does not.",
+}))

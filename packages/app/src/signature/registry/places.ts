@@ -1,6 +1,7 @@
 // Places: stage routes (Settings, Vectorscope, On-call, ...). One file per place in signature/places/<id>.place.tsx,
 // rendered by places/outlet.tsx under the single route /place/:id/*rest.
 import type { Component } from "solid-js"
+import { decodeRouteSegment } from "@/utils/project-route"
 import { collect, type Glyph, type VxsKey } from "./common"
 
 export type PlaceProps = {
@@ -35,12 +36,12 @@ export function placeHref(id: string, rest = "") {
   return `${PLACE_PREFIX}${encodeURIComponent(id)}${tail ? `/${tail}` : ""}`
 }
 
-/** The place id and rest of a pathname, or undefined when the path is not a place. */
+/** The place id and rest of a pathname, or undefined when the path is not a place. A broken id is that of no place. */
 export function parsePlacePath(pathname: string): PlaceProps | undefined {
   if (!pathname.startsWith(PLACE_PREFIX)) return
   const [id, ...rest] = pathname.slice(PLACE_PREFIX.length).split("/")
   if (!id) return
-  return { id: decodeURIComponent(id), rest: rest.join("/") }
+  return { id: decodeRouteSegment(id), rest: rest.join("/") }
 }
 
 export type PlaceRegistry = ReturnType<typeof createPlaceRegistry>
