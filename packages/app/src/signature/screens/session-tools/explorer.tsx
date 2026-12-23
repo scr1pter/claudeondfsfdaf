@@ -263,7 +263,7 @@ function Search(props: {
               <>
                 <div data-vxs-part="editor-hit-file" title={group.path}>
                   <span data-slot="name">{baseName(group.path)}</span>
-                  <span data-slot="dir">{group.path.split("/").slice(0, -1).join("/")}</span>
+                  <span data-slot="dir">{group.path.split("/").slice(-3, -1).join("/")}</span>
                   <span data-slot="count">{group.lines.length}</span>
                 </div>
                 <For each={group.lines}>

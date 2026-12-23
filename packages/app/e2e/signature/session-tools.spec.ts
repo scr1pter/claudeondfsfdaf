@@ -1,0 +1,237 @@
+// The code editor with the Vector agent in it, and the terminals (U34B, SessionTools board): every control, by mouse
+// and by keyboard. With the flag off, today's editor and terminal strip are untouched.
+// Run: bunx playwright test e2e/signature/session-tools.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import scenario from "../tools/signature-scenarios/session-tools"
+import { installScenario } from "../tools/signature-scenarios/base"
+import { seedSignature } from "./flag"
+
+const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
+const FEATURE = "packages/app/src/features/pull-requests"
+
+async function open(page: Page, input: { on?: boolean; busy?: boolean; terminals?: boolean } = {}) {
+  const setup = scenario({ status: input.busy === false ? "idle" : "busy", terminals: input.terminals })
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: input.on ?? true,
+    storage: { ...setup.storage, [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded" }) },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+async function openEditor(page: Page, input: { busy?: boolean } = {}) {
+  await open(page, input)
+  await page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Editor" }).click()
+  await expect(editor(page)).toBeVisible()
+}
+
+const editor = (page: Page) => page.locator("[data-vxs-code-editor]")
+const header = (page: Page) => page.locator('[data-vxs-header][data-kind="editor"]')
+const files = (page: Page) => editor(page).getByRole("tablist", { name: "Open files" })
+const row = (page: Page, path: string) => editor(page).locator(`[role="treeitem"][title="${path}"]`)
+const view = (page: Page, name: string) =>
+  editor(page).getByRole("tablist", { name: "Code editor views" }).getByRole("tab", { name })
+const line = (page: Page, number: number) =>
+  editor(page).locator(".line-numbers", { hasText: new RegExp(`^${number}$`) })
+const terminals = (page: Page) => page.locator("#terminal-panel")
+const terminalTabs = (page: Page) => terminals(page).getByRole("tablist", { name: "Terminals" }).getByRole("tab")
+
+test("the editor opens on the file Vector edits, marks its changes and follows its line", async ({ page }) => {
+  await openEditor(page)
+  await expect(files(page).getByRole("tab", { name: "ai-review.ts" })).toHaveAttribute("aria-selected", "true")
+  await expect(header(page).getByText("Following Vector: editing ai-review.ts")).toBeVisible()
+  await expect(editor(page).locator(".vector-agent-cursor-label")).toHaveText("Vector")
+  await expect(line(page, 145)).toBeInViewport()
+  await expect(editor(page).locator(".vxs-code-added")).toHaveCount(8)
+  await expect(editor(page).locator(".vxs-code-removed")).toHaveCount(1)
+  await expect(page.locator('[data-vxs-part="editor-live-row"]')).toContainText("Editing ai-review.ts")
+  // The conversation is the session's own, message box included.
+  await expect(page.locator("[data-vector-session-conversation]").getByRole("textbox")).toBeVisible()
+  await expect(page.getByText("Vector Codespace opened")).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Watch" })).toHaveCount(0)
+})
+
+test("the header's switches: Vector Tab, follow, Explorer, agent column, and the way back", async ({ page }) => {
+  await openEditor(page)
+  const tab = header(page).getByRole("switch", { name: "Vector Tab" })
+  await expect(tab).toHaveAttribute("aria-checked", "true")
+  await tab.focus()
+  await page.keyboard.press("Space")
+  await expect(tab).toHaveAttribute("aria-checked", "false")
+
+  await header(page).getByRole("button", { name: "Stop following the agent" }).click()
+  await expect(header(page).getByText("Following Vector")).toHaveCount(0)
+  await expect(header(page).getByRole("button", { name: "Follow the agent" })).toHaveAttribute("aria-pressed", "false")
+
+  await header(page).getByRole("button", { name: "Hide Explorer" }).click()
+  await expect(editor(page).getByRole("tree")).toHaveCount(0)
+  await header(page).getByRole("button", { name: "Show Explorer" }).click()
+  await expect(editor(page).getByRole("tree")).toBeVisible()
+
+  const column = page.locator("[data-vector-session-conversation]")
+  await expect.poll(() => column.evaluate((node) => (node as HTMLElement).offsetWidth)).toBe(338)
+  await header(page).getByRole("button", { name: "Hide Vector Agent" }).click()
+  await expect.poll(() => column.evaluate((node) => (node as HTMLElement).offsetWidth)).toBe(0)
+  await header(page).getByRole("button", { name: "Show Vector Agent" }).click()
+  await expect(column.getByRole("textbox")).toBeVisible()
+
+  await header(page).getByRole("button", { name: "Back to Vector Agent" }).click()
+  await expect(editor(page)).toHaveCount(0)
+  await expect(header(page)).toHaveCount(0)
+  await expect(page.locator("[data-vxs-row2]")).toBeVisible()
+})
+
+test("the Explorer works by keyboard, and the file tabs open, move and close", async ({ page }) => {
+  // Nothing runs: an agent that is followed would open its file again.
+  await openEditor(page, { busy: false })
+  // The folders of changed files are open already.
+  await row(page, `${FEATURE}/ai-review.ts`).click()
+  await page.keyboard.press("ArrowLeft")
+  await expect(row(page, FEATURE)).toBeFocused()
+  await page.keyboard.press("ArrowLeft")
+  await expect(row(page, FEATURE)).toHaveAttribute("aria-expanded", "false")
+  await expect(row(page, FEATURE)).toBeFocused()
+  await expect(row(page, `${FEATURE}/ai-review.ts`)).toHaveCount(0)
+  await page.keyboard.press("ArrowRight")
+  await expect(row(page, `${FEATURE}/ai-review.ts`)).toBeVisible()
+  await expect(row(page, `${FEATURE}/evidence-state.ts`)).toContainText("A")
+
+  await row(page, `${FEATURE}/pull-requests.tsx`).focus()
+  await page.keyboard.press("Enter")
+  const second = files(page).getByRole("tab", { name: "pull-requests.tsx" })
+  await expect(second).toHaveAttribute("aria-selected", "true")
+  await second.focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(files(page).getByRole("tab", { name: "ai-review.ts" })).toBeFocused()
+  await page.keyboard.press("ArrowRight")
+  await expect(second).toBeFocused()
+  await page.keyboard.press("Delete")
+  await expect(second).toHaveCount(0)
+  await files(page).getByRole("button", { name: "Close ai-review.ts" }).click()
+  await expect(files(page)).toHaveCount(0)
+  await expect(editor(page).getByText("Open a file to begin")).toBeVisible()
+})
+
+test("Search finds text, opens a hit at its line, and says when nothing matches", async ({ page }) => {
+  await openEditor(page)
+  await view(page, "Explorer").focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(view(page, "Search files in Code Editor")).toHaveAttribute("aria-selected", "true")
+  const field = editor(page).getByRole("searchbox", { name: "Search files in Code Editor" })
+  await field.fill("evidenceState(")
+  const hits = editor(page).locator('[data-vxs-part="editor-hit"]')
+  await expect(hits).toHaveCount(4)
+  await hits.filter({ hasText: "298" }).click()
+  await expect(files(page).getByRole("tab", { name: "pull-requests.tsx" })).toHaveAttribute("aria-selected", "true")
+  await expect(line(page, 298)).toBeInViewport()
+  await field.fill("nothing here")
+  await expect(editor(page).getByText("No results in this workspace")).toBeVisible()
+})
+
+test("Problems lists what is wrong in the open file, jumps to it and can ignore it", async ({ page }) => {
+  await openEditor(page)
+  await view(page, "Problems").click()
+  await expect(editor(page).getByText("No problems in ai-review.ts")).toBeVisible()
+  await editor(page).locator(".monaco-editor .view-line", { hasText: "Evidence is current" }).click()
+  await page.keyboard.press("End")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type('const token = "abcdefgh1234')
+  const problem = editor(page).locator('[data-vxs-part="editor-problem"]', { hasText: "Possible hardcoded secret" })
+  await expect(problem).toContainText("Line 142")
+  await problem.getByRole("button", { name: /Line 142/ }).click()
+  await expect(line(page, 142)).toBeInViewport()
+  await problem.getByRole("button", { name: "Ignore" }).click()
+  await expect(problem).toHaveCount(0)
+})
+
+test("an agent's copy: the note on the shared file, watching it, and the way back to your version", async ({ page }) => {
+  await openEditor(page)
+  await page.locator('[data-vxs-part="editor-live-row"]').getByRole("button", { name: /Swarm worker 2/ }).click()
+  await expect(editor(page).getByText("Agent's copy, read-only")).toBeVisible()
+  await editor(page).getByRole("button", { name: "Open your version" }).click()
+  await expect(files(page).getByRole("tab", { name: "menu.tsx" })).toHaveAttribute("aria-selected", "true")
+  await expect(
+    editor(page).getByText("Swarm worker 2 is editing an isolated copy of this file in its own workspace."),
+  ).toBeVisible()
+})
+
+test("typing marks the file unsaved; Edit with Vector opens on its shortcut and closes on Escape", async ({ page }) => {
+  await openEditor(page, { busy: false })
+  await row(page, "README.md").click()
+  await editor(page).locator(".monaco-editor .view-line").first().click()
+  await page.keyboard.type("hello")
+  await expect(files(page).getByRole("img", { name: "Unsaved changes" })).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+k")
+  const field = editor(page).getByRole("textbox", { name: "Edit with Vector" })
+  await expect(field).toBeFocused()
+  await expect(editor(page).getByRole("button", { name: "Edit", exact: true })).toBeDisabled()
+  await field.fill("Say hello twice")
+  await expect(editor(page).getByRole("button", { name: "Edit", exact: true })).toBeEnabled()
+  await page.keyboard.press("Escape")
+  await expect(field).toHaveCount(0)
+})
+
+test("both column edges resize with the arrow keys", async ({ page }) => {
+  await openEditor(page)
+  const explorer = editor(page).getByRole("complementary", { name: "Code editor sidebar" })
+  const before = await explorer.evaluate((node) => (node as HTMLElement).offsetWidth)
+  await page.getByRole("separator", { name: "Resize the Explorer" }).focus()
+  await page.keyboard.press("ArrowRight")
+  await expect.poll(() => explorer.evaluate((node) => (node as HTMLElement).offsetWidth)).toBeGreaterThan(before)
+  const column = page.locator("[data-vector-session-conversation]")
+  await page.getByRole("separator", { name: "Resize the agent column" }).focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect.poll(() => column.evaluate((node) => (node as HTMLElement).offsetWidth)).toBeGreaterThan(338)
+})
+
+test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", async ({ page }) => {
+  await open(page, { busy: false, terminals: true })
+  await page.locator('[data-vxs-tool="terminal"]').click()
+  await expect(terminals(page)).toHaveAttribute("aria-hidden", "false")
+  await expect.poll(() => terminals(page).evaluate((node) => (node as HTMLElement).offsetHeight)).toBe(240)
+  await expect(terminalTabs(page)).toHaveText(["zsh", "dev server", "testsexited 0"])
+
+  await terminalTabs(page).nth(1).click()
+  await expect(terminalTabs(page).nth(1)).toHaveAttribute("aria-selected", "true")
+  await expect(terminals(page).locator('[data-component="terminal"] canvas')).toBeVisible()
+  await terminalTabs(page).nth(1).focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(terminalTabs(page).nth(2)).toBeFocused()
+  await expect(terminalTabs(page).nth(1)).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.press("Home")
+  await page.keyboard.press("Enter")
+  await expect(terminalTabs(page).first()).toHaveAttribute("aria-selected", "true")
+
+  await terminalTabs(page).first().focus()
+  await page.keyboard.press("F2")
+  const field = terminals(page).getByRole("textbox", { name: "Rename" })
+  await expect(field).toBeFocused()
+  await field.fill("shell")
+  await page.keyboard.press("Enter")
+  await expect(terminalTabs(page).first()).toHaveText("shell")
+
+  // A double click on another tab opens it and renames it; the terminal it opens does not take the field away.
+  await terminalTabs(page).nth(1).dblclick()
+  await field.fill("web")
+  await page.keyboard.press("Enter")
+  await expect(terminalTabs(page).nth(1)).toHaveText("web")
+
+  await terminalTabs(page).nth(2).click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Close" }).click()
+  await expect(terminalTabs(page)).toHaveCount(2)
+  await terminals(page).getByRole("button", { name: "Hide terminal" }).click()
+  await expect(terminals(page)).toHaveAttribute("aria-hidden", "true")
+})
+
+test("flag off: today's editor and terminal strip are drawn as before", async ({ page }) => {
+  await open(page, { on: false, terminals: true })
+  await page.locator('button:has-text("Editor")').first().click()
+  await expect(page.locator("[data-vector-codespace]")).toBeVisible()
+  await expect(editor(page)).toHaveCount(0)
+  await expect(page.locator("[data-vxs-editor]")).toHaveCount(0)
+  await page.keyboard.press("Control+Backquote")
+  await expect(page.locator('#terminal-panel [data-slot="tabs-list"]')).toBeVisible()
+  await expect(page.locator('[data-vxs-part="terminal-bar"]')).toHaveCount(0)
+})

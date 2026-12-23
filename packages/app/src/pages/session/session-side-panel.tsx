@@ -2330,11 +2330,15 @@ export function CodespaceWorkbench(props: {
     ))
   }
 
+  const signature = useSignature()
+  // Signature: the user closed the last tab, so no changed file opens in its place.
+  let emptied = false
   const closeFile = (path: string) => {
     const remaining = openFiles().filter((item) => item !== path)
     setOpenFiles(remaining)
     if (selectedPath() !== path) return
     const next = remaining.at(-1)
+    emptied = signature() && !next
     setSelectedPath(next)
     if (next) void file.load(next)
   }
@@ -2371,7 +2375,7 @@ export function CodespaceWorkbench(props: {
   }
 
   createEffect(() => {
-    if (selectedPath()) return
+    if (selectedPath() || emptied) return
     const first = props.modified()[0]
     if (!first) return
     openFile(first)
@@ -2765,7 +2769,6 @@ export function CodespaceWorkbench(props: {
 
   // Signature draws the same state with its own parts (signature/screens/session-tools). An installed agent's editor
   // has a chat of its own and keeps the look below.
-  const signature = useSignature()
   if (signature() && !props.externalAgent) {
     const view: CodeEditorView = {
       get directory() {

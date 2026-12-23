@@ -418,6 +418,14 @@ html[data-shell="signature"] [data-vxs-part="editor-inline"] input::placeholder 
   color: var(--vxs-text-3);
 }
 
+html[data-shell="signature"] [data-vxs-part="editor-search"] input::-webkit-search-cancel-button {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="editor-inline"]:focus-within {
+  border-color: var(--vxs-focus);
+}
+
 html[data-shell="signature"] [data-vxs-part="editor-hit-file"] {
   height: 28px;
   display: flex;
@@ -426,10 +434,6 @@ html[data-shell="signature"] [data-vxs-part="editor-hit-file"] {
   margin-top: 4px;
   padding: 0 6px;
   white-space: nowrap;
-}
-
-html[data-shell="signature"] [data-vxs-part="editor-hit-file"]:first-child {
-  margin-top: 0;
 }
 
 html[data-shell="signature"] [data-vxs-part="editor-hit-file"] [data-slot="name"] {
@@ -725,7 +729,9 @@ html[data-shell="signature"] [data-vxs-part="editor-inline"] input {
   padding: 0;
   border: 0;
   background: transparent;
-  outline: none;
+  /* The box around the field is what the focus shows on. */
+  outline: none !important;
+  box-shadow: none !important;
   font: var(--vxs-type-menu);
   color: var(--vxs-text);
 }
@@ -972,6 +978,10 @@ html[data-shell="signature"]
 }
 
 /* The summary's title stays on one line beside Rewind and Review. */
-html[data-shell="signature"] [data-vxs-editor="agent"] [data-slot="session-turn-diffs-header"] {
+html[data-shell="signature"] [data-vxs-editor="agent"] [data-vxs-transcript] [data-slot="vxs-edited-head"] {
+  gap: 4px;
+}
+
+html[data-shell="signature"] [data-vxs-editor="agent"] [data-slot="vxs-edited-title"] {
   white-space: nowrap;
 }

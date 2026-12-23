@@ -86,6 +86,9 @@ export function SignatureTerminalBar(props: { hide: () => void }) {
   )
 }
 
+/** The panel moves the focus into a terminal for this long after its tab is picked. */
+const FOCUS_SETTLES = 400
+
 function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; onClose: () => void }) {
   const terminal = useTerminal()
   const language = useLanguage()
@@ -95,6 +98,7 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
   let tab: HTMLButtonElement | undefined
   // Rename was picked: the field takes the focus the closing menu would hand back.
   let picked = false
+  let renamedAt = 0
 
   const ended = () => {
     if (props.pty.exitCode !== undefined) return language.t("terminal.exited", { code: String(props.pty.exitCode) })
@@ -165,14 +169,20 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
           data-slot="rename"
           aria-label={language.t("common.rename")}
           value={props.pty.title}
-          ref={(input) =>
+          ref={(input) => {
+            renamedAt = performance.now()
             requestAnimationFrame(() => {
               input.focus()
               input.select()
             })
-          }
+          }}
           onMouseDown={(event) => event.stopPropagation()}
-          onBlur={(event) => rename(event.currentTarget.value)}
+          onBlur={(event) => {
+            // A tab picked a moment ago (the first half of a double click) still hands its terminal the focus.
+            const input = event.currentTarget
+            if (performance.now() - renamedAt < FOCUS_SETTLES) return queueMicrotask(() => input.focus())
+            rename(input.value)
+          }}
           onKeyDown={(event) => {
             event.stopPropagation()
             if (event.key === "Enter") rename(event.currentTarget.value)

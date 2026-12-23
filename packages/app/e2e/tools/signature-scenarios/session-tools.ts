@@ -133,8 +133,6 @@ const CHANGED = [
   },
   { file: `${FEATURE}/ai-review.test.ts`, additions: 128, deletions: 0, status: "modified", patch: "" },
   { file: `${FEATURE}/evidence-state.ts`, additions: 38, deletions: 0, status: "added", patch: "" },
-  { file: "packages/core/src/review/config.ts", additions: 12, deletions: 12, status: "modified", patch: "" },
-  { file: "packages/app/src/i18n/en.ts", additions: 6, deletions: 0, status: "modified", patch: "" },
 ]
 
 const STARTED = NOW - 24_000
@@ -252,6 +250,21 @@ const WORKER = {
   changedFiles: [MENU],
   mergeState: "none",
 }
+
+/** What the server's text search finds, as the board's Search tab lists it. */
+const HITS = [
+  [AI_REVIEW, 143, "export function evidenceState(finding: Finding, ctx: ReviewContext) {"],
+  [AI_REVIEW, 160, "    evidence: evidenceState(finding, ctx),"],
+  [`${FEATURE}/ai-review.test.ts`, 88, 'describe("evidenceState", () => {'],
+  [`${FEATURE}/ai-review.test.ts`, 94, '  expect(evidenceState(finding({ at: 100 }), ctx)).toBe("stale")'],
+  [PULL_REQUESTS, 298, "  const evidence = evidenceState(finding, ctx)"],
+].map(([path, line, text]) => ({
+  path: { text: String(path) },
+  lines: { text: `${text}\n` },
+  line_number: Number(line),
+  absolute_offset: 0,
+  submatches: [],
+}))
 
 const ESC = "\u001b["
 const TERMINALS = [
@@ -377,6 +390,10 @@ export default function scenario(options: Options = {}): Scenario {
       )
       // No language server runs behind the fake backend: no symbols, no problems, no code actions.
       await page.route(/\/lsp\/(?:symbols|diagnostics|definition|references)(?:\?|$)/, (route) => json(route, []))
+      await page.route(/\/find\?/, (route) => {
+        const pattern = new URL(route.request().url()).searchParams.get("pattern") ?? ""
+        return json(route, HITS.filter((hit) => new RegExp(pattern, "i").test(hit.lines.text)))
+      })
       if (options.terminals) await terminals(page)
       if (!busy) return
       // The desktop bridge, and only the workspace list the editor polls.
