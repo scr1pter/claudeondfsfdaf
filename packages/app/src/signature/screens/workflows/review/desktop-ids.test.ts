@@ -1,6 +1,7 @@
 // The desktop merges a hunk only by an id it works out again from Git's own output. These run Git in a folder of their
 // own and compare the review's ids with the desktop's own parser (desktop/src/main/unified-diff.ts, which imports
-// nothing), so the two cannot drift apart. Only gitDiff's trim() is repeated here: its module needs Electron.
+// nothing), so the two cannot drift apart. Only the desktop's trimDiff is repeated here:
+// its module needs Electron, and parallel-workspaces.merge.test.ts there tests the real merge.
 import { afterAll, describe, expect, test } from "bun:test"
 import { chmod, mkdtemp, rename, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -13,6 +14,8 @@ type Desktop = {
 }
 // By a computed path, as the desktop package is not part of this one's type check.
 const desktop: Desktop = await import(path.join(import.meta.dir, "../../../../../../desktop/src/main/unified-diff.ts"))
+
+const trimDiff = (diff: string) => diff.replace(/\n+$/, "")
 
 const folders: string[] = []
 afterAll(() => Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true }))))
@@ -45,7 +48,7 @@ async function change(before: Files, edit: (folder: string) => Promise<unknown>)
   await edit(folder)
   await git(folder, ["add", "-A", "-N"])
   const raw = await git(folder, ["diff", "--binary", "HEAD", "--"])
-  return { folder, raw, files: reviewFiles({ diff: raw.trim(), changedFiles: [] }) }
+  return { folder, raw, files: reviewFiles({ diff: trimDiff(raw), changedFiles: [] }) }
 }
 const write = (files: Files) => (folder: string) =>
   Promise.all(Object.entries(files).map(([name, content]) => Bun.write(path.join(folder, name), content)))
@@ -56,10 +59,7 @@ const desktopIds = (raw: string) =>
 
 /** Everything approved gives a patch that Git can take back out of the folder, as the desktop's merge does. */
 async function mergeable(made: Awaited<ReturnType<typeof change>>) {
-  // Not the binary ones: the desktop's patch loses the blank line that ends them, and Git calls it corrupt. That is
-  // for the desktop to mend; what this side sends for them is right, and is checked by path.
-  const files = made.files.filter((file) => !file.binary)
-  const selection = approvedSelection(files, new Set(files.flatMap((file) => file.keys)))
+  const selection = approvedSelection(made.files, new Set(made.files.flatMap((file) => file.keys)))
   const patch = desktop.selectUnifiedDiff(made.raw, selection)
   await git(made.folder, ["apply", "--reverse", "--check", "-"], patch)
 }
@@ -81,6 +81,7 @@ describe("hunk ids are the desktop's", () => {
     ["no newline at the end", "a\nb", "a\nB"],
     ["CRLF, no newline at the end", "a\r\nb", "a\r\nB"],
     ["a blank line added at the end", "a\n", "a\n\n"],
+    ["trailing spaces on the last line", "a\nb\n", "a\nB  \n"],
     ["a removed line that starts with --", "-- one\ntwo\n", "two\n"],
   ]
   for (const [name, before, after] of cases)
@@ -99,24 +100,19 @@ describe("hunk ids are the desktop's", () => {
     ])
   })
 
-  test("the desktop's own block for a new file after Git's diff does not hide its cut end", async () => {
+  test("the desktop's own block for a new file after Git's diff keeps the ids before it", async () => {
     const made = await change({ "f.txt": "a\nb\n\n" }, write({ "f.txt": "a\nB\n\n" }))
     const added = "diff --git a/n.ts b/n.ts\nnew file mode 100644\n--- /dev/null\n+++ b/n.ts\n@@\n+new"
-    const files = reviewFiles({ diff: `${made.raw.trim()}\n${added}`, changedFiles: [] })
+    const files = reviewFiles({ diff: `${trimDiff(made.raw)}\n${added}`, changedFiles: [] })
     expect(ids(files)).toEqual(desktopIds(made.raw))
   })
 
-  test("only the end of the whole diff is restored: a last line without its carriage return stays so elsewhere", async () => {
+  test("a last line without the carriage return of the others stays so", async () => {
     const made = await change(
       { "a.txt": "a\r\nb\r\nc\n", "z.txt": "a\nb\n" },
       write({ "a.txt": "a\r\nB\r\nc\n", "z.txt": "a\nB\n" }),
     )
     expect(ids(made.files)).toEqual(desktopIds(made.raw))
-  })
-
-  test("what cannot be restored gives an id the desktop refuses, never another hunk's", async () => {
-    const made = await change({ "f.txt": "a\nb\n" }, write({ "f.txt": "a\nB  \n" }))
-    expect(desktopIds(made.raw)).not.toContain(ids(made.files)[0]!)
   })
 })
 

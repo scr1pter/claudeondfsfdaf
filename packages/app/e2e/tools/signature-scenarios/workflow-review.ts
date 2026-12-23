@@ -433,7 +433,7 @@ function installDesk(input: {
         lastAction: complete ? "All approved changes merged" : "Approved changes merged; review remains",
         finalSummary: complete
           ? `All approved changes were merged into ${target(id)}.`
-          : `${files(left.changedFiles.length)} remain in isolated review.`,
+          : `${files(left.changedFiles.length)} remain${left.changedFiles.length === 1 ? "s" : ""} in isolated review.`,
       })
     },
     pullRequest: async (id: string) => {
@@ -513,9 +513,7 @@ export default function scenario(options: WorkflowReviewOptions = {}): Scenario 
         ],
         runs: [run],
         main: options.main ?? "",
-        hunks: Object.fromEntries(
-          parseReviewDiff(gitDiff(swarmFiles), { exact: true }).map((file) => [file.path, file.hunks[0]!.id]),
-        ),
+        hunks: Object.fromEntries(parseReviewDiff(gitDiff(swarmFiles)).map((file) => [file.path, file.hunks[0]!.id])),
       })
       if (options.open) await page.addInitScript(openWhenReady, options.open)
     },

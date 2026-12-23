@@ -1,17 +1,11 @@
 // What the review sheet and the selective review show and send, worked out from an agent's diff (U26C). Pure: no
-// bridge, no DOM. The diff is read with today's parser (utils/unified-diff.ts) in its exact form, whose hunk ids the
+// bridge, no DOM. The diff is read with today's parser (utils/unified-diff.ts), whose hunk ids the
 // desktop checks again before it merges.
 import { Billing } from "@vectordevai/schema/billing"
 import { agentCostLabel } from "@/features/agents/agent-dashboard-model"
 import type { ParallelWorkspaceRecord } from "@/pages/layout-new"
 import type { MergeSelection } from "@/signature/frame/shell-bridge"
-import {
-  parseReviewDiff,
-  reviewRows,
-  type ReviewDiffFile,
-  type ReviewDiffHunk,
-  type ReviewDiffRow,
-} from "@/utils/unified-diff"
+import { parseReviewDiff, reviewRows, type ReviewDiffFile, type ReviewDiffRow } from "@/utils/unified-diff"
 
 export type ReviewPart = {
   header: string
@@ -76,7 +70,7 @@ export const sameChanges = (left: Changes, right: Changes) =>
   left.diff === right.diff && left.changedFiles.join("\n") === right.changedFiles.join("\n")
 
 export function reviewFiles(changes: Changes): ReviewFile[] {
-  const files = parseReviewDiff(changes.diff, { exact: true }).map((file) => {
+  const files = parseReviewDiff(changes.diff).map((file) => {
     const lines = file.raw.split("\n")
     const about = headerOf(file, lines)
     const slash = about.path.lastIndexOf("/") + 1
@@ -98,7 +92,7 @@ export function reviewFiles(changes: Changes): ReviewFile[] {
           ? []
           : file.hunks.map((hunk) => ({
               header: hunk.header,
-              rows: rowsOf(hunk),
+              rows: reviewRows(hunk),
               key: file.supportsHunks ? hunk.id : undefined,
             })),
       keys: file.supportsHunks ? file.hunks.map((hunk) => hunk.id) : [key],
@@ -169,10 +163,6 @@ export function unquotePath(path: string) {
   return new TextDecoder().decode(new Uint8Array(bytes))
 }
 
-/** A CRLF file's lines are drawn without the carriage return; the hunk's id needs it. */
-const rowsOf = (hunk: ReviewDiffHunk) =>
-  reviewRows({ ...hunk, lines: hunk.lines.map((line) => line.replace(/\r$/, "")) })
-
 // The path alone would keep an approval after the file's content changed, so the content is part of the key.
 const wholeKey = (file: ReviewDiffFile) => `${file.path}\n${file.raw}`
 
@@ -194,7 +184,7 @@ function wholeText(lines: string[]) {
   const long = [before, after].some((side) => side.join("\n").length >= CUT.characters)
   return {
     cut: long || before.length >= CUT.before || after.length >= (copy ? CUT.after : CUT.newFile),
-    rows: rowsOf({
+    rows: reviewRows({
       id: "",
       filePath: "",
       header: "@@",
