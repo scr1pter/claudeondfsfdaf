@@ -1,0 +1,113 @@
+import { WebFence } from "@vectordevai/core/research/fence"
+import { PreviewReport } from "@vectordevai/core/preview-report"
+import { redactText } from "./security-redaction"
+
+// The errors a tab's page has shown since it loaded, for Preview's toolbar: what it logged as an error, what it threw,
+// and its requests that failed or got no answer. It is the user's list, apart from the logs the agent's own reports
+// read and clear. Everything in it is the page's word: cut, with secrets masked, and never more than KEPT entries.
+
+const KEPT = 100
+const MESSAGE = 2_000
+// A page that logs in a loop tells the panel at this pace, not once a line.
+const TELL_MS = 250
+
+export type IssueLog = {
+  issues: PreviewReport.Issue[]
+  /** The number the next issue takes, so an id is never used twice in a tab. */
+  next: number
+  timer?: ReturnType<typeof setTimeout>
+  /** The main document's own failed request, which belongs to the page it loads and not to the one it leaves. */
+  document?: { request: number; issue: PreviewReport.Issue }
+  /** The main document's latest request. */
+  request?: number
+}
+
+export function issueLog(): IssueLog {
+  return { issues: [], next: 1 }
+}
+
+type New = {
+  [Kind in PreviewReport.Issue["kind"]]: Omit<Extract<PreviewReport.Issue, { kind: Kind }>, "id" | "at" | "count">
+}[PreviewReport.Issue["kind"]]
+
+/** Adds an issue as the newest one. One that repeats is one row, counted. */
+export function addIssue(log: IssueLog, found: New, at = Date.now()) {
+  const same = log.issues.find((issue) => key(issue) === key(found))
+  const issue: PreviewReport.Issue = same
+    ? { ...same, ...found, at, count: same.count + 1 }
+    : { ...found, id: `issue_${log.next++}`, at, count: 1 }
+  log.issues = [issue, ...log.issues.filter((item) => item !== same)].slice(0, KEPT)
+  return issue
+}
+
+function key(issue: New) {
+  if (issue.kind === "console") return `console\n${issue.message}\n${issue.location ?? ""}`
+  return `request\n${issue.method}\n${issue.url}\n${issue.status ?? issue.error ?? ""}`
+}
+
+/** An error in the page's console, or undefined for one the list has as a failed request. */
+export function consoleIssue(input: { message: string; source?: string; line?: number }): New | undefined {
+  if (input.message.startsWith("Failed to load resource:")) return undefined
+  const message = redactText(input.message.slice(0, MESSAGE)).trim()
+  return {
+    kind: "console",
+    message: message || "An error with no message",
+    ...(input.source ? { location: `${address(input.source)}${input.line ? `:${input.line}` : ""}` } : {}),
+  }
+}
+
+/** A request that failed, or undefined for one that was answered, or that the page gave up itself. */
+export function requestIssue(input: {
+  method: string
+  url: string
+  status?: number
+  error?: string
+  durationMs?: number
+}): New | undefined {
+  const failed = input.error ? input.error !== "net::ERR_ABORTED" : (input.status ?? 0) >= 400
+  if (!failed) return undefined
+  return {
+    kind: "request",
+    method: input.method.slice(0, 20),
+    url: address(input.url),
+    ...(input.error ? { error: input.error.slice(0, 100) } : { status: input.status }),
+    ...(input.durationMs === undefined ? {} : { durationMs: Math.round(input.durationMs) }),
+  }
+}
+
+/** An address as it is shown and sent: no sign-in, query or fragment, and no data a data: address carries. */
+export function address(raw: string) {
+  if (/^(?:data|blob):/i.test(raw)) return `${raw.slice(0, raw.search(/[,;]|$/)).slice(0, 60)}…`
+  return redactText(
+    raw
+      .replace(/[?#].*$/s, "")
+      .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1")
+      .slice(0, 500),
+  )
+}
+
+/** A new document: only its own failed load, seen before the page changed, stays. */
+export function newDocument(log: IssueLog, url: string) {
+  const own = log.document?.request === log.request ? log.document?.issue : undefined
+  log.document = undefined
+  log.issues = own && own.kind === "request" && own.url === address(url) ? [own] : []
+}
+
+/** Tells the panel soon, once for everything that happens until then. */
+export function tellIssues(log: IssueLog, tell: () => void) {
+  if (log.timer) return
+  log.timer = setTimeout(() => {
+    log.timer = undefined
+    tell()
+  }, TELL_MS)
+  log.timer.unref?.()
+}
+
+/** The issues as the text that goes to the agent, fenced as every page's text is. */
+export function errorReport(page: string, issues: readonly PreviewReport.Issue[]) {
+  const url = address(page)
+  return PreviewReport.text(
+    "errors",
+    WebFence.fenceWebPage({ url, tool: "preview" }, PreviewReport.errors(url, issues)),
+  )
+}
