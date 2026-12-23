@@ -83,6 +83,15 @@ export type RemotePlatform = {
   onChange(callback: (status: RemoteStatus) => void): () => void
 }
 
+/** What the desktop window has behind its page: macOS vibrancy, Windows 11 Mica, or nothing. */
+export type WindowMaterial = "vibrancy" | "mica" | "solid"
+
+export type WindowMaterialPlatform = {
+  /** Says what the page wants. The answer comes through `onChange`, and again whenever the window changes by itself. */
+  set(design: { signature: boolean; translucent: boolean }): Promise<void>
+  onChange(callback: (material: WindowMaterial) => void): () => void
+}
+
 export type EverywherePreferencesPlatform = {
   read(): Promise<EverywherePreferenceWire.Result>
   update(input: EverywherePreferenceWire.Update): Promise<EverywherePreferenceWire.ChangeResult>
@@ -353,6 +362,9 @@ type PlatformBase = {
 
   /** Parse markdown to HTML using native parser (desktop only, returns unprocessed code blocks) */
   parseMarkdown?(markdown: string): Promise<string>
+
+  /** The system's own material behind the sidebar (desktop only; the main window). */
+  windowMaterial?: WindowMaterialPlatform
 
   /** Webview zoom level (desktop only) */
   webviewZoom?: Accessor<number>

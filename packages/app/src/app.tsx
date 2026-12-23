@@ -79,6 +79,7 @@ import { CloudHome } from "@/features/cloud/cloud-home"
 import { FollowupQueueProvider } from "@/features/followup/followup-queue"
 import { SignatureRootAttribute, useSignature } from "@/signature/flag"
 import { SignatureStores } from "@/signature/frame/stores"
+import { SignatureWindowMaterial } from "@/signature/frame/window-material"
 import { SignatureHome } from "@/signature/session/home"
 import { PlaceOutlet } from "@/signature/places/outlet"
 
@@ -875,6 +876,7 @@ export function AppInterface(props: {
           <VectorThemeSync />
           <SignatureRootAttribute />
           <SignatureStores />
+          <SignatureWindowMaterial />
           <LaunchSettingsMirror />
           <ComputerMotionMirror />
           <ComputerSetupRequests />
