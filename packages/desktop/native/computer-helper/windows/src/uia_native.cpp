@@ -297,7 +297,12 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
           WindowsComCall budget(50, outer_deadline);
           self->note(WindowsUiaPhase::actor_current); current_call(); self->note(WindowsUiaPhase::actor_current_budget); if (!budget.current()) { self->note_budget_failure(budget); unavailable(); } self->prepare();
           auto value = body(); self->note(WindowsUiaPhase::actor_current); current_call(); self->note(WindowsUiaPhase::actor_current_budget); if (!budget.current()) { self->note_budget_failure(budget); unavailable(); } self->note(WindowsUiaPhase::actor_complete); promise->set_value(std::move(value)); }
-        catch (...) { try { promise->set_exception(std::current_exception()); } catch (...) {} }
+        catch (...) {
+          // A refusal before the deadline is an answer, however late its caller wakes up to it. Only diagnosed work
+          // reads the clock here.
+          if (self->actor_->diagnostic && now_ms() < ticket->deadline) self->actor_->diagnostic->note_timeout(WindowsUiaExpiry::none);
+          try { promise->set_exception(std::current_exception()); } catch (...) {}
+        }
         active_ticket = nullptr;
       }); if (actor_->diagnostic) actor_->diagnostic->ticket_queued.store(true, std::memory_order_relaxed); actor_->condition.notify_one(); }
     const auto deadline = std::chrono::steady_clock::time_point(std::chrono::milliseconds(ticket->deadline));
@@ -707,21 +712,35 @@ bool first_root_running(WindowsUiaPhase phase) noexcept {
     default: return false;
   }
 }
+// The same for the lookups after the root: the hit, a security read, the name, the membership proof, the comparison
+// with the root and the step to a parent. Their actor has answered a root, so it did start: at actor_queued and
+// actor_budget it was only slow to begin. They can also meet an element that it already knows. hit_setup is all
+// that the Stop's point query adds; the other hit phases and every children phase belong to the app-scoped search,
+// which no Stop runs.
+bool first_lookup_running(WindowsUiaCall call, WindowsUiaPhase phase) noexcept {
+  if (first_root_running(phase)) return true;
+  if (call == WindowsUiaCall::root) return false;
+  switch (phase) {
+    case WindowsUiaPhase::actor_queued: case WindowsUiaPhase::actor_budget: case WindowsUiaPhase::wrap_equal:
+    case WindowsUiaPhase::hit_setup: case WindowsUiaPhase::parent_read: case WindowsUiaPhase::parent_wrap: return true;
+    default: return false;
+  }
+}
 // Looks at the refusal that the caller's handler is holding. True only when the lookup's own ticket ran out
-// while it was running, whichever side saw that first. The caller has no root yet, and a fresh actor repeats
-// the whole lookup, so nothing from this attempt can be returned.
-bool first_root_expired(const WindowsUiaBackend& backend, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic) {
+// while it was running, whichever side saw that first. The caller has no complete observation yet, and a fresh
+// actor repeats all of it, so nothing from this attempt can be returned.
+bool first_lookup_expired(const WindowsUiaBackend& backend, const std::shared_ptr<WindowsUiaDiagnostic>& diagnostic) {
   try { throw; }
-  catch (const Failure& failure) { if (failure.code != L"no_ui_tree" || !diagnostic) return false; }
+  catch (const Failure& failure) { if (failure.code != L"no_ui_tree" || !diagnostic || !diagnostic->call) return false; }
   catch (...) { return false; }
   bool retired = false;
   try { retired = backend.available && !backend.available(); } catch (...) {}
   if (!retired || diagnostic->failure_status(false)) return false;
   const auto expiry = diagnostic->failure_expiry(false);
   return (expiry == WindowsUiaExpiry::caller_wait || expiry == WindowsUiaExpiry::worker_current) &&
-    first_root_running(diagnostic->failure_phase(false));
+    first_lookup_running(*diagnostic->call, diagnostic->failure_phase(false));
 }
-// Kept free for the Stop after its root: the hit and its checks, the guardian's start, refresh, DOWN and UP.
+// Kept free for the last attempt itself and for the Stop after it: the guardian's start, refresh, DOWN and UP.
 // In 424 passing CI runs the driver took 2.8 s at most from its spawn to its result.
 constexpr std::chrono::seconds first_root_rest{5};
 // The longest time without a look at the authority, in the wait and in the pause below.
@@ -750,8 +769,9 @@ void first_root_pause(std::chrono::milliseconds length, WindowsUiaDeadline deadl
 }
 }
 
-UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<WindowsUiaDiagnostic>& diagnostic,
-  const WindowsWindow& window, WindowsUiaDeadline deadline, const std::function<bool()>& current,
+void observe_first_uia(WindowsUiaBackend& backend, std::shared_ptr<WindowsUiaDiagnostic>& diagnostic, WindowsUiaDeadline deadline,
+  const std::function<bool()>& current,
+  const std::function<void(const WindowsUiaBackend&, const std::shared_ptr<WindowsUiaDiagnostic>&)>& observe,
   const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open,
   const std::function<void(WindowsUiaDeadline)>& pause_until) {
   const auto still_current = [&] {
@@ -760,9 +780,9 @@ UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<Wi
     } catch (...) { return false; }
   };
   std::exception_ptr last_failure;
-  try { return backend.root(window); }
+  try { observe(backend, diagnostic); return; }
   catch (...) {
-    if (!first_root_expired(backend, diagnostic)) throw;
+    if (!first_lookup_expired(backend, diagnostic)) throw;
     last_failure = std::current_exception();
   }
   for (size_t retry = 1; retry <= windows_uia_root_retries && still_current(); ++retry) {
@@ -790,21 +810,20 @@ UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<Wi
       backend = std::move(replacement);
       diagnostic = std::move(replacement_diagnostic);
     };
-    UiaElement root;
-    try { root = replacement.root(window); }
+    try { observe(replacement, replacement_diagnostic); }
     catch (...) {
       if (!replacement_diagnostic->ticket_queued.load(std::memory_order_relaxed)) {
         discard();
         break;
       }
       adopt();
-      if (!first_root_expired(backend, diagnostic)) throw;
+      if (!first_lookup_expired(backend, diagnostic)) throw;
       last_failure = std::current_exception();
       continue;
     }
     adopt();
     if (!still_current()) unavailable();
-    return root;
+    return;
   }
   std::rethrow_exception(last_failure);
 }

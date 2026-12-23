@@ -44,12 +44,15 @@ inline constexpr std::array<std::wstring_view, 93> windows_uia_phases{
 // worker_current means the worker itself found the budget spent at a check under the sampled phase. Under
 // root_element the only such check precedes ElementFromHandleBuildCache, so that call was never made.
 // caller_wait means only that the worker had not finished when the caller woke, so a call may be in flight.
+// none with a sampled phase means that the lookup was refused in time and only its caller woke too late.
 enum class WindowsUiaExpiry : uint8_t { none, worker_current, worker_budget, caller_wait };
 inline constexpr std::array<std::wstring_view, 4> windows_uia_expiries{L"none", L"worker-current", L"worker-budget", L"caller-wait"};
-// How long observe_first_uia_root pauses before each repeat of the first root lookup, once the earlier actor's
+// How long observe_first_uia pauses before each repeat of the first observation, once the earlier actor's
 // thread has exited. A provider that is busy for a moment refuses lookups that follow each other at once.
 inline constexpr std::array windows_uia_root_pauses{std::chrono::milliseconds(100), std::chrono::milliseconds(400), std::chrono::milliseconds(1500)};
 inline constexpr size_t windows_uia_root_retries = windows_uia_root_pauses.size();
+// The lookups of a Stop observation, in the order in which it first needs them. Each has a 50 ms ticket of its own.
+enum class WindowsUiaCall : uint8_t { root, hit, security, name, belongs, equal, parent };
 struct WindowsUiaDiagnostic {
   std::atomic<WindowsUiaPhase> phase{WindowsUiaPhase::none};
   // Read only for a fresh actor. A root refused before enqueue leaves the prior diagnosis in place.
@@ -61,12 +64,16 @@ struct WindowsUiaDiagnostic {
   // Failure-path only: the first failing ElementFromHandleBuildCache HRESULT, written by the worker.
   // Zero means unobserved; a failing HRESULT is never zero. Only failure_status() reads it.
   std::atomic<int32_t> root_element_status{0};
-  // Written and read only by observe_first_uia_root's caller, never by an actor. Which first root lookup this
-  // is, zero for the initial one, and how the last wait for a retired actor's thread ended: it had exited,
-  // or time ran out. Empty means that no wait came to either end.
+  // Written and read only by the owner of an observation, never by an actor. The lookup that it is waiting for,
+  // empty between two lookups, so that a refusal of its own is never taken for one of the provider's.
+  std::optional<WindowsUiaCall> call{};
+  // The same owner's. Which first observation this is, zero for the initial one: each starts again at the root,
+  // on an actor of its own. And how the last wait for a retired actor's thread ended: it had exited, or time ran
+  // out. Empty means that no wait came to either end.
   size_t root_attempt = 0;
   std::optional<bool> root_exited{};
   // The first deadline observer samples before expiry/retirement. Late work cannot rewrite this observation.
+  // A worker whose lookup was refused before its deadline samples first, with no expiry side.
   void note_timeout(WindowsUiaExpiry expiry) noexcept {
     uint64_t empty = 0;
     const auto observed = (uint64_t{static_cast<uint32_t>(root_element_status.load(std::memory_order_relaxed))} << 32) |
@@ -186,7 +193,7 @@ struct WindowsUiaBackend {
   std::function<std::optional<std::vector<UiaMenuShortcut>>(const UiaElement&)> menu_shortcuts;
   std::function<bool()> available;
   // Smoke-driver only, after close(): waits until the actor's thread has finished its late call and left COM,
-  // or until the deadline, and says whether it has. Only observe_first_uia_root calls it.
+  // or until the deadline, and says whether it has. Only observe_first_uia calls it.
   std::function<bool(WindowsUiaDeadline)> wait_exited;
   // One bounded native job repeats target facts and invokes the selected pattern; no nested UIA waits
   // or a sequence of independent RPC budgets is permitted inside the final authority fence.
@@ -197,12 +204,17 @@ struct WindowsUiaBackend {
                                   WindowsUiaDeadline root_deadline = WindowsUiaDeadline::max());
 };
 
-// Only for the owner of a new observation, before it has any UIA element or root to preserve.
-// On a retry the owner adopts the new backend so subsequent work uses its own elements. A retry opens only
-// after every earlier actor's thread has exited, so at most one of them is ever inside native code, and after
-// its pause. pause_until sleeps until the moment that it is given; only tests replace it.
-UiaElement observe_first_uia_root(WindowsUiaBackend&, std::shared_ptr<WindowsUiaDiagnostic>&, const WindowsWindow&,
-  WindowsUiaDeadline deadline, const std::function<bool()>& current,
+// Only for the owner of a new observation, before it has any UIA element to preserve and before it sends input.
+// observe makes the whole observation with the actor that it is given, and names each lookup in that actor's
+// diagnostic while it waits for it. A UIA element belongs to its actor, so when a lookup's own ticket runs out,
+// whichever lookup it was, all of observe runs again on a fresh actor. It must keep nothing from a failed run. The
+// lookups share the retries; a refusal is never repeated. On a retry the owner adopts the new backend so subsequent
+// work uses its own elements. A retry opens only after every earlier actor's thread has exited, so at most one of
+// them is ever inside native code, and after its pause. pause_until sleeps until the moment that it is given; only
+// tests replace it.
+void observe_first_uia(WindowsUiaBackend&, std::shared_ptr<WindowsUiaDiagnostic>&, WindowsUiaDeadline deadline,
+  const std::function<bool()>& current,
+  const std::function<void(const WindowsUiaBackend&, const std::shared_ptr<WindowsUiaDiagnostic>&)>& observe,
   const std::function<WindowsUiaBackend(std::shared_ptr<WindowsUiaDiagnostic>, WindowsUiaDeadline)>& open = WindowsUiaBackend::system,
   const std::function<void(WindowsUiaDeadline)>& pause_until = [](WindowsUiaDeadline until) { std::this_thread::sleep_until(until); });
 

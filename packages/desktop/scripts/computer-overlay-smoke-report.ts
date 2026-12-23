@@ -630,7 +630,15 @@ export const COMPUTER_SMOKE_DRIVER_CAUSES = [
 ] as const
 // Closed facts of a failed Stop UIA lookup (overlay_driver.h, uia_native.h). They only locate the failure.
 export const COMPUTER_SMOKE_DRIVER_UIA_LOOKUPS = ["first", "refresh"] as const
-export const COMPUTER_SMOKE_DRIVER_UIA_CALLS = ["root", "hit"] as const
+export const COMPUTER_SMOKE_DRIVER_UIA_CALLS = [
+  "root",
+  "hit",
+  "security",
+  "name",
+  "belongs",
+  "equal",
+  "parent",
+] as const
 export const COMPUTER_SMOKE_DRIVER_UIA_ACTORS = ["healthy", "retired"] as const
 export const COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS = [
   "initial",
@@ -686,8 +694,9 @@ export function computerSmokeDriverFailure(value: Record<string, unknown>): Comp
   }
 }
 
-// An attempt label is optional on the first root only, and only beside it how the last wait for a retired
-// actor's thread ended. A healthy actor cannot name an expiry side.
+// An attempt label is optional on the first observation only: each attempt starts again at the root, so it holds
+// for every call that follows that root. Only beside it stands how the last wait for a retired actor's thread
+// ended. A healthy actor cannot name an expiry side.
 function computerSmokeDriverUiaFailure(value: unknown): ComputerSmokeDriverUiaFailure {
   if (
     !record(value) ||
@@ -700,7 +709,6 @@ function computerSmokeDriverUiaFailure(value: unknown): ComputerSmokeDriverUiaFa
     (value.actor === "healthy" && value.expiry !== "none") ||
     (value.rootAttempt !== undefined &&
       (value.lookup !== "first" ||
-        value.call !== "root" ||
         !(COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS as readonly unknown[]).includes(value.rootAttempt))) ||
     (value.rootWait !== undefined &&
       (value.rootAttempt === undefined ||
