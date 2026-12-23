@@ -577,6 +577,32 @@ export type BrowserAgentRequest = {
   durationMs?: number
 }
 
+/** One console line for Inspect. `id` stays the same from read to read while the line is kept. */
+export type BrowserAgentConsoleEntry = {
+  id: string
+  /** "debug", "info" (console.log too), "warn" or "error". An uncaught exception is an "error". */
+  level: string
+  message: string
+  /** Where it was logged, as url:line. The line is missing when masking the address took it. */
+  location?: string
+}
+
+/** One finished request for Inspect. `bytes` is the size the server declared, when it declared one. */
+export type BrowserAgentRequestEntry = BrowserAgentRequest & { id: string; bytes?: number }
+
+/**
+ * What Inspect shows of one tab of a task's browser: its console since its last navigation, and its latest requests in
+ * the order they started, earlier pages' included. Secrets of known shapes are masked and long text is cut. `tabId` is
+ * missing when there is no such tab, and both lists are then empty.
+ */
+export type BrowserAgentLogs = {
+  contextId: string
+  tabId?: string
+  url: string
+  console: BrowserAgentConsoleEntry[]
+  requests: BrowserAgentRequestEntry[]
+}
+
 export type BrowserAgentInput = {
   contextId: string
   command?:
@@ -1030,6 +1056,8 @@ export type ElectronAPI = {
   runDesktopMenuAction: (action: DesktopMenuAction) => Promise<void>
   setBackgroundColor: (color: string) => Promise<void>
   runBrowserAgent: (input: BrowserAgentInput) => Promise<BrowserAutomationRun>
+  /** Reads a tab's console and requests (the active tab's by default). It changes nothing the agent's reports read. */
+  readBrowserAgentLogs: (contextId: string, tabId?: string) => Promise<BrowserAgentLogs>
   prepareAgentTask: (root: string, task: string) => Promise<AgentTaskPreparation>
   onBrowserAgentPageEvent: (cb: (event: BrowserAgentPageEvent) => void) => () => void
   onBrowserAgentActivity: (cb: (event: BrowserAgentActivity) => void) => () => void

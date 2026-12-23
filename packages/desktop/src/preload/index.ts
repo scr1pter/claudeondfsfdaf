@@ -294,6 +294,7 @@ const api: ElectronAPI = {
   runDesktopMenuAction: (action) => ipcRenderer.invoke("run-desktop-menu-action", action),
   setBackgroundColor: (color: string) => ipcRenderer.invoke("set-background-color", color),
   runBrowserAgent: (input) => ipcRenderer.invoke("browser-agent-command", input),
+  readBrowserAgentLogs: (contextId, tabId) => ipcRenderer.invoke("browser-agent-logs", contextId, tabId),
   prepareAgentTask: (root, task) => ipcRenderer.invoke("agent-task-prepare", root, task),
   onBrowserAgentPageEvent: (cb) => {
     const handler = (_: unknown, event: Parameters<typeof cb>[0]) => cb(event)
