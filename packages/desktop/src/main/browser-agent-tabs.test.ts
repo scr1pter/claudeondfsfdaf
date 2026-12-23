@@ -573,10 +573,12 @@ describe("tabs", () => {
     const { event } = panel()
     const contextId = "ses_gesture"
     await run({ contextId, command: "attach", bounds: BOUNDS }, event)
-    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" })
     const one = latest().webContents
-    await run({ contextId, command: "openTab", url: "http://localhost:3000/two" }, event)
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/two" })
     const two = latest().webContents
+    // Past the moment after a command in which input still counts as Vector's.
+    await Bun.sleep(850)
     two.emit("input-event", {}, { type: "keyDown" })
     const behind = preventable({})
     one.emit("will-navigate", behind, "https://elsewhere.example/")
@@ -584,6 +586,63 @@ describe("tabs", () => {
     const own = preventable({})
     two.emit("will-navigate", own, "https://elsewhere.example/")
     expect(own.prevented()).toBe(false)
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("each tab keeps the user's own gesture: one's redirect goes through after they opened another", async () => {
+    const { event } = panel()
+    const contextId = "ses_two_links"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/one" }, event)
+    const one = latest().webContents
+    await run({ contextId, command: "openTab", url: "http://localhost:3000/two" }, event)
+    const two = latest().webContents
+    const first = preventable({})
+    one.emit("will-navigate", first, "https://one.example/")
+    expect(first.prevented()).toBe(false)
+    // Once Vector drives, what the user did before counts for no tab.
+    await run({ contextId, command: "press", key: "F2" })
+    for (const page of [one, two]) {
+      const late = preventable({})
+      page.emit("will-navigate", late, "https://late.example/")
+      expect(late.prevented()).toBe(true)
+    }
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("the rest of a key does not go to a page that came in front during it", async () => {
+    const { event } = panel()
+    const contextId = "ses_key_popup"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/form" })
+    const form = latest().webContents
+    form.executeJavaScriptInIsolatedWorld = async () => {
+      if (form.inputs.length === 1 && latest().webContents === form)
+        form.openHandler!({ url: "http://localhost:3000/pop" })
+      return undefined
+    }
+    expect(await run({ contextId, command: "press", key: "a" })).toMatchObject({ ok: false })
+    const popup = latest().webContents
+    expect(popup).not.toBe(form)
+    expect(form.inputs.map((input) => input.type)).toEqual(["keyDown"])
+    expect(popup.inputs).toEqual([])
+    await run({ contextId, command: "closeBrowser" }, event)
+  })
+
+  test("a page takes the keyboard only when the user's own opening asks for it", async () => {
+    const { event } = panel()
+    const contextId = "ses_focus"
+    await run({ contextId, command: "attach", bounds: BOUNDS }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/one" }, event)
+    const page = latest().webContents
+    const focused: number[] = []
+    page.focus = () => void focused.push(page.id)
+    // A dev server that was found opens by itself, and Vector's own opening never asks.
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/found" }, event)
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/agent", focus: true })
+    expect(focused).toEqual([])
+    await run({ contextId, command: "openUrl", url: "http://localhost:3000/typed", focus: true }, event)
+    expect(focused).toEqual([page.id])
     await run({ contextId, command: "closeBrowser" }, event)
   })
 

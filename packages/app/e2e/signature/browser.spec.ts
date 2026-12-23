@@ -834,6 +834,10 @@ test("a link clicked while the engine does not answer opens in the default brows
   await link.click()
   await expect.poll(() => elsewhere(page), { timeout: 10_000 }).toEqual([LINK])
   expect(await sent(page, "openTab")).toEqual([])
+  // The run is still being stopped, so a second link waits for it too, and opens no page beside a Vector that drives.
+  await link.click()
+  await expect.poll(() => elsewhere(page), { timeout: 10_000 }).toEqual([LINK, LINK])
+  expect(await sent(page, "openTab")).toEqual([])
 })
 
 test("under the default setting, Ctrl sends one link to Vector's browser", async ({ page }) => {

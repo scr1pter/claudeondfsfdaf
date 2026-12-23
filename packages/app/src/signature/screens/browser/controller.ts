@@ -269,7 +269,7 @@ export function createBrowserController(input: {
     })
     save(storageKey, url)
     requestAnimationFrame(syncBounds)
-    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external })
+    return send({ command: beside ? "openTab" : "openUrl", url, allowExternal: external, focus: told })
       .then((report) => {
         if (told && report?.ok === false) failed("vxs.browser.openFailed", report.error)
         return report
@@ -300,7 +300,7 @@ export function createBrowserController(input: {
   // The engine has no pause: taking over stops the run and keeps the page, and "Give back" starts Vector again from
   // the page as the user leaves it.
   const [taking, setTaking] = createSignal(false)
-  const takeOver = async () => {
+  const stopFirst = async () => {
     const under = turn().user?.id
     if (!under) return false
     setTaking(true)
@@ -310,8 +310,15 @@ export function createBrowserController(input: {
     if (!stopped) setTakenOver(input.sessionKey, undefined)
     return stopped
   }
+  // Asked for again while the run is still being stopped, it is the same stop: until that has worked nothing is the
+  // user's yet, whatever the panel shows already.
+  const pending: { stop?: Promise<boolean> } = {}
+  const takeOver = () =>
+    (pending.stop ??= stopFirst().finally(() => {
+      pending.stop = undefined
+    }))
   // Vector acts on the desktop's front tab, so a tab or an address the user picks while it drives would pull it along.
-  const mine = async () => phase() !== "driving" || (await takeOver())
+  const mine = async () => pending.stop ?? (phase() !== "driving" || (await takeOver()))
 
   // A link the user clicked in the chat (open-link.ts): the page is taken over first, as for any page the user picks,
   // and nothing stands before the new tab. What gets no tab here, with eight open say, opens in the default browser.

@@ -84,6 +84,8 @@ export type BrowserTab = {
   chooser: boolean
   /** The user keeps this page to themselves: no command of the agent's reads, captures or uses it until they share it. */
   private?: boolean
+  /** When the user last clicked or typed in this page, or sent it somewhere from the panel; none once Vector drives. */
+  gestureAt?: number
 }
 
 export type BrowserContext = {
@@ -111,8 +113,6 @@ export type BrowserContext = {
   allowedExternalOrigins: Set<string>
   blockedNavigationError?: string
   intent: NavigationIntent
-  /** The tab the user's last gesture was made in; none when it was the panel's own, for the tab in front. */
-  gestureTab?: string
   /** How often the user put another tab in front, so a command of the agent's knows its page was taken from it. */
   userTabs: number
   /** The tab the engine last read before asking the user: the one an action it was allowed is for. */
@@ -148,6 +148,8 @@ const requestFacts = new WeakMap<BrowserAgentRequest, { order: number; started: 
 const requestStarts = new Map<number, { order: number; started: number; private?: boolean }>()
 const requestCount = { value: 0 }
 
+const PAGE_CHANGED =
+  "Another page came in front while Vector was pressing keys, so it stopped. List the tabs before going on."
 export const KEYBOARD_BUSY =
   "The user has a private page open in another task's browser and may be typing in it, so Vector does not take the keyboard. Go on with what needs no typing, or ask the user to share or close that page."
 
@@ -592,7 +594,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   // typing it into the address bar does.
   // Only of the page they did it in: what they type in one tab says nothing for another.
   const byHand = () =>
-    isUserNavigation(context.intent, Date.now()) && (context.gestureTab ?? context.active) === tab.id
+    isUserNavigation({ ...context.intent, userInputAt: tab.gestureAt ?? 0 }, Date.now())
   const allowNavigation = (url: string) => {
     if (isAllowedBrowserNavigation(url, context.allowedExternalOrigins)) return true
     const origin = browserOrigin(url)
@@ -603,7 +605,7 @@ function wireTab(context: BrowserContext, tab: BrowserTab) {
   contents.on("input-event", (_event, input) => {
     const before = context.intent.userInputAt
     recordPageInput(context.intent, input.type, Date.now())
-    if (context.intent.userInputAt !== before) context.gestureTab = tab.id
+    if (context.intent.userInputAt !== before) tab.gestureAt = context.intent.userInputAt
   })
   // A popup or a link to a new tab the agent opens comes up in a tab of its own, which is then the one shown and
   // driven; with every tab open, it loads in place. One the user opens with their own click in Preview, which has no
@@ -1108,20 +1110,32 @@ function takeKeyboard() {
   contents.focus()
 }
 
+/**
+ * The page keys are going to, asked again before each: it can go private between two, or open or close a tab in answer
+ * to one, and the rest of them would land on the page that came in front.
+ */
+function samePage(contents: Electron.WebContents) {
+  if (ensureView() !== contents) throw new Error(PAGE_CHANGED)
+  return contents
+}
+
 async function runScript<T>(script: string): Promise<T> {
   const contents = ensureView()
   return (await contents.executeJavaScript(script, true)) as T
 }
 
-export async function openUrl(url: string, allowExternal = false) {
+export async function openUrl(url: string, allowExternal = false, focus = false) {
   const context = currentContext()
   const target = safeUrl(url, allowExternal)
   const origin = browserOrigin(target)
   if (origin && !isLocalBrowserUrl(target) && allowExternal) context.allowedExternalOrigins.add(origin)
   const tab = ensureTab()
   const contents = tab.view.webContents
-  // Pages take no focus by loading (focusOnNavigation), so one the user opens in the panel is given it.
-  if (contextStorage.getStore()?.user && context.hostWindow) contents.focus()
+  if (contextStorage.getStore()?.user) {
+    tab.gestureAt = Date.now()
+    // Pages take no focus by loading (focusOnNavigation), so the one whose address the user entered is given it.
+    if (focus && context.hostWindow) contents.focus()
+  }
   try {
     await contents.loadURL(target)
   } catch (error) {
@@ -1139,7 +1153,7 @@ export async function openUrl(url: string, allowExternal = false) {
 }
 
 /** Opens a URL, with openUrl's rules, in a new tab that becomes the active one. */
-export async function openTab(url: string, allowExternal = false) {
+export async function openTab(url: string, allowExternal = false, focus = false) {
   const context = currentContext()
   safeUrl(url, allowExternal)
   pruneTabs(context)
@@ -1148,7 +1162,7 @@ export async function openTab(url: string, allowExternal = false) {
     throw new Error(`This browser already has ${MAX_TABS} tabs open, the most it holds. Close one first.`)
   if (context.tabs.length === 0) ensureBrowserView(context)
   else activate(context, createTab(context))
-  await openUrl(url, allowExternal)
+  await openUrl(url, allowExternal, focus)
 }
 
 function findTab(tabId: string | undefined) {
@@ -1267,8 +1281,7 @@ export async function type(selector: string, text: string) {
     const moved = await sendGuardedCharacters(
       text,
       () => runPageScript<boolean>(typingMoved, ref, isCredentialField),
-      // Asked again for each key: the page can go private between two.
-      (event) => ensureView().sendInputEvent(event),
+      (event) => samePage(contents).sendInputEvent(event),
     ).then(
       () => false,
       (error: unknown) => error instanceof CredentialFocusChangedError,
@@ -1276,6 +1289,7 @@ export async function type(selector: string, text: string) {
     // A character no key types (emoji, some symbols) falls through, and the check below writes it.
     if (moved && (await credentialFocused())) throw new Error(credentialRefusal("the focused field"))
     if (moved) throw new Error(`Focus left ${selector} while Vector typed, so it stopped. Check the page again.`)
+    samePage(contents)
     // Let the queued input events flush and the framework re-render.
     await new Promise((resolve) => setTimeout(resolve, 80))
   }
@@ -1310,14 +1324,14 @@ export async function typeRef(ref: string, text: string) {
     const moved = await sendGuardedCharacters(
       text,
       () => runPageScript<boolean>(typingMoved, ref, isCredentialField),
-      // Asked again for each key: the page can go private between two.
-      (event) => ensureView().sendInputEvent(event),
+      (event) => samePage(contents).sendInputEvent(event),
     ).then(
       () => false,
       (error: unknown) => error instanceof CredentialFocusChangedError,
     )
     // A character no key types falls through, and the check below writes it; focus that moved stops the typing.
     if (moved) throw new Error(`Focus left ${ref} while Vector typed, so it stopped. Observe the page again.`)
+    samePage(contents)
     await new Promise((resolve) => setTimeout(resolve, 80))
   }
   const shown = await runPageScript<string | undefined>(fieldValue, ref)
@@ -1367,12 +1381,13 @@ export async function press(key: string) {
     // what makes Enter actually submit forms and reach framework key handlers.
     contents.sendInputEvent({ type: "keyDown", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
-    if (parsed.char) ensureView().sendInputEvent({ type: "char", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
+    if (parsed.char) samePage(contents).sendInputEvent({ type: "char", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     if (await guarded()) throw new CredentialFocusChangedError()
-    ensureView().sendInputEvent({ type: "keyUp", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
+    samePage(contents).sendInputEvent({ type: "keyUp", keyCode: parsed.keyCode, modifiers: parsed.modifiers })
     pushAction(`Pressed ${key}`)
   } catch (error) {
     if (error instanceof CredentialFocusChangedError) throw new Error(credentialRefusal("the focused field"))
+    samePage(contents)
     // A combination is trusted input or nothing: a page tells synthetic events apart, and a synthetic Control or Meta
     // key would only seem to have worked.
     if (parsed.modifiers.length > 0) throw new Error(`The browser could not press ${key}.`, { cause: error })
@@ -1906,9 +1921,13 @@ export async function runBrowserAgent(
     started.tab = activeTab(context)
     if (user && DRIVING_COMMANDS.has(command)) {
       context.intent.userInputAt = Date.now()
-      context.gestureTab = undefined
+      // A page that is opened gets its own once its tab is there (openUrl).
+      if (started.tab && command !== "openTab") started.tab.gestureAt = context.intent.userInputAt
     }
-    if (!user && DRIVING_COMMANDS.has(command)) automation.begin()
+    if (!user && DRIVING_COMMANDS.has(command)) {
+      automation.begin()
+      context.tabs.forEach((tab) => (tab.gestureAt = undefined))
+    }
     try {
       return await contextStorage.run({ context, user, agent, userTabs: context.userTabs, tab: started.tab }, () => runBrowserAgentInContext(event, input))
     } finally {
@@ -2035,11 +2054,11 @@ async function runBrowserAgentInContext(
         break
       case "openUrl":
         if (!input.url) throw new Error("The controlled browser needs a URL to open.")
-        await openUrl(input.url, input.allowExternal)
+        await openUrl(input.url, input.allowExternal, input.focus)
         break
       case "openTab":
         if (!input.url) throw new Error("The controlled browser needs a URL to open in a new tab.")
-        await openTab(input.url, input.allowExternal)
+        await openTab(input.url, input.allowExternal, input.focus)
         break
       case "listTabs":
         break
