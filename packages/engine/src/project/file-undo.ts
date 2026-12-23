@@ -223,10 +223,12 @@ const layer = Layer.effect(
         .forEach((item) => records.delete(item[0]))
     }
 
-    // Every session in this instance shares the folder. The agent's tools take the same file lock and check the file
-    // against what they last read, so a run that starts right after this still cannot write over the undo.
+    // An agent may write anywhere in the checkout, also when only a subfolder of it is open. The agent's tools take the
+    // same file lock and check the file against what they last read, so a run that starts right after this still cannot
+    // write over the undo.
     const idle = Effect.fnUntraced(function* () {
-      if ([...(yield* status.list()).values()].some((item) => item.type !== "idle"))
+      const ctx = yield* InstanceState.context
+      if (yield* status.working(ctx.worktree))
         return yield* refuse(
           "busy",
           "An agent is still working in this folder. Wait for it to finish, or stop it, and try again.",
@@ -280,6 +282,12 @@ const layer = Layer.effect(
         )
         return values.some((value, index) => index % 3 === 2 && value !== "unspecified" && value !== "unset")
       })
+      // A diff driver may show a file as another text than it holds, such as the words of a document.
+      const redrawn = Effect.fnUntraced(function* () {
+        const driver = (yield* run(["check-attr", "-z", "diff", "--", file])).split("\0")[2]
+        if (!driver || ["unspecified", "unset", "set"].includes(driver)) return false
+        return (yield* git.run(["config", "--get", `diff.${driver}.textconv`], { cwd: ctx.worktree })).exitCode === 0
+      })
       if (codes[0] === "A") return { status: "added" as const }
       if (codes[0] === "D") {
         const entry = /^(\d+) blob /.exec(yield* run(["ls-tree", "-z", "--full-tree", ref, "--", file]))?.[1]
@@ -308,7 +316,7 @@ const layer = Layer.effect(
         ]),
       )
       if (!drawn) return yield* refuse("unsupported", "There is no block of text to undo in this file.")
-      return { status: "modified" as const, base: drawn.before, drawn: drawn.after, converted }
+      return { status: "modified" as const, base: drawn.before, drawn: drawn.after, converted, redrawn }
     })
 
     const turn = Effect.fnUntraced(function* (input: Input) {
@@ -333,6 +341,38 @@ const layer = Layer.effect(
         drawn: drawn.after,
         turn: { sessionID, messageID, index, diff, base: drawn.before } satisfies Turn,
       }
+    })
+
+    // The last turn's changes usually list what the comparison with git shows as well. Where they hold exactly this one,
+    // and the file was still as the turn left it, it leaves them with the undo and returns with it, as in the turn view.
+    const shared = Effect.fnUntraced(function* (
+      input: Input,
+      file: { readonly was?: string; readonly next?: string; readonly line?: number },
+    ) {
+      const found = yield* turn(input).pipe(Effect.option)
+      if (found._tag === "None") return
+      const own = found.value
+      const whole = (lines: readonly string[]) => FileBlock.text(lines.join(""))
+      if (file.was === undefined)
+        return own.status === "deleted" && matches(file.next ?? "", whole(own.base)) ? own.turn : undefined
+      if (!matches(file.was, whole(own.drawn))) return
+      if (file.next === undefined) return own.status === "added" ? own.turn : undefined
+      const run = FileBlock.runs(own.base.map(FileBlock.text), own.drawn.map(FileBlock.text))?.find(
+        (item) => item.after.start === file.line,
+      )
+      if (!run || own.status !== "modified") return
+      const change = FileBlock.undo({
+        disk: own.drawn,
+        base: own.base,
+        fold: false,
+        block: {
+          line: run.before.start + 1,
+          before: whole(own.base.slice(run.before.start, run.before.start + run.before.count)),
+          after: whole(own.drawn.slice(run.after.start, run.after.start + run.after.count)),
+        },
+      })
+      if (typeof change === "string" || !matches(file.next, whole(change.lines))) return
+      return { ...own.turn, change } satisfies Turn
     })
 
     // The snapshot the turn started from. Only its own checkout writes the file as it was: bytes, mode and endings.
@@ -421,7 +461,6 @@ const layer = Layer.effect(
             directory: ctx.directory,
             file: input.file,
             sessions: [...new Set([...(input.sessionID ? [input.sessionID] : []), ...FileState.readers(target)])],
-            ...("turn" in compared ? { turn: compared.turn } : {}),
           }
 
           if (compared.status === "added") {
@@ -430,7 +469,11 @@ const layer = Layer.effect(
             yield* unchanged(ctx.directory, target, disk)
             yield* io(() => settled(() => unlink(target)))
             return yield* finish({
-              record: { ...record, change: { kind: "file-removed", disk } },
+              record: {
+                ...record,
+                turn: "turn" in compared ? compared.turn : yield* shared(input, { was: disk.content }),
+                change: { kind: "file-removed", disk },
+              },
               target,
               event: "unlink",
               diff: listed("-", FileBlock.lines(disk.content)),
@@ -473,6 +516,7 @@ const layer = Layer.effect(
             return yield* finish({
               record: {
                 ...record,
+                turn: "turn" in compared ? compared.turn : yield* shared(input, { next: written }),
                 change: {
                   kind: "file-restored",
                   content: written,
@@ -493,8 +537,8 @@ const layer = Layer.effect(
               ? FileBlock.folded(lines, compared.drawn)
               : !crlf(compared.base) && !crlf(compared.drawn) && crlf(lines)
           if (fold === undefined)
-            return yield* "converted" in compared && (yield* compared.converted())
-              ? refuse("unsupported", "Git stores this file in another form than the one on disk.")
+            return yield* "converted" in compared && ((yield* compared.converted()) || (yield* compared.redrawn()))
+              ? refuse("unsupported", "Git compares this file in another form than the one on disk.")
               : refuse("changed", CHANGED)
           const change = FileBlock.undo({ disk: lines, base: compared.base, fold, block: input.block })
           if (change === "changed") return yield* refuse("changed", CHANGED)
@@ -513,7 +557,10 @@ const layer = Layer.effect(
           return yield* finish({
             record: {
               ...record,
-              ...(record.turn ? { turn: { ...record.turn, change: recorded } } : {}),
+              turn:
+                "turn" in compared
+                  ? { ...compared.turn, change: recorded }
+                  : yield* shared(input, { was: disk.content, next: next.content, line: change.start }),
               change: {
                 kind: "block",
                 was: next.content,

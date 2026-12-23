@@ -51,6 +51,9 @@ export function take(sessionID: string) {
   return notes
 }
 
+// A file's name comes from the repository, so it may hold a line break or a tag like any other text in it.
+const named = (file: string) => TaskSize.neutralizeTags(file.replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " "))
+
 export function render(notes: readonly Note[]) {
   return [
     "<system-reminder>",
@@ -58,8 +61,8 @@ export function render(notes: readonly Note[]) {
     ...notes.flatMap((note) => [
       "",
       note.action === "undid"
-        ? `They undid this change in ${note.file}. The diff shows what the undo did:`
-        : `They put back the change they had undone in ${note.file}. The diff shows what that did:`,
+        ? `They undid this change in ${named(note.file)}. The diff shows what the undo did:`
+        : `They put back the change they had undone in ${named(note.file)}. The diff shows what that did:`,
       "```diff",
       TaskSize.neutralizeTags(
         note.diff.length > MAX_DIFF ? note.diff.slice(0, MAX_DIFF) + "\n(cut off here)" : note.diff,
