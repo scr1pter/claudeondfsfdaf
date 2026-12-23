@@ -1,3 +1,4 @@
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
@@ -116,8 +117,17 @@ function schedule() {
   )
 }
 
+/**
+ * Why zero data retention keeps this conversation's words off the cloud computer, if it does: `shown` as the app last
+ * read it, `now` as the engine says it at the moment they would be sent.
+ */
+export type HostedHold = {
+  shown: () => ZdrCopy.Hold | undefined
+  now: () => Promise<ZdrCopy.Hold | undefined>
+}
+
 /** The cloud computer for one composer: whether it shows, the window's shared status, and requests. */
-export function useHostedComputer(sessionID: () => string | undefined) {
+export function useHostedComputer(sessionID: () => string | undefined, hold: HostedHold) {
   const platform = usePlatform()
   const sdk = useSDK()
   const [plan, { refetch: refetchPlan }] = createResource(
@@ -132,8 +142,20 @@ export function useHostedComputer(sessionID: () => string | undefined) {
   const mode = createMemo(() => (shown() ? "computer" : candidate() ? "kept" : undefined))
   const visible = () => mode() !== undefined
 
-  const request = async (input: HostedRequest): Promise<Answer> =>
-    platform.hosted ? platform.hosted.request(input).catch(() => UNREACHABLE) : UNREACHABLE
+  const request = async (input: HostedRequest): Promise<Answer> => {
+    if (!platform.hosted) return UNREACHABLE
+    if (input.kind !== "start" && input.kind !== "queue") return platform.hosted.request(input).catch(() => UNREACHABLE)
+    // Only these two carry the person's words. The main process asks its own engine too, by the conversation's ID.
+    const session = sessionID()
+    const held = await hold.now()
+    if (held) return { ok: false, message: ZdrCopy.outside("cloud-computer", held) }
+    return platform.hosted.request(session ? { ...input, session } : input).catch(() => UNREACHABLE)
+  }
+  /** Why it is off for this conversation, for the button and the dialog. */
+  const off = () => {
+    const held = hold.shown()
+    return held ? ZdrCopy.outside("cloud-computer", held) : undefined
+  }
 
   const reader = () => request({ kind: "status" })
   const leave = () => {
@@ -198,6 +220,7 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     kept,
     refresh,
     request,
+    off,
     sessionID,
     linked,
     prepareReturn,
@@ -470,8 +493,9 @@ export function HostedRunButton(props: { computer: HostedComputer; prompt: () =>
         data-action="prompt-hosted"
         type="button"
         class={`hosted-run-button ${props.class ?? ""}`}
-        title={COMPOSER_ACTION}
+        title={props.computer.off() ?? COMPOSER_ACTION}
         aria-label={COMPOSER_ACTION}
+        disabled={props.computer.off() !== undefined}
         onClick={() =>
           dialog.show(() => <DialogRunOnCloudComputer computer={props.computer} prompt={props.prompt()} />)
         }
@@ -650,14 +674,14 @@ export function DialogRunOnCloudComputer(props: { computer: HostedComputer; prom
         <For each={[accessLine(status()), rampLine(plan()), hoursLine(status())].filter(Boolean)}>
           {(line) => <p class="hosted-muted">{line}</p>}
         </For>
-        <Show when={problem()}>{(text) => <p class="hosted-error">{text()}</p>}</Show>
+        <Show when={props.computer.off() ?? problem()}>{(text) => <p class="hosted-error">{text()}</p>}</Show>
         <div class="hosted-actions">
           <ButtonV2 variant="ghost" onClick={() => dialog.close()}>
             Cancel
           </ButtonV2>
           <ButtonV2
             variant="contrast"
-            disabled={busy() || !canStart(status()) || !prompt().trim() || estimate()?.band?.share === "more than your month"}
+            disabled={busy() || props.computer.off() !== undefined || !canStart(status()) || !prompt().trim() || estimate()?.band?.share === "more than your month"}
             onClick={() => void start()}
           >
             {mode() === "now" ? "Start" : "Queue it"}

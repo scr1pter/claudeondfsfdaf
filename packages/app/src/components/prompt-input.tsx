@@ -292,7 +292,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const language = useLanguage()
   const platform = usePlatform()
   // The cloud computer (WP A56): "Run on my cloud computer" and the bar that says Vector is using it.
-  const cloudComputer = useHostedComputer(() => props.controls.session.id)
+  const cloudComputer = useHostedComputer(() => props.controls.session.id, {
+    shown: () => zdr.hold(zdrStarted()),
+    now: () => zdr.holdNow(zdrStarted),
+  })
   const tabs = () => props.controls.session.tabs
   let editorRef!: HTMLDivElement
   let fileInputRef: HTMLInputElement | undefined
@@ -698,6 +701,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // stays under it (its `vector.zdr` metadata) after it is turned off.
   const zdr = useZdrStatus({ directory: () => sdk().directory })
   const zdrSticky = () => info()?.metadata?.[ZDR_STICKY_METADATA] !== undefined
+  // The same, for what the app itself would send out: not known until the conversation is loaded.
+  const zdrStarted = () => (props.controls.session.id && !info() ? undefined : zdrSticky())
   // While zero data retention is on the engine lists only Ready models, so a saved free model resolves to nothing:
   // the saved choice stands in, so the banner names it.
   const selectedKey = () => {

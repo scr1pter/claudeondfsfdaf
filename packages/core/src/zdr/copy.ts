@@ -210,6 +210,35 @@ export function remoteMcp(name: string) {
   return `Remote MCP server ${oneLine(name) ?? "this server"} is off: zero data retention is on and web access is off. Turn on “Let the agent use the web” in ${SETTINGS}.`
 }
 
+/**
+ * Why zero data retention keeps a person's words from a service that is no model route, so no agreement covers it: it is
+ * on, the conversation started under it, or nothing has said yet that it is off. Whoever cannot tell holds.
+ */
+export type Hold = "on" | "started" | "unknown"
+
+const OUTSIDE = {
+  "cloud-computer": {
+    name: "Running on your cloud computer",
+    sends: "it sends your prompt to vectordev.ai",
+    instead: "",
+  },
+  "help-assistant": {
+    name: "The help assistant",
+    sends: "it sends your question to vectordev.ai",
+    instead: " The Vector docs answer most questions without it.",
+  },
+}
+
+/** What is off, why, and what to use instead, for a service zero data retention holds. */
+export function outside(service: keyof typeof OUTSIDE, hold: Hold) {
+  const item = OUTSIDE[service]
+  if (hold === "started")
+    return `${item.name} is off in this conversation, because it started under zero data retention and ${item.sends}.${item.instead}`
+  if (hold === "unknown")
+    return `Vector can't tell whether zero data retention is on. ${item.name} stays off until it can, because ${item.sends}.${item.instead}`
+  return `${item.name} is off while zero data retention is on, because ${item.sends}.${item.instead}`
+}
+
 /** A word or two for a model picker row or a provider row, such as "Free model" or "Needs your agreement". */
 export function short(refusal: RouteRefusal) {
   return COPY[refusal].short

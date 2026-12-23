@@ -111,4 +111,16 @@ describe("ZdrCopy", () => {
     expect(ZdrCopy.short("subscription-sign-in")).toBe("Subscription sign-in")
     expect(ZdrCopy.short("codium-unaccepted")).toBe("Vector Codium")
   })
+
+  test("a service no agreement covers says what is off, why, and what to use instead", () => {
+    expect(ZdrCopy.outside("help-assistant", "on")).toBe(
+      "The help assistant is off while zero data retention is on, because it sends your question to vectordev.ai. The Vector docs answer most questions without it.",
+    )
+    expect(ZdrCopy.outside("cloud-computer", "started")).toBe(
+      "Running on your cloud computer is off in this conversation, because it started under zero data retention and it sends your prompt to vectordev.ai.",
+    )
+    expect(ZdrCopy.outside("cloud-computer", "unknown")).toBe(
+      "Vector can't tell whether zero data retention is on. Running on your cloud computer stays off until it can, because it sends your prompt to vectordev.ai.",
+    )
+  })
 })

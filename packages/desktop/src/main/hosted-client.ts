@@ -9,6 +9,7 @@ import {
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { EgressGuard } from "@vectordevai/core/local-mode/guard"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import type { BrowserWindowConstructorOptions } from "electron"
 
 // The cloud computer on the desktop (WP A56): the composer's "Run on my cloud computer", the bar that says "Vector is
@@ -31,6 +32,10 @@ import type { BrowserWindowConstructorOptions } from "electron"
 // refuses with 401); no IPC, preload or window was added for it.
 //
 // Requests are Vector Local's `cloud-computer` source (blocked under Vector Local), and so is the live view window.
+//
+// `start` and `queue` carry the person's words, which no zero data retention agreement covers once they reach
+// vectordev.ai. The composer's button is off then, and here they are refused before the token is read or anything is
+// sent, whatever the screens showed.
 
 export type HostedResult =
   | { ok: true; body: Record<string, unknown> }
@@ -45,6 +50,8 @@ type Dependencies = {
   token(): Promise<string | undefined>
   /** The network, through Vector Local's guard for `cloud-computer`. */
   fetch?: (url: string, init: RequestInit) => Promise<Response>
+  /** Why zero data retention keeps a conversation's words on this computer, or undefined (zdr-hold.ts). */
+  held(session: string | undefined): Promise<ZdrCopy.Hold | undefined>
   /** Opens (or replaces) the live view window for a session. */
   openLiveView(target: LiveViewTarget): void | Promise<void>
   /** Opens a link in the person's browser. */
@@ -80,6 +87,13 @@ export function createHostedClient(deps: Dependencies) {
   async function request(input: unknown): Promise<HostedResult> {
     const route = hostedRoute(input)
     if (!route) return { ok: false, message: "Vector could not send that to the cloud computer." }
+    const { kind, session } = input as Record<string, unknown>
+    if (kind === "start" || kind === "queue") {
+      const held = await deps
+        .held(typeof session === "string" ? session : undefined)
+        .catch(() => "unknown" as const)
+      if (held) return { ok: false, code: "ZDR", message: ZdrCopy.outside("cloud-computer", held) }
+    }
     const secret = await deps.token().catch(() => undefined)
     if (!secret)
       return { ok: false, status: 401, code: "SIGN_IN", message: "Sign in to Vector to use your cloud computer." }

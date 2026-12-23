@@ -4,6 +4,7 @@ import { useGlobal } from "@/context/global"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { capabilitiesChanged } from "@/features/background-tasks/engine-capabilities"
+import { holdOf, isStatus, readPolicy, type ZdrPolicy } from "./zdr-hold"
 
 // Zero data retention as the app reads it: GET /zdr, only from an engine that reports zeroDataRetention, read again when
 // the engine reloads its settings (a change through these routes or by hand reloads it) or the app reconnects. The
@@ -45,13 +46,27 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     )
   })
 
+  /** Whether the app knows what zero data retention says: read, refused or failed, or the engine has none. */
+  const settled = () =>
+    serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || read.latest !== undefined)
+  const shown = (): ZdrPolicy => {
+    if (read.latest?.data) return read.latest.data.enabled ? "on" : "off"
+    return settled() && !serverSync().capabilities().zeroDataRetention ? "off" : "unknown"
+  }
+
   return {
     /** Zero data retention as the engine holds it, or undefined while unread, unsupported or refused. */
     status: () => read.latest?.data,
     loading: () => read.loading,
-    /** Whether the app knows what zero data retention says: read, refused or failed, or the engine has none. */
-    settled: () =>
-      serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || read.latest !== undefined),
+    settled,
+    /**
+     * Why a service no agreement covers is off, from what the app last read: what a button shows. `started` says whether
+     * the conversation started under zero data retention, undefined while that is not known.
+     */
+    hold: (started: boolean | undefined = false) => holdOf(shown(), started),
+    /** The same, asked of the engine now: what decides at the moment something would be sent. */
+    holdNow: async (started: () => boolean | undefined = () => false) =>
+      holdOf(await readPolicy(sdk()?.client), started()),
     guest: () => read.latest?.status === 401 || read.latest?.status === 403,
     /** What went wrong reading it, when the engine answered something other than a status or a guest's refusal. */
     failure: () => {
@@ -88,10 +103,4 @@ export function outcomeOf(result: { data?: unknown; error?: unknown }): ZdrOutco
 /** Sends one change and reads its answer. */
 export async function zdrChange(run: () => Promise<{ data?: unknown; error?: unknown }>) {
   return outcomeOf(await run().catch((error: unknown) => ({ data: undefined, error })))
-}
-
-function isStatus(value: unknown): value is ZdrStatus {
-  if (!value || typeof value !== "object") return false
-  const status = value as Partial<ZdrStatus>
-  return typeof status.enabled === "boolean" && Array.isArray(status.models) && Array.isArray(status.held)
 }

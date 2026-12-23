@@ -98,7 +98,12 @@
   transition: background-color 120ms ease;
 }
 
-.hosted-run-button:hover {
+.hosted-run-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.hosted-run-button:enabled:hover {
   background: color-mix(in srgb, #7c3aed 18%, transparent);
   color: #ddd6fe;
 }

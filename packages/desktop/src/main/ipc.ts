@@ -160,6 +160,7 @@ import {
 } from "./github-clone"
 import { pushWithOauth as pushToGitlab, type GitlabOauthPushInput } from "./gitlab"
 import { usePostingEngine } from "./posting-check"
+import { zdrHold } from "./zdr-hold"
 import {
   cancelDeviceLogin as cancelGitlabLogin,
   completeDeviceLogin as completeGitlabLogin,
@@ -536,6 +537,7 @@ export function registerIpcHandlers(deps: Deps) {
   // and the live view opens in its own sandboxed window (hosted-window.ts), never in the app's window.
   const hosted = createHostedClient({
     token: () => vectorAccount.token(),
+    held: (session) => zdrHold(deps.awaitInitialization, session),
     openLiveView: (target) => openLiveViewWindow(target, BrowserWindow.getFocusedWindow()),
     openExternal: (url) => shell.openExternal(url),
   })

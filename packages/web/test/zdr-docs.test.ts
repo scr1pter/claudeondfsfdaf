@@ -27,6 +27,7 @@ test("the zero data retention page says what Vector checks, cannot verify and do
     "Automations, parallel agents and swarms",
   ])
     expect(page).toContain(uncovered)
+  expect(page).toContain("Both are off while zero data retention is on, and in a conversation that started under it.")
   expect(page).toContain(
     "If you never turned zero data retention on on this computer, a config file Vector cannot read leaves it off.",
   )
