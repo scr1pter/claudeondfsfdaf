@@ -188,6 +188,7 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-s
   margin-left: 2px;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-strip-why"] {
+  box-sizing: content-box;
   max-width: 760px;
   padding: 0 20px 10px 40px;
   font: 400 12px/16px var(--vxs-font-ui);
@@ -423,6 +424,15 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] textarea[data-vxs-pa
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-field"]::-webkit-search-cancel-button {
   -webkit-appearance: none;
+}
+
+/* Keyboard focus: a ring around a control. Rows draw theirs inside (data-focus-ring, base-overrides.css). */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] :is(button, a):is([data-vxs-part], [data-vxs-part="vs-account"] *, [data-vxs-part="vs-branches"] *):focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-field"]:focus-visible {
+  outline: none;
 }
 
 /* ---- Body: the list beside the page; under each other where there is no room for both ---- */
@@ -787,6 +797,12 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"][data-page="overview"] {
   padding: 24px clamp(16px, 2.6vw, 32px) 48px;
+}
+/* What the shell says while it loads the local reviews or fixes (pages/layout-new.tsx), in this screen's type. */
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pane"] p[role="status"]:is(.p-6, .p-4) {
+  padding: 24px clamp(16px, 2.6vw, 32px);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-page"] {
   max-width: 880px;
@@ -1369,14 +1385,11 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-r
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] + [data-vxs-part="vs-pull"] {
   border-top-color: var(--vxs-hairline);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] :is([data-vxs-part="vs-run"], [data-vxs-part="vs-pull"]):not([aria-disabled]):hover {
+html[data-shell="signature"] [data-vxs-vectorscope-surface] :is(button[data-vxs-part="vs-run"], [data-vxs-part="vs-pull"]):not([aria-disabled]):hover {
   background: var(--vxs-row-hover);
 }
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-run"]:not([aria-disabled]):active {
+html[data-shell="signature"] [data-vxs-vectorscope-surface] button[data-vxs-part="vs-run"]:not([aria-disabled]):active {
   background: var(--vxs-row-pressed);
-}
-html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-run"]:focus-visible {
-  outline-offset: -2px;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-run-verdict"] {
   min-width: 0;
@@ -1466,6 +1479,9 @@ html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-p
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] > [data-vxs-part="vs-pull-glyph"] {
   height: 16px;
+}
+html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] > span:not([data-vxs-part]) {
+  display: flex;
 }
 html[data-shell="signature"] [data-vxs-vectorscope-surface] [data-vxs-part="vs-pull"] [data-vxs-part="vs-decision"] {
   gap: 6px;

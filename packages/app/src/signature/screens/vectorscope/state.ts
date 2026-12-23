@@ -56,13 +56,20 @@ export function createVectorscope(ctx: FrameContext) {
   const runs = createRunsStore()
   const review = () => ctx.bridge.review
 
-  const onScreen = createMemo(() => parsePlacePath(ctx.pathname())?.id === PLACE)
-  // The repository the screen shows. It keeps the last one while the screen is closed, so coming back to the same
-  // repository finds the screen as it was left.
-  const shown = createMemo<string | undefined>((last) => (onScreen() ? ctx.bridge.repository() : last))
+  // Where the window is, taken once a move to another address is over: a screen opens in a transition, and what is
+  // worked out from the address in the middle of one can stay on screen after it. The repository is the last one the
+  // screen showed while it is closed, so coming back to the same repository finds the screen as it was left.
+  const [place, setPlace] = createSignal<{ open: boolean; repository?: string }>({ open: false })
+  createEffect(() => {
+    const open = parsePlacePath(ctx.pathname())?.id === PLACE
+    const directory = ctx.bridge.repository()
+    setPlace((last) => ({ open, repository: open ? directory : last.repository }))
+  })
+  const onScreen = createMemo(() => place().open)
   // A running review holds its repository: the person may open another one, and the review still ends where it began.
   const [held, setHeld] = createSignal<{ path?: string }>()
-  const repository = () => (held() ? held()!.path : shown())
+  // A memo, so that taking or letting go of the same repository tells nobody that it changed.
+  const repository = createMemo(() => (held() ? held()!.path : place().repository))
 
   const [files, setFiles] = createSignal<WorkingTreeFile[]>()
   const [page, setPage] = createSignal<"overview" | "detail" | "automatic">("overview")
@@ -292,13 +299,22 @@ export function createVectorscope(ctx: FrameContext) {
 
   const overview = () => batch(() => (setPage("overview"), setRow("overview")))
 
+  // While a pull request is on its way the detail has nothing to show yet, whatever else ends in the meantime.
+  const [opening, setOpening] = createSignal(0)
+  const load = async (number: number) => {
+    batch(() => {
+      setOpening((count) => count + 1)
+      setPage("detail")
+    })
+    await model.openPr(number)
+    setOpening((count) => count - 1)
+  }
+
   /** Opens a pull request. One that is open already comes back as it was left; chosen again there, it is read again. */
   const openPullRequest = async (number: number) => {
     if (running() === number && !model.estimate()) return setPage("detail")
     if (model.selected()?.number === number && !model.panel.view && page() !== "detail") return setPage("detail")
-    if (!(await settle())) return
-    setPage("detail")
-    await model.openPr(number)
+    if (await settle()) await load(number)
   }
 
   const reviewPullRequest = async (number: number) => {
@@ -329,13 +345,10 @@ export function createVectorscope(ctx: FrameContext) {
 
   const openRun = async (run: VectorscopeRun) => {
     if (!(await settle())) return
-    if (run.pr) {
-      setPage("detail")
-      await model.openPr(run.pr.number)
-    }
+    if (run.pr) await load(run.pr.number)
     if (run.changes) {
-      batch(() => (setPage("detail"), setRow("changes")))
       model.openChanges()
+      batch(() => (setPage("detail"), setRow("changes")))
     }
     if (run.outcome) model.showReview(run.outcome)
   }
@@ -370,7 +383,7 @@ export function createVectorscope(ctx: FrameContext) {
   createEffect(on(repository, overview, { defer: true }))
   createEffect(
     on(
-      () => page() === "detail" && !model.selected() && !model.panel.view && !model.busy() && !model.reviewRun(),
+      () => page() === "detail" && !opening() && !model.selected() && !model.panel.view && !model.reviewRun(),
       (empty) => empty && setPage("overview"),
       { defer: true },
     ),

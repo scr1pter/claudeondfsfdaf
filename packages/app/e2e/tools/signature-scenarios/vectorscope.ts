@@ -2,7 +2,7 @@
 // and the recent runs, over the sidebar's sample. Everything is a fake in the page or in the mock server: no review
 // runs, and GitHub and the models are never reached.
 
-import type { Route } from "@playwright/test"
+import type { Page, Route } from "@playwright/test"
 import { LocalSources } from "@vectordevai/core/local-mode/sources"
 import { checksum } from "@vectordevai/core/util/encode"
 import type { VectorscopeRun } from "../../../src/signature/screens/vectorscope/runs"
@@ -23,7 +23,13 @@ export type VectorscopeOptions = ScenarioOptions & {
   hang?: boolean
   /** Leave out the recent runs. */
   noRuns?: boolean
+  /** The reviewer's answer to each review, in order; the last one repeats. The double-check confirms every finding. */
+  reports?: Report[]
+  /** Each reviewer waits for this before it answers. */
+  until?: () => Promise<void>
 }
+
+export type Report = { summary: string; findings: { title: string; severity: "blocking" | "concern" | "nit"; line: number }[] }
 
 const open = projects[0]!
 const MODEL = "vector-plan/vector/codium-auto"
@@ -158,19 +164,72 @@ const json = (route: Route, body: unknown) =>
     body: JSON.stringify(body),
   })
 
-const patch = (file: string) =>
+/** The file's changes. `turn` counts the reviews: each one after the first finds a line more in the first file. */
+const patch = (file: string, turn = 1) =>
   [
     `diff --git a/${file} b/${file}`,
     "index 1111111..2222222 100644",
     `--- a/${file}`,
     `+++ b/${file}`,
-    "@@ -1,2 +1,3 @@",
+    turn > 1 ? "@@ -1,2 +1,4 @@" : "@@ -1,2 +1,3 @@",
     "-const kept = 1",
     "+const kept = 2",
     "+const added = 3",
+    ...(turn > 1 ? [`+const later = ${turn}`] : []),
     " export { kept }",
     "",
   ].join("\n")
+
+/** The engine's side of a review: helper sessions that answer with a fixed report, in place of a model. */
+async function answerReviews(page: Page, options: VectorscopeOptions) {
+  const reports = options.reports
+  if (!reports) return
+  const messages = new Map<string, unknown[]>()
+  const asked: { sessions: number; reports: number } = { sessions: 0, reports: 0 }
+  // A stopped reviewer answers at once, without a report, and is then asked for what it has.
+  const stops = new Map<string, () => void>()
+  const message = (structured: unknown) => ({
+    info: {
+      role: "assistant", providerID: "vector-plan", modelID: "vector/codium-auto", cost: 0,
+      tokens: { input: 1000, output: 200, reasoning: 0, cache: { read: 0, write: 0 } }, structured,
+    },
+    parts: [],
+  })
+  // The session page fetches a voice model from the internet; nothing here may leave this computer.
+  await page.route(/^https:\/\/([\w.-]+\.)?(huggingface\.co|hf\.co)\//, (route) => route.abort())
+  await page.route(/\/session(?:\?|$)/, (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    return json(route, { id: `ses_review_${++asked.sessions}` })
+  })
+  await page.route(/\/session\/ses_review_\d+(?:\/\w+)?(?:\?|$)/, async (route) => {
+    const [, id, action] = /\/session\/(ses_review_\d+)(?:\/(\w+))?/.exec(new URL(route.request().url()).pathname)!
+    if (action === "abort") stops.get(id!)?.()
+    if (action !== "message") return json(route, true)
+    if (route.request().method() === "GET") return json(route, messages.get(id!) ?? [])
+    const text: string = route.request().postDataJSON().parts[0].text
+    const candidates = [...text.matchAll(/<untrusted_candidate id="([^"]+)"/g)].map((match) => match[1])
+    if (!candidates.length && options.until && !stops.has(id!)) {
+      const stopped = new Promise<"stopped">((resolve) => stops.set(id!, () => resolve("stopped")))
+      if ((await Promise.race([options.until(), stopped])) === "stopped") return json(route, message(undefined))
+    }
+    const report = candidates.length ? undefined : reports[Math.min(asked.reports++, reports.length - 1)]!
+    const answer = message(
+      report
+        ? {
+            summary: report.summary,
+            risk: "low",
+            files: FILES.map((file) => ({ path: file.file, note: "Read." })),
+            findings: report.findings.map((finding) => ({
+              ...finding, path: FILES[0]!.file, category: "bug", body: `${finding.title}, in this change.`, confidence: 0.95,
+            })),
+          }
+        : { results: candidates.map((id) => ({ id, verdict: "confirmed", reason: "Checked." })) },
+    )
+    messages.set(id!, [...(messages.get(id!) ?? []), answer])
+    // The app may have stopped waiting, or closed, by now.
+    return json(route, answer).catch(() => undefined)
+  })
+}
 
 export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {}): Scenario {
   const files = options.files === 64 ? [...FILES, ...more(61)] : options.files === 0 ? [] : FILES
@@ -223,10 +282,14 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
       )
       // The rules' keyword search over the repository finds nothing.
       await page.route(/\/find(?:\?|$)/, (route) => json(route, []))
-      await page.route(/\/vcs\/diff\/raw(?:\?|$)/, (route) =>
+      const read = { times: 0 }
+      await page.route(/\/vcs\/diff\/raw(?:\?|$)/, (route) => {
         // Never answered: the review stays at reading the changes.
-        options.hang ? undefined : json(route, files.map((file) => patch(file.file)).join("")),
-      )
+        if (options.hang) return
+        read.times++
+        return json(route, files.map((file, index) => patch(file.file, index ? 1 : read.times)).join(""))
+      })
+      await answerReviews(page, options)
       if (options.local) await page.route(/\/local(?:\?|$)/, (route) => json(route, LOCAL_STATUS))
       await page.addInitScript(
         (seed) => {

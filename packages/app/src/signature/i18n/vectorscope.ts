@@ -11,8 +11,6 @@ export const vectorscope = {
   "vxs.vectorscope.repository": "This repository",
   "vxs.vectorscope.localReviews": "Local reviews",
   "vxs.vectorscope.localReviews.tip": "Opens the reviews that Vector runs in this checkout",
-  "vxs.vectorscope.localReviews.loading": "Loading local reviews…",
-  "vxs.vectorscope.loading": "Loading…",
   "vxs.vectorscope.dismiss": "Dismiss",
 
   "vxs.vectorscope.account": "GitHub",

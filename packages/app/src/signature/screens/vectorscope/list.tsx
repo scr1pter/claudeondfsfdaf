@@ -52,6 +52,8 @@ export function VectorscopeList(props: {
         <button
           type="button"
           data-vxs-part="vs-overview-row"
+          data-component="vxs-vectorscope-row"
+          data-focus-ring="inset"
           aria-current={overview() ? "true" : undefined}
           onClick={state().overview}
         >
@@ -65,6 +67,8 @@ export function VectorscopeList(props: {
           <button
             type="button"
             data-vxs-part="vs-changes-row"
+            data-component="vxs-vectorscope-row"
+            data-focus-ring="inset"
             aria-current={changes() ? "true" : undefined}
             disabled={!state().repository()}
             onClick={state().openChanges}
@@ -180,6 +184,8 @@ function PullRow(props: { state: VectorscopeState; pr: PullRequest }) {
     <button
       type="button"
       data-vxs-part="vs-pull-row"
+      data-component="vxs-vectorscope-row"
+      data-focus-ring="inset"
       data-draft={props.pr.isDraft ? "" : undefined}
       aria-current={
         props.state.page() === "detail" && props.state.model.selected()?.number === props.pr.number ? "true" : undefined
@@ -220,6 +226,8 @@ function AutomaticRow(props: { state: VectorscopeState; agents: ReturnType<typeo
     <button
       type="button"
       data-vxs-part="vs-automatic-row"
+      data-component="vxs-vectorscope-row"
+      data-focus-ring="inset"
       title={language.t("vxs.vectorscope.automatic.tip")}
       aria-current={props.state.page() === "automatic" ? "true" : undefined}
       onClick={() => props.state.openAutomatic()}

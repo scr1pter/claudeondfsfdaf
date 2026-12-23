@@ -3,6 +3,7 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
 import { getFilename } from "@vectordevai/core/util/path"
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js"
+import { Dynamic } from "solid-js/web"
 import { GithubDeviceSignIn, githubApi } from "@/components/github-connect"
 import { useLanguage } from "@/context/language"
 import type { useAgentsStatus } from "@/features/github-agents/use-status"
@@ -552,14 +553,20 @@ function RunRow(props: { state: VectorscopeState; run: VectorscopeRun; now: numb
     return run().pr?.head?.slice(0, 7)
   }
 
+  // A run that names itself has no review here to open, so its row is not a button.
+  const opens = () => Boolean(run().pr || run().changes)
+
   return (
-    <button
-      type="button"
+    <Dynamic
+      component={opens() ? "button" : "div"}
+      type={opens() ? "button" : undefined}
       data-vxs-part="vs-run"
-      title={wait() ?? language.t("vxs.vectorscope.pulls.open.tip")}
-      aria-disabled={wait() ? "true" : undefined}
+      data-component="vxs-vectorscope-row"
+      data-focus-ring="inset"
+      title={opens() ? (wait() ?? language.t("vxs.vectorscope.pulls.open.tip")) : undefined}
+      aria-disabled={opens() && wait() ? "true" : undefined}
       onClick={() => {
-        if (!wait()) void props.state.openRun(run())
+        if (opens() && !wait()) void props.state.openRun(run())
       }}
     >
       <span data-vxs-part="vs-run-verdict">
@@ -591,11 +598,13 @@ function RunRow(props: { state: VectorscopeState; run: VectorscopeRun; now: numb
       </span>
       <span data-vxs-part="vs-run-time">
         <span title={runMoment(run().at, props.now)}>{runAge(run().at, props.now)}</span>
-        <span aria-hidden="true">
-          <ChevronRight />
-        </span>
+        <Show when={opens()}>
+          <span aria-hidden="true">
+            <ChevronRight />
+          </span>
+        </Show>
       </span>
-    </button>
+    </Dynamic>
   )
 }
 

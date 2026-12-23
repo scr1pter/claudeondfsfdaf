@@ -81,6 +81,13 @@ function Screen(props: { state: VectorscopeState }) {
       { defer: true },
     ),
   )
+  // In a narrow window the page is under the list, so a row that was chosen there brings the page into view.
+  const reveal = (event: MouseEvent) => {
+    if (!(event.target instanceof HTMLElement) || !event.target.closest('button[data-vxs-part$="-row"]')) return
+    queueMicrotask(() => {
+      if (pane && pane.offsetLeft === 0) pane.scrollIntoView({ block: "start" })
+    })
+  }
   // "Your changes" in the list points at its card, which may have scrolled out of view.
   createEffect(
     on(state.row, (row) => {
@@ -185,7 +192,7 @@ function Screen(props: { state: VectorscopeState }) {
         </div>
       </Show>
 
-      <div data-vxs-part="vs-body">
+      <div data-vxs-part="vs-body" onClick={reveal}>
         <VectorscopeList state={state} agents={agents} canAutomate={Boolean(agentsApi())} onConnect={connect} />
         <div
           ref={(el) => (pane = el)}
