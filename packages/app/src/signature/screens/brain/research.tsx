@@ -1,0 +1,192 @@
+// The Deep research runs this repository's memory keeps: read, export, keep and forget.
+import type { MemoryResearchList } from "@vectordevai/sdk/v2/client"
+import { Markdown } from "@vectordevai/session-ui/markdown"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
+import { createSignal, For, Show } from "solid-js"
+import { downloadResearch, type ReportFormat } from "@/features/research/report-download"
+import { CITE_PREFIX, HELD, reportMarkdown, size, statusLabel } from "@/features/research/research-model"
+import { createRead, useBrain } from "./brain"
+import { Action, Caption, Confirm, Gate } from "./parts"
+
+const FORMATS: readonly { value: ReportFormat; label: string }[] = [
+  { value: "markdown", label: "Markdown" },
+  { value: "docx", label: "Word" },
+  { value: "pdf", label: "PDF" },
+  { value: "json", label: "JSON" },
+]
+
+export function Research() {
+  const brain = useBrain()
+  const t = brain.t
+  const list = createRead(brain.version, () =>
+    brain.directory() ? brain.client()?.memory.research.list({}, { throwOnError: false }) : undefined,
+  )
+  return (
+    <>
+      <Caption title="vxs.brain.section.research" />
+      <Show when={brain.directory()} fallback={<p data-brain="quiet">{t("vxs.brain.research.noRepository")}</p>}>
+        <Gate state={list.state()} has={!!list.value} retry={list.retry}>
+          <Show
+            when={(list.value?.runs.length ?? 0) > 0}
+            fallback={<p data-brain="quiet">{t("vxs.brain.research.none")}</p>}
+          >
+            <div
+              data-brain="list"
+              title={t("vxs.brain.research.size", {
+                used: size(list.value?.bytes ?? 0),
+                limit: size(list.value?.limit ?? 0),
+              })}
+            >
+              <For each={list.value?.runs}>{(item) => <Run item={item} />}</For>
+            </div>
+          </Show>
+        </Gate>
+      </Show>
+    </>
+  )
+}
+
+function Run(props: { item: MemoryResearchList["runs"][number] }) {
+  const brain = useBrain()
+  const t = brain.t
+  const [open, setOpen] = createSignal<"report" | "forget">()
+  const run = () => props.item.run
+  const download = async (format: ReportFormat) => {
+    const client = brain.client()
+    if (!client) return
+    await downloadResearch(client, {
+      runID: run().id,
+      question: run().question,
+      created: run().created_at,
+      format,
+    }).then(
+      () => brain.say(t("vxs.brain.research.exported")),
+      (error: unknown) => brain.fail(error instanceof Error ? error.message : t("vxs.brain.failed")),
+    )
+  }
+  return (
+    <article data-brain="item" data-run={run().id} aria-label={run().question}>
+      <div data-brain="row" data-height="52">
+        <div data-part="text">
+          <div data-part="line">
+            <button
+              type="button"
+              data-brain="link"
+              aria-expanded={open() === "report"}
+              title={t("vxs.brain.research.open")}
+              onClick={() => setOpen(open() === "report" ? undefined : "report")}
+            >
+              {run().question}
+            </button>
+          </div>
+          <div data-part="meta" title={run().kept ? undefined : HELD}>
+            {[
+              t(run().depth === "deep" ? "vxs.brain.research.deep" : "vxs.brain.research.focused"),
+              t(props.item.sources === 1 ? "vxs.brain.research.source" : "vxs.brain.research.sources", {
+                count: props.item.sources,
+              }),
+              t(run().kept ? "vxs.brain.research.kept" : "vxs.brain.research.notKept"),
+            ].join(" · ")}
+          </div>
+        </div>
+        <Show when={!run().kept}>
+          <Action
+            onClick={() =>
+              void brain.act(
+                (client) => client.memory.research.keep({ runID: run().id }),
+                t("vxs.brain.research.keep.done"),
+              )
+            }
+          >
+            {t("vxs.brain.keep")}
+          </Action>
+        </Show>
+        <VxsMenu placement="bottom-end">
+          <VxsMenuTrigger as={VxsButton} kind="ghost" size={24} aria-label={t("vxs.brain.research.export.label")}>
+            {t("vxs.brain.export")}
+          </VxsMenuTrigger>
+          <VxsMenuContent data-brain="menu" label={t("vxs.brain.research.export.label")}>
+            <For each={FORMATS}>
+              {(format) => <VxsMenuItem onSelect={() => void download(format.value)}>{format.label}</VxsMenuItem>}
+            </For>
+          </VxsMenuContent>
+        </VxsMenu>
+        <Action kind="remove" onClick={() => setOpen("forget")}>
+          {t("vxs.brain.forget")}
+        </Action>
+      </div>
+      <Show when={open() === "forget"}>
+        <div data-brain="under">
+          <Confirm
+            label={t("vxs.brain.research.forget.label")}
+            confirm={t("vxs.brain.forget")}
+            onConfirm={() =>
+              brain.act(
+                (client) => client.memory.research.forget({ runID: run().id }),
+                t("vxs.brain.research.forgot"),
+              )
+            }
+            onCancel={() => setOpen(undefined)}
+          >
+            {t("vxs.brain.research.forget.question")}
+          </Confirm>
+        </div>
+      </Show>
+      <Show when={open() === "report"}>
+        <Report runID={run().id} />
+      </Show>
+    </article>
+  )
+}
+
+function Report(props: { runID: string }) {
+  const brain = useBrain()
+  const t = brain.t
+  const detail = createRead(brain.version, () =>
+    brain.client()?.memory.research.get({ runID: props.runID }, { throwOnError: false }),
+  )
+  return (
+    <div data-brain="under" data-report="">
+      <Gate state={detail.state()} has={!!detail.value} retry={detail.retry}>
+        <Show when={detail.value?.report} fallback={<p>{t("vxs.brain.research.noReport")}</p>}>
+          {(report) => (
+            <div
+              data-brain="report"
+              onClick={(event) => {
+                // A citation opens its source in the session's Sources tab; here there is nowhere for it to go.
+                if (event.target instanceof Element && event.target.closest(`a[href^="${CITE_PREFIX}"]`))
+                  event.preventDefault()
+              }}
+            >
+              <Markdown text={reportMarkdown(report())} cacheKey={`signature-research:${props.runID}`} />
+            </div>
+          )}
+        </Show>
+        <ul data-brain="versions">
+          <For each={detail.value?.sources}>
+            {(source) => (
+              <li>
+                <span>
+                  {[source.id, source.title || source.url, source.site, statusLabel(source)].filter(Boolean).join(" · ")}
+                </span>
+                <Action
+                  kind="ghost"
+                  onClick={() =>
+                    void brain.act(
+                      (client) =>
+                        client.memory.research.forgetSource({ runID: props.runID, sourceID: source.id }),
+                      t("vxs.brain.research.source.forgot", { source: source.id }),
+                    )
+                  }
+                >
+                  {t("vxs.brain.research.source.forget")}
+                </Action>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Gate>
+    </div>
+  )
+}
