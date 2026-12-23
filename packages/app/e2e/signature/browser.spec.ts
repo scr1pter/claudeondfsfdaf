@@ -595,3 +595,241 @@ test("flag off: today's preview panel is the one that opens", async ({ page }) =
   await expect.poll(() => sent(page, "attach").then((list) => list.length)).toBeGreaterThan(0)
   await expect(page.locator("[data-vxs-browser]")).toHaveCount(0)
 })
+
+// ---- Links from the chat (Settings › Browser › Links set to Vector) ----
+
+const LINK = "https://docs.example.test/page"
+
+/** Opens a session with links going to Vector's browser, and puts one into its first reply. */
+async function withLink(page: Page, input: BrowserOptions & { pane?: string } = {}, target = "vector") {
+  await page.addInitScript((target) => {
+    localStorage.setItem("vector.shell.open-links.v1", target)
+    const opened: string[] = []
+    Object.assign(window, {
+      __opened: opened,
+      open: (url: string) => {
+        opened.push(String(url))
+        return null
+      },
+    })
+  }, target)
+  const result = await open(page, input)
+  await page.getByText("I’ll open the Codium page at 768 px").evaluate((reply, href) => {
+    const link = document.createElement("a")
+    link.href = href
+    link.className = "external-link"
+    link.textContent = "The docs"
+    reply.append(" ", link)
+  }, LINK)
+  return { ...result, link: page.locator("a.external-link", { hasText: "The docs" }) }
+}
+const elsewhere = (page: Page) => page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)
+
+test("a link clicked while Vector drives takes the page over before it opens", async ({ page }) => {
+  const { link, posts } = await withLink(page, { browser: "driving" })
+  let tabsWhenStopped = -1
+  await page.route(/\/abort(\?|$)/, async (route) => {
+    tabsWhenStopped = (await sent(page, "openTab")).length
+    await route.fallback()
+  })
+  await link.click()
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: LINK, allowExternal: true }])
+  expect(tabsWhenStopped).toBe(0)
+  expect(posts(/\/abort$/)).toHaveLength(1)
+  await expect(browser(page).getByRole("tab", { name: /docs.example.test/ })).toHaveAttribute("aria-selected", "true")
+  expect(await sent(page, "openUrl")).toEqual([])
+  expect(await elsewhere(page)).toEqual([])
+})
+
+test("a link opens in front of a blank new tab, and is on show", async ({ page }) => {
+  const { link, posts } = await withLink(page, { browser: "idle" })
+  await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await link.click()
+  await expect(browser(page).getByRole("tab", { name: /docs.example.test/ })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  expect(await sent(page, "openTab")).toMatchObject([{ url: LINK }])
+  expect(posts(/\/abort$/)).toHaveLength(0)
+})
+
+test("a link opens the browser when another pane is up, and keeps the pages that were open", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle", pane: "Context" })
+  await link.click()
+  await expect(browser(page).getByRole("tab", { name: /docs.example.test/ })).toHaveAttribute("aria-selected", "true")
+  await expect(browser(page).getByRole("tab", { name: /Codium/ })).toBeVisible()
+  expect(await sent(page, "openTab")).toMatchObject([{ url: LINK }])
+  expect(await sent(page, "openUrl")).toEqual([])
+})
+
+test("a link opens in the default browser where the window has no side panel", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle" })
+  await page.setViewportSize({ width: 740, height: 900 })
+  await expect(browser(page)).toHaveCount(0)
+  await link.evaluate((node: HTMLElement) => node.click())
+  await expect.poll(() => elsewhere(page)).toEqual([LINK])
+  expect(await sent(page, "openTab")).toEqual([])
+})
+
+test("two links clicked while Vector drives stop it once, and open one after the other", async ({ page }) => {
+  const { link, posts } = await withLink(page, { browser: "driving" })
+  let release = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(/\/abort(\?|$)/, async (route) => {
+    await held
+    await route.fallback()
+  })
+  await link.click()
+  await link.click()
+  await expect.poll(() => posts(/\/abort$/).length).toBe(1)
+  expect(await sent(page, "openTab")).toEqual([])
+  release()
+  await expect.poll(async () => (await sent(page, "openTab")).length).toBe(2)
+  expect(posts(/\/abort$/)).toHaveLength(1)
+})
+
+test("a link that Vector's browser cannot open goes to the default browser", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: { command: string }): Promise<object> } }).api
+    const run = api.runBrowserAgent
+    api.runBrowserAgent = async (input) =>
+      input.command === "openTab"
+        ? { ...(await run({ command: "listTabs" })), ok: false, error: "Eight tabs are open." }
+        : run(input)
+  })
+  await link.click()
+  await expect.poll(() => elsewhere(page)).toEqual([LINK])
+})
+
+test("a link whose site does not load is said once, in its own tab, and does not open twice", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: { command: string }): Promise<object> } }).api
+    const run = api.runBrowserAgent
+    api.runBrowserAgent = async (input) =>
+      input.command === "openTab" ? { ...(await run(input)), ok: false, error: "The site did not answer." } : run(input)
+  })
+  await link.click()
+  await expect(page.getByText("The site did not answer.")).toBeVisible()
+  await expect(browser(page).getByRole("tab", { name: /docs.example.test/ })).toHaveAttribute("aria-selected", "true")
+  expect(await elsewhere(page)).toEqual([])
+})
+
+test("a site that hangs does not hold the next link", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle" })
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: { command: string }): Promise<object> } }).api
+    const run = api.runBrowserAgent
+    api.runBrowserAgent = async (input) => {
+      const report = await run(input)
+      return input.command === "openTab" ? new Promise<object>(() => {}) : report
+    }
+  })
+  await link.click()
+  await link.click()
+  await expect.poll(async () => (await sent(page, "openTab")).length).toBe(2)
+})
+
+test("a link whose panel closes before it has the page opens in the default browser, once", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle", pane: "Context" })
+  // The desktop never answers that the page is there.
+  await page.evaluate(() => {
+    const api = (window as unknown as { api: { runBrowserAgent(input: { command: string }): Promise<object> } }).api
+    const run = api.runBrowserAgent
+    api.runBrowserAgent = (input) => (input.command === "attach" ? new Promise<object>(() => {}) : run(input))
+  })
+  await link.click()
+  await expect(browser(page)).toBeVisible()
+  await browser(page).getByRole("button", { name: "Close browser" }).click()
+  await expect.poll(() => elsewhere(page), { timeout: 8_000 }).toEqual([LINK])
+  expect(await sent(page, "openTab")).toEqual([])
+})
+
+/** Moves the browser to its own window, and stands in for that window's copy of the app on the channel. */
+async function toOwnWindow(page: Page, answers: boolean) {
+  await browser(page).getByRole("button", { name: "Open in a window" }).click()
+  await expect.poll(async () => (await sent(page, "window.open")).length).toBe(1)
+  await page.evaluate((answers) => {
+    type Said = { type: string; key?: string; act?: { do: string; id: string; url: string } }
+    const channel = new BroadcastChannel("vector.browser")
+    const heard: Said[] = []
+    Object.assign(window, { __heard: heard })
+    channel.onmessage = (event: MessageEvent<Said>) => {
+      heard.push(event.data)
+      const act = event.data.act
+      if (answers && act?.do === "link")
+        channel.postMessage({ type: "act", key: event.data.key, act: { do: "linked", id: act.id } })
+    }
+    channel.postMessage({ type: "hello" })
+  }, answers)
+  const heard = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { __heard: { type: string; key?: string; act?: { do: string; url: string } }[] }).__heard,
+    )
+  await expect.poll(async () => (await heard()).map((item) => item.type)).toContain("snapshot")
+  return async () => (await heard()).filter((item) => item.act?.do === "link")
+}
+
+test("a link goes to the browser's own window when it has one, and is asked for until it is taken", async ({
+  page,
+}) => {
+  const { link } = await withLink(page, { browser: "idle" })
+  const contextId = (await sent(page, "attach"))[0]!.contextId!
+  const asked = await toOwnWindow(page, true)
+  await link.click()
+  await expect.poll(asked).toMatchObject([{ key: contextId, act: { url: LINK } }])
+  // The window comes forward, and no second browser opens beside the chat.
+  expect(await sent(page, "window.open")).toHaveLength(2)
+  await expect(browser(page)).toHaveCount(0)
+  // Past the time an unanswered link would have opened elsewhere.
+  await page.waitForTimeout(4_500)
+  expect(await asked()).toHaveLength(1)
+  expect(await elsewhere(page)).toEqual([])
+})
+
+test("a link its own window does not take opens in the default browser, once", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle" })
+  const asked = await toOwnWindow(page, false)
+  await link.click()
+  await expect.poll(() => elsewhere(page), { timeout: 8_000 }).toEqual([LINK])
+  const times = (await asked()).length
+  expect(times).toBeGreaterThan(1)
+  await page.waitForTimeout(600)
+  expect(await asked()).toHaveLength(times)
+})
+
+test("a link clicked in the chat card's own copy opens once in the page under it", async ({ page }) => {
+  const { posts } = await withLink(page, { browser: "driving" })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  const contextId = (await sent(page, "attach"))[0]!.contextId!
+  const answers = await page.evaluate(
+    async ([key, url]) => {
+      const channel = new BroadcastChannel("vector.browser")
+      const heard: string[] = []
+      channel.onmessage = (event: MessageEvent<{ act?: { do: string; id: string } }>) => {
+        if (event.data.act?.do === "linked") heard.push(event.data.act.id)
+      }
+      channel.postMessage({ type: "hello" })
+      const ask = (until: number, id: string) =>
+        channel.postMessage({ type: "act", key, act: { do: "link", id, url, until } })
+      ask(Date.now() - 1, "too late")
+      ask(Date.now() + 4_000, "one")
+      ask(Date.now() + 4_000, "one")
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      return heard
+    },
+    [contextId, LINK],
+  )
+  expect(answers).toEqual(["one", "one"])
+  await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: LINK, allowExternal: true }])
+  expect(posts(/\/abort$/)).toHaveLength(1)
+})
+
+test("under the default setting, Ctrl sends one link to Vector's browser", async ({ page }) => {
+  const { link } = await withLink(page, { browser: "idle" }, "system")
+  await link.click({ modifiers: ["Control"] })
+  await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: LINK, allowExternal: true }])
+  expect(await elsewhere(page)).toEqual([])
+})
