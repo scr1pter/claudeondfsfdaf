@@ -8,6 +8,7 @@ import { keydownCommand, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
+import { surface } from "../screens/browser/control-store"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { SignatureFeeds } from "./feeds"
 import { SessionTabs } from "./session-tabs"
@@ -64,10 +65,10 @@ export function SignatureFrame() {
   return (
     <>
       <SignatureSidebar />
-      <HiddenSidebarChrome />
+      {surface() ? null : <HiddenSidebarChrome />}
       <SignatureOverlays />
       <SignatureFeeds />
-      <SessionTabs />
+      {surface() ? null : <SessionTabs />}
       <VxsToastRegion label={language.t("vxs.frame.toasts")} />
     </>
   )
