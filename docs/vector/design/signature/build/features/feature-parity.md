@@ -89,7 +89,7 @@ Nothing they rely on disappears when the new design is switched on. A feature ma
 | Memory, documents, backup, helpers consent | Settings › Memory; docks | U29 | |
 | Vector Local and its log | Settings › Vector Local; the lock on the host chip and its popover | U39, U24A | |
 | Vector Hands, "Watch" | Settings › Vector Hands; Tasks; `/computer` | U39, U43, U35 | |
-| GitHub, @vector, schedules | Settings › GitHub; On-call | U39, U47 | |
+| GitHub, @vector, schedules | Settings › GitHub; Vector everywhere settings | U39, U42B | On-call comes after the release |
 | Remote phones | Settings › Remote | U40 | |
 | Production checks | Settings › Production | U40 | |
 | Permissions, Repository trust | Settings, two pages | U56.5, U40B | Permissions: **NO UNIT**, now U56.5 |
@@ -149,7 +149,7 @@ Two small pieces of app code and one test switch.
 //   project.open   mod+o        run: ctx => ctx.bridge.open.folder()
 //   workspace.new  mod+shift+w  run: ctx => ctx.bridge.open.newSession({ worktree: "create" })
 // S/frame/shell-bridge.tsx: `folder` is new; `newSession` takes an optional argument
-// U07B builds the bridge; if it has merged without these two, U56.15 adds them and the lead reviews
+// U07B builds the bridge; if it has merged without these two, U56.15 adds them and a second agent reviews
 open: { folder(): void; newSession(input?: { worktree?: "create" }): void /* the rest as today */ }
 
 // E/shell.ts (U53B.1)
@@ -174,8 +174,8 @@ export async function useShell(page: Page): Promise<void>  // seedSignature(page
 
 | Unit | Does | Files | Needs | Can fake | Model | Lines | Start today |
 |---|---|---|---|---|---|---|---|
-| U56.15 | ⌘O and ⌘⇧W | `S/commands/project.command.ts`, `host-add.tsx`; the two bridge lines if U07B left them out | U07B; U14 for the worktree part | picker | fast; the lead reviews | 90 | ⌘O yes |
-| U56.16 | Account popover over the footer row (`Chat` board, lines 300-330; BLEND 3.3) | `S/sidebar/footer/account-popover.tsx` | none | account | fast; the lead reviews | 200 | yes |
+| U56.15 | ⌘O and ⌘⇧W | `S/commands/project.command.ts`, `host-add.tsx`; the two bridge lines if U07B left them out | U07B; U14 for the worktree part | picker | fast; a second agent reviews | 90 | ⌘O yes |
+| U56.16 | Account popover over the footer row (`Chat` board, lines 300-330; BLEND 3.3) | `S/sidebar/footer/account-popover.tsx` | none | account | fast; a second agent reviews | 200 | yes |
 | U56.17 | Delete a workspace, only if the owner says yes | `S/sidebar/menus/` | U56.4 | server | strong | 160 | no |
 | U53B.1 | Flag switch and both-design helpers | `E/shell.ts`, `E/helpers.ts`, `E/README.md` | M2A, U17 | none | strong | 250 | the switch, on a branch |
 | U53B.2 | Baseline: sort the 32 failures with the flag off | new `status/u53b.md` | none | none | strong | 0 | yes, off the owner's Mac |

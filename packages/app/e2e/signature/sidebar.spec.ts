@@ -1,4 +1,4 @@
-// The sidebar with the flag on. Its top and footer (U08): the six verbs, the hooks and names kept from today's sidebar
+// The sidebar with the flag on. Its top and footer (U08): the verbs, the hooks and names kept from today's sidebar
 // (TESTS 2.9), and the More and Help menus by keyboard alone (FRAME 3.2: Esc hands focus back to the row).
 // Run: bunx playwright test e2e/signature/sidebar.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
@@ -18,13 +18,12 @@ async function open(page: Page) {
 const verbs = (page: Page) => page.locator('[data-vxs-part="sidebar-verbs"]')
 const footer = (page: Page) => page.locator("[data-vector-nav-footer]")
 
-test("six verbs, with On-call fourth", async ({ page }) => {
+test("five verbs; On-call waits for its place", async ({ page }) => {
   await open(page)
   await expect(verbs(page).locator('[data-component="vxs-row"] [data-slot="label"]')).toHaveText([
     "New session",
     "Search",
     "Automations",
-    "On-call",
     "Vectorscope",
     "More",
   ])
