@@ -177,6 +177,20 @@ test("opened with nothing focused, the page takes the focus", async ({ page }) =
   await expect(page.locator('[data-vxs-settings="content"]')).toBeFocused()
 })
 
+test("Close gives the focus back: to what opened Settings, or to the message box", async ({ page }) => {
+  await open(page)
+  await page.keyboard.press("Escape")
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+
+  const opener = page.locator("[data-vxs-sidebar]").getByRole("button", { name: "New session" }).first()
+  await opener.focus()
+  await page.keyboard.press("F9")
+  await expect(root(page)).toBeVisible()
+  await root(page).getByRole("button", { name: "Close settings" }).click()
+  await expect(root(page)).toHaveCount(0)
+  await expect(opener).toBeFocused()
+})
+
 test("the frame does not overflow sideways at the sidebar's narrowest and widest", async ({ page }) => {
   for (const sidebar of [228, 460]) {
     await open(page, { sidebar, width: 1100 })
