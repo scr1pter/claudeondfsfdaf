@@ -72,6 +72,17 @@ for (const signature of [true, false]) {
     await expect(send).toHaveAccessibleName("Send")
     await expect(send).toBeDisabled()
 
+    // Enter says why too, and the draft stays in the box.
+    const sent: string[] = []
+    page.on("request", (request) => {
+      if (request.method() === "POST" && /\/session\/[^/]+\/(?:prompt|message|command)/.test(request.url()))
+        sent.push(request.url())
+    })
+    await page.keyboard.press("Enter")
+    await expect(page.getByText("Zero data retention is on", { exact: true })).toBeVisible()
+    await expect(editor).toHaveText("Check the evidence dates")
+    expect(sent).toEqual([])
+
     await banner.getByRole("button", { name: "Use Claude Haiku 5.5" }).click()
     await expect(banner).toHaveCount(0)
     await expect(editor).toHaveText("Check the evidence dates")

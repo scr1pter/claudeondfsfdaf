@@ -161,7 +161,7 @@ export function applyDirectoryEvent(input: {
         break
       }
       if (info.time.archived) {
-        if (input.store.session[result.index]!.time.archived === info.time.archived) break
+        if (input.store.session[result.index]?.time.archived === info.time.archived) break
         if (result.found) {
           input.setStore(
             "session",
