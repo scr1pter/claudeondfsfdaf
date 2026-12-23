@@ -17,8 +17,11 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
    * reply is long, so the chat is full and does not ask on its own.
    */
   paged?: boolean
-  /** The model is one the person connected themselves, with a price; `unlimited` lists no context size. */
-  own?: "limited" | "unlimited"
+  /**
+   * The model is one the person connected themselves, with a price; `unlimited` lists no context size, `large` has
+   * 1,000,000 tokens, and `removed` is no longer in the list of models.
+   */
+  own?: "limited" | "unlimited" | "large" | "removed"
   /** The conversation was compacted this many minutes ago and nothing was sent since; with `status: "busy"` it still is. */
   compacted?: number
   /** Auto-compact is turned off in the configuration. */
@@ -27,7 +30,7 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   title?: string
   /** The latest request's own system prompt. */
   system?: string
-  /** The latest reply's tokens, in place of the 76,000. */
+  /** The latest reply's tokens, in place of the 76,000. 0: no reply says its size. */
   tokens?: number
 }
 
@@ -105,7 +108,10 @@ function conversation(options: Options) {
       agent: "build",
       path: { cwd: directory, root: directory },
       cost: options.own ? 0.03 : 0,
-      tokens: { input: total - 2_000, output: 200, reasoning: 0, cache: { read: 1_800, write: 0 } },
+      tokens:
+        total === 0
+          ? { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
+          : { input: total - 2_000, output: 200, reasoning: 0, cache: { read: 1_800, write: 0 } },
       ...rest,
     },
     parts,
@@ -151,7 +157,13 @@ function conversation(options: Options) {
       mode: "compaction",
       agent: "compaction",
       time: { created: at - 8_000, ...(options.status === "busy" ? {} : { completed: at }) },
-      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      // The engine writes the size of the request that made the summary on it once it is done.
+      tokens: {
+        input: options.status === "busy" ? 0 : 21_000,
+        output: options.status === "busy" ? 0 : 900,
+        reasoning: 0,
+        cache: { read: 0, write: 0 },
+      },
     }),
   ]
 }
@@ -176,7 +188,8 @@ export default function scenario(options: Options = {}): Scenario {
               }
             : {}),
         }
-      : row,
+      : // The engine ends a subagent's title with its kind.
+        { ...row, ...(row.id === "ses_swarm2" ? { title: `${row.title} (@explore subagent)` } : {}) },
   )
   return {
     ...inner,
@@ -192,16 +205,19 @@ export default function scenario(options: Options = {}): Scenario {
                   id: OWN.providerID,
                   name: "OpenRouter",
                   source: "api",
-                  models: {
-                    [OWN.modelID]: {
-                      id: OWN.modelID,
-                      name: OWN.name,
-                      providerID: OWN.providerID,
-                      limit: { context: options.own === "limited" ? 200_000 : 0 },
-                      cost: { input: 1, output: 2, cache: { read: 0.1, write: 0 } },
-                      variants: { low: {}, medium: {}, high: {} },
-                    },
-                  },
+                  models:
+                    options.own === "removed"
+                      ? {}
+                      : {
+                          [OWN.modelID]: {
+                            id: OWN.modelID,
+                            name: OWN.name,
+                            providerID: OWN.providerID,
+                            limit: { context: { limited: 200_000, large: 1_000_000, unlimited: 0 }[options.own] },
+                            cost: { input: 1, output: 2, cache: { read: 0.1, write: 0 } },
+                            variants: { low: {}, medium: {}, high: {} },
+                          },
+                        },
                 },
               ],
               connected: [...provider.connected, OWN.providerID],
@@ -209,6 +225,13 @@ export default function scenario(options: Options = {}): Scenario {
           }
         : {}),
       sessions,
+      // The sidebar announces the subagents' sessions as it knows them.
+      events: () => [
+        ...(inner.mock.events?.() ?? []),
+        ...sessions
+          .filter((row) => row.id === "ses_swarm2")
+          .map((info) => ({ directory, payload: { type: "session.updated", properties: { info } } })),
+      ],
       pageMessages: (sessionID, limit, before) => {
         if (sessionID !== WARN_ID) return inner.mock.pageMessages(sessionID, limit, before)
         if (!options.paged) return { items: said }

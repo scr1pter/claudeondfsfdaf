@@ -38,7 +38,8 @@ export function SessionNotFound(props: {
         <SignatureHeader kind="place" />
       </Show>
       <div data-slot="stage">
-        <div data-slot="words">
+        {/* It can take the place of a session that was open, so a screen reader is told. */}
+        <div data-slot="words" role="alert">
           <h1>{language.t("vxs.notFound.title")}</h1>
           <p>{language.t("vxs.notFound.text")}</p>
         </div>

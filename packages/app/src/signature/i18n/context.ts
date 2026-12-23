@@ -8,15 +8,19 @@ export const context = {
   "vxs.context.turnModel": "From the latest turn · {{model}}",
   "vxs.context.used": "{{percent}} of context used",
   "vxs.context.auto": "Vector compacts on its own when the conversation nears the limit.",
+  "vxs.context.autoLarge": "Vector compacts on its own. With a context this large, that can be well before the limit.",
   "vxs.context.autoOff": "Auto-compact is off.",
+  "vxs.context.compacted": "The conversation was compacted.",
   "vxs.context.compactedNow":
     "Compacted just now. The summary keeps what this session needs. The next reply shows the new size.",
   "vxs.context.compactedAgo":
     "Compacted {{ago}}. The summary keeps what this session needs. The next reply shows the new size.",
   "vxs.context.noLimit": "This model lists no context size",
+  "vxs.context.unknownLimit": "Context size not known",
   "vxs.context.noLimitNote": "Percentages are of what is in use.",
   "vxs.context.empty": "Nothing measured yet",
   "vxs.context.emptyNote": "After the first reply, this shows what fills the context.",
+  "vxs.context.unsizedNote": "The replies so far came without their size.",
 
   "vxs.context.fill": "What fills it",
   "vxs.context.fill.list": "What fills the context window",
@@ -35,6 +39,7 @@ export const context = {
   "vxs.context.compactNote": "Summarises the conversation so far to free space.",
   "vxs.context.compactBusy": "Available when the run is done.",
   "vxs.context.compactEmpty": "Nothing to summarise yet.",
+  "vxs.context.compactFailed": "Couldn’t compact the conversation",
 
   "vxs.context.usage": "Usage",
   "vxs.context.messages": "Messages",

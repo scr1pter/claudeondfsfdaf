@@ -38,6 +38,12 @@ describe("contextFill", () => {
     expect(sizes).toEqual({ system: 0, memory: 0, conversation: 300, files: 200, output: 100 })
   })
 
+  test("what the fitting rounds away is not the system's size", () => {
+    const sizes = fill({ a: [text(700)], b: [text(700), tool("read", 700)] }, 1_000)
+    expect(sizes.system).toBe(0)
+    expect(Object.values(sizes).reduce((sum, size) => sum + size, 0)).toBe(1_000)
+  })
+
   test("leaves out ignored text and tool results that were cleared", () => {
     expect(
       fill({ a: [text(100), text(400, { ignored: true })], b: [tool("read", 200, { compacted: 5 })] }, 1_000),

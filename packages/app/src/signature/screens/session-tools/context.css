@@ -70,6 +70,15 @@ html[data-shell="signature"] [data-vxs-context] [data-slot="column"] {
   max-width: 520px;
 }
 
+html[data-shell="signature"] [data-vxs-context] [data-slot="said"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---- How full it is ---- */
 
 html[data-shell="signature"] [data-vxs-context] [data-slot="summary"] {
