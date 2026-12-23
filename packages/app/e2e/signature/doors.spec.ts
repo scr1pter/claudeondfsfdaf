@@ -380,3 +380,22 @@ test("flag on: a pane's command opens it, runs onCommand, and from the palette h
   await run()
   await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
 })
+
+test("flag on: Escape answers the update question over a full-screen page and stays on that page", async ({ page }) => {
+  await page.route(/\/session\/status(\?.*)?$/, (route) => route.fulfill({ json: { ses_busy: { type: "busy" } } }))
+  await open(page, { update: "9.9.9" })
+  await page.evaluate(() => {
+    history.pushState({}, "", "/cloud")
+    dispatchEvent(new PopStateEvent("popstate"))
+  })
+  await expect(page).toHaveURL(/\/cloud$/)
+  // The stand-in arrives after the sidebar's first drawing, and only an updater would announce it: draw it again.
+  await page.getByRole("button", { name: "Hide sidebar" }).click()
+  await page.getByRole("button", { name: "Show sidebar" }).click()
+  await page.locator("[data-vector-update]").click()
+  const question = page.getByRole("alertdialog", { name: "Restart to update to Vector 9.9.9?" })
+  await expect(question.getByRole("button", { name: "Later" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(question).toHaveCount(0)
+  await expect(page).toHaveURL(/\/cloud$/)
+})

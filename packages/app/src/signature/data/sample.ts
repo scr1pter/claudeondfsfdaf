@@ -61,7 +61,14 @@ export type SignatureSample = {
     }[]
   }
   /** Settings: the version and the kind of build in the navigation's foot, rows shown or left out, and row counts. */
-  settings?: { version?: string; desktop?: boolean; pages?: Record<string, boolean>; counts?: Record<string, number> }
+  settings?: {
+    version?: string
+    desktop?: boolean
+    pages?: Record<string, boolean>
+    counts?: Record<string, number>
+    /** General: show the usage counts switch as the desktop does (U37A). */
+    usageSharing?: boolean
+  }
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)

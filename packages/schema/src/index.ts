@@ -1,4 +1,5 @@
 export { Agent } from "./agent"
+export { Artifact } from "./artifact"
 export { Billing } from "./billing"
 export { Command } from "./command"
 export { Computer } from "./computer"

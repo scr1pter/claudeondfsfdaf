@@ -1,11 +1,15 @@
 // What the account row shows (FRAME 3.9): the name, the Codium plan and the Founding pill, from the desktop's account
 // bridge exactly as today's sidebar reads it. Pure helpers are exported for tests.
-import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { CodiumPlan } from "@vectordevai/schema/codium-plan"
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { usePlatform } from "@/context/platform"
 import { accountChip, onCodiumChange, type VectorAccountStatus } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
+
+/** This month on a plan: the share left, from 0 to 1, when it could be verified, and when the plan renews or ends. `notice`
+ * says why a paused or held plan cannot be used, in the words of Settings › Account. */
+export type AccountUsage = { left?: number; at: number; ends: boolean; notice?: string }
 
 export type AccountRow =
   /** No account bridge (a web build): a plain line of text. */
@@ -22,6 +26,7 @@ export type AccountRow =
       initial: string
       photo?: string
       email?: string
+      usage?: AccountUsage
     }
 
 const subscribed = (plan: string | undefined) => plan !== undefined && plan !== CodiumPlan.FREE
@@ -43,6 +48,18 @@ export function accountRow(input: {
     initial: chip.initial.toUpperCase(),
     photo: chip.photo,
     email: input.status.email,
+    ...(chip.plan && input.codium?.plan
+      ? {
+          usage: {
+            left: input.codium.plan.left,
+            at: input.codium.plan.renewsAt,
+            ends: input.codium.plan.cancelAtPeriodEnd,
+            ...(input.codium.plan.state === "paused" || input.codium.plan.state === "frozen"
+              ? { notice: ModelPlanStatus.notice(input.codium)?.text }
+              : {}),
+          },
+        }
+      : {}),
   }
 }
 
@@ -56,11 +73,14 @@ export function useAccountRow() {
   const [status, setStatus] = createSignal<VectorAccountStatus>({ authenticated: false, pending: false })
   const [codium, setCodium] = createSignal<ModelPlanStatus.Status>()
 
+  const refresh = { run: () => {} }
+
   onMount(() => {
     const account = platform.vectorAccount
     if (!account) return
     // The plan is read on launch, on signing in or out, after a billing window and, at most once a minute, when
-    // Vector comes back to the front. Only the latest read counts.
+    // Vector comes back to the front or the account popover opens. Only the latest read counts, and one that failed
+    // leaves what the last one said.
     const reads = { latest: 0, at: 0 }
     const readPlan = () => {
       if (!account.codium) return
@@ -70,10 +90,11 @@ export function useAccountRow() {
         .codium()
         .catch(() => undefined)
         .then((next) => {
-          if (current === reads.latest) setCodium(next)
+          if (current !== reads.latest || (codium() && (!next || next.error))) return
+          setCodium(next)
         })
     }
-    const focused = () => {
+    refresh.run = () => {
       if (Date.now() - reads.at >= 60_000) readPlan()
     }
     onCleanup(
@@ -84,8 +105,8 @@ export function useAccountRow() {
       }),
     )
     onCleanup(onCodiumChange(readPlan))
-    window.addEventListener("focus", focused)
-    onCleanup(() => window.removeEventListener("focus", focused))
+    window.addEventListener("focus", refresh.run)
+    onCleanup(() => window.removeEventListener("focus", refresh.run))
     void account
       .status()
       .then(setStatus)
@@ -93,7 +114,7 @@ export function useAccountRow() {
     readPlan()
   })
 
-  return createMemo((): AccountRow => {
+  const row = createMemo((): AccountRow => {
     const sample = signatureSample().account
     if (sample)
       return {
@@ -106,4 +127,5 @@ export function useAccountRow() {
       }
     return accountRow({ bridge: Boolean(platform.vectorAccount), status: status(), codium: codium() })
   })
+  return { row, codium, refresh: () => refresh.run() }
 }

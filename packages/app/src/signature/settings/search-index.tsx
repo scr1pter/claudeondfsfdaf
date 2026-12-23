@@ -30,7 +30,7 @@ export const settingsCatalogue = [
     group: personal,
     order: 100,
     glyph: "user",
-    keywords: "profile email plan billing codium credits sign in sign out invoices subscription delete",
+    keywords: "profile email plan billing codium usage sign in sign out invoices subscription delete",
   },
   {
     id: "roadmap",

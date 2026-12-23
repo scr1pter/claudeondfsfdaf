@@ -32,8 +32,6 @@ const states: BoardStates = {
   base: {
     route: "session",
     scenario: "commands",
-    // Hands is not set up on this Mac yet, and the plan has a cloud computer.
-    scenarioOptions: { hands: {}, engineHands: { available: true }, cloud: {} },
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample },
   },
   tweaks: {
@@ -44,6 +42,8 @@ const states: BoardStates = {
           { do: "type", selector: '[data-component="prompt-input"]', text: "/" },
           { do: "wait", selector: '[data-vxs-composer="popover"] [role="option"]' },
         ],
+        // Hands is not set up on this Mac yet, and the plan has a cloud computer.
+        scenarioOptions: { hands: {}, engineHands: { available: true }, cloud: {} },
         // The drawn words promise a move that does not exist yet (build/features/commands.md 2 and 9).
         masks: [
           { x: 677, y: 537, width: 560, height: 18, note: "the /cloud row's words wait for U43C" },

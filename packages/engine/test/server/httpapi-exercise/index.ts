@@ -617,6 +617,19 @@ const scenarios: Scenario[] = [
     }))
     .json(404, object, "status"),
   http.protected
+    .get("/artifact", "artifact.list")
+    .seeded((ctx) => ctx.session({ title: "Artifact session" }))
+    .at((ctx) => ({
+      path: `/artifact?${new URLSearchParams({ sessionID: ctx.state.id })}`,
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      array(body.items)
+      array(body.sessions)
+      check(body.items.length === 0 && body.more === false, "a session without tool calls should have no artifacts")
+    }),
+  http.protected
     .get("/file", "file.list")
     .seeded((ctx) => ctx.file("hello.txt", "hello\n"))
     .at((ctx) => ({ path: `/file?${new URLSearchParams({ path: "." })}`, headers: ctx.headers() }))
