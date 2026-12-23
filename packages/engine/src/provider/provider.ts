@@ -78,6 +78,11 @@ import { Effect, Layer, Context, Option, Schema, Stream, Types } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import type { RouteRefusal } from "@vectordevai/core/review/privacy"
+import { ZdrState } from "@/zdr/state"
+import type { ZdrPolicy } from "@vectordevai/core/zdr/policy"
 import { InstanceState } from "@/effect/instance-state"
 import { EffectPromise } from "@/effect/promise"
 import { FSUtil } from "@vectordevai/core/fs-util"
@@ -130,11 +135,73 @@ function resolveBaseURL(
     .replace(/\$\{([^}]+)\}/g, (item, key) => envs[String(key)] ?? item)
 }
 
-// Where these SDKs send requests when neither configuration nor the catalog names a base URL.
-const SDK_ORIGINS: Record<string, string> = {
-  "@ai-sdk/openai": "https://api.openai.com",
-  "@ai-sdk/anthropic": "https://api.anthropic.com",
-  "@ai-sdk/google": "https://generativelanguage.googleapis.com",
+// The settings an SDK builds its own origin from when no base URL is set (ZdrOrigins.sdkOrigins), as the SDK and its
+// loader read them: Amazon Bedrock's region, Google Vertex's location (and an API key, which sends to the global host)
+// and Azure's resource name.
+function sdkVars(
+  model: Model,
+  options: Record<string, unknown>,
+  loader: CustomVarsLoader | undefined,
+  envs: Record<string, string | undefined>,
+): ZdrOrigins.Vars {
+  const vars = loader ? loader(options) : {}
+  const resource =
+    model.providerID === "azure-cognitive-services" ? "AZURE_COGNITIVE_SERVICES_RESOURCE_NAME" : "AZURE_RESOURCE_NAME"
+  return {
+    region: options["region"] ?? vars["AWS_REGION"] ?? envs["AWS_REGION"],
+    location: options["location"] ?? vars["GOOGLE_VERTEX_LOCATION"] ?? envs["GOOGLE_VERTEX_LOCATION"],
+    resourceName: options["resourceName"] ?? vars["AZURE_RESOURCE_NAME"] ?? envs[resource],
+    express: (typeof options["apiKey"] === "string" && options["apiKey"] !== "") || !!envs["GOOGLE_VERTEX_API_KEY"],
+  }
+}
+
+// The origin the SDK sends to on its own (ZdrOrigins.sdkOrigins), when it can be told.
+function sdkOrigin(
+  model: Model,
+  options: Record<string, unknown>,
+  loader: CustomVarsLoader | undefined,
+  envs: Record<string, string | undefined>,
+) {
+  const own = ZdrOrigins.sdkOrigins(model.api.npm, sdkVars(model, options, loader, envs))
+  return own && "origins" in own ? own.origins[0] : undefined
+}
+
+// Where zero data retention counts a model's requests as going (Provider.origins, ReviewRoutes): the base URL with its
+// variables filled in, else the SDK's own origin. And the origins an agreement with the provider covers (`own`):
+// where the catalog ships the model, and the hosts its SDK, or its family (Amazon Bedrock, Google Vertex, Azure),
+// reaches on its own (ZdrOrigins.sdkOrigins). Refused: a model whose SDK or provider no agreement can cover
+// (ZdrOrigins.classify), one signed in with a subscription, and one whose destination needs a variable that is not
+// set, or not one name where a host is built from it ("destination-unresolved", with the variable).
+function originsOf(
+  model: Model,
+  s: Pick<State, "catalogIDs" | "providers" | "varsLoaders" | "getCatalog">,
+  envs: Record<string, string | undefined>,
+): ZdrOrigins.Resolved {
+  const kind = ZdrOrigins.classify(model.api.npm, model.providerID, Object.hasOwn(s.catalogIDs, model.providerID))
+  const refusal = ZdrOrigins.refusalOf(kind)
+  if (refusal) return { refusal }
+  const options = s.providers[model.providerID]?.options ?? {}
+  // A sign-in (ChatGPT's) stands this in for an API key; its plugin's own fetch sends with the subscription's token.
+  if (options["apiKey"] === OAUTH_DUMMY_KEY) return { refusal: "subscription-sign-in" }
+  const loader = s.varsLoaders[model.providerID]
+  const sent = resolveBaseURL(model, options, loader, envs)
+  const unfilled = sent?.match(/\$\{([^}]+)\}/)
+  if (unfilled) return { refusal: "destination-unresolved", detail: `${unfilled[1]} isn't set` }
+  const own = ZdrOrigins.sdkOrigins(model.api.npm, sdkVars(model, options, loader, envs), model.providerID)
+  // Where the catalog ships the model, as admission reads it (ReviewRoutes.shippedOrigins), so the transport decides on
+  // the same origins without it. A URL built from variables is no origin; the family's hosts above stand in for it.
+  const catalogURL = s.getCatalog(model.providerID)?.models[model.id]?.api.url
+  const shipped = catalogURL?.includes("${") === false ? ZdrOrigins.strictOrigin(catalogURL) : undefined
+  // A host built from a template takes the variable as it is, so one that is not a single name is unresolved too.
+  const template =
+    typeof options["baseURL"] === "string" && options["baseURL"] !== "" ? options["baseURL"] : model.api.url
+  if (own && "unresolved" in own)
+    return sent && !template.includes("${")
+      ? { sent, ...(shipped ? { own: [shipped] } : {}) }
+      : { refusal: "destination-unresolved", detail: own.unresolved }
+  const first = sent ?? sdkOrigin(model, options, loader, envs)
+  const covered = [...new Set([...(shipped ? [shipped] : []), ...(own?.origins ?? [])])]
+  return { ...(first ? { sent: first } : {}), ...(covered.length ? { own: covered } : {}) }
 }
 
 // The origins a model's requests count as going to, first the one they wait in line for: the origin of the base URL
@@ -154,7 +221,7 @@ function requestOrigins(
     const parsed = new URL(url)
     return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.origin : undefined
   }
-  const sent = origin(resolveBaseURL(model, options, loader, envs) ?? SDK_ORIGINS[model.api.npm])
+  const sent = origin(resolveBaseURL(model, options, loader, envs) ?? sdkOrigin(model, options, loader, envs))
   if (!sent) return []
   const named = typeof options["preconnect"] === "string" ? origin(options["preconnect"]) : undefined
   return named && named !== sent ? [named, sent] : [sent]
@@ -175,6 +242,21 @@ function bodyModel(body: unknown) {
   if (typeof body !== "string") return undefined
   const sent = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(body))
   return isRecord(sent) && typeof sent.model === "string" ? sent.model : undefined
+}
+
+// Zero data retention as the provider state was built under it: off, or on with the agreements in effect, which decide
+// which models it keeps off.
+function zdrKey(policy: ZdrPolicy.Info) {
+  return policy.enabled ? JSON.stringify(policy.attested) : ""
+}
+
+// Why zero data retention keeps one of Vector's own providers off while it is on: Vector Codium is no zero data
+// retention route, and free models may keep or train on what they are sent.
+function vectorRefusal(providerID: string): RouteRefusal | undefined {
+  if (!ZdrState.current().enabled) return undefined
+  if (providerID === ModelPlans.PROVIDER_ID) return "codium-unaccepted"
+  if (providerID === ProviderV2.ID.vector) return "free-model"
+  return undefined
 }
 
 // The session a model call's `x-session-id` names: undefined without the header, and no `id` when it holds anything but
@@ -251,6 +333,32 @@ export const BRIEF_REPLY = 512
 // The most a model that lists no reply limit of its own may reply with on a model server someone hosts: what Check
 // models writes for a model (LocalProbe.output), so a model replies the same whether or not it was checked.
 const HOSTED_REPLY = 8_192
+
+/**
+ * Zero data retention's answer for one model the providers list, decided as admission decides a route under the
+ * agreements in effect: Ready when `refusal` is undefined. `context` words the refusal (ZdrCopy).
+ */
+export type ZdrRoute = {
+  readonly providerID: ProviderV2.ID
+  readonly modelID: ModelV2.ID
+  readonly name: string
+  readonly refusal?: RouteRefusal
+  /**
+   * The ID of the agreement that admits it, or, for one refused as a server on your network, the host an agreement
+   * for it must name.
+   */
+  readonly agreement?: string
+  readonly context: ZdrCopy.Context
+}
+
+// The host of the first destination on your network, which an agreement for a server there names.
+function networkHost(destinations: readonly unknown[] = []) {
+  return destinations
+    .flatMap((url) =>
+      typeof url === "string" && URL.canParse(url) ? (LocalPolicy.host(new URL(url).hostname) ?? []) : [],
+    )
+    .find((host) => LocalPolicy.hostClass(host) === "your-network")
+}
 
 /** The line a model's requests wait in at a model server. */
 export type Line = {
@@ -429,6 +537,8 @@ const BUNDLED_PROVIDERS: Record<string, () => Promise<(opts: any) => BundledSDK>
     import("@vectordevai/core/github-copilot/copilot-provider").then((m) => m.createOpenaiCompatible),
   "venice-ai-sdk-provider": () => import("venice-ai-sdk-provider").then((m) => m.createVenice),
 }
+// The SDKs Vector bundles, which zero data retention classifies (ZdrOrigins.SDKS).
+export const BUNDLED_SDKS: readonly string[] = Object.keys(BUNDLED_PROVIDERS)
 
 type CustomModelLoader = (sdk: any, modelID: string, options?: Record<string, any>, model?: Model) => Promise<any>
 type CustomVarsLoader = (options: Record<string, any>) => Record<string, string>
@@ -812,7 +922,9 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
         options: {
           project,
           location,
-          fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          // It only adds a token and sends to the URL it was given, so zero data retention decides on that URL
+          // (ZdrOrigins.authOnly) rather than refusing it as a provider's own connection.
+          fetch: ZdrOrigins.authOnly(async (input: RequestInfo | URL, init?: RequestInit) => {
             const { GoogleAuth } = await import("google-auth-library")
             const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] })
             const client = await auth.getClient()
@@ -822,7 +934,7 @@ function custom(dep: CustomDep): Record<string, CustomLoader> {
             headers.set("Authorization", `Bearer ${token.token}`)
 
             return fetch(input, { ...init, headers })
-          },
+          }),
         },
         async getModel(sdk: any, modelID: string) {
           const id = String(modelID).trim()
@@ -1470,6 +1582,27 @@ export interface Interface {
   readonly line: (model: Model) => Effect.Effect<Line | undefined>
   /** Opens the connection the model's next request will use, so a session's first request does not wait for it. */
   readonly preconnect: (model: Model) => Effect.Effect<void>
+  /**
+   * Where zero data retention counts the model's requests as going (ReviewRoutes): the URL they are sent to, with its
+   * variables filled in, and the origins the SDK reaches on its own; or why that cannot be told or covered.
+   */
+  readonly origins: (model: Model) => Effect.Effect<ZdrOrigins.Resolved>
+  /**
+   * Why zero data retention keeps the model off ("not-zdr"), decided as admission decides a route, or undefined when it
+   * is off or the model is not kept off.
+   */
+  readonly zdrRefusal?: (providerID: ProviderV2.ID, modelID: ModelV2.ID) => Effect.Effect<RouteRefusal | undefined>
+  /**
+   * What zero data retention's refusal of the model is worded with (ZdrCopy): its provider's name as its owner sees it,
+   * also for a model it keeps off, and what is missing. A provider it cannot find is named by its ID.
+   */
+  readonly zdrContext?: (providerID: ProviderV2.ID, modelID: ModelV2.ID) => Effect.Effect<ZdrCopy.Context>
+  /**
+   * Zero data retention's answer for every model the providers list, those it keeps off included, under the agreements
+   * in effect. While it is off, each is decided as it would be if it were on, so the settings tab can show what it
+   * would keep.
+   */
+  readonly zdrRoutes?: () => Effect.Effect<readonly ZdrRoute[]>
   readonly closest: (
     providerID: ProviderV2.ID,
     query: string[],
@@ -1513,6 +1646,9 @@ interface State {
   // decided it.
   withheld: Map<string, ProviderUnavailable>
   local: LocalMode.Policy
+  // Zero data retention as it was when the state was built (zdrKey), and why it keeps each model it keeps off, by
+  // "provider/model". Those are in `withheld` too, with reason "not-zdr".
+  zdr: { key: string; refusals: Map<string, RouteRefusal>; routes: readonly ZdrRoute[] }
   // What the server checks had learned about the models servers pass on (Holds.revision) when it was decided.
   revision: number
   // Every provider ID configuration or a plugin names, whether or not it loaded.
@@ -2334,6 +2470,27 @@ const layer = Layer.effect(
             }
             if (Object.keys(item.models).length === 0) delete providers[providerID]
           }
+        // Zero data retention for this computer: every model call is decided on its route (ReviewRoutes.hold). While it
+        // is on, a model the route rules refuse under the agreements in effect, decided as admission decides it
+        // (ReviewRoutes.decide), is not offered either: it is listed "not-zdr" with why, and choosing it fails before a
+        // stream starts, as with Vector Local. What is left is the list of models Ready now.
+        const zdr = ZdrState.current()
+        const refusals = new Map<string, RouteRefusal>()
+        const routes = zdr.enabled
+          ? decideZdr({ providers, catalogIDs, getCatalog, varsLoaders }, envs, zdr.attested)
+          : []
+        for (const item of routes) {
+          if (!item.refusal) continue
+          const key = `${item.providerID}/${item.modelID}`
+          refusals.set(key, item.refusal)
+          withheld.set(key, {
+            id: item.providerID,
+            reason: "not-zdr",
+            message: `${item.providerID}: ${ZdrCopy.withheld(item.refusal, item.context)}`,
+          })
+          delete providers[item.providerID].models[item.modelID]
+          if (Object.keys(providers[item.providerID].models).length === 0) delete providers[item.providerID]
+        }
         const off = [...new Map([...withheld.values()].map((notice) => [notice.id, notice])).values()].filter(
           (notice) => !providers[ProviderV2.ID.make(notice.id)],
         )
@@ -2358,6 +2515,7 @@ const layer = Layer.effect(
           unavailable,
           withheld,
           local: policy,
+          zdr: { key: zdrKey(zdr), refusals, routes },
           revision: holds.revision(),
           declared: new Set([
             ...Object.keys(cfg.provider ?? {}),
@@ -2395,11 +2553,13 @@ const layer = Layer.effect(
     // Which models Vector Local keeps off follows the policy in effect and what server checks learned about the models
     // servers pass on: state built under another policy, or before a check learned that a model is passed on, is built
     // again on its next read. With Vector Local off before and now, nothing is compared.
+    // Which models zero data retention keeps off follows it and its agreements, so a change rebuilds the state too.
     const providerState = Effect.gen(function* () {
       const s = yield* InstanceState.get(state)
       const policy = Config.local()
-      if (!s.local.enabled && !policy.enabled) return s
-      if (JSON.stringify(policy) === JSON.stringify(s.local) && s.revision === holds.revision()) return s
+      const zdr = s.zdr.key === zdrKey(ZdrState.current())
+      if (zdr && !s.local.enabled && !policy.enabled) return s
+      if (zdr && JSON.stringify(policy) === JSON.stringify(s.local) && s.revision === holds.revision()) return s
       yield* InstanceState.invalidate(state)
       return yield* InstanceState.get(state)
     }).pipe(Effect.tap((value) => Effect.sync(() => ProcessIsolation.assertExternalValueAllowed(value))))
@@ -2414,6 +2574,8 @@ const layer = Layer.effect(
         current.enabled &&
         !GithubSecrets.ownKeyRun() &&
         !Config.local().enabled &&
+        // Vector Codium is no zero data retention route ("codium-unaccepted"), so it is not offered while it is on.
+        !ZdrState.current().enabled &&
         !cfg.disabled_providers?.includes(planID) &&
         (!cfg.enabled_providers || cfg.enabled_providers.includes(planID))
       )
@@ -2446,7 +2608,9 @@ const layer = Layer.effect(
         // (ReviewRoutes.hold). Per call, not per SDK: the SDK and its model are cached across sessions, so only the call
         // names its session. The session is read as the generic fetch reads headers, a `Request`'s included, and only
         // while a review session is registered; the call's own URL, with `origins` (requestOrigins), is where the
-        // transport sees it sent, computed only for a "zdr" session's call.
+        // transport sees it sent, computed only for a call it decides, as is where the provider says the model's
+        // requests go (originsOf) and the line they wait in (lineOf). While zero data retention is on for this computer,
+        // hold decides every call of all three, with or without a session.
         const zdrHold = (
           input: RequestInfo | URL,
           init: RequestInit | undefined,
@@ -2457,7 +2621,14 @@ const layer = Layer.effect(
             model,
             options: provider?.options ?? {},
             destinations: () => [...origins(), input instanceof Request ? input.url : String(input)],
+            origins: () => originsOf(model, s, envs),
+            line: () => lineOf(model, s, envs),
+            ...(provider ? { name: provider.name } : {}),
           })
+        const refused = (held: ReviewRoutes.Held, fallback: ReviewRoutes.Refused["refusal"]) =>
+          "refusal" in held
+            ? new ReviewRoutes.Refused(held.refusal, held.site, held.context)
+            : new ReviewRoutes.Refused(fallback, held.site, { provider: provider?.name ?? model.providerID })
         if (model.providerID === planID) {
           const { createOpenAICompatible } = await import("@ai-sdk/openai-compatible")
           const plan = ModelPlans.createFetch({
@@ -2475,7 +2646,7 @@ const layer = Layer.effect(
               async (input: RequestInfo | URL, init?: RequestInit) => {
                 // Codium is never a zero data retention route until its acceptance exists (SF-35).
                 const held = zdrHold(input, init)
-                if (held) throw new ReviewRoutes.Refused("refusal" in held ? held.refusal : "codium-unaccepted")
+                if (held) throw refused(held, "codium-unaccepted")
                 return plan(input, init)
               },
               { preconnect: plan.preconnect },
@@ -2496,7 +2667,7 @@ const layer = Layer.effect(
               async (input: RequestInfo | URL, init?: RequestInit) => {
                 // A free model is never a zero data retention route.
                 const held = zdrHold(input, init)
-                if (held) throw new ReviewRoutes.Refused("refusal" in held ? held.refusal : "free-model")
+                if (held) throw refused(held, "free-model")
                 const route = await FreeModels.resolveRoute({
                   provider: model.providerID === "vector" ? "vector" : "openrouter",
                   modelID: model.id,
@@ -2644,7 +2815,7 @@ const layer = Layer.effect(
           const held = zdrHold(input, init, () =>
             requestOrigins(model, { ...options, preconnect }, s.varsLoaders[model.providerID], envs),
           )
-          if (held && "refusal" in held) throw new ReviewRoutes.Refused(held.refusal)
+          if (held && "refusal" in held) throw refused(held, held.refusal)
           const marker = headers.get(ProviderTransform.PROMPT_CACHE_PREFIX_HEADER)
           headers.delete(ProviderTransform.PROMPT_CACHE_PREFIX_HEADER)
           if (marker !== null) opts.headers = headers
@@ -2697,8 +2868,14 @@ const layer = Layer.effect(
               body: opts.body,
               request: input instanceof Request,
               modelID: model.api.id,
+              ...(held.attestations ? { attestations: held.attestations } : {}),
+              ...(held.hosts ? { hosts: held.hosts } : {}),
+              ...(held.web === undefined ? {} : { web: held.web }),
             })
-            if ("refusal" in checked) throw new ReviewRoutes.Refused(checked.refusal)
+            if ("refusal" in checked)
+              throw new ReviewRoutes.Refused(checked.refusal, held.site, {
+                provider: provider?.name ?? model.providerID,
+              })
             opts.body = checked.body
             // Every origin the call reaches must be one hold allowed, and a redirect's target is not, so a held call
             // follows none: with Vector Local off, Egress.fetch sends these options as they are.
@@ -2839,6 +3016,7 @@ const layer = Layer.effect(
         (JSON.stringify(policy) !== JSON.stringify(s.local) || s.revision !== holds.revision())
       )
         return
+      if (s.zdr.key !== zdrKey(ZdrState.current())) return
       ProcessIsolation.assertExternalValueAllowed(s)
       return s.providers[id]
     })
@@ -2857,6 +3035,18 @@ const layer = Layer.effect(
             id: providerID,
             reason: "off-in-local",
             message: `${providerID}: off in Vector Local. ${OFF_IN_LOCAL.vector}`,
+          },
+        })
+      // Zero data retention keeps Vector's own models off too: Vector Codium and the free models.
+      const own = vectorRefusal(providerID)
+      if (own)
+        return yield* new ModelNotFoundError({
+          providerID,
+          modelID,
+          unavailable: {
+            id: providerID,
+            reason: "not-zdr",
+            message: `${providerID}: ${ZdrCopy.withheld(own, { provider: providerID })}`,
           },
         })
       if (providerID === planID && GithubSecrets.ownKeyRun())
@@ -2924,6 +3114,13 @@ const layer = Layer.effect(
       const s = yield* providerState
       const envs = yield* env.all()
       const key = `${model.providerID}/${model.id}`
+      // A model zero data retention keeps off, chosen before it was turned on, is refused before any SDK is built for
+      // it, for the reason it is kept off: nothing is sent.
+      const withheld = vectorRefusal(model.providerID) ?? s.zdr.refusals.get(key)
+      if (withheld)
+        return yield* Effect.die(
+          new ReviewRoutes.Refused(withheld, "global", yield* zdrContext(model.providerID, model.id)),
+        )
       const provider = s.providers[model.providerID]
       const cached = s.models.get(key)
       ProcessIsolation.assertExternalValueAllowed(cached)
@@ -2975,7 +3172,11 @@ const layer = Layer.effect(
     // Where a model's requests wait, as getLanguage holds them and the session processor, Vectorscope and the
     // document reader read it: undefined for a cloud API that configures no `concurrency`, a free model and Vector
     // Codium. It reads the request's own origin (a plugin's `preconnect`, variables filled in) and the server list.
-    const lineOf = (model: Model, s: State, envs: Record<string, string | undefined>): Line | undefined => {
+    const lineOf = (
+      model: Model,
+      s: Pick<State, "providers" | "varsLoaders">,
+      envs: Record<string, string | undefined>,
+    ): Line | undefined => {
       const provider = s.providers[model.providerID]
       // Free models and Vector Codium choose their route per request and are never on a server someone hosts.
       if (!provider || model.providerID === "vector" || model.providerID === planID || model.freeModel) return undefined
@@ -3017,6 +3218,76 @@ const layer = Layer.effect(
       return lineOf(model, s, yield* env.all())
     })
 
+    const origins = Effect.fn("Provider.origins")(function* (model: Model) {
+      const s = yield* providerState
+      return originsOf(model, s, yield* env.all())
+    })
+
+    const zdrRefusal = Effect.fn("Provider.zdrRefusal")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
+      const own = vectorRefusal(providerID)
+      if (own || !ZdrState.current().enabled) return own
+      return (yield* providerState).zdr.refusals.get(`${providerID}/${modelID}`)
+    })
+
+    // While zero data retention is on, the state holds every model's words, those it keeps off included, whose provider
+    // may be gone from the list; otherwise the listed provider names itself.
+    const zdrContext = Effect.fn("Provider.zdrContext")(function* (providerID: ProviderV2.ID, modelID: ModelV2.ID) {
+      const s = yield* providerState
+      return (
+        s.zdr.routes.find((route) => route.providerID === providerID && route.modelID === modelID)?.context ?? {
+          provider: s.providers[providerID]?.name ?? providerID,
+        }
+      )
+    })
+
+    // The state is built under the policy in effect (providerState), so while zero data retention is on it already
+    // holds every model's answer; while it is off, each model listed is decided now, as it would be under the
+    // agreements.
+    const zdrRoutes = Effect.fn("Provider.zdrRoutes")(function* () {
+      const s = yield* providerState
+      const policy = ZdrState.current()
+      if (policy.enabled) return s.zdr.routes
+      return decideZdr(s, yield* env.all(), policy.attested)
+    })
+
+    // Zero data retention's answer for every model in `seen.providers` under `attested`, as admission decides a route
+    // (ReviewRoutes.decide): the model's own refusal first, then where its requests go.
+    const decideZdr = (
+      seen: Pick<State, "catalogIDs" | "providers" | "varsLoaders" | "getCatalog">,
+      envs: Record<string, string | undefined>,
+      attested: ZdrPolicy.Info["attested"],
+    ): ZdrRoute[] => {
+      const policy = { privacy: "zdr" as const, attested }
+      return Object.entries(seen.providers).flatMap(([id, item]) =>
+        Object.entries(item.models).map(([modelID, model]) => {
+          const subject = { providerID: ProviderV2.ID.make(id), modelID: ModelV2.ID.make(modelID) }
+          const origins = originsOf(model, seen, envs)
+          const decided = ReviewRoutes.decideFound(
+            { subject, found: model, options: item.options, origins, line: lineOf(model, seen, envs) },
+            policy,
+          )
+          const found = decided.decision
+          const refusal = ReviewRoutes.modelRefusal(subject, policy) ?? (found.allowed ? undefined : found.refusal)
+          const detail = refusal && "refusal" in origins ? origins.detail : undefined
+          // A server on your network is admitted by an agreement naming its host, never by the provider's ID.
+          const agreement = refusal
+            ? refusal === "unattested-network-server"
+              ? networkHost(decided.decidedOn?.destinations)
+              : undefined
+            : found.allowed
+              ? found.attestations?.[0]?.id
+              : undefined
+          return {
+            ...subject,
+            name: model.name,
+            ...(refusal ? { refusal } : {}),
+            ...(agreement ? { agreement } : {}),
+            context: { provider: item.name, ...(detail ? { detail } : {}) },
+          }
+        }),
+      )
+    }
+
     const preconnect = Effect.fn("Provider.preconnect")(function* (model: Model) {
       const s = yield* providerState
       const provider = s.providers[model.providerID]
@@ -3044,13 +3315,15 @@ const layer = Layer.effect(
     // or Auto entry. Without either (signed out, Codium off, Vector Local, or a plan whose Auto is not usable) there is
     // no helper model and the helper is skipped.
     const codiumHelper = Effect.fnUntraced(function* () {
+      // Vector Codium is no zero data retention route, so no helper runs on it while zero data retention is on.
+      if (ZdrState.current().enabled) return undefined
       const listed = (yield* refreshCodium({ wait: true }))[planID]
       const chosen = CodiumAuto.helper(yield* modelPlans.catalog(yield* freeCredentials.get("vector")))
       return chosen ? listed?.models[chosen.id] : undefined
     })
 
     const getBrainModel = Effect.fn("Provider.getBrainModel")(function* () {
-      if (Config.local().enabled) return undefined
+      if (Config.local().enabled || ZdrState.current().enabled) return undefined
       const listed = (yield* refreshCodium({ wait: true }))[planID]
       const chosen = CodiumAuto.brain(yield* modelPlans.catalog(yield* freeCredentials.get("vector")))
       return chosen ? listed?.models[chosen.id] : undefined
@@ -3067,11 +3340,16 @@ const layer = Layer.effect(
       const provider = s.providers[providerID]
       if (!provider) return undefined
       const primary = primaryID ? provider.models[primaryID] : undefined
+      // While zero data retention is on, only a model it keeps on (in the list) is a helper model, never a free one; with
+      // none, the caller uses the conversation's own model.
+      const zdr = ZdrState.current().enabled
       // Background calls must not turn a free conversation into paid inference, even with a small-model override.
-      if (primary && isFreeModel(primary)) return primary
+      if (primary && isFreeModel(primary) && !zdr) return primary
       // A helper call never moves a conversation onto a free model whose provider may train on prompts.
       if (providerID === "vector")
-        return Object.values(provider.models).find((model) => isFreeModel(model) && !freeModelMayTrain(model))
+        return zdr
+          ? undefined
+          : Object.values(provider.models).find((model) => isFreeModel(model) && !freeModelMayTrain(model))
       const cfg = yield* config.get()
 
       if (cfg.small_model) {
@@ -3092,6 +3370,9 @@ const layer = Layer.effect(
         { provider: toPublicInfo(provider) },
         { model: undefined },
       )
+      // A plugin's model is one zero data retention has not decided, so only the listed model of that name is taken.
+      if (experimental.model && zdr)
+        return s.providers[ProviderV2.ID.make(experimental.model.providerID)]?.models[experimental.model.id]
       if (experimental.model) {
         return {
           ...experimental.model,
@@ -3232,9 +3513,12 @@ const layer = Layer.effect(
     const defaultModel = Effect.fn("Provider.defaultModel")(function* () {
       const cfg = yield* config.get()
       const saved = cfg.model ? yield* savedModel(parseModel(cfg.model)) : undefined
-      if (saved && providerEnabled(saved.providerID)) return saved
-
       const s = yield* providerState
+      // A model zero data retention keeps off is never the default; the next choice is taken.
+      const withheld = (ref: { providerID: string; modelID: string }) =>
+        vectorRefusal(ref.providerID) !== undefined || s.zdr.refusals.has(`${ref.providerID}/${ref.modelID}`)
+      if (saved && providerEnabled(saved.providerID) && !withheld(saved)) return saved
+
       const recent = yield* fs.readJson(path.join(Global.Path.state, "model.json")).pipe(
         Effect.map((x): { providerID: ProviderV2.ID; modelID: ModelV2.ID }[] => {
           if (!isRecord(x) || !Array.isArray(x.recent)) return []
@@ -3252,7 +3536,7 @@ const layer = Layer.effect(
         const provider = s.providers[entry.providerID]
         // A vanished free choice must fail as unavailable, never quietly select a paid model. With Vector Local on, free
         // models are off and every model left runs on a server on the list, so the next recent choice is taken.
-        if (isFreeModelRef(entry) && !Config.local().enabled) return entry
+        if (isFreeModelRef(entry) && !Config.local().enabled && !withheld(entry)) return entry
         if (!provider) continue
         const model = provider.models[entry.modelID]
         if (!model) continue
@@ -3292,6 +3576,10 @@ const layer = Layer.effect(
       getLanguage,
       line,
       preconnect,
+      origins,
+      zdrRefusal,
+      zdrContext,
+      zdrRoutes,
       closest,
       getSmallModel,
       getBrainModel,

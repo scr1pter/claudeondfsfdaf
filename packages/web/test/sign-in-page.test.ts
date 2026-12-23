@@ -99,3 +99,48 @@ test("Continue asks for the email first, then the same form signs in or creates 
   // A fresh sign-in before account deletion still makes Google ask which account.
   expect(source).toContain('...(reauth ? { queryParams: { prompt: "select_account" } } : {})')
 })
+
+test("Forgot password sends a reset link back to /account and answers the same whatever Supabase says", async () => {
+  const { PASSWORD_RESET_NOTICE, requestPasswordReset } = await import("../src/lib/account-client")
+  const calls: { email: string; redirectTo: string }[] = []
+  const answers = [
+    { data: {}, error: null },
+    // An unknown address or a per-address rate limit must not change what the page says.
+    { data: null, error: new Error("User not found") },
+    {
+      data: null,
+      error: Object.assign(new Error("For security purposes, you can only request this once"), { status: 429 }),
+    },
+  ]
+  for (const answer of answers) {
+    const notice = await requestPasswordReset(
+      {
+        resetPasswordForEmail: async (email, options) => {
+          calls.push({ email, redirectTo: options.redirectTo })
+          return answer
+        },
+      },
+      "someone@example.com",
+      "https://vectordev.ai",
+    )
+    expect(notice).toBe(PASSWORD_RESET_NOTICE)
+  }
+  expect(PASSWORD_RESET_NOTICE).toBe(
+    "If an account uses this email, a reset link is on its way. Open it in this browser to choose a new password.",
+  )
+  // Exactly /account, with no query string, so the link matches the project's allowed redirect URLs.
+  expect(calls).toEqual(
+    answers.map(() => ({ email: "someone@example.com", redirectTo: "https://vectordev.ai/account" })),
+  )
+})
+
+test("the password step offers Forgot password while logging in, and it never signs in or signs up", async () => {
+  const source = await Bun.file(`${web}src/components/marketing/account/AuthPage.tsx`).text()
+  const button = source.indexOf('{revealed && mode === "signin" && (\n          <p className="signin-forgot">')
+  expect(button).toBeGreaterThan(-1)
+  expect(source.indexOf("onClick={forgot}", button)).toBeGreaterThan(button)
+  const forgot = source.slice(source.indexOf("const forgot = () => {"), source.indexOf("const switchMode = () => {"))
+  expect(forgot).toContain("requestPasswordReset(client.auth, email.trim(), location.origin)")
+  expect(forgot).not.toContain("signInWithPassword")
+  expect(forgot).not.toContain("signUp")
+})

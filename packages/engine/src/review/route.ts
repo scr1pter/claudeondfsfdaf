@@ -17,8 +17,11 @@
 // @vectordevai/llm and never reaches that fetch, nor on a GitLab Duo workflow model's own connection. Its title, memory
 // learner, skill drafter, compaction summary and judge requests, its calls once released, and every call of a session
 // whose parent is a "zdr" session, are refused there. prompt.ts never starts a compaction of a "zdr" session (`zdr`).
-// A model whose destination is computed at send time (a base URL with an unfilled `${VARIABLE}`, Vertex's and
-// Bedrock's URLs from project and region) has none admission can read, so it is refused as "unknown-destination".
+// Where a model's requests go is what provider.ts says (Provider.origins, from the one table in core zdr/origins.ts): the
+// base URL with its variables filled in, else the SDK's own origin, which for Amazon Bedrock, Google Vertex and Azure is
+// built from the region, location or resource. A variable left unfilled is "destination-unresolved"; a gateway, a
+// subscription sign-in, a web-search SDK or an SDK or catalog provider no one reviewed is refused as what it is; and a
+// provider's own `fetch` is "forwarding-provider", unless it only signs requests (ZdrOrigins.authOnly, Google Vertex's).
 //
 // VS-23d (SF-15): the engine server's own hold. The desktop creates and prompts its review sessions over HTTP, so no
 // Review.run registers them. The session HTTP prompt (handlers/session.ts) adopts a `vectorscope.*` session no review
@@ -49,10 +52,15 @@ import {
   type RouteRefusal,
 } from "@vectordevai/core/review/privacy"
 import { mergeReviewConfig, type SourcedReviewKey } from "@vectordevai/core/review/config"
-import type { CostKind, ReviewConfig, ZdrAttestedEntry } from "@vectordevai/core/review/types"
+import type { CostKind, ReviewConfig, ZdrAttestation, ZdrAttestedEntry } from "@vectordevai/core/review/types"
+import { ZdrBody } from "@vectordevai/core/zdr/body"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
+import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
+import type { ZdrPolicy } from "@vectordevai/core/zdr/policy"
 import { Effect, Option, Schema } from "effect"
 import type { Provider } from "@/provider/provider"
 import type { SessionID } from "@/session/schema"
+import { ZdrState } from "@/zdr/state"
 
 // The route settings a review runs under: `privacy` and `zdrAttested`, from mergeReviewConfig's trusted sources.
 export interface Policy {
@@ -60,8 +68,16 @@ export interface Policy {
   readonly attested: readonly ZdrAttestedEntry[]
 }
 
+// While zero data retention is on for this computer (ZdrState), every review runs under "zdr", with the agreements in
+// effect beside its own: a review's `privacy` and `zdrAttested` never admit anything but the review.
 export function policyOf(config: Pick<ReviewConfig, "privacy" | "zdrAttested">): Policy {
-  return { privacy: config.privacy ?? "standard", attested: config.zdrAttested ?? [] }
+  const attested = config.zdrAttested ?? []
+  const global = ZdrState.current()
+  if (!global.enabled) return { privacy: config.privacy ?? "standard", attested }
+  return {
+    privacy: "zdr",
+    attested: [...new Map([...attested, ...global.attested].map((entry) => [JSON.stringify(entry), entry])).values()],
+  }
 }
 
 // A model to decide, as a resolved model names it. `catalogOrigins` is where the model catalog ships its provider
@@ -96,37 +112,57 @@ export interface Registered {
   readonly decidedOn?: RouteModel
 }
 
-// What the transport does with a model call (hold): refuse it, or send it on a route of this kind.
-export type Held = { readonly refusal: RouteRefusal } | { readonly kind: RouteKind }
+// What the transport does with a model call (hold): refuse it, or send it on a route of this kind, with the agreements
+// the route rests on (sendBody pins a Google Vertex or Azure request to the project one names) and the text entries
+// that are a destination's own Azure resource host, which name that resource (ZdrBody.hostAgreement). `site` "global"
+// when zero data retention for this computer decided it, whose refusal is worded with `context` (Refused).
+export type Held =
+  | { readonly refusal: RouteRefusal; readonly site?: "global"; readonly context?: ZdrCopy.Context }
+  | {
+      readonly kind: RouteKind
+      readonly attestations?: readonly ZdrAttestation[]
+      readonly hosts?: readonly string[]
+      readonly site?: "global"
+      /**
+       * Whether the owner lets the agent use the web, under zero data retention for this computer (`site` "global"):
+       * false refuses a request that asks the provider to search or fetch the web (sendBody).
+       */
+      readonly web?: boolean
+    }
 
 // What the session runtime does with a model call (turn): refuse it, or send it on the AI SDK runtime, whose fetch is
-// provider.ts's and holds it.
-export type Turn = { readonly refusal: RouteRefusal } | { readonly runtime: "ai-sdk" }
+// provider.ts's and holds it; `site` "global" when only zero data retention for this computer holds it.
+export type Turn = { readonly refusal: RouteRefusal } | { readonly runtime: "ai-sdk"; readonly site?: "global" }
 
 /**
  * VS-23c's refusal of a model call, before anything is sent: thrown by provider.ts's fetch (`site` "transport"), or
- * failed by the session runtime before it chose a runtime or built a request (`site` "session", turn). A plain Error,
- * so the AI SDK rethrows it as it is and the session does not retry it.
+ * failed by the session runtime before it chose a runtime or built a request (`site` "session", turn). `site` "global"
+ * is zero data retention for this computer's, from either, worded by ZdrCopy with `context`. A plain Error, so the AI
+ * SDK rethrows it as it is and the session does not retry it.
  */
 export class Refused extends Error {
   public override readonly name = "ZdrRouteRefused"
 
   constructor(
     public readonly refusal: RouteRefusal,
-    public readonly site: "transport" | "session" = "transport",
+    public readonly site: "transport" | "session" | "global" = "transport",
+    context: ZdrCopy.Context = {},
   ) {
     super(
-      site === "session"
-        ? `Vector did not send this request: this review's privacy is "zdr", and its sessions send only a review pass's own turns, on a connection the route rules hold (${refusal}). Nothing was sent.`
-        : `Vector did not send this request: this review's privacy is "zdr", and the route rules refused it (${refusal}). Nothing was sent.`,
+      site === "global"
+        ? ZdrCopy.message(refusal, context)
+        : site === "session"
+          ? `Vector did not send this request: this review's privacy is "zdr", and its sessions send only a review pass's own turns, on a connection the route rules hold (${refusal}). Nothing was sent.`
+          : `Vector did not send this request: this review's privacy is "zdr", and the route rules refused it (${refusal}). Nothing was sent.`,
     )
   }
 }
 
 /**
  * The refusal the model alone decides, before any provider lookup: Vector Codium, a free model, a router or preset,
- * the web plugin's `:online` variant, or a model whose provider requires retention. Undefined when only where its
- * requests go can decide, and under privacy "standard".
+ * the web plugin's `:online` variant, a model that searches the web by design (ZdrBody.pluginRefusal), or a model
+ * whose provider requires retention. Undefined when only where its requests go can decide, and under privacy
+ * "standard".
  */
 export function modelRefusal(subject: Subject, policy: Policy): RouteRefusal | undefined {
   // The model's names and cost kind alone: without a destination nothing else can decide.
@@ -134,15 +170,19 @@ export function modelRefusal(subject: Subject, policy: Policy): RouteRefusal | u
     routeModel({ providerID: subject.providerID, modelID: subject.modelID, costKind: subject.costKind }),
     policy,
   )
-  return decision.allowed || decision.refusal === "unknown-destination" ? undefined : decision.refusal
+  if (!decision.allowed && decision.refusal !== "unknown-destination") return decision.refusal
+  return policy.privacy === "standard" ? undefined : ZdrBody.pluginRefusal({ modelID: subject.modelID })
 }
 
 /**
  * Whether a review may send code to this model while `policy.privacy` is in effect, from what the provider says about
- * it: its catalog entry, its provider's options (base URL, a plugin's `preconnect` and `fetch`, `forwards`) and the line
- * its requests wait in. The model's own refusals come first, so admission never looks up a free or Codium model. A
+ * it: its catalog entry, its provider's options (base URL, a plugin's `preconnect` and `fetch`, `forwards`), where its
+ * requests go (Provider.origins) and the line its requests wait in. The model's own refusals come first, so admission
+ * never looks up a free or Codium model; then what Provider.origins or a provider's own fetch refuses (decideWith). A
  * route that privacy.ts allows is refused while any attestation it lists sets `verify: "api"` (verified). The result
- * carries what it was decided on (`decidedOn`), which the session registry keeps for the transport (hold).
+ * carries what it was decided on (`decidedOn`), which the session registry keeps for the transport (hold). What the
+ * transport would refuse on every call is refused here too: a model sent as one that searches the web by design, and a
+ * Google Vertex or Azure route that nothing pins to an account ("account-unpinned").
  */
 export const decide = Effect.fn("ReviewRoutes.decide")(function* (
   provider: Provider.Interface,
@@ -159,40 +199,109 @@ export const decide = Effect.fn("ReviewRoutes.decide")(function* (
   const found =
     subject.found ??
     Option.getOrUndefined(yield* provider.getModel(subject.providerID, subject.modelID).pipe(Effect.option))
+  // A model zero data retention keeps off is refused for the reason it was kept off for, not as one nothing can find.
+  const withheld =
+    found || !ZdrState.current().enabled || !provider.zdrRefusal
+      ? undefined
+      : yield* provider.zdrRefusal(subject.providerID, subject.modelID)
+  if (withheld) return { decision: { allowed: false, refusal: withheld } }
   if (!found) return { decision: { allowed: false, refusal: "unknown-destination" } }
   // getProvider indexes the loaded providers by ID, so an unknown one is undefined, whatever its type says.
   const info = yield* provider.getProvider(found.providerID)
-  const decidedOn = routeModel({
-    ...subject,
-    found,
-    ...(info ? { options: info.options } : {}),
-    line: yield* provider.line(found),
-  })
-  return { key: keyOf(found), decision: verified(decideRoute(decidedOn, policy)), decidedOn }
+  return decideFound(
+    {
+      subject,
+      found,
+      options: info?.options,
+      origins: yield* provider.origins(found),
+      line: yield* provider.line(found),
+    },
+    policy,
+  )
 })
+
+/**
+ * decide for a model the provider has loaded, from what it says about it, without looking anything up: the provider
+ * builds its list with this, so a model zero data retention refuses is not offered (Provider "not-zdr"). The model's own
+ * refusals (modelRefusal) are the caller's to decide first.
+ */
+export function decideFound(
+  input: {
+    readonly subject: Subject & { readonly providerID: ProviderV2.ID; readonly modelID: ModelV2.ID }
+    readonly found: Provider.Model
+    readonly options: Readonly<Record<string, unknown>> | undefined
+    readonly origins: ZdrOrigins.Resolved
+    readonly line: Provider.Line | undefined
+  },
+  policy: Policy,
+): Decided {
+  const found = input.found
+  const plugin = ZdrBody.pluginRefusal({ modelID: found.api.id })
+  if (plugin) return { decision: { allowed: false, refusal: plugin } }
+  const decidedOn = routeModel({
+    ...input.subject,
+    found,
+    ...(input.options ? { options: input.options } : {}),
+    origins: input.origins,
+    ...(input.line ? { line: input.line } : {}),
+  })
+  const decision = decideWith(decidedOn, sourceRefusal(input.options, input.origins), policy)
+  // Whether a request names the right project needs its full URL, which only the transport has; that nothing can name
+  // one does not.
+  const unpinned =
+    decision.allowed &&
+    decidedOn.destinations.some(
+      (url) =>
+        accountRefusal({
+          kind: decision.kind,
+          npm: found.api.npm,
+          url,
+          attestations: decision.attestations,
+          hosts: policy.attested.filter((entry) => typeof entry === "string"),
+        }) === "account-unpinned",
+    )
+  return {
+    key: keyOf(found),
+    decision: unpinned ? { allowed: false, refusal: "account-unpinned" } : decision,
+    decidedOn,
+  }
+}
 
 /**
  * The route rules' input for a model, from what the provider says about it (decide). Without `found` it has no
  * destination, so only the model's own refusals can decide it.
  * - `destinations`: the origin a plugin's `preconnect` option names, and the base URL requests are sent to (the
- *   provider's `baseURL` option, else the model's URL, else its SDK's own origin). A URL with an unfilled `${VARIABLE}`
- *   names no destination admission can read, so it is unknown.
- * - `defaultOrigins`: where an attestation of the provider ID applies (defaultOrigins below).
- * - `forwards`: the provider's own `fetch` (a plugin's or a sign-in's), which may send anywhere; `forwards: true`; an
- *   Ollama cloud model; and a server on this computer whose steps are not free (Provider.Line.local), which is one Check
- *   models found passes requests on.
+ *   provider's `baseURL` option when it has no variable, else where Provider.origins says, else that option, else the
+ *   model's URL, else its SDK's own origin). A URL with an unfilled `${VARIABLE}` names no destination admission can
+ *   read, so it is unknown.
+ * - `defaultOrigins`: where an attestation of the provider ID applies (defaultOrigins below), with the origins
+ *   Provider.origins says it covers (where the catalog ships the model, and its SDK's or its family's own), or the
+ *   table's alone for an SDK whose origin needs no setting.
+ * - `forwards`: the provider's own `fetch` (a plugin's or a sign-in's), which may send anywhere, unless it only signs
+ *   requests (ZdrOrigins.authOnly); `forwards: true`; an Ollama cloud model; and a server on this computer whose steps
+ *   are not free (Provider.Line.local), which is one Check models found passes requests on.
  */
 export function routeModel(
   input: Subject & {
     readonly found?: Provider.Model
     readonly options?: Readonly<Record<string, unknown>>
+    readonly origins?: ZdrOrigins.Resolved
     readonly line?: Provider.Line
   },
 ): RouteModel {
   const found = input.found
   const options = input.options ?? {}
-  const sdk = found ? SDK_ORIGINS[found.api.npm] : undefined
-  const sent = text(options.baseURL) ?? text(found?.api.url) ?? sdk
+  const resolved = input.origins && !("refusal" in input.origins) ? input.origins : undefined
+  const own = resolved?.own ?? tableOrigins(found?.api.npm, found?.providerID)
+  const configured = text(options.baseURL)
+  // A base URL the options name outright is where requests go; Provider.origins fills in the variables of one that
+  // names some.
+  const sent =
+    (configured?.includes("${") === false ? configured : undefined) ??
+    resolved?.sent ??
+    configured ??
+    text(found?.api.url) ??
+    tableOrigins(found?.api.npm)?.[0]
   const destinations = (found ? [text(options.preconnect), sent] : [])
     .flatMap((url) => (url === undefined ? [] : [url]))
     .map((url) => (url.includes("${") ? UNFILLED : url))
@@ -205,11 +314,11 @@ export function routeModel(
     modelID: found?.id ?? input.modelID,
     ...(found ? { apiID: found.api.id, npm: found.api.npm } : {}),
     destinations,
-    defaultOrigins: defaultOrigins(input.catalogOrigins, sdk),
+    defaultOrigins: defaultOrigins(input.catalogOrigins, own),
     ...(found && !found.cost.unpriced ? { price: { input: found.cost.input, output: found.cost.output } } : {}),
     freeModel: input.costKind === "free" || found?.freeModel !== undefined,
     forwards:
-      typeof options.fetch === "function" ||
+      (typeof options.fetch === "function" && !ZdrOrigins.isAuthOnly(options.fetch)) ||
       options.forwards === true ||
       (found !== undefined && OllamaServer.cloud({ name: found.api.id })) ||
       (input.line !== undefined && !input.line.local && destinations.length > 0 && here),
@@ -337,6 +446,9 @@ export function zdr(sessionID: string): boolean {
  * (another agent), a registration with no agent, a session its review released, and any call of a session whose parent
  * is a "zdr" session (a task or a subagent), which is refused before its first request and so never starts one of its
  * own.
+ *
+ * While zero data retention is on for this computer (held), every other call, of any agent and any size, is sent on the
+ * AI SDK runtime only, whose fetch decides it (hold); a "zdr" review's rules above come first.
  */
 export function turn(input: {
   readonly sessionID: string
@@ -344,6 +456,34 @@ export function turn(input: {
   readonly agent: string
   readonly small?: boolean
 }): Turn | undefined {
+  const review = reviewTurn(input)
+  if (review) return review
+  return held(input.sessionID) || (input.parentSessionID !== undefined && held(input.parentSessionID))
+    ? { runtime: "ai-sdk", site: "global" }
+    : undefined
+}
+
+/**
+ * Whether zero data retention for this computer (ZdrState) holds model calls: read live on every call, so an SDK or an
+ * instance built before it was turned on is held too. With a session, also whether that session has sent under it
+ * (stick), which stays held once it is turned off.
+ */
+export function held(sessionID?: string) {
+  return ZdrState.current().enabled || (sessionID !== undefined && stuck.has(sessionID))
+}
+
+/**
+ * Holds a session that has sent under zero data retention (its ZdrState.METADATA mark) to it for the rest of this
+ * process, whether or not it stays on: hold decides its calls under privacy "zdr" with the agreements in effect, and
+ * turn sends them on the AI SDK runtime only. prompt.ts registers it from the session's mark on every step, so a
+ * restart does not drop it.
+ */
+export function stick(sessionID: string) {
+  stuck.add(sessionID)
+}
+
+// A "zdr" review's own rules for a call of its session or of its session's child, or undefined.
+function reviewTurn(input: Parameters<typeof turn>[0]): Turn | undefined {
   if (!sessions.size && !released.size) return undefined
   if (input.parentSessionID !== undefined && zdr(input.parentSessionID)) return { refusal: "unknown-destination" }
   if (!zdr(input.sessionID)) return undefined
@@ -364,15 +504,95 @@ export function turn(input: {
  * with what the transport sees: the provider's options now (`options`), the model it sends with, and every origin it
  * sends to (`destinations`: provider.ts requestOrigins with variables filled in, and the request's own URL, read only
  * here). Every origin either side saw must be allowed, and a free model or a forwarding provider either side saw is
- * refused. This decision comes first, so a Codium, free or LAN route names its own refusal; then the call's model must
- * be the one its session was decided for (attempt). Allowed, the kind is the route sendBody checks the body for.
+ * refused. Where an attestation of the provider ID applies is what admission decided on, else the provider's own
+ * origins (`origins`, Provider.origins, read only here), else nowhere; and what Provider.origins refuses, a variable
+ * left unfilled included, is refused (decideWith). This decision comes first, so a Codium, free or LAN route names its
+ * own refusal; then the call's model must be the one its session was decided for (attempt). Allowed, the kind is the
+ * route sendBody checks the body for, with the agreements it rests on.
+ *
+ * While zero data retention is on for this computer (ZdrState, read live), every call is also decided under privacy
+ * "zdr" with the agreements in effect, with or without a header, whether or not a review registered its session
+ * (globalHold); a review's refusal comes first. Allowed by both, the call is sent on the computer's route, with only the
+ * agreements both rest on, so sendBody holds its body to both. Once it is turned off, a call whose header names a
+ * session that sent under it (stick) is still decided so.
  */
-export function hold(input: {
+export function hold(input: HoldInput): Held | undefined {
+  const review = reviewHold(input)
+  if (review && "refusal" in review) return review
+  const global = ZdrState.current()
+  if (!global.enabled && !stuckCall(input)) return review
+  const decided = globalHold(input, global)
+  if ("refusal" in decided || !review) return decided
+  // The computer's agreements are objects, never a text entry that names a host, so the review's hosts drop out.
+  const attestations = decided.attestations?.filter((item) =>
+    review.attestations?.some((other) => JSON.stringify(other) === JSON.stringify(item)),
+  )
+  return {
+    kind: decided.kind,
+    ...(attestations?.length ? { attestations } : {}),
+    site: "global",
+    ...(decided.web === undefined ? {} : { web: decided.web }),
+  }
+}
+
+// Whether the call's header names a session that has sent under zero data retention (stick). The header is read only
+// while one is registered.
+function stuckCall(input: HoldInput) {
+  if (!stuck.size) return false
+  const id = input.session()?.id
+  return id !== undefined && stuck.has(id)
+}
+
+type HoldInput = {
   readonly session: () => { readonly id?: string } | undefined
   readonly model: Provider.Model
   readonly options: Readonly<Record<string, unknown>>
   readonly destinations: () => readonly string[]
-}): Held | undefined {
+  readonly origins?: () => ZdrOrigins.Resolved
+  /** The line the model's requests wait in at a server (Provider.line), which says whether a server passes them on. */
+  readonly line?: () => Provider.Line | undefined
+  /** The provider's name as its owner sees it, which a refusal names (ZdrCopy's {provider}); its ID without one. */
+  readonly name?: string
+}
+
+// Zero data retention for this computer: the call decided as admission decides a "zdr" review's model (decide), on
+// what the transport sees alone, under the agreements in effect. Nothing admitted it, so the model's own refusals, a
+// model that searches the web by design included, are decided here too.
+function globalHold(input: HoldInput, policy: ZdrPolicy.Info): Held {
+  const origins = input.origins?.()
+  const context = {
+    provider: input.name ?? input.model.providerID,
+    ...(origins && "refusal" in origins && origins.detail ? { detail: origins.detail } : {}),
+  }
+  const plugin =
+    ZdrBody.pluginRefusal({ modelID: input.model.id }) ?? ZdrBody.pluginRefusal({ modelID: input.model.api.id })
+  if (plugin) return { refusal: plugin, site: "global", context }
+  const line = input.line?.()
+  const seen = routeModel({
+    providerID: input.model.providerID,
+    modelID: input.model.id,
+    found: input.model,
+    options: input.options,
+    ...(origins ? { origins } : {}),
+    ...(line ? { line } : {}),
+  })
+  const destinations = [...seen.destinations, ...input.destinations()]
+  const decision = decideWith(
+    { ...seen, destinations, defaultOrigins: origins ? seen.defaultOrigins : [ZdrOrigins.UNKNOWN] },
+    sourceRefusal(input.options, origins),
+    { privacy: "zdr", attested: policy.attested },
+  )
+  if (!decision.allowed) return { refusal: decision.refusal, site: "global", context }
+  return {
+    kind: decision.kind,
+    ...(decision.attestations ? { attestations: decision.attestations } : {}),
+    site: "global",
+    web: policy.web,
+  }
+}
+
+// A review's own hold: the call of a session a review registered, as VS-23c decides it, or undefined.
+function reviewHold(input: HoldInput): Held | undefined {
   // No review is running and no "zdr" review has ended in this process: nothing to hold, and the header is not read.
   if (!sessions.size && !released.size) return undefined
   const session = input.session()
@@ -385,11 +605,13 @@ export function hold(input: {
   if (released.has(id)) return { refusal: "unknown-destination" }
   const entry = sessions.get(id)
   if (!entry || entry.policy.privacy !== "zdr") return undefined
+  const origins = input.origins?.()
   const seen = routeModel({
     providerID: input.model.providerID,
     modelID: input.model.id,
     found: input.model,
     options: input.options,
+    ...(origins ? { origins } : {}),
   })
   const decidedOn = entry.decidedOn
   const destinations = input.destinations()
@@ -408,23 +630,32 @@ export function hold(input: {
     )
       return { refusal: "unknown-destination" }
   }
-  const decision = verified(
-    decideRoute(
-      {
-        ...seen,
-        destinations: [...(decidedOn?.destinations ?? []), ...seen.destinations, ...destinations],
-        // Where an attestation of the provider ID applies is what admission read from the catalog, which the
-        // transport cannot see; without it, nowhere.
-        defaultOrigins: decidedOn?.defaultOrigins ?? [UNKNOWN_ORIGIN],
-        freeModel: seen.freeModel === true || decidedOn?.freeModel === true,
-        forwards: seen.forwards === true || decidedOn?.forwards === true,
-      },
-      entry.policy,
-    ),
+  const decision = decideWith(
+    {
+      ...seen,
+      destinations: [...(decidedOn?.destinations ?? []), ...seen.destinations, ...destinations],
+      // Where an attestation of the provider ID applies is what admission read from the catalog, which the transport
+      // cannot see; without it, the SDK's own origins the provider names, and without those, nowhere.
+      defaultOrigins: decidedOn?.defaultOrigins ?? (origins ? seen.defaultOrigins : [ZdrOrigins.UNKNOWN]),
+      freeModel: seen.freeModel === true || decidedOn?.freeModel === true,
+      forwards: seen.forwards === true || decidedOn?.forwards === true,
+    },
+    sourceRefusal(input.options, origins),
+    entry.policy,
   )
   if (!decision.allowed) return { refusal: decision.refusal }
   const refusal = attempt(id, input.model)
-  return refusal ? { refusal } : { kind: decision.kind }
+  if (refusal) return { refusal }
+  const hosts = entry.policy.attested.flatMap((item) =>
+    typeof item === "string" && [...seen.destinations, ...destinations].some((url) => ZdrBody.hostAgreement(url, item))
+      ? [item]
+      : [],
+  )
+  return {
+    kind: decision.kind,
+    ...(decision.attestations ? { attestations: decision.attestations } : {}),
+    ...(hosts.length ? { hosts } : {}),
+  }
 }
 
 /**
@@ -432,9 +663,16 @@ export function hold(input: {
  * not inside a `Request`, or it is "unreadable-body". Then, by the route and the request's format:
  * - "openrouter-attested": the path (zdrPathRefusal), then zdrRequestBody, whose body is sent (zdrBodyRefusal's reason
  *   when it gives none);
- * - an Anthropic Messages request: zdrFeatureRefusal with its URL, which checks the path too;
+ * - an attested route to Google Vertex or Azure must go to the project one of its agreements names
+ *   (ZdrBody.accountRefusal: "account-unpinned" or "account-mismatch");
+ * - an Anthropic Messages request: zdrFeatureRefusal with its URL, which checks the path too, and with `web`, so that
+ *   while zero data retention is on and the owner has not let the agent use the web, a request that asks Anthropic to
+ *   search or fetch the web is "web-access-off";
  * - any other: the Batch and Files paths (zdrPathRefusal) and body (zdrBatchBodyRefusal), runner-wiring R1, and a Google
- *   request's tools, cache, file references and API path (zdrFeatureRefusal).
+ *   request's tools, cache, file references and API path (zdrFeatureRefusal);
+ * - a request in a ZdrBody format (Mistral, Groq, xAI, Cohere, Bedrock Converse, OpenAI-compatible) off this computer:
+ *   its path and every top-level key against the format's allowlist (ZdrBody.check), and an xAI one is sent with
+ *   `store: false`. A server on this computer keeps the rules above alone, as before.
  * Held direct OpenAI-family requests enforce the storage and cache policy after provider options are merged.
  */
 export function sendBody(input: {
@@ -444,10 +682,15 @@ export function sendBody(input: {
   readonly body: unknown
   readonly request: boolean
   readonly modelID: string
+  readonly attestations?: readonly ZdrAttestation[]
+  readonly hosts?: readonly string[]
+  readonly web?: boolean
 }): { readonly body: string } | { readonly refusal: RouteRefusal } {
   if (input.request || typeof input.body !== "string") return { refusal: "unreadable-body" }
   // A body that is not JSON reads as undefined, which every check below refuses as "unreadable-body".
   const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(input.body))
+  const account = accountRefusal(input)
+  if (account) return { refusal: account }
   if (input.kind === "openrouter-attested") {
     const path = zdrPathRefusal(input.url)
     if (path) return { refusal: path }
@@ -456,19 +699,47 @@ export function sendBody(input: {
     return { body: JSON.stringify(sent) }
   }
   const refusal = ANTHROPIC_FORMAT.includes(input.npm)
-    ? zdrFeatureRefusal({ format: "anthropic", body: parsed, path: input.url })
+    ? zdrFeatureRefusal({ format: "anthropic", body: parsed, path: input.url, web: input.web })
     : (zdrPathRefusal(input.url) ??
       zdrBatchBodyRefusal(parsed) ??
       (GOOGLE_FORMAT.includes(input.npm)
         ? zdrFeatureRefusal({ format: "google", body: parsed, path: input.url })
         : undefined))
   if (refusal) return { refusal }
+  const format = input.kind === "standard" || input.kind === "loopback" ? undefined : ZdrBody.formatOf(input.npm)
+  const checked = format ? ZdrBody.check({ format, path: input.url, body: parsed, modelID: input.modelID }) : undefined
+  if (checked?.refusal) return { refusal: checked.refusal }
   if (input.kind !== "standard" && OPENAI_FORMAT.includes(input.npm)) {
     const retained = directOpenAiRetention(parsed, input.modelID, input.npm !== "@ai-sdk/openai-compatible")
     if (retained.refusal) return { refusal: retained.refusal }
     if (retained.replacement) return { body: JSON.stringify(retained.replacement) }
   }
+  if (checked?.replacement) return { body: JSON.stringify(checked.replacement) }
   return { body: input.body }
+}
+
+// An attested route to Google Vertex or Azure goes to the project one of its agreements names, or to an Azure
+// resource's own host that a text entry (`hosts`) or an agreement without a project lists as its ID, which names that
+// resource (ZdrBody.hostAgreement). Without either (a text entry for the provider) nothing names one, so
+// ZdrBody.accountRefusal decides on none.
+function accountRefusal(input: {
+  readonly kind: RouteKind
+  readonly npm: string
+  readonly url: unknown
+  readonly attestations?: readonly ZdrAttestation[] | undefined
+  readonly hosts?: readonly string[] | undefined
+}): RouteRefusal | undefined {
+  if (input.kind !== "attested-provider" && input.kind !== "attested-host") return undefined
+  const attestations = input.attestations ?? []
+  const named = [
+    ...(input.hosts ?? []),
+    ...attestations.filter((attestation) => !attestation.project?.trim()).map((attestation) => attestation.id),
+  ].flatMap((entry) => ZdrBody.hostAgreement(input.url, entry) ?? [])
+  const agreements = [...attestations, ...named]
+  const refusals = (agreements.length ? agreements : [undefined]).map((attestation) =>
+    ZdrBody.accountRefusal(input.url, attestation, input.npm),
+  )
+  return refusals.includes(undefined) ? undefined : refusals[0]
 }
 
 // The sessions Review.run created and has not yet released, by session ID.
@@ -478,6 +749,9 @@ const sessions = new Map<string, Registered>()
 // (turn). Bounded, so a long-running server keeps the most recent; one forgotten past the bound is unregistered again.
 const released = new Set<string>()
 const RELEASED_LIMIT = 4096
+// The sessions that have sent under zero data retention for this computer (stick), held for the life of the process.
+// Unbounded, so none is ever dropped: each is one session ID.
+const stuck = new Set<string>()
 // The sessions the engine server adopted (adopt) and has not released, oldest first, so that a long-running server
 // holds at most ADOPTED_LIMIT of them.
 const adopted = new Set<SessionID>()
@@ -496,32 +770,50 @@ function verified(decision: RouteDecision): RouteDecision {
     : decision
 }
 
-// Where these SDKs send requests when neither configuration nor the catalog names a base URL. A copy of provider.ts's
-// SDK_ORIGINS, which is private there; VS-23c's backstop (hold) also decides on provider.ts's own requestOrigins.
-const SDK_ORIGINS: Record<string, string> = {
-  "@ai-sdk/openai": "https://api.openai.com",
-  "@ai-sdk/anthropic": "https://api.anthropic.com",
-  "@ai-sdk/google": "https://generativelanguage.googleapis.com",
+// What the provider's source refuses, whatever the agreements: Provider.origins' refusal (a variable left unfilled, a
+// gateway, a subscription sign-in, a web-search SDK, an unreviewed SDK or catalog provider), else a `fetch` of the
+// provider's own that may send anywhere.
+function sourceRefusal(
+  options: Readonly<Record<string, unknown>> | undefined,
+  origins: ZdrOrigins.Resolved | undefined,
+): RouteRefusal | undefined {
+  if (origins && "refusal" in origins) return origins.refusal
+  if (typeof options?.fetch === "function" && !ZdrOrigins.isAuthOnly(options.fetch)) return "forwarding-provider"
+  return undefined
 }
 
-// A provider's origin when nothing says where it is shipped: an address no request goes to (`.invalid` never
-// resolves), and no OpenRouter's.
-const UNKNOWN_ORIGIN = "https://unknown-shipped-origin.invalid"
+// decideRoute, verified, with the source's refusal after the model's own (Codium, a free model, a router or preset, a
+// Covered Model), which privacy.ts decides with no destination.
+function decideWith(model: RouteModel, source: RouteRefusal | undefined, policy: Policy): RouteDecision {
+  if (policy.privacy === "standard" || !source) return verified(decideRoute(model, policy))
+  const own = decideRoute({ ...model, destinations: [], forwards: false }, policy)
+  return !own.allowed && own.refusal !== "unknown-destination" ? own : { allowed: false, refusal: source }
+}
+
+// The SDK's own origins when they need no setting (ZdrOrigins.sdkOrigins), for a caller that has no Provider.origins;
+// with the provider ID, the ones an agreement with the provider covers.
+function tableOrigins(npm: string | undefined, providerID?: string) {
+  const own = ZdrOrigins.sdkOrigins(npm, {}, providerID)
+  return own && "origins" in own ? own.origins : undefined
+}
+
 // A destination with an unfilled variable, as text that reads as no URL.
 const UNFILLED = "a base URL with an unfilled variable"
 
 // privacy.ts's `defaultOrigins`, the origins an attestation of the provider ID covers, from `catalogOrigins`
-// (shippedOrigins) and the SDK's own origin.
-function defaultOrigins(catalogOrigins: readonly string[] | undefined, sdk: string | undefined): readonly string[] {
+// (shippedOrigins) and the SDK's own origins. A catalog URL with a `${VARIABLE}` is no origin; the SDK's own, filled in
+// by the provider, stand in for it.
+function defaultOrigins(catalogOrigins: readonly string[] | undefined, own: readonly string[] | undefined) {
+  const shipped = catalogOrigins?.filter((url) => !url.includes("${"))
   // Shipped at a URL the catalog names.
-  if (catalogOrigins?.length) return catalogOrigins
-  // Listed without a URL, or defined in configuration, on an SDK that names its own origin.
-  if (sdk) return [sdk]
+  if (shipped?.length) return shipped
+  // Listed without a URL, or defined in configuration, on an SDK that names its own origins.
+  if (own?.length) return own
   // Defined in configuration and shipped nowhere: none, so its attestation may be an OpenRouter account.
-  if (catalogOrigins) return []
-  // Unknown: an origin no request goes to, so its attestation covers no host and holds no OpenRouter account, and a
-  // direct provider whose base URL was moved to OpenRouter is refused.
-  return [UNKNOWN_ORIGIN]
+  if (catalogOrigins && !catalogOrigins.length) return []
+  // Unknown, or shipped at a template: an origin no request goes to, so its attestation covers no host and holds no
+  // OpenRouter account, and a direct provider whose base URL was moved to OpenRouter is refused.
+  return [ZdrOrigins.UNKNOWN]
 }
 
 // The model a session sends with, as admission compares it: the provider, the model, and the ID, SDK and URL it is

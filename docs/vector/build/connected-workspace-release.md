@@ -85,7 +85,7 @@ The vector-codium.yml failures are inherited, not lane-caused. Each red shard ha
 - The hosted-computer adapter (`connect/adapters/hosted-computer.ts`, Codium's per spec §6), its reserved slot and any `cloud` hand-off. `connect_cloud` exists and always asks (CN-14), and no member declares `cloud`.
 - Vector Remote: `VECTOR_REMOTE_ENABLED` and its outside security review.
 - The cloud-workspaces pilot and any real supervisor host.
-- CW-17's gated VectorScope dismissal consumer.
+- CW-17's VectorScope dismissal consumer in Connect reviews. Since 4 December 2026 local VectorScope reviews read the owner's dismissals; a Connect review still does not (vectorscope-deviations.md, "VS-11: local reviews read owner dismissals and approved review memory").
 
 ### 1.5 Acknowledgements due at PR review
 

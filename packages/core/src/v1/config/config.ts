@@ -24,6 +24,7 @@ import { ConfigConnectV1 } from "./connect"
 import { ConfigServerV1 } from "./server"
 import { ConfigSkillsV1 } from "./skills"
 import { ConfigEverywhereV1 } from "./everywhere"
+import { ConfigZdrV1 } from "./zdr"
 
 export type Layout = ConfigLayoutV1.Layout
 
@@ -317,6 +318,10 @@ export const Info = Schema.Struct({
   review: Schema.optional(ConfigReviewV1.Info).annotate({
     description:
       "Review settings of yours rather than a repository's: privacy and holdback only raise what a repository asks, and zdrAttested lists the routes you attest keep no data. Read from your user config only.",
+  }),
+  zdr: Schema.optional(ConfigZdrV1.Info).annotate({
+    description:
+      "Not available in Vector 1.99.120 or earlier, which rejects this key. Zero data retention for every model call: Vector sends a call only to a route your own agreements cover. Read from your user config only, see https://vectordev.ai/docs/zdr",
   }),
   experimental: Schema.optional(
     Schema.Struct({

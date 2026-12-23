@@ -1,0 +1,116 @@
+import { existsSync } from "node:fs"
+import { readFile, realpath, writeFile } from "node:fs/promises"
+import path from "node:path"
+import type { Page } from "@playwright/test"
+import { expect, newProject, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
+import { engineJSON, engineSend, git, openSessionID } from "./support"
+
+// Feature 73: workspaces, git worktrees of a project. The new-session page's "Run session in" menu runs a session in
+// the project ("Local"), in a "New workspace" made for it, or in an existing one ("Workspace…"). The engine keeps them
+// under its data folder and lists them at /experimental/worktree; its reset puts one back on the default branch and its
+// delete removes it. The specs check the worktree in git and on disk, and which folder the session's turn ran in.
+
+type Worktree = { name: string; branch?: string; directory: string }
+
+function workspaceMenu(page: Page, label: string) {
+  return page.getByRole("button", { name: label, exact: true })
+}
+
+async function sessionDirectory(page: Page) {
+  return (await engineJSON<{ directory: string }>(`/session/${await openSessionID(page)}`)).directory
+}
+
+async function worktrees(project: string) {
+  return Promise.all((await engineJSON<string[]>("/experimental/worktree", project)).map((dir) => realpath(dir)))
+}
+
+test("New workspace runs the session in a git worktree of its own, which the next session can pick", async ({
+  page,
+  model,
+}) => {
+  const project = await newProject("workspaces")
+  expect(await engineJSON<string[]>("/experimental/worktree", project)).toEqual([])
+  await model.queue({ text: "Working in the new workspace." }, { text: "Back in the same workspace." })
+  await openProject(page, project)
+  await newSession(page)
+
+  // Run session in: New workspace.
+  await workspaceMenu(page, "Local").click()
+  await expect(page.getByText("Run session in")).toBeVisible()
+  await page.getByRole("menuitem", { name: "New workspace" }).click()
+  await expect(workspaceMenu(page, "New workspace")).toBeVisible()
+  await sendPrompt(page, "Work in a workspace of your own")
+  await waitForReply(page, "Working in the new workspace.")
+
+  // The session runs in a new worktree of the project, on a branch of its own, with the project's files.
+  const directory = await realpath(await sessionDirectory(page))
+  expect(directory).not.toBe(await realpath(project))
+  expect(await worktrees(project)).toEqual([directory])
+  expect(git(project, "worktree", "list", "--porcelain")).toContain(`worktree ${directory}`)
+  expect(await readFile(path.join(directory, "README.md"), "utf8")).toBe(
+    await readFile(path.join(project, "README.md"), "utf8"),
+  )
+  expect(git(directory, "rev-parse", "--abbrev-ref", "HEAD")).not.toBe("main")
+  // The model's turn was told to work there.
+  const chats = await model.chats()
+  expect(JSON.stringify(chats[0].body)).toContain(directory)
+
+  // A later session picks it from Workspace… and runs there too.
+  await openProject(page, project)
+  await newSession(page)
+  await workspaceMenu(page, "Local").click()
+  await page.getByRole("menuitem", { name: "Workspace…" }).hover()
+  await page.getByRole("menuitem", { name: path.basename(directory), exact: true }).click()
+  await expect(workspaceMenu(page, path.basename(directory))).toBeVisible()
+  await sendPrompt(page, "Carry on in the same workspace")
+  await waitForReply(page, "Back in the same workspace.")
+  expect(await realpath(await sessionDirectory(page))).toBe(directory)
+  expect(await worktrees(project)).toEqual([directory])
+})
+
+test("the engine resets a workspace to the default branch and deletes it", async () => {
+  const project = await newProject("workspace-reset")
+  const created = await engineSend<Worktree>("POST", "/experimental/worktree", { name: "reset-me" }, project)
+  // The worktree is ready once its checkout has the project's files.
+  await expect.poll(() => existsSync(path.join(created.directory, "README.md"))).toBe(true)
+
+  // Work in it: a change and a commit of its own.
+  git(created.directory, "commit", "--allow-empty", "-qm", "Work in the workspace")
+  await writeFile(path.join(created.directory, "scratch.txt"), "left over\n")
+  expect(git(created.directory, "rev-parse", "HEAD")).not.toBe(git(project, "rev-parse", "main"))
+
+  // Reset: back to main, the stray file gone.
+  expect(await engineSend("POST", "/experimental/worktree/reset", { directory: created.directory }, project)).toBe(true)
+  expect(git(created.directory, "rev-parse", "HEAD")).toBe(git(project, "rev-parse", "main"))
+  expect(existsSync(path.join(created.directory, "scratch.txt"))).toBe(false)
+  expect(git(created.directory, "status", "--porcelain")).toBe("")
+
+  // Delete: the folder and git's worktree entry go.
+  expect(await engineSend("DELETE", "/experimental/worktree", { directory: created.directory }, project)).toBe(true)
+  await expect.poll(() => existsSync(created.directory)).toBe(false)
+  expect(git(project, "worktree", "list", "--porcelain")).not.toContain(created.directory)
+  expect(await engineJSON<string[]>("/experimental/worktree", project)).toEqual([])
+})
+
+test("a workspace can be reset or deleted from the app", async ({ page }) => {
+  // bug: the app has no control left that resets or deletes a workspace. The only callers of worktree.reset and
+  // worktree.remove are the Reset/Delete workspace dialogs of the legacy sidebar (pages/layout.tsx DialogResetWorkspace,
+  // DialogDeleteWorkspace, reached from sidebar-workspace.tsx), which renders only under /:dir routes; with the new
+  // layout always on (context/settings.tsx newLayoutDesigns = true) those routes redirect to a /new-session draft. The
+  // new-session page's "Run session in" menu lists workspaces but offers neither action, and nothing else does.
+  // Repro: make a workspace (New workspace, send a prompt), then look for "Reset workspace" or "Delete workspace".
+  test.fail(true, "bug: no control in the app resets or deletes a workspace; only the unreachable legacy sidebar had them")
+  const project = await newProject("workspace-controls")
+  const created = await engineSend<Worktree>("POST", "/experimental/worktree", { name: "controls" }, project)
+  await expect.poll(() => existsSync(path.join(created.directory, "README.md"))).toBe(true)
+  await openProject(page, project)
+  await newSession(page)
+  await workspaceMenu(page, "Local").click()
+  await page.getByRole("menuitem", { name: "Workspace…" }).hover()
+  const item = page.getByRole("menuitem", { name: path.basename(created.directory), exact: true })
+  await expect(item).toBeVisible()
+  await item.click({ button: "right" })
+  await expect(
+    page.getByRole("menuitem", { name: /^(Reset|Delete) workspace$/ }).or(page.getByRole("button", { name: /^(Reset|Delete) workspace$/ })),
+  ).toHaveCount(2)
+})
