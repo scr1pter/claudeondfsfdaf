@@ -20,7 +20,7 @@ export function HiddenSidebarChrome() {
   createEffect(() => {
     const current = `${location.pathname}${location.search}${location.hash}`
     const drafts = tabs.drafts()
-    untrack(() => followHistory(current, drafts))
+    untrack(() => followHistory(current, drafts, tabs.sentTo))
   })
 
   return (

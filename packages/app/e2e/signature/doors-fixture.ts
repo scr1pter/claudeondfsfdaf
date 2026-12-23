@@ -10,6 +10,8 @@ export type DoorFixtures = {
   places?: string[]
   overlays?: string[]
   settings?: string[]
+  /** Settings pages to leave out, as if nobody had built them. */
+  unbuilt?: string[]
   panes?: string[]
   toast?: boolean
   runs?: { total: number; running: number }
@@ -73,7 +75,9 @@ function withFixtures(kind, modules) {
   }
   // A stand-in takes the place of the real screen with its id; the app itself still refuses two of one id.
   const fakes = made[kind] ?? []
-  return [...fromModules(kind, modules).filter((def) => !fakes.some((fake) => fake.id === def.id)), ...fakes]
+  const left = kind === "settings page" ? (wanted.unbuilt ?? []) : []
+  const real = fromModules(kind, modules).filter((def) => !left.includes(def.id) && !fakes.some((fake) => fake.id === def.id))
+  return [...real, ...fakes]
 }
 `
 }

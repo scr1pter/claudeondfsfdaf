@@ -346,7 +346,7 @@ export function FileTabContent(props: { tab: string }) {
       if (activeFileTab() !== props.tab) return
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       if (event.key.toLowerCase() !== "f") return
-      if (findCovered() || !fileFindShown()) return
+      if (findCovered(event) || !fileFindShown()) return
 
       event.preventDefault()
       event.stopPropagation()

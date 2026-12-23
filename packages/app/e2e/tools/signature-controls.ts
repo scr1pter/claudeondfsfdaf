@@ -1499,7 +1499,11 @@ export function pageProbe() {
       const now = active()
       return !now || now === document.body || now === document.documentElement || !now.checkVisibility()
     },
-    stop: (index) => (items[index]!.element as HTMLElement).tabIndex >= 0,
+    stop: (index) => {
+      const element = items[index]!.element as HTMLElement
+      // Text that can be edited is a stop by itself, though its tab index reads -1.
+      return element.tabIndex >= 0 || (element.isContentEditable && !element.hasAttribute("tabindex"))
+    },
     composite: (index) => {
       const group = groupOf(items[index]!.element)
       if (!group) return null
@@ -2097,6 +2101,8 @@ async function record(
     )
       return push("log", `sends ${text}`)
     if (!["fetch", "xhr", "eventsource"].includes(type)) return
+    // The app's own line to its server, which it opens again every few seconds, says nothing about a control.
+    if (history.has(text) && /\/event$/.test(text)) return push("log", `sends ${text}`)
     push(history.has(text) ? "refetch" : "request", `sends ${text}`)
   }
   const onError = (error: Error) =>
@@ -2341,6 +2347,7 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
     const typed =
       FIELDS.has(control.role) && !["button", "checkbox", "radio", "range", "file", "color"].includes(field.kind)
     const resting: Effect[] = []
+    const shown: Control[] = []
     const done = (result: Awaited<ReturnType<typeof record>>) => {
       // A field's job is to take text. It does it when the text stays and something on the page listens.
       const takes =
@@ -2362,16 +2369,27 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       const known = new Set(
         resting.filter((item) => !["self-text", "self-state", "focus"].includes(item.kind)).map((item) => item.sig),
       )
+      // The row of a submenu opens it as soon as the pointer rests there: the click that follows has nothing to add.
+      const submenu =
+        how === "mouse" &&
+        !input.decoy &&
+        control.role.startsWith("menuitem") &&
+        resting.some((item) => item.kind === "self-expanded")
+          ? resting.filter((item) => item.kind === "layer")
+          : []
       outcome = {
         ...result,
-        effects: effects.filter(
-          (item) =>
-            !known.has(item.sig) &&
-            !byItself.has(item.sig) &&
-            !(
-              item.sig.startsWith("dom:remove ") &&
-              (cards.has(item.place) || cards.has(item.sig.replace("dom:remove ", "dom:add ")))
-            ),
+        opened: submenu.length ? [...shown, ...result.opened] : result.opened,
+        effects: submenu.concat(
+          effects.filter(
+            (item) =>
+              !known.has(item.sig) &&
+              !byItself.has(item.sig) &&
+              !(
+                item.sig.startsWith("dom:remove ") &&
+                (cards.has(item.place) || cards.has(item.sig.replace("dom:remove ", "dom:add ")))
+              ),
+          ),
         ),
         layerOutside,
         siblings,
@@ -2384,7 +2402,9 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       await arrive()
       await page.waitForTimeout(REST)
       await still(page, 200, 1000)
-      resting.push(...(await page.evaluate(() => window.__controls!.read(true))).effects)
+      const run = await page.evaluate(() => window.__controls!.read(true))
+      resting.push(...run.effects)
+      shown.push(...run.opened)
     }
     const type = async () => {
       if (field.kind === "select") return void (await page.keyboard.press("ArrowDown"))
@@ -2806,7 +2826,10 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   const byControl = new Map<Listed, Result[]>()
   for (const result of results.filter((item) => !idle.has(item.control)))
     byControl.set(result.control, [...(byControl.get(result.control) ?? []), result])
-  for (const [control, list] of byControl)
+  for (const [control, all] of byControl) {
+    // An area that only listens for clicks, with nothing to show for one, owes the keyboard nothing.
+    const area = control.vague && !all.some((item) => item.how === "mouse" && item.verdict === "works")
+    const list = area ? all.filter((item) => item.how === "mouse") : all
     for (const verdict of ["dead", "unsure"] as const) {
       const bad = list.filter((item) => item.verdict === verdict)
       if (!bad.length) continue
@@ -2815,6 +2838,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       if (same) problems.push({ problem: verdict, control, how: "mouse and keyboard", why: bad[0]!.why + where })
       else for (const item of bad) problems.push({ problem: verdict, control, how: item.how, why: item.why + where })
     }
+  }
   for (const item of results)
     if (item.focus)
       problems.push({
