@@ -13,11 +13,29 @@ import { mergeSession, partRows, sortItems, undone, type Scope, type TypeFilter 
 export type Access = "owner" | "guest" | "missing"
 type Listed = { items: Artifact.Info[]; sessions: Record<string, string> }
 
+// The engine's last list per engine and project, so the count is right in the project's next session too.
+const lists = new Map<string, Listed>()
+const [held, setHeld] = createSignal<Artifacts>()
+
+/** The open session's artifacts, which its pane, its chip and the Panels menus share. */
+export const heldArtifacts = held
+
+/**
+ * Keeps the open session's artifacts while its side panel is mounted, with the pane open or not. It asks the engine
+ * nothing until the project's artifacts have been looked at once (artifacts.md): the engine reads fifty sessions for a
+ * list. Until then it holds what this session's own messages show.
+ */
+export function holdArtifacts(ctx: PanelContext) {
+  const artifacts = useArtifacts(ctx, { quiet: true })
+  setHeld(artifacts)
+  onCleanup(() => setHeld((now) => (now === artifacts ? undefined : now)))
+}
+
 const line = { last: Promise.resolve() as Promise<void> }
 /** A question left open this long has failed. On the full screen the other projects wait for it. */
 const PATIENCE = 20_000
 
-export function useArtifacts(ctx: PanelContext) {
+export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {}) {
   const sdk = useSDK()
   const sync = useSync()
   const serverSDK = useServerSDK()
@@ -34,10 +52,13 @@ export function useArtifacts(ctx: PanelContext) {
     }),
   )
 
-  const [access, setAccess] = createSignal<Access>()
+  const key = `${serverSDK().scope}\n${sdk().directory}`
+  const known = options.quiet ? lists.get(key) : undefined
+  const [asked, setAsked] = createSignal(!options.quiet || !!known)
+  const [access, setAccess] = createSignal<Access | undefined>(known && "owner")
   const [failed, setFailed] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
-  const [project, setProject] = createSignal<Listed>()
+  const [project, setProject] = createSignal<Listed | undefined>(known)
   const [own, setOwn] = createSignal<{ sessionID: string; items: Artifact.Info[] }>()
   const scope = (): Scope =>
     access() === "guest" || access() === "missing" ? "session" : sessionID() ? store.scope : "project"
@@ -79,10 +100,12 @@ export function useArtifacts(ctx: PanelContext) {
       if (isList(all.data)) {
         setAccess("owner")
         setFailed(false)
-        setProject({
+        const list = {
           items: [...all.data.items],
           sessions: Object.fromEntries(all.data.sessions.map((item) => [item.id, item.title])),
-        })
+        }
+        lists.set(key, list)
+        setProject(list)
       }
       if (guest) setAccess("guest")
       // An older engine has no such address, or answers it with its own page.
@@ -101,7 +124,12 @@ export function useArtifacts(ctx: PanelContext) {
     run.abort?.abort()
   })
 
-  createEffect(on([sessionID, () => sdk().client], () => start()))
+  createEffect(
+    on([sessionID, () => sdk().client], (_, before) => {
+      // A pane that opens together with the session has asked already.
+      if (asked() && (before || !loading())) start()
+    }),
+  )
   // A session that has just stopped may have made something.
   const busy = createMemo(() =>
     Object.entries(sync().data.session_status)
@@ -112,7 +140,7 @@ export function useArtifacts(ctx: PanelContext) {
   )
   createEffect(
     on(busy, (now, before) => {
-      if (before?.split(" ").some((id) => id && !now.split(" ").includes(id))) start()
+      if (asked() && before?.split(" ").some((id) => id && !now.split(" ").includes(id))) start()
     }),
   )
 
@@ -121,7 +149,7 @@ export function useArtifacts(ctx: PanelContext) {
     const revert = sync().data.session.find((item) => item.id === sessionID())?.revert
     return revert ? `${revert.messageID} ${revert.partID ?? ""}` : ""
   })
-  createEffect(on(undo, () => void refresh(), { defer: true }))
+  createEffect(on(undo, () => asked() && void refresh(), { defer: true }))
 
   // The sessions below this one that are loaded, and the one they count under.
   const helpers = createMemo(() => {
@@ -178,6 +206,8 @@ export function useArtifacts(ctx: PanelContext) {
     const id = sessionID()
     return visible([...session(), ...listed().filter((item) => item.sessionID !== id)])
   })
+  // A number of its own, so what draws it is not made anew each time the session streams.
+  const count = createMemo(() => everything().length)
   const mine = createMemo(() => sortItems(visible(session())))
 
   const sessionTitle = (id: string) =>
@@ -190,6 +220,14 @@ export function useArtifacts(ctx: PanelContext) {
     setScope: (value: Scope) => setStore("scope", value),
     type: () => store.type,
     setType: (value: TypeFilter) => setStore("type", value),
+    /** The project's artifacts, or this session's until the engine has listed the project. */
+    count,
+    /** The pane is on screen: the engine's list is wanted now, and kept fresh after the pane closes again. */
+    ask() {
+      if (asked() && loading()) return
+      setAsked(true)
+      start()
+    },
     items: (value: Scope) => (value === "session" ? mine() : everything()),
     sessionTitle,
     /** `loading` only until the first answer: a later refresh keeps the rows on show. */
@@ -199,7 +237,10 @@ export function useArtifacts(ctx: PanelContext) {
     title: (item: Artifact.Info) => store.titles[item.id],
     rename: (id: string, title: string) => setStore("titles", id, title),
     /** Something in the chat asked for it, so it comes back to the list. */
-    show: (id: string) => setStore("hidden", (ids) => ids.filter((item) => item !== id)),
+    show: (id: string) => {
+      // Writing the same list again would wake the pane that asks, and it would ask again.
+      if (hidden().has(id)) setStore("hidden", (ids) => ids.filter((item) => item !== id))
+    },
     hide: (id: string) =>
       setStore(
         produce((draft) => {

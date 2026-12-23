@@ -152,8 +152,23 @@ html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"]
   margin-right: 8px;
 }
 
-html[data-shell="signature"] [data-vxs-panels-menu] [data-vxs-part="pane-badge"] [data-slot="count"] {
-  color: var(--vxs-text-3);
+/* The neutral count the Plan, Artifacts and Research boards draw; the Changes board's strip keeps today's. */
+html[data-shell="signature"]
+  :is([data-vxs-part="panel-strip"][data-kind="panes"], [data-vxs-panels-menu])
+  [data-vxs-part="pane-badge"]
+  [data-slot="count"] {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font: 500 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
 }
 
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-part="pane-badge"] .vxs-orbit {

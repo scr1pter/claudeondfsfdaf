@@ -10,7 +10,7 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
 import type { PanelContext } from "../../registry/context"
@@ -215,10 +215,13 @@ export function ArtifactsView(props: {
     // The keyboard goes with it, so Esc and Tab work on what has just opened.
     if (found && !request.then) later(() => part("back") ?? part("body"))
     if (!found || !request.then) return
-    const then = { open: source.actions.open, chat: source.actions.addToChat, sources: source.actions.sources }[
-      request.then
-    ]
-    untrack(() => then(found))
+    const then = {
+      open: () => source.actions.open(found),
+      chat: () => source.actions.addToChat(found),
+      sources: () => source.actions.sources(found, request.cited),
+    }[request.then]
+    // Opening the pane is still under way when its list was there already, and moving on inside that never settles.
+    setTimeout(then)
   })
 
   const toggleSearch = () => {
@@ -470,6 +473,7 @@ export function ArtifactsView(props: {
           {(item) => (
             <ArtifactPreview
               t={t}
+              directory={source.directory}
               item={item()}
               title={title(item())}
               session={sessionTitle(item())}

@@ -15,7 +15,7 @@ import { useLanguage } from "@/context/language"
 import type { ReportFormat } from "./report-download"
 import { HELD } from "./research-model"
 import { readCount, reportHead, uncited } from "./research-view"
-import { ResearchReportArticle } from "./report-article"
+import { ResearchReportArticle, showCited } from "./report-article"
 import { Note, PreviewPill } from "./signature-parts"
 import { useResearchReport } from "./use-research-report"
 
@@ -26,7 +26,11 @@ const FORMATS: readonly ReportFormat[] = ["markdown", "json", "docx", "pdf"]
  * report itself opens beside the chat, or inside the card where there is no room beside it.
  */
 export function SignatureReportCard(
-  props: ToolProps & { plain?: ToolComponent; onOpen: (input: { sessionID: string; runID: string }) => void },
+  props: ToolProps & {
+    plain?: ToolComponent
+    onOpen: (input: { sessionID: string; runID: string }) => void
+    onForgotten: (runID: string) => void
+  },
 ) {
   const language = useLanguage()
   const report = useResearchReport(props)
@@ -39,7 +43,10 @@ export function SignatureReportCard(
   // The card leaves with the button that was pressed, so the line in its place takes the keyboard.
   const [leaving, setLeaving] = createSignal(false)
   createEffect(() => {
-    if (leaving() && report.forgotten()) queueMicrotask(() => gone?.focus())
+    if (!leaving() || !report.forgotten()) return
+    queueMicrotask(() => gone?.focus())
+    const id = report.runID()
+    if (id) props.onForgotten(id)
   })
   const run = () => report.data()?.run
   const head = createMemo(() => reportHead(report.data()?.report ?? ""))
@@ -93,11 +100,7 @@ export function SignatureReportCard(
                 sessionID={run().session_id}
                 runID={run().id}
                 // No pane fits beside the chat here, so a citation goes to its line in the report's own list.
-                onCite={(cited) => {
-                  const line = article?.querySelector<HTMLElement>(`[data-source="${CSS.escape(cited.source)}"]`)
-                  line?.focus({ preventScroll: true })
-                  line?.scrollIntoView({ block: "nearest" })
-                }}
+                onCite={(cited) => showCited(article, cited)}
               />
             </div>
           </Show>

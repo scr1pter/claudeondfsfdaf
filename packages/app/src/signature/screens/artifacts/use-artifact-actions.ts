@@ -14,7 +14,7 @@ import { uuid } from "@/utils/uuid"
 import type { PanelContext } from "../../registry/context"
 import { imageBlob, saveBlob, type BodyLoader } from "./artifact-body"
 import { fileName } from "./artifacts-model"
-import { openInSession, type SessionStep } from "./open"
+import { openInSession, type Cited, type SessionStep } from "./open"
 
 export type Notify = (text: string, failed?: boolean) => void
 
@@ -96,8 +96,14 @@ export function useArtifactActions(input: {
       t("vxs.artifacts.report.exported"),
     )
 
-  const away = (item: Artifact.Info, then: SessionStep) =>
-    openInSession(input.ctx, { href: session.href(item.sessionID), sessionID: item.sessionID, id: item.id, then })
+  const away = (item: Artifact.Info, then: SessionStep, cited?: Cited) =>
+    openInSession(input.ctx, {
+      href: session.href(item.sessionID),
+      sessionID: item.sessionID,
+      id: item.id,
+      then,
+      cited,
+    })
 
   return {
     ready: () => input.target?.ready() ?? true,
@@ -199,14 +205,14 @@ export function useArtifactActions(input: {
       const id = message?.role === "assistant" ? message.parentID : (message ?? before)?.id
       input.ctx.navigate(`${session.href(item.sessionID)}${id ? `#message-${id}` : ""}`)
     },
-    sources(item: Artifact.Info, source?: { source: string; note: string }) {
+    sources(item: Artifact.Info, cited?: Cited) {
       if (item.source.type !== "report") return
       // The drawer lists the open session's research only.
       if (!input.target || item.sessionID !== input.ctx.session?.id) {
-        away(item, "sources")
+        away(item, "sources", cited)
         return
       }
-      openSources({ sessionID: item.sessionID, runID: item.source.runID, ...source })
+      openSources({ sessionID: item.sessionID, runID: item.source.runID, ...cited })
     },
     async forget(runID: string) {
       const done = await sdk()

@@ -25,7 +25,7 @@ counts.
 | Answer of 9 KB while it streams, window's work, three runs | 3.1, 2.8, 2.2 s | 1.7, 1.4, 1.4 s |
 | Answer of 80 KB while it streams | 4.5 s, longest stall 1.0 s | 3.4 s, longest stall 0.3 s |
 | Finished answer of 60 KB, longest stall | 0.33 s | 0.21 s |
-| 24 hostile texts, finished and growing, longest stall | seconds to never | 0.74 s |
+| 24 hostile texts, finished and growing, longest stall | seconds to never | 0.74 s; one of very dense code 2.1 s on a page just opened |
 | A good long message beside hostile ones | never, or 17 s | under 2 s |
 
 Five ordinary texts (16 KB, 60 KB, HTML, long code, 300 small blocks) give the same HTML as before, byte for byte.

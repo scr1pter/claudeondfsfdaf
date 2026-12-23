@@ -667,3 +667,77 @@ test("hostile files are listed and shown without holding up the window", async (
     await pane(page).getByRole("button", { name: "Back to Artifacts" }).click()
   }
 })
+
+const badges = (page: Page) => page.locator('[data-vxs-part="pane-badge"]')
+const menuRow = async (page: Page) => {
+  await page.locator('[data-vxs-tool="panels"]').click()
+  return page.getByRole("menuitemradio", { name: /^Artifacts/ })
+}
+
+test("the count: this session's until the pane has asked once, then the repository's, also while it is closed", async ({
+  page,
+}) => {
+  const asked = watch(page, /\/artifact(?:\?|$)/)
+  await open(page)
+  const before = await menuRow(page)
+  await expect(before.getByRole("img", { name: "4 artifacts" })).toHaveText("4")
+  expect(asked).toEqual([])
+  await before.click()
+  const tab = page.locator('[data-vxs-part="panel-strip"]').getByRole("tab", { name: /^Artifacts/ })
+  await expect(tab.getByRole("img", { name: "7 artifacts" })).toHaveText("7")
+  await expect(rows(page)).toHaveCount(7)
+  // Neither the scope nor the filter changes what the tab counts.
+  await pane(page).getByRole("button", { name: "This session", exact: true }).click()
+  await expect(rows(page)).toHaveCount(4)
+  await expect(tab.getByRole("img", { name: "7 artifacts" })).toBeVisible()
+
+  await row(page, /^Screenshot: Before/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitem", { name: "Delete…" }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click()
+  await expect(tab.getByRole("img", { name: "6 artifacts" })).toBeVisible()
+
+  await page.getByRole("button", { name: "Close panel" }).click()
+  await expect(pane(page)).toHaveCount(0)
+  await expect((await menuRow(page)).getByRole("img", { name: "6 artifacts" })).toBeVisible()
+  // The tab, both menus and the pane share one list.
+  expect(asked).toHaveLength(1)
+})
+
+test("nothing made, no count", async ({ page }) => {
+  await open(page, { empty: true })
+  await openPane(page)
+  await expect(pane(page).getByText("Nothing to look at yet")).toBeVisible()
+  const item = await menuRow(page)
+  await expect(item).toBeVisible()
+  await expect(item.locator('[data-vxs-part="pane-badge"]')).toHaveCount(0)
+  await expect(badges(page).filter({ hasText: "0" })).toHaveCount(0)
+})
+
+test("the pane's key opens it and closes it, and the Panels menu names that key", async ({ page }) => {
+  await open(page)
+  const mac = await page.evaluate(() => /(Mac|iPod|iPhone|iPad)/.test(navigator.platform))
+  await expect(await menuRow(page)).toContainText(mac ? "⌥⌘4" : "Ctrl+Shift+4")
+  await page.keyboard.press("Escape")
+  const key = mac ? "Meta+Alt+4" : "Control+Shift+4"
+  await page.keyboard.press(key)
+  await expect(pane(page)).toBeVisible()
+  await page.keyboard.press(key)
+  await expect(pane(page)).toHaveCount(0)
+})
+
+test("on the full screen a report is the same page, and a citation goes to its source in its own session", async ({
+  page,
+}) => {
+  await open(page)
+  await toPlace(page)
+  await row(page, /^Report: What people ask/).click()
+  const article = pane(page).getByRole("article", { name: "What people ask about Codium" })
+  await expect(article.locator("ol > li")).toHaveCount(12)
+  await article.getByRole("button", { name: /^Citation 4:/ }).click()
+  await expect(page).toHaveURL(/\/session\/ses_codium_faq/)
+  const source = page
+    .locator('[data-vxs-research="sources"]')
+    .getByRole("button", { name: /^Codium questions, page 4/ })
+  await expect(source).toHaveAttribute("aria-expanded", "true")
+})

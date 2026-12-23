@@ -7,7 +7,7 @@ import type { PanelContext } from "../../registry/context"
 import { createBodyLoader } from "./artifact-body"
 import { titleOf } from "./artifacts-model"
 import { useArtifactActions, useSessionTarget, type Notify } from "./use-artifact-actions"
-import { useArtifacts } from "./use-artifacts"
+import { heldArtifacts, useArtifacts } from "./use-artifacts"
 
 /**
  * One project's artifacts with everything a row or a preview needs. Call it under that project's SDKProvider. The pane
@@ -16,7 +16,10 @@ import { useArtifacts } from "./use-artifacts"
 export function useArtifactSource(input: { ctx: PanelContext; notify: Notify; project?: string }) {
   const sdk = useSDK()
   const sync = useSync()
-  const artifacts = useArtifacts(input.ctx)
+  // The pane reads the list its session already keeps; the full screen has one per project.
+  const held = input.project === undefined ? heldArtifacts() : undefined
+  held?.ask()
+  const artifacts = held ?? useArtifacts(input.ctx)
   // Titles found in the files themselves. A name the person gave wins.
   const [headings, setHeadings] = createStore<Record<string, string>>({})
   const title = (item: Artifact.Info) => artifacts.title(item) ?? headings[item.id] ?? item.title

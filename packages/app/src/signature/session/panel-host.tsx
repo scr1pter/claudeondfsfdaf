@@ -329,6 +329,7 @@ export function SignaturePanelShortcuts(props: { session: () => Session; open(id
   const layout = useSessionLayout()
   const state = useSidePanelState()
   const ctx = usePanelContext(props.session)
+  panels.list().forEach((panel) => panel.hold?.(ctx))
   command.register("vector-signature-panes", () =>
     panels.openable(ctx).map((panel) => ({
       id: panelCommand(panel.id),
