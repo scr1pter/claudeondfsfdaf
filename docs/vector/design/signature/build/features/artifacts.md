@@ -4,6 +4,7 @@ Read with [shared.md](shared.md) (panes, permissions, file order) and `specs/4-p
 
 - **Claim** U45. It waits for nothing.
 - **By Dec 28:** U45.1, U45.2, U45.3, U45.7, then U45.4. **After, if late:** U45.4 first, U45.5, U45.6.
+- **In the sidebar:** Artifacts is the fourth row, where the boards draw On-call (owner, Dec 23). See "Decided" in [PLAN.md](../../PLAN.md).
 - **Board lines:** in `canvas/Artifacts.dc.html`: pane from 490, type menu 555, actions menu 632, rows 1080 to 1086. The report's own toolbar: `canvas/Research.dc.html` 810 to 833.
 - **Check:** `bun e2e/tools/signature-run.ts Artifacts --state view=list --region 865,87,655,813 --url ... --out ...`.
 
