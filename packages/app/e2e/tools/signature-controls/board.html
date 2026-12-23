@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- Test page for signature-controls.ts: the design. What each control must be judged as is in signature-controls.spec.ts. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Board</title>
+    <style>
+      body { margin: 0; padding: 8px; font: 13px/18px sans-serif; }
+      button, input, .open { display: inline-block; height: 24px; margin: 2px; }
+      #list { height: 80px; width: 300px; overflow: auto; }
+      #list button { display: block; height: 30px; }
+    </style>
+  </head>
+  <body>
+    <div>
+      <button>Save</button>
+      <button>Share</button>
+      <button>Wrap lines</button>
+      <button aria-expanded="false">Details</button>
+      <button disabled>Undo</button>
+      <button aria-pressed="false">Pin</button>
+      <button>Send ⌘↵</button>
+    </div>
+    <div>
+      <button>Log only</button>
+      <button>Paint itself</button>
+      <button>Mouse only</button>
+      <button>Not in the tab order</button>
+      <button>Late answer</button>
+      <button>Beacon only</button>
+      <button>Throws</button>
+    </div>
+    <div><span class="open" id="archive">Archive</span> <a href="#about">About</a> <a href="#nowhere">Nowhere</a></div>
+    <div role="tablist"><button role="tab" aria-selected="true">Files</button><button role="tab" aria-selected="false">Checks</button></div>
+    <div><input aria-label="Find" /></div>
+    <div id="list">
+      <button>Row 1</button><button>Row 2</button><button>Row 3</button><button>Row 4</button><button>Row 5</button><button>Row 6</button>
+    </div>
+    <div><button aria-haspopup="menu" id="more">More</button></div>
+    <div role="menu" id="menu" hidden><button role="menuitem">Rename</button><button role="menuitem">Delete</button><button role="menuitem">Export</button></div>
+    <p id="about">About this page</p>
+    <script>
+      document.getElementById("archive").addEventListener("click", () => {})
+      document.getElementById("more").addEventListener("click", () => document.getElementById("menu").toggleAttribute("hidden"))
+    </script>
+  </body>
+</html>

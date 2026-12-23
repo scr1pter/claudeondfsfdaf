@@ -5,25 +5,11 @@
 import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
 import { installScenario } from "../tools/signature-scenarios/base"
+import { openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, signature: boolean) {
-  const base = scenario()
-  const file = {
-    name: "README.md",
-    path: "README.md",
-    absolute: `${base.directory}/README.md`,
-    type: "file",
-    ignored: false,
-  }
-  const setup = {
-    ...base,
-    mock: {
-      ...base.mock,
-      fileList: (path: string) => (path ? [] : [file]),
-      fileContent: () => ({ type: "text", content: "# Hello\n" }),
-    },
-  }
+  const setup = withReadme(scenario())
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -55,15 +41,7 @@ for (const signature of [true, false]) {
 
   test(`${look}: letters typed in the code editor stay in the file`, async ({ page }) => {
     await open(page, signature)
-    await page.locator('[data-component="prompt-input"]').click()
-    await page.keyboard.type("/codespace")
-    await expect(page.getByText("/codespace", { exact: true }).last()).toBeVisible()
-    await page.keyboard.press("Enter")
-    const editor = page.locator(signature ? "[data-vxs-code-editor]" : "[data-vector-codespace]")
-    await editor
-      .getByRole(signature ? "treeitem" : "button", { name: /README\.md/ })
-      .first()
-      .click()
+    const editor = await openEditor(page)
     await editor.locator(".view-line", { hasText: "Hello" }).click()
     await expect(editor.locator(".native-edit-context")).toBeFocused()
     await page.keyboard.press("End")
@@ -96,6 +74,15 @@ for (const signature of [true, false]) {
     // Long enough for a Find that was asked for to have opened.
     await page.waitForTimeout(500)
     await expect(find).toHaveCount(0)
+    // With the focus on the dialog and not in its field, a file viewer's own shortcut listens too.
+    await palette.evaluate((element: HTMLElement) => {
+      element.tabIndex = -1
+      element.focus()
+    })
+    await expect(palette).toBeFocused()
+    await page.keyboard.press("Control+f")
+    await page.waitForTimeout(500)
+    await expect(find).toHaveCount(0)
     await expect(chatSearch(page)).toHaveCount(0)
     await expect(palette).toBeVisible()
   })
@@ -113,6 +100,14 @@ for (const signature of [true, false]) {
     await expect(chatSearch(page)).toBeFocused()
   })
 }
+
+test("flag off: the Help menu covers nothing, so the chat's search still opens beside it", async ({ page }) => {
+  await open(page, false)
+  await page.getByRole("button", { name: /help/i }).first().click()
+  await expect(page.getByRole("dialog", { name: "Vector help" })).toBeVisible()
+  await page.keyboard.press("Control+f")
+  await expect(chatSearch(page)).toBeFocused()
+})
 
 test("flag on: neither search opens behind Edit repository, a dialog of the sidebar's own", async ({ page }) => {
   await open(page, true)
