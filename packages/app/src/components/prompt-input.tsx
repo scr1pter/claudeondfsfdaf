@@ -141,6 +141,7 @@ import type { Research } from "@vectordevai/schema/research"
 import { LocalStatusPill } from "@/features/local/status-pill"
 import { HostedBar, HostedRunButton, useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { useLocalStatus } from "@/features/local/use-local"
+import { replyText, usePlanQuestion } from "@/features/research/use-plan-question"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { ZdrBanner, ZdrChip } from "@/features/zdr/zdr-chip"
 import { readyNow, refusalOf } from "@/components/settings-v2/zdr-model"
@@ -316,6 +317,8 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       props.controls.session.id,
       (item) => !permission.autoResponds(item, sdk().directory),
     )
+  // The same box stays under a waiting research plan, and there a plain message is the plan's reply.
+  const plan = usePlanQuestion(() => props.controls.session.id)
   // The "/" and "@" list's id: the Signature editor names it in `aria-controls` while it is open.
   const popoverID = createUniqueId()
   const tabs = () => props.controls.session.tabs
@@ -1671,8 +1674,20 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       newSessionWorktree: () => props.newSessionWorktree,
       onNewSessionWorktreeReset: props.onNewSessionWorktreeReset,
       shouldQueue: props.shouldQueue,
-      queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking(),
-      onQueue: props.onQueue,
+      queueWhileBlocked: () => !!props.queueWhileBlocked?.() || asking() || plan.waiting(),
+      onQueue: (draft) => {
+        if (!plan.waiting() || !replyText(draft)) return props.onQueue?.(draft)
+        // Someone who may not answer the plan still has their message: it waits in the queue, and when that is full it
+        // goes back into this session's box, after anything typed there since.
+        const target = prompt.capture()
+        void plan.send(draft).then((sent) => {
+          if (sent || props.onQueue?.(draft) !== false) return
+          const text = replyText(draft)
+          const next = target.dirty() && text ? appendPromptText(target.current(), text) : undefined
+          target.set(next?.prompt ?? draft.prompt, next?.cursor ?? promptLength(draft.prompt))
+        })
+      },
+      plan,
       onAbort: props.onAbort,
       onSubmit: props.onSubmit,
       stopScope: settings.general.stopScope,
@@ -2175,7 +2190,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
               </div>
             }
             research={
-              <Show when={speed.researching()}>
+              // They set up the next question: none while a plan waits for its answer, and in a chat that has researched
+              // already, only once something is typed.
+              <Show when={speed.researching() && !plan.waiting() && (prompt.dirty() || !plan.researched())}>
                 <SignatureResearchChips
                   depth={researchDepth()}
                   scope={researchScope()}

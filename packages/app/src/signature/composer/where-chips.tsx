@@ -166,6 +166,7 @@ export function ProjectChip() {
           data-kind="blend"
           data-chip="project"
           data-action="prompt-project"
+          data-cc={row?.fit().project === "quiet" ? "" : undefined}
           aria-label={language.t("vxs.composer.project.aria", { name: name() })}
         >
           <span data-slot="label">{name()}</span>
@@ -235,6 +236,7 @@ export function ProjectPickerChip(props: {
           data-kind="blend"
           data-chip="project"
           data-action="prompt-project"
+          data-cc={row?.fit().project === "quiet" ? "" : undefined}
           aria-label={language.t("vxs.composer.project.aria", { name: name() })}
         >
           <span data-slot="label">{name()}</span>

@@ -3,6 +3,7 @@ import { createStore } from "solid-js/store"
 import { Dynamic } from "solid-js/web"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import type { FileSearchHandle } from "@vectordevai/session-ui/file"
+import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useFileComponent } from "@vectordevai/ui/context/file"
 import { cloneSelectedLineRange, previewSelectedLines } from "@vectordevai/session-ui/pierre/selection-bridge"
 import { createLineCommentController } from "@vectordevai/session-ui/line-comment-annotations"
@@ -173,6 +174,7 @@ function createScrollSync(input: { tab: () => string; view: ReturnType<typeof us
 
 export function FileTabContent(props: { tab: string }) {
   const file = useFile()
+  const dialog = useDialog()
   const comments = useComments()
   const language = useLanguage()
   const prompt = usePrompt()
@@ -345,6 +347,8 @@ export function FileTabContent(props: { tab: string }) {
       if (activeFileTab() !== props.tab) return
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
       if (event.key.toLowerCase() !== "f") return
+      // Under an open dialog or the tour the file cannot be reached, so neither can its Find.
+      if (dialog.active || document.querySelector('[aria-modal="true"]')) return
 
       event.preventDefault()
       event.stopPropagation()
