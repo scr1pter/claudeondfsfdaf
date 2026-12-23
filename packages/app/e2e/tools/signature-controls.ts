@@ -2504,7 +2504,8 @@ export type CheckInput = {
   listOnly?: boolean
   /** Controls used before, in another state or on another board, and where. They are listed, not used again. */
   before?: Map<string, string>
-  progress?: (text: string) => void
+  /** Called after every use. */
+  progress?: (done: number, all: number) => void
 }
 
 const LONG_LIST = 40
@@ -2624,7 +2625,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
             surroundings,
           )),
         }
-        if (++progress.done % 20 === 0) input.progress?.(`${progress.done} of ${progress.all} uses`)
+        input.progress?.(++progress.done, progress.all)
         return result
       })
       const next: typeof wave = []
@@ -3072,7 +3073,7 @@ async function main(argv: string[]) {
     depth: Number(values("--depth")[0] ?? 1),
     names: values("--name"),
     listOnly: argv.includes("--list"),
-    progress: (text: string) => console.error(text),
+    progress: (done: number, all: number) => done % 20 === 0 && console.error(`${done} of ${all} uses`),
   }
   if (!Number.isInteger(options.jobs) || options.jobs < 1 || !Number.isInteger(options.depth) || options.depth < 0)
     throw new Error("--jobs and --depth take whole numbers")

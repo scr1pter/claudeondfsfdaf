@@ -108,6 +108,15 @@ The dev server's address works too. Add `--list` to compare only (15 seconds), `
 
 The exit code is 0 when all is well, 1 when something is missing, extra, different or dead, 3 when only `NOT JUDGED` lines are left, 2 when it could not run or found nothing to check.
 
+**All boards at once**, split over machines. Each machine builds the same commit, serves it as above and runs its part; then one machine joins the parts:
+
+```sh
+bun e2e/tools/signature-controls-all.ts --shard 1/4 --url http://127.0.0.1:3219 --out "$OUT/part1"      # 2/4, 3/4, 4/4 elsewhere
+bun e2e/tools/signature-controls-all.ts --join "$OUT/part1" "$OUT/part2" "$OUT/part3" "$OUT/part4" --out "$OUT/joined"
+```
+
+`joined/report.md` has every fault once, with the states that show it, and names the states that nobody checked (then the exit code is 2). Lists are compared in every state; a control that another state of the board or Chat's own screen shows too is used once. The same command goes on where it stopped. After a change to the app, take a new folder.
+
 **A difference you want** goes in the board's states file, with its reason. It is then printed as wanted and no longer fails:
 
 ```ts

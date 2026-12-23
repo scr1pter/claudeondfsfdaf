@@ -185,8 +185,12 @@ async function main(argv: string[]) {
     const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "chrome", headless: true })
     return work(browser).finally(() => Promise.race([browser.close(), new Promise((done) => setTimeout(done, 5000))]))
   }
-  const check = async (board: string, state: State, before: Map<string, string>, listOnly = false) =>
-    inBrowser(async (browser) =>
+  const check = async (board: string, state: State, before: Map<string, string>, listOnly = false) => {
+    // A page or a browser can be gone for good without an error: a state that shows no sign of life is given up.
+    const stuck = Promise.withResolvers<never>()
+    const giveUp = () => stuck.reject(new Error("nothing happened for five minutes"))
+    const watch = { timer: setTimeout(giveUp, 5 * 60_000) }
+    const work = inBrowser(async (browser) =>
       checkControls({
         id: state.id,
         ...(await boardStages(browser, board, state, baseURL, out)),
@@ -196,13 +200,22 @@ async function main(argv: string[]) {
         depth,
         before,
         listOnly,
-        progress: (text) => console.error(`${state.id}: ${text}`),
+        progress: (count, all) => {
+          clearTimeout(watch.timer)
+          watch.timer = setTimeout(giveUp, 5 * 60_000)
+          if (count % 20 === 0) console.error(`${state.id}: ${count} of ${all} uses`)
+        },
       }),
     )
+    return Promise.race([work, stuck.promise]).finally(() => clearTimeout(watch.timer))
+  }
   // What Chat's own screen shows is used by the machine that has Chat; the others only need to know it.
   const chat = boards.find((board) => board.name === "Chat")?.list[0]
   const frame = new Map<string, string>()
-  if (chat && todo.some((board) => board.name !== "Chat")) await check("Chat", chat, frame, true)
+  if (chat && todo.some((board) => board.name !== "Chat")) {
+    const list = () => check("Chat", chat, frame, true)
+    await list().catch(list)
+  }
   const done: Done[] = []
   for (const board of todo) {
     const before = new Map(board.name === "Chat" ? [] : frame)
@@ -215,13 +228,23 @@ async function main(argv: string[]) {
         continue
       }
       const start = Date.now()
-      const known = new Set(before.keys())
-      const result = await check(board.name, state, before).then(
-        (report) => ({ report }),
-        (error) => ({ failed: String(error instanceof Error ? error.message : error).split("\n")[0]! }),
-      )
-      const used = Array.from(before).filter(([key]) => !known.has(key))
-      const item: Done = { id: state.id, minutes: (Date.now() - start) / 60_000, ...result, used }
+      // On a copy: a first try that fails halfway must not count its controls as used.
+      const attempt = async () => {
+        const seen = new Map(before)
+        const report = await check(board.name, state, seen)
+        return { report, seen }
+      }
+      const result = await attempt()
+        .catch(attempt)
+        .catch((error) => ({ failed: String(error instanceof Error ? error.message : error).split("\n")[0]! }))
+      const used = "seen" in result ? Array.from(result.seen).filter(([key]) => !before.has(key)) : []
+      for (const [key, place] of used) before.set(key, place)
+      const item: Done = {
+        id: state.id,
+        minutes: (Date.now() - start) / 60_000,
+        ...("seen" in result ? { report: result.report } : result),
+        used,
+      }
       writeFileSync(file, JSON.stringify(item))
       done.push(item)
       console.log(item.report ? printReport(item.report) : `${state.id}: could not run: ${item.failed}`)
