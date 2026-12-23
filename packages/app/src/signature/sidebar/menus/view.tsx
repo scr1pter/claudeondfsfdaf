@@ -17,7 +17,7 @@ import {
   VxsMenuSubTrigger,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { For, Show, type JSX } from "solid-js"
+import { createUniqueId, For, Show, type JSX } from "solid-js"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
 import { DiamondGlyph } from "../glyphs"
@@ -47,6 +47,7 @@ const legend: { mark: string; label: VxsKey; glyph: () => JSX.Element }[] = [
 export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTMLElement | undefined }) {
   const ctx = useFrameContext()
   const dialog = useDialog()
+  const legendId = createUniqueId()
   const name = (option: (typeof options)[number], value: string) => ctx.t(`vxs.tree.view.${option}.${value}` as VxsKey)
 
   return (
@@ -90,16 +91,19 @@ export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTM
         <VxsMenuItem onSelect={() => props.tree.markAllRead()}>{ctx.t("vxs.tree.view.read")}</VxsMenuItem>
         <VxsMenuSub>
           <VxsMenuSubTrigger>{ctx.t("vxs.tree.view.legend")}</VxsMenuSubTrigger>
-          <VxsMenuSubContent width={216} label={ctx.t("vxs.tree.view.legend")} data-vxs-sidebar-menu="legend">
+          <VxsMenuSubContent width={216} label={ctx.t("vxs.tree.view.legend")} data-vxs-sidebar-menu="legend" aria-describedby={legendId}>
+            {/* Its rows are no menu items, so a screen reader hears them as what describes the menu. */}
             <VxsMenuGroup>
               <VxsMenuHeading>{ctx.t("vxs.tree.view.legend.heading")}</VxsMenuHeading>
-              <For each={legend}>
-                {(item) => (
-                  <VxsMenuInfoRow icon={<span data-vxs-legend={item.mark}>{item.glyph()}</span>}>
-                    {ctx.t(item.label)}
-                  </VxsMenuInfoRow>
-                )}
-              </For>
+              <div id={legendId}>
+                <For each={legend}>
+                  {(item) => (
+                    <VxsMenuInfoRow icon={<span data-vxs-legend={item.mark}>{item.glyph()}</span>}>
+                      {ctx.t(item.label)}
+                    </VxsMenuInfoRow>
+                  )}
+                </For>
+              </div>
             </VxsMenuGroup>
           </VxsMenuSubContent>
         </VxsMenuSub>

@@ -1,5 +1,5 @@
 import { Tooltip as Kobalte } from "@kobalte/core/tooltip"
-import { createEffect, onCleanup, Show, splitProps, type ComponentProps, type JSX } from "solid-js"
+import { createEffect, createUniqueId, onCleanup, Show, splitProps, type ComponentProps, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 
 export type VxsTooltipProps = Omit<ComponentProps<typeof Kobalte>, "children"> & {
@@ -15,9 +15,13 @@ export type VxsTooltipProps = Omit<ComponentProps<typeof Kobalte>, "children"> &
 /**
  * Kobalte tooltip with a 300 ms open delay. It stays closed while the trigger's own menu is open
  * or the pointer has just pressed it (same suppression idea as the legacy tooltip, own component).
+ *
+ * Kobalte's trigger is the span around the control, which never has the focus itself. So a control reached with the
+ * keyboard opens the tooltip here, and the control, not the span, is what the tooltip describes.
  */
 export function VxsTooltip(props: VxsTooltipProps) {
   let ref: HTMLSpanElement | undefined
+  const id = createUniqueId()
   const [state, setState] = createStore({ open: false, block: false })
   const [local, rest] = splitProps(props, ["label", "keys", "inactive", "children"])
 
@@ -46,6 +50,17 @@ export function VxsTooltip(props: VxsTooltipProps) {
     onCleanup(() => obs.disconnect())
   })
 
+  createEffect(() => {
+    if (!state.open) return
+    const control = ref?.querySelector("button, a[href], input, select, textarea, [tabindex]")
+    if (!control) return
+    const before = control.getAttribute("aria-describedby")
+    control.setAttribute("aria-describedby", before ? `${before} ${id}` : id)
+    onCleanup(() =>
+      before ? control.setAttribute("aria-describedby", before) : control.removeAttribute("aria-describedby"),
+    )
+  })
+
   return (
     <Show when={!local.inactive} fallback={local.children}>
       <Kobalte
@@ -65,6 +80,11 @@ export function VxsTooltip(props: VxsTooltipProps) {
           ref={ref}
           as="span"
           data-component="vxs-tooltip-trigger"
+          aria-describedby={undefined}
+          onFocusIn={(event: FocusEvent) => {
+            if (state.block || !(event.target instanceof Element) || !event.target.matches(":focus-visible")) return
+            setState("open", true)
+          }}
           onPointerDownCapture={() => setState({ block: true, open: false })}
           onKeyDownCapture={(event: KeyboardEvent) => {
             if (event.key === "Enter" || event.key === " ") setState({ block: true, open: false })
@@ -73,12 +93,15 @@ export function VxsTooltip(props: VxsTooltipProps) {
             setState("open", false)
             sync()
           }}
-          onFocusOut={() => requestAnimationFrame(sync)}
+          onFocusOut={() => {
+            setState("open", false)
+            requestAnimationFrame(sync)
+          }}
         >
           {local.children}
         </Kobalte.Trigger>
         <Kobalte.Portal>
-          <Kobalte.Content data-component="vxs-tooltip" data-placement={props.placement}>
+          <Kobalte.Content id={id} data-component="vxs-tooltip" data-placement={props.placement}>
             <span data-slot="text">{local.label}</span>
             <Show when={local.keys}>
               <span data-slot="keys">{local.keys}</span>

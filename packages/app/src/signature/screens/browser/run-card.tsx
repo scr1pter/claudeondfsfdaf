@@ -9,6 +9,7 @@ import { Portal } from "solid-js/web"
 import { useSessionActions } from "@/components/session/session-actions"
 import { SessionMenu } from "../../header/session-menu"
 import { SessionUsage } from "../../header/usage"
+import { handFocus } from "../../frame/hand-focus"
 import type { BrowserController } from "./controller"
 import { runCard, setRunCard } from "./control-store"
 import { DoneGlyph, ExpandGlyph, MinusGlyph, NeedsGlyph, OrbitGlyph, PausedGlyph } from "./glyphs"
@@ -114,7 +115,9 @@ function Full(props: Parameters<typeof RunCardParts>[0]) {
           data-hover
           aria-label={t("vxs.browser.card.minimize")}
           title={t("vxs.browser.card.minimize.title")}
-          onClick={() => setRunCard(key, { minimized: true })}
+          onClick={() =>
+            handFocus(() => setRunCard(key, { minimized: true }), ['[data-vxs-part="card-pill"] button'])
+          }
         >
           <MinusGlyph />
         </button>
@@ -211,7 +214,12 @@ function Minimized(props: { browser: BrowserController }) {
         data-hover
         aria-label={t("vxs.browser.card.open")}
         title={t("vxs.browser.card.open")}
-        onClick={() => setRunCard(props.browser.sessionKey, { minimized: false, tab: "chat" })}
+        onClick={() =>
+          handFocus(
+            () => setRunCard(props.browser.sessionKey, { minimized: false, tab: "chat" }),
+            ['[data-vxs-part="card-header"] > [data-slot="tool"]'],
+          )
+        }
       >
         <ExpandGlyph size={14} />
       </button>

@@ -34,6 +34,8 @@
 </p>
 <input id="lead" aria-label="Find a row" aria-controls="rows" />
 <div id="rows"><button id="r0" tabindex="-1">Led alive</button><button id="r1" tabindex="-1">Led dead</button></div>
+<p><button onclick="this.remove(); show('gone')">Leaves</button> <button onclick="show('stays')">Stays</button></p>
+<button id="finder">Finder</button>
 <div id="out"></div>
 <script>
   const at = (id) => document.getElementById(id)
@@ -59,6 +61,20 @@
   at("lead").onkeydown = (event) => {
     if (event.key === "ArrowDown") at("lead").setAttribute("aria-activedescendant", `r${(row = Math.min(row + 1, 1))}`)
     if (event.key === "Enter") pick(row)
+  }
+  // Lights a row for the eye and says nothing of it to a screen reader.
+  at("finder").onclick = () => {
+    const box = document.createElement("div")
+    box.setAttribute("role", "dialog")
+    box.innerHTML = '<input id="quiet" aria-label="Quiet field" aria-controls="quiet-rows" /><div role="listbox" id="quiet-rows" aria-label="Quiet rows"><div role="option" id="q0">Quiet row</div></div>'
+    document.body.append(box)
+    at("quiet").focus()
+    at("quiet").onkeydown = (event) => {
+      if (event.key === "ArrowDown") at("q0").setAttribute("data-highlighted", "")
+      if (event.key === "Enter" && at("q0").hasAttribute("data-highlighted")) at("q0").click()
+      if (event.key === "Escape") { box.remove(); at("finder").focus() }
+    }
+    at("q0").onclick = () => show("quiet picked")
   }
   for (const opener of document.querySelectorAll(".opener"))
     opener.onclick = () => {

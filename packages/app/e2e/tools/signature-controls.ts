@@ -139,7 +139,7 @@ const isKnown = (effect: Effect, known: Known) =>
 export type Verdict = { verdict: "works" | "dead" | "unsure"; why: string }
 
 export type WantedControl = {
-  problem: "missing" | "extra" | "different" | "dead" | "unsure"
+  problem: "missing" | "extra" | "different" | "dead" | "focus" | "unsure"
   name: string
   /** Any role when left out. */
   role?: string
@@ -168,6 +168,8 @@ type Probe = {
   siblings(index: number): Key[]
   focus(index: number): boolean
   at(index: number): boolean
+  silent(index: number): boolean
+  nowhere(): boolean
   stop(index: number): boolean
   composite(index: number): { members: number; focused: boolean } | null
   enter(index: number): boolean
@@ -1469,7 +1471,22 @@ export function pageProbe() {
       if (now === element) return true
       const pointed = now.getAttribute("aria-activedescendant")
       if (pointed) return element.id === pointed
-      return element.hasAttribute("data-highlighted") && !!layerOf(element) && holds(layerOf(element)!, now)
+      const layer = layerOf(element)
+      if (!element.hasAttribute("data-highlighted") || !layer) return false
+      return holds(layer, now) || (!!layer.id && !!now.getAttribute("aria-controls")?.split(/\s+/).includes(layer.id))
+    },
+    // Lit for the eye, while the focus stays in a field that does not say so: a screen reader hears nothing.
+    silent: (index) => {
+      const now = active()
+      const field =
+        now instanceof HTMLInputElement ||
+        now instanceof HTMLTextAreaElement ||
+        (now instanceof HTMLElement && now.isContentEditable)
+      return field && now !== items[index]!.element && !now.getAttribute("aria-activedescendant")
+    },
+    nowhere: () => {
+      const now = active()
+      return !now || now === document.body || now === document.documentElement || !now.checkVisibility()
     },
     stop: (index) => (items[index]!.element as HTMLElement).tabIndex >= 0,
     composite: (index) => {
@@ -2018,7 +2035,15 @@ async function list(stage: Stage, region: Rect): Promise<Listing> {
 type How = "mouse" | "keyboard"
 type Use = { control: Listed; how: How; key?: string; decoy?: boolean; patience?: number; known: Known }
 type Outcome =
-  | { effects: Effect[]; opened: Control[]; errors: string[]; crashed: boolean; layerOutside: boolean; siblings: Key[] }
+  | {
+      effects: Effect[]
+      opened: Control[]
+      errors: string[]
+      crashed: boolean
+      layerOutside: boolean
+      siblings: Key[]
+      focus?: string
+    }
   | { blocked: string; sure: boolean }
 
 const requestText = (method: string, address: string) => {
@@ -2431,15 +2456,26 @@ async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
       index,
     )
     await rest(async () => {})
-    done(
-      await record(
-        page,
-        index,
-        () => (typed ? type() : page.keyboard.press(input.key ?? "Enter")),
-        patience,
-        input.known,
-      ),
+    const silent = await page.evaluate((input) => window.__controls!.silent(input), index)
+    const run = await record(
+      page,
+      index,
+      () => (typed ? type() : page.keyboard.press(input.key ?? "Enter")),
+      patience,
+      input.known,
     )
+    done(run)
+    if ("blocked" in outcome || input.decoy || run.crashed) return
+    // A page that was loaded anew starts on nothing, as every page does.
+    if (run.effects.some((item) => item.kind === "route" && item.text.startsWith("loads "))) return
+    const nowhere = () => page.evaluate(() => window.__controls!.nowhere()).catch(() => false)
+    // A closing menu can hold the focus while it fades, and hand it back after that.
+    const adrift = (await nowhere()) && (await page.waitForTimeout(500).then(nowhere))
+    const said = [
+      silent && "the arrow keys light it, but the field that keeps the focus does not say so (aria-activedescendant)",
+      adrift && "after its key was pressed the focus is on nothing, so the next Tab starts at the top of the window",
+    ].filter((item) => !!item)
+    if (said.length) outcome = { ...outcome, focus: said.join("; ") }
   })
   return outcome
 }
@@ -2454,7 +2490,7 @@ export function keysFor(role: string): string[] {
   return ["Enter", "Space"]
 }
 
-export type Result = Verdict & { control: Listed; how: How; effects: string[]; from?: string }
+export type Result = Verdict & { control: Listed; how: How; effects: string[]; from?: string; focus?: string }
 export type Problem = {
   problem: WantedControl["problem"]
   control: Control
@@ -2640,6 +2676,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
           why: item.why,
           effects: item.effects,
           from: item.from,
+          focus: item.focus,
         })
         if (item.how !== "mouse" || !item.opened.length) continue
         const opener = label(item.control)
@@ -2752,6 +2789,14 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       if (same) problems.push({ problem: verdict, control, how: "mouse and keyboard", why: bad[0]!.why + where })
       else for (const item of bad) problems.push({ problem: verdict, control, how: item.how, why: item.why + where })
     }
+  for (const item of results)
+    if (item.focus)
+      problems.push({
+        problem: "focus",
+        control: item.control,
+        how: "keyboard",
+        why: item.focus + (item.from ? ` (in what ${item.from} opens)` : ""),
+      })
   const wanted = input.wanted ?? []
   const used = new Set<WantedControl>()
   for (const problem of problems) {
@@ -2871,7 +2916,7 @@ async function settle(
   how: How,
   known: Known,
   surroundings: Map<string, Promise<boolean>>,
-): Promise<Verdict & { effects: string[]; opened: Control[]; moved: boolean; steps: Step[] }> {
+): Promise<Verdict & { effects: string[]; opened: Control[]; moved: boolean; steps: Step[]; focus?: string }> {
   const attempt = async (steps: Step[], key: string | undefined, patience?: number) => {
     const target = { ...control, steps }
     const outcome = await use(stage, { control: target, how, key, patience, known }).catch(
@@ -2930,6 +2975,7 @@ async function settle(
     moved: !("blocked" in run.outcome) && run.outcome.effects.some((item) => item.kind === "route"),
     opened: "blocked" in run.outcome || run.verdict.verdict !== "works" ? [] : run.outcome.opened,
     steps,
+    focus: "blocked" in run.outcome ? undefined : run.outcome.focus,
   })
   const steps: Step[] = control.layer ? control.steps : [...control.steps, { do: "escape", key: keyOf(control) }]
   const keys = how === "keyboard" ? keysFor(control.role) : [undefined]
@@ -2988,7 +3034,7 @@ export function printReport(report: Report, all = false) {
     const place = rect.width ? ` at ${Math.round(rect.x)},${Math.round(rect.y)}` : ""
     return `${label(problem.control)}${place}${problem.how ? `, ${problem.how}` : ""}: ${problem.why}`
   }
-  for (const kind of ["missing", "extra", "different", "dead", "unsure"] as const)
+  for (const kind of ["missing", "extra", "different", "dead", "focus", "unsure"] as const)
     for (const problem of report.problems.filter((item) => item.problem === kind && !item.wanted))
       lines.push(`  ${kind === "unsure" ? "NOT JUDGED" : kind.toUpperCase()}  ${row(problem)}`)
   const wanted = report.problems.filter((item) => item.wanted)

@@ -1,4 +1,4 @@
-import { Show, type JSX } from "solid-js"
+import { createMemo, Show, type JSX } from "solid-js"
 import type { QuestionRequest } from "@vectordevai/sdk/v2"
 import { useLanguage } from "@/context/language"
 import { useSync } from "@/context/sync"
@@ -66,24 +66,34 @@ export function SessionComposerRegion(props: {
     signature() && stickyMode(sync().data.message[controller.sessionID() ?? ""] ?? []) === "research"
   // The Signature work line always ends with what is happening: the retry notice, the computer line, "Researching", the
   // running helper's step, or "Thinking".
+  const phrase = () =>
+    controller.phrase() ??
+    (signature() && !computer()
+      ? researching()
+        ? language.t("vxs.research.working")
+        : (step() ?? language.t("ui.sessionTurn.status.thinking"))
+      : undefined)
+  const tasks = () => (researching() ? 0 : runningTasks())
   const status = () => (
     <SessionWorkingStatus
+      silent={signature()}
       working={controller.working}
       startedAt={controller.startedAt}
       tokens={controller.tokens}
       codium={controller.codium}
-      runningTasks={() => (researching() ? 0 : runningTasks())}
+      runningTasks={tasks}
       computer={computer}
-      phrase={() =>
-        controller.phrase() ??
-        (signature() && !computer()
-          ? researching()
-            ? language.t("vxs.research.working")
-            : (step() ?? language.t("ui.sessionTurn.status.thinking"))
-          : undefined)
-      }
+      phrase={phrase}
     />
   )
+  // What a screen reader hears of the work line: that it started, and each new count of tasks or thing it does.
+  const spoken = createMemo(() => {
+    if (!signature() || !controller.working()) return ""
+    const count = tasks()
+    return [count > 0 && `${count} running task${count === 1 ? "" : "s"}`, computer(), phrase()]
+      .filter(Boolean)
+      .join(" · ")
+  })
   // Signature keeps the box under a permission ask and a research plan, as the boards draw it; any other question still
   // takes its place.
   const planned = () => {
@@ -115,6 +125,22 @@ export function SessionComposerRegion(props: {
           "md:max-w-200 md:mx-auto 2xl:max-w-[1000px]": controller.centered(),
         }}
       >
+        <Show when={signature()}>
+          <div role="status" class="sr-only">
+            {spoken()}
+          </div>
+          {/* The turn stands still until a permission ask is answered. Its dock takes the focus only from someone who
+              is not writing, so it is said as well. */}
+          <div role="alert" class="sr-only">
+            <Show when={controller.state.permissionRequest()?.id} keyed>
+              <span>
+                {[language.t("notification.permission.title"), controller.state.permissionRequest()?.patterns.join(", ")]
+                  .filter(Boolean)
+                  .join(": ")}
+              </span>
+            </Show>
+          </div>
+        </Show>
         <Show when={signature()} fallback={status()}>
           <Show when={controller.working() && !planned()}>
             <SignatureWorkLine>{status()}</SignatureWorkLine>

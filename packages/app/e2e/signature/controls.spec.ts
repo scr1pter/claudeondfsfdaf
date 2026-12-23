@@ -134,6 +134,22 @@ test("rows led by a search field", async ({ browser }) => {
   expect(working(report)).toEqual(["Led alive, keyboard", "Led alive, mouse"])
 })
 
+test("a control that takes the focus away with it, and a list that does not say which row is active", async ({
+  browser,
+}) => {
+  const report = await checkControls({
+    id: "traps",
+    app: fileStage(browser, file("traps")),
+    region,
+    names: ["Leaves", "Stays", "Finder"],
+  })
+  const focus = report.problems.filter((item) => item.problem === "focus")
+  expect(focus.map((item) => item.control.name).sort()).toEqual(["Leaves", "Quiet row"])
+  expect(focus.find((item) => item.control.name === "Leaves")!.why).toContain("the focus is on nothing")
+  expect(focus.find((item) => item.control.name === "Quiet row")!.why).toContain("aria-activedescendant")
+  expect(exitCode([report])).toBe(1)
+})
+
 test("two menus with equal items, one of them dead", async ({ browser }) => {
   const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names: ["Menu "] })
   expect(report.results).toHaveLength(8)

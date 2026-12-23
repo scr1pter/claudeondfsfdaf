@@ -298,7 +298,7 @@ html[data-shell="signature"] [data-vxs-chips="project-head"] [data-slot="path"] 
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-chips="projects"] {
   display: flex;
   flex-direction: column;
-  max-height: 420px;
+  max-height: min(420px, var(--kb-popper-content-available-height, 420px));
   padding: 6px;
 }
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="search"] {

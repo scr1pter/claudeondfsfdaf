@@ -1,0 +1,175 @@
+// The Signature shell by keyboard and screen reader, where no single screen owns it (audit 3): a control that takes
+// itself away hands its focus on, a permission ask is said to someone who is writing, the work line is not read out
+// every second, menus stay inside a low window, tooltips open from the keyboard, the arrow keys walk past Browser, and
+// the status legend and a running turn's replies can be read.
+// Run: bunx playwright test e2e/signature/keyboard.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import browser from "../tools/signature-scenarios/browser"
+import composer from "../tools/signature-scenarios/composer"
+import panels from "../tools/signature-scenarios/panels"
+import tree from "../tools/signature-scenarios/sidebar"
+import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
+import { seedSignature } from "./flag"
+
+async function open(page: Page, setup: Scenario, input: { on?: boolean; sidebar?: object; height?: number } = {}) {
+  await page.setViewportSize({ width: 1520, height: input.height ?? 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: input.on ?? true,
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:shell.sidebar": JSON.stringify(input.sidebar ?? { mode: "expanded" }),
+    },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const pick = async (page: Page, pane: string) => {
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: pane }).click()
+  await expect(page.locator("[data-vxs-panels-menu]")).toHaveCount(0)
+}
+
+for (const collapsed of ["hidden", "rail"] as const)
+  test(`hiding the sidebar (${collapsed}) and showing it again keeps the keyboard on the toggle`, async ({ page }) => {
+    await open(page, tree(), { sidebar: { mode: "expanded", collapsed } })
+    await page.getByRole("button", { name: "Hide sidebar" }).focus()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("button", { name: "Show sidebar" })).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("button", { name: "Hide sidebar" })).toBeFocused()
+  })
+
+test("closing panel tabs moves the keyboard to the picked tab, and at the end to the Panels button", async ({
+  page,
+}) => {
+  await open(page, panels())
+  await pick(page, "Changes")
+  await pick(page, "Context")
+  const strip = page.locator('#review-panel [data-vxs-part="panel-strip"]')
+  await strip.getByRole("button", { name: "Close Context" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(strip.getByRole("tab", { name: "Changes" })).toBeFocused()
+  await strip.getByRole("button", { name: "Close the Changes tab" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-vxs-tool="panels"]')).toBeFocused()
+  await pick(page, "Context")
+  await strip.getByRole("button", { name: "Close panel" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-vxs-tool="panels"]')).toBeFocused()
+})
+
+test("the arrow keys walk the panel tabs past Browser, which Enter picks", async ({ page }) => {
+  await open(page, panels())
+  await pick(page, "Browser")
+  await pick(page, "Changes")
+  await pick(page, "Context")
+  const tab = (name: string) => page.locator('#review-panel [data-vxs-part="panel-strip"]').getByRole("tab", { name })
+  await tab("Changes").focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(tab("Browser")).toBeFocused()
+  await expect(tab("Browser")).toHaveAttribute("aria-selected", "false")
+  await page.keyboard.press("ArrowRight")
+  await expect(tab("Context")).toBeFocused()
+  await expect(tab("Context")).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.press("ArrowLeft")
+  await page.keyboard.press("Enter")
+  await expect(page.locator("#review-panel [data-vxs-browser]")).toBeVisible()
+})
+
+test("the chat card hands the keyboard over when it shrinks and when it opens again", async ({ page }) => {
+  await open(page, browser({ browser: "driving", tabs: false, stage: true }))
+  await pick(page, "Browser")
+  await page.locator("#review-panel [data-vxs-browser]").getByRole("button", { name: "Expand to full view" }).click()
+  await page.getByRole("button", { name: "Minimize chat" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("button", { name: "Open chat" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("button", { name: "Minimize chat" })).toBeFocused()
+})
+
+test("a permission ask is said to someone who has a draft, and does not take the focus", async ({ page }) => {
+  const setup = composer({ status: "busy", permission: true })
+  const asks = setup.mock.permissions as { sessionID: string }[]
+  const ask = asks.find((item) => item.sessionID === setup.sessionID)!
+  const events = setup.mock.events
+  const waiting = { open: false }
+  setup.mock.permissions = () => (waiting.open ? asks : asks.filter((item) => item !== ask))
+  setup.mock.events = () => [
+    ...(events?.() ?? []),
+    ...(waiting.open ? [{ directory: setup.directory, payload: { type: "permission.asked", properties: ask } }] : []),
+  ]
+  await open(page, setup)
+  const editor = page.locator('[data-vxs-composer="box"] [data-component="prompt-input"]')
+  await editor.click()
+  await page.keyboard.type("A draft")
+  const alert = page.locator('[data-component="session-composer-region"] > [role="alert"]')
+  await expect(alert).toHaveText("")
+  waiting.open = true
+  await expect(page.getByRole("region", { name: "Permission required" })).toBeVisible()
+  await expect(alert).toHaveText(/^Permission required: \S/)
+  await expect(editor).toBeFocused()
+})
+
+test("the work line is not a live region; what is said changes only with what happens", async ({ page }) => {
+  await open(page, composer({ status: "busy" }))
+  const line = page.locator('[data-vxs-composer="work"]')
+  await expect(line).toContainText("Double-checking 1 finding")
+  await expect(line.locator("[role=status], [aria-live]")).toHaveCount(0)
+  await expect(page.locator('[data-component="session-composer-region"] > [role="status"]')).toHaveText(
+    "1 running task · Double-checking 1 finding",
+  )
+})
+
+test("the replies of a turn that runs can be read by a screen reader", async ({ page }) => {
+  await open(page, composer({ status: "busy" }))
+  await expect(page.locator('[data-slot="session-turn-assistant-content"]').first()).toBeAttached()
+  await expect(page.locator('[data-slot="session-turn-assistant-content"][aria-hidden="true"]')).toHaveCount(0)
+})
+
+test("a menu longer than a low window scrolls inside it", async ({ page }) => {
+  await open(page, composer({}), { height: 260 })
+  const chip = page.locator('[data-component="vxs-chip-row"] [data-action="prompt-mode"]')
+  await chip.focus()
+  await page.keyboard.press("Enter")
+  const menu = page.getByRole("menu", { name: "Mode", exact: true })
+  await expect(menu).toBeVisible()
+  await page.keyboard.press("End")
+  const last = menu.getByRole("menuitemradio", { name: /^Full access/ })
+  await expect(last).toBeFocused()
+  // The last 2 px are the row's own padding: the browser scrolls to the row, not to the menu's edge.
+  await expect(last).toBeInViewport({ ratio: 0.95 })
+  const box = (await menu.boundingBox())!
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.y + box.height).toBeLessThanOrEqual(260)
+})
+
+test("a composer tooltip opens when the keyboard reaches its button, and describes the button", async ({ page }) => {
+  await open(page, composer({}))
+  const attach = page.locator('[data-action="prompt-attach"]')
+  // After a key, a focus counts as the keyboard's.
+  await page.keyboard.press("Tab")
+  await attach.focus()
+  await expect(attach).toBeFocused()
+  const tip = page.locator('[data-component="vxs-tooltip"]')
+  await expect(tip).toBeVisible()
+  await expect(attach).toHaveAttribute("aria-describedby", (await tip.getAttribute("id"))!)
+  await page.keyboard.press("Escape")
+  await expect(tip).toHaveCount(0)
+  await expect(attach).not.toHaveAttribute("aria-describedby")
+  await expect(attach).toBeFocused()
+})
+
+test("the status legend describes its menu, which takes the focus", async ({ page }) => {
+  await open(page, tree())
+  await page.locator('[data-component="vxs-tree-view"]').first().focus()
+  await page.keyboard.press("Enter")
+  const row = page.getByRole("menuitem", { name: "Status legend" })
+  await row.focus()
+  await page.keyboard.press("ArrowRight")
+  const legend = page.locator('[data-vxs-sidebar-menu="legend"]')
+  await expect(legend).toBeFocused()
+  await expect(legend).toHaveAccessibleDescription(/Running.*Needs you.*Failed.*Unread/s)
+})

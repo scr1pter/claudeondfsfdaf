@@ -14,6 +14,7 @@ import { formatKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
+import { handFocus } from "../frame/hand-focus"
 import { PaneBadge, PaneGlyph, PanelsMenuContent, usePanelsMenu, useSidePanelState } from "../header/panels-button"
 import { changesReader } from "../panels/changes-reader"
 import type { PanelContext } from "../registry/context"
@@ -65,6 +66,13 @@ function CloseGlyph(props: { kind: PanelStripKind; size: 14 | 16 }) {
   )
 }
 
+// Where the keyboard goes when a tab or the whole panel is closed: the tab that is now picked, or the way back in.
+const AFTER_CLOSE = [
+  '#review-panel [role="tab"][aria-selected="true"]',
+  '[data-vxs-tool="panels"]',
+  '[data-component="prompt-input"]',
+]
+
 function Chip(props: {
   kind: PanelStripKind
   selected: boolean
@@ -73,6 +81,8 @@ function Chip(props: {
   file?: boolean
   /** The chip of what is on screen beside the selected pane: the Changes reader's file. */
   current?: boolean
+  /** Its pane draws its own tabs in this strip's place. */
+  ownStrip?: boolean
   onPick(): void
   onClose(): void
   children: JSX.Element
@@ -87,6 +97,7 @@ function Chip(props: {
         tabIndex={props.selected ? 0 : -1}
         title={props.title}
         data-slot="tab"
+        data-own-strip={props.ownStrip ? "" : undefined}
         onClick={props.onPick}
         onAuxClick={(event) => {
           if (event.button !== 1) return
@@ -96,7 +107,7 @@ function Chip(props: {
       >
         {props.children}
       </button>
-      <button type="button" data-slot="close" aria-label={props.closeLabel} title={props.closeLabel} onClick={props.onClose}>
+      <button type="button" data-slot="close" aria-label={props.closeLabel} title={props.closeLabel} onClick={() => handFocus(props.onClose, AFTER_CLOSE)}>
         <CloseGlyph kind={props.kind} size={14} />
       </button>
       <Show when={props.selected}>
@@ -207,6 +218,9 @@ export function SignaturePanelStrip(props: {
     if (!next) return
     event.preventDefault()
     next.focus()
+    // The Browser pane draws its own tabs in this strip's place, so walking onto it would take the strip away from
+    // under the keyboard. Enter or Space picks it.
+    if (next.dataset.ownStrip !== undefined) return
     roving = true
     next.click()
     roving = false
@@ -227,6 +241,7 @@ export function SignaturePanelStrip(props: {
               kind={kind()}
               selected={props.active === panel.id}
               title={title(panel)}
+              ownStrip={panel.id === "preview"}
               closeLabel={closeLabel(panel)}
               onPick={() => {
                 // A click on Changes while its reader is open goes back to the list.
@@ -292,7 +307,7 @@ export function SignaturePanelStrip(props: {
             type="button"
             aria-label={language.t("vxs.panels.close")}
             title={`${language.t("vxs.panels.close")}  Esc`}
-            onClick={props.onClosePanel}
+            onClick={() => handFocus(props.onClosePanel, AFTER_CLOSE)}
           >
             <CloseGlyph kind={kind()} size={16} />
           </button>
