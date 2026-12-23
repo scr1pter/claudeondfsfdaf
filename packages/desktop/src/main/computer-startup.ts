@@ -1238,6 +1238,13 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       if (elevation.value === undefined && (platform !== "win32" || deps.elevated)) learn(await checkElevated())
       alive()
+      // Asked for by the person's Check again or an open setup, never by a read of the status. A task keeps its own
+      // Resume, and no helper starts before consent, against the company's policy or as administrator. A helper that
+      // does not start is what the view then says.
+      const { prefs, policy } = settings.get()
+      if (!controller.state().holder && prefs.consentedAt && policy.enabled && elevation.value === false)
+        await controller.recover().catch(() => {})
+      alive()
       return permissions.recheck().then(observed)
     },
     takeSetup() {

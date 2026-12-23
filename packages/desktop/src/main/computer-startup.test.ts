@@ -373,6 +373,7 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     const probe: { slow: boolean; elevated: boolean | undefined } = { slow: false, elevated: false }
     const requests: { op: string; action?: string }[] = []
     const launches = { fail: 0, tried: 0 }
+    const ended: { crash: () => void } = { crash: () => {} }
     const fakes: ReturnType<typeof createFakeHelper>[] = []
     const spawn = (): HelperChannel => {
       launches.tried++
@@ -391,6 +392,9 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
         },
       )
       fakes.push(fake)
+      ended.crash = () => {
+        for (const cb of [...exits]) cb({ code: 1 })
+      }
       return {
         write(bytes) {
           requests.push(JSON.parse(Buffer.from(bytes).subarray(4).toString("utf8")))
@@ -440,6 +444,8 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       probe,
       launches,
       fakes,
+      /** The process ends by itself, as from Task Manager. */
+      crash: () => ended.crash(),
       get fake() {
         return fakes.at(-1)!
       },
@@ -626,6 +632,49 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     expect(f.fakes).toHaveLength(1)
     expect(await runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
     expect(f.fakes).toHaveLength(2)
+  })
+
+  test("after a crash ended the task, Check again starts a fresh helper, and nothing else does", async () => {
+    for (const way of ["recheck", "check"] as const)
+      await holding({}, async (f) => {
+        const { service } = f.runtime
+        f.crash()
+        await settled(() => !service.state().holder)
+        await service.status()
+        await service.permissions()
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expect(await service.status()).toMatchObject({ available: false, reason: "helper_missing" })
+        await expect(service.apps()).rejects.toThrow()
+        if (way === "recheck") await service.recheck()
+        await service.inputSetup!("start")
+        f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+        expect(await service.status()).toMatchObject({ available: true })
+        expect(service.state().holder).toBeUndefined()
+        expect(f.requests.filter((item) => item.op === "session.begin")).toHaveLength(0)
+      })
+  })
+
+  test("Check again never replaces the helper of a task", async () => {
+    await holding({}, async (f) => {
+      await f.runtime.service.command("takeover")
+      f.fake.control({ type: "broken" })
+      await settled(() => f.runtime.service.state().problem === "helper_restart")
+      const tried = f.launches.tried
+      await f.runtime.service.recheck()
+      expect(f.launches.tried).toBe(tried)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    })
+  })
+
+  test("Check again stays within the helper's restarts a minute", async () => {
+    await holding({}, async (f) => {
+      f.crash()
+      await settled(() => !f.runtime.service.state().holder)
+      f.launches.fail = 100
+      const tried = f.launches.tried
+      for (let i = 0; i < 10; i++) await f.runtime.service.recheck()
+      expect(f.launches.tried - tried).toBeLessThanOrEqual(3)
+    })
   })
 
   test("a broken listener needs a fresh helper, while any other lost check needs only the check", async () => {

@@ -594,6 +594,7 @@ function NewAppLayout(props: ParentProps) {
       <ServerScopedProviders>
         <NewLayout>{props.children}</NewLayout>
         <LaunchReadyProbe />
+        <ComputerSetupRequests />
       </ServerScopedProviders>
     </SelectedServerProviders>
   )
@@ -635,6 +636,8 @@ function ComputerMotionMirror() {
 }
 
 // A banner button or a notification opens its fix in Vector's own window; a run it belongs to waits for the person.
+// It stands with the layout: a dialog lives under whoever opens it, and the pages of Settings need the router, the
+// commands and the server's contexts.
 function ComputerSetupRequests() {
   const computer = usePlatform().computer
   if (!computer?.supported) return null
@@ -880,7 +883,6 @@ export function AppInterface(props: {
           <SignatureStores />
           <LaunchSettingsMirror />
           <ComputerMotionMirror />
-          <ComputerSetupRequests />
           <ConnectionGate disableHealthCheck={props.disableHealthCheck}>
             <Show when={useSettings().general.newLayoutDesigns().toString()} keyed>
               <Dynamic
