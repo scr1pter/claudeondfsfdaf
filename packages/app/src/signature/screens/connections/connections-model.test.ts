@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test"
 import type { Connect } from "@vectordevai/schema/connect"
 import { memberRows } from "@/features/connect/connect-model"
 import { signature, type VxsKey } from "../../i18n"
-import { placeCounts, toolRows, visibleRows, type Sources, type Translate } from "./connections-model"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
+import { placeCounts, refusal, toolRows, visibleRows, type Sources, type Translate } from "./connections-model"
 
 const t: Translate = (key: VxsKey, params = {}) =>
   signature[key].replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params[name] ?? `{{${name}}}`))
@@ -301,8 +302,8 @@ describe("Vector Local", () => {
       { name: "filesystem", status: "connected" as const, type: "local" as const },
       {
         name: "docs",
-        status: "failed" as const,
-        error: "Off in Vector Local: Vector Local blocks this service unless you list its host or allow it.",
+        status: "needs_auth" as const,
+        refused: "Vector Local blocks this service unless you list its host or allow it.",
         type: "remote" as const,
       },
     ],
@@ -335,6 +336,23 @@ describe("Vector Local", () => {
       ["why", "allow"],
       ["why", "allow"],
     ])
+  })
+
+  test("a remote server is refused by its host, whatever it said before Vector Local was switched on", () => {
+    const policy = { ...LocalPolicy.OFF, enabled: true }
+    const at = (url: string, patch: Partial<Parameters<typeof refusal>[1]> = {}) =>
+      refusal(policy, { status: "needs_auth", type: "remote", url, ...patch })
+    const why = "Vector Local blocks this service unless you list its host or allow it."
+    expect(at("https://mcp.example.com/sse")).toBe(why)
+    expect(at("https://mcp.example.com/sse", { status: "disabled" })).toBe(why)
+    expect(at("http://127.0.0.1:9911/mcp")).toBeUndefined()
+    // It may have been let through once, and the engine's own no needs no address.
+    expect(at("https://mcp.example.com/sse", { status: "connected" })).toBeUndefined()
+    expect(at("", { status: "failed", error: "Off in Vector Local: not here" })).toBe("not here")
+    expect(at("https://mcp.example.com/sse", { type: "local" })).toBeUndefined()
+    expect(
+      refusal(LocalPolicy.OFF, { status: "failed", type: "remote", error: "Off in Vector Local: not here" }),
+    ).toBeUndefined()
   })
 
   test("a remote server the engine let through keeps its sign-in and its switch", () => {

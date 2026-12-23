@@ -15,6 +15,8 @@ type DialogProps = {
   open: boolean
   onClose: () => void
   repository: RepositoryTools
+  /** Why Vector Local keeps a plugin's server off; undefined for one that may run. */
+  refused: (server: string) => string | undefined
   /** Takes the focus once the dialog has left the page. */
   restore: () => HTMLElement | undefined
   t: Translate
@@ -70,6 +72,7 @@ function PluginsBody(props: DialogProps) {
                     <Card
                       plugin={plugin}
                       repository={props.repository}
+                      refused={props.refused}
                       removing={removing() === plugin.id}
                       onRemoving={(on) => setRemoving(on ? plugin.id : undefined)}
                       t={props.t}
@@ -87,6 +90,7 @@ function PluginsBody(props: DialogProps) {
 }
 
 function Card(props: {
+  refused: DialogProps["refused"]
   plugin: PluginDef
   repository: RepositoryTools
   removing: boolean
@@ -103,7 +107,8 @@ function Card(props: {
   const start = () => {
     if (!plugins.add.isPending) plugins.startConnect(props.plugin)
   }
-  const asks = () => status() === "needs_auth" || status() === "needs_client_registration"
+  const refused = () => (status() ? props.refused(server()) : undefined)
+  const asks = () => !refused() && (status() === "needs_auth" || status() === "needs_client_registration")
   const Remove = () => (
     <RemoveButton
       name={props.plugin.name}
@@ -189,12 +194,14 @@ function Card(props: {
               </Show>
               <Show when={!asks()}>
                 <Remove />
-                <VxsSwitch
-                  ariaLabel={props.t("vxs.connections.switch", { name: props.plugin.name })}
-                  checked={status() === "connected"}
-                  readOnly={props.repository.switching(server())}
-                  onChange={(on: boolean) => props.repository.turn(server(), on)}
-                />
+                <Show when={!refused()}>
+                  <VxsSwitch
+                    ariaLabel={props.t("vxs.connections.switch", { name: props.plugin.name })}
+                    checked={status() === "connected"}
+                    readOnly={props.repository.switching(server())}
+                    onChange={(on: boolean) => props.repository.turn(server(), on)}
+                  />
+                </Show>
               </Show>
             </Show>
           </Show>
@@ -210,13 +217,27 @@ function Card(props: {
           </div>
         )}
       </Show>
-      <Show when={status()}>
-        {(value) => (
-          <Status
-            tone={value() === "connected" ? "ready" : value() === "failed" ? "failed" : value() === "disabled" ? "quiet" : "needs"}
-          >
-            {value() === "disabled" ? props.t("vxs.connections.state.turnedOff") : statusWord(value(), props.t)}
-          </Status>
+      <Show
+        when={refused()}
+        fallback={
+          <Show when={status()}>
+            {(value) => (
+              <Status
+                tone={value() === "connected" ? "ready" : value() === "failed" ? "failed" : value() === "disabled" ? "quiet" : "needs"}
+              >
+                {value() === "disabled" ? props.t("vxs.connections.state.turnedOff") : statusWord(value(), props.t)}
+              </Status>
+            )}
+          </Show>
+        }
+      >
+        {(why) => (
+          <>
+            <Status tone="quiet">{props.t("vxs.connections.local.source")}</Status>
+            <div data-part="reason" data-quiet="">
+              {why()}
+            </div>
+          </>
         )}
       </Show>
       {/* A plugin that waits for a sign-in shows Authorize alone; pointing at its card, or Tab, brings up its Remove. */}
@@ -225,7 +246,7 @@ function Card(props: {
           <Remove />
         </div>
       </Show>
-      <Show when={plugins.statusError(props.plugin)}>{(text) => <div data-part="reason">{text()}</div>}</Show>
+      <Show when={!refused() && plugins.statusError(props.plugin)}>{(text) => <div data-part="reason">{text()}</div>}</Show>
       <Show when={form()}>
         {(auth) => (
           <form id={formID} onSubmit={(event) => plugins.submitToken(props.plugin, event)}>

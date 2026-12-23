@@ -56,7 +56,8 @@ export function useMcpAdd() {
   }))
 }
 
-export function useMcpToggle() {
+/** `failed` takes over saying what went wrong, for a caller that knows whether anyone still waits for the answer. */
+export function useMcpToggle(failed?: (error: unknown) => void) {
   const sync = useSync()
   const language = useLanguage()
   const server = useServer()
@@ -83,12 +84,14 @@ export function useMcpToggle() {
         ask: (url, state) => askMcpSignIn(dialog, { name, url, state }, from),
       })
     },
-    onError: (error) =>
+    onError: (error) => {
+      if (failed) return failed(error)
       showToast({
         variant: "error",
         title: language.t("common.requestFailed"),
         description: error instanceof Error ? error.message : String(error),
-      }),
+      })
+    },
   }))
 }
 

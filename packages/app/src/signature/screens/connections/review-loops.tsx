@@ -23,8 +23,10 @@ export function ReviewLoops(props: {
   t: Translate
 }) {
   const state = () => props.tools.state
+  // A change is being saved, or the engine is starting again after one: nothing can be changed until it is back.
+  const waiting = () => state().saving || !props.tools.loaded()
   const pick = (field: "before_commit" | "after_run" | "max_rounds" | "max_cost_usd", value: string) => {
-    if (state()[field] === value) return
+    if (waiting() || state()[field] === value) return
     props.tools.setState(field, value)
     props.tools.save()
   }
@@ -36,7 +38,7 @@ export function ReviewLoops(props: {
         title={props.t("vxs.connections.loops.before")}
         text={props.t("vxs.connections.loops.before.text")}
         value={state().before_commit}
-        saving={state().saving}
+        waiting={waiting()}
         options={[
           { id: "off", label: props.t("vxs.connections.loops.off") },
           { id: "offer", label: props.t("vxs.connections.loops.offer") },
@@ -49,7 +51,7 @@ export function ReviewLoops(props: {
         title={props.t("vxs.connections.loops.after")}
         text={props.t("vxs.connections.loops.after.text")}
         value={state().after_run}
-        saving={state().saving}
+        waiting={waiting()}
         options={[
           { id: "off", label: props.t("vxs.connections.loops.off") },
           { id: "report", label: props.t("vxs.connections.loops.report") },
@@ -69,7 +71,7 @@ export function ReviewLoops(props: {
           state().after_run === "report" ? "vxs.connections.loops.rounds.report" : "vxs.connections.loops.rounds.text",
         )}
         value={state().max_rounds}
-        saving={state().saving}
+        waiting={waiting()}
         disabled={state().after_run === "off"}
         tip={state().after_run === "off" ? props.t("vxs.connections.loops.rounds.off") : undefined}
         options={["1", "2", "3"].map((value) => ({ id: value, label: value }))}
@@ -89,7 +91,7 @@ export function ReviewLoops(props: {
               autocomplete="off"
               aria-label={props.t("vxs.connections.loops.cap.label")}
               value={state().max_cost_usd}
-              readOnly={state().saving}
+              readOnly={waiting()}
               onChange={(event) => pick("max_cost_usd", event.currentTarget.value.trim())}
             />
           </span>
@@ -113,8 +115,8 @@ function Loop(props: {
   text: string
   value: string
   options: Option[]
-  /** A change is being saved: the menu stays shut until it is, and its button keeps the focus. */
-  saving: boolean
+  /** The menu stays shut while this is true, and its button keeps the focus. */
+  waiting: boolean
   disabled?: boolean
   tip?: string
   onPick: (value: string) => void
@@ -135,14 +137,14 @@ function Loop(props: {
           gutter={4}
           modal={false}
           open={open()}
-          onOpenChange={(next) => setOpen(next && !props.saving)}
+          onOpenChange={(next) => setOpen(next && !props.waiting)}
         >
           <VxsMenuTrigger
             type="button"
             data-part="select"
             data-h=""
             disabled={props.disabled}
-            aria-disabled={props.saving ? "true" : undefined}
+            aria-disabled={props.waiting ? "true" : undefined}
             aria-label={props.t("vxs.connections.loops.value", { title: props.title, value: label() })}
           >
             <span>{label()}</span>
@@ -203,7 +205,7 @@ export function ReviewRuns(props: {
                           data-kind="secondary"
                           data-h=""
                           disabled={!!guidance()}
-                          aria-disabled={props.tools.state.acting ? "true" : undefined}
+                          aria-disabled={props.tools.state.acting || !props.tools.loaded() ? "true" : undefined}
                           title={guidance()}
                           onClick={() => props.onFix(run, action)}
                         >
@@ -220,6 +222,7 @@ export function ReviewRuns(props: {
                       data-ct="button"
                       data-kind="ghost"
                       data-h=""
+                      aria-disabled={props.tools.loaded() ? undefined : "true"}
                       onClick={() => props.tools.cancel(run)}
                     >
                       {props.t("vxs.connections.runs.cancel")}
