@@ -1,12 +1,16 @@
-# U46: iOS Simulator pane
+# iOS Simulator pane (U46)
 
-Board `canvas/Simulator.dc.html` (pane 531-836, data 838-1253). Spec `specs/4-places.md` 1.4, 3, 6.4. `app/`, `desktop/`, `engine/`, `session-ui/`, `schema/`, `core/` mean `packages/<name>/`.
+Board `canvas/Simulator.dc.html` (pane 531-836, data 838-1253). Spec `specs/4-places.md` 1.4, 3, 6.4. `app/`, `desktop/`, `engine/`, `session-ui/`, `schema/`, `core/` mean `packages/<name>/`. A path that is not on `redesign` yet is NEW.
 
-**Read first:** the planning Mac has no Xcode, `simctl` or `xcodebuild`, so nothing here was run. Claims marked (P) must be proved by U46A on a macOS CI runner.
+**Read first:** the planning Mac has no Xcode, `simctl` or `xcodebuild`, so nothing here was run. Claims marked (P) must be proved by U46B.1 on a macOS CI runner.
+
+- **Claim** U46A (pane), U46B (desktop), U46C (engine tool), or one step (section 6). Panes, permissions and file order: [shared.md](shared.md).
+- **By Dec 28:** U46A.1 to U46A.5, U46B.1 to U46B.4 and U46C.1 in the small form of section 10: it boots, builds, shows and logs. **After Jan 1:** touch (U46B.5, U46C.2), unless U46B.1 proves it early.
+- **Check:** `bun e2e/tools/signature-run.ts Simulator --state state=driving --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
 
 ## 1. What the person sees and does
 
-They open the pane from Panels, ⌥⌘5, ⌘K or `/simulator`, pick a device and app, press Build and run, then tap, drag and type on the picture. The toolbar rotates, goes Home and adds a screenshot to the chat; a drawer shows logs. Vector asks once before it uses the simulator, then the pane shows each step. Touching the picture takes control back.
+They open the pane from Panels, ⌥⌘5, ⌘K or `/simulator`, pick a device and app, press Build and run, then tap, drag and type on the picture. The toolbar rotates, goes Home and adds a screenshot to the chat; a drawer shows logs. Vector asks once before it uses the simulator, then the pane shows each step. Touching the picture takes control back. When Vector itself starts using the simulator, the pane opens by the rule in [shared.md](shared.md) 3; otherwise only the chat row and the permission dock show.
 
 ## 2. What exists today
 
@@ -15,7 +19,7 @@ Only strings exist for this feature. Reuse:
 | Need | Exists |
 |---|---|
 | Pane, glyph (may be a reactive function), shortcut | `definePanel` in `app/src/signature/registry/panels.ts`; example `panels/preview.panel.tsx` |
-| Opening a pane | `pick` in `signature/header/panels-button.tsx` (`useSessionLayout`) |
+| Opening a pane | `openPanel` and `onCommand`, from U07C |
 | Commands | `defineCommand` in `signature/registry/commands.ts` |
 | Icons `device-phone`, `rotate`, `home-button`, `camera` | `ui/src/signature/icons.ts` |
 | Permission dock, and the region that picks it (only `bash` today) | `SignatureCommandDock` in `signature/composer/docks.tsx`; `SessionComposerRegion` in `app/src/pages/session/composer/session-composer-region.tsx` |
@@ -47,6 +51,17 @@ Main is the desktop process; its `Snapshot` (4.3) feeds the pane. Rows and docks
 | `logs=true` | drawer open, kept per workspace | app |
 
 First match wins: permission, building, failed, off, noapp, driving, control, idle. The caption percentage is `round(72 × scale)`. With an app open and no lease, show the picture and no bar.
+
+**Drawn words and controls**
+
+| Where | Words and behaviour |
+|---|---|
+| Chat row | "Tapping “Done”" while driving; "Vector is paused" in control; "Stopped by you"; "Build failed · 2 errors" |
+| Waiting bar | "Vector is waiting for you · Use the iOS Simulator?" with **Review**, which moves focus to the permission dock in the chat |
+| Log drawer | "No logs yet"; "No logs match" |
+| Manage simulators… (device menu) | opens Xcode; if that fails, the caption says "Add an iOS simulator in Xcode's settings." |
+| Rotate ⌘→, Home ⇧⌘H | the keys work only while the pane has focus |
+| Build and run | drawn with ⌘R, which is the app's Reload: leave the key out of the tooltip and mask it. The pane never binds it |
 
 No board draws these. Use the board's centred message and caption; add no control.
 
@@ -134,7 +149,7 @@ export function startSimulatorBridge(service: Service): Promise<{ url: string; t
 - **Targets.** Read files only, 4 folders deep: `.xcworkspace`, `.xcodeproj`, their schemes, and an iOS application in the project file. Skip dependency folders and links leaving the project. `xcodebuild -list` can resolve packages, so do not use it. A `web` target ("Phone web app") exists only when Browser already has a localhost address; running it opens the device's Safari.
 - **Build.** `xcodebuild` with workspace or project, scheme, Debug, `-destination "platform=iOS Simulator,id=…"`, `-derivedDataPath`, `-resultBundlePath`; an argument array, own process group. Private data: `<userData>/simulator/derived/<path hash>`, removed after 14 unused days. Find the app with `-showBuildSettings -json`. Errors: `xcresulttool get build-results` (P), else `error:` lines. Cancel interrupts the group and kills it after 5 s. One build at a time.
 - **Logs.** `simctl spawn <udid> log stream --style ndjson` for the app; keep 2,000 lines.
-- **Runner.** Swift project in `desktop/resources/simulator-runner/`. Copy to `<userData>/simulator/runner/<Xcode build>`, `build-for-testing` once, `test-without-building` per device. It dials out to a loopback socket in main with a one-time token (`TEST_RUNNER_…` variables), so nothing listens in the simulator. Length-prefixed JSON, 8 MiB. Test failures return as errors. 15 s a step; one restart, then `touch: "failed"`. Tap by absolute coordinate (P); add system alerts to the tree.
+- **Runner.** Swift project in `desktop/resources/simulator-runner/`. Copy to `<userData>/simulator/runner/<Xcode build>`, `build-for-testing` once, `test-without-building` per device. It dials out to a loopback socket in main with a one-time secret, in a variable such as `TEST_RUNNER_VECTOR_NONCE`: the clean child environment drops every name ending in _TOKEN, _KEY, _SECRET or _PASSWORD on GitHub Actions. So nothing listens in the simulator. Length-prefixed JSON, 8 MiB. Test failures return as errors. 15 s a step; one restart, then `touch: "failed"`. Tap by absolute coordinate (P); add system alerts to the tree.
 
 ### 4.5 Renderer: `window.api.simulator`
 
@@ -169,15 +184,15 @@ On quit, within `stopSidecars`: cancel the build, stop logs and runner, shut dow
 
 ## 5. Safety
 
-- **Driving:** ask `simulator`, pattern and always `["use"]`; default `ask` in `engine/src/agent/agent.ts`, `deny` in plan mode. "Allow once" lasts for the session, in engine memory. "Allow always" is the usual saved rule. Full access may answer. `list` and `close` do not ask.
-- **Building runs the project's code on this Mac**, which that dock does not say. The agent's `run` therefore also asks `bash` with the exact `xcodebuild` line, in today's command dock; with the shell sandbox on it also asks `unsandboxed_shell`. The person's click on Build and run is their yes. Opening the pane, `/simulator` (which only starts the last device) and discovery never build.
+- **Driving:** ask `simulator` (an ordinary ask, not the Hands gate), pattern and always `["use"]`; default `ask` in `engine/src/agent/agent.ts`, `deny` in plan mode. "Allow once" lasts for the session, in engine memory. "Allow always" is the usual saved rule. Full access may answer. `list` and `close` do not ask.
+- **Building runs the project's code on this Mac**, which that dock does not say. `bash` would not ask, because its default is allow. The agent's `run` therefore asks a permission of its own, `simulator_build`, with the exact `xcodebuild` line as the pattern: `ask` in the defaults, `deny` in plan mode, shown in the command dock (which picks only `bash` today) with the line "A build runs this project's own scripts on your Mac." An approval of `simulator` never covers it. No extra trust check: this ask comes before every new build line, in trusted folders too. With the shell sandbox on it also asks `unsandboxed_shell`. The person's click on Build and run is their yes. Opening the pane, `/simulator` (which only starts the last device) and discovery never build.
 - Never skip Xcode's plug-in or macro checks; say "Open this project in Xcode once to approve its plug-ins."
 - **Vector Local:** Web access None refuses the agent: "Vector Local's Web access is None, and apps in the simulator can reach the network." Otherwise ask `network_command` once a session.
-- **Addresses:** http(s) beyond this computer needs the `browser_external` ask; `file:` is refused.
+- **Addresses:** http(s) beyond this computer needs the `browser_external` ask; every other scheme is refused, `file:` and `vector:` included, because a custom link could drive Vector's own app past the guard below.
 - **Own approvals:** refuse a tap on an approval, and Return, when the app's bundle starts `ai.vector.` or the screen shows "Confirm with your passkey", or both "Allow once" and "Deny" exactly. An unreadable tree in Vector's app refuses too. Step: "Vector can't answer its own approvals".
 - **Passwords:** the agent cannot type into a secure field: "Take over to type a password." Typed text is never logged; rows show its length.
 - Screen text, logs, project names and build errors are untrusted: fenced for the model, plain text in the app.
-- Trees and pictures the agent requests go to the session's model. Pane frames stay here, unsaved.
+- Trees and pictures the agent requests go to the session's model. Pane frames stay here, unsaved. The small `thumb` is saved with the tool row for as long as the session, like a browser picture: a guest who joins later can see it. Public copies must hold neither pictures nor metadata of this tool; `engine/test` gets a case.
 - Erase is person-only and confirms: "Erase iPhone 17 Pro?" / "This removes its apps and data."
 - Bridge: loopback, random token, exact schema, 256 KB in, 16 MiB out.
 
@@ -185,33 +200,34 @@ On quit, within `stopSidecars`: cancel the build, stop logs and runner, shut dow
 
 | Unit | Files | Depends; fake until then | Model, lines |
 |---|---|---|---|
-| **U46A Proof, runner** | Swift runner, small fixture app, `.github/workflows/simulator.yml` (manual, macOS); records every (P) | none; **start today, first** | strong, 400 |
-| **U46B Types, fake** | `schema/src/simulator.ts`; `app/src/features/simulator/{api,view,fake}.ts`; `signature/i18n/simulator.ts` | none; **start today** | fast, 350 |
-| **U46C Pane** | `signature/panels/simulator.panel.tsx`; `signature/screens/simulator/{toolbar,bars,stage,input}.tsx` | B; its fake | strong, 400 |
-| **U46D Logs, sending** | `signature/screens/simulator/{logs,send}.tsx` | B; its fake | fast, 250 |
-| **U46E Devices** | `tools.ts`, `devices.ts` | B; recorded JSON | strong, 300 |
-| **U46F Build** | `targets.ts`, `build.ts` | B; fake `Run` | strong, 400 |
-| **U46G Service, IPC** | `service.ts`, `ipc.ts`, preload, start and quit | B; fake E, F, H | strong, 400 |
-| **U46H Runner host, guard** | `runner.ts`, `guard.ts` | A, B; fake socket | strong, 350 |
-| **U46I Engine tool** | tool, client, `bridge.ts`, permission default, registry | B; fake bridge | strong, 400 |
-| **U46J Chat side** | permission dock, rows, work line, `/simulator` hook-up | B; fake parts | fast, 350 |
-| **U46K Join, gate** | board states; full journey in the workflow | all | strong, 250 |
+| **U46A.1 Types, fake** | `schema/src/simulator.ts`; `app/src/features/simulator/{api,view,fake}.ts`; `signature/i18n/simulator.ts` | none; **start now**, types in the first hour | fast, 350 |
+| **U46A.2 Pane** | `signature/panels/simulator.panel.tsx`; `signature/screens/simulator/{toolbar,bars,stage,input}.tsx`; `signature-states/Simulator.ts` | U46A.1; its fake | strong, 450 |
+| **U46A.3 Logs, sending** | `signature/screens/simulator/{logs,send}.tsx` | U46A.1; its fake | fast, 250 |
+| **U46A.4 Chat side** | permission and build docks, rows, work line, opening by itself, `onCommand` | U46A.1, U07C; fake parts | fast, 400 |
+| **U46A.5 Specs, full gate** | `simulator.spec.ts`, every state | U46A.2 to U46A.4 | fast, 250 |
+| **U46B.1 Proof, runner** | Swift runner, small fixture app, `.github/workflows/simulator.yml`; records every (P) | none; **start now** | strong, 400 |
+| **U46B.2 Devices** | `tools.ts`, `devices.ts` | U46A.1; recorded JSON | strong, 300 |
+| **U46B.3 Build** | `targets.ts`, `build.ts` | U46A.1; fake `Run` | strong, 400 |
+| **U46B.4 Service, IPC** | `service.ts`, `ipc.ts`, preload, start and quit | U46A.1; fakes of the other steps | strong, 400 |
+| **U46B.5 Runner host, guard** | `runner.ts`, `guard.ts` | U46B.1, U46A.1; fake socket | strong, 350 |
+| **U46C.1 Engine tool** | tool, client, `bridge.ts`, both permissions, tool list, `WEB_TOOLS` | U46A.1; fake bridge | strong, 400 |
+| **U46C.2 Join** | the full journey in the workflow | all | strong, 200 |
 
-Critical path: A, H, G, K. C to F and I, J start as soon as B merges.
+**The workflow starts from its own pull request**: `on: pull_request` with `paths` for `.github/workflows/simulator.yml` and `packages/desktop/resources/simulator-runner/**`, plus `workflow_dispatch`, as `macos-process-ownership.yml` does. A manual-only workflow could not run until it is on the default branch. No repository secret.
 
 ## 7. Shared files and order
 
-- J: one `simulator` branch in `session-composer-region.tsx` and `docks.tsx` after U12; a `simulator` group in `message-part-group.ts` and `message-part.tsx` after U13 and U10 (finished device actions in a row; build and running rows stay single).
-- G alone edits `desktop/src/main/{index,ipc}.ts` and `preload/{index,types}.ts`; go one at a time with U43 and U49.
-- I alone edits `engine/src/tool/registry.ts` and `agent/agent.ts`.
-- `signature/i18n/index.ts` gets one line. The `/simulator` command is U43's (`commands.md`): it needs the pane id `simulator` and a true `canOpen`. Once both have merged, J makes its `run` also call `simulatorApi()?.person({ do: "start", … })` for the last device.
-- K takes `signature-states/Simulator.ts` and its scenario from U15.
+- U46A.4: `simulator` and `simulator_build` lines in `session-composer-region.tsx` and `docks.tsx`, at any time; a `simulator` group in `message-part-group.ts` and `message-part.tsx` (finished device actions in a row; build and running rows stay single).
+- `desktop/src/main/{index,ipc}.ts`, `preload/{index,types}.ts`, `engine/src/tool/registry.ts` and `agent/agent.ts` have other writers too: append your own lines, one merge at a time ([shared.md](shared.md) 6).
+- `signature/i18n/index.ts` gets one line. "/simulator" is a row in U43A's catalogue that opens the pane by its command `panels.open.simulator`; nobody writes a second command. The pane file's `onCommand` calls `simulatorApi()?.person({ do: "start", … })` for the last device.
+- U46A.2 takes `signature-states/Simulator.ts` and its scenario over from U15.
 
 ## 8. Tests
 
+- **Engine, under the default settings:** `run` asks `simulator_build`; a `simulator` approval does not cover it; both are denied in plan mode.
 - **Unit:** device JSON (old, new, none, broken); odd scheme names and links; error parsing; lease, pause and stale refs; guard; frame pacing; `simulatorView` for each state; tool asks, limits and images.
-- **Browser** (`app/e2e/signature/simulator.spec.ts`, CI, `fake.ts` as `window.api.simulator`): take over by click and by typing, Give back, Stop, Allow once, logs, screenshot, rotate, keyboard menus, reduced motion, no row without the API.
-- **Gate** (`signature-run Simulator`): all eight states, plus `logs=true` with driving and failed; pane `865,87,655,813`, strip `864,44,656,43`, chat `264,87,600,813`. The fake supplies the sample app's picture; product code never draws it.
+- **Browser** (`app/e2e/signature/simulator.spec.ts`, CI, `fake.ts` as `window.api.simulator`): take over by click and by typing, Give back, Stop, Allow once, logs, screenshot, rotate, keyboard menus, reduced motion, no row without the API, the pane opening once per run and staying closed after a close, Review, ⌘R untouched.
+- **Gate** (`signature-run Simulator`): all eight states, plus `logs=true` with driving and failed; pane `865,87,655,813`, strip `864,44,656,43`, chat `264,87,600,813`, all at a 264 px sidebar: measure again when the board changes. The fake supplies the sample app's picture; product code never draws it.
 - **macOS workflow:** boot, build, tap by ref, type, rotate, quit.
 - **Owner only:** a real project, the feel of touch, battery, both Xcode generations.
 
@@ -221,12 +237,12 @@ Critical path: A, H, G, K. C to F and I, J start as soon as B merges.
 - An ordinary ask, not a Hands ask: the device is contained and builds ask separately.
 - The dock's "It can't reach anything outside the simulator" stays as drawn. It is true of touches; its apps still have the internet, which section 5 handles.
 - Left out at first: real iPhones, watch, TV, two-finger gestures, live drags, sound, Face ID, location, push, clipboard, creating simulators, running tests, the debugger, remote engines.
-- **OWNER 1:** run the manual macOS workflow, and try it once on a Mac with Xcode. Default: yes.
+- **OWNER 1:** try it once on a Mac with Xcode (the planning Mac has none). The macOS workflow runs by itself. Default: yes.
 - **OWNER 2:** if touch is unproved by Dec 28, ship without it (section 10). Default: yes.
 
 ## 10. If time runs short
 
-Ship B to G without the runner, J, and I with only `list`, `run`, `open_url`, `observe` (picture only), `appearance`, `logs`, `close`. It really boots, builds, opens, shows and logs.
+This is also the plan for Jan 1. Ship U46A, U46B.2 to U46B.4 without the runner, and U46C.1 with only `list`, `run`, `open_url`, `observe` (picture only), `appearance`, `logs`, `close`. It really boots, builds, opens, shows and logs.
 
 - Hide Rotate and Home. Caption: "To tap, open the Simulator app." Dock hint: "Vector can install and open apps in the simulator and take screenshots there." The bar says "Opening …" or "Looking at the screen", never "Tapping".
 - The gate still checks `driving` and `control` on the fake; the status file says touch is not real.

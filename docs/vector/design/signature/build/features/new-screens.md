@@ -1,8 +1,12 @@
 # Screens no board draws
 
-Every screen, notice and row that no design board shows, and how to merge the three pull requests that bring most of them. Written 2026-12-22. `build/OWNERS.md` decides who builds what; `plan.md` holds the rules. Short names: `S/` is `packages/app/src/signature/`, `A/` is `packages/app/src/`, `R/` is `packages/ui/src/signature/recipes/`.
+Every screen, notice and row that no design board shows, and how to merge the three pull requests that bring most of them. Written 2026-12-22. `build/OWNERS.md` decides who builds what; `plan.md` holds the rules; [shared.md](shared.md) the order in shared files. Short names: `S/` is `packages/app/src/signature/`, `A/` is `packages/app/src/`, `R/` is `packages/ui/src/signature/recipes/`. A path that is not on `redesign` yet is NEW.
 
 **The three pull requests are stacked.** #191 (`combine-all`) is inside #192 (`zdr-all`), which is inside #193 (`accept-specs`). Files marked **PR** exist only on those branches until the merge (unit M2A). Read them with `git show origin/accept-specs:<path>`.
+
+- **Claim** M2A (the lead), or one step of U56 (`redesign-u56-2`). U56 is too wide for one helper.
+- **By Dec 28:** M2A, U56.1 to U56.6, U56.10, U56.13, U56.15, U56.16. The rest keeps today's look or is hidden (section 10).
+- **Check:** no board draws these, so there is no pixel run: compare each with its recipe's board (section 2) and check the numbers.
 
 ## 1. What the person sees and does
 
@@ -23,7 +27,7 @@ Every screen, notice and row that no design board shows, and how to merge the th
 | Toasts | `A/utils/toast.tsx` `showToast`, `ToastRegion`; new look `R/toast.tsx` `showVxsToast`, `VxsToastRegion`. **The new region is mounted nowhere, so toasts keep the old look with the flag on** |
 | Everywhere, Review, Usage, Subagents | `settings-v2/everywhere.tsx` `SettingsEverywhereV2`, `useEverywhereTab`; `vectorscope.tsx` `SettingsVectorScopeV2` with `vectorscope-model.ts`; `usage.tsx` `SettingsUsageV2`; `subagents.tsx` `SettingsSubagentsV2` |
 
-`defineSettingsPage` (`S/registry/settings-pages.ts`) has no way to hide a page, and five places open the old Settings dialog directly: `budget-stop.tsx`, `prompt-input.tsx` (PR), `features/local/status-pill.tsx`, `features/memory/workflow-chip.tsx`, `S/composer/ring-chip.tsx`. Unit U17A fixes both, and puts `data-vxs-setting` on every settings row so tests can find it.
+`defineSettingsPage` (`S/registry/settings-pages.ts`) has no way to hide a page, and five places open the old Settings dialog directly: `budget-stop.tsx`, `prompt-input.tsx` (PR), `features/local/status-pill.tsx`, `features/memory/workflow-chip.tsx`, `S/composer/ring-chip.tsx`. U07B's settings opener fixes the second. U56.1 adds the hiding, moves over any caller U07B missed, and puts `data-vxs-setting` on every settings row so tests can find it.
 
 ### Recipes, in numbers
 
@@ -44,25 +48,25 @@ All from `canvas/Settings-More.dc.html` unless named.
 
 | Screen | Where and board part | Data | States and copy |
 |---|---|---|---|
-| **Permissions** (U40A) | `/place/settings/permissions`; group Workspace, after trust; label "Permissions", shield glyph. Two sections: boxed list, then rows with the rule word on the right, no control | `client.permission.approved.list` and `.forget({permission,pattern})`, `client.app.agents` | Subtitle "Each tool's rule for the {{agent}} agent in this folder, from your settings and Vector's defaults. To change a rule, edit permission in your settings file." Section "Allowed always" / "What you answered Allow always for in this folder. It stays allowed until Vector quits. Remove one to be asked again." Empty "Nothing is allowed always in this folder yet." No folder "Open a repository to see its permissions." Error "Could not read the permissions for this folder." Remove failed "Could not remove it. Try again." Narrower rules sit under the row after "Exceptions:" |
-| **Zero data retention** (U38A) | `/place/settings/zdr`; group Agents & environment, after providers; shield. Order: held card, main switch, web switch, "Providers" boxed list, not-covered line | `useZdrStatus()` | Copy from `zdr-model.ts`: `TITLE`, `DESCRIPTION`, `SWITCH`, `preview`, `WEB`, `NOT_COVERED`, `HELD` (Confirm change, Discard), `LOCKED`, `TURN_OFF`, `legacyText`, `TAG`. Loading "Reading zero data retention…". Guest: switches off with "Zero data retention is the server owner's setting. Ask them to change it." Unsupported engine: page hidden; a direct link shows "This engine does not support zero data retention." Error "Vector could not read or change zero data retention. Try again." |
-| **Agreement and confirm dialogs** (U38A) | Dialog recipe 480; confirm 440 | `agreementForm`, `agreementEntry` | Title "Add your agreement with {name}". Field "Who processes the data". Buttons Cancel and `ADD`. Empty field "Say who processes the data." |
-| **ZDR in the composer** (U12A) | A 24x24 shield icon button in the box's `tools` slot, beside `LocalStatusPill`; notice card under the box, 8 above | `useZdrStatus`, `refusalOf`, `readyNow` | Button title from `CHIP.title`, or `STICKY.title` after it is turned off; opens the page. Card: the refusal, up to three "Use {model}", then "Settings". Send is disabled; Stop is not |
-| **"Not zero data retention (n)"** (U24A) | Bottom group of the model picker; copy the "Off in Vector Local" group and its lock head | `pickerRows`, `pickerGroupLabel` | Closed by default. A row needing an agreement opens the dialog |
-| **Engine stopped** (U30A) | Full window, no sidebar | `platform.onEngineExited` | "Vector's engine stopped." and Restart. Only when the active server is the built-in one. Never restarts by itself |
-| **MCP sign-in** (U31A) | Overlay `mcp-sign-in`, dialog 480, body text 12/16, one field | `askMcpSignIn` input | "Sign in to {{name}}" and the `mcp.signIn.*` keys. Problems show under the field in 12/16. Closing means cancelled |
-| **Background** (U37A) | Last section on General | `platform.getBackgroundMode` | Keys `settings.general.background.*`. Hidden when it answers undefined (no tray) or on the web |
-| **Provider disconnect** (U37A) | Text under the provider row | `disconnectProvider` (takes `source`) | "{{provider}} is set up on this computer", or its environment-variable form |
-| **Pinch to zoom, Advanced alerts** (U41A) | A row on Accessibility; a section on Notifications using the quiet-hours sub-row (min 48, padding 8 0 8 16) | `platform.getPinchZoomEnabled`; `SOUND_OPTIONS`, `previewSound` | Pinch is desktop only. With Sound effects off: the PR's "Sound effects is off…" line |
-| **Stop trusting** (U40A) | Secondary button in the trust card | `trust.revoke` | "Stop trusting", "Stopping…", then badge "Not trusted". Error "Vector could not stop trusting {name}. Try again in a moment." |
-| **Undo note** (U34A) | One 12/16 line, padding 0 12 8, under the head of the revert dock (`SessionTools` `view=docks2`) | `note` prop | "Undo restores messages only: file undo needs a git folder" |
-| **Git offer** (U18A) | Centred empty state of the Changes pane, `R/empty.tsx` | `nogit()` in `session.tsx` | Keys `session.review.noVcs.createGit.*`; the button shows its loading key while it runs |
-| **Unarchive** (U09A) | The row menu says "Unarchive session" in place of Archive when the row is archived; fills View › Show archived | `session.unarchive` command; `sync().session.remember` | Today a failure is silent: show "Could not unarchive this session. Try again." |
-| **Everywhere** (U42A) | After Remote; rows and cards | `everywhere-model.ts` | Hidden unless `useEverywhereTab` says so |
+| **Permissions** (U56.5) | `/place/settings/permissions`; group Workspace, after trust; label "Permissions", shield glyph. Two sections: boxed list, then rows with the rule word on the right, no control | `client.permission.approved.list` and `.forget({permission,pattern})`, `client.app.agents` | Subtitle "Each tool's rule for the {{agent}} agent in this folder, from your settings and Vector's defaults. To change a rule, edit permission in your settings file." Section "Allowed always" / "What you answered Allow always for in this folder. It stays allowed until Vector quits. Remove one to be asked again." Empty "Nothing is allowed always in this folder yet." No folder "Open a repository to see its permissions." Error "Could not read the permissions for this folder." Remove failed "Could not remove it. Try again." Narrower rules sit under the row after "Exceptions:" |
+| **Zero data retention** (U56.6) | `/place/settings/zdr`; group Agents & environment, after providers; shield. Order: held card, main switch, web switch, "Providers" boxed list, not-covered line | `useZdrStatus()` | Copy from `zdr-model.ts`: `TITLE`, `DESCRIPTION`, `SWITCH`, `preview`, `WEB`, `NOT_COVERED`, `HELD` (Confirm change, Discard), `LOCKED`, `TURN_OFF`, `legacyText`, `TAG`. Loading "Reading zero data retention…". Guest: switches off with "Zero data retention is the server owner's setting. Ask them to change it." Unsupported engine: page hidden; a direct link shows "This engine does not support zero data retention." Error "Vector could not read or change zero data retention. Try again." |
+| **Agreement and confirm dialogs** (U56.6) | Dialog recipe 480; confirm 440 | `agreementForm`, `agreementEntry` | Title "Add your agreement with {name}". Field "Who processes the data". Buttons Cancel and `ADD`. Empty field "Say who processes the data." |
+| **ZDR in the composer** (U56.3) | No new control: one more line in the model chip's tooltip; notice card under the box, 8 above | `useZdrStatus`, `refusalOf`, `readyNow` | Tooltip line from `CHIP.title`, or `STICKY.title` after it is turned off. Card: the refusal, up to three "Use {model}", then "Settings". Send is disabled; Stop is not |
+| **"Not zero data retention (n)"** (U56.7) | Bottom group of the model picker; copy the "Off in Vector Local" group and its lock head | `pickerRows`, `pickerGroupLabel` | Closed by default. A row needing an agreement opens the dialog |
+| **Engine stopped** (U56.10) | Full window, no sidebar | `platform.onEngineExited` | "Vector's engine stopped." and Restart. Only when the active server is the built-in one. Never restarts by itself |
+| **MCP sign-in** (U56.11) | Overlay `mcp-sign-in`, dialog 480, body text 12/16, one field | `askMcpSignIn` input | "Sign in to {{name}}" and the `mcp.signIn.*` keys. Problems show under the field in 12/16. Closing means cancelled |
+| **Background** (U56.8) | Last section on General | `platform.getBackgroundMode` | Keys `settings.general.background.*`. Hidden when it answers undefined (no tray) or on the web |
+| **Provider disconnect** (U56.8) | Text under the provider row | `disconnectProvider` (takes `source`) | "{{provider}} is set up on this computer", or its environment-variable form |
+| **Pinch to zoom, Advanced alerts** (U56.9) | A row on Accessibility; a section on Notifications using the quiet-hours sub-row (min 48, padding 8 0 8 16) | `platform.getPinchZoomEnabled`; `SOUND_OPTIONS`, `previewSound` | Pinch is desktop only. With Sound effects off: the PR's "Sound effects is off…" line |
+| **Stop trusting** (U56.5) | Secondary button in the trust card | `trust.revoke` | "Stop trusting", "Stopping…", then badge "Not trusted". Error "Vector could not stop trusting {name}. Try again in a moment." |
+| **Undo note** (U56.12) | One 12/16 line, padding 0 12 8, under the head of the revert dock (`SessionTools` `view=docks2`) | `note` prop | "Undo restores messages only: file undo needs a git folder" |
+| **Git offer** (U56.13) | Centred empty state of the Changes pane, `R/empty.tsx` | `nogit()` in `session.tsx` | Keys `session.review.noVcs.createGit.*`; the button shows its loading key while it runs |
+| **Unarchive** (U56.4) | The row menu says "Unarchive session" in place of Archive when the row is archived; fills View › Show archived | `session.unarchive` command; `sync().session.remember` | Today a failure is silent: show "Could not unarchive this session. Try again." |
+| **Everywhere** (U42B) | After Remote; rows and cards | `everywhere-model.ts` | Hidden unless `useEverywhereTab` says so |
 | **Review** (U42B) | Group Agents & environment, after models | `readVectorScope`, `vectorScopePatch` | Enable reviews, Review model, Model variant, Save; locked shows `vectorScopeOwner` |
-| **Usage** undrawn cards (U42C) | Under the drawn heatmap: Favorite models, Effort profile, Vector helpers, Refresh | `usage.tsx` | "Calculating local usage..." and "Usage data is unavailable" |
-| **Toasts** (U35A) | Toast recipe, bottom centre over the stage, three at most | `showToast` options | Copy unchanged. This covers asks from another session, helpers still working, queue paused, message not sent, agent editing a file, blocked by Vector Local, Hands refusals, update failed. Persistent ones stay until closed |
-| **Terminal tab menu, image preview** (U35B) | Menu recipe; the preview keeps its layout on the scrim | `session-sortable-terminal-tab.tsx`, `packages/ui/src/components/image-preview.tsx` | Rename, Close |
+| **Usage** undrawn cards (U42A) | Under the drawn heatmap: Favorite models, Effort profile, Vector helpers, Refresh | `usage.tsx` | "Calculating local usage..." and "Usage data is unavailable" |
+| **Toasts** (U56.2) | Toast recipe, bottom centre over the stage, three at most | `showToast` options | Copy unchanged. This covers asks from another session, helpers still working, queue paused, message not sent, agent editing a file, blocked by Vector Local, Hands refusals, update failed. Persistent ones stay until closed |
+| **Terminal tab menu, image preview** (U56.14) | Menu recipe; the preview keeps its layout on the scrim | `session-sortable-terminal-tab.tsx`, `packages/ui/src/components/image-preview.tsx` | Rename, Close |
 | **Second opinion, Verified completion; WSL servers** (U37; U40) | Rows on General; rows in the server list, Windows only | `second-opinion-model.ts`, `features/judge/verified-completion.ts`; `servers.tsx` | Today's copy |
 | **No work** | Hands banner, tray, native menus | `features/computer/main-copy.ts`, `desktop-menu.ts` | Unchanged. Presence and dictation are already in the new header and composer |
 
@@ -73,29 +77,27 @@ All from `canvas/Settings-More.dc.html` unless named.
 All of this runs in the renderer; the pull requests bring every engine and desktop change.
 
 ```ts
-// S/registry/settings-pages.ts (U17A)
+// S/registry/settings-pages.ts (U56.1)
 export type SettingsPageDefinition = { /* as today */ visible?(ctx: FrameContext): boolean }
 export function visibleSettingsPages(pages: readonly SettingsPageDefinition[], ctx: FrameContext): SettingsPageDefinition[]
 
-// S/settings/open.ts (U17A): the place with the flag on, today's dialog with it off
-export function useOpenSettings(): (page: string, props?: { repositoryPath?: string }) => void
-
-// S/settings/facts.ts (U17A): what `visible` needs beyond FrameContext
+// S/settings/facts.ts (U56.1): what `visible` needs beyond FrameContext
 export type SettingsFacts = { zeroDataRetention: boolean; everywhere: boolean }
 export const settingsFacts: () => SettingsFacts
 
-// S/overlays/mcp-sign-in.overlay.tsx (U31A), exclusive: false so the MCP dialog under it stays
+// S/overlays/mcp-sign-in.overlay.tsx (U56.11), exclusive: false so the MCP dialog under it stays
 export type McpSignInProps = { name: string; url: string; state: string; onCode(code: string): void; onCancel(): void }
 
-// R/toast.tsx (U35A)
+// R/toast.tsx (U56.2)
 export type VxsToastOptions = { /* as today */ persistent?: boolean }
-// A/utils/toast.tsx (U35A)
+// A/utils/toast.tsx (U56.2)
 export function signatureToast(options: ToastOptions | string): VxsToastOptions
 ```
 
+- **Opening Settings.** U07B builds the one opener: the place with the flag on, today's dialog with it off.
 - **Hiding pages.** The nav, Search and the route all call `visibleSettingsPages`.
 - **Overlay bridge.** `askMcpSignIn` checks `readSignatureMirror()`; when on, it opens the overlay and resolves from `onCode` or `onCancel`. Any other close must resolve with `undefined` (in `onCleanup`), or the sign-in hangs.
-- **Toasts.** Both looks share one Kobalte `toaster`, so mount exactly one region. `ToastRegion` picks `VxsToastRegion` when `useSignature()` is true; `showToast` picks the matching body. `layout-new.tsx` does not change. An action of `"dismiss"` becomes the close button.
+- **Toasts.** Both looks share one Kobalte `toaster`, so mount exactly one region. U07B mounts `VxsToastRegion` in the frame and leaves `ToastRegion` out there. U56.2 makes `showToast` pick the matching body, with `readSignatureMirror()` because it is a plain function. `layout-new.tsx` does not change here. An action of `"dismiss"` becomes the close button.
 - **Engine stopped.** `useSignature()` works in `EngineStoppedGate`. Add a `<Show>` around its fallback; keep `<LaunchYield reason="unreachable" />` in both looks.
 - **Saved data, restart.** Nothing new is saved. Pages re-read on mount. A zero data retention write that conflicts reloads and shows "Zero data retention changed meanwhile. Look at it again."
 
@@ -126,7 +128,7 @@ From `git merge-tree` against `origin/redesign` on 2026-12-22: nine files, three
 
 **Who wins:** main on behaviour and every old-shell file; the redesign on where code lives and its switch points. Main removed `DisplayBackend` and the pull-request auto-review bridge, so nothing in `S/` may use them.
 
-**Best moment:** land all three in `main`, then merge `main` into `redesign` as M2, right after U14 and before U24, U34 or a Settings page. If they are not in by December 24, merge `origin/accept-specs` straight in; it holds all three. The `backend-fixes` branch #193 names is not pushed; it comes with M3 or M4.
+**Best moment:** land all three in `main`, then merge `main` into `redesign`. Nobody waits for that: the lead tries the merge on a branch **today**, and it goes in as soon as it is green. If the pull requests are still open on December 24, merge `origin/accept-specs` straight in; it holds all three. The `backend-fixes` branch #193 names is not pushed; it comes with M3 or M4.
 
 **After it:** typecheck `app`, `ui` and `e2e`, push, let CI run, and compare the three flag-off shots.
 
@@ -134,27 +136,28 @@ From `git merge-tree` against `origin/redesign` on 2026-12-22: nine files, three
 
 | Unit | Does | Files | Needs | Can fake | Model | Lines | Now |
 |---|---|---|---|---|---|---|---|
-| M2A | The merge above | the nine files | pull requests | none | strong, lead | 40 | yes, as a trial branch |
-| U17A | Hide pages, open Settings, five callers | `settings-pages.ts`, `S/settings/*`, the callers | U17 | facts | strong, lead | 160 | with U17 |
-| U12A | ZDR in the composer | `prompt-input.tsx`, `S/composer/zdr.tsx`, `zdr.css` | M2A | status | strong, lead | 150 | no |
-| U09A | Archived rows, Unarchive | `S/sidebar/tree/use-tree.ts`, `menus/row.tsx` | M2A | sessions | strong, lead | 150 | no |
-| U35A | Toasts | `utils/toast.tsx`, `R/toast.tsx` | none | all | fast | 120 | **yes** |
-| U42A, B, C | Everywhere, Review, Usage cards | `S/settings/pages/{everywhere,review,usage}.page.tsx` | U17A | server | fast | 300, 220, 250 | bodies now |
-| U40A | Permissions; Stop trusting | `permissions.page.tsx`, `trust.page.tsx` | M2A, U17A, U40 | server | fast | 280 | no |
-| U38A | ZDR page and dialogs | `zdr.page.tsx`, `S/overlays/zdr-*.overlay.tsx` | M2A, U17A | status | strong | 400 | no |
-| U24A | Skin `NotZdrGroup` | `dialog-select-model.tsx` | M2A, U24 | status | fast | 90 | no |
-| U37A, U41A | Rows on drawn pages | `general`, `providers`; `notifications`, `accessibility` pages | M2A, U37, U41 | platform | fast | 170, 170 | no |
-| U30A, U31A | Engine stopped; MCP sign-in | `engine-stopped.tsx`, `dialog-mcp-sign-in.tsx`, overlay | M2A | platform | fast | 70, 150 | no |
-| U34A, U18A | Undo note; git offer | the revert dock; Changes empty state | M2A, U34; U18 | git state | fast | 40, 80 | U18A yes |
-| U35B | Tab menu, image preview | the two files above | U34 | all | fast | 90 | no |
+| M2A | The merge above | the nine files | the pull requests, until Dec 24 | none | strong, lead | 40 | yes, as a trial branch |
+| U56.1 | Hide pages, row markers, leftover callers | `settings-pages.ts`, `S/settings/{facts,*}.ts` | U17, U07B | facts | strong, the U17 builder | 130 | with U17 |
+| U56.3 | ZDR in the composer | `prompt-input.tsx`, `S/composer/zdr.tsx`, `zdr.css` | M2A | status | strong; the lead reviews | 130 | no |
+| U56.4 | Archived rows, Unarchive | `S/sidebar/tree/use-tree.ts`, `menus/row.tsx` | M2A | sessions | strong; the lead reviews | 150 | no |
+| U56.2 | Toasts | `utils/toast.tsx`, `R/toast.tsx` | U07B to be seen | all | fast | 120 | **yes** |
+| U42B | Everywhere and Review pages | `S/settings/pages/{everywhere,review}.page.tsx` | U56.1 | server | fast | 520 | bodies now |
+| U42A | The three undrawn Usage cards | `usage.page.tsx` | U56.1 | server | fast | 250 | bodies now |
+| U56.5 | Permissions; Stop trusting | `permissions.page.tsx`, `trust.page.tsx` | M2A, U56.1, U40B | server | fast | 280 | no |
+| U56.6 | ZDR page and dialogs | `zdr.page.tsx`, `S/overlays/zdr-*.overlay.tsx` | M2A, U56.1 | status | strong | 400 | no |
+| U56.7 | Skin `NotZdrGroup` | `dialog-select-model.tsx` | M2A, U24A | status | fast | 90 | no |
+| U56.8, U56.9 | Rows on drawn pages | `general`, `providers`; `notifications`, `accessibility` pages | M2A, U37A, U41 | platform | fast | 170, 170 | no |
+| U56.10, U56.11 | Engine stopped; MCP sign-in | `engine-stopped.tsx`, `dialog-mcp-sign-in.tsx`, overlay | M2A | platform | fast | 70, 150 | no |
+| U56.12, U56.13 | Undo note; git offer | the revert dock; Changes empty state | M2A for the first; none for the second | git state | fast | 40, 80 | U56.13 yes |
+| U56.14 | Tab menu, image preview | the two files above | none | all | fast | 90 | yes |
 
 ## 7. Shared files and order
 
-- `prompt-input.tsx`: M2A, then U12A, then U43. `dialog-select-model.tsx`: M2A, then U24, then U24A.
-- `session-side-panel.tsx`: M2A, then U20.
-- `S/composer`, `S/sidebar` and `S/registry` are the lead's (OWNERS rule 5), so U12A, U09A and U17A are too.
-- `utils/toast.tsx` had no owner; U35A takes it. `S/i18n/index.ts` is append-only.
-- Order: M2A, U17 with U17A, then pages in any order. U35A and U18A go at any time.
+- `prompt-input.tsx`: the order in [shared.md](shared.md) 6. "/" work goes first and does not wait for the merge. `dialog-select-model.tsx`: M2A, then U24A, then U56.7.
+- `session-side-panel.tsx`: M2A resolves the conflict; every other change is U34B's.
+- `S/composer`, `S/sidebar` and `S/registry` are the lead's (OWNERS rule 5): any helper may build U56.1, U56.3 and U56.4, and the lead reviews.
+- `utils/toast.tsx` had no owner; U56.2 takes it. `S/i18n/index.ts` is append-only.
+- Order: M2A, U17 with U56.1, then pages in any order. U56.2 and U56.13 go at any time.
 
 ## 8. Tests
 
@@ -167,14 +170,14 @@ From `git merge-tree` against `origin/redesign` on 2026-12-22: nine files, three
 
 | Question | Default | Why |
 |---|---|---|
-| Chip or icon for zero data retention | A quiet shield icon, only while on | The chips row must stay one line; the box already holds the Vector Local pill |
+| Chip or icon for zero data retention | Neither: a line in the model chip's tooltip, the picker group and the refusal card | No board draws one, and the owner wants fewer controls. The page itself is one ⌘K away |
 | Change rules on the Permissions page | No | Today's page is read-only |
 | Confirm "Stop trusting" | No | It only reduces access |
 | **Owner: finish #191 to #193 first?** | Yes, by December 24; else merge the branch | Ten units wait for it |
 
 ## 10. If time runs short
 
-Keep, in this order: M2A, U12A (a refused model must not look sendable), U17A, U38A, U40A, U35A, U30A. Then cut:
+Keep, in this order: M2A, U56.3 (a refused model must not look sendable), U56.1, U56.6, U56.5, U56.2, U56.10. Then cut:
 
 1. Review and Everywhere: today's page body inside the new Settings frame.
 2. Usage's three undrawn cards: leave them out.

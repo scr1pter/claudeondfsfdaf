@@ -1,6 +1,11 @@
 # Walkthrough (U48)
 
-Board `canvas/Walkthrough.dc.html`; spec `specs/4-places.md` section 4; plan row U48. Everything here is behind `shell.signature`. With the flag off, today's spotlight tour stays exactly as it is.
+Board `canvas/Walkthrough.dc.html`; spec `specs/4-places.md` section 4; plan row U48. File order: [shared.md](shared.md). Everything here is behind `shell.signature`. With the flag off, today's spotlight tour stays exactly as it is. A path that is not on `redesign` yet is NEW.
+
+- **Claim** U48, or one step (section 6). It waits for nothing.
+- **By Dec 28:** all three steps. Drop the automatic start first.
+- **Board lines:** cards 505 to 521; geometry table 815 to 826.
+- **Check:** `bun e2e/tools/signature-run.ts Walkthrough --state step=1 --url ... --out ...` (whole window).
 
 ## 1. What the person sees and does
 
@@ -28,7 +33,7 @@ Paths are under `packages/app/src` unless they start with `packages/`.
 | Buttons | `packages/ui/src/signature/recipes/button`: `VxsButton` | Skip, Start, Back, Next |
 | Native browser views | `window.api.runBrowserAgent({ contextId: "modal", command: "setVisible", visible })`, as `pages/layout-new.tsx` calls it for dialogs | A native view paints over the page, so it would cover the tour |
 
-**There are no `tour-composer`, `tour-sidebar`, `tour-header` or `tour-search` attributes today.** U48B finds the first three from markers that exist and adds one attribute.
+**There are no `tour-composer`, `tour-sidebar`, `tour-header` or `tour-search` attributes today.** U48.2 finds the first three from markers that exist. U07C adds `tour-search`; until it merges, use the Search row in `[data-vxs-part="sidebar-verbs"]`.
 
 ## 3. States
 
@@ -37,8 +42,8 @@ Paths are under `packages/app/src` unless they start with `packages/`.
 | Welcome | `step=welcome` | The overlay opens with no `step` | Overlay store |
 | Stop 1, message box | `step=1` | Start, or its dot | `[data-vxs-prompt]`: the union of the box `[data-vxs-composer="box"]` and the chip row under it |
 | Stop 2, sidebar | `step=2` | Next | Union of `[data-vxs-part="live"]` and `[data-vxs-part="sidebar-scroller"]`; the second alone when Live is absent |
-| Stop 3, header | `step=3` | Next | Union of the visible `[data-vxs-header] [data-vxs-tool]` elements and the Tasks button |
-| Stop 4, Search | `step=4` | Next | `[data-tour="tour-search"]` (new attribute) |
+| Stop 3, header | `step=3` | Next | Union of the visible `[data-vxs-header] [data-vxs-tool]` elements and the Tasks button. Only when the Changes button is visible: New session keeps Terminal alone, and lighting it while talking about Changes would be wrong |
+| Stop 4, Search | `step=4` | Next | `[data-tour="tour-search"]` |
 | Replay | `step=replay` | Help menu open, no overlay | `help-menu.tsx`, already built |
 
 | Not drawn | Behaviour |
@@ -62,7 +67,7 @@ Paths are under `packages/app/src` unless they start with `packages/`.
 All of it runs in the renderer. No engine, main-process or network code.
 
 ```ts
-// signature/walkthrough/stops.ts
+// signature/screens/walkthrough/stops.ts
 export type StopId = "welcome" | 1 | 2 | 3 | 4
 export type Stop = {
   id: Exclude<StopId, "welcome">
@@ -75,12 +80,12 @@ export const STOPS: readonly Stop[]
 export function nextStop(id: StopId): StopId | "done"
 export function previousStop(id: StopId): StopId // stop 1 stays on stop 1
 
-// signature/walkthrough/targets.ts
+// signature/screens/walkthrough/targets.ts
 export type Target = { rect: SpotRect; radius: number }
 /** Unions the visible parts. Undefined when nothing is connected, sized and inside the window. */
 export function findTarget(id: Stop["id"], root?: ParentNode): Target | undefined
 
-// signature/walkthrough/geometry.ts (pure)
+// signature/screens/walkthrough/geometry.ts (pure)
 export type Size = { width: number; height: number }
 export type Placement = {
   card: { left: number; top: number }
@@ -91,7 +96,7 @@ export function placeCoach(input: {
   hole?: SpotRect; card: Size; stage: SpotRect; viewport: Size; side: Stop["side"]; align: Stop["align"]
 }): Placement
 
-// signature/walkthrough/auto-start.tsx
+// signature/screens/walkthrough/auto-start.tsx
 export function shouldStart(input: {
   wasWorking: boolean; working: boolean; succeeded: boolean; seen: boolean; child: boolean
   busy: boolean; draft: boolean; visible: boolean; viewport: Size
@@ -111,14 +116,14 @@ type WalkthroughProps = OverlayProps<{ step?: StopId; source?: "auto" | "replay"
 
 **Drawing.** One fixed SVG over the window: a mask with a rounded hole, scrim `rgba(10,9,13,0.55)`, and a 1.5 px `rgba(182,159,247,0.80)` ring. Under it, a transparent full-window blocker takes every click and wheel event; clicking it does nothing. Layers 70 (scrim), 71 (ring), 72 (card), as the board. The card is 280 wide, 12 px from the hole, with a 10 px arrow kept 20 px from its corners. Copy exact sizes and tokens from spec section 4. Hole and card move together over 280 ms `cubic-bezier(0.22,1,0.36,1)`.
 
-**Board geometry for the unit test**, at 1520x900:
+**Board geometry for the unit test**, at 1520x900 and the old 264 px sidebar. Keep these as fixed inputs of the pure functions, add one case at 383 px, and let the gate read positions from the board, which is being redrawn at 383:
 
 | Stop | Hole x, y, w, h, r | Card | Arrow |
 |---|---|---|---|
 | 1 | 526, 796, 732, 94, 18 | left 752, bottom 116 | bottom edge, 135 |
 | 2 | 2, 232, 260, 624, 14 | left 274, top 469 | left edge, 69 |
 | 3 | 1201, 4, 313, 36, 10 | right 6, top 52 | top edge, 118 |
-| 4 | 2, 72, 260, 40, 11 | left 274, top 18 | left edge |
+| 4 | 2, 72, 260, 40, 11 | left 274, top 18 | left edge, 69 |
 
 **Keyboard.** One capture-phase `keydown` listener on `window`: → next; ← back; Enter next, unless a button other than Next or Start has focus, which then acts normally; Escape skip; Tab and Shift+Tab cycle inside the card. Any other key is stopped, except ones that belong to the system (⌘Q, ⌘H, ⌘M, Alt+F4 and screen-reader keys must pass: do not call `preventDefault` when Ctrl and Alt are both held, or for those four).
 
@@ -136,15 +141,15 @@ No permission is asked. Nothing leaves the computer. The tour reads element posi
 
 | Unit | Work and files | Depends on | Fake until then | Model, size |
 |---|---|---|---|---|
-| U48A | `signature/walkthrough/{stops,targets,geometry}.ts` with tests; `signature/i18n/walkthrough.ts` and its line in `i18n/index.ts` | nothing | nothing | Fast, S (about 220 lines) |
-| U48B | `signature/overlays/walkthrough.overlay.tsx`, `signature/walkthrough/walkthrough.css` and its line in `signature/styles.css`; the `data-tour="tour-search"` attribute in `signature/sidebar/top/verbs.tsx` | U48A signatures | Fixed rectangles from the table above | Strong, M (about 380 lines) |
-| U48C | `signature/walkthrough/auto-start.tsx` with a test; one line in `signature/header/index.tsx`; the flag in `onboarding-progress.ts`; `signature/commands/walkthrough.command.ts`; the Help row; board states and browser spec | U48B's overlay id | A blank overlay with the same id | Fast, M (about 300 lines) |
+| U48.1 | `signature/screens/walkthrough/{stops,targets,geometry}.ts` with tests; `signature/i18n/walkthrough.ts` and its line in `i18n/index.ts` | nothing | nothing | Fast, S (about 220 lines) |
+| U48.2 | `signature/overlays/walkthrough.overlay.tsx`, `signature/screens/walkthrough/walkthrough.css` and its line in `signature/styles.css`; `signature-states/Walkthrough.ts` | U48.1 signatures | Fixed rectangles from the table above | Strong, M (about 380 lines) |
+| U48.3 | `signature/screens/walkthrough/auto-start.tsx` with a test; one line in `signature/header/index.tsx`; the flag in `onboarding-progress.ts`; `signature/commands/walkthrough.command.ts`; the Help row; board states and browser spec | U48.2's overlay id | A blank overlay with the same id | Fast, M (about 300 lines) |
 
-All three can start today against the merged frame.
+U48.1 and U48.2 start now, U48.3 on a blank overlay. The first commit of U48.1 is its types.
 
-Copy (`vxs.walkthrough.*`), exactly as the board:
+Copy (`vxs.walkthrough.*`), exactly as the board except stop 1. The ⌘K row and the Help row both say "Take the tour".
 - Welcome: "A quick tour of Vector" / "Four places you’ll use most. It takes 30 seconds." / "Replay it any time from Help." / Skip / Start.
-- 1: "Ask for anything" / "Type what you want and press Enter. By default, Vector asks before changing files."
+- 1: "Ask for anything" / "Type what you want and press Enter. Choose Plan to see the steps first." The board's second sentence, "By default, Vector asks before changing files.", is not true today (section 9): mask that line.
 - 2: "Your work lives here" / "Sessions sit under their projects. Live shows what’s running and what needs you."
 - 3: "See what Vector did" / "Changes lists edited files. The panel button opens the plan, browser and more."
 - 4: "Find anything" / "Press ⌘K to search sessions, files and settings. Type / in the chat for commands." ("Ctrl+K" on Windows and Linux.)
@@ -154,9 +159,8 @@ Copy (`vxs.walkthrough.*`), exactly as the board:
 | File | Edit | Order |
 |---|---|---|
 | `signature/i18n/index.ts`, `signature/styles.css` | One appended line each | Any time; keep both sides in a merge |
-| `signature/sidebar/top/verbs.tsx` | One attribute on the Search row | After U14 and M3 |
-| `signature/header/index.tsx` | One mounted component | After U10 (merged) |
-| `signature/sidebar/footer/help-menu.tsx` | The row calls `ctx.overlays.open("walkthrough", { source: "replay" })` | U36 edits this menu for the Help drawer; land after it, or tell it |
+| `signature/header/index.tsx` | One mounted component | Any time; the lead reviews |
+| `signature/sidebar/footer/help-menu.tsx` | The row calls `ctx.overlays.open("walkthrough", { source: "replay" })` | Any time; one `onSelect` line. U36 edits other rows |
 | `features/onboarding/onboarding-progress.ts` | One optional key, `"tour-signature"?: boolean` | U36 also reads it; the key is additive |
 
 Do not edit `pages/layout-new.tsx` (U07, then U55). More › Getting started opens today's Getting started panel, whose own replay link still calls the old tour. U36 owns that panel and should call the same overlay.
@@ -177,9 +181,8 @@ Do not edit `pages/layout-new.tsx` (U07, then U55). More › Getting started ope
 | Starting while someone types | Wait. Taking the keyboard mid-sentence is worse than a late tour |
 | Click on the dimmed area | Nothing. The board draws no such exit, and an accidental click would end the tour for good |
 | Where the start check lives | Session header, not the frame, because session data is not available in the frame |
-
-Nothing here needs the owner.
+| **Owner: "By default, Vector asks before changing files"** | Not shipped. With default settings the engine allows edits and most commands, and asks only for things like web fetches and files outside the project. Default: the true sentence above. The other choice is to make Manual really ask before edits and commands, an engine change with its own unit. The mode menu's "Ask before editing files or running commands" has the same problem today |
 
 ## 10. If time runs short
 
-Ship U48A, U48B and the Help row. Leave out the automatic start (part of U48C) before anything drawn: replay from Help is then the only way in. The moving transition can also become a jump. Do not ship a tour that opens the old steps under the new design.
+Ship U48.1, U48.2 and the Help row. Leave out the automatic start (part of U48.3) before anything drawn: replay from Help is then the only way in. The moving transition can also become a jump. Do not ship a tour that opens the old steps under the new design.
