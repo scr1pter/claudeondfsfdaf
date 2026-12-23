@@ -35,6 +35,7 @@ struct Fixture {
   std::vector<ServerSession> announced;
   uint32_t releases = 0, invalidations = 0, stops = 0;
   bool write_ok = true, available = true, ready = true, pending = false, receiving = false, throw_cleanup = false, detection_current = true;
+  std::wstring spent;
   std::optional<ServerSession> readiness_scope;
   std::unique_ptr<Dispatcher> dispatcher;
   explicit Fixture(CleanupMode mode) : Fixture(1000, 2 * kMaxFrameBytes, 2 * kMaxFrameBytes + 8, true, mode != CleanupMode::synchronous, mode == CleanupMode::prepared) {}
@@ -65,6 +66,7 @@ struct Fixture {
     options.observations_invalidated = [this] { ++invalidations; };
     options.session_changed = [this](const auto& session) { if (session) announced.push_back(*session); };
     options.available = [this] { return available; };
+    options.spent = [this]() -> std::wstring_view { return spent; };
     options.foreground_ready = [this](const auto& session) {
       return ready && (!readiness_scope || (readiness_scope->run_epoch == session.run_epoch && readiness_scope->observation_epoch == session.observation_epoch && readiness_scope->id == session.id && readiness_scope->revision == session.revision));
     };
@@ -314,7 +316,10 @@ size_t run_server_tests() {
   test([] {
     Fixture fixture; fixture.begin();
     fixture.dispatcher->register_handler(L"synthetic.write", 1000, true, true, [](const auto&, const auto&, auto done) { done(Failure{L"failed", L"Synthetic failure after an attempted mutation."}); });
+    fixture.dispatcher->register_handler(L"synthetic.read", 1000, false, false, [](const auto&, const auto&, auto done) { done(Failure{L"no_ui_tree", L"Synthetic refusal.", L"app_not_responding"}); });
+    fixture.receive(9, L"synthetic.read"); fixture.drain(); require(fixture.reply(9).GetNamedString(L"reason") == L"app_not_responding", "server.native-failure-reason-reaches-the-reply");
     const auto before = fixture.releases; fixture.receive(2, L"synthetic.write"); fixture.drain();
+    require(!fixture.reply(2).HasKey(L"reason"), "server.no-reason-is-invented");
     require(fixture.code(2, L"failed") && fixture.releases > before && std::find(fixture.cleanup.begin(), fixture.cleanup.end(), L"error") != fixture.cleanup.end(), "server.failed-mutation-releases-before-next-operation");
   });
   test([] {
@@ -371,6 +376,7 @@ size_t run_server_tests() {
     fixture.receive(2, L"input.releaseAll"); fixture.cleaners(); fixture.cleanup_completions[1](false, 1); fixture.drain();
     fixture.receive(3, L"synthetic.write"); fixture.drain();
     require(fixture.code(2, L"failed") && !fixture.reply(2).HasKey(L"released") && fixture.code(3, L"unavailable") && writes == 0, "server.failed-cleanup-does-not-claim-release-or-admit-writes");
+    require(fixture.reply(2).GetNamedString(L"reason") == L"input_release_unproven" && fixture.reply(3).GetNamedString(L"reason") == L"input_release_unproven", "server.unproven-cleanup-says-why-input-is-refused");
     fixture.cleanup_completions[1](true, 100); fixture.receive(4, L"synthetic.write"); fixture.drain();
     require(fixture.code(4, L"unavailable"), "server.failed-ticket-late-success-cannot-clear-debt");
     fixture.receive(5, L"input.releaseAll"); fixture.cleaners(); fixture.cleanup_completions[2](true, 1); fixture.drain();
@@ -625,6 +631,57 @@ size_t run_server_tests() {
     require(fixture.dispatcher->input_detection(true, L"", current), "server.positive-current-detector-witness"); fixture.outputs();
     const auto event = fixture.event(L"input_detection");
     require(event.GetNamedBoolean(L"alive") && !event.HasKey(L"reason") && fixture.releases == releases && fixture.dispatcher->session_snapshot()->observation_epoch == current.observation_epoch, "server.positive-health-is-observation-without-release-or-authority-change");
+  });
+  test([] {
+    // Whatever ends an operation that already acted, its answer says so. One that did nothing stays a plain refusal.
+    for (const bool acted : {true, false}) for (const int end : {0, 1, 2, 3, 4, 5}) {
+      Fixture fixture; OperationContext context; Dispatcher::Completion done;
+      fixture.dispatcher->register_handler(L"input.click", 1000, true, true, [&](const auto&, const auto& value, auto finish) { context = value; done = finish; });
+      fixture.begin(); fixture.receive(2, L"input.click"); fixture.drain(); context.acted->store(acted);
+      if (end == 0) require(fixture.dispatcher->stop_from_physical_input(L"chord", *fixture.dispatcher->session_snapshot()), "server.acted-stop");
+      if (end == 1) fixture.advance(1000);
+      if (end == 2) fixture.receive(3, L"cancel");
+      if (end == 3) { fixture.ready = false; done(Reply{}); }
+      if (end == 4) done(Failure{L"failed", L"fixture"});
+      if (end == 5) { done(Reply{}); fixture.receive(3, L"session.end"); }
+      fixture.drain(); const auto reply = fixture.reply(2);
+      require(!reply.GetNamedBoolean(L"ok") && reply.HasKey(L"reason") == acted && (!acted || reply.GetNamedString(L"reason") == L"outcome_unknown") && !reply.HasKey(L"restart"), "server.ended-operation-says-what-it-did");
+    }
+    // An answer that arrives too late still names its reason.
+    Fixture fixture; Dispatcher::Completion done;
+    fixture.dispatcher->register_handler(L"ui.perform", 1000, true, true, [&](const auto&, const auto&, auto finish) { done = finish; });
+    fixture.begin(); fixture.receive(2, L"ui.perform"); fixture.drain(); fixture.ready = false; done(Failure{L"changed", L"fixture", L"action_unconfirmed"}); fixture.drain();
+    require(fixture.reply(2).GetNamedString(L"reason") == L"action_unconfirmed" && fixture.reply(2).GetNamedBoolean(L"restart"), "server.late-answer-keeps-its-reason");
+  });
+  test([] {
+    // An operation admitted before the helper was spent must not start after it.
+    Fixture fixture; size_t acted = 0; fixture.dispatcher->register_handler(L"input.click", 1000, true, true, [&](const auto&, const auto&, auto done) { ++acted; done(Reply{}); });
+    fixture.begin(); fixture.receive(2, L"input.click"); fixture.spent = L"action_unconfirmed"; fixture.drain();
+    require(acted == 0 && fixture.code(2, L"unavailable") && fixture.reply(2).GetNamedString(L"reason") == L"action_unconfirmed", "server.admitted-operation-does-not-start-when-spent");
+  });
+  test([] {
+    // After an action that nobody can account for, no later request, release or session lets this helper act again.
+    Fixture fixture; size_t acted = 0, looked = 0;
+    for (const auto op : {L"input.click", L"ui.perform", L"app.activate"}) fixture.dispatcher->register_handler(op, 1000, true, true, [&](const auto&, const auto&, auto done) { ++acted; done(Reply{}); });
+    fixture.dispatcher->register_handler(L"synthetic.read", 1000, true, false, [&](const auto&, const auto&, auto done) { ++looked; done(Reply{}); });
+    fixture.begin(); fixture.receive(2, L"input.click"); fixture.drain(); require(acted == 1, "server.acts-before-an-unknown-result");
+    fixture.spent = L"action_unconfirmed"; uint64_t id = 3;
+    for (int round = 0; round < 3; ++round) {
+      for (const auto op : {L"input.click", L"ui.perform", L"app.activate"}) {
+        fixture.receive(id, op); fixture.drain();
+        require(fixture.code(id, L"unavailable") && fixture.reply(id).GetNamedString(L"reason") == L"action_unconfirmed" && fixture.reply(id).GetNamedBoolean(L"restart"), "server.spent-helper-says-why"); ++id;
+      }
+      if (round == 0) { fixture.receive(id++, L"input.releaseAll"); fixture.drain(); }
+      if (round == 1) fixture.receive(id++, L"session.begin", begin_args()); fixture.drain();
+    }
+    require(acted == 1, "server.spent-helper-never-acts"); fixture.receive(id, L"synthetic.read"); fixture.drain(); require(looked == 1, "server.spent-helper-still-looks");
+  });
+  test([] {
+    for (const auto detail : {L"", L"device_changed"}) {
+      Fixture fixture; fixture.begin(4); require(fixture.dispatcher->input_detection(false, L"probe_missing", *fixture.dispatcher->session_snapshot(), detail), "server.detection-loss-accepts-a-detail"); fixture.outputs();
+      const auto event = fixture.event(L"input_detection");
+      require(event.GetNamedString(L"reason") == L"probe_missing" && event.GetNamedString(L"detail", L"") == detail && event.HasKey(L"detail") == (*detail != 0), "server.detection-detail-is-optional-and-separate-from-the-reason");
+    }
   });
   test([] {
     for (const auto reason : {L"probe_missing", L"elevated_foreground", L"secure_desktop"}) {
