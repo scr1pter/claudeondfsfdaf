@@ -23,7 +23,10 @@ function useRuntime() {
     ctx,
     form,
     /** The installed agent the launch will use, if one is chosen. */
-    chosen: () => form().hosts().find((row) => row.agent.id === form().runtime.get()),
+    chosen: () =>
+      form()
+        .hosts()
+        .find((row) => row.agent.id === form().runtime.get()),
     choose: (runtime: AgentRuntime) => {
       form().runtime.set(runtime)
       form().compare.set(false)
@@ -91,6 +94,8 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
           <button
             type="button"
             role="radio"
+            data-component="vxs-run-row"
+            data-focus-ring="inset"
             data-part="runtime-pick"
             aria-checked={vector()}
             tabIndex={host() ? -1 : 0}
@@ -115,6 +120,8 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
           <button
             type="button"
             role="radio"
+            data-component="vxs-run-row"
+            data-focus-ring="inset"
             data-part="runtime-pick"
             data-vector-host-locally-tile
             aria-checked={host()}
@@ -272,6 +279,8 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
                 <button
                   type="button"
                   role="radio"
+                  data-component="vxs-run-row"
+                  data-focus-ring="inset"
                   data-part="host-pick"
                   aria-checked={picked(row)}
                   aria-label={`${row.agent.name}, ${t(hostStatus(row))}`}
@@ -289,6 +298,8 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
                 </button>
                 <button
                   type="button"
+                  data-component="vxs-run-row"
+                  data-focus-ring="inset"
                   data-part="options"
                   aria-haspopup="dialog"
                   aria-label={t("vxs.launcher.hosts.optionsAria", { name: row.agent.name })}

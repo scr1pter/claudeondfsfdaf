@@ -26,10 +26,7 @@ export function RunDetail(props: { run: SwarmRunRecord; now: number }) {
   const line = () => {
     const when = runWhen(props.run)
     const progress = runProgress(props.run)
-    return [
-      ...(progress ? [say(progress)] : []),
-      ctx.t(when.key, { ago: say(ago(when.at, props.now)) }),
-    ].join(" · ")
+    return [...(progress ? [say(progress)] : []), ctx.t(when.key, { ago: say(ago(when.at, props.now)) })].join(" · ")
   }
   return (
     <div data-part="detail-scroll">
@@ -100,9 +97,7 @@ function TaskCard(props: { task: SwarmRunRecord["tasks"][number] }) {
             <button
               type="button"
               data-part="link"
-              title={
-                worker() ? ctx.t("vxs.runs.task.openTip", { name: worker()! }) : ctx.t("vxs.runs.task.openThis")
-              }
+              title={worker() ? ctx.t("vxs.runs.task.openTip", { name: worker()! }) : ctx.t("vxs.runs.task.openThis")}
               onClick={() => ctx.bridge.open.workspace(id())}
             >
               {ctx.t("vxs.runs.task.open")}
@@ -147,12 +142,7 @@ export function RunActionsBar(props: { run: SwarmRunRecord; onGone: () => void }
   return (
     <div data-part="run-actions">
       <Show when={runWorking(props.run)}>
-        <VxsButton
-          kind="danger"
-          disabled={stopping()}
-          aria-busy={stopping()}
-          onClick={() => void act(runs().stop)}
-        >
+        <VxsButton kind="danger" disabled={stopping()} aria-busy={stopping()} onClick={() => void act(runs().stop)}>
           {ctx.t(stopping() ? "vxs.runs.stopping" : "vxs.runs.stop")}
         </VxsButton>
       </Show>

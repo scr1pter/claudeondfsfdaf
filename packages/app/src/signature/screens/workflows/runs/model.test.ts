@@ -21,7 +21,7 @@ const task = (status: Parameters<typeof taskState>[0]) =>
 
 describe("runs", () => {
   test("a working run counts the tasks that started, any other the finished ones", () => {
-    const tasks = [task("complete"), task("editing"), task("running"), task("planned"), task("planned")]
+    const tasks = [task("complete"), task("queued"), task("running"), task("planned"), task("planned")]
     expect(runProgress({ status: "running", tasks })).toEqual({
       key: "vxs.runs.tasks.started",
       params: { done: 3, total: 5 },
@@ -77,7 +77,11 @@ describe("runs", () => {
 })
 
 describe("installed agents", () => {
-  const status = (tier: "chat" | "terminal", detection: Partial<ExternalAgent.Detection> | undefined, checking = false) => {
+  const status = (
+    tier: "chat" | "terminal",
+    detection: Partial<ExternalAgent.Detection> | undefined,
+    checking = false,
+  ) => {
     const agent = ExternalAgent.catalog.find((item) => item.tier === tier)!
     const found = detection && ({ id: agent.id, name: agent.name, tier, ...detection } as ExternalAgent.Detection)
     return hostStatus(hostRows(found ? [found] : [], checking).find((row) => row.agent.id === agent.id)!)

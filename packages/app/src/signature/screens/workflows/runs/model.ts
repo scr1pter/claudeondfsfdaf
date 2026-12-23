@@ -26,8 +26,7 @@ const STATUS: Record<RunStatus, { word: VxsKey; tone: Tone }> = {
 }
 
 export const runStatus = (run: Pick<SwarmRunRecord, "status">) => STATUS[run.status] ?? STATUS.running
-export const runWorking = (run: Pick<SwarmRunRecord, "status">) =>
-  run.status === "planning" || run.status === "running"
+export const runWorking = (run: Pick<SwarmRunRecord, "status">) => run.status === "planning" || run.status === "running"
 export const runResumable = (run: Pick<SwarmRunRecord, "status">) =>
   ["failed", "canceled", "interrupted"].includes(run.status)
 
@@ -102,7 +101,10 @@ export function workspaceTone(status: string): Tone {
 }
 
 /** The open workspaces in the order the person gave them, each with its record. */
-export const openWorkspaces = (items: readonly WorkspaceNavigationItem[], records: readonly ParallelWorkspaceRecord[]) =>
+export const openWorkspaces = (
+  items: readonly WorkspaceNavigationItem[],
+  records: readonly ParallelWorkspaceRecord[],
+) =>
   items.flatMap((item) => {
     const record = records.find((entry) => entry.id === item.id)
     return record ? [{ item, record }] : []

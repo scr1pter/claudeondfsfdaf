@@ -105,6 +105,8 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
                 {(run) => (
                   <button
                     type="button"
+                    data-component="vxs-run-row"
+                    data-focus-ring="inset"
                     data-part="run"
                     aria-current={selected()?.id === run.id ? "true" : "false"}
                     aria-label={`${run.name}, ${ctx.t(runStatus(run).word)}, ${run.progress}%, ${run.currentStep}`}
@@ -184,6 +186,8 @@ function WorkspaceRow(props: { id: string }) {
           <div data-part="workspace" data-review={review() ? "" : undefined}>
             <button
               type="button"
+              data-component="vxs-run-row"
+              data-focus-ring="inset"
               data-part="workspace-open"
               title={tip()}
               onClick={() => ctx.bridge.open.workspace(props.id)}

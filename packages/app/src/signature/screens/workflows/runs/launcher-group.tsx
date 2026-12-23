@@ -19,7 +19,10 @@ export function LauncherGroup() {
   // Coordinator and Custom are pressed with nobody to message yet: say why they stay off. Kept, they would store a
   // group in which nobody may message anybody.
   const [asked, setAsked] = createSignal(false)
-  const joined = () => form().groups().find((group) => group.id === form().group.get())
+  const joined = () =>
+    form()
+      .groups()
+      .find((group) => group.id === form().group.get())
   const coordinator = () => roster().find((member) => member.id === form().coordinator.get()) ?? roster()[0]
 
   const pair = (shape: CollaborationShape) => {
@@ -87,9 +90,7 @@ export function LauncherGroup() {
         when={!joined()}
         fallback={
           <p data-part="note">
-            {ctx.t(
-              joined()?.topology === "shared-main" ? "vxs.launcher.group.joinsMain" : "vxs.launcher.group.joins",
-            )}
+            {ctx.t(joined()?.topology === "shared-main" ? "vxs.launcher.group.joinsMain" : "vxs.launcher.group.joins")}
           </p>
         }
       >

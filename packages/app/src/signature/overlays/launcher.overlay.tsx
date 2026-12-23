@@ -2,12 +2,7 @@
 // run. NewLayout keeps the form and does the launch; this draws it. Opened through its door (bridge.open.launcher, or
 // "New coordinated run" in the runs drawer).
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import {
-  VxsDialog,
-  VxsDialogBody,
-  VxsDialogFooter,
-  VxsDialogHeader,
-} from "@vectordevai/ui/signature/recipes/dialog"
+import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js"
 import { isExternalRuntime } from "@/features/agents/external-runtimes"
 import { canStart } from "@/features/agents/host-locally-model"
@@ -162,9 +157,7 @@ function LauncherOverlay(props: OverlayProps) {
             <LauncherConnect />
           </Show>
           <Show when={form().cores() > 0 && form().total() > form().cores()}>
-            <p data-part="warning">
-              {ctx.t("vxs.launcher.cores", { count: form().total(), cores: form().cores() })}
-            </p>
+            <p data-part="warning">{ctx.t("vxs.launcher.cores", { count: form().total(), cores: form().cores() })}</p>
           </Show>
           <Show when={ctx.bridge.workspaces.error()}>
             <p data-part="error" role="alert">
@@ -209,12 +202,7 @@ function Sharing() {
         <span>{ctx.t("vxs.launcher.sharing")}</span>
         <span>{ctx.t("vxs.launcher.sharing.hint")}</span>
       </div>
-      <div
-        role="radiogroup"
-        aria-label={ctx.t("vxs.launcher.sharing")}
-        data-part="cards"
-        onKeyDown={radioKeys(true)}
-      >
+      <div role="radiogroup" aria-label={ctx.t("vxs.launcher.sharing")} data-part="cards" onKeyDown={radioKeys(true)}>
         <button
           type="button"
           role="radio"

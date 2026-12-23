@@ -36,7 +36,9 @@ html[data-shell="signature"] :is(.vxs-runs, .vxs-launcher, [data-vxs-launcher-am
   box-sizing: border-box;
 }
 
-html[data-shell="signature"] :where(.vxs-runs, .vxs-launcher) :where(button, input, textarea):where([data-part], [role="radio"]) {
+html[data-shell="signature"]
+  :where(.vxs-runs, .vxs-launcher)
+  :where(button, input, textarea):where([data-part], [role="radio"]) {
   margin: 0;
   font-family: var(--vxs-font-ui);
   letter-spacing: inherit;
@@ -231,7 +233,10 @@ html[data-shell="signature"] .vxs-runs [data-part="workspace-review"] {
 html[data-shell="signature"] .vxs-runs [data-part="workspace-review"]:hover {
   background: #302f35;
 }
-html[data-shell="signature"] .vxs-runs [data-part="workspace"]:is(:hover, :focus-within) [data-part="workspace-review"] {
+html[data-shell="signature"]
+  .vxs-runs
+  [data-part="workspace"]:is(:hover, :focus-within)
+  [data-part="workspace-review"] {
   opacity: 1;
 }
 html[data-shell="signature"]
@@ -796,12 +801,28 @@ html[data-shell="signature"] .vxs-launcher [data-part="runtime"] + [data-part="r
 }
 html[data-shell="signature"]
   .vxs-launcher
-  :is([data-part="runtime-pick"], [data-part="host-pick"], [data-part="chip"], [data-part="change"], [data-part="back"], [data-part="check"], [data-part="options"]):hover {
+  :is(
+    [data-part="runtime-pick"],
+    [data-part="host-pick"],
+    [data-part="chip"],
+    [data-part="change"],
+    [data-part="back"],
+    [data-part="check"],
+    [data-part="options"]
+  ):hover {
   background-color: var(--vxs-row-hover);
 }
 html[data-shell="signature"]
   .vxs-launcher
-  :is([data-part="runtime-pick"], [data-part="host-pick"], [data-part="chip"], [data-part="change"], [data-part="back"], [data-part="check"], [data-part="options"]):active {
+  :is(
+    [data-part="runtime-pick"],
+    [data-part="host-pick"],
+    [data-part="chip"],
+    [data-part="change"],
+    [data-part="back"],
+    [data-part="check"],
+    [data-part="options"]
+  ):active {
   background-color: var(--vxs-row-pressed);
 }
 html[data-shell="signature"] .vxs-launcher [data-part="lines"] {
@@ -878,9 +899,7 @@ html[data-shell="signature"] .vxs-launcher [data-part="chevron"] {
   margin-left: -1px;
   color: var(--vxs-text-3);
 }
-html[data-shell="signature"]
-  .vxs-launcher
-  :is([data-part="change"], [data-part="check"], [data-part="options"]) {
+html[data-shell="signature"] .vxs-launcher :is([data-part="change"], [data-part="check"], [data-part="options"]) {
   flex: none;
   height: 24px;
   padding: 0 8px;
@@ -893,9 +912,7 @@ html[data-shell="signature"]
   white-space: nowrap;
   color: var(--vxs-text-2);
 }
-html[data-shell="signature"]
-  .vxs-launcher
-  :is([data-part="change"], [data-part="check"], [data-part="options"]):hover {
+html[data-shell="signature"] .vxs-launcher :is([data-part="change"], [data-part="check"], [data-part="options"]):hover {
   color: var(--vxs-text);
 }
 
@@ -1117,21 +1134,23 @@ html[data-shell="signature"] .vxs-launcher [data-part="host"]:is(:hover, :focus-
   }
 }
 
-/* Focus: rows inside a frame draw the ring inside it, the rest outside. */
-html[data-shell="signature"] .vxs-runs :is([data-part="run"], [data-part="workspace-open"]):focus-visible,
-html[data-shell="signature"] .vxs-launcher :is([data-part="runtime-pick"], [data-part="host-pick"]):focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--vxs-focus) 85%, transparent);
-}
+/* Focus: rows inside a frame carry data-focus-ring="inset" (base-overrides.css); the rest draw the ring outside. */
 html[data-shell="signature"] .vxs-runs :is([data-part="link"], [data-part="workspace-review"]):focus-visible,
 html[data-shell="signature"]
   .vxs-launcher
-  :is([data-part="segments"] > button, [data-part="chips"] > button, [data-part="card"], [data-part="chip"], [data-part="change"], [data-part="back"], [data-part="check"], [data-part="options"], [data-part="switch"], [data-part="pairs"] input):focus-visible {
+  :is(
+    [data-part="segments"] > button,
+    [data-part="chips"] > button,
+    [data-part="card"],
+    [data-part="chip"],
+    [data-part="change"],
+    [data-part="back"],
+    [data-part="check"],
+    [data-part="switch"],
+    [data-part="pairs"] input
+  ):focus-visible {
   outline: 2px solid var(--vxs-focus);
   outline-offset: 2px;
-}
-html[data-shell="signature"] .vxs-launcher [data-part="options"]:focus-visible {
-  outline-offset: -2px;
 }
 
 /* How many agents, from the "Concurrent agents" chip. */

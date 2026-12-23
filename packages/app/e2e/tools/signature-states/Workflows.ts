@@ -87,7 +87,12 @@ const states: BoardStates = {
     },
     drawer: {
       running: {},
-      failed: { actions: [{ do: "click", selector: '.vxs-runs [data-part="run"]:last-child' }, { do: "click", selector: ".vxs-runs h2" }] },
+      failed: {
+        actions: [
+          { do: "click", selector: '.vxs-runs [data-part="run"]:last-child' },
+          { do: "click", selector: ".vxs-runs h2" },
+        ],
+      },
       empty: { scenarioOptions: { runs: "none" } },
     },
   },

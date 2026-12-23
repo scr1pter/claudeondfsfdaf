@@ -153,8 +153,7 @@ export const workflowRuns = {
   "vxs.launcher.run": "Run details",
   "vxs.launcher.run.name": "Run name",
   "vxs.launcher.run.nameHint": "Run name (optional)",
-  "vxs.launcher.run.promptHint":
-    "Describe the complete outcome. Vector will split it into dependent specialist work.",
+  "vxs.launcher.run.promptHint": "Describe the complete outcome. Vector will split it into dependent specialist work.",
   "vxs.launcher.run.routing": "Routing",
   "vxs.launcher.run.economy": "Economy",
   "vxs.launcher.run.balanced": "Balanced",
@@ -163,10 +162,8 @@ export const workflowRuns = {
   "vxs.launcher.run.atOnceAria": "Concurrent agents: {{count}}",
   "vxs.launcher.run.max": "Max agents",
   "vxs.launcher.run.maxAbout": "The most isolated specialists this run may start.",
-  "vxs.launcher.run.usage":
-    "Concurrent agents can multiply usage. Codium shows it as a share of your month.",
-  "vxs.launcher.run.usageKeys":
-    "Concurrent agents share your configured provider keys and can multiply usage.",
+  "vxs.launcher.run.usage": "Concurrent agents can multiply usage. Codium shows it as a share of your month.",
+  "vxs.launcher.run.usageKeys": "Concurrent agents share your configured provider keys and can multiply usage.",
   "vxs.launcher.run.untouched": "Your repository stays untouched until you approve the final diff.",
   "vxs.launcher.hosts": "Coding agents on this computer",
   "vxs.launcher.hosts.back": "Back to the agent launcher",
@@ -175,8 +172,7 @@ export const workflowRuns = {
   "vxs.launcher.hosts.checking": "Checking this computer…",
   "vxs.launcher.hosts.search": "Search coding agents",
   "vxs.launcher.hosts.none": "No coding agents match",
-  "vxs.launcher.hosts.about":
-    "Runs on this computer under your own account for that agent. Codium isn’t used.",
+  "vxs.launcher.hosts.about": "Runs on this computer under your own account for that agent. Codium isn’t used.",
   "vxs.launcher.hosts.options": "Options",
   "vxs.launcher.hosts.optionsAria": "Options for {{name}}",
   "vxs.launcher.hosts.ready": "Ready · your installed command line",

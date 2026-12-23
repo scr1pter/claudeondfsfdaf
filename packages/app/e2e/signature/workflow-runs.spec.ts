@@ -176,7 +176,10 @@ test("a workspace opens from its row and from its task", async ({ page }) => {
   await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
   await page.locator("[data-vector-nav-coordinated-runs]").click()
   // Its right end is Review & merge while the pointer is on the row.
-  await drawer.locator('[data-part="workspace-open"]').last().click({ position: { x: 40, y: 16 } })
+  await drawer
+    .locator('[data-part="workspace-open"]')
+    .last()
+    .click({ position: { x: 40, y: 16 } })
   await expect(drawer).toHaveCount(0)
 })
 
@@ -209,7 +212,11 @@ test("a coordinated run takes its name, goal, routing and amounts, and opens the
 test("the model chip opens the model list inside the launcher", async ({ page }) => {
   const launcher = await openLauncher(page)
   await launcher.getByRole("button", { name: "Model: Codium Auto" }).click()
-  await page.getByRole("combobox", { name: /search/i }).or(page.getByPlaceholder("Search models")).first().fill("Kimi")
+  await page
+    .getByRole("combobox", { name: /search/i })
+    .or(page.getByPlaceholder("Search models"))
+    .first()
+    .fill("Kimi")
   await page.getByText("Kimi K3.1 Pro").first().click()
   await expect(launcher.getByRole("button", { name: "Model: Kimi K3.1 Pro" })).toBeFocused()
 })
