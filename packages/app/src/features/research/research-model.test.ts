@@ -28,6 +28,7 @@ import {
   rememberedMode,
   reportMarkdown,
   reportPath,
+  researched,
   runChips,
   searchHelp,
   searchLine,
@@ -281,6 +282,38 @@ describe("runs and sources", () => {
     ] as unknown as Part[]
     expect(sessionRuns(parts)).toEqual(["run_a", "run_b"])
     expect(reading(parts)).toEqual(["https://a.web.test/x", "https://b.web.test/"])
+  })
+
+  test("offers the Sources tab for a run of the session's own, or research the build agent delegated", () => {
+    expect(
+      researched([
+        { type: "tool", tool: "research", state: { status: "completed", metadata: { sessionId: "ses_child" } } },
+      ] as unknown as Part[]),
+    ).toBe(true)
+    expect(
+      researched([
+        { type: "tool", tool: "research", state: { status: "running", input: {}, metadata: { sessionId: "ses_c" } } },
+      ] as unknown as Part[]),
+    ).toBe(true)
+    expect(
+      researched([
+        { type: "tool", tool: "research_plan", state: { status: "completed", metadata: { runID: "run_a" } } },
+      ] as unknown as Part[]),
+    ).toBe(true)
+    // Refused before a lead started, or waiting to start: there is nothing to show yet.
+    expect(
+      researched([
+        { type: "tool", tool: "research", state: { status: "completed", metadata: {} } },
+        { type: "tool", tool: "research", state: { status: "pending", input: {} } },
+      ] as unknown as Part[]),
+    ).toBe(false)
+    expect(
+      researched([
+        { type: "tool", tool: "task", state: { status: "completed", metadata: { sessionId: "ses_child" } } },
+        { type: "tool", tool: "webfetch", state: { status: "completed", metadata: { runID: "run_c" } } },
+        { type: "text", text: "research" },
+      ] as unknown as Part[]),
+    ).toBe(false)
   })
 
   test("words each source's status", () => {

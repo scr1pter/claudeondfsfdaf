@@ -15,6 +15,8 @@ export default defineConfig({
   testIgnore: [
     process.env.VECTOR_PERFORMANCE === "1" ? "performance/**/*.test.ts" : "performance/**",
     "**/public-share-viewer.spec.ts",
+    // The acceptance suite starts a real engine and app of its own: e2e/acceptance/acceptance.playwright.config.ts.
+    "acceptance/**",
   ],
   outputDir: "./e2e/test-results",
   timeout: 60_000,

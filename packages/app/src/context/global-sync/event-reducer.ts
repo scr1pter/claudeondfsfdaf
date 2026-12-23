@@ -161,7 +161,7 @@ export function applyDirectoryEvent(input: {
         break
       }
       if (info.time.archived) {
-        if (input.store.session[result.index]!.time.archived === info.time.archived) break
+        if (input.store.session[result.index]?.time.archived === info.time.archived) break
         if (result.found) {
           input.setStore(
             "session",
@@ -175,6 +175,10 @@ export function applyDirectoryEvent(input: {
         input.setStore("sessionTotal", (value) => Math.max(0, value - 1))
         break
       }
+      // Archiving a root session took it out of the total, so unarchiving one puts it back. Count it whether or not
+      // the list holds it yet: the unarchive command lists the session from its own response, which can come first.
+      if ((event.properties as { unarchived?: true }).unarchived && !info.parentID)
+        input.setStore("sessionTotal", (value) => value + 1)
       if (result.found) {
         input.setStore("session", result.index, reconcile(info))
         break

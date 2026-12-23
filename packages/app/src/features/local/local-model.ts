@@ -28,7 +28,7 @@ type Hosted = NonNullable<ProviderListResponse["hosted"]>[number]
 export const NAME = "Vector Local"
 export const SUBTITLE = "Run Vector's AI features on model servers you or your company host."
 export const DEFINITION =
-  "With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research, memory search and the helpers that write titles and summaries use only the model servers on your list. Vector blocks its own requests to vectordev.ai and to AI services that are not on your list, unless you allow one, and the network log shows the requests Vector's engine and windows make or block. Web pages and searches you approve still reach those sites unless you set Web access to None. Programs the agent runs, such as git or npm, make their own connections; with Web access None the shell sandbox blocks them on macOS and Linux."
+  "With Vector Local on, the agent, subagents, the judge, Vectorscope, Deep research, memory search and the helpers that write titles and summaries use only the model servers on your list. Vector blocks its own requests to vectordev.ai and to AI services that are not on your list, unless you allow one, and the network log shows the requests Vector's engine and windows make or block. Web pages and searches you approve still reach those sites unless you set Web access to None. Programs the agent runs, such as git, npm, MCP servers and language servers, make their own connections; with Web access None the shell sandbox blocks them on macOS and Linux, and on Windows Vector does not run them."
 export const LOCKED = "Set by your company. Ask your administrator to change it."
 export const LOOSENING = "This change would loosen Vector Local. Apply it?"
 export const AGENT =
@@ -43,7 +43,7 @@ export const SHARED_MACHINE = "Another user on this computer could run a server 
 export const COST =
   "Local models have no per-token price in Vector. Your hardware and power costs are not counted. Step and loop limits still apply."
 export const PROGRAMS =
-  "Commands the agent runs make their own connections. With Web access None, the shell sandbox blocks them on macOS and Linux. Windows has no such block."
+  "Commands the agent runs, and the MCP servers and language servers Vector starts for it, make their own connections. With Web access None, the shell sandbox blocks them on macOS and Linux. Windows has no such sandbox, so there Vector does not run them."
 export const ADMIN = "Vector Local is a policy inside Vector, not a firewall. Pair it with your network controls."
 export const RESTART =
   "Vector Local was turned on after Vector started. Chromium keeps looking up the names pages link to, and keeps QUIC on, until you restart Vector."
@@ -69,7 +69,7 @@ export const NOT_COVERED: readonly { title: string; body: string }[] = [
   { title: "Sites you approve", body: "They receive the requests you approved. That is the point of research." },
   {
     title: "Programs the agent starts",
-    body: "Shell commands, stdio MCP servers and language servers make their own connections. With Web access None, the shell sandbox blocks the agent's shell commands on macOS and Linux; MCP servers and language servers run outside it, and Windows has no such block.",
+    body: "Shell commands, stdio MCP servers and language servers make their own connections. With Web access None, they run in the shell sandbox on macOS and Linux, which blocks those connections, and on Windows Vector does not run them. A server that was already running when you set Web access to None keeps its connections until it restarts.",
   },
   {
     title: "Model servers that forward requests",
@@ -674,29 +674,39 @@ export function roleLocked(role: Role, policy: Pick<Policy, "lock" | "locked_key
   return policy.lock && policy.locked_keys.includes(ROLE_KEYS[role])
 }
 
-/** Each role's model in a config, as provider/model, or undefined when the config leaves it to the session's model. */
+/**
+ * Each role's model in a config, as provider/model, or undefined when the config leaves it to the session's model. A
+ * cleared role is saved as "", which the engine reads as unset too.
+ */
 export function configRoles(config: Pick<Config, "model" | "small_model" | "agent"> | undefined) {
   return Object.fromEntries(
     ROLES.map((role) => {
-      if (role.id === "agent") return [role.id, config?.model]
-      if (role.id === "small") return [role.id, config?.small_model]
-      return [role.id, config?.agent?.[ROLE_AGENTS[role.id]!]?.model]
+      if (role.id === "agent") return [role.id, config?.model || undefined]
+      if (role.id === "small") return [role.id, config?.small_model || undefined]
+      return [role.id, config?.agent?.[ROLE_AGENTS[role.id]!]?.model || undefined]
     }),
   ) as Partial<Record<Role, string>>
 }
 
-/** The global config change that gives each role its model. A role left out is not changed. */
-export function rolesPatch(roles: Partial<Record<Role, string>>): Config {
+/**
+ * The global config change that gives each role its model. A role left out or blank is not changed, so the setup
+ * wizard's blank roles keep what Settings chose; null clears it. The engine merges a change into the file and a request
+ * cannot carry undefined, so a clear is written as "", which the engine reads as unset.
+ */
+export function rolesPatch(roles: Partial<Record<Role, string | null>>): Config {
+  const value = (role: Role) => (roles[role] === null ? "" : roles[role] || undefined)
   const agents = Object.fromEntries(
     ROLES.flatMap((role) => {
-      const model = roles[role.id]
+      const model = value(role.id)
       const agent = ROLE_AGENTS[role.id]
-      return model && agent ? [[agent, { model }]] : []
+      return model !== undefined && agent ? [[agent, { model }]] : []
     }),
   )
+  const model = value("agent")
+  const small = value("small")
   return {
-    ...(roles.agent ? { model: roles.agent } : {}),
-    ...(roles.small ? { small_model: roles.small } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(small !== undefined ? { small_model: small } : {}),
     ...(Object.keys(agents).length ? { agent: agents } : {}),
   }
 }

@@ -1,3 +1,4 @@
+import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
 import {
   CHATGPT_SIGN_IN_UNAVAILABLE,
   chatgptCredentialMatches,
@@ -540,7 +541,9 @@ export async function CodexAuthPlugin(input: PluginInput, options: CodexAuthPlug
             }),
           })
         }
-        if (auth.type !== "oauth") return { fetch: websocketFetch ?? httpFetch }
+        // The HTTP fetch sends to the URL it is given and only changes the transport, so zero data retention decides
+        // the call as the SDK's own (ZdrOrigins.authOnly). The WebSocket transport stays refused while it holds a call.
+        if (auth.type !== "oauth") return { fetch: websocketFetch ?? ZdrOrigins.authOnly(httpFetch) }
 
         let refreshPromise:
           | Promise<{

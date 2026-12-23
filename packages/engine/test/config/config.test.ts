@@ -1580,6 +1580,47 @@ it.instance("a user config that does not load fails every read of it, never one 
   ),
 )
 
+// Zero data retention's block is the user's own. ZdrState reads it from the user's config files alone; no repository's
+// copy, trusted or not, and no VECTOR_CONFIG_CONTENT copy reaches the merged config, and a company can lock it.
+const zdrAgreement = { id: "anthropic", operator: "Anthropic", attestedAt: "2026-12-04" }
+
+for (const trusted of [true, false])
+  it.instance(`${trusted ? "a trusted" : "an untrusted"} repository's zdr block never applies`, () =>
+    withGlobalConfig({ config: { zdr: { enabled: false } } }, () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const write = trusted ? writeTrustedConfigEffect : writeConfigEffect
+        yield* write(test.directory, { zdr: { enabled: true, web: true, attested: [zdrAgreement] }, share: "disabled" })
+        const merged = yield* Config.use.get()
+        expect(merged.zdr).toEqual({ enabled: false })
+        // The repository's other keys still apply as before.
+        expect(merged.share).toBe("disabled")
+        expect(Config.projectExecutableConfig({ zdr: { enabled: false } }, trusted, {})).toEqual({})
+      }),
+    ),
+  )
+
+it.instance("VECTOR_CONFIG_CONTENT's zdr block never reaches the merged config", () =>
+  withGlobalConfig({ config: { zdr: { enabled: false } } }, () =>
+    withProcessEnv(
+      "VECTOR_CONFIG_CONTENT",
+      JSON.stringify({ zdr: { enabled: true, web: true }, share: "disabled" }),
+      Effect.gen(function* () {
+        const merged = yield* Config.use.get()
+        expect(merged.zdr).toEqual({ enabled: false })
+        expect(merged.share).toBe("disabled")
+      }),
+    ),
+  ),
+)
+
+test("zdr can be locked against global and repository config writes", () => {
+  const policy = LocalPolicy.resolve({ managed: { lock: true, locked_keys: ["zdr"] } })
+  expect(Config.lockedKeys(policy)).toContain("zdr")
+  for (const scope of ["global", "repository"] as const)
+    expect(Config.lockedIn({ zdr: { enabled: false } }, scope, policy)).toEqual(["zdr"])
+})
+
 it.effect("says once per file that a repository's run limits are ignored", () =>
   Effect.gen(function* () {
     const global = yield* tmpdirScoped()

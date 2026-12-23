@@ -202,6 +202,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     onComputerScreenshotsRemoved: window.api.onComputerScreenshotsRemoved
       ? (cb) => window.api.onComputerScreenshotsRemoved(cb)
       : undefined,
+    onEngineExited: (cb) => window.api.onEngineExited(cb),
     version: pkg.version,
     windowID: windowState.id,
 
@@ -323,14 +324,6 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
 
     wslServers: wslServersApi,
 
-    getDisplayBackend: async () => {
-      return window.api.getDisplayBackend().catch(() => null)
-    },
-
-    setDisplayBackend: async (backend) => {
-      await window.api.setDisplayBackend(backend)
-    },
-
     parseMarkdown: (markdown: string) => window.api.parseMarkdownCommand(markdown),
 
     webviewZoom,
@@ -340,6 +333,10 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     getUsageSharing: () => window.api.getUsageSharing(),
 
     setUsageSharing: (enabled) => window.api.setUsageSharing(enabled),
+
+    getBackgroundMode: () => window.api.getBackgroundMode(),
+
+    setBackgroundMode: (mode) => window.api.setBackgroundMode(mode),
 
     setPinchZoomEnabled,
 

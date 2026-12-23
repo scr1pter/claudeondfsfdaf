@@ -323,10 +323,13 @@ size_t run_overlay_driver_tests() {
     // The closed uia object rides beside stage and cause only, and never changes ok, skip, reason or exit.
     const auto stage = overlay_driver_uia_stage(WindowsUiaPhase::root_element);
     require(stage.has_value(), "overlay-driver.root-element-has-a-stage");
-    struct Case { OverlayDriverUiaFailure failure; const wchar_t* lookup; const wchar_t* call; const wchar_t* actor; const wchar_t* expiry; const wchar_t* hresult; const wchar_t* root_attempt = nullptr; };
+    struct Case { OverlayDriverUiaFailure failure; const wchar_t* lookup; const wchar_t* call; const wchar_t* actor; const wchar_t* expiry; const wchar_t* hresult; const wchar_t* root_attempt = nullptr; const wchar_t* root_wait = nullptr; };
     const std::vector<Case> cases{
       {{OverlayDriverLookup::first, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::worker_current, {}, OverlayDriverUiaRootAttempt::initial}, L"first", L"root", L"retired", L"worker-current", L"unobserved", L"initial"},
       {{OverlayDriverLookup::first, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, {}, OverlayDriverUiaRootAttempt::replacement}, L"first", L"root", L"retired", L"caller-wait", L"unobserved", L"replacement"},
+      {{OverlayDriverLookup::first, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, {}, OverlayDriverUiaRootAttempt::initial, false}, L"first", L"root", L"retired", L"caller-wait", L"unobserved", L"initial", L"running"},
+      {{OverlayDriverLookup::first, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, {}, OverlayDriverUiaRootAttempt::second_replacement, true}, L"first", L"root", L"retired", L"caller-wait", L"unobserved", L"second-replacement", L"exited"},
+      {{OverlayDriverLookup::first, OverlayDriverUiaCall::root, true, WindowsUiaExpiry::none, {}, OverlayDriverUiaRootAttempt::third_replacement, true}, L"first", L"root", L"healthy", L"none", L"unobserved", L"third-replacement", L"exited"},
       {{OverlayDriverLookup::refresh, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, static_cast<int32_t>(UIA_E_TIMEOUT)}, L"refresh", L"root", L"retired", L"caller-wait", L"timeout"},
       {{OverlayDriverLookup::refresh, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::worker_budget, {}}, L"refresh", L"root", L"retired", L"worker-budget", L"unobserved"},
       {{OverlayDriverLookup::first, OverlayDriverUiaCall::root, true, WindowsUiaExpiry::none, static_cast<int32_t>(E_ACCESSDENIED)}, L"first", L"root", L"healthy", L"none", L"access_denied"},
@@ -347,6 +350,10 @@ size_t run_overlay_driver_tests() {
           fields.insert(L"rootAttempt");
           require(named(detail, L"rootAttempt") == item.root_attempt, "overlay-driver.uia-detail-names-the-first-root-attempt");
         }
+        if (item.root_wait) {
+          fields.insert(L"rootWait");
+          require(named(detail, L"rootWait") == item.root_wait, "overlay-driver.uia-detail-names-how-the-last-wait-ended");
+        }
         require(wire_keys(detail) == fields && named(detail, L"lookup") == item.lookup && named(detail, L"call") == item.call && named(detail, L"actor") == item.actor && named(detail, L"expiry") == item.expiry && named(detail, L"hresult") == item.hresult, "overlay-driver.uia-detail-is-closed");
         for (const auto banned : {"PRIVATE", "0x", "8007", "-2147"}) require(document.find(banned) == std::string::npos, "overlay-driver.uia-detail-carries-no-hresult-value");
       }
@@ -356,7 +363,8 @@ size_t run_overlay_driver_tests() {
            OverlayDriverUiaFailure{static_cast<OverlayDriverLookup>(2), OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, {}},
            OverlayDriverUiaFailure{OverlayDriverLookup::first, static_cast<OverlayDriverUiaCall>(2), false, WindowsUiaExpiry::caller_wait, {}},
            OverlayDriverUiaFailure{OverlayDriverLookup::first, OverlayDriverUiaCall::root, false, static_cast<WindowsUiaExpiry>(windows_uia_expiries.size()), {}},
-           OverlayDriverUiaFailure{OverlayDriverLookup::first, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, {}, static_cast<OverlayDriverUiaRootAttempt>(2)},
+           OverlayDriverUiaFailure{OverlayDriverLookup::first, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, {}, static_cast<OverlayDriverUiaRootAttempt>(overlay_driver_uia_root_attempts.size())},
+           OverlayDriverUiaFailure{OverlayDriverLookup::first, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, {}, {}, true},
            OverlayDriverUiaFailure{OverlayDriverLookup::refresh, OverlayDriverUiaCall::root, false, WindowsUiaExpiry::caller_wait, {}, OverlayDriverUiaRootAttempt::initial},
            OverlayDriverUiaFailure{OverlayDriverLookup::first, OverlayDriverUiaCall::hit, false, WindowsUiaExpiry::caller_wait, {}, OverlayDriverUiaRootAttempt::replacement}}) {
       const OverlayDriverResult value{false, false, L"native_failure", L"uia-root-element", L"core_failure:no_ui_tree", failure}; const auto wire = value.wire();

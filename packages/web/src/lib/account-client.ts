@@ -26,6 +26,61 @@ export function vectorAccountClient() {
   return client
 }
 
+/** Shown whatever the reset request answers, so the form never tells anyone which emails have an account. */
+export const PASSWORD_RESET_NOTICE =
+  "If an account uses this email, a reset link is on its way. Open it in this browser to choose a new password."
+
+/**
+ * Asks Supabase to email a password reset link. The link lands on /account, which already finishes sign-in links;
+ * it stays exactly /account because a query string may not match the project's allowed redirect URLs. The answer is
+ * not shown: an unknown email, or a per-address rate limit, would otherwise tell a stranger the address has an account.
+ */
+export async function requestPasswordReset(
+  auth: { resetPasswordForEmail(email: string, options: { redirectTo: string }): Promise<unknown> },
+  email: string,
+  origin: string,
+) {
+  await auth.resetPasswordForEmail(email, { redirectTo: `${origin}/account` })
+  return PASSWORD_RESET_NOTICE
+}
+
+/**
+ * Finishes the sign-in link /account was opened with. True when the link came from a password reset: PKCE marks it
+ * PASSWORD_RECOVERY (from the verifier the reset request stored in this browser), an implicit link `recovery`.
+ */
+export async function exchangeAccountCode(
+  auth: { exchangeCodeForSession(code: string): Promise<{ data: object; error: Error | null }> },
+  code: string,
+) {
+  const exchange = await auth.exchangeCodeForSession(code)
+  if (exchange.error) throw exchange.error
+  const redirectType = "redirectType" in exchange.data ? exchange.data.redirectType : undefined
+  return redirectType === "PASSWORD_RECOVERY" || redirectType === "recovery"
+}
+
+/** Sets the signed-in account's new password, which /account asks for after a reset link signs in. */
+export async function setAccountPassword(
+  auth: { updateUser(attributes: { password: string }): Promise<{ error: Error | null }> },
+  password: string,
+) {
+  if (password.length < 8) throw new Error("Use at least 8 characters.")
+  const result = await auth.updateUser({ password })
+  if (result.error) throw result.error
+}
+
+/**
+ * Stops every CLI token the account holds now: terminals, the desktop app, and a token saved as a VECTOR_CLI_TOKEN
+ * secret. Each has to sign in again. Tokens made afterwards, such as the one this page mints next, keep working.
+ */
+export async function signOutAllTerminals(request: typeof fetch, accessToken: string) {
+  const response = await request("/api/account/cli-revoke", {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+    body: "{}",
+  })
+  await readAccountApiResponse(response, "Vector could not sign out your terminals and apps. Try again.")
+}
+
 export async function readAccountConfiguration(response: Response) {
   const configuration = await jsonPayload(response)
   if (
