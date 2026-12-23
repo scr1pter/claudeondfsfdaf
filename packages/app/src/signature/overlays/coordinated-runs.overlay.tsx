@@ -6,7 +6,7 @@ import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { useFrameContext } from "../frame/frame-context"
 import { defineOverlay, type OverlayProps } from "../registry/overlays"
 import { openWorkspaces, runStatus, shownRuns, workspaceTone } from "../screens/workflows/runs/model"
-import { focusMore, useWorkspaceError } from "../screens/workflows/runs/parts"
+import { focusMore, Keyed, useKeepFocus, useWorkspaceError } from "../screens/workflows/runs/parts"
 import { RunActionsBar, RunDetail } from "../screens/workflows/runs/run-detail"
 
 function CoordinatedRunsOverlay(props: OverlayProps) {
@@ -16,9 +16,10 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
   onCleanup(() => clearInterval(clock))
   const error = useWorkspaceError()
   let panel: HTMLDivElement | undefined
-  // The launcher takes this one's place: it has the keyboard, so the drawer does not hand it back.
+  // The launcher or a review takes this one's place: it has the keyboard, so the drawer does not hand it back.
   let replaced = false
   onCleanup(focusMore)
+  useKeepFocus(() => panel)
   onCleanup(error.clear)
 
   const runs = () => shownRuns(ctx.bridge.swarmRuns())
@@ -90,12 +91,14 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
             <nav aria-label={ctx.t("vxs.runs.nav")}>
               <Show when={workspaces().length}>
                 <div data-part="section">{ctx.t("vxs.runs.workspaces")}</div>
-                <For each={workspaces().map((entry) => entry.item.id)}>{(id) => <WorkspaceRow id={id} />}</For>
+                <For each={workspaces().map((entry) => entry.item.id)}>
+                  {(id) => <WorkspaceRow id={id} onReview={() => (replaced = true)} />}
+                </For>
               </Show>
               <div data-part="section" data-second={workspaces().length ? "" : undefined}>
                 {ctx.t("vxs.runs.title")}
               </div>
-              <For
+              <Keyed
                 each={runs()}
                 fallback={
                   <div data-part="none">
@@ -110,19 +113,19 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
                     data-component="vxs-run-row"
                     data-focus-ring="inset"
                     data-part="run"
-                    aria-current={selected()?.id === run.id ? "true" : "false"}
-                    aria-label={`${run.name}, ${ctx.t(runStatus(run).word)}, ${run.progress}%, ${run.currentStep}`}
-                    onClick={() => ctx.bridge.runs.select(run.id)}
+                    aria-current={selected()?.id === run().id ? "true" : "false"}
+                    aria-label={`${run().name}, ${ctx.t(runStatus(run()).word)}, ${run().progress}%, ${run().currentStep}`}
+                    onClick={() => ctx.bridge.runs.select(run().id)}
                   >
                     <span data-part="row-head">
-                      <span data-part="dot" data-tone={runStatus(run).tone} aria-hidden="true" />
-                      <span data-part="row-name">{run.name}</span>
-                      <span data-part="percent">{run.progress}%</span>
+                      <span data-part="dot" data-tone={runStatus(run()).tone} aria-hidden="true" />
+                      <span data-part="row-name">{run().name}</span>
+                      <span data-part="percent">{run().progress}%</span>
                     </span>
-                    <span data-part="row-line">{run.currentStep}</span>
+                    <span data-part="row-line">{run().currentStep}</span>
                   </button>
                 )}
-              </For>
+              </Keyed>
             </nav>
             <div data-part="detail">
               <Show when={error.text()}>
@@ -133,7 +136,7 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
               <Show when={selected()} fallback={<div data-part="pick">{ctx.t("vxs.runs.pick")}</div>}>
                 {(run) => (
                   <>
-                    <RunDetail run={run()} now={now()} />
+                    <RunDetail run={run()} now={now()} onReview={() => (replaced = true)} />
                     <Show when={run().status !== "merged"}>
                       <RunActionsBar
                         run={run()}
@@ -154,7 +157,7 @@ function CoordinatedRunsOverlay(props: OverlayProps) {
   )
 }
 
-function WorkspaceRow(props: { id: string }) {
+function WorkspaceRow(props: { id: string; onReview: () => void }) {
   const ctx = useFrameContext()
   const entry = () =>
     openWorkspaces(ctx.bridge.workspaceItems(), ctx.bridge.parallelRecords()).find((item) => item.item.id === props.id)
@@ -209,7 +212,10 @@ function WorkspaceRow(props: { id: string }) {
                 type="button"
                 data-part="workspace-review"
                 aria-label={ctx.t("vxs.runs.workspace.reviewAria", { name: item().name })}
-                onClick={() => ctx.bridge.open.review(props.id)}
+                onClick={() => {
+                  props.onReview()
+                  ctx.bridge.open.review(props.id)
+                }}
               >
                 {ctx.t("vxs.runs.workspace.review")}
               </button>

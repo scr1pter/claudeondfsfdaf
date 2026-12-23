@@ -1,10 +1,10 @@
 // The launcher's "Together" box: which group, where a new group works, and who may message whom.
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, Show } from "solid-js"
 import { collaborationLinkKey, type CollaborationShape } from "@/pages/layout-collaboration"
 import type { TeamTopology } from "@/pages/layout-new"
 import { useFrameContext } from "../../../frame/frame-context"
 import { groupName, memberName } from "./model"
-import { Choices, NeedsGlyph } from "./parts"
+import { Choices, Keyed, NeedsGlyph } from "./parts"
 
 const NEW = "new"
 
@@ -158,43 +158,43 @@ export function LauncherGroup() {
               <thead>
                 <tr>
                   <th scope="col">{ctx.t("vxs.launcher.pairing.row")}</th>
-                  <For each={roster()}>
+                  <Keyed each={roster()}>
                     {(to) => (
-                      <th scope="col" title={to.name}>
-                        <span>{to.name}</span>
+                      <th scope="col" title={to().name}>
+                        <span>{to().name}</span>
                       </th>
                     )}
-                  </For>
+                  </Keyed>
                 </tr>
               </thead>
               <tbody>
-                <For each={roster()}>
+                <Keyed each={roster()}>
                   {(from) => (
                     <tr>
-                      <th scope="row" title={from.name}>
-                        <span>{from.name}</span>
+                      <th scope="row" title={from().name}>
+                        <span>{from().name}</span>
                       </th>
-                      <For each={roster()}>
+                      <Keyed each={roster()}>
                         {(to) => (
                           <td>
-                            <Show when={from.id !== to.id} fallback="—">
+                            <Show when={from().id !== to().id} fallback="—">
                               <label>
                                 <input
                                   type="checkbox"
-                                  aria-label={ctx.t("vxs.launcher.pairing.cell", { from: from.name, to: to.name })}
-                                  checked={form().links.get().includes(collaborationLinkKey(from.id, to.id))}
+                                  aria-label={ctx.t("vxs.launcher.pairing.cell", { from: from().name, to: to().name })}
+                                  checked={form().links.get().includes(collaborationLinkKey(from().id, to().id))}
                                   onChange={(event) =>
-                                    allow(collaborationLinkKey(from.id, to.id), event.currentTarget.checked)
+                                    allow(collaborationLinkKey(from().id, to().id), event.currentTarget.checked)
                                   }
                                 />
                               </label>
                             </Show>
                           </td>
                         )}
-                      </For>
+                      </Keyed>
                     </tr>
                   )}
-                </For>
+                </Keyed>
               </tbody>
             </table>
           </div>

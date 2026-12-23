@@ -1,8 +1,9 @@
 // One coordinated run in the drawer: its state, objective, progress and tasks, and what can be done with it.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { createEffect, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createSignal, Match, on, onCleanup, Show, Switch } from "solid-js"
 import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import type { SwarmRunRecord } from "@/pages/layout-new"
+import { hasDoor, type DoorID } from "../../../frame/doors"
 import { useFrameContext } from "../../../frame/frame-context"
 import {
   ago,
@@ -16,11 +17,14 @@ import {
   workerName,
   type Phrase,
 } from "./model"
-import { FailedGlyph, RunGlyph, useWorkspaceError } from "./parts"
+import { FailedGlyph, Keyed, RunGlyph, useWorkspaceError } from "./parts"
 
 const CONFIRM = 3500
 
-export function RunDetail(props: { run: SwarmRunRecord; now: number }) {
+// U26C brings this overlay and adds its id to the doors. Until it is registered the drawer keeps today's review inline.
+const SELECTIVE_REVIEW: string = "selective-review"
+
+export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: () => void }) {
   const ctx = useFrameContext()
   const say = (phrase: Phrase) => ctx.t(phrase.key, phrase.params)
   const line = () => {
@@ -50,15 +54,29 @@ export function RunDetail(props: { run: SwarmRunRecord; now: number }) {
         <span style={{ width: `${props.run.progress}%` }} />
       </div>
       <div data-part="tasks">
-        <For each={props.run.tasks}>{(task) => <TaskCard task={task} />}</For>
+        <Keyed each={props.run.tasks}>{(task) => <TaskCard task={task()} />}</Keyed>
       </div>
       <Show when={props.run.status === "needs review" && props.run.diff}>
         {(diff) => (
           <div data-part="diff">
-            <ParallelDiffReview
-              diff={diff()}
-              onMergeSelection={(selection) => ctx.bridge.runs.mergeSelection(props.run.id, selection)}
-            />
+            <Show
+              when={hasDoor(SELECTIVE_REVIEW as DoorID)}
+              fallback={
+                <ParallelDiffReview
+                  diff={diff()}
+                  onMergeSelection={(selection) => ctx.bridge.runs.mergeSelection(props.run.id, selection)}
+                />
+              }
+            >
+              <VxsButton
+                onClick={() => {
+                  props.onReview()
+                  ctx.overlays.open(SELECTIVE_REVIEW, { run: props.run.id })
+                }}
+              >
+                {ctx.t("vxs.runs.review")}
+              </VxsButton>
+            </Show>
           </div>
         )}
       </Show>
@@ -92,7 +110,8 @@ function TaskCard(props: { task: SwarmRunRecord["tasks"][number] }) {
       </div>
       <div data-part="task-line">
         <span>{props.task.lastAction}</span>
-        <Show when={props.task.workspaceId}>
+        {/* A worker whose workspace is gone has nothing to open. */}
+        <Show when={workspace()?.id}>
           {(id) => (
             <button
               type="button"

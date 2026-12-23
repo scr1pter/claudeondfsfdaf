@@ -9,6 +9,7 @@ import scenario, {
   type FakeRuns,
   type WorkflowRunsOptions,
 } from "../tools/signature-scenarios/workflow-runs"
+import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: WorkflowRunsOptions & { on?: boolean } = {}) {
@@ -156,6 +157,21 @@ test("a finished run still shows its diff, to merge a part of it", async ({ page
   const drawer = await openRuns(page)
   await run(drawer, "Windows packaging limit").click()
   await expect(drawer.locator('[data-part="diff"]')).toContainText("package-check.ts")
+  // Nobody has built the selective review yet: no button that would do nothing.
+  await expect(drawer.getByRole("button", { name: "Selective review" })).toHaveCount(0)
+  await drawer.getByRole("button", { name: "Accept" }).first().click()
+  await drawer.getByRole("button", { name: "Merge approved" }).click()
+  await expect.poll(() => calls(page, "run.mergeSelection")).toHaveLength(1)
+})
+
+test("once the selective review is there, a finished run opens it", async ({ page }) => {
+  await installDoorFixtures(page, { overlays: ["selective-review"] })
+  const drawer = await openRuns(page)
+  await run(drawer, "Windows packaging limit").click()
+  await drawer.getByRole("button", { name: "Selective review" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-door="overlay:selective-review"]')).toHaveAttribute("data-props", /"run"/)
+  await expect(drawer).toHaveCount(0)
 })
 
 test("Review & merge shows on hover and on focus and opens that workspace's review", async ({ page }) => {
@@ -176,6 +192,9 @@ test("a workspace opens from its row and from its task", async ({ page }) => {
   const drawer = await openRuns(page)
   await drawer.getByRole("button", { name: "Open workspace →" }).first().click()
   await expect(drawer).toHaveCount(0)
+  await expect(page).toHaveURL(/ses_swarm2/)
+  await page.goBack()
+  await expect(page).toHaveURL(/ses_warn$/)
   await page.locator('[data-vxs-part="sidebar-verbs"] [aria-haspopup]').click()
   await page.locator("[data-vector-nav-coordinated-runs]").click()
   // Its right end is Review & merge while the pointer is on the row.
@@ -184,6 +203,37 @@ test("a workspace opens from its row and from its task", async ({ page }) => {
     .last()
     .click({ position: { x: 40, y: 16 } })
   await expect(drawer).toHaveCount(0)
+  await expect(page).toHaveURL(/ses_recheck/)
+})
+
+test("the reload every 1.5 s leaves the keyboard where it is", async ({ page }) => {
+  const reloaded = async () => {
+    const before = (await calls(page, "workspace.list")).length
+    await expect.poll(async () => (await calls(page, "workspace.list")).length).toBeGreaterThan(before + 3)
+  }
+  const drawer = await openRuns(page)
+  for (const control of [
+    run(drawer, "Menu keyboard pass"),
+    drawer.getByRole("button", { name: "Open workspace →" }).first(),
+  ]) {
+    await control.focus()
+    await reloaded()
+    await expect(control).toBeFocused()
+  }
+  await drawer.getByRole("button", { name: "New coordinated run" }).click()
+  await page.getByRole("dialog").getByRole("radio", { name: "One agent" }).click()
+  const launcher = page.getByRole("dialog", { name: "New isolated agent" })
+  await launcher.getByRole("radio", { name: /^Together/ }).click()
+  await launcher.getByRole("radio", { name: "Join Menu keyboard pass" }).click()
+  await launcher.getByRole("radio", { name: "Custom" }).click()
+  for (const control of [
+    launcher.getByRole("radio", { name: "Custom" }),
+    launcher.getByRole("checkbox", { name: "Swarm worker 2 may message This agent" }),
+  ]) {
+    await control.focus()
+    await reloaded()
+    await expect(control).toBeFocused()
+  }
 })
 
 test("a coordinated run takes its name, goal, routing and amounts, and opens the drawer", async ({ page }) => {
@@ -344,6 +394,20 @@ test("Host locally picks the ready agent, searches, and compares runtimes", asyn
   await launcher.getByRole("button", { name: "Launch agent" }).click()
   await expect(launcher).toHaveCount(0)
   expect(await calls(page, "workspace.create")).toMatchObject([{ runtime: READY_AGENT.id }])
+})
+
+test("the ready agent's model list and its Options open by keyboard", async ({ page }) => {
+  const launcher = await openLauncher(page)
+  await launcher.getByRole("radio", { name: /^Host locally/ }).click()
+  await launcher.getByRole("button", { name: `${READY_AGENT.name} model: Agent default` }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByPlaceholder("Search models")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.getByPlaceholder("Search models")).toHaveCount(0)
+  await expect(launcher).toBeVisible()
+  await launcher.getByRole("button", { name: `Options for ${READY_AGENT.name}` }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog", { name: "Coding agents", exact: true })).toBeVisible()
 })
 
 test("an agent that cannot start opens today's setup above the launcher", async ({ page }) => {

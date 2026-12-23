@@ -56,6 +56,7 @@ export const workflowRuns = {
   "vxs.runs.resume": "Resume",
   "vxs.runs.discard": "Discard",
   "vxs.runs.discardConfirm": "Confirm discard",
+  "vxs.runs.review": "Selective review",
   "vxs.runs.merge": "Merge result",
   "vxs.runs.mergeConfirm": "Confirm merge",
   "vxs.runs.mergeTip": "Merges the validated result into your repository",
