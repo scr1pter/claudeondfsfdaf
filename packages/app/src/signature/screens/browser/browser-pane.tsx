@@ -29,6 +29,7 @@ import {
   ServersGlyph,
   SpinGlyph,
 } from "./glyphs"
+import { ImportSigninsLink } from "./import-signins"
 import { INSPECT_VIEW_AVAILABLE } from "./inspect-view"
 import { RUN_VIEW_AVAILABLE } from "./run-view"
 import { StepsDrawer } from "./steps-drawer"
@@ -618,6 +619,7 @@ function BlankPage(props: { browser: BrowserController }) {
           </div>
         </Show>
       </Show>
+      <ImportSigninsLink />
     </div>
   )
 }

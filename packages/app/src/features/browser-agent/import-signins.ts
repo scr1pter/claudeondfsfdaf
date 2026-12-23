@@ -3,6 +3,8 @@
  * main process does the work; a reply holds names, counts and a word for what went wrong, never a cookie.
  */
 export type ImportSigninsAPI = {
+  /** On a Mac only. Elsewhere Chrome's cookies are locked to Chrome (Windows), or this comes later (Linux). */
+  supported: boolean
   /** The imported sites that are still signed in or hold a cookie. Reads nothing of Chrome's. */
   imported: () => Promise<ImportSigninsReply<{ sites: string[] }>>
   listProfiles: () => Promise<ImportSigninsReply<{ profiles: ChromeProfile[] }>>
@@ -50,3 +52,20 @@ export type ImportSigninsProblem =
   | "rules"
   | "busy"
   | "failed"
+
+/** The import, where this window has one: the desktop app of this version or later. */
+export const importSigninsApi = () =>
+  (globalThis.window?.api as { importSignins?: ImportSigninsAPI } | undefined)?.importSignins
+
+/**
+ * Every address a site's cookies can go to, as the patterns of its browser rules: the site and its subdomains, over
+ * http too, and on other ports. The first is the site itself.
+ */
+export const siteAddresses = (site: string) => [
+  `https://${site}`,
+  `https://*.${site}`,
+  `http://${site}`,
+  `http://*.${site}`,
+  `*://${site}:*`,
+  `*://*.${site}:*`,
+]

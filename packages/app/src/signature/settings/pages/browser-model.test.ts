@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { siteAddresses } from "@/features/browser-agent/import-signins"
 import {
   browserOn,
   browserWritable,
@@ -87,5 +88,17 @@ describe("browser permission rules", () => {
     }
     expect(sites(rules).map((site) => site.host)).toEqual(["a.example"])
     expect(removable(rules)).toBe(false)
+  })
+
+  test("an imported site is one row that asks, and Blocked covers its subdomains", () => {
+    const own = Object.fromEntries(siteAddresses("a.example").map((key) => [key, "ask"]))
+    const rules = { browser_external: { "*": "allow", ...own }, browser_interact: { "*": "allow", ...own } }
+    expect(sites(rules)).toEqual([
+      { key: "https://a.example", host: "a.example", local: false, access: undefined, asks: true },
+    ])
+    expect(Object.keys(sitePatch(rules, "https://a.example", "blocked").browser_external)).toEqual(Object.keys(own))
+    expect(Object.keys(sitePatch(rules, "https://a.example", "use").browser_external)).toEqual(["https://a.example"])
+    const byHand = { browser_external: { "*": "ask", "https://b.example": "allow", "http://b.example": "deny" } }
+    expect(sites(byHand).map((site) => site.key)).toEqual(["https://b.example", "http://b.example"])
   })
 })

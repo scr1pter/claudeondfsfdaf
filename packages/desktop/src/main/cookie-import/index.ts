@@ -46,7 +46,7 @@ export type SigninImportDeps = {
 
 type Opened = Omit<SealedCookie, "plain" | "sealed" | "bound"> & { value: string }
 
-export function createSigninImport(deps: SigninImportDeps): ImportSigninsAPI {
+export function createSigninImport(deps: SigninImportDeps): Omit<ImportSigninsAPI, "supported"> {
   const state: { importing: boolean; queue: Promise<unknown> } = { importing: false, queue: Promise.resolve() }
   const now = () => deps.now?.() ?? Date.now()
 

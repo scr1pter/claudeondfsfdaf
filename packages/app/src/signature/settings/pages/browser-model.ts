@@ -3,6 +3,7 @@
 // it. As in the engine, the rules are read in the file's order, a wildcard permission such as "*" included, and the
 // last one that matches wins; so nothing here may write a rule that lands after, and undoes, one the user made.
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
+import { siteAddresses } from "@/features/browser-agent/import-signins"
 
 export type SiteAccess = "use" | "read" | "blocked"
 export type NewSites = "ask" | "allow" | "read" | "block"
@@ -97,23 +98,38 @@ export type Site = {
   host: string
   /** This computer's own addresses never ask, whatever the config says. */
   local: boolean
-  /** Undefined for a mix written by hand ("ask" for one of the two). */
+  /** Undefined for a mix written by hand ("ask" for one of the two), and for a site that asks. */
   access: SiteAccess | undefined
+  /** Vector asks before it opens the site and before it acts on it, as for an imported sign-in. */
+  asks: boolean
 }
+
+/** The rules a site got when its sign-in was imported stand for one site: they show, and are blocked, as one. */
+const together = (keys: readonly string[], key: string) => {
+  const all = key.startsWith("https://") ? siteAddresses(key.slice("https://".length)) : []
+  return all.length > 0 && all.every((item) => keys.includes(item)) ? all : [key]
+}
+
+const patterns = (rules: BrowserRules) => [
+  ...new Set(
+    (["browser_external", "browser_interact"] as const).flatMap((permission) => {
+      const value = rules[permission]
+      return typeof value === "object" && value ? Object.keys(value) : []
+    }),
+  ),
+]
 
 /**
  * The sites the config decides on. While new sites are asked about, a site set to "ask" for both is what Remove
  * leaves: it behaves as any new one and is not listed. Otherwise it is an exception, and is listed.
  */
 export function sites(rules: BrowserRules): Site[] {
-  const named = (["browser_external", "browser_interact"] as const).flatMap((permission) => {
-    const value = rules[permission]
-    return typeof value === "object" && value ? Object.keys(value) : []
-  })
+  const named = patterns(rules)
+  const grouped = new Set(named.flatMap((key) => together(named, key).slice(1)))
   return (
-    [...new Set(named)]
+    named
       // A rule the engine adds for an address the agent chose after reading the web is not a site anyone decided on.
-      .filter((key) => key !== "*" && !key.startsWith(PermissionPolicy.AFTER_WEB))
+      .filter((key) => key !== "*" && !grouped.has(key) && !key.startsWith(PermissionPolicy.AFTER_WEB))
       .map((key) => {
         const opens = action(rules, "browser_external", key)
         const acts = action(rules, "browser_interact", key)
@@ -128,10 +144,15 @@ export function sites(rules: BrowserRules): Site[] {
                 : acts === "deny"
                   ? "read"
                   : undefined
-        return { key, host: url?.host || key, local: !!url && isLocal(url), access, asks: opens === "ask" && acts === "ask" }
+        return {
+          key,
+          host: url?.host || key,
+          local: !!url && isLocal(url),
+          access,
+          asks: opens === "ask" && acts === "ask",
+        }
       })
       .filter((site) => !site.asks || newSites(rules) !== "ask")
-      .map(({ asks: _, ...site }) => site)
   )
 }
 
@@ -150,8 +171,12 @@ const SITE: Record<SiteAccess | "removed", [Action, Action]> = {
  * changed later.
  */
 export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess | "removed") {
-  const patch = (permission: Permission, value: Action): Record<string, Action> =>
-    rules[permission] === undefined ? { "*": action(rules, permission, "*"), [key]: value } : { [key]: value }
+  // Blocking an imported site blocks its subdomains too. Allowing one leaves them asking.
+  const keys = access === "blocked" ? together(patterns(rules), key) : [key]
+  const patch = (permission: Permission, value: Action): Record<string, Action> => ({
+    ...(rules[permission] === undefined ? { "*": action(rules, permission, "*") } : {}),
+    ...Object.fromEntries(keys.map((item) => [item, value])),
+  })
   return {
     browser_external: patch("browser_external", SITE[access][0]),
     browser_interact: patch("browser_interact", SITE[access][1]),

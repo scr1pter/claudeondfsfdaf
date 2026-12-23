@@ -1,4 +1,5 @@
 import { Wildcard } from "@vectordevai/core/util/wildcard"
+import { siteAddresses } from "../../../../app/src/features/browser-agent/import-signins"
 import type { ServerReadyData } from "../../preload/types"
 
 // Being signed in is not permission. Before a site's cookies are written, the local engine's own config sets the site
@@ -8,16 +9,6 @@ import type { ServerReadyData } from "../../preload/types"
 const PERMISSIONS = ["browser_external", "browser_interact"] as const
 type Action = "ask" | "allow" | "deny"
 type Rules = Record<string, unknown>
-
-/** Every address a site's cookies can go to: the site and its subdomains, over http too, and on other ports. */
-export const addresses = (site: string) => [
-  `https://${site}`,
-  `https://*.${site}`,
-  `http://${site}`,
-  `http://*.${site}`,
-  `*://${site}:*`,
-  `*://*.${site}:*`,
-]
 
 // One address of each kind, to see what the rules in force say about it.
 const samples = (site: string) =>
@@ -59,7 +50,7 @@ export function askPatch(rules: Rules, sites: readonly string[]) {
               const written = listed.map(([pattern]) => pattern).filter((pattern) => covers(site, pattern))
               const refused = written.filter((pattern) => decided(rules, permission, pattern) === "deny")
               return [
-                ...[...new Set([...addresses(site), ...written])].map((pattern) => [
+                ...[...new Set([...siteAddresses(site), ...written])].map((pattern) => [
                   pattern,
                   decided(rules, permission, pattern) === "deny" ? "deny" : "ask",
                 ]),

@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { addresses, allAsk, askPatch, setToAsk } from "./ask"
+import { siteAddresses } from "../../../../app/src/features/browser-agent/import-signins"
+import { allAsk, askPatch, setToAsk } from "./ask"
 
 type Config = Record<string, unknown>
 const isRecord = (value: unknown): value is Config => !!value && typeof value === "object" && !Array.isArray(value)
@@ -28,7 +29,7 @@ describe("setting a site to ask", () => {
     expect(result.asks).toBe(true)
     expect(result.permission.browser_external).toEqual({
       "*": "allow",
-      ...Object.fromEntries(addresses("github.com").map((address) => [address, "ask"])),
+      ...Object.fromEntries(siteAddresses("github.com").map((address) => [address, "ask"])),
     })
     expect(result.permission.browser_interact).toEqual(result.permission.browser_external)
   })

@@ -514,6 +514,7 @@ const api: ElectronAPI = {
   exportDebugLogs: () => ipcRenderer.invoke("export-debug-logs"),
   recordFatalRendererError: (error) => ipcRenderer.invoke("record-fatal-renderer-error", error),
   importSignins: {
+    supported: process.platform === "darwin",
     imported: () => ipcRenderer.invoke("import-signins-imported"),
     listProfiles: () => ipcRenderer.invoke("import-signins-profiles"),
     listSites: (profile) => ipcRenderer.invoke("import-signins-sites", profile),
