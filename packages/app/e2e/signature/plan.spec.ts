@@ -3,7 +3,7 @@
 // Run: bunx playwright test e2e/signature/plan.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
 import { installScenario, WARN_ID, WARN_TITLE } from "../tools/signature-scenarios/base"
-import scenario, { type PlanOptions } from "../tools/signature-scenarios/plan"
+import scenario, { planMessages, type PlanOptions } from "../tools/signature-scenarios/plan"
 import { seedSignature } from "./flag"
 
 const COMMENT = "Use the words ‘Evidence may be stale’."
@@ -16,8 +16,18 @@ type Sent = {
   parts: { type: string; text?: string; synthetic?: boolean; metadata?: Record<string, unknown> }[]
 }
 
-async function open(page: Page, options: PlanOptions & { width?: number; flag?: boolean } = {}) {
+type Options = PlanOptions & {
+  width?: number
+  flag?: boolean
+  /** Changes what the server answers. */
+  tune?: (mock: ReturnType<typeof scenario>["mock"]) => void
+  /** Requests answered before the server sees them, in place when the app starts. */
+  intercept?: (page: Page) => Promise<unknown>
+}
+
+async function open(page: Page, options: Options = {}) {
   const setup = scenario(options)
+  options.tune?.(setup.mock)
   // Everything that would put a message in the conversation, whether it starts the agent or not.
   const sent: Sent[] = []
   page.on("request", (request) => {
@@ -26,6 +36,7 @@ async function open(page: Page, options: PlanOptions & { width?: number; flag?: 
   await page.setViewportSize({ width: options.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await options.intercept?.(page)
   await seedSignature(page, { on: options.flag ?? true, storage: setup.storage })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
@@ -108,6 +119,8 @@ test("ready: with Run in Full access the approval says full", async ({ page }) =
   const message = await only(sent)
   expect(message.agent).not.toBe("plan")
   expect(message.parts[0]?.metadata?.[KEY]).toEqual({ op: "approve", version: "plan_1", mode: "full" })
+  // Said and done: the composer's own mode is what the run uses.
+  await expect(mode(page)).toHaveAccessibleName("Mode: Full access")
 })
 
 test("ready: the dock opens a closed pane and approves in Manual", async ({ page }) => {
@@ -157,7 +170,6 @@ test("ready: an edit is saved as a note with the new order, and leaving it sends
 
   await edit.click()
   await title.fill("A change that is thrown away")
-  await page.keyboard.press("Escape")
   await footer(page).getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(title).toHaveCount(0)
   await expect(pane(page).getByText("Find where findings are built", { exact: true })).toBeVisible()
@@ -170,7 +182,7 @@ test("ready: an edit is saved as a note with the new order, and leaving it sends
     "Read the findings code",
   )
   await footer(page).getByRole("button", { name: "Save plan", exact: true }).click()
-  // Exactly one message: neither Escape nor Cancel sent one before it.
+  // Exactly one message: Cancel sent none before it.
   const message = await only(sent)
   expect(message.url).toMatch(/\/message$/)
   expect(message.noReply).toBe(true)
@@ -196,6 +208,125 @@ test("stopped: Continue picks the plan up at the step it stopped at", async ({ p
   expect(message.url).toMatch(/\/prompt_async$/)
   expect(message.agent).not.toBe("plan")
   expect(message.parts[0]?.metadata?.[KEY]).toEqual({ op: "continue", step: "note" })
+})
+
+test("the dock stays with its session: another one shows none", async ({ page }) => {
+  await open(page, { comments: {} })
+  await expect(readyDock(page)).toBeVisible()
+  for (const title of ["Shorten Windows installer progress copy", "Release 1.99.114 checklist"]) {
+    await page.getByText(title, { exact: true }).first().click()
+    await expect(page).not.toHaveURL(new RegExp(WARN_ID))
+    await expect(page.locator('[data-vxs-plan="dock"]')).toHaveCount(0)
+    await page.goBack()
+    await expect(readyDock(page)).toBeVisible()
+  }
+})
+
+test("an older page that cannot be read is asked for once by the dock", async ({ page }) => {
+  const asked: string[] = []
+  const errors: Error[] = []
+  page.on("pageerror", (error) => errors.push(error))
+  await open(page, {
+    state: "running",
+    intercept: async (page) => {
+      // Low, so that the conversation scrolls: the page itself reads older messages until it does.
+      await page.setViewportSize({ width: 1520, height: 420 })
+      await page.route(/\/message\?.*before=/, (route) => {
+        asked.push(route.request().url())
+        return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: {} })
+      })
+    },
+    tune: (mock) => {
+      const recent = planMessages({ state: "running" }).slice(2)
+      mock.pageMessages = (id) => (id === WARN_ID ? { items: recent, cursor: "older" } : { items: [] })
+    },
+  })
+  await expect.poll(() => asked.length).toBeGreaterThan(0)
+  // Anything that asks again as soon as it failed does so many times in the time the app needs to answer this.
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await expect(page.getByRole("menuitemradio", { name: /^Plan/ })).toBeVisible()
+  await page.keyboard.press("Escape")
+  expect(asked).toHaveLength(1)
+  expect(errors).toEqual([])
+})
+
+test("ready: approved in another window, the composer leaves Plan mode", async ({ page }) => {
+  const events: unknown[] = []
+  const directory = { value: "" }
+  await open(page, {
+    comments: {},
+    tune: (mock) => {
+      directory.value = mock.directory
+      mock.events = () => events.splice(0)
+      mock.eventRetry = 100
+    },
+  })
+  await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
+  const id = "msg_zzzz_approved"
+  const part = {
+    id: "prt_zzzz_approved",
+    sessionID: WARN_ID,
+    messageID: id,
+    type: "text",
+    text: "Approved the plan. Run it in Manual.",
+    metadata: { [KEY]: { op: "approve", version: "plan_1", mode: "manual" } },
+  }
+  const info = {
+    id,
+    sessionID: WARN_ID,
+    role: "user",
+    agent: "build",
+    model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    time: { created: Date.now() },
+  }
+  events.push(
+    ...[
+      { type: "session.status", properties: { sessionID: WARN_ID, status: { type: "busy" } } },
+      { type: "message.updated", properties: { sessionID: WARN_ID, info } },
+      { type: "message.part.updated", properties: { sessionID: WARN_ID, part, time: Date.now() } },
+    ].map((payload) => ({ directory: directory.value, payload })),
+  )
+  await expect(page.getByRole("region", { name: "Plan progress", exact: true })).toBeVisible()
+  await expect(mode(page)).not.toHaveAccessibleName("Mode: Plan")
+})
+
+test("ready: an approval that fails in the dock keeps the focus, the comment and Plan mode", async ({ page }) => {
+  await open(page, { intercept: (page) => page.route(/\/prompt_async(\?|$)/, (route) => route.abort()) })
+  const approve = readyDock(page).getByRole("button", { name: "Approve and run", exact: true })
+  const failed = page.waitForEvent("requestfailed", (request) => posts(request))
+  await approve.focus()
+  await page.keyboard.press("Enter")
+  await failed
+  await expect(approve).toBeFocused()
+  await expect(mode(page)).toHaveAccessibleName("Mode: Plan")
+  await expect(chips(page)).toContainText("Plan · Step 3")
+})
+
+test("ready: without a connection the dock cannot approve", async ({ page }) => {
+  const sent = await open(page)
+  const approve = readyDock(page).getByRole("button", { name: "Approve and run", exact: true })
+  await expect(approve).not.toHaveAttribute("aria-disabled", "true")
+  await page.route(/\/global\/(health|event)/, (route) => route.abort())
+  await expect(approve).toHaveAttribute("aria-disabled", "true", { timeout: 30_000 })
+  await approve.press("Enter")
+  await expect(approve).toBeVisible()
+  expect(sent).toEqual([])
+})
+
+test("running: Discard stops the run before it empties the pane", async ({ page }) => {
+  const calls: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === "POST" && path.includes(`/session/${WARN_ID}/`)) calls.push(path.split("/").at(-1)!)
+  })
+  const sent = await open(page, { state: "running" })
+  await page.getByRole("region", { name: "Plan progress", exact: true }).getByRole("button", { name: "Open plan" }).click()
+  await pane(page).getByRole("button", { name: "Plan options", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
+  const message = await only(sent)
+  expect(message.noReply).toBe(true)
+  expect(message.parts[0]?.metadata?.[KEY]).toEqual({ op: "discard" })
+  expect(calls.filter((call) => call === "abort" || call === "message")).toEqual(["abort", "message"])
 })
 
 test("drafting: the pane opens by itself on a wide window and stays closed once closed", async ({ page }) => {

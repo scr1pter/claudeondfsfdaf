@@ -3170,7 +3170,7 @@ describe("the abort scope", () => {
 describe("the plan", () => {
   const KEY = "vector.plan"
   const cleared: string[] = []
-  const composer = (input: { signature: boolean }) =>
+  const composer = (input: { signature: boolean; onQueue?: (draft: unknown) => void }) =>
     createPromptSubmit({
       prompt,
       info: () => ({ id: "session-1" }),
@@ -3180,6 +3180,7 @@ describe("the plan", () => {
       mode: () => "normal",
       working: () => false,
       signature: () => input.signature,
+      ...(input.onQueue ? { shouldQueue: () => true, queueWhileBlocked: () => true, onQueue: input.onQueue } : {}),
       editor: () => undefined,
       queueScroll: () => undefined,
       promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
@@ -3244,6 +3245,21 @@ describe("the plan", () => {
     expect(JSON.stringify(sentPrompts[0]?.input)).not.toContain("a draft I am still writing")
     expect(promptResetCount).toBe(0)
     expect(cleared).toEqual([])
+  })
+
+  test("an approval is sent at once where a typed message would wait in the queue", async () => {
+    const { planComposer } = await import("./plan-send")
+    params = { id: "session-1" }
+    promptValue = typed("a typed message")
+    const queued: unknown[] = []
+    const submit = composer({ signature: true, onQueue: (draft) => queued.push(draft) })
+    await submit.handleSubmit(event)
+    expect(queued).toHaveLength(1)
+    const op = { op: "approve" as const, version: "part-1", mode: "manual" as const }
+    expect(await planComposer("session-1")?.send({ text: "Approved the plan.", op, context: [] })).toBe(true)
+    expect(queued).toHaveLength(1)
+    expect(sentPrompts).toHaveLength(1)
+    expect(first()?.metadata).toEqual({ [KEY]: op })
   })
 
   test("a plan message that could not be sent says so to its caller", async () => {

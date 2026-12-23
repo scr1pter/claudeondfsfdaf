@@ -21,6 +21,8 @@ export type PlanComposer = {
   /** Sends what the composer holds, as Enter does. */
   submit: () => Promise<boolean>
   focus: () => void
+  /** Stops the turn, as the Stop button does. */
+  stop: () => Promise<unknown>
 }
 
 const [composers, setComposers] = createSignal<PlanComposer[]>([])

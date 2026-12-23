@@ -1424,7 +1424,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
     const blockedQueue = mode === "normal" && input.queueWhileBlocked?.()
+    // A plan's button never waits in the queue: the plan would still offer it, and a second press would add another.
     if (
+      !prepared &&
       !isNewSession &&
       (blockedQueue || (!isPlanMode && queues(input.shouldQueue, { alternate, command: mode === "shell" || slash })))
     ) {
@@ -1641,6 +1643,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
     submit: () => outcome(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
+    stop: () => abort("turn"),
   })
 
   return {

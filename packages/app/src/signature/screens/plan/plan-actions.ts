@@ -41,25 +41,24 @@ export function usePlanActions(plan: UsePlan) {
     return run().finally(() => setPending(false))
   }
   // A note in the conversation: no model reads it now, and it uses nothing.
-  const note = (text: string, op: SessionPlan.Op, hidden: boolean) =>
-    once(async () => {
-      const session = plan.session()
-      if (!session) return false
-      return sdk()
-        .client.session.prompt({
-          sessionID: session.id,
-          agent: "plan",
-          noReply: true,
-          parts: [{ type: "text", text, metadata: { [SessionPlan.KEY]: op }, ...(hidden ? { synthetic: true } : {}) }],
-        })
-        .then(
-          () => true,
-          () => {
-            failed()
-            return false
-          },
-        )
-    })
+  const note = async (text: string, op: SessionPlan.Op, hidden: boolean) => {
+    const session = plan.session()
+    if (!session) return false
+    return sdk()
+      .client.session.prompt({
+        sessionID: session.id,
+        agent: "plan",
+        noReply: true,
+        parts: [{ type: "text", text, metadata: { [SessionPlan.KEY]: op }, ...(hidden ? { synthetic: true } : {}) }],
+      })
+      .then(
+        () => true,
+        () => {
+          failed()
+          return false
+        },
+      )
+  }
   const access = (value: SessionPlan.Mode) => {
     const session = plan.session()
     if (!session) return
@@ -127,7 +126,7 @@ export function usePlanActions(plan: UsePlan) {
     /** Saves the person's own changes as a new version. `base` is the version they started from. */
     async save(base: SessionPlan.Plan, next: Omit<SessionPlan.Plan, "version">) {
       const edited = { ...next, version: `edit_${crypto.randomUUID()}` }
-      return note(Plan.describeEdit(base, edited), { op: "edit", base: base.version, plan: edited }, false)
+      return once(() => note(Plan.describeEdit(base, edited), { op: "edit", base: base.version, plan: edited }, false))
     },
     /** Picks an approved plan up at the step it stopped at, in the composer's mode. */
     resume: () =>
@@ -143,8 +142,12 @@ export function usePlanActions(plan: UsePlan) {
           context: [],
         })
       }),
-    /** Empties the pane. Finished work stays. */
-    discard: () => note(language.t("vxs.plan.discard.message"), { op: "discard" }, true),
+    /** Empties the pane, and stops the run that carries the plan out. Finished work stays. */
+    discard: () =>
+      once(async () => {
+        if (plan.view().state === "running") await composer()?.stop()
+        return note(language.t("vxs.plan.discard.message"), { op: "discard" }, true)
+      }),
     /** The next message is a plan request. */
     planNext() {
       planMode.setEnabled(true)

@@ -4530,7 +4530,7 @@ export function SessionSidePanel(props: {
     // the Background tasks pane, and a field in the panel (the Changes filter clears
     // first; once it is empty, Esc there leaves the field and the next one closes).
     const target = event.target
-    if (target instanceof Element && target.closest('[data-component="file-search"], .vector-bg-tasks')) return
+    if (target instanceof Element && target.closest('[data-component="file-search"], .vector-bg-tasks, [data-vxs-screen="plan"][data-editing]')) return
     if (
       target instanceof HTMLElement &&
       target.closest("#review-panel") &&

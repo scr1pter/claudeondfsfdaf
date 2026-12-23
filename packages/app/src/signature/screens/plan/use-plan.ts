@@ -2,8 +2,10 @@
 import { Plan } from "@vectordevai/core/session/plan"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { Option } from "effect"
-import { createEffect, createMemo, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, on, type Accessor } from "solid-js"
+import { useGlobal } from "@/context/global"
 import { usePrompt } from "@/context/prompt"
+import { useServer } from "@/context/server"
 import { useSync } from "@/context/sync"
 
 export type PlanSession = { id: string; directory: string }
@@ -13,6 +15,9 @@ export type UsePlan = {
   view: Accessor<Plan.View>
   /** The messages that hold the plan are not here yet. */
   loading: Accessor<boolean>
+  /** Reading them went wrong. It is tried again when Vector is back, on the next visit, or with `retry`. */
+  failed: Accessor<boolean>
+  retry(): void
   /** Comments waiting in the composer, by step id. */
   comments: Accessor<Record<string, string>>
   working: Accessor<boolean>
@@ -27,8 +32,11 @@ export function planSummary(metadata: Record<string, unknown> | undefined) {
   return Option.getOrUndefined(SessionPlan.decodeSummary(metadata?.plan))
 }
 
-export function usePlan(session: Accessor<PlanSession | undefined>): UsePlan {
+/** `finished`: read a finished plan's older messages too. The pane does; every visit to its session need not. */
+export function usePlan(session: Accessor<PlanSession | undefined>, options: { finished: boolean }): UsePlan {
   const sync = useSync()
+  const global = useGlobal()
+  const server = useServer()
   const prompt = usePrompt()
   const info = createMemo(() => {
     const id = session()?.id
@@ -66,15 +74,37 @@ export function usePlan(session: Accessor<PlanSession | undefined>): UsePlan {
   const missing = createMemo(() => {
     const pointer = planSummary(info()?.metadata)?.messageID
     const list = messages()
-    return !!pointer && !!list && !list.some((message) => message.id === pointer)
+    if (!pointer || !list || list.some((message) => message.id === pointer)) return undefined
+    return pointer
   })
+  // The message that could not be reached: asking again at once would only ask forever.
+  const [unread, setUnread] = createSignal<string>()
+  // The page's own "loading" ends a moment before its failure is known here, which is time enough to ask once more.
+  const [asking, setAsking] = createSignal(false)
   createEffect(() => {
     const id = session()?.id
-    if (!id || !missing()) return
+    const pointer = missing()
+    if (!id || !pointer || asking() || unread() === pointer) return
+    if (!options.finished && planSummary(info()?.metadata)?.state === "done") return
     const history = sync().session.history
     if (!history.more(id) || history.loading(id)) return
-    void history.loadMore(id)
+    setAsking(true)
+    void history
+      .loadMore(id)
+      .catch(() => setUnread(pointer))
+      .finally(() => setAsking(false))
   })
+  createEffect(
+    on(
+      () => global.servers.health[server.key]?.healthy,
+      (healthy, before) => {
+        if (healthy && before === false) setUnread(undefined)
+      },
+    ),
+  )
+  const id = createMemo(() => session()?.id)
+  createEffect(on(id, () => setUnread(undefined), { defer: true }))
+  const failed = createMemo(() => !!missing() && unread() === missing())
   return {
     session,
     view,
@@ -83,8 +113,10 @@ export function usePlan(session: Accessor<PlanSession | undefined>): UsePlan {
       const id = session()?.id
       if (!id) return false
       if (!messages()) return true
-      return missing() && sync().session.history.more(id)
+      return !!missing() && !failed() && sync().session.history.more(id)
     }),
+    failed,
+    retry: () => setUnread(undefined),
     comments: createMemo(() =>
       Object.fromEntries(
         prompt.context.items().flatMap((item) => (item.plan && item.comment ? [[item.plan.step, item.comment]] : [])),

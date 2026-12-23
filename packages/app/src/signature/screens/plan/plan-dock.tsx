@@ -3,14 +3,17 @@
 import { Plan } from "@vectordevai/core/session/plan"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { createEffect, createMemo, Match, onCleanup, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from "solid-js"
+import { planComposer } from "@/components/prompt-input/plan-send"
 import { useLanguage } from "@/context/language"
 import { usePlanMode } from "@/context/plan-mode"
 import { useSDK } from "@/context/sdk"
 import { LiveOrbit } from "@/signature/header/live-popover"
 import { useSidePanelState } from "@/signature/header/panels-button"
+import { Action, usePlanLimits } from "./plan-action"
 import { usePlanActions } from "./plan-actions"
 import { plural, showPlan, useOpenPlan } from "./plan-shown"
+import { usePlanTidy } from "./use-plan-drafts"
 import { usePlan } from "./use-plan"
 
 // Under this window width the pane does not open by itself; the dock offers it.
@@ -28,14 +31,19 @@ export function PlanDock(props: {
   const planMode = usePlanMode()
   const panel = useSidePanelState()
   const open = useOpenPlan()
-  const plan = usePlan(() => (props.sessionID ? { id: props.sessionID, directory: sdk().directory } : undefined))
+  const plan = usePlan(
+    () => (props.sessionID ? { id: props.sessionID, directory: sdk().directory } : undefined),
+    { finished: false },
+  )
   const actions = usePlanActions(plan)
+  usePlanTidy(plan)
+  const limits = usePlanLimits()
   const view = plan.view
   const steps = () => view().plan?.steps ?? []
 
   createEffect(() => {
     const sessionID = props.sessionID
-    if (!sessionID || plan.loading()) return showPlan(undefined)
+    if (!sessionID || plan.loading() || plan.failed()) return showPlan(undefined)
     showPlan({ sessionID, view: view(), editing: plan.editing() })
   })
   onCleanup(() => showPlan(undefined))
@@ -56,6 +64,22 @@ export function PlanDock(props: {
     if (view().state === "ready" || view().state === "drafting") planMode.setEnabled(true)
   })
 
+  // Approved in another window: this composer's next message belongs to the run, not to a new plan.
+  createEffect(
+    on(
+      () => ({ session: props.sessionID, state: view().state }),
+      (now, before) => {
+        if (now.session === before?.session && before?.state === "ready" && now.state === "running")
+          planMode.setEnabled(false)
+      },
+    ),
+  )
+
+  // Drawn from an effect: while the app moves to another session it works both out side by side, and a dock that read
+  // the plan itself could stay behind over a session that has none.
+  const [drawn, setDrawn] = createSignal<Plan.View["state"]>()
+  createEffect(() => setDrawn(plan.failed() ? undefined : view().state))
+
   const current = createMemo(() => steps().find((step) => step.id === view().current))
   const count = () => language.t(plural("vxs.plan.meta.steps", steps().length), { count: steps().length })
   // Beside an open side panel the column is narrow, so the files go.
@@ -69,9 +93,17 @@ export function PlanDock(props: {
     })
   }
 
+  // The dock is drawn anew while the approval is on its way, and the button that had the focus goes with it.
+  const approve = async () => {
+    const sent = await actions.approve()
+    if (document.activeElement !== document.body) return
+    if (sent) return props.sessionID ? planComposer(props.sessionID)?.focus() : undefined
+    document.querySelector<HTMLElement>('[data-vxs-plan="dock"] [data-plan-action="approve"]')?.focus()
+  }
+
   return (
     <Switch>
-      <Match when={view().state === "ready" && !props.hidden}>
+      <Match when={drawn() === "ready" && !props.hidden}>
         <section data-vxs-plan="dock" data-state="ready" aria-label={language.t("vxs.plan.dock.readyAria")}>
           <span data-slot="glyph" aria-hidden="true">
             <VxsIcon name="checklist" size={14} />
@@ -80,18 +112,20 @@ export function PlanDock(props: {
           <VxsButton kind="ghost" size={24} onClick={open}>
             {language.t("vxs.plan.dock.open")}
           </VxsButton>
-          <VxsButton
+          <Action
             kind="primary"
+            action="approve"
             size={24}
-            disabled={actions.pending()}
-            title={actions.mode() === "full" ? language.t("vxs.plan.footer.fullTip") : undefined}
-            onClick={() => void actions.approve()}
+            off={limits.offline() ?? limits.noModel()}
+            busy={actions.pending()}
+            tip={actions.mode() === "full" ? language.t("vxs.plan.footer.fullTip") : undefined}
+            onPress={() => void approve()}
           >
             {language.t("vxs.plan.footer.approve")}
-          </VxsButton>
+          </Action>
         </section>
       </Match>
-      <Match when={view().state === "running"}>
+      <Match when={drawn() === "running"}>
         <section data-vxs-plan="dock" data-state="running" aria-label={language.t("vxs.plan.dock.runningAria")}>
           <span data-slot="glyph" aria-hidden="true">
             <LiveOrbit size={12} spin />
