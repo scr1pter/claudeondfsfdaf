@@ -130,6 +130,56 @@ test("an old session just unarchived is still listed after the sidebar was close
   await expect(older).toHaveText("Show 7 more")
 })
 
+/** A list that is longer than the window, and where it is scrolled. */
+async function scroller(page: Page, top: number) {
+  await page.setViewportSize({ width: 1360, height: 560 })
+  await page.getByRole("button", { name: /^Show \d+ more$/ }).click()
+  await expect(row(page, "ses_older_6")).toHaveCount(1)
+  const list = page.locator('[data-vxs-part="sidebar-scroller"]')
+  await list.evaluate((element, top) => element.scrollTo({ top }), top)
+  return () => list.evaluate((element) => Math.round(element.scrollTop))
+}
+
+test("Archive and Unarchive with the mouse leave the list where it is, and with a key show where the row went", async ({ page }) => {
+  await open(page, archiveServer())
+  const at = await scroller(page, 0)
+  const main = (id: string) => row(page, id).locator('[data-component="vxs-tree-row"]')
+  // Archived, the row goes to the end of its repository's list and the focus with it.
+  await row(page, "ses_installer").hover()
+  const before = await at()
+  await row(page, "ses_installer").getByRole("button", { name: /^Archive / }).click()
+  await expect(main("ses_installer")).toBeFocused()
+  await expect(main("ses_installer")).not.toBeInViewport()
+  expect(await at()).toBe(before)
+  // The same with a key: whoever cannot point must see it.
+  await main("ses_packaging").focus()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Enter")
+  await expect(main("ses_packaging")).toBeFocused()
+  await expect(main("ses_packaging")).toBeInViewport()
+  expect(await at()).toBeGreaterThan(before)
+  await row(page, "ses_installer").hover()
+  // The row comes back above what is in view, which stays in its place on the screen.
+  const above = async () => Math.round((await main("ses_packaging").boundingBox())!.y)
+  const place = await above()
+  await button(page, "ses_installer", "Unarchive Shorten Windows installer progress copy").click()
+  await expect(main("ses_installer")).toHaveAttribute("data-state", "done")
+  await expect(main("ses_installer")).toBeFocused()
+  expect(await above()).toBe(place)
+})
+
+test("the focus of a pinned session's row in its repository does not jump to Pinned", async ({ page }) => {
+  await open(page, archiveServer())
+  await scroller(page, 0)
+  const main = row(page, "ses_older_0").locator('[data-component="vxs-tree-row"]')
+  await expect(page.locator('[data-vxs-part="tree-pinned"] [data-vxs-key="ses_older_0"]')).toHaveCount(1)
+  await main.focus()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Enter")
+  await expect(main).toHaveAttribute("data-state", "archived")
+  await expect(main).toBeFocused()
+})
+
 test("the hover button works by keyboard, and the focus stays with the row", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)
