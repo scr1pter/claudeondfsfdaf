@@ -469,15 +469,24 @@ describe("independent overlay source admission", () => {
   test("hit traversal names local guards without extra native queries or stale completed-call phases", async () => {
     const native = path.join(fileURLToPath(new URL("../", import.meta.url)), "native/computer-helper/windows/src")
     const implementation = await readFile(path.join(native, "uia_native.cpp"), "utf8")
-    const hit = implementation.slice(
-      implementation.indexOf("UiaElement hit("),
-      implementation.indexOf("std::optional<std::wstring> value("),
+    // The actor's own lookup only names its first phase and hands over its ticket-bound queries.
+    expect(implementation).toContain(
+      "UiaElement hit(const UiaElement& root, POINT point) { note(WindowsUiaPhase::hit_setup); return resolve_uia_hit(root, point, overlay_backend()); }",
     )
-    expect(hit).toContain("const auto pid = security(root).pid;")
+    const hit = implementation.slice(
+      implementation.indexOf("UiaElement resolve_uia_hit("),
+      implementation.indexOf("bool resolve_uia_overlay_membership("),
+    )
+    expect(hit).toContain("backend.current(); const auto pid = backend.security(root).pid;")
+    // Windows is asked once for the element at the point. A refusal falls back to root only inside a live ticket.
+    expect(hit.match(/observe_point_target\(/g)).toHaveLength(1)
+    expect(hit.match(/require_point_ancestry\(/g)).toHaveLength(1)
+    expect(hit).toContain("catch (const Failure&) { backend.current();")
+    expect(hit.indexOf("catch (const Failure&)")).toBeLessThan(hit.indexOf("std::deque<Node> queue{first}"))
     expect(hit).toContain("while (!queue.empty() && visited.size() < 400)")
-    expect(hit).toContain("note(WindowsUiaPhase::hit_loop); current_call();")
+    expect(hit).toContain("note(WindowsUiaPhase::hit_loop); backend.current();")
     expect(hit).toContain(
-      "const auto state = security(node.element); note(WindowsUiaPhase::hit_pid); if (state.pid != pid) unavailable();",
+      "const auto state = backend.security(node.element); note(WindowsUiaPhase::hit_pid); if (state.pid != pid) unavailable();",
     )
     expect(hit).toContain("note(WindowsUiaPhase::hit_depth); if (node.depth >= 30) unavailable();")
     expect(hit).toContain("if (descendants.truncated) unavailable();")
@@ -487,7 +496,7 @@ describe("independent overlay source admission", () => {
     )
     expect(terminal.every((index) => index >= 0)).toBe(true)
     expect(terminal).toEqual([...terminal].sort((a, b) => a - b))
-    expect(hit.match(/current_call\(\)/g)).toHaveLength(1)
+    expect(hit.match(/backend\.current\(\)/g)).toHaveLength(3)
     expect(hit.match(/security\(/g)).toHaveLength(2)
     expect(hit).not.toMatch(/ElementFromPoint|now_ms|GetTickCount|sleep|wait_for/)
     const children = implementation.slice(
@@ -533,10 +542,19 @@ describe("independent overlay source admission", () => {
     )
     expect(implementation).toContain("ticket->deadline = now_ms() + 50")
     expect(implementation).toContain("actor_->quarantined = true")
-    const guard = implementation.slice(
-      implementation.indexOf("void require_overlay_backend("),
-      implementation.indexOf("std::wstring sanitize_uia("),
-    )
+    // The driver's own path: everything around the app-scoped search, which shares these guards but is not used here.
+    const guard =
+      implementation.slice(
+        implementation.indexOf("void require_overlay_backend("),
+        implementation.indexOf("UiaElement resolve_uia_hit("),
+      ) +
+      implementation.slice(
+        implementation.indexOf("bool resolve_uia_overlay_membership("),
+        implementation.indexOf("std::wstring sanitize_uia("),
+      )
+    expect(guard).toContain("UiaElement resolve_uia_overlay_point(")
+    expect(guard).toContain("bool resolve_uia_overlay_membership(")
+    expect(guard).not.toContain("resolve_uia_hit")
     expect(guard).toContain("depth < 32")
     expect(guard).toContain("state.runtime_id == scope.runtime_id")
     expect(guard).toContain("if (!overlay_equal(cursor, root, backend)) unavailable()")
@@ -545,7 +563,21 @@ describe("independent overlay source admission", () => {
     expect(guard).toContain("security.password")
     expect(guard).toContain("security.bounds != selected_state.bounds")
     expect(guard).toContain("std::find(visited.begin(), visited.end(), state.runtime_id)")
-    expect(guard.indexOf("if (!reached) unavailable();")).toBeLessThan(guard.indexOf("backend.security(selected)"))
+    // The walk to the root returns only at the root and refuses everywhere else, before the element is classified.
+    const ancestry = guard.slice(
+      guard.indexOf("size_t require_point_ancestry("),
+      guard.indexOf("UiaElement require_overlay_ancestry("),
+    )
+    expect(ancestry).toContain(
+      "if (state.runtime_id == scope.runtime_id) { if (!overlay_equal(cursor, root, backend)) unavailable(); return depth; }",
+    )
+    expect(ancestry.match(/\breturn\b/g)).toHaveLength(1)
+    expect(ancestry).toMatch(/\n  }\n  unavailable\(\);\n}\n$/)
+    const reached = guard.indexOf(
+      "(void)require_point_ancestry(root, scope, selected, selected_state, point, backend);",
+    )
+    expect(reached).toBeGreaterThan(guard.indexOf("UiaElement require_overlay_ancestry("))
+    expect(reached).toBeLessThan(guard.indexOf("backend.security(selected)"))
     expect(guard).not.toMatch(/children\(|\.name\(|\.value\(|sleep|wait_for|deadline\s*=/)
     expect(driver).toContain("return uia.overlay_hit(root, point(request));")
     expect(driver).not.toMatch(/uia\.hit\(/)
