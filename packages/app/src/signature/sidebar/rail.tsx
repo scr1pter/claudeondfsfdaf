@@ -21,7 +21,10 @@ export function SidebarRail() {
   const signedIn = () => {
     const row = account()
     if (row.kind !== "account") return undefined
-    return { ...row, plan: row.plan && row.subscribed ? ctx.t("vxs.sidebar.account.plan", { plan: row.plan }) : row.plan }
+    return {
+      ...row,
+      plan: row.plan && row.subscribed ? ctx.t("vxs.sidebar.account.plan", { plan: row.plan }) : row.plan,
+    }
   }
 
   return (

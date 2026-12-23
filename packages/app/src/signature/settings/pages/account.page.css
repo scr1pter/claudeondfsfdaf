@@ -105,7 +105,11 @@ html[data-shell="signature"] [data-vxs-account="page"] [data-part="who"] h2 {
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-account="page"] [data-part="who"] h2 :is([data-part="dot-sep"], [data-part="plan"]) {
+html[data-shell="signature"]
+  [data-vxs-account="page"]
+  [data-part="who"]
+  h2
+  :is([data-part="dot-sep"], [data-part="plan"]) {
   font-weight: 400;
 }
 
@@ -442,7 +446,8 @@ html[data-shell="signature"] [data-vxs-account="page"] [data-part="delete"] {
   padding-top: 12px;
 }
 
-html[data-shell="signature"] [data-vxs-account="page"] [data-component="vxs-button"][data-tone="danger"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-vxs-account="page"] [data-component="vxs-button"][data-tone="danger"][data-tone] {
   color: var(--vxs-diff-del);
 }
 

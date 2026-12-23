@@ -353,7 +353,12 @@ export function SignaturePanelStrip(props: {
           </For>
         </SortableProvider>
         <Show when={kind() === "panes"}>
-          <AddMenu active={props.active} session={props.session} onPick={props.onPick} onToggle={() => handFocus(props.onTogglePanel, AFTER_CLOSE)} />
+          <AddMenu
+            active={props.active}
+            session={props.session}
+            onPick={props.onPick}
+            onToggle={() => handFocus(props.onTogglePanel, AFTER_CLOSE)}
+          />
         </Show>
         <span data-vxs-part="panel-close">
           <button

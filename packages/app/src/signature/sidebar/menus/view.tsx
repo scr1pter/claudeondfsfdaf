@@ -91,7 +91,12 @@ export function ViewMenu(props: { tree: Tree; remote: boolean; anchor: () => HTM
         <VxsMenuItem onSelect={() => props.tree.markAllRead()}>{ctx.t("vxs.tree.view.read")}</VxsMenuItem>
         <VxsMenuSub>
           <VxsMenuSubTrigger>{ctx.t("vxs.tree.view.legend")}</VxsMenuSubTrigger>
-          <VxsMenuSubContent width={216} label={ctx.t("vxs.tree.view.legend")} data-vxs-sidebar-menu="legend" aria-describedby={legendId}>
+          <VxsMenuSubContent
+            width={216}
+            label={ctx.t("vxs.tree.view.legend")}
+            data-vxs-sidebar-menu="legend"
+            aria-describedby={legendId}
+          >
             {/* Its rows are no menu items, so a screen reader hears them as what describes the menu. */}
             <VxsMenuGroup>
               <VxsMenuHeading>{ctx.t("vxs.tree.view.legend.heading")}</VxsMenuHeading>

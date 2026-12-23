@@ -115,9 +115,7 @@ function Full(props: Parameters<typeof RunCardParts>[0]) {
           data-hover
           aria-label={t("vxs.browser.card.minimize")}
           title={t("vxs.browser.card.minimize.title")}
-          onClick={() =>
-            handFocus(() => setRunCard(key, { minimized: true }), ['[data-vxs-part="card-pill"] button'])
-          }
+          onClick={() => handFocus(() => setRunCard(key, { minimized: true }), ['[data-vxs-part="card-pill"] button'])}
         >
           <MinusGlyph />
         </button>
@@ -184,7 +182,9 @@ function Minimized(props: { browser: BrowserController }) {
   const label = () => {
     if (props.browser.held()) return t("vxs.browser.card.private")
     if (phase() === "driving")
-      return props.browser.typing() ? t("vxs.browser.card.typing") : (props.browser.pill()?.text ?? t("vxs.browser.run.driving"))
+      return props.browser.typing()
+        ? t("vxs.browser.card.typing")
+        : (props.browser.pill()?.text ?? t("vxs.browser.run.driving"))
     if (phase() === "control") return t("vxs.browser.card.control")
     if (phase() === "waiting") return t("vxs.browser.card.waiting")
     const steps = props.browser.steps().length
@@ -205,7 +205,7 @@ function Minimized(props: { browser: BrowserController }) {
           </Match>
         </Switch>
       </span>
-      <span role="status" data-slot="label">
+      <span role="status" aria-live={phase() === "driving" ? "off" : undefined} data-slot="label">
         {t("vxs.browser.card.minimized", { label: label() })}
       </span>
       <button

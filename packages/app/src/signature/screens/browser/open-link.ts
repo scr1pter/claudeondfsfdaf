@@ -23,7 +23,8 @@ export function openInBrowser(ctx: FrameContext, contextId: string, url: string,
 /** Asks until the copy with the page says it has the link: a window that is still starting hears nothing yet. */
 function hand(contextId: string, url: string, elsewhere: () => void) {
   const id = uuid()
-  const until = Date.now() + LINK_WAITS
+  // A copy that hears it late leaves it: its answer would come after the link has opened elsewhere.
+  const until = Date.now() + LINK_WAITS - 500
   const ask = () => askCopies(contextId, { do: "link", id, url, until })
   const again = setInterval(ask, 250)
   const done = () => {
