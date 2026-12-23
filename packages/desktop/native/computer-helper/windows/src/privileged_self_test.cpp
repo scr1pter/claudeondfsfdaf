@@ -351,7 +351,7 @@ class NativeScenario final {
     auto capture_backend = CaptureBackend::system(windows_privileged_inventory_failure, windows_privileged_capture_read_failure);
     try { capture_backend = diagnostic_capture_backend(capture_backend); } catch (...) {}
     state->captures = std::make_shared<CaptureService>(std::move(capture_backend));
-    const auto uia = WindowsUiaBackend::system(); auto accessibility_backend = AccessibilityBackend::system(state->captures, uia);
+    const auto uia = recovering_uia_backend(); auto accessibility_backend = AccessibilityBackend::system(state->captures, uia);
     accessibility_backend.mutation_current = [weak](const auto& session) { const auto active = weak.lock(); return active && active->available() && active->detector && active->detector->foreground_ready(session); };
     state->accessibility = std::make_shared<AccessibilityService>(std::move(accessibility_backend));
     guardian = InputGuardian::native(); auto native_input = InputBackend::system(state->captures, guardian); const auto rules = native_input.text_rules;
@@ -362,7 +362,7 @@ class NativeScenario final {
     UserInputCallbacks callbacks;
     callbacks.physical = [weak](const auto& event, const auto& session, bool takeover) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; return server && server->physical_input(event, session, takeover); };
     callbacks.stop = [weak](auto by, const auto& session) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; return server && server->stop_from_physical_input(by, session); };
-    callbacks.detection = [weak](bool alive, auto reason, const auto& session) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; return server && server->input_detection(alive, reason, session); };
+    callbacks.detection = [weak](bool alive, auto reason, const auto& session, auto detail) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; return server && server->input_detection(alive, reason, session, detail); };
     callbacks.readiness_changed = [weak](const auto& session) { const auto active = weak.lock(); const auto server = active ? active->dispatcher.lock() : nullptr; if (server) server->foreground_readiness_changed(session); };
     state->detector = std::make_shared<UserInputService>(guardian->tag(), std::move(callbacks));
     Dispatcher::Options options;

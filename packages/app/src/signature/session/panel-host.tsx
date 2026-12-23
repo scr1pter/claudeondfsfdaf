@@ -9,7 +9,7 @@
 import { createSortable, SortableProvider } from "@thisbeyond/solid-dnd"
 import { getFilename } from "@vectordevai/core/util/path"
 import { VxsMenu, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
-import { createEffect, createMemo, For, onCleanup, Show, type JSX } from "solid-js"
+import { createMemo, For, Show, type JSX } from "solid-js"
 import { formatKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSessionLayout } from "@/pages/session/session-layout"
@@ -19,7 +19,6 @@ import { changesReader } from "../panels/changes-reader"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
 import { LEGACY_PANEL_IDS, panelCommand, type PanelDefinition } from "../registry/panels"
-import { setPanelFacts } from "./panel-slots"
 import { panelStripKind, type PanelStripKind } from "./panel-strip"
 
 type Session = PanelContext["session"]
@@ -37,12 +36,30 @@ function usePanelContext(session: () => Session): PanelContext {
 // A chip's glyph is its pane's registry glyph, the one the Panels menus draw (header/panels-button.tsx). The one
 // exception is the Changes board's strip, today's panel kept: its Changes chip keeps today's drawing (Changes 668).
 const ChangesGlyph = () => (
-  <svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+  <svg
+    width="14"
+    height="14"
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.3"
+    aria-hidden="true"
+  >
     <path d="M7 14.5H13M7 7.99512H10.0049M10.0049 7.99512H13M10.0049 7.99512V5M10.0049 7.99512V11M18 18V2L2 2L2 18H18Z" />
   </svg>
 )
 const FileGlyph = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <svg
+    width="16"
+    height="16"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    aria-hidden="true"
+  >
     <path d="M7 3.5h6.5L18 8v12.5H7zM13.5 3.5V8H18" />
   </svg>
 )
@@ -53,12 +70,30 @@ function CloseGlyph(props: { kind: PanelStripKind; size: 14 | 16 }) {
     <Show
       when={props.kind === "changes"}
       fallback={
-        <svg width={props.size} height={props.size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <svg
+          width={props.size}
+          height={props.size}
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.75"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
           <path d={props.size === 14 ? "M8 8l8 8M16 8l-8 8" : "M6.5 6.5l11 11M17.5 6.5l-11 11"} />
         </svg>
       }
     >
-      <svg width={props.size} height={props.size} viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="square" aria-hidden="true">
+      <svg
+        width={props.size}
+        height={props.size}
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.3"
+        stroke-linecap="square"
+        aria-hidden="true"
+      >
         <path d={props.size === 14 ? "M6 6L14 14M14 6L6 14" : "M4.5 4.5L15.5 15.5M15.5 4.5L4.5 15.5"} />
       </svg>
     </Show>
@@ -78,7 +113,11 @@ function Chip(props: {
   children: JSX.Element
 }) {
   return (
-    <span data-vxs-part="panel-chip" data-selected={props.selected ? "" : undefined} data-file={props.file ? "" : undefined}>
+    <span
+      data-vxs-part="panel-chip"
+      data-selected={props.selected ? "" : undefined}
+      data-file={props.file ? "" : undefined}
+    >
       <button
         type="button"
         role="tab"
@@ -96,7 +135,13 @@ function Chip(props: {
       >
         {props.children}
       </button>
-      <button type="button" data-slot="close" aria-label={props.closeLabel} title={props.closeLabel} onClick={props.onClose}>
+      <button
+        type="button"
+        data-slot="close"
+        aria-label={props.closeLabel}
+        title={props.closeLabel}
+        onClick={props.onClose}
+      >
         <CloseGlyph kind={props.kind} size={14} />
       </button>
       <Show when={props.selected}>
@@ -106,7 +151,14 @@ function Chip(props: {
   )
 }
 
-function FileChip(props: { tab: string; path: string; kind: PanelStripKind; selected: boolean; onPick(): void; onClose(): void }) {
+function FileChip(props: {
+  tab: string
+  path: string
+  kind: PanelStripKind
+  selected: boolean
+  onPick(): void
+  onClose(): void
+}) {
   const language = useLanguage()
   const sortable = createSortable(props.tab)
   const name = () => getFilename(props.path)
@@ -138,8 +190,22 @@ function AddMenu(props: { active: string; session: () => Session; onPick(id: str
   return (
     <span data-vxs-part="panel-add">
       <VxsMenu placement="bottom-start" gutter={6}>
-        <VxsMenuTrigger as="button" type="button" aria-label={language.t("vxs.panels.open")} title={language.t("vxs.panels.open")}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+        <VxsMenuTrigger
+          as="button"
+          type="button"
+          aria-label={language.t("vxs.panels.open")}
+          title={language.t("vxs.panels.open")}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.75"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
             <path d="M12 5.5v13M5.5 12h13" />
           </svg>
         </VxsMenuTrigger>
@@ -161,8 +227,6 @@ export function SignaturePanelStrip(props: {
   /** File tabs, after the panes. */
   files: string[]
   active: string
-  /** The Changes badge; undefined draws none. */
-  count?: number
   session: () => Session
   /** The scrolling tab list, for the side panel's own scroll sync (a new file tab scrolls into view, as today). */
   ref?(el: HTMLDivElement): void
@@ -175,12 +239,8 @@ export function SignaturePanelStrip(props: {
   const language = useLanguage()
   const ctx = usePanelContext(props.session)
   const kind = createMemo(() => panelStripKind(props.panes))
-  createEffect(() => setPanelFacts("changes", props.count))
-  onCleanup(() => setPanelFacts("changes", undefined))
   // Chips stand in the registry's order, the order the Panels menu lists the panes in.
-  const defs = createMemo(() =>
-    props.panes.flatMap((id) => panels.get(id) ?? []).toSorted((a, b) => a.order - b.order),
-  )
+  const defs = createMemo(() => props.panes.flatMap((id) => panels.get(id) ?? []).toSorted((a, b) => a.order - b.order))
   const closeLabel = (panel: PanelDefinition) =>
     panel.id === "review" && kind() === "changes"
       ? language.t("vxs.panels.closeChanges")
@@ -336,6 +396,7 @@ export function SignaturePanelShortcuts(props: { session: () => Session; open(id
       category: language.t("vxs.frame.group.navigation"),
       keybind: panel.id === "review" ? undefined : panel.shortcut,
       hidden: LEGACY_PANEL_IDS.some((id) => id === panel.id),
+      shell: true,
       onSelect: (source) => {
         const now = state()
         if ((source === "keybind" || source === "palette") && now.open && now.active === panel.id)

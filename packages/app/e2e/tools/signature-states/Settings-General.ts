@@ -51,6 +51,8 @@ const states: BoardStates = {
   tweaks: {
     page: {
       general: {},
+      usage: { ...settingsPage("usage"), scenario: "settings-usage", settings: { codium: { alert80: true } } },
+      agents: { ...settingsPage("subagents"), scenario: "settings-usage" },
       providers: {
         ...settingsPage("providers"),
         // The board draws the popular providers as skeleton bars.

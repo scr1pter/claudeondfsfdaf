@@ -621,8 +621,28 @@ export default function Page() {
   const terminalInColumn = createMemo(() => signature() && !desktopCodespaceOpen() && !browserRuns(sessionKey()))
   // Signature: the handle between the chat column and the panel is the boards' separator, a 6 px hit area over the
   // panel's edge with a 1 px line on hover (drawn by panel-host.css from the hook below).
+  // The widest a resize makes the conversation column.
+  const chatMax = () => (typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH))
+  // ← → by 16 px, Home the narrowest, End the widest. The step starts from what is on screen, which a narrow window
+  // makes less than what is stored.
+  const chatResizeKeys = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const shown = event.currentTarget.closest<HTMLElement>("[data-vector-session-conversation]")?.offsetWidth
+    const current = Math.min(layout.session.width(), shown || layout.session.width())
+    const width = { ArrowLeft: current - 16, ArrowRight: current + 16, Home: 280, End: chatMax() }[event.key]
+    if (width === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    size.touch()
+    layout.session.resize(Math.min(chatMax(), Math.max(280, width)))
+  }
   const chatResize = () => ({
     "data-vxs-part": "chat-resize",
+    tabindex: "0",
+    "aria-valuemin": 280,
+    "aria-valuemax": chatMax(),
+    "aria-valuenow": Math.min(chatMax(), layout.session.width()),
+    onKeyDown: chatResizeKeys,
     role: "separator" as const,
     "aria-orientation": "vertical" as const,
     "aria-label": language.t("vxs.panels.resize"),
@@ -694,7 +714,23 @@ export default function Page() {
   const revertMessageID = createMemo(() => info()?.revert?.messageID)
   const timeline = createTimelineModel({ sessionID: () => params.id, revertMessageID })
   const historyLoading = timeline.history.loading
-  const historyMore = timeline.history.more
+  // The visit whose older messages could not be read. Nothing asks for them again until the connection returns, the
+  // person scrolls, or the session is opened again: whatever waits for them would ask without end.
+  const [historyFailed, setHistoryFailed] = createSignal<string>()
+  const retryHistory = () => {
+    if (!historyFailed()) return
+    setHistoryFailed(undefined)
+    onHistoryScroll()
+  }
+  const historyMore = () => historyFailed() !== sessionOwnership.key() && timeline.history.more()
+  createEffect(
+    on(
+      () => servers.health[ServerConnection.key(serverSDK().server)]?.healthy,
+      (healthy, before) => {
+        if (healthy && before === false) retryHistory()
+      },
+    ),
+  )
   const lastUserMessage = timeline.lastUserMessage
   const messages = timeline.messages
   const messagesReady = timeline.ready
@@ -1045,6 +1081,8 @@ export default function Page() {
     const nested = el?.closest("[data-scrollable]")
     if (nested && nested !== root) return
 
+    // Once per gesture, not for each of its events.
+    if (!hasScrollGesture()) retryHistory()
     setUi("scrollGesture", Date.now())
   }
 
@@ -1810,17 +1848,16 @@ export default function Page() {
   let historyContinuationFrame: number | undefined
   const loadOlder = async () => {
     const owner = sessionOwnership.capture()
-    if (historyLoading() || historyRequests.has(owner.key)) return
+    if (historyFailed() === owner.key || historyLoading() || historyRequests.has(owner.key)) return
     historyRequests.add(owner.key)
     const before = timeline.messages().length
-    try {
-      await timeline.history.loadOlder({
+    await timeline.history
+      .loadOlder({
         before: () => owner.run(captureHistoryAnchor),
         after: (done) => owner.run(() => restoreHistoryAnchor(done)),
       })
-    } finally {
-      historyRequests.delete(owner.key)
-    }
+      .catch(() => setHistoryFailed(owner.key))
+      .finally(() => historyRequests.delete(owner.key))
     if (!owner.current() || timeline.messages().length <= before) return
     if (!autoScroll.userScrolled() || !scroller || scroller.scrollTop >= 200 || !historyMore()) return
     if (historyContinuationFrame !== undefined) cancelAnimationFrame(historyContinuationFrame)
@@ -1830,6 +1867,9 @@ export default function Page() {
     })
   }
   const onHistoryScroll = () => {
+    // The scrollbar marks no gesture: leaving the top is what lets coming back to it ask again. With a message link in
+    // the address the page scrolls by itself, which is not the person asking.
+    if (scroller && scroller.scrollTop >= 200 && autoScroll.userScrolled() && !location.hash) setHistoryFailed(undefined)
     if (
       historyRequests.has(sessionOwnership.key()) ||
       historyLoading() ||
@@ -1991,6 +2031,19 @@ export default function Page() {
     return true
   }
 
+  // For every message box of this session: the one under the chat, and in the Signature shell the code editor's.
+  const queueing = {
+    shouldQueue: shouldQueueFollowup,
+    queueWhileBlocked: () => !isChildSession() && composer.computerPending(),
+    onQueue: queueFollowup,
+    onAbort: () => {
+      const id = params.id
+      if (!id) return
+      // Stop pauses the session's queue until Resume or a message sent from it (I7).
+      void followups.pause(followupServer(), id, "aborted")
+    },
+  }
+
   const followupDock = createMemo(() => {
     const queue = followupQueue()
     return (queue?.items ?? []).map((item) => ({
@@ -2124,14 +2177,23 @@ export default function Page() {
     },
   )
 
+  // The read's own "loading" ends a moment before its failure is noted, which is time enough to ask once more.
+  const [linkLoading, setLinkLoading] = createSignal(false)
   const { clearMessageHash, scrollToMessage } = useSessionHashScroll({
     sessionKey,
     sessionID: () => params.id,
     messagesReady,
     visibleUserMessages,
     historyMore,
-    historyLoading,
-    loadMore: (sessionID) => sync().session.history.loadMore(sessionID),
+    historyLoading: () => linkLoading() || historyLoading(),
+    loadMore: async (sessionID) => {
+      const owner = sessionOwnership.capture()
+      setLinkLoading(true)
+      await sync()
+        .session.history.loadMore(sessionID)
+        .catch(() => setHistoryFailed(owner.key))
+        .finally(() => setLinkLoading(false))
+    },
     currentMessageId: () => store.messageId,
     pendingMessage: () => ui.pendingMessage,
     setPendingMessage: (value) => setUi("pendingMessage", value),
@@ -2241,17 +2303,9 @@ export default function Page() {
               comments.clear()
               resumeScroll()
             }}
-            shouldQueue={shouldQueueFollowup}
-            queueWhileBlocked={() => !isChildSession() && composer.computerPending()}
-            onQueue={queueFollowup}
+            {...queueing}
             autoSubmit={handoff()?.session === params.id ? handoff()?.text : undefined}
             onAutoSubmit={() => setHandoff(undefined)}
-            onAbort={() => {
-              const id = params.id
-              if (!id) return
-              // Stop pauses the session's queue until Resume or a message sent from it (I7).
-              void followups.pause(followupServer(), id, "aborted")
-            }}
           />
         }
       />
@@ -2433,7 +2487,7 @@ export default function Page() {
                       : (conversationColumn?.offsetWidth ?? layout.session.width())
                   }
                   min={280}
-                  max={typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)}
+                  max={chatMax()}
                   onResize={(width) => {
                     size.touch()
                     // The default width means "never dragged" (openingWidth), so a drag stops one pixel past it.
@@ -2456,6 +2510,7 @@ export default function Page() {
             focusReviewDiff={focusReviewDiff}
             reviewSnap={ui.reviewSnap}
             size={size}
+            queueing={signature() ? queueing : undefined}
           />
 
           <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>

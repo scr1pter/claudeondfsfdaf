@@ -3,11 +3,11 @@
 //
 // U34B: view=editor (the board's default) and view=terminal. U34A adds its views, U34C the docks, U35 the overlays:
 // each adds its own values to `tweaks` and its own data to signature-scenarios/session-tools.ts or a file that wraps it.
-// The default state needs U34B's session-tools.ts; the docks bring their own data (session-docks.ts).
+// The docks bring their own data (session-docks.ts), as does U34A (session-context.ts).
 
 import { cloudHost, liveSample } from "./More"
 import { CHILD_ROUTE, goneRoute } from "../signature-scenarios/session-context"
-import { SIDEBAR_KEY, type BoardStates, type StatePatch } from "./types"
+import { SIDEBAR_KEY, type Action, type BoardStates, type StatePatch } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const sample = JSON.stringify({
@@ -22,7 +22,13 @@ const sample = JSON.stringify({
 const QUESTION = '[data-vxs-composer="question"]'
 // A suggestion needs text in the box, and the board's box is empty: the text is masked.
 const EDITOR = '[data-component="prompt-input"]'
-const TYPED = { x: 636, y: 810, width: 560, height: 34, note: "what was typed: the board shows the suggestion over an empty box" }
+const TYPED = {
+  x: 636,
+  y: 810,
+  width: 560,
+  height: 34,
+  note: "what was typed: the board shows the suggestion over an empty box",
+}
 const SEND = { x: 1272, y: 812, width: 30, height: 30, note: "the send button: with text in the box it sends" }
 const docks: StatePatch = {
   scenario: "session-docks",
@@ -50,7 +56,13 @@ const docks2: StatePatch = {
   masks: [
     TYPED,
     SEND,
-    { x: 754, y: 772, width: 230, height: 16, note: "the model: the board names a Codium one, which the app never suggests" },
+    {
+      x: 754,
+      y: 772,
+      width: 230,
+      height: 16,
+      note: "the model: the board names a Codium one, which the app never suggests",
+    },
   ],
 }
 
@@ -76,6 +88,24 @@ const child: StatePatch = {
   actions: [{ do: "wait", selector: '[data-vxs-composer="child"]' }],
 }
 
+const row = (path: string) => `[data-vxs-code-editor] [role="treeitem"][title="${path}"]`
+const COMPONENTS = "packages/app/src/components"
+const FEATURE = "packages/app/src/features/pull-requests"
+
+/** Opens the editor on the file Vector edits, then the board's two other tabs, and comes back to the first. */
+const openEditor: Action[] = [
+  { do: "click", selector: '[data-vxs-part="sidebar-chrome"] button[aria-label="Editor"]' },
+  { do: "wait", selector: row(`${FEATURE}/ai-review.ts`) },
+  { do: "click", selector: row(`${FEATURE}/pull-requests.tsx`) },
+  { do: "click", selector: row(COMPONENTS) },
+  { do: "click", selector: row(`${COMPONENTS}/menu.tsx`) },
+  { do: "click", selector: row(COMPONENTS) },
+  { do: "click", selector: '[data-vxs-code-editor] [role="tab"]:has-text("ai-review.ts")' },
+  { do: "wait", selector: "[data-vxs-code-editor] .vector-agent-cursor-label" },
+  // The board has no pointer over its tabs.
+  { do: "hover", selector: '[data-vxs-part="editor-path"]' },
+]
+
 const states: BoardStates = {
   board: "SessionTools",
   viewport: { width: 1520, height: 900 },
@@ -88,7 +118,23 @@ const states: BoardStates = {
     masks: [],
   },
   tweaks: {
-    view: { docks, docks2, context, notfound, child },
+    view: {
+      docks,
+      docks2,
+      context,
+      notfound,
+      child,
+      editor: { scenarioOptions: { status: "busy" }, actions: openEditor },
+      terminal: {
+        scenarioOptions: { terminals: true },
+        actions: [
+          { do: "click", selector: '[data-vxs-tool="terminal"]' },
+          { do: "wait", selector: '#terminal-panel [role="tab"]:has-text("dev server")' },
+          { do: "click", selector: '#terminal-panel [role="tab"]:has-text("dev server")' },
+          { do: "hover", selector: '[data-vxs-part="terminal-body"]' },
+        ],
+      },
+    },
     overlay: { none: {} },
   },
 }
