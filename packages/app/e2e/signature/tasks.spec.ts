@@ -263,3 +263,22 @@ test("flag off: today's pane, and none of the Signature one", async ({ page }) =
   await expect(pane.locator(".vector-bg-tasks-card").first()).toBeVisible()
   await expect(page.locator("[data-vxs-tasks], .vxs-tasks-card")).toHaveCount(0)
 })
+
+test("flag on: Details shows what a subagent did, in a phase and on an interrupted helper", async ({ page }) => {
+  const pane = await open(page)
+  const step = "Read packages/core/src/review.render.ts"
+  await pane.getByRole("button", { name: /^Review 1\/1/ }).click()
+  await pane.getByRole("button", { name: "Details", exact: true }).first().click()
+  await expect(pane.getByText(step)).toBeVisible()
+  await pane.getByRole("button", { name: "Show details of Swarm worker 3" }).click()
+  await pane.getByRole("button", { name: "Details", exact: true }).last().click()
+  await expect(pane.getByText(step)).toHaveCount(2)
+  await expect(page.getByText("Something went wrong")).toHaveCount(0)
+})
+
+test("flag on: the Morning line opens its jobs", async ({ page }) => {
+  const pane = await open(page, { cloud: "working" })
+  await pane.getByRole("button", { name: /^Done by Morning/ }).click()
+  await expect(page.getByRole("dialog")).toContainText("Upgrade the site’s framework on vectordev.ai")
+  await expect(page.getByText("Something went wrong")).toHaveCount(0)
+})
