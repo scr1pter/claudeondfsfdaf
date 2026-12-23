@@ -78,6 +78,11 @@ export function createShareSession(props: { sessionID: string }) {
         if (!latest()) return
         const info = session.status === "fulfilled" ? session.value.data?.share : undefined
         setState({ info: Schema.is(PublicSession.Info)(info) ? info : undefined })
+        // A share that follows the conversation holds all of it, so a preview that ends early is not its content.
+        if (until && state.info?.updates) {
+          setState({ until: undefined, preview: undefined, previewUntil: undefined })
+          return refresh()
+        }
         if (preview.status === "fulfilled") {
           const archive = Schema.decodeUnknownSync(PublicSession.Archive)(preview.value.data)
           // An engine that does not know the end answers with the whole session. That must never pass for a shorter one.

@@ -11,6 +11,7 @@ const COLUMN = "[data-vector-session-conversation]"
 const TRANSCRIPT = "[data-timeline-virtual-content]"
 const HIT = "vxs-find"
 const CURRENT = "vxs-find-current"
+const HOLD = 10
 
 export function FindBar(props: { onClose: () => void }) {
   const language = useLanguage()
@@ -24,6 +25,7 @@ export function FindBar(props: { onClose: () => void }) {
   let input: HTMLInputElement | undefined
   let current: Range | undefined
   let frame = 0
+  let held = 0
 
   const column = () => document.querySelector<HTMLElement>(COLUMN)
   const measure = () => {
@@ -48,7 +50,21 @@ export function FindBar(props: { onClose: () => void }) {
     current = range
     center(range)
     paint()
+    hold(HOLD)
   }
+  // The chat follows its end until it hears of a scroll, a frame after it. A message measured in between takes the
+  // reader back down, so look again until the match has stayed for some frames. The reader's own scroll ends it.
+  const hold = (frames: number) => {
+    cancelAnimationFrame(held)
+    if (!frames) return
+    held = requestAnimationFrame(() => {
+      if (!current) return
+      if (onScreen(current)) return hold(frames - 1)
+      center(current)
+      hold(HOLD)
+    })
+  }
+  const release = () => cancelAnimationFrame(held)
   const step = (by: 1 | -1) => {
     if (!hits().length) return
     const at = sameRange(hits(), current)
@@ -89,6 +105,8 @@ export function FindBar(props: { onClose: () => void }) {
     })
     window.addEventListener("keydown", again)
     window.addEventListener("resize", measure)
+    window.addEventListener("wheel", release, { passive: true })
+    window.addEventListener("pointerdown", release, true)
     // Another conversation has its own column.
     createEffect(
       on(
@@ -112,6 +130,9 @@ export function FindBar(props: { onClose: () => void }) {
     onCleanup(() => {
       window.removeEventListener("keydown", again)
       window.removeEventListener("resize", measure)
+      window.removeEventListener("wheel", release)
+      window.removeEventListener("pointerdown", release, true)
+      release()
       resized.disconnect()
       changed.disconnect()
       cancelAnimationFrame(frame)
@@ -205,6 +226,11 @@ function center(range: Range) {
       behavior: "instant",
     })
   }
+}
+const onScreen = (range: Range) => {
+  const hit = range.getBoundingClientRect()
+  const view = document.querySelector(COLUMN)?.getBoundingClientRect()
+  return !view || !hit.height || (hit.bottom > view.top && hit.top < view.bottom)
 }
 const scrolls = (overflow: string) => overflow === "auto" || overflow === "scroll"
 

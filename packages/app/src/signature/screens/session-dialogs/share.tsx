@@ -65,6 +65,7 @@ export function ShareDialog(props: { sessionID: string }) {
     share.setState("confirmUnshare", true)
     setReviewing(false)
     setTranscript(false)
+    setPublished(false)
     void share.unshare()
   }
 
@@ -245,7 +246,8 @@ export function ShareDialog(props: { sessionID: string }) {
               </div>
               <div data-part="note">
                 <Show
-                  when={share.state.preview && !share.state.loading}
+                  // After a refusal the preview on hand is still the other scope's.
+                  when={share.state.preview && !share.state.loading && share.state.until === share.state.previewUntil}
                   fallback={
                     <Show when={share.state.loading}>
                       <span role="status">

@@ -146,6 +146,7 @@ test("share: a server that cannot end a copy at a message is never allowed to sh
   await expect(share.getByText("All 14 messages, with reasoning and tool output.")).toBeVisible()
   await share.getByRole("radio", { name: "Up to this message" }).click()
   await expect(share.getByRole("alert")).toContainText("This server cannot end a share at a message yet.")
+  await expect(share.getByText("All 14 messages")).toHaveCount(0)
   await expect(share.getByRole("button", { name: "Create public copy" })).toBeDisabled()
   await share.getByRole("radio", { name: "Whole session" }).click()
   await expect(share.getByRole("alert")).toHaveCount(0)
@@ -302,7 +303,9 @@ test("a dialog whose content changes under the keyboard keeps it", async ({ page
     )
   // The button that starts the review goes away with the first page.
   await pick(page, "Share publicly…")
-  await dialog(page, "share").getByRole("button", { name: "Create public copy" }).press("Enter")
+  const create = dialog(page, "share").getByRole("button", { name: "Create public copy" })
+  await expect(create).toBeEnabled()
+  await create.press("Enter")
   await expect(dialog(page, "share").getByRole("button", { name: "Back" })).toBeVisible()
   for (const _ of Array.from({ length: 6 })) {
     expect(await inside("share")).toBe(true)
@@ -316,7 +319,9 @@ test("a dialog whose content changes under the keyboard keeps it", async ({ page
   const push = dialog(page, "push")
   await push.getByRole("radio").first().click()
   await push.getByRole("textbox", { name: "Commit message" }).fill(KNOWN)
-  await push.getByRole("button", { name: "Commit & push" }).press("Enter")
+  const go = push.getByRole("button", { name: "Commit & push" })
+  await expect(go).toBeEnabled()
+  await go.press("Enter")
   await expect(push.getByRole("alert")).toContainText(KNOWN)
   expect(await inside("push")).toBe(true)
   await push.getByRole("button", { name: "Commit as is" }).press("Enter")
@@ -568,10 +573,14 @@ test("find: a match inside a very long message comes on screen itself", async ({
       const chat = document.querySelector("[data-vector-session-conversation]")!.getBoundingClientRect()
       return !!rect && rect.top >= chat.top && rect.bottom <= chat.bottom
     })
+  // On a slow computer the chat, which follows its end, would take the reader back down after the jump.
+  const computer = await page.context().newCDPSession(page)
+  await computer.send("Emulation.setCPUThrottlingRate", { rate: 5 })
   for (const key of ["Enter", "Enter", "Shift+Enter", "Enter"]) {
     await page.keyboard.press(key)
     await expect.poll(shown).toBe(true)
   }
+  await computer.send("Emulation.setCPUThrottlingRate", { rate: 1 })
   // A reader who went on in the message box stays there when the bar closes.
   await box.click()
   await page.keyboard.type("next")
