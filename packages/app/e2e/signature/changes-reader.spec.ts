@@ -3,7 +3,7 @@
 // not enter, so its words are read here line by line.
 // Run: bunx playwright test e2e/signature/changes-reader.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import scenario from "../tools/signature-scenarios/changes"
+import scenario, { AI_REVIEW } from "../tools/signature-scenarios/changes"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
@@ -185,6 +185,13 @@ test("flag on: the bar after the last change opens what its tooltip says", async
   await expect(bar(page, 20)).toHaveCount(0)
   await toEnd()
   await expect.poll(async () => (await rows(page)).at(-1)?.startsWith("255 ")).toBe(true)
+})
+
+test("flag on: Open in editor shows the file in a tab of its own", async ({ page }) => {
+  await open(page, true)
+  await page.getByRole("button", { name: "Open in editor" }).click()
+  await expect(page.locator('[data-component="file"], [data-mode]').filter({ hasText: AI_REVIEW }).first()).toBeVisible()
+  await expect(page.getByText("Something went wrong")).toHaveCount(0)
 })
 
 test("flag on: the mode control has the board's tooltip and menu width", async ({ page }) => {
