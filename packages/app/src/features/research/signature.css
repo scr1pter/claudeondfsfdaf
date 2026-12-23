@@ -354,12 +354,19 @@ html[data-shell="signature"] [data-vxs-research="row"] [data-slot="end"] {
 }
 
 /* A part that draws nothing leaves no gap, and a note or a report card is a block, not an activity row. */
-html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:has([data-vxs-research="folded"]) {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-timeline-row][data-timeline-row]:has([data-vxs-research="folded"]) {
   padding-top: 0;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:has([data-vxs-research="note"]),
-html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:has([data-vxs-research="report-card"]) {
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-timeline-row][data-timeline-row]:has([data-vxs-research="note"]),
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-timeline-row][data-timeline-row]:has([data-vxs-research="report-card"]) {
   padding-top: 16px;
 }
 
@@ -635,7 +642,10 @@ html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"] >
   text-align: left;
 }
 
-html[data-shell="signature"] [data-vxs-research="sources"] [data-slot="entry"]:not([data-open]) > button:not([aria-disabled]):hover {
+html[data-shell="signature"]
+  [data-vxs-research="sources"]
+  [data-slot="entry"]:not([data-open])
+  > button:not([aria-disabled]):hover {
   background: var(--vxs-row-hover);
 }
 
@@ -721,7 +731,10 @@ html[data-shell="signature"] [data-vxs-research="sources"] [data-component="rese
   padding: 12px;
 }
 
-html[data-shell="signature"] [data-vxs-research="sources"] [data-component="research-viewer"] [data-component="research-card"] {
+html[data-shell="signature"]
+  [data-vxs-research="sources"]
+  [data-component="research-viewer"]
+  [data-component="research-card"] {
   padding: 0;
   border: 0;
   background: transparent;

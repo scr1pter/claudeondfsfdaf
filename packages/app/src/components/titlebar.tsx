@@ -107,7 +107,7 @@ export function Titlebar() {
     const drafts = signature() ? tabs.drafts() : undefined
 
     untrack(() => {
-      const next = signature() ? followPath(history, current, drafts) : applyPath(history, current)
+      const next = signature() ? followPath(history, current, drafts, tabs.sentTo) : applyPath(history, current)
       if (next === history) return
       setHistory(next)
     })

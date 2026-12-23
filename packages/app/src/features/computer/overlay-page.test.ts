@@ -377,7 +377,11 @@ describe("the Signature skin", () => {
   ]
 
   test("without a skin, or with classic, every page is byte for byte what it was", () => {
-    const hash = (html: string) => new Bun.CryptoHasher("sha256").update(html).digest("hex").slice(0, 16)
+    // The one addition since: the action that opens the mouse and keyboard check (U60A). It draws nothing by itself.
+    const added = '"check-input",'
+    for (const [name, html] of PAGES) expect(html.split(added), name).toHaveLength(2)
+    const hash = (html: string) =>
+      new Bun.CryptoHasher("sha256").update(html.replace(added, "")).digest("hex").slice(0, 16)
     expect(PAGES.map(([name, html]) => [name, hash(html)])).toEqual([
       ["glow top", "1f79bf470a6be2da"],
       ["glow right", "a995313116c29d98"],

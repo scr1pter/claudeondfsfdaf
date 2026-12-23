@@ -653,6 +653,8 @@ export type BrowserAgentInput = {
     | "readLogs"
   url?: string
   allowExternal?: boolean
+  /** The user entered the address, so the page gets the keyboard. Only the panel's own word counts. */
+  focus?: boolean
   selector?: string
   /**
    * A ref_N handle from observePage, for clickRef, typeRef, selectOption and hover, or for inspectDom to name what a

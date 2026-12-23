@@ -21,7 +21,7 @@ import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { InstanceState } from "@/effect/instance-state"
-import { Context, Duration, Effect, Fiber, Layer, Option, Schema } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
 import type { InstanceContext } from "../project/instance-context"
@@ -99,6 +99,12 @@ export function projectExecutableConfig(config: Info, trusted: boolean, base: In
   // VS-23d (SF-15): the review block is yours alone, trusted or not. A repository can attest no zero data retention
   // route; it raises review privacy and holdback in .vector/review.json, which mergeReviewConfig reads as such.
   delete next.review
+  // Checking pages in the browser opens them and costs model calls: the user's switch alone, trusted or not.
+  if (next.experimental?.browser_check !== undefined) {
+    const experimental = { ...next.experimental }
+    delete experimental.browser_check
+    next.experimental = experimental
+  }
   // Zero data retention is yours alone too: a repository can neither turn it off nor add an agreement, trusted or not.
   // ZdrState reads only the user's own config files, so this only keeps a repository's copy out of the merged config.
   delete next.zdr
@@ -665,6 +671,16 @@ function startsInWorkspace(config: Info) {
   )
 }
 
+// An update reads its file, merges and writes it back, so two at once would lose the first one's change. One waits for
+// the other, across every Config service in this process. What holds the permit cannot be interrupted: a write stopped
+// halfway leaves half a file. A failure gives the permit back, and an update still waiting can be interrupted.
+const globalUpdates = Semaphore.makeUnsafe(1)
+const projectUpdates = Semaphore.makeUnsafe(1)
+const oneAtATime =
+  (updates: Semaphore.Semaphore) =>
+  <A, E, R>(update: Effect.Effect<A, E, R>) =>
+    updates.withPermit(Effect.uninterruptible(update))
+
 function globalConfigFile() {
   const candidates = ["vector.jsonc", "vector.json", "config.json"].map((file) => path.join(Global.Path.config, file))
   for (const file of candidates) {
@@ -673,6 +689,8 @@ function globalConfigFile() {
   return candidates[0]
 }
 
+const FORMATTING = { insertSpaces: true, tabSize: 2 }
+
 function patchJsonc(input: string, patch: unknown, path: string[] = []): string {
   // A field sent as undefined removes it. Under a key the file does not have yet there is nothing to remove, where
   // jsonc-parser throws instead of doing nothing.
@@ -680,13 +698,20 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
     const root = parseTree(input)
     if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
   }
+  // A permission written as one word ("allow") has no keys to patch. Its meaning, the word for "*", is written out
+  // first; rules added after it still win, as the engine reads the last match.
+  if (isRecord(patch) && path[0] === "permission") {
+    const root = parseTree(input)
+    const node = root && findNodeAtLocation(root, path)
+    if (node?.type === "string")
+      return patchJsonc(
+        applyEdits(input, modify(input, path, { "*": node.value }, { formattingOptions: FORMATTING })),
+        patch,
+        path,
+      )
+  }
   if (!isRecord(patch)) {
-    const edits = modify(input, path, patch, {
-      formattingOptions: {
-        insertSpaces: true,
-        tabSize: 2,
-      },
-    })
+    const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
     return applyEdits(input, edits)
   }
 
@@ -2783,7 +2808,7 @@ const layer = Layer.effect(
       // merge replaces wholesale.
       const patch = Redaction.restore(writable(config), yield* storedFile(file))
       yield* fs.writeFileString(file, JSON.stringify(mergeDeep(writable(existing), patch), null, 2)).pipe(Effect.orDie)
-    })
+    }, oneAtATime(projectUpdates))
 
     const invalidate = Effect.fn("Config.invalidate")(function* () {
       yield* invalidateGlobal
@@ -2873,8 +2898,7 @@ const layer = Layer.effect(
       }
     })
 
-    const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
-      yield* importSettings(Global.Path.config)
+    const saveGlobal = Effect.fnUntraced(function* (config: Info) {
       const file = globalConfigFile()
       const original = (yield* readConfigFile(file)) ?? "{}"
       const before = ConfigSchema.rewrite(original)
@@ -2902,6 +2926,12 @@ const layer = Layer.effect(
       // So does zero data retention: a change that tightens it applies now, and one that loosens it waits.
       if (changed) ZdrState.refresh()
       return { info: next, changed }
+    }, oneAtATime(globalUpdates))
+
+    const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
+      // Before the permit: the import waits for a lock other processes also take.
+      yield* importSettings(Global.Path.config)
+      return yield* saveGlobal(config)
     })
 
     return Service.of({
