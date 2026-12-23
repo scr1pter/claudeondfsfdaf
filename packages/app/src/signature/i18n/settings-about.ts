@@ -16,6 +16,7 @@ export const settingsAbout = {
   "vxs.settings.about.license.text": "Vector is free to download and use with a Vector account.",
   "vxs.settings.about.license.terms": "License terms",
   "vxs.settings.about.license.service": "Terms of service",
+  "vxs.settings.about.license.privacy": "Privacy",
   "vxs.settings.about.third": "Third-party licenses",
   "vxs.settings.about.third.text":
     "Vector includes open-source components under their original licenses. Those licenses remain in effect for those components.",

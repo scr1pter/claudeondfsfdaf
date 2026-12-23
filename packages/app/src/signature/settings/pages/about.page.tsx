@@ -162,6 +162,10 @@ function AboutPage() {
           <VxsButton kind="ghost" size={24} onClick={() => link("/legal/terms")}>
             {ctx.t("vxs.settings.about.license.service")}
           </VxsButton>
+          {/* The board draws two links; today's page has this third one, and nothing of it may be lost. */}
+          <VxsButton kind="ghost" size={24} onClick={() => link("/legal/privacy")}>
+            {ctx.t("vxs.settings.about.license.privacy")}
+          </VxsButton>
         </div>
       </SettingsSection>
 
