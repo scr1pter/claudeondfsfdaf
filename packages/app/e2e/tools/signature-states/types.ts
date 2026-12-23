@@ -35,6 +35,8 @@ export type StatePatch = {
   actions?: Action[]
   /** Regions the comparison ignores, in window pixels. Patches add to the list. */
   masks?: Mask[]
+  /** The other tweaks' patches are left out: this state starts from `base`, not from what the default view sets up. */
+  alone?: boolean
 }
 
 export type BoardStates = {
@@ -135,10 +137,9 @@ export function stateFor(def: BoardStates, wanted: Record<string, string> = {}):
   }
   apply(def.base)
   // The board's own tweak order decides which patch wins when two touch the same field.
-  for (const key of Object.keys(def.defaults)) {
-    const value = props[key] ?? def.defaults[key]!
-    apply(def.tweaks[key]?.[value])
-  }
+  const patches = Object.keys(def.defaults).map((key) => def.tweaks[key]?.[props[key] ?? def.defaults[key]!])
+  const alone = patches.find((patch) => patch?.alone)
+  for (const patch of alone ? [alone] : patches) apply(patch)
   return state
 }
 

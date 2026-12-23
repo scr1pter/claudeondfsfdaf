@@ -307,6 +307,28 @@ test("a double click on a dialog's button never reaches the chat behind it", asy
   await expect(trigger(page)).toBeFocused()
 })
 
+test("a second Enter right after the one that closed a dialog does nothing to what takes the focus", async ({
+  page,
+}) => {
+  await open(page)
+  await pick(page, "Rename")
+  await trigger(page).evaluate((button) =>
+    button.addEventListener("focus", () => {
+      const again = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      button.dispatchEvent(again)
+      button.setAttribute("data-second", again.defaultPrevented ? "dropped" : "through")
+    }),
+  )
+  await dialog(page, "rename").getByRole("textbox").fill("Renamed once")
+  await page.keyboard.press("Enter")
+  await expect(trigger(page)).toHaveAttribute("data-second", "dropped")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  // Later the key works as always.
+  await page.waitForTimeout(600)
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("menu")).toBeVisible()
+})
+
 test("share: the menu leaves out what an undo took back and says where older messages are", async ({ page }) => {
   await open(page, { undone: "msg_1020_user" })
   await pick(page, "Share publicly…")
