@@ -365,19 +365,11 @@ html[data-shell="signature"] .vxs-tasks-card-toggle:not(:disabled):hover {
   text-decoration-color: rgba(236, 235, 239, 0.5);
   text-underline-offset: 2px;
 }
-/* The title clips its third line, which would cut off its button's focus ring and target: the title draws the ring,
-   and 3 px of padding, taken back by the margin, make the target 24 px tall. */
+/* The title clips its third line, which would cut off its button's focus ring and target: 4 px of padding, taken back
+   by the margin, leave room for both. */
 html[data-shell="signature"] .vxs-tasks-card:is([data-finished], [data-interrupted]) h4 {
-  margin-block: -3px;
-  padding-block: 3px;
-}
-html[data-shell="signature"] .vxs-tasks-card h4:has(> .vxs-tasks-card-toggle:focus-visible) {
-  border-radius: 4px;
-  outline: 2px solid var(--vxs-focus);
-  outline-offset: 1px;
-}
-html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-card-toggle:focus-visible {
-  outline: none;
+  margin: -4px;
+  padding: 4px;
 }
 /* Links inside a 16 px line and the 22 px command buttons keep their look and take presses from 24 px. */
 html[data-shell="signature"] [data-vxs-tasks] :is(.vxs-tasks-card-toggle, .vxs-tasks-computer-jobs, [data-part="attention"]),
