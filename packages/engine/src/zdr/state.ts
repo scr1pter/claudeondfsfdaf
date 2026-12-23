@@ -34,7 +34,7 @@ import { isRecord } from "@/util/record"
 
 /** What a web tool a step already holds answers once zero data retention keeps the web off (ZdrState.webOff). */
 export const WEB_OFF =
-  "Not done: zero data retention is on and the web is off, so this tool reaches nothing on the web. Nothing left this computer."
+  "Not done: zero data retention keeps the web off in this conversation, so this tool reaches nothing on the web. Nothing left this computer."
 
 /** Why `confirm` refuses under the agent marker, which every untrusted child of Vector carries. */
 export const AGENT_REFUSAL = "An agent can't loosen zero data retention. Run this yourself in a terminal."
@@ -87,19 +87,46 @@ const state: {
   heldListeners: new Set(),
 }
 
+// Unbounded, so none is ever dropped: each is one session ID.
+const stuck = new Set<string>()
+/**
+ * The sessions that have sent under zero data retention for this computer (stick), whatever is on now, held for the
+ * life of the process.
+ */
+export const started: ReadonlySet<string> = stuck
+
 /** The zero data retention policy in effect for this process. Nothing else may be read for its settings. */
 export function current(): ZdrPolicy.Info {
   return ZdrPolicy.effective(state.confirmed, state.file, process.env)
 }
 
 /**
- * Whether zero data retention is on and the owner has not let the agent use the web: the agent is then offered no tool
- * that reaches the web or a service that is not a model (tool/registry.ts, ResearchRun.withheld), and no remote MCP
- * server starts (mcp/index.ts).
+ * Holds a session that has sent under zero data retention (its METADATA mark) to it for the rest of this process,
+ * whether or not it stays on: ReviewRoutes.hold decides its calls under privacy "zdr" with the agreements in effect,
+ * ReviewRoutes.turn sends them on the AI SDK runtime only, and webOff keeps the web from it. prompt.ts registers it from
+ * the session's mark before anything runs in it, so a restart does not drop it.
  */
-export function webOff() {
-  const policy = current()
-  return policy.enabled && !policy.web
+export function stick(sessionID: string) {
+  stuck.add(sessionID)
+}
+
+/**
+ * Whether zero data retention for this computer holds what is sent: read live on every call, so an SDK or an instance
+ * built before it was turned on is held too. With a session, also whether that session has sent under it (stick), which
+ * stays held once it is turned off.
+ */
+export function held(sessionID?: string) {
+  return current().enabled || (sessionID !== undefined && started.has(sessionID))
+}
+
+/**
+ * Whether zero data retention holds and the owner has not let the agent use the web: the agent is then offered no tool
+ * that reaches the web or a service that is not a model (tool/registry.ts, ResearchRun.withheld), and has no remote MCP
+ * server (mcp/index.ts). What runs for a session names it: its transcript was kept from the web, so turning zero data
+ * retention off does not hand it back. Without one, what the whole engine does, such as starting a server.
+ */
+export function webOff(sessionID?: string) {
+  return held(sessionID) && !current().web
 }
 
 /**

@@ -112,6 +112,15 @@ describe("ZdrCopy", () => {
     expect(ZdrCopy.short("codium-unaccepted")).toBe("Vector Codium")
   })
 
+  test("a remote MCP server is off while it is on, and in a conversation that started under it", () => {
+    expect(ZdrCopy.remoteMcp("docs")).toBe(
+      "Remote MCP server docs is off: zero data retention is on and web access is off. Turn on “Let the agent use the web” in Settings › Zero data retention.",
+    )
+    expect(ZdrCopy.remoteMcp("docs", "started")).toBe(
+      "Remote MCP server docs is off in this conversation: it started under zero data retention and web access is off. Turn on “Let the agent use the web” in Settings › Zero data retention.",
+    )
+  })
+
   test("a service no agreement covers says what is off, why, and what to use instead", () => {
     expect(ZdrCopy.outside("help-assistant", "on")).toBe(
       "The help assistant is off while zero data retention is on, because it sends your question to vectordev.ai. The Vector docs answer most questions without it.",

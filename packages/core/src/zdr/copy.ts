@@ -203,11 +203,16 @@ export const SHARE =
   "This conversation is under zero data retention, so it can't be shared. Sharing stores it on Vector's servers."
 
 /**
- * Why a remote MCP server is not started, or signed in to, while zero data retention is on and the agent may not use
- * the web: the server would see every tool call the agent makes to it, and it is not a model provider.
+ * Why a remote MCP server is not started, signed in to or called while zero data retention is on, or in a conversation
+ * that started under it, and the agent may not use the web: the server would see every tool call the agent makes to it,
+ * and it is not a model provider.
  */
-export function remoteMcp(name: string) {
-  return `Remote MCP server ${oneLine(name) ?? "this server"} is off: zero data retention is on and web access is off. Turn on “Let the agent use the web” in ${SETTINGS}.`
+export function remoteMcp(name: string, hold: "on" | "started" = "on") {
+  const held =
+    hold === "on"
+      ? "is off: zero data retention is on"
+      : "is off in this conversation: it started under zero data retention"
+  return `Remote MCP server ${oneLine(name) ?? "this server"} ${held} and web access is off. Turn on “Let the agent use the web” in ${SETTINGS}.`
 }
 
 /**

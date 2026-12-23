@@ -648,7 +648,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
           const params = normalize(input)
           // Not offered while zero data retention keeps the web off; a step that began before it was set reaches no more
           // pages, though its browser may still be closed.
-          if (params.action !== "close" && ZdrState.webOff())
+          if (params.action !== "close" && ZdrState.webOff(ctx.sessionID))
             return { title: "Not done", output: ZdrState.WEB_OFF, metadata: { url: "", action: params.action } }
           // The browser is the user's own: one profile for Preview and every session, which keeps the sign-ins a
           // handoff or the user's own browsing leave there. In a session an invited guest has acted in, what it reads

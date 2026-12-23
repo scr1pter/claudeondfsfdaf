@@ -281,6 +281,14 @@ export const ForSession = Context.Reference<string | undefined>("@vector/MCPForS
   defaultValue: () => undefined,
 })
 
+/**
+ * The session the running work belongs to itself, the root or one of its subagents. While zero data retention keeps the
+ * web from it (ZdrState.webOff), the remote servers it would otherwise reach are not there for it.
+ */
+export const Running = Context.Reference<string | undefined>("@vector/MCPRunning", {
+  defaultValue: () => undefined,
+})
+
 export interface ServerInstructions {
   name: string
   instructions: string
@@ -611,10 +619,10 @@ const layer = Layer.effect(
 
       const connectTimeout = mcp.timeout ?? DEFAULT_TIMEOUT
       return yield* connectTransport(transport, connectTimeout).pipe(
-        Effect.map((client): { client: MCPClient | undefined; status: Status } => ({
-          client,
-          status: { status: "connected" },
-        })),
+        Effect.map((client): { client: MCPClient | undefined; status: Status } => {
+          local.add(client)
+          return { client, status: { status: "connected" } }
+        }),
         Effect.catch((error): Effect.Effect<{ client: MCPClient | undefined; status: Status }> => {
           const msg = error instanceof Error ? error.message : String(error)
           return Effect.succeed({ client: undefined, status: { status: "failed", error: msg } })
@@ -859,12 +867,19 @@ const layer = Layer.effect(
       }),
     )
 
+    // The clients of servers that run on this computer. Any other is remote, so one made another way is held too.
+    const local = new WeakSet<MCPClient>()
+
     // Each connected client the running work may use, with the set it belongs to: the project's servers and those of
-    // the work's own session (ForSession).
+    // the work's own session (ForSession), without the remote ones where zero data retention keeps the web off.
     const reachable = Effect.fnUntraced(function* () {
       const s = yield* InstanceState.get(state)
       const own = s.sessions.get((yield* ForSession) ?? "")
-      const connected = (set: Servers) => Object.entries(set.clients).map(([name, client]) => ({ name, client, set }))
+      const webOff = ZdrState.webOff(yield* Running)
+      const connected = (set: Servers) =>
+        Object.entries(set.clients).flatMap(([name, client]) =>
+          webOff && !local.has(client) ? [] : [{ name, client, set }],
+        )
       if (!own) return connected(s)
       return [...connected(s).filter((entry) => !Object.hasOwn(own.config, entry.name)), ...connected(own)]
     })
@@ -1206,6 +1221,7 @@ const layer = Layer.effect(
       const config = cfg.mcp ?? {}
       const defaultTimeout = cfg.experimental?.mcp_timeout
       const bridge = yield* EffectBridge.make()
+      const running = yield* Running
 
       for (const { name: clientName, client, set: s } of yield* reachable()) {
         if (s.status[clientName]?.status !== "connected") continue
@@ -1219,6 +1235,11 @@ const layer = Layer.effect(
         for (const mcpTool of listed) {
           const key = McpCatalog.toolName(clientName, mcpTool.name)
           result[key] = McpCatalog.convertTool(mcpTool, client, timeout, {
+            // The step may have been given its tools before the owner turned the web off.
+            refusal: () =>
+              ZdrState.webOff(running) && !local.has(client)
+                ? ZdrCopy.remoteMcp(clientName, ZdrState.current().enabled ? "on" : "started")
+                : undefined,
             onSettled: (error, signal) => bridge.promise(settle(s, clientName, client, error, signal)),
           })
         }

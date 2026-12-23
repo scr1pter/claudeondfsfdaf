@@ -463,24 +463,11 @@ export function turn(input: {
     : undefined
 }
 
-/**
- * Whether zero data retention for this computer (ZdrState) holds model calls: read live on every call, so an SDK or an
- * instance built before it was turned on is held too. With a session, also whether that session has sent under it
- * (stick), which stays held once it is turned off.
- */
-export function held(sessionID?: string) {
-  return ZdrState.current().enabled || (sessionID !== undefined && stuck.has(sessionID))
-}
+/** Whether zero data retention for this computer holds model calls, a session's once it has sent under it (ZdrState). */
+export const held = ZdrState.held
 
-/**
- * Holds a session that has sent under zero data retention (its ZdrState.METADATA mark) to it for the rest of this
- * process, whether or not it stays on: hold decides its calls under privacy "zdr" with the agreements in effect, and
- * turn sends them on the AI SDK runtime only. prompt.ts registers it from the session's mark on every step, so a
- * restart does not drop it.
- */
-export function stick(sessionID: string) {
-  stuck.add(sessionID)
-}
+/** Holds a session that has sent under zero data retention to it for good (ZdrState). */
+export const stick = ZdrState.stick
 
 // A "zdr" review's own rules for a call of its session or of its session's child, or undefined.
 function reviewTurn(input: Parameters<typeof turn>[0]): Turn | undefined {
@@ -538,9 +525,9 @@ export function hold(input: HoldInput): Held | undefined {
 // Whether the call's header names a session that has sent under zero data retention (stick). The header is read only
 // while one is registered.
 function stuckCall(input: HoldInput) {
-  if (!stuck.size) return false
+  if (!ZdrState.started.size) return false
   const id = input.session()?.id
-  return id !== undefined && stuck.has(id)
+  return id !== undefined && ZdrState.started.has(id)
 }
 
 type HoldInput = {
@@ -749,9 +736,6 @@ const sessions = new Map<string, Registered>()
 // (turn). Bounded, so a long-running server keeps the most recent; one forgotten past the bound is unregistered again.
 const released = new Set<string>()
 const RELEASED_LIMIT = 4096
-// The sessions that have sent under zero data retention for this computer (stick), held for the life of the process.
-// Unbounded, so none is ever dropped: each is one session ID.
-const stuck = new Set<string>()
 // The sessions the engine server adopted (adopt) and has not released, oldest first, so that a long-running server
 // holds at most ADOPTED_LIMIT of them.
 const adopted = new Set<SessionID>()

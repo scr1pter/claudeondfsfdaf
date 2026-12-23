@@ -114,9 +114,10 @@ const RESEARCH_TOOLS: Record<string, readonly string[]> = {
   [ResearchRun.RESEARCHER]: ["research_search", "research_read", "research_browser", "research_note"],
 }
 const RESEARCH_TOOL_IDS = new Set(Object.values(RESEARCH_TOOLS).flat())
-// The tools that reach the web or a service that is not a model, offered to no agent while zero data retention is on
-// and the owner has not let the agent use the web (ZdrState.webOff). Research's own go by ResearchRun.withheld. Vector
-// Cloud sends the project and what the agent asks for to Vercel and Supabase, which zero data retention does not cover.
+// The tools that reach the web or a service that is not a model, offered to no agent while zero data retention holds
+// its session and the owner has not let the agent use the web (ZdrState.webOff). Research's own go by
+// ResearchRun.withheld. Vector Cloud sends the project and what the agent asks for to Vercel and Supabase, which zero
+// data retention does not cover.
 const WEB_TOOL_IDS: readonly string[] = [WebFetchTool.id, BrowserTool.id, ConnectTool.id, VectorCloudTool.id]
 
 type TaskDef = Tool.InferDef<typeof TaskTool>
@@ -199,6 +200,8 @@ export interface Interface {
     modelID: ModelV2.ID
     agent: Agent.Info
     review?: boolean
+    /** The session the tools are for, which zero data retention may keep off the web though it is off now. */
+    sessionID?: string
   }) => Effect.Effect<Tool.Def[]>
 }
 
@@ -529,7 +532,7 @@ const layer = Layer.effect(
       // A research agent is offered its own tools and nothing else, whatever a session's or the user's rules allow:
       // no edit, shell, plugin or custom tool reaches Deep research (RC1).
       const own = Agent.researchTools(input.agent.name)
-      const webOff = ZdrState.webOff()
+      const webOff = ZdrState.webOff(input.sessionID)
       const filtered = listed(builtin, restricted).filter((tool) => {
         if (
           tool.id === ComputerTool.id &&
@@ -539,7 +542,7 @@ const layer = Layer.effect(
         if (own && tool.id !== InvalidTool.id && !own.includes(tool.id)) return false
         if (webOff && WEB_TOOL_IDS.includes(tool.id)) return false
         // With Vector Local's Web access None, research is offered no tool that reaches the web (section 5.9).
-        if (ResearchRun.withheld(tool.id)) return false
+        if (ResearchRun.withheld(tool.id, input.sessionID)) return false
         if (RESEARCH_TOOL_IDS.has(tool.id)) return RESEARCH_TOOLS[input.agent.name]?.includes(tool.id) ?? false
         // The build agent researches as a tool on its own requests unless the user turned that off; the session
         // runtime's size decides the rest when the tool runs.

@@ -697,7 +697,7 @@ export const VectorCloudTool = Tool.define<typeof Parameters, Metadata, never>(
     execute: (params, ctx) =>
       Effect.gen(function* () {
         // Not offered while zero data retention keeps the web off; a step that began before it was set sends nothing.
-        if (ZdrState.webOff()) throw new Error(ZdrState.WEB_OFF)
+        if (ZdrState.webOff(ctx.sessionID)) throw new Error(ZdrState.WEB_OFF)
         const instance = yield* InstanceState.context
         const supabase = SUPABASE_ACTIONS.has(params.action)
         const request = {

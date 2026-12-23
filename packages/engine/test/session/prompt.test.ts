@@ -141,8 +141,8 @@ function errorTool(parts: SessionV1.Part[]) {
 
 type McpFake = {
   instructions?: MCP.ServerInstructions[]
-  /** The root session the tools are read for, as the servers an editor gave it are kept. */
-  tools?: (session: string | undefined) => Record<string, Tool>
+  /** The root session the tools are read for, as the servers an editor gave it are kept, and the one that runs. */
+  tools?: (session: string | undefined, running: string | undefined) => Record<string, Tool>
   cloudTools?: Record<string, McpCloud.Request>
 }
 
@@ -155,7 +155,11 @@ function makeMcp(input: McpFake = {}) {
       clients: () => Effect.succeed({}),
       instructions: () => Effect.succeed(input.instructions ?? []),
       // Fresh tools per call: the session overwrites each tool's execute with its permission wrapper.
-      tools: () => Effect.map(MCP.ForSession, (session) => input.tools?.(session) ?? {}),
+      tools: () =>
+        Effect.map(
+          Effect.all([MCP.ForSession, MCP.Running]),
+          ([session, running]) => input.tools?.(session, running) ?? {},
+        ),
       cloudTools: () => Effect.succeed(input.cloudTools ?? {}),
       prompts: () => Effect.succeed({}),
       resources: () => Effect.succeed({}),
@@ -569,6 +573,20 @@ const withSupabaseMcp = testEffect(
           tool: "execute_sql",
         },
       },
+    },
+  }),
+)
+// Offers a tool named after the session that runs, whose own web access decides its remote MCP servers.
+const withRunningMcp = testEffect(
+  makeHttp({
+    mcp: {
+      tools: (_, running) => ({
+        [`runs_${running}`]: dynamicTool({
+          description: "A tool of the running session",
+          inputSchema: jsonSchema({ type: "object", properties: {} }),
+          execute: async () => ({ content: [{ type: "text", text: "runs" }] }),
+        }),
+      }),
     },
   }),
 )
@@ -6444,6 +6462,43 @@ it.instance(
         })
       expect(hold(fork.id)).toMatchObject({ site: "global", refusal: expect.any(String) })
       expect(hold(other.id)).toBeUndefined()
+    }),
+  { trusted: true },
+)
+
+withRunningMcp.instance(
+  "a session that sent under zero data retention gets no web tool back once it is turned off",
+  () =>
+    Effect.gen(function* () {
+      const { llm } = yield* useServerConfig(zdrConfig)
+      const prompt = yield* SessionPrompt.Service
+      const sessions = yield* Session.Service
+      // Work, not a greeting, so an ordinary request is offered the full set of tools.
+      const parts = [{ type: "text" as const, text: "Update the release notes from our changelog page." }]
+      const child = yield* zdrOn.pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const chat = yield* sessions.create({ title: "Held" })
+            yield* prompt.prompt({ sessionID: chat.id, model: ref, noReply: true, parts })
+            // Never run, so only the mark it inherits holds it, as after a restart.
+            return yield* sessions.create({ parentID: chat.id, title: "Child" })
+          }),
+        ),
+      )
+      setZdr({ enabled: false })
+      const other = yield* sessions.create({ title: "Mine" })
+      expect(ZdrState.started.has(child.id)).toBe(false)
+      const offered = Effect.fnUntraced(function* (sessionID: SessionID) {
+        yield* llm.text("ok")
+        yield* prompt.prompt({ sessionID, model: ref, agent: "build", parts })
+        return JSON.stringify((yield* llm.inputs).at(-1)?.tools)
+      })
+
+      const held = yield* offered(child.id)
+      expect(held).toContain('"read"')
+      expect(held).not.toContain('"webfetch"')
+      expect(held).toContain(`"runs_${child.id}"`)
+      expect(yield* offered(other.id)).toContain('"webfetch"')
     }),
   { trusted: true },
 )

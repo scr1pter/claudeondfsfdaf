@@ -57,7 +57,7 @@ export const WebFetchTool = Tool.define(
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
           // Not offered while zero data retention keeps the web off; a step that began before it was set fetches nothing.
-          if (ZdrState.webOff()) throw new Error(ZdrState.WEB_OFF)
+          if (ZdrState.webOff(ctx.sessionID)) throw new Error(ZdrState.WEB_OFF)
           if (!params.url.startsWith("http://") && !params.url.startsWith("https://")) {
             throw new Error("URL must start with http:// or https://")
           }
