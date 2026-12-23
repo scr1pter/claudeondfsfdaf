@@ -156,6 +156,10 @@ const INVENTORY = {
     stance: "type-only",
     why: "Uses the ChildProcessWithoutNullStreams type; starts servers through lsp/launch.ts and Process.spawn.",
   },
+  "packages/engine/src/tool/shell/sandbox.ts": {
+    stance: "fixed-helper",
+    why: "probe() runs the root-owned bubblewrap it found on PATH, outside every folder a command may write, once with fixed arguments and an environment of PATH alone to learn whether it can start here; only its exit status is read, and no caller input reaches its argv.",
+  },
   "packages/engine/src/tool/shell/windows-process.ts": {
     stance: "windows-holder",
     why: "The Job Object holder (System32 powershell.exe, started by start()); only task/shells.ts loads it, and ShellJobs.start refuses a Windows background command while isolation is required (isolationRefusal).",
