@@ -44,7 +44,7 @@ async function open(page: Page, input: Setup = {}) {
   for (const [name, server] of Object.entries(input.servers ?? {})) {
     const config = setup.mock.directoryConfig as { mcp: Record<string, unknown> }
     config.mcp = { ...config.mcp, [name]: server.config }
-    setup.mock.mcpStatus = { ...setup.mock.mcpStatus, [name]: { status: server.status, error: server.error } }
+    setup.mock.mcpStatus = { ...(setup.mock.mcpStatus as object), [name]: { status: server.status, error: server.error } }
   }
   await page.setViewportSize(input.size ?? { width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
