@@ -1,0 +1,375 @@
+// The cloud computer beside the chat (U49): the bar above the message box, the pane with the computer's screen, and
+// which of the two windows shows it. Fakes only (e2e/tools/signature-scenarios/cloud.ts): the native view is a still
+// picture drawn where the pane reports its bounds, and no computer starts.
+// Run: bunx playwright test e2e/signature/cloud-computer.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, {
+  CLOUD_TITLE,
+  LINKS_KEY,
+  OTHER_RUN,
+  RUN,
+  type CloudOptions,
+  type CloudWindow,
+  type FakeCloud,
+} from "../tools/signature-scenarios/cloud"
+import { installDoorFixtures } from "./doors-fixture"
+import { seedSignature } from "./flag"
+
+async function open(page: Page, options: CloudOptions = {}, seed: { on?: boolean; width?: number } = {}) {
+  const setup = scenario(options)
+  await page.setViewportSize({ width: seed.width ?? 1520, height: 900 })
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  // The links follow the server the app was built for.
+  await seedSignature(page, { on: seed.on ?? true, storage: setup.storage })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+}
+
+const bar = (page: Page) => page.locator('[data-vxs-cloud="bar"]')
+const pane = (page: Page) => page.locator('[data-vxs-cloud="pane"]')
+const view = (page: Page) => page.locator("[data-native-view]")
+const toast = (page: Page) => page.locator('[data-vxs="toast-region"]')
+const button = (page: Page, name: string) => bar(page).getByRole("button", { name, exact: true })
+const watch = async (page: Page) => {
+  await button(page, "Watch").click()
+  await expect(view(page)).toHaveCount(1)
+}
+const calls = (page: Page, kind: string) =>
+  page.evaluate((kind) => (window as unknown as CloudWindow).__cloud.calls.filter((call) => call.kind === kind), kind)
+const cloud = <T>(page: Page, run: (cloud: FakeCloud, input: T) => void, input: T) =>
+  page.evaluate(
+    ([source, value]) => new Function(`return (${source})`)()((window as unknown as CloudWindow).__cloud, value),
+    [String(run), input] as const,
+  )
+
+test("Watch shows the screen beside the chat, on its frame, and a second press hides it", async ({ page }) => {
+  await open(page)
+  await expect(bar(page)).toContainText("Vector is using its cloud computer")
+  await expect(bar(page)).toContainText(`${CLOUD_TITLE} · Working`)
+  await expect(page.getByText("4m · Codium · Using the cloud computer")).toBeVisible()
+  await expect(button(page, "Watch")).toHaveAttribute("aria-pressed", "false")
+  await expect(button(page, "Watch")).toHaveAttribute("title", "Watch the cloud computer beside the chat")
+  await watch(page)
+  await expect(button(page, "Watch")).toHaveAttribute("aria-pressed", "true")
+  await expect(button(page, "Watch")).toHaveAttribute("title", "Hide the cloud computer")
+  await expect(pane(page)).toContainText("Working · 4m")
+  await expect(pane(page)).toContainText("Standard")
+  await expect(pane(page)).toContainText("3% of this month’s cloud computer hours used")
+  // The view fills the inside of the frame, 1 px in from its edge.
+  const frame = await pane(page).getByRole("region", { name: "Cloud computer screen, Vector is working" }).boundingBox()
+  await expect
+    .poll(() => view(page).boundingBox())
+    .toEqual({ x: frame!.x + 1, y: frame!.y + 1, width: frame!.width - 2, height: frame!.height - 2 })
+  expect(Math.abs(frame!.width / frame!.height - 1.6)).toBeLessThan(0.01)
+  await button(page, "Watch").click()
+  await expect(view(page)).toHaveCount(0)
+  await expect(button(page, "Watch")).toHaveAttribute("aria-pressed", "false")
+  // The separate window never opened.
+  expect(await calls(page, "window")).toEqual([])
+})
+
+test("a look at another pane keeps the view: no new link", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  await page.locator('[data-vxs-tool="changes"]').click()
+  await expect(view(page)).toHaveCount(0)
+  await page.locator('#review-panel [role="tab"]').filter({ hasText: "Cloud computer" }).click()
+  await expect(view(page)).toHaveCount(1)
+  expect(await calls(page, "pane")).toHaveLength(1)
+})
+
+test("a refused take over says why and changes nothing", async ({ page }) => {
+  await open(page, { refuse: { takeover: { status: 409, message: "Vector is finishing a step. Try again shortly." } } })
+  await watch(page)
+  await button(page, "Take over").click()
+  await expect(bar(page)).toContainText("Vector is finishing a step. Try again shortly.")
+  await expect(button(page, "Take over")).toBeVisible()
+  expect((await calls(page, "pane")).map((call) => call.mode)).toEqual(["view"])
+  // From the pane the same words come in a toast.
+  await pane(page).getByRole("button", { name: "Take over" }).click()
+  await expect(toast(page)).toContainText("Vector is finishing a step. Try again shortly.")
+})
+
+test("take over, then give back: the screen follows, and the keyboard stays on the button", async ({ page }) => {
+  await open(page)
+  // From the bar, with the pane closed: control opens beside the chat only once the service agreed.
+  await button(page, "Take over").focus()
+  await page.keyboard.press("Enter")
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  expect((await calls(page, "takeover")).map((call) => call.id)).toEqual([RUN])
+  await expect(bar(page)).toContainText("You have control of the cloud computer")
+  await expect(bar(page)).toContainText("You have control. Vector waits until you give it back.")
+  await expect(pane(page)).toContainText("Vector waits until you give it back")
+  await expect(button(page, "Open control")).toHaveAttribute("aria-pressed", "true")
+  await expect(button(page, "Give back")).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+  await expect(button(page, "Take over")).toBeFocused()
+  expect((await calls(page, "pane")).map((call) => call.mode)).toEqual(["control", "view"])
+})
+
+test("control that cannot show its screen can still be given back", async ({ page }) => {
+  await open(page, { refuse: { viewer: { status: 429, message: "Too many live views. Try again shortly." } } })
+  await button(page, "Take over").click()
+  await expect(pane(page).getByRole("button", { name: "Give back" })).toBeVisible()
+  await expect(button(page, "Give back")).toBeVisible()
+  await pane(page).getByRole("button", { name: "Give back" }).click()
+  await expect(button(page, "Take over")).toBeVisible()
+})
+
+test("control that ends by itself goes back to watching", async ({ page }) => {
+  await open(page, { runs: [{ id: RUN, state: "takeover", title: CLOUD_TITLE, takeoverMinutes: 12 }] })
+  await button(page, "Open control").click()
+  await expect(view(page)).toHaveAttribute("data-native-view", "control")
+  // The service's limit stands where the month's hours were.
+  await expect(pane(page)).toContainText("Control goes back to Vector in 12 minutes, or when you give it back.")
+  await cloud(
+    page,
+    (cloud, run) => {
+      cloud.runs[0]!.state = "running"
+      cloud.phase(run, "handed-back")
+    },
+    RUN,
+  )
+  await expect(view(page)).toHaveAttribute("data-native-view", "view")
+  await expect(bar(page)).toContainText("Vector is using its cloud computer")
+})
+
+test("the side panel's shortcut on the screen gives the keyboard back, at Give back", async ({ page }) => {
+  await open(page, { runs: [{ id: RUN, state: "takeover", title: CLOUD_TITLE }] })
+  await button(page, "Open control").click()
+  await expect(view(page)).toHaveCount(1)
+  await cloud(page, (cloud, run) => cloud.phase(run, "live", { returned: true }), RUN)
+  await expect(pane(page).getByRole("button", { name: "Give back" })).toBeFocused()
+})
+
+test("Stop in the pane stops at once and says how the run ended", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  await pane(page).getByRole("button", { name: "Stop", exact: true }).click()
+  await expect(toast(page)).toContainText("Vector is saving the computer’s disk and stopping it.")
+  await expect(view(page)).toHaveCount(0)
+  await expect(pane(page)).toContainText("The cloud computer stopped")
+  await expect(pane(page)).toContainText("You stopped it.")
+  await expect(pane(page)).toContainText("Ended · 4m")
+  await expect(pane(page).getByRole("button")).toHaveCount(0)
+  await expect(bar(page)).toHaveCount(0)
+  expect(await calls(page, "stop")).toHaveLength(1)
+  expect(await calls(page, "close")).toHaveLength(1)
+})
+
+test("Stop in the bar takes two presses, and a held key is one", async ({ page }) => {
+  await open(page)
+  await button(page, "Stop").focus()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(button(page, "Stop now")).toBeFocused()
+  expect(await calls(page, "stop")).toEqual([])
+  await page.keyboard.press("Enter")
+  await expect(bar(page)).toHaveCount(0)
+  expect(await calls(page, "stop")).toHaveLength(1)
+})
+
+test("a lost view is tried three more times, then the person decides", async ({ page }) => {
+  await open(page)
+  await cloud(page, (cloud) => (cloud.next = "lost"), undefined)
+  await button(page, "Watch").click()
+  await expect(pane(page)).toContainText("Connecting…")
+  await expect(pane(page)).toContainText("The live view closed. The computer is still working.", { timeout: 15_000 })
+  expect(await calls(page, "pane")).toHaveLength(4)
+  await cloud(page, (cloud) => (cloud.next = "live"), undefined)
+  await pane(page).getByRole("button", { name: "Try again" }).click()
+  await expect(view(page)).toHaveCount(1)
+  await expect(pane(page)).not.toContainText("The live view closed.")
+})
+
+test("the view hides under a menu and a dialog, and only while they are there", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  // A menu that does not reach the screen leaves it.
+  await page.locator('#review-panel [data-vxs-part="panel-add"] button').click()
+  const menu = page.locator("[data-vxs-panels-menu]")
+  await expect(menu).toBeVisible()
+  const box = (await menu.boundingBox())!
+  // By its slot: a menu takes everything under it out of the reading order.
+  const frame = (await pane(page).locator('[data-slot="screen"]').boundingBox())!
+  await expect(view(page)).toHaveCount(box.y + box.height > frame.y ? 0 : 1)
+  await page.keyboard.press("Escape")
+  await expect(view(page)).toHaveCount(1)
+  // A small window puts the same menu over the screen.
+  await page.setViewportSize({ width: 1520, height: 620 })
+  await page.locator('#review-panel [data-vxs-part="panel-add"] button').click()
+  await expect(menu).toBeVisible()
+  await expect(view(page)).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(view(page)).toHaveCount(1)
+  await page.getByRole("button", { name: "Done by Morning: jobs and reports" }).click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(view(page)).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(view(page)).toHaveCount(1)
+})
+
+test("the view hides under a tour, a toast that reaches it, and a place", async ({ page }) => {
+  await installDoorFixtures(page, { overlays: ["walkthrough"], places: ["vectorscope"], toast: true })
+  await open(page)
+  await watch(page)
+  // A toast stands at the bottom of the window: only a tall one in a low window reaches the screen.
+  await page.setViewportSize({ width: 1520, height: 560 })
+  await expect(view(page)).toHaveCount(1)
+  await page.evaluate(() =>
+    (window as unknown as { showVxsToast(input: Record<string, unknown>): void }).showVxsToast({
+      title: "Saved",
+      description: "The files are on this computer. ".repeat(6),
+      dismissLabel: "Close",
+      duration: 60_000,
+    }),
+  )
+  const shown = toast(page).locator('[data-vxs="toast"]')
+  await expect(shown).toBeVisible()
+  const box = (await shown.boundingBox())!
+  const frame = (await pane(page).locator('[data-slot="screen"]').boundingBox())!
+  const over = box.y < frame.y + frame.height && box.x < frame.x + frame.width && box.x + box.width > frame.x
+  expect(over).toBe(true)
+  await expect(view(page)).toHaveCount(0)
+  await toast(page).getByRole("button", { name: "Close" }).click()
+  await expect(view(page)).toHaveCount(1)
+
+  await page.locator("[data-vector-nav-footer]").getByRole("button", { name: "Help", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Take the tour", exact: true }).click()
+  await expect(page.locator('[data-door="overlay:walkthrough"]')).toBeAttached()
+  await expect(view(page)).toHaveCount(0)
+
+  await page
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^Vectorscope/ })
+    .click()
+  await expect(page.locator('[data-door="place:vectorscope"]')).toBeVisible()
+  await expect(view(page)).toHaveCount(0)
+})
+
+test("a window without a side panel uses the live view's own window", async ({ page }) => {
+  await open(page, {}, { width: 700 })
+  await expect(button(page, "Watch")).toHaveAttribute("title", "Watch the cloud computer in its own window")
+  await button(page, "Watch").click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "view" }])
+  await button(page, "Take over").click()
+  await expect.poll(async () => (await calls(page, "window")).map((call) => call.mode)).toEqual(["view", "control"])
+  expect(await calls(page, "pane")).toEqual([])
+})
+
+test("a run from elsewhere shows its bar and opens in its own window", async ({ page }) => {
+  await open(page, {
+    runs: [
+      { id: RUN, state: "running", title: CLOUD_TITLE },
+      { id: OTHER_RUN, state: "running", title: "Another job" },
+    ],
+    linked: [RUN],
+  })
+  await expect(bar(page)).toHaveCount(2)
+  await bar(page).filter({ hasText: "Another job" }).getByRole("button", { name: "Watch" }).click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: OTHER_RUN, mode: "view" }])
+  expect(await calls(page, "pane")).toEqual([])
+})
+
+test("a desktop without the pane keeps today's window", async ({ page }) => {
+  await open(page, { pane: false })
+  await button(page, "Watch").click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "view" }])
+})
+
+test("a job started from this chat can open beside it", async ({ page }) => {
+  await open(page, { runs: [] })
+  await expect(bar(page)).toHaveCount(0)
+  await page.locator('[data-chip="host"]').click()
+  await page.getByRole("menuitem", { name: "Move to Cloud computer…" }).click()
+  await page.getByRole("dialog").getByRole("textbox").first().fill("Run the packaging dry run")
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Start/ })
+    .click()
+  await expect(bar(page)).toContainText("Run the packaging dry run · Working")
+  await watch(page)
+  expect(await page.evaluate((key) => localStorage.getItem(key), LINKS_KEY)).toContain(`hs_${"c".repeat(26)}`)
+})
+
+test("two app windows on one chat each have a view of their own", async ({ page, context }) => {
+  await open(page)
+  await watch(page)
+  const second = await context.newPage()
+  // The side panel comes back as the first window left it.
+  await open(second)
+  await expect(view(second)).toHaveCount(1)
+  await button(second, "Watch").click()
+  await expect(view(second)).toHaveCount(0)
+  await expect(view(page)).toHaveCount(1)
+})
+
+test("offline, signed out and Vector Local each say so", async ({ page }) => {
+  const offline = "Vector could not reach vectordev.ai. Check your connection and try again."
+  await open(page)
+  await watch(page)
+  // A screen that is live does not need the status.
+  await cloud(page, (cloud, message) => (cloud.refuse.status = { message }), offline)
+  await cloud(page, (cloud) => (cloud.next = "lost"), undefined)
+  await button(page, "Files").click()
+  await expect(toast(page)).toContainText("The download opened in your browser.")
+  await expect(view(page)).toHaveCount(1)
+  await cloud(page, (cloud, run) => cloud.phase(run, "lost"), RUN)
+  await expect(pane(page)).toContainText(offline)
+  await cloud(
+    page,
+    (cloud) => {
+      delete cloud.refuse.status
+      cloud.next = "live"
+    },
+    undefined,
+  )
+  await pane(page).getByRole("button", { name: "Try again" }).click()
+  await expect(view(page)).toHaveCount(1)
+
+  const local = "Vector Local keeps the cloud computer off on this computer. Allow it in Settings → Vector Local."
+  await cloud(
+    page,
+    (cloud, message) => {
+      cloud.refuse.viewer = { code: "LOCAL_OFF", message }
+      cloud.next = "live"
+    },
+    local,
+  )
+  await cloud(page, (cloud, run) => cloud.phase(run, "lost"), RUN)
+  await expect(pane(page)).toContainText(local)
+  await expect(pane(page).getByRole("button", { name: "Try again" })).toHaveCount(0)
+})
+
+test("an ended plan's kept files are still offered", async ({ page }) => {
+  await open(page, {
+    runs: [],
+    account: "ended",
+    kept: { state: "open", until: Date.now() + 5 * 86_400_000, disks: [{ computer: 1 }] },
+  })
+  await expect(bar(page)).toContainText("Your cloud computer’s files")
+  await button(page, "Download your files").click()
+  await expect(bar(page)).toContainText("Vector starts the computer once to pack its files for download.")
+  await button(page, "Start the computer").click()
+  await expect.poll(async () => (await calls(page, "download-start")).length).toBe(1)
+  await button(page, "Not now").click()
+  await expect(bar(page)).toHaveCount(0)
+})
+
+test("with the redesign off, today's bar and window are as they were", async ({ page }) => {
+  await open(page, {}, { on: false })
+  const today = page.locator('[data-component="hosted-bar"]')
+  await expect(today).toContainText("Vector is using its cloud computer")
+  await expect(bar(page)).toHaveCount(0)
+  await today.getByRole("button", { name: "Watch" }).click()
+  await expect.poll(() => calls(page, "window")).toEqual([{ kind: "window", id: RUN, mode: "view" }])
+  await today.getByRole("button", { name: "Stop", exact: true }).click()
+  await today.getByRole("button", { name: "Stop now" }).click()
+  await expect(today).toHaveCount(0)
+  expect(await calls(page, "pane")).toEqual([])
+})
