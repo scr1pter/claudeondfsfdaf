@@ -71,6 +71,8 @@ export type SignatureSample = {
     /** Draws the rows of Settings › Browser that only the desktop app has. */
     desktopBrowser?: boolean
   }
+  /** The cheapest Codium plan that includes a model, by model id: the engine names one only for a model left out. */
+  codiumPlans?: Record<string, string>
 }
 
 const decode = Schema.decodeUnknownOption(Schema.UnknownFromJsonString)
