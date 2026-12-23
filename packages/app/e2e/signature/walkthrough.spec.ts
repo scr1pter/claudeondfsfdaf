@@ -276,6 +276,15 @@ test("Tab stays inside, Back and the dots move, and nothing under the tour is re
   await expect(card(page, 1)).toBeVisible()
   await page.keyboard.press("ArrowRight")
   await expect(card(page, 2)).toBeVisible()
+  await button(page, "Back").click()
+  await expect(card(page, 1)).toBeVisible()
+  // The last dot, from Next: stop 1 has no Back.
+  await page.keyboard.press("Shift+Tab")
+  await page.keyboard.press("Enter")
+  await expect(card(page, 4)).toBeVisible()
+  await page.keyboard.press("ArrowLeft")
+  await page.keyboard.press("ArrowLeft")
+  await expect(card(page, 2)).toBeVisible()
 
   // Shortcuts, letters and clicks: a new session, the sidebar, the message box, a row under the dimmed window.
   await page.keyboard.press(`${await mod(page)}+n`)
