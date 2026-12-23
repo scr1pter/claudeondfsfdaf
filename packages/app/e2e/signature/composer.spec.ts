@@ -316,6 +316,39 @@ test("flag on: a message sent from the code editor while an ask is open waits in
   await expect(queue).toHaveCount(0)
 })
 
+test("flag on: Stop in the code editor says above its box that the queue is paused", async ({ page }) => {
+  await open(page, {}, withReadme(composer({ status: "busy", permission: true })))
+  const codespace = await openEditor(page)
+  const editor = codespace.locator('[data-component="prompt-input"]')
+  await editor.fill("While you wait, check the labels too")
+  await editor.press("Enter")
+  const queue = codespace.getByRole("region", { name: "Follow-up queue" })
+  await expect(queue.locator('[data-slot="row"]')).toHaveCount(1)
+  await codespace.locator('[data-action="prompt-submit"]').click()
+  await expect(queue).toContainText("Queue paused")
+  await queue.getByRole("button", { name: "Resume" }).click()
+  await expect(queue).not.toContainText("Queue paused")
+})
+
+test("flag on: in a helper's session the code editor keeps the words of a message nothing would send", async ({
+  page,
+}) => {
+  const setup = composer({ status: "busy", permission: true })
+  // The scenario answers from these rows, so the open one becomes a helper's in place.
+  const [parent, helper] = [false, true].map(
+    (own) => setup.mock.sessions.find((item) => (item.id === setup.sessionID) === own)!,
+  )
+  helper.parentID = parent.id
+  await open(page, {}, withReadme(setup))
+  const codespace = await openEditor(page, "sidebar")
+  const editor = codespace.locator('[data-component="prompt-input"]')
+  await editor.fill("While you wait, check the labels too")
+  await editor.press("Enter")
+  await expect(page.getByText("Your message is still here")).toBeVisible()
+  await expect(editor).toHaveText("While you wait, check the labels too")
+  await expect(codespace.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
+})
+
 test("flag on: a message sent while an ask is open waits in the follow-up queue above the box", async ({ page }) => {
   await open(page, {}, composer({ status: "busy", permission: true }))
   const box = page.locator('[data-vxs-composer="box"]')
