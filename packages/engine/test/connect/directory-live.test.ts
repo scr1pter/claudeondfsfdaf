@@ -234,7 +234,9 @@ const report = () =>
     .usage({ input: 100, output: 20 })
 
 // VectorScope's private Git verifier runs only on Linux, and only for a user other than root. Everywhere else the review
-// is refused before it reads the folder or asks for the model.
+// is refused before it reads the folder or asks for the model. The verifier also wants the system's Python 3.12 at
+// /usr/bin/python3 (core/src/directory-identity.ts), so these tests fail for a Linux user whose link names another one;
+// packages/app/e2e/acceptance/as-user.sh runs a command with the right one.
 const verifier = process.platform === "linux" && process.getuid?.() !== 0
 const unsupportedGit = (f: Effect.Success<ReturnType<typeof fixture>>) =>
   Effect.gen(function* () {
