@@ -39,6 +39,7 @@ import { showToast } from "@/utils/toast"
 import { base64Encode, checksum } from "@vectordevai/core/util/encode"
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from "@solidjs/router"
 import { NewSessionView, SessionHeader } from "@/components/session"
+import { SessionContextPopup } from "@/components/session/session-context-popup"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -2395,6 +2396,7 @@ export default function Page() {
           />
 
           <BackgroundTasksPane />
+          <SessionContextPopup />
           <BrowserActivity
             sessionID={params.id}
             parentOf={(sessionID) => sync().session.get(sessionID)?.parentID}

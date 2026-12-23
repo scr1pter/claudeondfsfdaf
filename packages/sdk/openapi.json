@@ -48353,7 +48353,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "An MCP server's name, or a rules file's path, relative to the project when it is inside it"
+            "description": "An MCP server's name, a skill's name, or a rules file's path, relative to the project when it is inside it"
           },
           "tokens": {
             "type": "integer",
@@ -48451,6 +48451,9 @@
               "limit": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "last": {
+                "type": "number"
               }
             },
             "required": ["auto", "reserved"],

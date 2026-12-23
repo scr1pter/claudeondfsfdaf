@@ -2,14 +2,16 @@ import { describe, expect, test } from "bun:test"
 import type { AssistantMessage, SessionContext } from "@vectordevai/sdk/v2/client"
 import {
   compactChoices,
+  contextAgo,
+  contextBar,
   contextFormat,
+  contextLists,
   contextReading,
   contextRevision,
   contextRows,
-  contextUsage,
   contextWhole,
-  largeServers,
   measuredContext,
+  sharesOnly,
   withKnownWindow,
 } from "./session-context-model"
 
@@ -59,12 +61,51 @@ const assistant = (id: string, input: number, over: Partial<AssistantMessage> = 
 })
 
 describe("contextRows", () => {
-  test("keeps the bar's order, leaves empty parts out and counts the latest reply with the replies", () => {
+  test("the largest part comes first, empty parts are left out and the latest reply counts with the replies", () => {
     const rows = contextRows(info())
-    expect(rows.map((row) => row.key)).toEqual(["system", "tools", "mcp", "prompts", "replies"])
+    expect(rows.map((row) => row.key)).toEqual(["replies", "mcp", "tools", "system", "prompts"])
     expect(rows.find((row) => row.key === "replies")?.tokens).toBe(16_500)
     expect(rows.reduce((sum, row) => sum + row.tokens, 0)).toBe(40_000)
     expect(rows.find((row) => row.key === "mcp")?.items.map((item) => item.name)).toEqual(["github", "docs"])
+    expect(rows.find((row) => row.key === "mcp")?.tools).toBe(41)
+  })
+})
+
+describe("contextBar", () => {
+  test("follows the list, in its colours, with neighbours of one colour as one segment", () => {
+    const rows = contextRows(
+      info({
+        groups: [
+          { key: "tools", tokens: 9_000 },
+          { key: "system", tokens: 3_000 },
+          { key: "rules", tokens: 2_000 },
+          { key: "prompts", tokens: 500 },
+          { key: "notes", tokens: 100 },
+        ],
+      }),
+    )
+    expect(contextBar(rows)).toEqual([
+      { colour: "tools", tokens: 9_000 },
+      { colour: "other", tokens: 5_000 },
+      { colour: "prompts", tokens: 500 },
+      { colour: "other", tokens: 100 },
+    ])
+  })
+})
+
+describe("contextLists", () => {
+  test("offers only the parts that have names to list", () => {
+    const rows = contextRows(
+      info({
+        groups: [
+          { key: "skills", tokens: 900, items: [{ name: "release", tokens: 700 }] },
+          { key: "memory", tokens: 200 },
+          { key: "rules", tokens: 100, items: [] },
+          { key: "mcp", tokens: 50, tools: 1, items: [{ name: "docs", tokens: 50, tools: 1 }] },
+        ],
+      }),
+    )
+    expect(contextLists(rows).map((row) => row.key)).toEqual(["mcp", "skills"])
   })
 })
 
@@ -73,17 +114,6 @@ describe("contextWhole", () => {
     expect(contextWhole(info())).toBe(100_000)
     expect(contextWhole(info({ tokens: 120_000 }))).toBe(120_000)
     expect(contextWhole(info({ window: undefined }))).toBe(40_000)
-  })
-})
-
-describe("largeServers", () => {
-  test("names a server that takes a tenth of the room before auto-compact", () => {
-    expect(largeServers(info()).map((server) => server.name)).toEqual(["github"])
-    expect(largeServers(info({ window: 1_000_000, compact: { auto: true, at: 200_000, reserved: 800_000 } }))).toEqual(
-      [],
-    )
-    expect(largeServers(info({ groups: [{ key: "system", tokens: 40_000 }] }))).toEqual([])
-    expect(largeServers(info({ state: "empty", tokens: 0, window: undefined, groups: [] }))).toEqual([])
   })
 })
 
@@ -128,7 +158,7 @@ describe("measuredContext", () => {
       usage: 40,
       codium: false,
     })
-    expect(contextUsage(info({ tokens: 40_500 }))).toBe(41)
+    expect(measuredContext(info({ tokens: 40_500, last }), providers)?.usage).toBe(41)
   })
 
   // A session opens on its newest messages only, so the reply that was measured is often not loaded. The engine's
@@ -159,6 +189,22 @@ describe("measuredContext", () => {
     expect(withKnownWindow(codium, providers)).toBe(codium)
     expect(measuredContext(codium, providers)).toMatchObject({ limit: undefined, usage: null, codium: true })
     expect(withKnownWindow(info({ last }), providers).window).toBe(100_000)
+  })
+
+  test("a request that does not say who answered it exposes no size", () => {
+    for (const providerID of ["", "  ", " vector-plan "]) {
+      const unknown = info({ last: { ...last, providerID } })
+      expect(measuredContext(unknown, providers)).toBeUndefined()
+      expect(sharesOnly(unknown)).toBe(true)
+    }
+    expect(sharesOnly(info({ last }))).toBe(false)
+    expect(sharesOnly(info({ last, codium: true }))).toBe(true)
+  })
+
+  test("comes with the reply it describes when that one is loaded, not with a later one an undo took back", () => {
+    const messages = [assistant("msg_1", 10), assistant("msg_2", 20)]
+    expect(measuredContext(info({ last }), providers, messages)?.message?.id).toBe("msg_1")
+    expect(measuredContext(info({ last }), providers, [assistant("msg_2", 20)])?.message).toBeUndefined()
   })
 })
 
@@ -210,13 +256,28 @@ describe("compactChoices", () => {
 
 describe("contextFormat", () => {
   const format = contextFormat("en-US")
-  test("a small share never reads as nothing", () => {
+  test("a share has one decimal, and a small one never reads as nothing", () => {
     expect(format.share(0, 100)).toBe("0%")
     expect(format.share(5, 100_000)).toBe("<0.1%")
     expect(format.share(1_240, 100_000)).toBe("1.2%")
-    expect(format.share(34_700, 100_000)).toBe("35%")
+    expect(format.share(34_700, 100_000)).toBe("34.7%")
     expect(format.share(9_960, 100_000)).toBe("10%")
     expect(format.share(5, 0)).toBe("0%")
-    expect(format.short(34_700)).toBe("34.7K")
+    expect(format.tokens(34_700)).toBe("34.7K")
+    expect(format.percent(58)).toBe("58%")
+  })
+})
+
+describe("contextAgo", () => {
+  test("counts whole minutes, hours and days, and says nothing for less than a minute", () => {
+    const now = 1_700_000_000_000
+    const minute = 60_000
+    expect(contextAgo("en-US", now - 30_000, now)).toBeUndefined()
+    // A clock that runs behind the engine's.
+    expect(contextAgo("en-US", now + 5 * minute, now)).toBeUndefined()
+    expect(contextAgo("en-US", now - minute, now)).toBe("1 minute ago")
+    expect(contextAgo("en-US", now - 28.9 * minute, now)).toBe("28 minutes ago")
+    expect(contextAgo("en-US", now - 90 * minute, now)).toBe("1 hour ago")
+    expect(contextAgo("en-US", now - 50 * 60 * minute, now)).toBe("2 days ago")
   })
 })

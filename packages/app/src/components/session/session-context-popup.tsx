@@ -1,33 +1,62 @@
-import type { AssistantMessage } from "@vectordevai/sdk/v2/client"
+import { createMediaQuery } from "@solid-primitives/media"
+import type { AssistantMessage, SessionContext } from "@vectordevai/sdk/v2/client"
 import { createEffect, createMemo, createSignal, on } from "solid-js"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
+import { useLayout } from "@/context/layout"
 import { useMcpToggle } from "@/context/mcp"
-import { useSDK } from "@/context/sdk"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
-import { useProviders } from "@/hooks/use-providers"
 import { ownerFromStatus } from "@/components/settings-v2/subagent-limits"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { createObservedQuery } from "@/utils/observed-query"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
-import { compactChoices } from "./session-context-model"
-import { SessionContextPanel } from "./session-context-panel"
-import type { useSessionContext } from "./use-session-context"
+import { SessionContextCard } from "./session-context-card"
+import { compactChoices, sharesOnly } from "./session-context-model"
+import { contextPopup } from "./session-context-popup-state"
+import { ContextPopupSurface } from "./session-context-popup-surface"
+import { useSessionContext } from "./use-session-context"
 
-/** The Context tab's breakdown, with the open session's data and the actions that change it. */
-export function SessionContextSection(props: { context: ReturnType<typeof useSessionContext> }) {
+/**
+ * The context pop-up. The session page mounts it once; the ring in the header and the /context command open it through
+ * contextPopup.
+ */
+export function SessionContextPopup() {
+  const language = useLanguage()
+  const { params } = useSessionLayout()
+  // What it shows belongs to one session.
+  createEffect(on(() => params.id, contextPopup.close, { defer: true }))
+
+  return (
+    <ContextPopupSurface label={language.t("context.parts.title")}>
+      <Body />
+    </ContextPopupSurface>
+  )
+}
+
+const EMPTY: SessionContext = {
+  state: "empty",
+  tokens: 0,
+  input: 0,
+  compact: { auto: true, reserved: 0 },
+  groups: [],
+  codium: false,
+}
+
+/** The card with the open session's data and the actions that change it. It exists only while the pop-up is open. */
+function Body() {
+  const context = useSessionContext()
   const sync = useSync()
-  const sdk = useSDK()
+  const layout = useLayout()
   const serverSDK = useServerSDK()
   const serverSync = useServerSync()
   const command = useCommand()
   const language = useLanguage()
   const toggle = useMcpToggle()
-  const providers = useProviders(() => sdk().directory)
-  const { params } = useSessionLayout()
+  const wide = createMediaQuery("(min-width: 768px)")
+  const { params, tabs, view } = useSessionLayout()
 
   const running = () => (params.id ? sync().data.session_working(params.id) : false)
   const latest = createMemo(() =>
@@ -35,17 +64,12 @@ export function SessionContextSection(props: { context: ReturnType<typeof useSes
       ? sync().data.message[params.id]?.findLast((message): message is AssistantMessage => message.role === "assistant")
       : undefined,
   )
-  const model = () => {
-    const last = props.context.info()?.last
-    if (!last) return undefined
-    return providers.all().get(last.providerID)?.models[last.modelID]?.name
-  }
 
   // Only the owner may change the global config, and a guest is refused the owner's saved workflows: the same question
   // Settings asks before it shows what is the owner's.
   const owner = createObservedQuery(() => ({
     queryKey: [serverSDK().scope, "context-owner"] as const,
-    enabled: props.context.supported(),
+    enabled: context.supported(),
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
     queryFn: async () => {
@@ -71,9 +95,9 @@ export function SessionContextSection(props: { context: ReturnType<typeof useSes
     ),
   )
   const limit = () => {
-    const info = props.context.info()
+    const info = context.info()
     // A Codium session shows shares only, and this choice is a number of tokens.
-    if (!info || info.codium || compactChoices(info).length === 0) return undefined
+    if (!info || sharesOnly(info) || compactChoices(info).length === 0) return undefined
     if (!owner().data) return undefined
     const config = serverSync().globalConfig()
     if (!config || config.locked?.includes("compaction")) return undefined
@@ -102,14 +126,22 @@ export function SessionContextSection(props: { context: ReturnType<typeof useSes
     }
   }
 
+  const openDetails = () => {
+    contextPopup.close()
+    view().reviewPanel.open()
+    layout.fileTree.close()
+    void tabs().open("context")
+    tabs().setActive("context")
+  }
+
   return (
-    <SessionContextPanel
-      info={props.context.info()}
-      supported={props.context.supported()}
-      failed={props.context.failed()}
-      unmeasured={props.context.unmeasured()}
-      onRetry={props.context.retry}
-      model={model()}
+    <SessionContextCard
+      info={params.id ? context.info() : EMPTY}
+      supported={context.supported()}
+      failed={context.failed()}
+      unmeasured={context.unmeasured()}
+      onRetry={context.retry}
+      usage={context.reading()?.usage}
       subagent={params.id !== undefined && sync().session.get(params.id)?.parentID !== undefined}
       running={running()}
       compacting={running() && latest()?.summary === true && latest()?.time.completed === undefined}
@@ -118,6 +150,8 @@ export function SessionContextSection(props: { context: ReturnType<typeof useSes
       switching={toggle.isPending ? toggle.variables : undefined}
       onSwitch={(server) => toggle.mutate(server)}
       limit={limit()}
+      // The side panel, where the ledger is, has no place in a narrow window.
+      onDetails={params.id && wide() ? openDetails : undefined}
     />
   )
 }

@@ -1,11 +1,13 @@
 import path from "node:path"
 import { asSchema, type Tool } from "ai"
+import { and, desc, eq, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Scope } from "effect"
 import { Billing } from "@vectordevai/schema/billing"
 import { SessionContext } from "@vectordevai/schema/session-context"
 import { Database } from "@vectordevai/core/database/database"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { Global } from "@vectordevai/core/global"
+import { MessageTable } from "@vectordevai/core/session/sql"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
@@ -20,9 +22,9 @@ import { usable } from "./overflow"
 import type { MessageID, SessionID } from "./schema"
 import type { Session } from "./session"
 
-// What each main request of a session is made of, for the Context tab. Every size is one estimate, four characters to
-// a token (images by their pixels), taken where the request is assembled; a reading then scales the parts so that they
-// add up to the input tokens the provider reported. Only names and sizes are kept, never any text.
+// What each main request of a session is made of, for the app's context pop-up. Every size is one estimate, four
+// characters to a token (images by their pixels), taken where the request is assembled; a reading then scales the parts
+// so that they add up to the input tokens the provider reported. Only names and sizes are kept, never any text.
 //
 // Covered: every request of the engine's own session loop, which the app, the desktop app and the terminal UI use, and
 // which a subagent's own session runs through too. Titles, compaction summaries and other helper requests are not a
@@ -34,6 +36,8 @@ type Fixed = {
   readonly rules: readonly { readonly name: string; readonly size: number }[]
   readonly memory: number
   readonly skills: number
+  /** Each skill's part of `skills`. Measurements saved before it was kept have none. */
+  readonly listed?: readonly { readonly name: string; readonly size: number }[]
   readonly tools: { readonly size: number; readonly count: number }
   readonly mcp: readonly { readonly name: string; readonly size: number; readonly tools: number }[]
 }
@@ -74,7 +78,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@vector/SessionContextBreakdown") {}
 
-// A session's newest measurements: a request still being answered does not hide the one the tab is showing, and an undo
+// A session's newest measurements: a request still being answered does not hide the one on screen, and an undo
 // finds the one before.
 const RECORDS_KEPT = 4
 // Sessions whose measurements stay in memory; the rest are read back from storage.
@@ -153,6 +157,29 @@ const layer = Layer.effect(
       if (records.length > 0) yield* save(input.to, records)
     })
 
+    // Asks for the summaries alone, so a long session is not loaded to say when it was last compacted. A summary that
+    // failed or was stopped replaced nothing.
+    const compactedAt = Effect.fnUntraced(function* (session: Session.Info) {
+      const rows = yield* database.db
+        .select({
+          id: MessageTable.id,
+          time: sql<number>`coalesce(json_extract(${MessageTable.data}, '$.time.completed'), json_extract(${MessageTable.data}, '$.time.created'))`,
+        })
+        .from(MessageTable)
+        .where(
+          and(
+            eq(MessageTable.session_id, session.id),
+            sql`json_extract(${MessageTable.data}, '$.summary') = 1`,
+            sql`json_extract(${MessageTable.data}, '$.finish') IS NOT NULL`,
+            sql`json_extract(${MessageTable.data}, '$.error') IS NULL`,
+          ),
+        )
+        .orderBy(desc(MessageTable.time_created), desc(MessageTable.id))
+        .all()
+        .pipe(Effect.orDie)
+      return rows.find((row) => inView(row.id, session.revert))?.time
+    })
+
     const get = Effect.fn("SessionContextBreakdown.get")(
       function* (session: Session.Info) {
         const sessionID = session.id
@@ -203,6 +230,7 @@ const layer = Layer.effect(
         const window = model?.limit.context || undefined
         const at = auto && window && model ? usable({ cfg, model, outputTokenMax: flags.outputTokenMax }) : undefined
         const space = window === undefined ? undefined : room({ window, at, used })
+        const last = found.compacted || spoken.summary > 0 ? yield* compactedAt(session) : undefined
         return {
           state: estimated ? ("estimated" as const) : ("measured" as const),
           tokens: used,
@@ -214,6 +242,7 @@ const layer = Layer.effect(
             ...(at === undefined ? {} : { at }),
             reserved: space?.reserved ?? 0,
             ...(limit === undefined ? {} : { limit }),
+            ...(last === undefined ? {} : { last }),
           },
           groups: grouped([...apportion(parts, total), { key: "reply" as const, size: used - total }]),
           last: {
@@ -243,11 +272,12 @@ export const node = LayerNode.make({
 
 /** The messages an undo leaves in view. One that an undo cuts inside of stays, as its first parts do. */
 function shown(messages: readonly SessionV1.WithParts[], revert: Session.Info["revert"]) {
-  if (!revert) return [...messages]
-  return messages.filter(
-    (message) =>
-      message.info.id < revert.messageID || (revert.partID !== undefined && message.info.id === revert.messageID),
-  )
+  return messages.filter((message) => inView(message.info.id, revert))
+}
+
+function inView(messageID: string, revert: Session.Info["revert"]) {
+  if (!revert) return true
+  return messageID < revert.messageID || (revert.partID !== undefined && messageID === revert.messageID)
 }
 
 /** The last request the provider answered with its usage, and whether the history was compacted after it. */
@@ -287,7 +317,9 @@ function leaves(input: {
     { key: "system", size: input.fixed.system },
     ...input.fixed.rules.map((rule) => ({ key: "rules" as const, name: rule.name, size: rule.size })),
     { key: "memory", size: input.fixed.memory },
-    { key: "skills", size: input.fixed.skills },
+    // What is around the list belongs to no skill.
+    { key: "skills", size: Math.max(0, input.fixed.skills - sum(input.fixed.listed ?? [])) },
+    ...(input.fixed.listed ?? []).map((skill) => ({ key: "skills" as const, name: skill.name, size: skill.size })),
     { key: "tools", size: input.fixed.tools.size, tools: input.fixed.tools.count },
     ...input.fixed.mcp.map((server) => ({
       key: "mcp" as const,
@@ -392,9 +424,8 @@ export function measureFixed(input: {
     ...digest.flatMap((part) => (part.rule ? [{ name: part.rule, size: tokens(part.length) }] : [])),
   ]
   const memory = tokens(digest.reduce((total, part) => total + (part.rule ? 0 : part.length), 0))
-  const skills = tokens(
-    input.entries.reduce((total, entry) => total + (entry.startsWith(SKILLS) ? entry.length : 0), 0),
-  )
+  const guides = input.entries.filter((entry) => entry.startsWith(SKILLS))
+  const skills = tokens(guides.reduce((total, entry) => total + entry.length, 0))
   const instructions = input.entries.filter((entry) => entry.startsWith(SERVERS)).flatMap(serverSections)
   // "invalid" answers a malformed call and is never sent.
   const tools = Object.entries(input.tools)
@@ -413,6 +444,7 @@ export function measureFixed(input: {
     rules,
     memory,
     skills,
+    listed: guides.flatMap(skillSections).map((skill) => ({ name: skill.name, size: tokens(skill.length) })),
     tools: { size: sum(own), count: own.length },
     mcp,
   }
@@ -463,6 +495,14 @@ function digestSections(entry: string) {
     if (!last) return [{ length }]
     return [...sections.slice(0, -1), { ...last, length: last.length + length }]
   }, [])
+}
+
+/** Each skill in the list the system prompt carries (Skill.fmt). Its description is escaped, so it closes no tag. */
+function skillSections(entry: string) {
+  return [...entry.matchAll(/^ {2}<skill>\n {4}<name>(.*)<\/name>\n[\s\S]*?^ {2}<\/skill>\n/gm)].map((match) => ({
+    name: match[1],
+    length: match[0].length,
+  }))
 }
 
 /** What each connected server adds to the system prompt (SystemPrompt.mcp). */

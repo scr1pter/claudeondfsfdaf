@@ -17,6 +17,7 @@ import {
 import { engine, openSessionID, slash, usageProxy } from "../chat-core/support"
 import {
   addLocal,
+  answerTrustWhenAsked,
   closeDialog,
   enterSession,
   mcpStatus,
@@ -26,11 +27,12 @@ import {
   writeFiles,
 } from "../mcp-plugins/support"
 
-// The Context tab's breakdown: what a session's last request was made of, measured by the engine, and what can be done
-// about it. The scripted model's window is 100,000 tokens with 10,000 kept for the reply; a proxy in front of it
-// reports the input tokens each test asks for, as a provider would.
+// The context pop-up that hangs from the ring in the session's header: what a session's last request was made of,
+// measured by the engine, and what can be done about it. The scripted model's window is 100,000 tokens with 10,000
+// kept for the reply; a proxy in front of it reports the input tokens each test asks for, as a provider would.
 
 const SECRET = "HUSH-RULE-4417"
+const SKILL_SECRET = "HUSH-SKILL-8820"
 const state: { proxy?: Awaited<ReturnType<typeof usageProxy>> } = {}
 const usage = (url: string) => ({ provider: { scripted: { options: { baseURL: `${url}/v1` } } } })
 
@@ -43,27 +45,64 @@ test.afterAll(async () => {
   await state.proxy?.close()
 })
 
-const gauge = (page: Page) =>
+const ring = (page: Page) =>
   page.getByRole("button", { name: "View context usage", exact: true }).filter({ visible: true }).first()
-const panel = (page: Page) => page.getByRole("region", { name: "What fills the context" })
-const row = (page: Page, name: string) =>
-  panel(page)
-    .locator(".vector-context-panel-row")
+const popup = (page: Page) => page.getByRole("dialog", { name: "Context", exact: true })
+const part = (page: Page, name: string) =>
+  popup(page)
+    .getByRole("list", { name: "Parts of the context" })
+    .getByRole("listitem")
     .filter({ hasText: new RegExp(`^${name}`) })
+/** The row that opens to the names of a part. */
+const fold = (page: Page, name: string) => popup(page).getByRole("button", { name: new RegExp(`^${name}\\s*\\d+$`) })
+const ledger = (page: Page) =>
+  page.locator("section").filter({ has: page.getByRole("heading", { name: "Live task ledger" }) })
+/** The side panel stays in the page while it is closed, out of reach of the pointer, the keyboard and a reader. */
+const sidePanelClosed = (page: Page) => expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
 async function context(id: string) {
   const response = await engine<SessionContext>(`/session/${id}/context`)
   expect(response.status).toBe(200)
   return response.body
 }
 
+/** The pop-up is inside the window, with room around it, and only a notice, which goes over everything, covers it. */
+async function insideWindow(page: Page) {
+  // Its opening moves it by a few pixels.
+  await popup(page).evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
+  const box = (await popup(page).boundingBox())!
+  const size = page.viewportSize()!
+  expect(box.x).toBeGreaterThanOrEqual(15)
+  expect(box.y).toBeGreaterThanOrEqual(15)
+  expect(box.x + box.width).toBeLessThanOrEqual(size.width - 15)
+  expect(box.y + box.height).toBeLessThanOrEqual(size.height - 15)
+  expect(box.width).toBeLessThanOrEqual(361)
+  expect(await popup(page).evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  // Playwright calls an element visible when it is under another one.
+  const covered = await popup(page).evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    return [0.1, 0.5, 0.9]
+      .flatMap((x) => [0.1, 0.5, 0.9].map((y) => [rect.x + rect.width * x, rect.y + rect.height * y] as const))
+      .filter(([x, y]) => {
+        const top = document.elementFromPoint(x, y)
+        return (
+          !element.contains(top) && !top?.closest('[data-component="toast-region"], [data-component="toast-v2-region"]')
+        )
+      }).length
+  })
+  expect(covered).toBe(0)
+}
+
 test("shows what fills the context, and turns off the server that takes most of it", async ({ page, model }) => {
   const project = await newProject("context")
   await writeFiles(project, {
     "AGENTS.md": `# House rules\n\nNever mention ${SECRET}.\n${"Keep it short. ".repeat(80)}`,
+    ".vector/skills/release-check/SKILL.md": `---\nname: release-check\ndescription: Check a release before it ships, ${SKILL_SECRET}\n---\n\n# Release check\n`,
   })
   const server = stdioServer()
+  const trust = await answerTrustWhenAsked(page, "trust")
   await openProject(page, project)
   await enterSession(page)
+  await trust.answered()
   const dialog = await openMcpDialog(page)
   await addLocal(dialog, "github", `${server.command("github", server.log("github"))} --more-tools 60`)
   // The form clears once the server connected.
@@ -77,64 +116,79 @@ test("shows what fills the context, and turns off the server that takes most of 
   await waitForReply(page, "The build has two steps.")
   const id = await openSessionID(page)
 
-  await gauge(page).click()
-  await expect(panel(page)).toContainText("40%")
-  await expect(panel(page)).toContainText("40,008 of 100,000 tokens")
-  await expect(panel(page)).toContainText(/Last request \d/)
-  await expect(row(page, "System prompt")).toBeVisible()
-  await expect(row(page, "Built-in tools")).toContainText(/\d+ tools/)
-  await expect(row(page, "Your messages")).toBeVisible()
-  await expect(row(page, "Replies")).toBeVisible()
-  await expect(row(page, "Free space")).toContainText("50K")
-  await expect(row(page, "Kept free for auto-compact")).toContainText("10K")
-  // The gauge and the ledger below say the same.
-  await gauge(page).hover()
-  await expect(page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })).toContainText("40%")
-  await expect(page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })).toContainText("40,008")
-  await page.mouse.move(0, 0)
+  // The ring says the same as the pop-up it opens, and only one of the two shows at a time.
+  const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+  await ring(page).hover()
+  await expect(tooltip).toContainText("40%")
+  await expect(tooltip).toContainText("40,008")
+  await expect(ring(page)).toHaveAttribute("aria-haspopup", "dialog")
+  await expect(ring(page)).toHaveAttribute("aria-expanded", "false")
+  await ring(page).click()
+  await expect(popup(page)).toContainText("40% used")
+  await expect(popup(page)).toContainText("40K / 100K")
+  await expect(ring(page)).toHaveAttribute("aria-expanded", "true")
+  await expect(tooltip).toBeHidden()
+  await insideWindow(page)
+  await sidePanelClosed(page)
+  await expect(part(page, "System prompt")).toBeVisible()
+  await expect(part(page, "Built-in tools")).toBeVisible()
+  await expect(part(page, "Your messages")).toBeVisible()
+  await expect(part(page, "Replies")).toBeVisible()
+  await expect(part(page, "Free space")).toContainText("50K50%")
+  await expect(part(page, "Kept free for auto-compact")).toContainText("10K10%")
+  await expect(popup(page)).toContainText("50K until auto-compact")
+  await expect(popup(page)).toContainText("Part sizes are estimates.")
+  await expect(popup(page)).not.toContainText("Compacted")
 
-  // The parts add up, and no text of the prompt or the rules leaves the engine.
+  // The parts add up, and no text of the prompt, the rules or a skill leaves the engine.
   const first = await context(id)
   expect(first.state).toBe("measured")
   expect(first.groups.reduce((sum, group) => sum + group.tokens, 0)).toBe(40_008)
+  expect(first.groups.find((group) => group.key === "tools")?.tools).toBeGreaterThan(5)
   expect(JSON.stringify(first)).not.toContain(SECRET)
+  expect(JSON.stringify(first)).not.toContain(SKILL_SECRET)
   expect(JSON.stringify(first)).not.toContain("Describe the build")
 
-  // Servers and rules files open to their own rows, from the keyboard too.
-  await expect(panel(page).getByRole("list", { name: "MCP tools" })).toBeHidden()
-  await row(page, "MCP tools").focus()
+  // Servers, rules files and skills open to their names, from the keyboard too.
+  const servers = popup(page).getByRole("list", { name: "MCP tools" })
+  await expect(servers).toBeHidden()
+  await expect(fold(page, "MCP tools")).toContainText("62")
+  await fold(page, "MCP tools").focus()
   await page.keyboard.press("Enter")
-  const servers = panel(page).getByRole("list", { name: "MCP tools" })
   await expect(servers.getByRole("listitem")).toHaveCount(2)
   await expect(servers.getByRole("listitem").first()).toContainText("github61 tools")
   await expect(servers.getByRole("listitem").last()).toContainText("docs1 tool")
-  await row(page, "Rules files").click()
-  await expect(panel(page).getByRole("list", { name: "Rules files" })).toContainText("AGENTS.md")
+  await fold(page, "Rules files").click()
+  await expect(popup(page).getByRole("list", { name: "Rules files" })).toContainText("AGENTS.md")
+  await fold(page, "Skills").click()
+  await expect(popup(page).getByRole("list", { name: "Skills" })).toContainText("release-check")
+  await insideWindow(page)
 
-  // One server takes a large share: a row says so, and turning it off can be undone.
-  const callout = panel(page).locator(".vector-context-panel-callout")
-  await expect(callout).toHaveCount(1)
-  await expect(callout).toContainText(/github adds [\d.]+K tokens to every request\./)
-  await callout.getByRole("button", { name: "Turn off github" }).click()
-  await expect(callout).toContainText("github is off from the next message.")
+  // Turning a server off can be undone in the same row.
+  await servers.getByRole("button", { name: "Turn off github" }).click()
   await expect.poll(async () => (await mcpStatus(project)).github?.status).toBe("disabled")
-  await callout.getByRole("button", { name: "Undo turning off github" }).click()
+  await servers.getByRole("button", { name: "Undo turning off github" }).click()
   await expect.poll(async () => (await mcpStatus(project)).github?.status).toBe("connected")
-  await expect(callout).toContainText("to every request")
-  await callout.getByRole("button", { name: "Turn off github" }).click()
+  await servers.getByRole("button", { name: "Turn off github" }).click()
   await expect.poll(async () => (await mcpStatus(project)).github?.status).toBe("disabled")
+  await expect(servers.getByRole("button", { name: "Undo turning off github" })).toBeVisible()
 
   await sendPrompt(page, "SHORTER: describe the tests")
+  await expect(popup(page)).toBeHidden()
   await waitForReply(page, "The tests run in one.")
-  await expect(panel(page)).toContainText("21,008 of 100,000 tokens")
-  await expect(callout).toHaveCount(0)
+  await ring(page).click()
+  await expect(popup(page)).toContainText("21% used")
+  await expect(popup(page)).toContainText("21K / 100K")
+  await fold(page, "MCP tools").click()
   await expect(servers.getByRole("listitem")).toHaveCount(1)
+  await expect(servers).toContainText("docs")
   const offered = toolNames((await model.chats())[1])
   expect(offered.some((name) => name.startsWith("github_"))).toBe(false)
   expect(offered.some((name) => name.startsWith("docs_"))).toBe(true)
 
   // An engine restart keeps the numbers, without asking the model again.
   const before = await context(id)
+  expect(before.tokens).toBe(21_008)
   await restartEngine({ config: usage(state.proxy!.url) })
   expect(await context(id)).toEqual(before)
   expect(await model.chats()).toHaveLength(2)
@@ -145,75 +199,297 @@ test("shows what fills the context, and turns off the server that takes most of 
   await waitForIdle(page)
   await slash(page, "undo")
   await expect.poll(async () => (await context(id)).tokens).toBe(40_008)
-  // The tab was open before the page was loaded again, so it is open still.
-  await expect(panel(page)).toContainText("40,008 of 100,000 tokens")
+  await ring(page).click()
+  await expect(popup(page)).toContainText("40K / 100K")
+  await expect(popup(page)).toContainText("40% used")
+  await sidePanelClosed(page)
+})
+
+test.describe("after a refused request", () => {
+  test.use({ allowedErrors: { "the model refuses it": /Scripted refusal/ } })
+
+  test("a failed request and a reload do not hide what is in use", async ({ page, model }) => {
+    const project = await newProject("context-failed")
+    await openProject(page, project)
+    await enterSession(page)
+    await model.text("The build has two steps.")
+    await sendPrompt(page, "Describe the build")
+    await waitForReply(page, "The build has two steps.")
+    const id = await openSessionID(page)
+    await model.error(400, { error: { message: "Scripted refusal" } })
+    await sendPrompt(page, `Now the tests. ${"Look at each of them in turn, and say what it proves. ".repeat(60)}`)
+    await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
+    await waitForIdle(page)
+
+    // A session opens on its newest messages, and here they fill the window: the answer the numbers come from is not on
+    // the page, so they are the engine's alone.
+    await page.reload()
+    await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
+    await waitForIdle(page)
+    await expect(transcript(page).getByText("The build has two steps.")).toHaveCount(0)
+    expect(await context(id)).toMatchObject({ state: "measured", tokens: 40_008, window: 100_000 })
+    await ring(page).hover()
+    const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
+    await expect(tooltip).toContainText("40%")
+    await expect(tooltip).toContainText("40,008")
+    await ring(page).click()
+    await expect(popup(page)).toContainText("40% used")
+    await expect(popup(page)).toContainText("40K / 100K")
+    await popup(page).getByRole("button", { name: "Session details" }).click()
+    await expect(ledger(page)).toContainText("40%")
+    await expect(ledger(page)).not.toContainText("No model selected")
+    // The tab is still open after another load, and says the same.
+    await page.reload()
+    await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
+    await expect(ledger(page)).toContainText("40%")
+  })
 })
 
 test("reading the numbers again after a reply leaves what is being typed alone", async ({ page, model }) => {
   const project = await newProject("context-typing")
-  await model.queue(
-    { text: "Ready." },
-    { text: "First round done.", hold: 1_500 },
-    { text: "Second round done.", hold: 1_500 },
-  )
+  const reply = (round: string) => ({ text: `${round} round done.`, hold: 1_500 })
+  await model.queue({ text: "Ready." }, reply("First"), reply("Second"), reply("Third"), reply("Fourth"))
   await openProject(page, project)
   await enterSession(page)
   await sendPrompt(page, "Say ready")
   await waitForReply(page, "Ready.")
   const read = () =>
     page.waitForResponse((response) => /\/session\/ses_[^/]+\/context/.test(response.url()) && response.ok())
-  // Each time the tab opens anew, on numbers the gauge has already read.
-  for (const round of ["First", "Second"]) {
-    await gauge(page).click()
-    await expect(panel(page)).toContainText("40,008 of 100,000 tokens")
-    await sendPrompt(page, `${round} round`)
+  // Counts the times the composer leaves the document, even within one task.
+  const watch = () =>
+    composer(page).evaluate((element) => {
+      const counted = window as Window & { composerRemoved?: number }
+      counted.composerRemoved = 0
+      new MutationObserver((records) => {
+        const removed = records.flatMap((record) => [...record.removedNodes]).filter((node) => node.contains(element))
+        counted.composerRemoved = (counted.composerRemoved ?? 0) + removed.length
+      }).observe(document.body, { childList: true, subtree: true })
+    })
+  const untouched = async (text: string) => {
+    await expect(composer(page)).toHaveText(text)
+    expect(await page.evaluate(() => (window as Window & { composerRemoved?: number }).composerRemoved)).toBe(0)
+  }
+  const clear = async () => {
+    await page.keyboard.press("ControlOrMeta+a")
+    await page.keyboard.press("Backspace")
+    await expect(composer(page)).toHaveText("")
+  }
+  /** Types a long line while the reply ends and the numbers are read again. */
+  const typeThrough = async (round: string, before: () => Promise<void> = async () => {}) => {
     const again = read()
+    await sendPrompt(page, `${round} round`)
+    await before()
     const typed = `${round} abcdefghijklmnopqrstuvwxyz 0123456789`
     await page.keyboard.type(typed, { delay: 80 })
     await waitForReply(page, `${round} round done.`)
     await again
     await page.keyboard.type(" and the end")
     await expect(composer(page)).toBeFocused()
-    await expect(composer(page)).toHaveText(`${typed} and the end`)
-    await page.keyboard.press("ControlOrMeta+a")
-    await page.keyboard.press("Backspace")
-    await gauge(page).click()
-    await expect(panel(page)).toBeHidden()
+    await untouched(`${typed} and the end`)
+    await clear()
+  }
+
+  // The pop-up is closed, and the ring is back in a session whose numbers it has read before.
+  const session = page.url()
+  await page.keyboard.press("ControlOrMeta+Shift+s")
+  await expect(page).not.toHaveURL(session)
+  await page.goBack()
+  await expect(page).toHaveURL(session)
+  await expect(ring(page)).toBeVisible()
+  await watch()
+  await typeThrough("First")
+
+  // It was open on the numbers of the reply before until the composer was clicked.
+  await typeThrough("Second", async () => {
+    await ring(page).click()
+    await expect(popup(page)).toContainText("40K / 100K")
+    await composer(page).click()
+    await expect(popup(page)).toBeHidden()
+  })
+
+  // It is open while the reply ends: the draft and the caret wait for it.
+  const again = read()
+  await sendPrompt(page, "Third round")
+  await page.keyboard.type("Third abcdefghijklm")
+  await ring(page).click()
+  await expect(popup(page)).toBeFocused()
+  await expect(popup(page)).toContainText("40K / 100K")
+  await waitForReply(page, "Third round done.")
+  await again
+  await expect(popup(page)).toBeFocused()
+  await untouched("Third abcdefghijklm")
+  await composer(page).click()
+  await expect(popup(page)).toBeHidden()
+  await page.keyboard.type("nopqrstuvwxyz")
+  await untouched("Third abcdefghijklmnopqrstuvwxyz")
+  await clear()
+
+  // The side tab reads the same numbers, and stays open beside the composer.
+  await ring(page).click()
+  await popup(page).getByRole("button", { name: "Session details" }).click()
+  await expect(ledger(page)).toContainText("40%")
+  await typeThrough("Fourth")
+  await expect(ledger(page)).toContainText("40%")
+})
+
+test("the ring and /context open and close it, and it never opens the side panel", async ({ page, model }) => {
+  const project = await newProject("context-open")
+  await model.text("Ready.")
+  await openProject(page, project)
+  await enterSession(page)
+
+  await sendPrompt(page, "Say ready")
+  await waitForReply(page, "Ready.")
+  const first = page.url()
+
+  // The ring: a click opens and closes it, Escape gives the focus back, a click elsewhere closes it.
+  await ring(page).click()
+  await expect(popup(page)).toBeFocused()
+  await ring(page).click()
+  await expect(popup(page)).toBeHidden()
+  await expect(ring(page)).toHaveAttribute("aria-expanded", "false")
+  await ring(page).focus()
+  await page.keyboard.press("Enter")
+  await expect(popup(page)).toBeFocused()
+  await page.keyboard.press("Tab")
+  expect(await popup(page).evaluate((element) => element.contains(document.activeElement))).toBe(true)
+  // Typing in it does not reach the composer.
+  await page.keyboard.press("x")
+  await expect(composer(page)).toHaveText("")
+  await page.keyboard.press("Escape")
+  await expect(popup(page)).toBeHidden()
+  await expect(ring(page)).toBeFocused()
+  await ring(page).click()
+  await transcript(page).getByText("Ready.", { exact: true }).click()
+  await expect(popup(page)).toBeHidden()
+
+  // The command: from the composer and from the command palette, under its own name.
+  await slash(page, "context")
+  await expect(popup(page)).toContainText("40K / 100K")
+  await sidePanelClosed(page)
+  await page.keyboard.press("Escape")
+  await expect(popup(page)).toBeHidden()
+  await expect(composer(page)).toBeFocused()
+  const palette = page.getByPlaceholder("Search files, commands, and sessions")
+  const fromPalette = async () => {
+    await page.keyboard.press("ControlOrMeta+k")
+    await palette.fill("Show context")
+    await page.getByText("Show context", { exact: true }).click()
+    // It is still there once the palette is gone.
+    await expect(palette).toHaveCount(0)
+    await expect(popup(page)).toContainText("40K / 100K")
+  }
+  await fromPalette()
+  await sidePanelClosed(page)
+
+  // The ledger is one quiet step away, and a saved layout with it open still works.
+  await popup(page).getByRole("button", { name: "Session details" }).click()
+  await expect(popup(page)).toBeHidden()
+  await expect(ledger(page)).toContainText("40%")
+  await expect(page.getByText("Chat usage breakdown")).toBeVisible()
+  await expect(page.getByText("What fills the context")).toHaveCount(0)
+  await page.reload()
+  await expect(ledger(page)).toContainText("40%")
+  await ring(page).click()
+  await expect(popup(page)).toContainText("40K / 100K")
+  await insideWindow(page)
+
+  // The editor covers the conversation and its ring: the command opens it in the window's corner.
+  await page.keyboard.press("Escape")
+  await page.getByRole("group", { name: "Workspace mode" }).getByRole("button", { name: "editor" }).click()
+  await expect(page.getByRole("button", { name: "View context usage", exact: true }).first()).not.toBeInViewport()
+  await fromPalette()
+  await insideWindow(page)
+  await popup(page).locator('[data-component="select-v2"]').click()
+  await page.getByRole("option", { name: "Within 64K" }).click({ trial: true })
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("option")).toHaveCount(0)
+  await expect(popup(page)).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(popup(page)).toBeHidden()
+  await page.getByRole("button", { name: "Back to Vector Agent" }).first().click()
+  await ring(page).click()
+  await expect(popup(page)).toContainText("40K / 100K")
+
+  // Another session closes it: what it shows belongs to this one.
+  await page.keyboard.press("ControlOrMeta+Shift+s")
+  await expect(page).not.toHaveURL(first)
+  await expect(popup(page)).toBeHidden()
+
+  // A narrow and a short window.
+  await page.goto(first)
+  await expect(composer(page)).toBeVisible()
+  await waitForIdle(page)
+  await page.getByRole("button", { name: "Hide Vector sidebar" }).click()
+  for (const size of [
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+    { width: 1440, height: 420 },
+  ]) {
+    await page.setViewportSize(size)
+    await expect(ring(page)).toBeVisible()
+    await ring(page).click()
+    await expect(popup(page)).toContainText("40K / 100K")
+    await insideWindow(page)
+    await popup(page).getByRole("button", { name: "Compact now" }).scrollIntoViewIfNeeded()
+    await expect(popup(page).getByRole("button", { name: "Compact now" })).toBeInViewport({ ratio: 1 })
+    // The ledger's side panel has no place in a narrow window.
+    await expect(popup(page).getByRole("button", { name: "Session details" })).toHaveCount(size.width < 768 ? 0 : 1)
+    await page.keyboard.press("Escape")
+    await expect(popup(page)).toBeHidden()
   }
 })
 
 test("Compact now waits for the run to end, then shrinks the conversation", async ({ page, model }) => {
   const project = await newProject("context-compact")
   await model.setHelper({ text: "SUMMARY: the layout was discussed." })
-  await model.queue({ text: "First answer." }, { text: "Second answer, slowly.", hold: 4_000 }, { text: "Third." })
+  await model.queue(
+    { text: "First answer." },
+    { text: "Second answer, slowly.", hold: 6_000 },
+    { text: "Third.", hold: 3_000 },
+  )
   await openProject(page, project)
   await enterSession(page)
   await sendPrompt(page, `Describe the layout ${"in detail ".repeat(30)}`)
   await waitForReply(page, "First answer.")
   const id = await openSessionID(page)
-  await gauge(page).click()
-  const compact = panel(page).getByRole("button", { name: "Compact now" })
+  await ring(page).click()
+  const compact = popup(page).getByRole("button", { name: "Compact now" })
   await expect(compact).toBeEnabled()
 
   await sendPrompt(page, "And the tests")
-  await expect(compact).toBeDisabled()
-  await expect(panel(page)).toContainText("Available when the run is done.")
+  await ring(page).click()
+  await expect(compact).toHaveAttribute("aria-disabled", "true")
+  await compact.hover()
+  await expect(page.getByRole("tooltip")).toContainText("Available when the run is done.")
+  await compact.click({ force: true })
   await waitForReply(page, "Second answer, slowly.")
+  await expect(transcript(page).getByText("Session compacted")).toHaveCount(0)
+  // The pop-up stayed open and the button came back by itself.
   await expect(compact).toBeEnabled()
 
   await compact.click()
   await expect(transcript(page).getByText("Session compacted")).toBeVisible()
   await waitForIdle(page)
-  await expect(panel(page)).toContainText("These are estimates until the next one.")
-  await expect(row(page, "Summary from compaction")).toBeVisible()
+  await expect(popup(page)).toContainText("Estimates until the next reply.")
+  await expect(popup(page)).toContainText("Compacted just now.")
+  await expect(part(page, "Summary from compaction")).toBeVisible()
   const compacted = await context(id)
   expect(compacted.state).toBe("estimated")
   expect(compacted.tokens).toBeLessThan(40_008)
+  expect(Math.abs(Date.now() - compacted.compact.last!)).toBeLessThan(60_000)
 
+  // Numbers change while it is open.
   await sendPrompt(page, "SHORTER: what next?")
+  await ring(page).click()
+  await expect(popup(page)).toContainText("Estimates until the next reply.")
   await waitForReply(page, "Third.")
-  await expect(panel(page)).toContainText("21,008 of 100,000 tokens")
-  await expect(panel(page)).not.toContainText("These are estimates until the next one.")
+  await expect(popup(page)).toContainText("21K / 100K")
+  await expect(popup(page)).not.toContainText("Estimates until the next reply.")
+
+  // The time it was compacted is known right after a restart too.
+  await restartEngine({ config: usage(state.proxy!.url) })
+  expect((await context(id)).compact.last).toBe(compacted.compact.last)
 })
 
 test("where auto-compact runs can be changed and put back to the default", async ({ page, model }) => {
@@ -224,58 +500,34 @@ test("where auto-compact runs can be changed and put back to the default", async
   await sendPrompt(page, "Say ready")
   await waitForReply(page, "Ready.")
   const id = await openSessionID(page)
-  await gauge(page).click()
-  await expect(panel(page)).toContainText("Auto-compact runs at 90,000 tokens (90%).")
+  await ring(page).click()
+  await expect(popup(page)).toContainText("Applies to every session.")
 
-  const choice = panel(page).locator('[data-component="select-v2"]')
-  const pick = async (name: string) => {
-    await choice.click()
-    await page.getByRole("option", { name, exact: true }).click()
-    await expect(choice).toContainText(name)
-  }
-  await pick("Within 64K tokens")
-  await expect(panel(page)).toContainText("Auto-compact runs at 54,000 tokens (54%).")
+  const choice = popup(page).locator('[data-component="select-v2"]')
+  await expect(choice).toHaveText("Default (90K)")
+  // The menu closes alone, and picking from it leaves the pop-up open.
+  await choice.click()
+  await expect(page.getByRole("option", { name: "Within 64K", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("option")).toHaveCount(0)
+  await expect(popup(page)).toBeVisible()
+  await choice.click()
+  await page.getByRole("option", { name: "Within 64K", exact: true }).click()
+  await expect(choice).toHaveText("Within 64K (54K)")
+  // Vector reloaded to save it. The choice stayed where it was, with the focus.
+  await expect(choice).toBeFocused()
+  await expect(popup(page)).toContainText("14K until auto-compact")
   expect((await engine<{ compaction?: unknown }>("/global/config")).body.compaction).toMatchObject({
     max_context: 64_000,
   })
-  await pick("Default")
-  await expect(panel(page)).toContainText("Auto-compact runs at 90,000 tokens (90%).")
+  await choice.click()
+  await page.getByRole("option", { name: "Default", exact: true }).click()
+  await expect(choice).toHaveText("Default (90K)")
+  await expect(popup(page)).toContainText("50K until auto-compact")
   expect((await engine<{ compaction?: object }>("/global/config")).body.compaction ?? {}).not.toHaveProperty(
     "max_context",
   )
   expect((await context(id)).compact.at).toBe(90_000)
-})
-
-test.describe("after a refused request", () => {
-  test.use({ allowedErrors: { "the model refuses it": /Scripted refusal/ } })
-
-  test("the gauge and the tab still say what the last answered one held, also once the page is loaded again", async ({
-    page,
-    model,
-  }) => {
-    const project = await newProject("context-refused")
-    await openProject(page, project)
-    await enterSession(page)
-    await model.text("The build has two steps.")
-    await sendPrompt(page, "Describe the build")
-    await waitForReply(page, "The build has two steps.")
-    await gauge(page).click()
-    await expect(panel(page)).toContainText("40%")
-    await model.error(400, { error: { message: "Scripted refusal" } })
-    // Long enough for the page to open on the refused turn alone, without the answer that was measured.
-    await sendPrompt(page, `Now the tests. ${"Look at each in turn and say what it proves. ".repeat(60)}`)
-    await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
-    await waitForIdle(page)
-
-    await page.reload()
-    await expect(transcript(page).getByText("Scripted refusal")).toBeVisible()
-    await expect(panel(page)).toContainText("40,008 of 100,000 tokens")
-    await expect(panel(page).locator(".vector-context-panel-total")).toContainText("40%")
-    await gauge(page).hover()
-    const tooltip = page.locator('[data-component="tooltip-v2"]').filter({ hasText: "Usage" })
-    await expect(tooltip).toContainText("40%")
-    await expect(tooltip).toContainText("40,008")
-  })
 })
 
 test("a session without a request says so, and an unknown one is refused", async ({ page }) => {
@@ -288,9 +540,10 @@ test("a session without a request says so, and an unknown one is refused", async
   })
   const session = (await created.json()) as { id: string; directory: string }
   await page.goto(`/${base64Encode(session.directory)}/session/${session.id}`)
-  await gauge(page).click()
-  await expect(panel(page)).toContainText("Nothing to show yet.")
-  await expect(panel(page).getByRole("button")).toHaveCount(0)
+  await ring(page).click()
+  await expect(popup(page)).toContainText("Nothing measured yet.")
+  // Nothing to compact, choose or turn off.
+  await expect(popup(page).getByRole("button")).toHaveText(["Session details"])
   expect(await context(session.id)).toMatchObject({ state: "empty", tokens: 0, groups: [] })
 
   expect((await engine("/session/ses_0000000000000000000000000/context")).status).toBe(404)

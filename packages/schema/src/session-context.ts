@@ -24,7 +24,8 @@ export type GroupKey = typeof GroupKey.Type
 
 export const Item = Schema.Struct({
   name: Schema.String.annotate({
-    description: "An MCP server's name, or a rules file's path, relative to the project when it is inside it",
+    description:
+      "An MCP server's name, a skill's name, or a rules file's path, relative to the project when it is inside it",
   }),
   tokens: NonNegativeInt,
   tools: Schema.optional(NonNegativeInt).annotate({ description: "How many tools an MCP server adds" }),
@@ -55,6 +56,7 @@ export const Info = Schema.Struct({
     at: Schema.optional(NonNegativeInt).annotate({ description: "Where auto-compact runs" }),
     reserved: NonNegativeInt.annotate({ description: "Tokens of the window that auto-compact keeps free" }),
     limit: Schema.optional(NonNegativeInt).annotate({ description: "compaction.max_context, when it is set" }),
+    last: Schema.optional(Schema.Finite).annotate({ description: "When the conversation in use was last compacted" }),
   }),
   groups: Schema.Array(Group),
   last: Schema.optional(
