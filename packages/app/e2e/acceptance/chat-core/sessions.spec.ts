@@ -117,42 +117,57 @@ test("Rename from the session menu is stored, survives a reload, and a later tur
 // `[data-vector-shell] [data-session-title] > div > div:first-child`); the session header shows the title as plain text,
 // so a user renames from the More options menu, as above.
 
-// After a Delete the app sometimes asks the engine for the deleted session again (GET /session/<id>,
-// /session/<id>/message?limit=2 and /session/<id>?directory=<home>), and each 404 is logged as a page error. It is a
-// race, seen in one run of three, so no spec can show it every time; it is reported as a bug and allowed here. Cause, as
-// read: the engine's delete first cancels the session, and cancelling an idle session publishes session.status idle and
-// session.idle for it (engine/src/session/run-state.ts settleIdle); when the app has already dropped the session after
-// the DELETE answered (message-timeline.tsx deleteSession), its session.idle handler (context/notification.tsx lookup)
-// finds no cached session and syncs it from the engine.
-test.describe("deleting a session", () => {
-  test.use({ allowedErrors: { "requests for the deleted session (reported as a bug)": /404.*\/session\/ses_\w+/ } })
+// The app asks the engine for nothing about a deleted session afterwards: a 404 would be a page error, which fails this.
+test("Delete from the session menu, once confirmed, removes the session from the engine and Home", async ({
+  page,
+  model,
+}) => {
+  const id = await startSession(page, model, "Draft a release checklist")
+  await sessionMenu(page, "Delete...")
+  const dialog = page.getByRole("dialog").filter({ hasText: "Delete session" })
+  await expect(dialog).toContainText('Delete session "Draft a release checklist"?')
+  // Cancel keeps it.
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toBeHidden()
+  expect((await engine(`/session/${id}`)).status).toBe(200)
 
-  test("Delete from the session menu, once confirmed, removes the session from the engine and Home", async ({
-    page,
-    model,
-  }) => {
-    const id = await startSession(page, model, "Draft a release checklist")
-    await sessionMenu(page, "Delete...")
-    const dialog = page.getByRole("dialog").filter({ hasText: "Delete session" })
-    await expect(dialog).toContainText('Delete session "Draft a release checklist"?')
-    // Cancel keeps it.
-    await dialog.getByRole("button", { name: "Cancel" }).click()
-    await expect(dialog).toBeHidden()
-    expect((await engine(`/session/${id}`)).status).toBe(200)
+  await sessionMenu(page, "Delete...")
+  await page
+    .getByRole("dialog")
+    .filter({ hasText: "Delete session" })
+    .getByRole("button", { name: "Delete session" })
+    .click()
+  await expect.poll(async () => (await engine(`/session/${id}`)).status).toBe(404)
+  await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
 
-    await sessionMenu(page, "Delete...")
-    await page
-      .getByRole("dialog")
-      .filter({ hasText: "Delete session" })
-      .getByRole("button", { name: "Delete session" })
-      .click()
-    await expect.poll(async () => (await engine(`/session/${id}`)).status).toBe(404)
-    await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
+  await openHome(page)
+  await expect(homeRows(page).first()).toBeVisible()
+  await expect(homeRows(page).filter({ hasText: "Draft a release checklist" })).toHaveCount(0)
+})
 
-    await openHome(page)
-    await expect(homeRows(page).first()).toBeVisible()
-    await expect(homeRows(page).filter({ hasText: "Draft a release checklist" })).toHaveCount(0)
-  })
+test("deleting a session whose reply is still coming leaves nothing asking for it", async ({ page, model }) => {
+  await model.queue({ text: "Too late to matter.", hold: 4_000 })
+  await openProject(page)
+  await newSession(page)
+  await sendPrompt(page, "Take your time over this one")
+  const id = await openSessionID(page)
+  const directory = encodeURIComponent((await sessionInfo(id)).directory)
+  const running = async () =>
+    id in (await engine<Record<string, unknown>>(`/session/status?directory=${directory}`)).body
+  await expect.poll(running).toBe(true)
+
+  await sessionMenu(page, "Delete...")
+  await page
+    .getByRole("dialog")
+    .filter({ hasText: "Delete session" })
+    .getByRole("button", { name: "Delete session" })
+    .click()
+  await expect.poll(async () => (await engine(`/session/${id}`)).status).toBe(404)
+  await expect(page).not.toHaveURL(new RegExp(`/session/${id}`))
+
+  // The turn ends after the delete, and the engine says so; the app must not read the session again for it.
+  await expect.poll(running).toBe(false)
+  await expect(homeRows(page).filter({ hasText: "Take your time over this one" })).toHaveCount(0)
 })
 
 test("/new in a session's composer opens a fresh session, and both sessions keep their own turns", async ({

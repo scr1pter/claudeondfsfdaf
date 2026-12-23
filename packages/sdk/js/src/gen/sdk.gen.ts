@@ -2696,7 +2696,7 @@ export class Command extends HeyApiClient {
   /**
    * List commands
    *
-   * Get a list of all available commands in the Vector system.
+   * Get a list of all available commands in the Vector system. With a session ID, the owner also gets the prompts of the MCP servers added for that session alone.
    */
   public list<ThrowOnError extends boolean = false>(options?: Options<CommandListData, ThrowOnError>) {
     return (options?.client ?? this.client).get<CommandListResponses, CommandListErrors, ThrowOnError>({
@@ -3134,7 +3134,7 @@ export class Mcp extends HeyApiClient {
   /**
    * Add MCP server
    *
-   * Dynamically add a new Model Context Protocol (MCP) server to the system.
+   * Dynamically add a new Model Context Protocol (MCP) server to the system. With a session ID, the server is that root session's alone, its subagents included: it is never saved or listed, and ends when it is removed for the session or the engine stops.
    */
   public add<ThrowOnError extends boolean = false>(options?: Options<McpAddData, ThrowOnError>) {
     return (options?.client ?? this.client).post<McpAddResponses, McpAddErrors, ThrowOnError>({
@@ -3170,7 +3170,7 @@ export class Mcp extends HeyApiClient {
   /**
    * Remove MCP server
    *
-   * Disconnect and remove a dynamically added Model Context Protocol (MCP) server.
+   * Disconnect and remove a dynamically added Model Context Protocol (MCP) server. A server added for one session takes that session's ID.
    */
   public remove<ThrowOnError extends boolean = false>(options: Options<McpRemoveData, ThrowOnError>) {
     return (options.client ?? this.client).delete<McpRemoveResponses, McpRemoveErrors, ThrowOnError>({

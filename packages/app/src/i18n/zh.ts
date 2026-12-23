@@ -329,6 +329,8 @@ export const dict = {
   "mcp.signIn.steps":
     "Vector 已在你的浏览器中打开登录页面。批准后，浏览器会跳转到一个无法加载的页面，因为 Vector 的引擎运行在另一台计算机上。请从地址栏复制该页面的完整地址并粘贴到这里。",
   "mcp.signIn.field": "未能加载的页面地址",
+  "mcp.signIn.noBrowser": "Vector 无法打开浏览器。请在这台计算机上打开此链接以登录：{{url}}",
+  "mcp.signIn.open": "打开登录页面",
   "mcp.signIn.openAgain": "重新打开登录页面",
   "mcp.signIn.finish": "完成登录",
   "mcp.signIn.problem.invalid": "这不是网址。请粘贴浏览器地址栏中的完整地址。",

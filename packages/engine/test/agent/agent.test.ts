@@ -27,6 +27,7 @@ import { FSUtil } from "@vectordevai/core/fs-util"
 import { assertExternalDirectoryEffect } from "../../src/tool/external-directory"
 import { SessionID, MessageID } from "../../src/session/schema"
 import type { Tool } from "../../src/tool/tool"
+import { LLMRequestPrep } from "../../src/session/llm/request"
 
 const agentLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
   LayerNode.compile(
@@ -128,6 +129,22 @@ const expectDefaultAgentError = Effect.fn("AgentTest.expectDefaultAgentError")(f
 afterEach(async () => {
   await disposeAllInstances()
 })
+
+it.instance("an output schema adds StructuredOutput to every agent's tools and nothing else", () =>
+  Effect.gen(function* () {
+    const names = ["read", "grep", "bash", "edit", "write", "apply_patch", "task", "question", "StructuredOutput"]
+    const tools = Object.fromEntries(names.map((name) => [name, {}])) as never
+    const offered = (agent: Agent.Info, format?: object) =>
+      Object.keys(LLMRequestPrep.resolveTools({ tools, agent, user: { format } as never }))
+    for (const agent of yield* load((svc) => svc.list())) {
+      const before = offered(agent).filter((name) => name !== "StructuredOutput")
+      expect(offered(agent, { type: "json_schema", schema: {} })).toEqual([...before, "StructuredOutput"])
+      expect(offered(agent, { type: "text" })).toEqual(offered(agent))
+    }
+    const review = (yield* load((svc) => svc.get("review")))!
+    expect(offered(review)).toEqual(["read", "grep", "bash"])
+  }),
+)
 
 it.instance("returns default native agents when no config", () =>
   Effect.gen(function* () {

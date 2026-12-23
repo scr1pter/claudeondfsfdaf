@@ -15442,6 +15442,7 @@ export type CommandListData = {
   query?: {
     directory?: string
     workspace?: string
+    sessionID?: string
   }
   url: "/command"
 }
@@ -16356,6 +16357,7 @@ export type McpAddData = {
     secrets?: {
       [key: string]: string
     }
+    sessionID?: string
   }
   path?: never
   query?: {
@@ -16632,6 +16634,7 @@ export type McpRemoveData = {
   query?: {
     directory?: string
     workspace?: string
+    sessionID?: string
   }
   url: "/mcp/{name}"
 }
