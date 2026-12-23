@@ -25,7 +25,7 @@ type TestModel = {
   }
   limit: { context: number; output: number }
   variants: Record<string, unknown>
-  codium?: { manualOnly?: boolean; locked?: { plan: string; name: string }; auto?: unknown }
+  codium?: { role?: string; manualOnly?: boolean; locked?: { plan: string; name: string }; auto?: unknown }
 }
 
 const model = (id: string, input: Partial<TestModel> = {}): TestModel => ({
@@ -281,6 +281,45 @@ describe("task intelligence", () => {
     })
     // A manual-only model the person chose stays chosen for work that is not complex.
     expect(routeModelForTask({ difficulty: "simple", current: long, available: [long, sonnet] }).model).toBe(long)
+  })
+
+  test("complex work on Codium goes to the strongest model the plan names, whatever its name says", () => {
+    const entry = (id: string, codium: TestModel["codium"] = {}) =>
+      model(id, { provider: { id: "vector-plan" }, codium })
+    const deepseek = entry("deepseek/deepseek-v4.1-flash-1017", { role: "default" })
+    const haiku = entry("anthropic/claude-haiku-5.5")
+    const luna = entry("openai/gpt-6-luna", { role: "floor" })
+    const argon = entry("google/gemini-4-argon", { role: "ceiling" })
+    const pro = [deepseek, haiku, luna, argon]
+    for (const current of [deepseek, haiku, luna])
+      expect(routeModelForTask({ difficulty: "complex", current, available: pro })).toEqual({
+        model: argon,
+        routed: true,
+      })
+    // "gemini" is not a "mini": the strongest model stays chosen.
+    expect(routeModelForTask({ difficulty: "complex", current: argon, available: pro })).toEqual({
+      model: argon,
+      routed: false,
+    })
+    // On Plus the default is also the strongest and Gemini is chosen by name only: complex work stays where it is.
+    expect(
+      routeModelForTask({
+        difficulty: "complex",
+        current: deepseek,
+        available: [deepseek, haiku, luna, entry("google/gemini-4-argon", { manualOnly: true })],
+      }),
+    ).toEqual({ model: deepseek, routed: false })
+    // Off Codium the names still decide: a mini is light, Gemini is not.
+    const mini = model("gpt-5.6-mini")
+    const gemini = model("gemini-4-argon")
+    expect(routeModelForTask({ difficulty: "complex", current: model("acme/small"), available: [gemini] }).model).toBe(
+      gemini,
+    )
+    expect(routeModelForTask({ difficulty: "complex", current: gemini, available: [gemini, model("plain")] })).toEqual({
+      model: gemini,
+      routed: false,
+    })
+    expect(routeModelForTask({ difficulty: "complex", current: mini, available: [mini, gemini] }).routed).toBe(false)
   })
 
   test("an image on Codium never lands on Auto, a locked model or a manual-only lane", () => {

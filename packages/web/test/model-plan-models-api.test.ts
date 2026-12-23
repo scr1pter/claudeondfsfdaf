@@ -29,13 +29,14 @@ const environment: Record<string, string> = {
     [10, 50, 100, 200].map((price) => [`STRIPE_MODEL_PLAN_${price}_PRICE_ID`, `price_fixture${price}`]),
   ),
   // Made-up fixture allowances that keep the public usage multiples (5.5x, 12x and 25x Plus), which Codium's
-  // configuration requires; a markup alone scales by price and cannot.
+  // configuration requires; a markup alone scales by price and cannot. Plus's day (a quarter) fits every live model's one
+  // request but Gemini's.
   ...Object.fromEntries(
     [
-      [10, "4"],
-      [50, "22"],
-      [100, "48"],
-      [200, "100"],
+      [10, "8"],
+      [50, "44"],
+      [100, "96"],
+      [200, "200"],
     ].map(([price, credits]) => [`MODEL_PLAN_${price}_CREDITS_USD`, credits]),
   ),
 }
@@ -228,14 +229,19 @@ test("old clients get only usable models in the four-field shape, Plus's set wit
     status: 200,
     body: {
       enabled: true,
-      models: configuredPlanModels().map((model) => ({
-        id: model.id,
-        name: model.name,
-        contextLength: model.contextLength,
-        maxOutputTokens: model.maxOutputTokens,
-      })),
+      // Without Gemini, whose one request is more than Plus's day: these clients would pick it by themselves.
+      models: configuredPlanModels()
+        .slice(0, 3)
+        .map((model) => ({
+          id: model.id,
+          name: model.name,
+          contextLength: model.contextLength,
+          maxOutputTokens: model.maxOutputTokens,
+        })),
     },
   })
+  service({}, { models: tiered(), qualify: everything })
+  expect(ids((await models(undefined, false)).body)).toEqual([DEEPSEEK, HAIKU, LUNA, TERRA, GROK])
   // A Pro catalog with manual-only variants: an old client cannot keep those out of helpers and routing.
   service({ plan: "vector-50" }, { models: tiered(), qualify: everything })
   const pro = (await models(undefined, false)).body
@@ -248,7 +254,10 @@ test("Auto, judges and review keep only served models: with Sol staged, Max's ce
   const { body } = await models()
   expect(find(body, "vector/codium-auto")?.auto).toEqual({ floor: LUNA, default: DEEPSEEK, ceiling: DEEPSEEK })
   expect(ids(body).some((id) => STAGED_SOL.includes(id))).toBe(false)
-  // On Max, Sol judges Anthropic's models: those pairs go and Sonnet's stay. The review keeps its served members.
+  // On Max, Sol judges Anthropic's models: those pairs go, as do Sonnet's for Sol itself. The review keeps its served
+  // members.
+  expect(Object.keys(body.judges)).toHaveLength(9)
+  expect(Object.keys(body.judges).filter((id) => STAGED_SOL.includes(id))).toEqual([])
   expect(new Set(Object.values(body.judges))).toEqual(new Set(["anthropic/claude-sonnet-5.5"]))
   expect(Object.keys(body.judges).some((id) => id.startsWith("anthropic/"))).toBe(false)
   expect(body.review).toEqual({ triage: DEEPSEEK, panelJudge: "anthropic/claude-sonnet-5.5" })
@@ -294,6 +303,20 @@ test("Auto, judges and review keep only served models: with Sol staged, Max's ce
   expect(ids((await models()).body)).not.toContain("vector/codium-auto")
 })
 
+test("a model whose one request is more than the plan's day is chosen by name only, on that plan alone", async () => {
+  service({ plan: "vector-10" }, { qualify: everything })
+  const plus = (await models()).body
+  expect(find(plus, ARGON)).toMatchObject({ manualOnly: true })
+  expect(find(plus, ARGON)?.locked).toBeUndefined()
+  // What fits the day stays Vector's to choose, and Auto never needed Gemini on Plus.
+  for (const id of [DEEPSEEK, HAIKU, LUNA]) expect(find(plus, id)?.manualOnly).toBeUndefined()
+  expect(find(plus, "vector/codium-auto")?.auto).toEqual({ floor: LUNA, default: DEEPSEEK, ceiling: DEEPSEEK })
+  for (const plan of ["vector-50", "vector-100", "vector-200"] as const) {
+    service({ plan }, { qualify: everything })
+    expect(find((await models()).body, ARGON)?.manualOnly).toBeUndefined()
+  }
+})
+
 test("a preview opens a model to Ultra only, and says so on every other plan", async () => {
   const until = Date.now() + 7 * 86_400_000
   const preview: ModelPlanModel = { ...tiered()[0]!, id: "fixture/preview", previewUntil: until }
@@ -325,15 +348,27 @@ test("models-off hides a model and every variant routed to it; the codium switch
 })
 
 test("a paused plan keeps its catalog; a plan that ended lists Plus's set with no plan", async () => {
-  service({ plan: "vector-100", state: "paused" }, { qualify: everything })
+  service({ plan: "vector-100", state: "paused" }, { models: tiered(), qualify: everything })
   const paused = (await models()).body
   expect(paused.plan).toBe("vector-100")
-  expect(paused.models.filter((model: Entry) => model.locked)).toEqual([])
-  service({ plan: "vector-100", state: "none" }, { qualify: everything })
+  expect(paused.models.filter((model: Entry) => model.locked).map((model: Entry) => model.id)).toEqual([
+    "openai/gpt-6.1-sol:deepest",
+  ])
+  service({ plan: "vector-100", state: "none" }, { models: tiered(), qualify: everything })
   const none = (await models()).body
   expect(none.plan).toBeNull()
   expect(none.limits).toEqual({ inFlight: 3 })
-  expect(ids(none)).toEqual([DEEPSEEK, "vector/codium-auto", HAIKU, LUNA, ARGON])
+  expect(none.models.filter((model: Entry) => !model.locked).map((model: Entry) => model.id)).toEqual([
+    DEEPSEEK,
+    "vector/codium-auto",
+    HAIKU,
+    LUNA,
+    TERRA,
+    GROK,
+    ARGON,
+  ])
+  for (const id of [SOL, "anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.5"])
+    expect(find(none, id)).toMatchObject({ locked: { plan: "vector-100", name: "Max" } })
 })
 
 test("no amount leaves the server: the only numbers are public catalog figures, caps and timestamps (P1)", async () => {

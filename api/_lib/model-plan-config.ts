@@ -74,6 +74,19 @@ export function modelPlanAttempts(plan?: CodiumPlan.PlanId) {
   return plan === undefined || CodiumPlan.rank(plan) >= 3 ? 2 : 1
 }
 
+/**
+ * Whether one request to `model` sets aside more than `plan` allows in a whole day, so that none can ever start there.
+ * The plan's own allowance decides, without an account's carry. False while the allowance is not configured or the
+ * model has no captured price: neither can be served.
+ */
+export function exceedsPlanDay(model: ModelPlanModel, plan: CodiumPlan.PlanId) {
+  const share = ENTITLEMENTS[plan].dailyShare
+  const credits = modelPlans().find((item) => item.id === plan)?.credits ?? 0
+  const attemptMicro = capturedReservationMicro(model)
+  if (share === null || credits <= 0 || attemptMicro === undefined) return false
+  return attemptMicro * modelPlanAttempts(plan) > Math.floor(Math.round(credits * 1_000_000) * share)
+}
+
 /** The reservation in dollars, for status's read-only "empty" figure. */
 export function modelPlanRequestCredits(model: ModelPlanModel, plan?: CodiumPlan.PlanId) {
   return modelPlanReservation(model, plan).requiredMicro / 1_000_000

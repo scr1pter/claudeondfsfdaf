@@ -10,7 +10,7 @@ import {
   verifiedGatewayModel,
   type ModelPlanCatalogOptions,
 } from "./model-plan-catalog-policy.js"
-import { modelPlansEnabled, requireModelPlans } from "./model-plan-config.js"
+import { exceedsPlanDay, modelPlansEnabled, requireModelPlans } from "./model-plan-config.js"
 import { ApiError, handleApiError, json, requireMethod, type ApiRequest, type ApiResponse } from "./http.js"
 import { CodiumModelSelection } from "../../packages/core/src/codium-model-selection.js"
 
@@ -100,8 +100,10 @@ function planCatalog(
   const listed = served.flatMap((model) => {
     const view = planView(model, plan, options.qualify ?? verifiedGatewayModel, now)
     if (!view.served) return []
+    // A model whose single request is more than the plan's day would refuse every time, so Vector never picks it there.
+    const manualOnly = model.manualOnly || (view.access && exceedsPlanDay(view.effective, plan))
     const role =
-      !view.access || model.manualOnly
+      !view.access || manualOnly
         ? undefined
         : model.id === roles.default
           ? ("default" as const)
@@ -121,7 +123,7 @@ function planCatalog(
         // A public price ratio (DeepSeek = 1), rounded to two decimal places.
         weight: Math.round((model.weight ?? (model.inputPrice + model.outputPrice) / 1.5) * 100) / 100,
         role,
-        manualOnly: model.manualOnly || undefined,
+        manualOnly: manualOnly || undefined,
         locked: view.access
           ? undefined
           : { plan: view.lock, name: CodiumPlan.name(view.lock) ?? view.lock, previewUntil: view.preview },

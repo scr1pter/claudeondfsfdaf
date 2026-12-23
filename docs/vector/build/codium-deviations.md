@@ -7483,3 +7483,13 @@ After merging main with #78, `codium-run-headroom` sends `tightenBudget: true` w
 prompt and live message. This supersedes the 21 Nov consequence above: the fence keeps stricter engine and research
 caps. Own-key arming, unreserved Codium headroom, the one-cent floor and all flags remain unchanged. Verification
 and the red-before/green-after regressions are in `v2-p0/codium-run-headroom.md`.
+
+## 23 Dec 2026: the pricing page's model lists
+
+- **Lists and roles follow the page** (`codium-tiers-v3-changes.md` §9): Kimi out; Terra, Grok and Gemini on every plan;
+  Sol, Astra, Fable, Opus and Sonnet from Max. Pro's ceiling, review and judges use Gemini, Terra and Haiku. A test fails
+  when the page and the catalog differ. No route is accepted, so nothing is served by it.
+- **A model that never fits a plan's day is not Vector's to choose there.** `/models` marks it manual-only for that plan,
+  and chat answers 403 `MODEL_PLAN_UPGRADE_REQUIRED` instead of a daily limit that tomorrow would repeat.
+- **The app's routing reads Codium's roles.** Complex work goes to the plan's ceiling model; Kimi's name was what marked
+  a strong model before. "gemini" no longer counts as "mini" there.

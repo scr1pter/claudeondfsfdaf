@@ -93,13 +93,19 @@ The owner, 23 Dec, for the page: "make sure the first two plans get Terra, DeepS
 
 **Open for the owner: the daily allowance is too small for some of these models.** Before a request starts, the gateway sets aside the model's whole native window at its highest price (A17), once per possible attempt: one on Plus and Pro, two on Max and Ultra. With the planned allowances and daily shares:
 
-| Model             | Set aside             | Day on the lowest plan that lists it | Result                                               |
-| ----------------- | --------------------- | ------------------------------------ | ---------------------------------------------------- |
-| Gemini 4 Argon    | 2.18 (captured)       | Plus: 1.50                           | refused on Plus, fine on Pro                         |
-| GPT-6.1 Terra     | about 2.96            | Plus: 1.50                           | refused on Plus, fine on Pro                         |
-| Grok 4.7          | about 2.31            | Plus: 1.50                           | refused on Plus, fine on Pro                         |
-| GPT-6 Astra       | about 55 to 60        | Max: 28.80                           | refused on Max, fine on Ultra                        |
-| Claude Fable 5.1  | about 27 to 29        | Max: 28.80                           | at the limit on Max: at most the day's first request |
-| Sol, Opus, Sonnet | about 11.7, 12.4, 5.9 | Max: 28.80                           | fine                                                 |
+| Model             | Set aside             | Day on the lowest plan that lists it | Result                                                             |
+| ----------------- | --------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| Gemini 4 Argon    | 2.18 (captured)       | Plus: 1.50                           | refused on Plus, fine on Pro                                       |
+| GPT-6.1 Terra     | about 2.96            | Plus: 1.50                           | refused on Plus, fine on Pro                                       |
+| Grok 4.7          | about 2.31            | Plus: 1.50                           | refused on Plus, fine on Pro                                       |
+| GPT-6 Astra       | about 55 to 60        | Max: 28.80                           | refused on Max; on Ultra only until about 60% of the month is used |
+| Claude Fable 5.1  | about 29.3            | Max: 28.80                           | refused on Max, fits on Ultra                                      |
+| Sol, Opus, Sonnet | about 11.8, 12.4, 5.9 | Max: 28.80                           | fine                                                               |
 
 Only Argon's figure comes from captured evidence; the others use the public list prices with 10% for regional endpoints. The choices are a higher daily share on Plus and Max, a smaller amount set aside per request, or moving those models up a plan (and changing the page). Until the owner chooses, the reservation and pool rules stay as they are.
+
+What the code does meanwhile (23 Dec): a model whose one request is more than the plan's day is chosen by name only on that plan, so swarms, routing and older clients never pick it there (`exceedsPlanDay`; Terra lost its own `manualOnly` in this change). A person who picks it gets `MODEL_PLAN_UPGRADE_REQUIRED` with the reason, not "Try again tomorrow". Even the largest allowance Plus may have (8, by the public usage multiples) gives a day of 2.00, so Gemini fits Plus only with a higher daily share or a smaller set-aside.
+
+One cloud-agent run also has a ceiling of a tenth of the month (7.20 on Max, 15.00 on Ultra), whatever the daily share. Sol, Sol Deep, Opus, Astra and Fable therefore do not fit in a run on Max, nor Astra and Fable on Ultra (see `codium-a17-context-decision.md`).
+
+**Two more things to know before sales.** On Pro, Argon judges every other lab's models and Terra judges only Argon's: switching Gemini off takes Second opinion off every plan's listing until it is back. And before Terra, Astra or Sol (30 minutes) or Fable, Opus or Sonnet (5 minutes) is served, the owner must approve wording for their explicit prompt caches on the privacy page, which today names only Haiku, Gemini and Luna.

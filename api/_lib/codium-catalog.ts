@@ -94,7 +94,8 @@ export const CODIUM_TIER_MODELS = [
     id: "openai/gpt-6.1-terra",
     name: "GPT-6.1 Terra",
     description: "Balanced reasoning for everyday coding and larger fixes.",
-    // Its one recorded ZDR endpoint is regional: cache writes at 1.375 and replies at 5.5.
+    // The 27 Oct notes record only the azure/eu tag and this 1.50 / 6 ceiling (codium-tiers-v3.md §1a). What that
+    // endpoint charges, cache writes included, is unverified until it is captured.
     inputPrice: 1.5,
     outputPrice: 6,
     providerOnly: ["azure/eu"],

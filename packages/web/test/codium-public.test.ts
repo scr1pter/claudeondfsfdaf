@@ -9,7 +9,7 @@ import { CodiumPlan } from "@vectordevai/schema/codium-plan"
 import type { ModelPlanModel } from "../../../api/_lib/model-plan-config"
 import { CODIUM_TIER_MODELS } from "../../../api/_lib/codium-catalog"
 import { reviewPanelServed, secondOpinionServed } from "../../../api/_lib/model-plan-models"
-import { codiumFakes, codiumTestEnvironment } from "./fixture/codium-fakes"
+import { codiumFakes, codiumTestEnvironment, FIXTURE_CREDITS, FIXTURE_PRICES } from "./fixture/codium-fakes"
 
 const all: PerkServices = Object.fromEntries(PERK_IDS.map((perk) => [perk, () => true]))
 // Everything the everywhere perk's readiness reads (EV-08), saved and restored around each case.
@@ -335,9 +335,19 @@ describe("A27 qualified public catalog", () => {
 // reach. Today no staged route is accepted, so neither is ready until A60 accepts the routes.
 describe("A35 Second opinion and review panel readiness", () => {
   const tiers = CODIUM_TIER_MODELS as unknown as ModelPlanModel[]
-  const TERRA = "openai/gpt-6.1-terra"
   const ARGON = "google/gemini-4-argon"
   const HAIKU = "anthropic/claude-haiku-5.5"
+
+  // Made-up allowances, twice the fixture's, whose Plus day fits one request to Haiku, its panel judge.
+  beforeEach(() => {
+    for (const price of FIXTURE_PRICES)
+      process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = String(Number(FIXTURE_CREDITS[price]) * 2)
+  })
+
+  test("not ready while a plan's day is too small for its panel judge", async () => {
+    for (const price of FIXTURE_PRICES) process.env[`MODEL_PLAN_${price}_CREDITS_USD`] = FIXTURE_CREDITS[price]
+    expect(await reviewPanelServed(codiumFakes().fetcher, { models: tiers, qualify: () => true })).toBe(false)
+  })
 
   test("ready only while every plan that includes them can reach its judges and its pair", async () => {
     const fakes = codiumFakes()
@@ -347,11 +357,12 @@ describe("A35 Second opinion and review panel readiness", () => {
     expect(await secondOpinionServed(fakes.fetcher, { models: tiers })).toBe(false)
     expect(await reviewPanelServed(fakes.fetcher, { models: tiers })).toBe(false)
 
-    // Pro's judges are Argon and Terra: with both switched off, Pro has no judge and Second opinion is not ready.
+    // On Pro, Argon judges every other lab's models and Terra judges only Argon's: with Argon off no pair is left, and
+    // Second opinion is not ready on any plan.
     const judgesOff = codiumFakes()
     await judgesOff.fetcher(process.env.KV_REST_API_URL!, {
       method: "POST",
-      body: JSON.stringify(["SADD", codiumKey("models-off"), TERRA, ARGON]),
+      body: JSON.stringify(["SADD", codiumKey("models-off"), ARGON]),
     })
     expect(await secondOpinionServed(judgesOff.fetcher, { models: tiers, qualify: () => true })).toBe(false)
     // Plus's and Pro's panel judge is Haiku: without it they have no three-lab panel.

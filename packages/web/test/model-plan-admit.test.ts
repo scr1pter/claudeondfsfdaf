@@ -530,13 +530,19 @@ describe.skipIf(!valkeyURL)("A17 actual admission/settlement Lua on Valkey", () 
         purposeShare: { brain: 0.01 },
         cloudAgents: { ...f.input.snapshot.caps.cloudAgents, runCeilingShare: 0.1 },
       })
-      await expect(
+      const brain = (requiredMicro: number) =>
         f.admit({
           purpose: "brain",
-          requiredMicro: 60_000,
+          requiredMicro,
           run: { id: "safe-run", deadline: f.now + 1000, ceilingShare: 1 },
-        }),
-      ).rejects.toMatchObject({ code: "MODEL_PLAN_DAILY_LIMIT" })
+        })
+      // More than the whole day (50,000) in one request: no later day fits it either, so the plan is named.
+      await expect(brain(60_000)).rejects.toMatchObject({ statusCode: 403, code: "MODEL_PLAN_UPGRADE_REQUIRED" })
+      await expect(brain(50_001)).rejects.toMatchObject({ statusCode: 403, code: "MODEL_PLAN_UPGRADE_REQUIRED" })
+      // Exactly a day's worth fits an untouched day, and here only what is already used stands in its way.
+      const used = await f.admit({ requiredMicro: 1 })
+      await expect(brain(50_000)).rejects.toMatchObject({ statusCode: 429, code: "MODEL_PLAN_DAILY_LIMIT" })
+      await settleModelPlan(used, { kind: "cancel" }, f.fetcher, f.now + 1)
       await f.snapshot({ dailyShare: null })
       await expect(
         f.admit({ requiredMicro: 110_000, run: { id: "safe-run", deadline: f.now + 1000, ceilingShare: 1 } }),

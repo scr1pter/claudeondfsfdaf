@@ -143,6 +143,14 @@ export async function admitModelPlan(
   if (result === "ok") return admission
   if (result === "monthly") throw monthlyShortfall()
   if (result === "stale") throw modelSpendStale()
+  // More than the whole day in one request: tomorrow refuses it too, so the answer names the plan, not the day.
+  const day = input.snapshot.caps.dailyShare
+  if (result === "daily" && day !== null && input.requiredMicro > Math.floor(input.funding.totalMicro * day))
+    throw new ApiError(
+      403,
+      "MODEL_PLAN_UPGRADE_REQUIRED",
+      "One request to this model needs more than your Codium plan allows in a day. Choose another model or a larger plan.",
+    )
   if (typeof result === "string" && result in REFUSALS) {
     const refusal = REFUSALS[result as keyof typeof REFUSALS]
     throw new ApiError(refusal.status, refusal.code, refusal.message, {

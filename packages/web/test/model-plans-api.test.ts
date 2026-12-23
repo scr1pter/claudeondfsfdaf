@@ -2165,6 +2165,22 @@ describe("A17 admission and chat", () => {
     expect(chats()).toHaveLength(2)
   })
 
+  test("a request larger than a whole day names the plan, never tomorrow", async () => {
+    await subscribed()
+    // Plus: a quarter of 5 a day is 1.25 allowed. One request reserves 1.310720 of it, so no day could ever fit it.
+    state.gatewayModels = [priced("fixture/huge", 159)]
+    const refused = await chat({ model: "fixture/huge", messages: [{ role: "user", content: "fixture" }] })
+    expect(refused.status).toBe(403)
+    expect(refused.headers.get("retry-after")).toBeNull()
+    const payload = await refused.json()
+    expect(payload).toMatchObject({ error: { code: "MODEL_PLAN_UPGRADE_REQUIRED" } })
+    expect(payload.error.message).toBe(
+      "One request to this model needs more than your Codium plan allows in a day. Choose another model or a larger plan.",
+    )
+    privateFree(payload)
+    expect(chats()).toHaveLength(0)
+  })
+
   test("status's today counts what ADMIT counts: a live pool hold that leaves no room is reached, one micro less is not", async () => {
     await subscribed()
     // Plus: a quarter of 5 a day is 1.25 allowed; the fixture model reserves 0.012288 an attempt, one attempt on Plus.

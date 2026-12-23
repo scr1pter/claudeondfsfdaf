@@ -134,11 +134,15 @@ const UNFINISHED = new Set(["length", "tool-calls", "unknown", "error", "content
 function qualityScore(model: RoutableModel) {
   const label = `${model.id} ${model.name} ${model.family ?? ""}`.toLowerCase()
   const context = Math.max(1, model.limit?.context ?? 1)
+  // Codium's list says which of the plan's models is its strongest ("ceiling") and which its smallest ("floor"); every
+  // other model is known by its name.
   const frontier =
+    model.codium?.role === "ceiling" ||
     /(?:opus|gpt[- ]?5[.-]?[5-9]|o[3-9](?:\b|-)|gemini.*pro|sonnet.*4|kimi.*k[23]|qwen.*coder.*(?:max|plus)|codestral)/.test(
       label,
     )
-  const lightweight = /(?:nano|mini|flash|haiku|lite|small|free|\b[1-9]b\b)/.test(label)
+  const lightweight =
+    model.codium?.role === "floor" || /(?:nano|(?<!ge)mini|flash|haiku|lite|small|free|\b[1-9]b\b)/.test(label)
   return (
     (model.capabilities?.reasoning ? 26 : 0) +
     (model.capabilities?.toolcall ? 18 : -40) +

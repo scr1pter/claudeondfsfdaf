@@ -26,6 +26,25 @@ test("real active models are open on every plan without activating the sixteen c
   }
 })
 
+test("a model added to the live catalog keeps its own plan floor", () => {
+  // Every live model is open on every plan today, so only an added one shows the raise.
+  process.env.MODEL_PLAN_MODELS_JSON = JSON.stringify([
+    {
+      id: "anthropic/claude-sonnet-5.5",
+      name: "Claude Sonnet 5.5",
+      contextLength: 200000,
+      maxOutputTokens: 16384,
+      inputPrice: 2.75,
+      outputPrice: 11,
+    },
+  ])
+  const [sonnet] = gatewayPlanModels()
+  expect(sonnet!.minPlan).toBe("vector-100")
+  expect(modelAccess(sonnet!, "vector-10")).toBe(false)
+  expect(modelAccess(sonnet!, "vector-50")).toBe(false)
+  expect(modelAccess(sonnet!, "vector-100")).toBe(true)
+})
+
 test("unverified staged routes and altered runtime routing policies never acquire qualification from an ID", () => {
   expect(
     configuredPlanModels({ tiered: true })
