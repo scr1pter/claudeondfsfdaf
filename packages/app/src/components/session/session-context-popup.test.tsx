@@ -195,6 +195,18 @@ describe("the context card", () => {
     expect(view.row("Memory")).toBeUndefined()
   })
 
+  test("two rules files of one name each keep their own size", () => {
+    const items = [
+      { name: "RULES.md", tokens: 800 },
+      { name: "AGENTS.md", tokens: 500 },
+      { name: "RULES.md", tokens: 200 },
+    ]
+    const view = render({ info: { ...info, groups: [{ key: "rules", tokens: 1_500, items }] } })
+    const names = [...view.host.querySelectorAll('ul[aria-label="Rules files"] > li')].map((item) => item.textContent)
+    expect(names.toSorted()).toEqual(["AGENTS.md500", "RULES.md200", "RULES.md800"])
+    expect(view.row("Rules files").textContent).toBe("Rules files3")
+  })
+
   test("a server is turned off in its row, and turning it off can be undone", () => {
     const view = render()
     view.row("MCP tools").click()
@@ -372,10 +384,25 @@ describe("the context pop-up", () => {
     expect(document.activeElement === view.elsewhere).toBe(true)
   })
 
+  test("trying again keeps the focus in it while the button goes away", async () => {
+    const view = await open({ info: undefined, failed: true })
+    const retry = button(view.dialog()!, "Try again")!
+    retry.focus()
+    retry.click()
+    expect(view.calls).toEqual(["retry"])
+    view.setProps({ failed: false })
+    view.setProps({ info })
+    await settle()
+    expect(view.dialog()!.textContent).toContain("20% used")
+    expect(document.activeElement === view.dialog()).toBe(true)
+    await press("Escape")
+    expect(document.activeElement === view.ring).toBe(true)
+  })
+
   test("the choice of where auto-compact runs opens over it, and choosing keeps it open", async () => {
     const chosen: (number | undefined)[] = []
     const view = await open({
-      limit: { blocked: false, saving: false, onChange: (limit) => chosen.push(limit) },
+      limit: { blocked: false, onChange: (limit) => chosen.push(limit) },
     })
     const choice = view.dialog()!.querySelector<HTMLElement>('[data-component="select-v2"]')!
     expect(choice.textContent).toBe("Default (180K)")
@@ -402,7 +429,7 @@ describe("the context pop-up", () => {
     expect(chosen).toEqual([64_000])
     expect(popup.opened()).toBe(true)
     // While something runs the choice waits, and says so.
-    view.setProps("limit", { blocked: true, saving: false, onChange: () => {} })
+    view.setProps("limit", { blocked: true, onChange: () => {} })
     expect(view.dialog()!.textContent).toContain("You can change it when nothing is running.")
   })
 })

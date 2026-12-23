@@ -80,7 +80,19 @@ function Body() {
     },
   }))
 
+  const projectLimit = () => sync().data.config.compaction?.max_context
+  const globalLimit = () => serverSync().globalConfig()?.compaction?.max_context
+  // Set by a save until the engine has read the project's settings again: they are behind the global ones in between.
   const [saving, setSaving] = createSignal(false)
+  createEffect(
+    on(
+      [projectLimit, globalLimit],
+      () => {
+        if (projectLimit() === globalLimit()) setSaving(false)
+      },
+      { defer: true },
+    ),
+  )
   const limit = () => {
     const info = context.info()
     // A Codium session shows shares only, and this choice is a number of tokens.
@@ -89,27 +101,26 @@ function Body() {
     const config = serverSync().globalConfig()
     if (!config || config.locked?.includes("compaction")) return undefined
     // The project's own setting wins over the one this saves.
-    if (sync().data.config.compaction?.max_context !== config.compaction?.max_context) return undefined
+    if (projectLimit() !== globalLimit() && !saving()) return undefined
     return {
       // Saving reloads the engine, which would stop them.
       blocked: Object.values(serverSync().session.data.session_status).some(
         (status) => status !== undefined && status.type !== "idle",
       ),
-      saving: saving(),
       onChange: (value: number | undefined) => {
         setSaving(true)
         void serverSync()
           .updateConfig(
             value === undefined ? { reset: "compaction.max_context" } : { compaction: { max_context: value } },
           )
-          .catch((error: unknown) =>
+          .catch((error: unknown) => {
+            setSaving(false)
             showToast({
               variant: "error",
               title: language.t("context.parts.limitFailed"),
               description: formatServerError(error, language.t),
-            }),
-          )
-          .finally(() => setSaving(false))
+            })
+          })
       },
     }
   }

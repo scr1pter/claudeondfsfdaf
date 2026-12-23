@@ -2,7 +2,18 @@ import type { McpStatus, SessionContext } from "@vectordevai/sdk/v2/client"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { SelectV2 } from "@vectordevai/ui/v2/select-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
-import { createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js"
+import {
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  Index,
+  Match,
+  onCleanup,
+  Show,
+  Switch,
+  type JSX,
+} from "solid-js"
 import { useLanguage } from "@/context/language"
 import { contextUsage } from "./session-context-metrics"
 import {
@@ -37,7 +48,7 @@ export type SessionContextCardProps = {
   switching: string | undefined
   onSwitch: (server: string) => void
   /** Where auto-compact runs; left out where the choice cannot be offered. */
-  limit?: { blocked: boolean; saving: boolean; onChange: (limit: number | undefined) => void }
+  limit?: { blocked: boolean; onChange: (limit: number | undefined) => void }
   /** Opens the session's ledger; left out where there is no room or no session for it. */
   onDetails?: () => void
 }
@@ -78,7 +89,15 @@ export function SessionContextCard(props: SessionContextCardProps) {
             <Used />
             <div class="vector-context-card-line" role="alert">
               <span>{language.t("context.parts.failed")}</span>
-              <ButtonV2 size="small" variant="neutral" onClick={() => props.onRetry()}>
+              <ButtonV2
+                size="small"
+                variant="neutral"
+                onClick={(event: MouseEvent & { currentTarget: HTMLElement }) => {
+                  // The button goes away while it is read again. The focus stays in the pop-up.
+                  event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true })
+                  props.onRetry()
+                }}
+              >
                 {language.t("context.parts.retry")}
               </ButtonV2>
             </div>
@@ -234,7 +253,7 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
                   current={choices().find((choice) => choice.value === props.info.compact.limit)}
                   value={(option) => String(option.value ?? "default")}
                   label={(option) => option.label}
-                  disabled={limit().blocked || limit().saving}
+                  disabled={limit().blocked}
                   onSelect={(option) => {
                     if (option && option.value !== props.info.compact.limit) limit().onChange(option.value)
                   }}
@@ -279,9 +298,10 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
                 <Show when={row(key)}>
                   {(item) => (
                     <Listed name={label(key)} count={(key === "mcp" ? item().tools : undefined) ?? item().items.length}>
-                      <For each={item().items.map((part) => part.name)}>
+                      {/* By name, so a server keeps its Undo when the numbers change. Two rules files may share one. */}
+                      <For each={[...new Set(item().items.map((part) => part.name))]}>
                         {(name) => (
-                          <Show when={item().items.find((part) => part.name === name)}>
+                          <Index each={item().items.filter((part) => part.name === name)}>
                             {(part) => (
                               <li class="vector-context-card-item">
                                 <span class="vector-context-card-name">
@@ -301,7 +321,7 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
                                 <span class="vector-context-card-tokens">{size(part().tokens)}</span>
                               </li>
                             )}
-                          </Show>
+                          </Index>
                         )}
                       </For>
                     </Listed>
