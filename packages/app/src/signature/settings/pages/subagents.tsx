@@ -1,13 +1,13 @@
 // Settings › Agents (U42A, the Settings-General board): General subagents, the specialists and their limits. The saved
 // values, the question before work stops and every save are today's (settings-v2/use-agent-switches.ts,
-// use-subagent-limits.ts, use-running-work.ts); this file draws them. Workflows, Playbooks, Connected tools and
-// Vectorscope have pages of their own and are one row each here.
+// use-subagent-limits.ts, use-workflow-form.ts, use-running-work.ts); this file draws them. A workflow's limits,
+// Playbooks, Connected tools and Vectorscope have pages of their own and are one row each here.
 import type { Config } from "@vectordevai/sdk/v2/client"
 import { GENERAL_SUBAGENT_ID, SUBAGENT_IDENTITIES } from "@vectordevai/session-ui/subagent-identity"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
-import { createEffect, createSignal, For, on, Show } from "solid-js"
+import { createSignal, For, Show } from "solid-js"
 import { LEGACY_FACTS, subagentFacts } from "@/components/settings-v2/subagent-facts"
 import { SUBAGENT_LIMIT_DEFAULTS, type SubagentLimitKey } from "@/components/settings-v2/subagent-limits"
 import { SPECIALIST_IDS } from "@/components/settings-v2/subagent-switches"
@@ -15,6 +15,7 @@ import { useAgentSwitches } from "@/components/settings-v2/use-agent-switches"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
 import { useSubagentLimits } from "@/components/settings-v2/use-subagent-limits"
 import { useVectorScopeAccess } from "@/components/settings-v2/use-vectorscope"
+import { useWorkflowForm } from "@/components/settings-v2/use-workflow-form"
 import { useServerSync } from "@/context/server-sync"
 import { useFrameContext } from "../../frame/frame-context"
 import type { VxsKey } from "../../i18n"
@@ -29,6 +30,7 @@ import {
   SettingsSwitch,
   type SettingsRowLabel,
 } from "../parts"
+import { keepFocusWhile } from "./give-focus-back"
 import { ConnectedToolsLink, SettingsLinkRow } from "./link-row"
 import { usePlanStatus } from "./plan-status"
 import { useStopWorkQuestion } from "./stop-work"
@@ -196,17 +198,7 @@ export default function SubagentsPage() {
           {(config) => (
             <>
               <Limits config={config()} confirm={switches.confirmSave} save={work.saveConfig} />
-              <SettingsSection
-                title="vxs.settings.agents.workflows"
-                description={ctx.t("vxs.settings.agents.workflows.text")}
-              >
-                <SettingsLinkRow
-                  glyph={<VxsIcon name="settings-agents" size={16} />}
-                  title={ctx.t("vxs.settings.agents.workflows.open")}
-                  description={ctx.t("vxs.settings.agents.workflows.open.text")}
-                  onOpen={() => ctx.bridge.open.settings("playbooks")}
-                />
-              </SettingsSection>
+              <Workflows config={config()} confirm={switches.confirmSave} save={work.saveConfig} />
             </>
           )}
         </Show>
@@ -304,15 +296,8 @@ function Limits(props: {
   const ctx = useFrameContext()
   const plan = usePlanStatus()
   const limits = useSubagentLimits(props)
+  keepFocusWhile(limits.saving)
   const [other, setOther] = createSignal<SubagentLimitKey>()
-  let from: Element | null = null
-  createEffect(
-    on(limits.saving, (saving) => {
-      // The menus are disabled while a limit saves, which drops the focus of the one in use.
-      if (saving) from = document.activeElement
-      if (!saving && document.activeElement === document.body && from instanceof HTMLElement) from.focus()
-    }),
-  )
   const [typed, setTyped] = createSignal("")
   const close = () => {
     limits.setError(undefined)
@@ -449,6 +434,61 @@ function Limits(props: {
       >
         {control("usd", ctx.t("vxs.settings.agents.own"))}
       </SettingsRow>
+    </SettingsSection>
+  )
+}
+
+/** The switch and the question before a run, as the Playbooks page has them too; its limits are only there. */
+function Workflows(props: {
+  config: Config
+  confirm: (title: string, apply: () => void) => void
+  save: (patch: Config) => Promise<void>
+}) {
+  const ctx = useFrameContext()
+  const form = useWorkflowForm(props)
+  keepFocusWhile(form.saving)
+  return (
+    <SettingsSection title="vxs.settings.agents.workflows" description={ctx.t("vxs.settings.agents.workflows.text")}>
+      <SettingsRow
+        title={ctx.t("vxs.settings.playbooks.switch")}
+        description={ctx.t("vxs.settings.playbooks.switch.text")}
+      >
+        {(row) => (
+          <SettingsSwitch {...row} checked={form.settings().enabled} disabled={form.saving()} onChange={form.toggle} />
+        )}
+      </SettingsRow>
+      <SettingsRow
+        title={
+          <span data-part="before" data-off={form.settings().enabled ? undefined : ""}>
+            {ctx.t("vxs.settings.playbooks.before")}
+          </span>
+        }
+        description={ctx.t("vxs.settings.playbooks.before.text")}
+      >
+        {(row) => (
+          <SettingsSelect
+            {...row}
+            value={form.settings().mode}
+            options={[
+              {
+                value: "ask" as const,
+                label: ctx.t("vxs.settings.agents.workflows.ask"),
+                note: ctx.t("vxs.settings.agents.limits.default"),
+              },
+              { value: "allow" as const, label: ctx.t("vxs.settings.agents.workflows.allow") },
+            ]}
+            menuWidth={220}
+            disabled={form.saving() || !form.settings().enabled}
+            onChange={form.pickMode}
+          />
+        )}
+      </SettingsRow>
+      <SettingsLinkRow
+        glyph={<VxsIcon name="settings-agents" size={16} />}
+        title={ctx.t("vxs.settings.agents.workflows.open")}
+        description={ctx.t("vxs.settings.agents.workflows.open.text")}
+        onOpen={() => ctx.bridge.open.settings("playbooks")}
+      />
     </SettingsSection>
   )
 }

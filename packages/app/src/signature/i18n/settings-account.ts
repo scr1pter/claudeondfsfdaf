@@ -6,6 +6,7 @@ export const settingsAccount = {
 
   "vxs.settings.account.profile": "Profile",
   "vxs.settings.account.checking": "Checking your Vector account…",
+  "vxs.settings.account.desktop": "Your Vector account is in the desktop app.",
   "vxs.settings.account.signedIn": "Signed in to Vector",
   "vxs.settings.account.founding": "Founding",
   "vxs.settings.account.signedOut": "Not signed in",
@@ -45,8 +46,7 @@ export const settingsAccount = {
   "vxs.settings.account.change": "Change plan",
   "vxs.settings.account.seePlans": "See plans",
   "vxs.settings.account.cancel": "Cancel plan",
-  "vxs.settings.account.cancel.title":
-    "Cancel your plan. It keeps working until the end of this billing period.",
+  "vxs.settings.account.cancel.title": "Cancel your plan. It keeps working until the end of this billing period.",
   "vxs.settings.account.manage": "Manage billing and invoices",
   "vxs.settings.account.manage.title": "Manage your subscription, card and invoices",
   "vxs.settings.account.refresh": "Refresh",

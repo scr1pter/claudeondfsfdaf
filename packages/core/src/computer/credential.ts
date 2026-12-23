@@ -21,17 +21,32 @@ export function card(value: string) {
   return sum % 10 === 0
 }
 
+// "Passport", "Tax ID" and the like, then what stands after them.
+const IDENTITY =
+  "\\b(?:ssn|social security|national id|id number|identification number|passport|tax id)\\s*(?:number\\s*)?[:=#]?\\s*"
+const TYPED_IDENTITY = new RegExp(`${IDENTITY}[a-z0-9][a-z0-9 -]{5,24}\\b`, "i")
+// On a screen those words are mostly labels ("Passport number", "Tax ID renewal"): there a number must follow, within
+// a few letters as document numbers have them, or with five digits anywhere.
+const SHOWN_IDENTITY = new RegExp(
+  `${IDENTITY}(?=[a-z]{0,5}[ -]?\\d|(?:[a-z -]*\\d){5})[a-z0-9][a-z0-9 -]{5,24}\\b`,
+  "i",
+)
+
 /** Recognizable credentials are refused without reproducing them in a result or log. */
 export function secret(text: string) {
+  return recognized(text, TYPED_IDENTITY)
+}
+
+/** The same for text that stands on a screen, where an ID's label alone is not an ID. Never use it before typing. */
+export function shown(text: string) {
+  return recognized(text, SHOWN_IDENTITY)
+}
+
+function recognized(text: string, identity: RegExp) {
   const normalized = text.normalize("NFKC")
   if ((normalized.match(/\d(?:[\s-]*\d)*/g) ?? []).some(cardInRun)) return true
   if (/\b\d{3}[- ]\d{2}[- ]\d{4}\b/.test(normalized)) return true
-  if (
-    /\b(?:ssn|social security|national id|id number|identification number|passport|tax id)\s*(?:number\s*)?[:=#]?\s*[a-z0-9][a-z0-9 -]{5,24}\b/i.test(
-      normalized,
-    )
-  )
-    return true
+  if (identity.test(normalized)) return true
   return /\b(?:sk-(?:proj-|ant-)?[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|AIza[a-z0-9_-]{30,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[a-z0-9-]{16,}|Bearer\s+[a-z0-9._-]{16,})\b|-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/i.test(
     normalized,
   )

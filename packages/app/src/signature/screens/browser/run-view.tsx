@@ -131,7 +131,7 @@ export function BrowserRunView(props: { browser: BrowserController }) {
       <Show when={pill()} keyed>
         {(shown) => (
           <div data-vxs-part="step-pill">
-            <div role="status" ref={setDrawn} data-tone={shown.tone}>
+            <div role="status" aria-live={shown.tone === "driving" ? "off" : undefined} ref={setDrawn} data-tone={shown.tone}>
               <span data-slot="glyph">
                 <Show when={shown.tone !== "waiting"} fallback={<NeedsGlyph />}>
                   <Show when={shown.tone === "driving"} fallback={<PausedGlyph />}>
