@@ -767,8 +767,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
       void dialog.show(() => <DialogSettings section="zdr" />)
     })
-  const useZdrModel = (model: { providerID: string; modelID: string }) =>
+  const zdrChosen = { at: -Infinity }
+  const useZdrModel = (model: { providerID: string; modelID: string }) => {
+    zdrChosen.at = performance.now()
     props.controls.model.selection.set({ providerID: model.providerID, modelID: model.modelID })
+  }
   const zdrSend = () => {
     const status = zdr.status()
     if (!status) return undefined
@@ -1446,6 +1449,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   // Signature: a typed "/command" does what picking its row does, and never reaches the model as plain words.
   const submitDraft = (event: Event, options?: { alternate?: boolean }) => {
     if (!signature()) return sendDraft(event, options)
+    // "Use {model}" frees Send, and the box takes the focus and the card's place: the second half of a double press or
+    // a double click on it must not send the draft.
+    if (!send.stopping() && performance.now() - zdrChosen.at < 500) return event.preventDefault()
     const sent = slashSend({
       text: delegationPromptText(),
       mode: store.mode,

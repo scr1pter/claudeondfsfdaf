@@ -31,10 +31,12 @@ export function SignatureZdrCard(props: {
       <div data-slot="body">
         <span data-slot="text">{props.message}</span>
         <div data-slot="actions">
-          <For each={props.ready.slice(0, 3)}>
+          <For each={props.ready}>
             {(model) => (
               <VxsButton size={24} data-action="zdr-use-model" onClick={() => props.onUse(model)}>
-                <span data-slot="label">{language.t("vxs.composer.zdr.use", { name: model.name })}</span>
+                <span data-slot="label" title={model.name}>
+                  {language.t("vxs.composer.zdr.use", { name: model.name })}
+                </span>
               </VxsButton>
             )}
           </For>

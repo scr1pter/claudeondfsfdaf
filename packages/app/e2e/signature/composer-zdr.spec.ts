@@ -200,6 +200,8 @@ test("the card says why, offers three Ready models at most, and the one chosen i
   await expect(card).toHaveCount(0)
   await expect(page.locator('[data-action="prompt-model"]')).toHaveAccessibleName("Model: Claude Haiku 5.5")
   await expect(send).toBeEnabled()
+  // For half a second after the choice a click counts as the second half of a double click (its own test is below).
+  await page.waitForTimeout(600)
   await send.click()
   await expect.poll(() => sent.length).toBe(1)
   expect(sent[0]).toContain("claude-haiku-5-5")
@@ -232,6 +234,7 @@ test("the card works from the keyboard, and choosing a model puts the focus back
   await page.keyboard.press("Escape")
   await expect(page.locator('[data-component="settings-zdr"]')).toHaveCount(0)
 
+  // Closing the dialog gives the focus back to nothing, in both looks (not from this card), so it is set again here.
   await settings.focus()
   await page.keyboard.press("Shift+Tab")
   await expect(use).toBeFocused()
@@ -241,6 +244,37 @@ test("the card works from the keyboard, and choosing a model puts the focus back
   await page.keyboard.type(" dates")
   await expect(editor).toHaveText("Check the evidence dates")
 })
+
+for (const second of ["press", "click"])
+  test(`a double ${second} on a model does not send the draft`, async ({ page }) => {
+    await open(page, { signature: true, status: held })
+    const card = page.locator('[data-vxs-composer="zdr"]')
+    const use = card.getByRole("button", { name: "Use Claude Haiku 5.5" })
+    const editor = page.locator('[data-component="prompt-input"]')
+    const send = page.locator('[data-action="prompt-submit"]')
+    const sent = sends(page)
+    await editor.click()
+    await page.keyboard.type("Not finished")
+    await use.focus()
+    if (second === "press") {
+      await page.keyboard.press("Enter")
+      await page.keyboard.press("Enter")
+    }
+    // Send may stand where the button was by the second click. Both in the page, so that a slow test stays a fast hand.
+    if (second === "click")
+      await use.evaluate(async (button: HTMLElement) => {
+        button.click()
+        const send = document.querySelector<HTMLButtonElement>('[data-action="prompt-submit"]')
+        while (send?.disabled) await new Promise((resolve) => setTimeout(resolve, 5))
+        send?.click()
+      })
+    await expect(card).toHaveCount(0)
+    await page.waitForTimeout(700)
+    expect(sent).toEqual([])
+    await expect(editor).toHaveText("Not finished")
+    await send.click()
+    await expect.poll(() => sent.length).toBe(1)
+  })
 
 test("the card fits a narrow window", async ({ page }) => {
   await open(page, { signature: true, status: many, width: 700 })
