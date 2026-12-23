@@ -2,7 +2,7 @@
 // answers /find/file as the engine does: paths that contain what was typed. Fakes only.
 
 import type { Route } from "@playwright/test"
-import { projects, minutes, type Scenario, type ScenarioOptions } from "./base"
+import { minutes, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
 import commandsScenario from "./commands"
 
 export const FILES = [
@@ -45,6 +45,10 @@ export default function scenario(options: Options = {}): Scenario {
     version: "dev",
     time: { created: minutes(ago), updated: minutes(ago), ...rest },
   })
+  // The board's times: this one ended two hours ago.
+  const listed = (inner.mock.sessions as { id: string; time: object }[]).map((row) =>
+    row.id === WARN_ID ? { ...row, time: { created: minutes(150), updated: minutes(120) } } : row,
+  )
   const extra = [
     session("ses_default_model", "Pick a default model for subagents", second, 3 * 24 * 60),
     session("ses_rename_tabs", "Rename review panel tabs", projects[0]!, 21 * 24 * 60, { archived: minutes(60) }),
@@ -53,6 +57,7 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
+      sessions: listed,
       fileContent: (path: string) => ({ type: "text", content: `// ${path}\n` }),
       // The top of the repository: the palette's file list while nothing is typed.
       fileList: (path?: string) =>
@@ -75,7 +80,7 @@ export default function scenario(options: Options = {}): Scenario {
         if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
         return json(route, FILES.filter((path) => path.toLowerCase().includes(query.toLowerCase())))
       })
-      const rows = [...inner.mock.sessions, ...extra] as { directory?: string; parentID?: string }[]
+      const rows = [...listed, ...extra] as { directory?: string; parentID?: string }[]
       await page.route(/\/session(?:\?|$)/, (route) => {
         if (!data(route)) return route.fallback()
         const directory = new URL(route.request().url()).searchParams.get("directory")

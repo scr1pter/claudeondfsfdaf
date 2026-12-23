@@ -18,6 +18,12 @@ const open: Action[] = [
   { do: "press", key: "Meta+k" },
   { do: "wait", selector: FIELD },
 ]
+// The board's three recent files, opened from the palette as a person does. The open one stands first.
+const recent = ["ai-review", "model-evidence.ts", "review.render"].flatMap((text): Action[] => [
+  ...open,
+  { do: "type", selector: FIELD, text },
+  { do: "click", selector: '[data-vxs-screen="palette"] [data-kind="file"]' },
+])
 const states: BoardStates = {
   board: "Search",
   viewport: { width: 1520, height: 900 },
@@ -37,7 +43,7 @@ const states: BoardStates = {
           { do: "wait", selector: '[data-vxs-screen="palette"] [data-kind="file"]' },
         ],
       },
-      empty: { actions: open },
+      empty: { actions: [...recent, ...open] },
     },
     scope: {
       all: {},

@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test"
 import { installScenario } from "../tools/signature-scenarios/base"
 import artifactsScenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, STACK_ID } from "../tools/signature-scenarios/artifacts"
 import scenario from "../tools/signature-scenarios/search"
+import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
 type Options = NonNullable<Parameters<typeof scenario>[0]>
@@ -12,13 +13,13 @@ type Options = NonNullable<Parameters<typeof scenario>[0]>
 async function open(
   page: Page,
   options: Options = {},
-  seed: { on?: boolean; path?: string; settings?: Record<string, unknown>; width?: number } = {},
+  seed: { on?: boolean; path?: string; settings?: Record<string, unknown>; width?: number; storage?: Record<string, string> } = {},
 ) {
   const setup = scenario(options)
   await page.setViewportSize({ width: seed.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { on: seed.on, settings: seed.settings, storage: setup.storage })
+  await seedSignature(page, { on: seed.on, settings: seed.settings, storage: { ...setup.storage, ...seed.storage } })
   await page.goto(seed.path ?? setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -191,6 +192,16 @@ test("it stays inside a narrow window", async ({ page }) => {
   const wide = await palette(page).locator('[data-slot="results"]').evaluate((list) => list.scrollWidth - list.clientWidth)
   expect(wide).toBeLessThanOrEqual(0)
 })
+
+for (const width of [228, 460])
+  test(`with the sidebar at ${width} it stands in the middle of the stage`, async ({ page }) => {
+    await open(page, {}, { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width }) } })
+    await search(page, "model")
+    await expect(group(page, "Files").getByRole("option").first()).toBeVisible()
+    const box = (await palette(page).boundingBox())!
+    expect(box.width).toBe(640)
+    expect(Math.abs(box.x + box.width / 2 - (width + (1520 - width) / 2))).toBeLessThanOrEqual(1)
+  })
 
 test("with the switch off, ⌘K opens today's search", async ({ page }) => {
   await open(page, {}, { on: false })
