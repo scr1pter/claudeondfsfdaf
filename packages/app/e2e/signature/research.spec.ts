@@ -418,6 +418,25 @@ test.describe("the report", () => {
     await expect(page.getByRole("menuitem", { name: "Keep in brain" })).toHaveCount(0)
   })
 
+  test("Keep this format remembers it as a preference", async ({ page }) => {
+    const kept: unknown[] = []
+    await open(page, { phase: "report", plan: { format: "table" } })
+    await page.route(/\/memory(?:\?|$)/, (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback()
+      if (route.request().method() === "POST") kept.push(route.request().postDataJSON())
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        body: JSON.stringify({ entries: [] }),
+      })
+    })
+    await card(page).getByRole("button", { name: "Export" }).click()
+    await page.getByRole("menuitem", { name: "Keep this format" }).click()
+    await expect.poll(() => kept).toHaveLength(1)
+    expect(kept[0]).toMatchObject({ kind: "preference", scope: "personal", text: expect.stringContaining("table") })
+  })
+
   test("a source opens its page in the browser", async ({ page }) => {
     await open(page, { phase: "report" })
     await openSources(page)
