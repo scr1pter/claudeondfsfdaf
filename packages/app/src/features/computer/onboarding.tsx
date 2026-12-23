@@ -9,6 +9,8 @@ import { useLanguage } from "@/context/language"
 import { ComputerOnboarding } from "./onboarding-model"
 import { createComputerOnboarding } from "./onboarding-controller"
 import { ComputerInputSetup } from "./input-setup"
+import { readSignatureMirror } from "@/signature/flag"
+import { showHandsSetup } from "@/signature/screens/commands/hands-setup"
 
 export type ComputerOnboardingOptions = {
   computer: Computer.ComputerPlatform
@@ -18,6 +20,7 @@ export type ComputerOnboardingOptions = {
 
 /** Use this opener so close-start cancels pending work before the shared dialog's exit animation finishes. */
 export function showComputerOnboarding(dialog: ReturnType<typeof useDialog>, options: ComputerOnboardingOptions) {
+  if (readSignatureMirror()) return showHandsSetup(dialog, options)
   const controller = createComputerOnboarding(options.computer)
   return dialog.show(() => <ComputerOnboardingDialog {...options} controller={controller} />, controller.dispose)
 }

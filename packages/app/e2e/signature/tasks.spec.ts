@@ -152,8 +152,8 @@ test("flag on: Allow once waits, then answers this app ask once", async ({ page 
     return route.fulfill({ status: 200, contentType: "application/json", body: "true" })
   })
   const allow = pane.getByRole("button", { name: "Allow once" })
-  // How long the permission lasts is on the button too.
-  await expect(allow).toHaveAttribute("title", /until this task is done/)
+  // How long the permission lasts is in view.
+  await expect(pane.locator("[data-computer-ask]")).toContainText("until this task is done")
   await expect(allow).toBeEnabled()
   const waited = await page.evaluate(() => {
     const notes = document.documentElement.dataset
@@ -164,6 +164,28 @@ test("flag on: Allow once waits, then answers this app ask once", async ({ page 
   await expect(allow).toBeDisabled()
   await expect.poll(() => sent).toEqual([{ reply: "once" }])
 })
+
+for (const how of ["mouse", "keyboard"] as const)
+  test(`flag on: Stop ends the run while Hands waits for an answer, by ${how}`, async ({ page }) => {
+    const pane = await open(page, { hands: "needs" })
+    const answered: string[] = []
+    page.on(
+      "request",
+      (request) =>
+        request.url().includes("/permission/") && request.method() === "POST" && answered.push(request.url()),
+    )
+    const stop = pane.locator("[data-computer-ask]").getByRole("button", { name: "Stop", exact: true })
+    if (how === "mouse") await stop.click()
+    if (how === "keyboard") {
+      await stop.focus()
+      await page.keyboard.press("Enter")
+    }
+    await expect
+      .poll(async () => (await calls(page)).filter((call) => call.method === "command"))
+      .toEqual([{ method: "command", command: "stop" }])
+    // Stop is not an answer to the ask.
+    expect(answered).toEqual([])
+  })
 
 test("flag on: a cloud computer stops only on the second press", async ({ page }) => {
   const pane = await open(page, { cloud: "working" })

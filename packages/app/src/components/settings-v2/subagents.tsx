@@ -1,5 +1,5 @@
 import "@/features/background-tasks/background-tasks.css"
-import { For, Show, createEffect, createResource, createSignal, on, onCleanup } from "solid-js"
+import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js"
 import { createStore } from "solid-js/store"
 import { ConnectedTools } from "@/features/connect/connected-tools"
 import type { Config } from "@vectordevai/sdk/v2/client"
@@ -15,15 +15,12 @@ import { useServerSync } from "@/context/server-sync"
 import { useServerSDK } from "@/context/server-sdk"
 import { showToast } from "@/utils/toast"
 import { formatServerError } from "@/utils/server-errors"
-import { helperLabel, isInternalSession } from "@/utils/internal-sessions"
 import { SettingsPlaybooks } from "./playbooks"
 import {
   SPECIALIST_IDS,
   agentEnabled,
-  commandRoots,
   createAgentSwitchSaver,
   nothingRunning,
-  runningWork,
   stopWorkDescription,
   type RunningWork,
 } from "./subagent-switches"
@@ -32,7 +29,6 @@ import {
   SUBAGENT_LIMIT_FIELDS,
   guestSubagentLimits,
   howManyFact,
-  ownerFromStatus,
   parseSubagentLimits,
   readSubagentLimits,
   subagentLimitsChanged,
@@ -40,17 +36,9 @@ import {
   subagentLimitsResetPatch,
   type SubagentLimitKey,
 } from "./subagent-limits"
-import {
-  CEILING_FIELDS,
-  ceilingText,
-  readWorkflowSettings,
-  workflowCeilingsPatch,
-  workflowCeilingsResetPatch,
-  workflowModePatch,
-  workflowSwitchPatch,
-  type CeilingKey,
-  type WorkflowMode,
-} from "./workflow-settings-model"
+import { CEILING_FIELDS } from "./workflow-settings-model"
+import { useRunningWork } from "./use-running-work"
+import { MODE_OPTIONS, useWorkflowForm } from "./use-workflow-form"
 import { SettingsVectorScopeV2 } from "./vectorscope"
 import { vectorScopeOwner } from "./vectorscope-model"
 
@@ -176,8 +164,13 @@ function DialogStopRunningWork(props: {
 
 export function SettingsSubagentsV2(props: { directory?: string }) {
   const serverSync = useServerSync()
+  const serverSDK = useServerSDK()
   const language = useLanguage()
   const dialog = useDialog()
+  // 1.99.113 engines: delegation on ordinary work, the limits and workflows (I30). The limits and workflow settings
+  // are the owner's: only the owner may change the global config, and a guest is refused the owner-only saved
+  // workflows route, which tells the two apart.
+  const { capabilities, ownerCheck, owner, currentWork, saveConfig } = useRunningWork()
   const specialists = SPECIALIST_IDS.flatMap((id) => SUBAGENT_IDENTITIES[id] ?? [])
 
   // The saved values are the engine's global config, as server sync holds
@@ -199,36 +192,6 @@ export function SettingsSubagentsV2(props: { directory?: string }) {
   onCleanup(() => void saver.flush())
 
   const anySpecialist = () => SPECIALIST_IDS.some((id) => saver.enabled(id))
-  // Saving reloads every folder, which stops its background commands too (5.H). They run while their conversation is
-  // idle, so the statuses miss them: an engine with backgroundShells is asked for each recent conversation's commands.
-  const runningCommands = async () => {
-    if (!capabilities().backgroundShells) return 0
-    const roots = commandRoots(
-      serverSync().session.data.session_status,
-      (sessionID) => serverSync().session.get(sessionID),
-      (session) => isInternalSession(session),
-    )
-    const signal = AbortSignal.timeout(3_000)
-    const counts = await Promise.all(
-      roots.map((session) =>
-        serverSDK()
-          .client.experimental.task.list(
-            { sessionID: session.id, directory: session.directory, active: "true", limit: "1", shells: "true" },
-            { throwOnError: false, signal },
-          )
-          .then((result) => (result.data?.shells ?? []).filter((shell) => shell.status === "running").length)
-          .catch(() => 0),
-      ),
-    )
-    return counts.reduce((sum, count) => sum + count, 0)
-  }
-  const currentWork = async (): Promise<RunningWork> => ({
-    ...runningWork(serverSync().session.data.session_status, (sessionID) => {
-      const session = serverSync().session.get(sessionID)
-      return isInternalSession(session) ? helperLabel(session?.internal ?? "") : undefined
-    }),
-    commands: await runningCommands(),
-  })
   const flip = (ids: readonly string[], enable: boolean, title: string) => {
     if (ids.every((id) => saver.enabled(id) === enable)) return
     const apply = () => saver.pick(Object.fromEntries(ids.map((id) => [id, enable])))
@@ -249,38 +212,6 @@ export function SettingsSubagentsV2(props: { directory?: string }) {
       ))
     })
   }
-  const saveConfig = async (patch: Config) => {
-    await serverSync()
-      .updateConfig(patch)
-      .catch((error: unknown) =>
-        showToast({
-          variant: "error",
-          title: "Could not save your change",
-          description: formatServerError(error, language.t),
-        }),
-      )
-  }
-
-  // 1.99.113 engines: delegation on ordinary work, the limits and workflows (I30). The limits and workflow settings
-  // are the owner's: only the owner may change the global config, and a guest is refused the owner-only saved
-  // workflows route, which tells the two apart.
-  const capabilities = () => serverSync().capabilities()
-  const serverSDK = useServerSDK()
-  const [ownerCheck] = createResource(
-    () => (capabilities().subagentLimits ? serverSDK() : undefined),
-    (sdk) =>
-      sdk.client.experimental.workflow
-        .saved(undefined, { throwOnError: false })
-        .then((result) => ({
-          sdk,
-          owner: ownerFromStatus(result.response?.status) ?? false,
-          // The staged review settings need positive authorization evidence;
-          // an error or malformed response is never proof of ownership.
-          provedOwner: result.response?.status === 200 && Array.isArray(result.data?.workflows),
-        }))
-        .catch(() => ({ sdk, owner: false, provedOwner: false })),
-  )
-  const owner = () => ownerCheck()?.owner
   const scopeOwner = () => vectorScopeOwner(ownerCheck(), serverSDK(), ownerCheck.loading)
   const ownerSettings = () => capabilities().subagentLimits && owner() === true
   const unknown = () => (
@@ -615,51 +546,9 @@ function SubagentLimitsCard(props: CardProps) {
   )
 }
 
-const MODE_OPTIONS: readonly { value: WorkflowMode; label: string }[] = [
-  { value: "ask", label: "Ask before each run" },
-  { value: "allow", label: "Run within these limits without asking" },
-]
-
 // Settings → Agents → Workflows (5.I.4): on or off, ask or allow, and the ceilings of one run (`budget.workflow`).
 function WorkflowsCard(props: CardProps) {
-  const settings = () => readWorkflowSettings(props.config)
-  const [draft, setDraft] = createStore<Partial<Record<CeilingKey, string>>>({})
-  const [error, setError] = createSignal<string>()
-  const [saving, setSaving] = createSignal(false)
-  createEffect(
-    on(
-      () => settings().ceilings,
-      (ceilings) =>
-        setDraft(Object.fromEntries(CEILING_FIELDS.map((field) => [field.key, ceilingText(ceilings, field.key)]))),
-    ),
-  )
-  const apply = async (patch: Config) => {
-    setSaving(true)
-    await props.save(patch).finally(() => setSaving(false))
-  }
-  const toggle = (next: boolean) => {
-    if (next === settings().enabled) return
-    props.confirm(
-      `Turn workflows ${next ? "on" : "off"}?`,
-      () => void apply(workflowSwitchPatch(props.config, next, settings().mode)),
-    )
-  }
-  const pickMode = (mode: WorkflowMode) => {
-    if (mode === settings().mode) return
-    props.confirm("Change when workflows ask?", () => void apply(workflowModePatch(props.config, mode)))
-  }
-  const save = () => {
-    const result = workflowCeilingsPatch(settings().ceilings, draft)
-    if (!result.ok) return setError(result.message)
-    setError(undefined)
-    if (!result.patch) return
-    const patch = result.patch
-    props.confirm("Save workflow limits?", () => void apply(patch))
-  }
-  const reset = () => {
-    setError(undefined)
-    props.confirm("Reset workflow limits?", () => void apply(workflowCeilingsResetPatch()))
-  }
+  const { settings, draft, setDraft, error, saving, toggle, pickMode, save, reset } = useWorkflowForm(props)
   return (
     <div class="settings-v2-card settings-v2-card--wide" data-component="workflow-settings">
       <div class="settings-v2-card-head" style={{ "grid-template-columns": "1fr" }}>

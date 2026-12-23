@@ -5,8 +5,14 @@ import { header } from "./header"
 import { panels } from "./panels"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { settings } from "./settings"
+import { browser } from "./browser"
+import { settingsAccount } from "./settings-account"
+import { settingsGithub } from "./settings-github"
+import { settingsPlaybooks } from "./settings-playbooks"
 import { tasks } from "./tasks"
 import { workflowRuns } from "./workflow-runs"
+import { hands } from "./hands"
 
 export const signature = {
   ...frame,
@@ -15,8 +21,14 @@ export const signature = {
   ...composer,
   ...panels,
   ...tree,
+  ...settings,
+  ...browser,
+  ...settingsAccount,
+  ...settingsGithub,
+  ...settingsPlaybooks,
   ...tasks,
   ...workflowRuns,
+  ...hands,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

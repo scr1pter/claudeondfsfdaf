@@ -10,5 +10,8 @@
 @import "./composer/chips.css";
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
+@import "./settings/settings.css";
+@import "./screens/browser/browser.css";
 @import "./screens/tasks/tasks.css";
 @import "./screens/workflows/runs/runs.css";
+@import "./screens/commands/hands-setup.css";

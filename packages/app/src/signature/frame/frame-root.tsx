@@ -30,6 +30,7 @@ export function useSignatureCommands() {
         id: def.id,
         title: def.id,
         keybind: def.keybind,
+        replaces: def.replaces,
         disabled: def.when ? !def.when(ctx) : false,
         onSelect: (source) => def.run(ctx, source),
       })),

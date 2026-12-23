@@ -23,6 +23,16 @@ const FORMER_EXPANDED = 264
 export const SIDEBAR_RAIL = 52
 export const SIDEBAR_MIN = 228
 export const SIDEBAR_MAX = 460
+/** What a resize leaves the chat area at least (specs/1-concept.md 5.7). */
+export const SIDEBAR_CHAT_MIN = 420
+/** ← and → on the resize handle. */
+export const SIDEBAR_STEP = 16
+/**
+ * Where a dragged edge changes mode, in px from the window's left. Each pair is 12 px apart, so a pointer resting on
+ * a boundary does not flicker: below `railIn` a full sidebar snaps to the rail and only from `railOut` is it full
+ * again; below `hideIn` the rail hides and only from `hideOut` is it back.
+ */
+export const SIDEBAR_SNAP = { railIn: 168, railOut: 180, hideIn: 20, hideOut: 32 }
 /** The old frame's width key and default (layout-new.tsx). */
 export const LEGACY_WIDTH_KEY = "vector.navigation-width.v1"
 export const LEGACY_DEFAULT_WIDTH = 320
@@ -78,3 +88,23 @@ export function carriedWidth(stored: number, legacy: string | null | undefined) 
 
 export const isSidebarMode = (value: unknown): value is SidebarMode =>
   value === "expanded" || value === "rail" || value === "hidden"
+
+/** The widest a resize goes, with `reserved` px of the stage taken by what stands beside the chat. */
+export function sidebarCeiling(viewport: number, reserved: number) {
+  return Math.min(SIDEBAR_MAX, Math.floor(viewport - SIDEBAR_CHAT_MIN - reserved))
+}
+
+/**
+ * What a drag shows with the sidebar's edge at `edge` px, coming from `from` (the mode on screen). A full width stays
+ * between SIDEBAR_MIN and `ceiling`; when not even SIDEBAR_MIN fits, a rail or hidden sidebar is not dragged open.
+ */
+export function draggedSidebar(
+  edge: number,
+  from: SidebarMode,
+  ceiling: number,
+): { mode: "expanded"; width: number } | { mode: "rail" | "hidden" } {
+  if (edge < (from === "hidden" ? SIDEBAR_SNAP.hideOut : SIDEBAR_SNAP.hideIn)) return { mode: "hidden" }
+  if (from === "expanded" && edge < SIDEBAR_SNAP.railIn) return { mode: "rail" }
+  if (from !== "expanded" && (edge < SIDEBAR_SNAP.railOut || ceiling < SIDEBAR_MIN)) return { mode: "rail" }
+  return { mode: "expanded", width: clampSidebarWidth(Math.min(edge, ceiling)) }
+}

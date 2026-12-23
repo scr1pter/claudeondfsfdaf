@@ -18,7 +18,6 @@ const OVERLAYS = [
   "walkthrough",
   "palette",
 ]
-const SAMPLE = "vector.signature.sample.v1"
 
 async function open(
   page: Page,
@@ -72,12 +71,8 @@ test("flag on: the sidebar's openers reach the registered places", async ({ page
   await expect(page.getByRole("dialog")).toHaveCount(0)
 })
 
-test("flag on: Settings opens the place, and a page nobody has built yet opens today's dialog", async ({ page }) => {
-  const setup = await open(
-    page,
-    { places: PLACES, settings: ["general"] },
-    { storage: { [SAMPLE]: JSON.stringify({ account: { name: "Sam Rivera", plan: "Max" } }) } },
-  )
+test("flag on: Settings opens the place once the page is there", async ({ page }) => {
+  const setup = await open(page, { places: PLACES, settings: ["general"] })
   await footer(page, "Settings").click()
   await expect(door(page, "place:settings")).toBeVisible()
   await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -85,19 +80,21 @@ test("flag on: Settings opens the place, and a page nobody has built yet opens t
   await page.goto(setup.paths.session)
   await page.keyboard.press(`${await mod(page)}+Comma`)
   await expect(door(page, "place:settings")).toBeVisible()
+})
 
-  // The account row asks for the Account page.
-  await page.locator("[data-vector-account-chip]").click()
+test("flag on: Settings opens today's dialog while the page is not built", async ({ page }) => {
+  await open(page, { places: PLACES, settings: ["usage"] })
+  await page.keyboard.press(`${await mod(page)}+Comma`)
   await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page).not.toHaveURL(/\/place\//)
 })
 
 test("flag on: the overlays' openers reach the registered overlays", async ({ page }) => {
   await open(
     page,
-    { overlays: OVERLAYS },
+    { overlays: OVERLAYS, runs: { total: 2, running: 1 } },
     {
       storage: {
-        [SAMPLE]: JSON.stringify({ more: { runs: { total: 2, running: 1 } } }),
         "vector.onboarding.v1": JSON.stringify({ tour: true }),
       },
     },
@@ -158,6 +155,103 @@ test("flag on: a place opened over a draft keeps acting on the draft's repositor
   const sent = request.headers()["x-vector-directory"] ?? new URL(request.url()).searchParams.get("directory") ?? ""
   expect(decodeURIComponent(sent)).toBe(directory)
 })
+
+for (const deleted of [false, true])
+  test(`flag on: agents launched from a place over a draft stay with the session it becomes${deleted ? ", until it is deleted" : ""}`, async ({
+    page,
+  }) => {
+    // The desktop's agent workspaces: what was asked for, and the records it made.
+    await page.addInitScript(() => {
+      const created: Record<string, unknown>[] = []
+      const find = async (id: string) => created.find((record) => record.id === id)
+      Object.assign(window, {
+        created,
+        api: {
+          parallelWorkspaces: {
+            list: async (scope?: { parentSessionId?: string }) =>
+              created.filter((record) => record.parentSessionId === scope?.parentSessionId),
+            create: async (input: Record<string, unknown>) => {
+              const now = new Date().toISOString()
+              const record = {
+                ...input,
+                id: `ws${created.length}`,
+                isolatedPath: `/tmp/isolated${created.length}`,
+                status: "running",
+                mergeState: "none",
+                changedFiles: [],
+                changedFilesCount: 0,
+                activity: [],
+                lastAction: "",
+                createdAt: now,
+                updatedAt: now,
+              }
+              created.push(record)
+              return record
+            },
+            run: find,
+            refresh: find,
+          },
+        },
+      })
+    })
+    await open(page, { places: ["vectorscope"] })
+    const directory = projects.filter((project) => project.host === "mac").at(-1)!.directory
+    await page.route(/\/session(\?.*)?$/, (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      return route.fulfill({
+        json: {
+          id: "ses_launched",
+          title: "New",
+          directory,
+          projectID: "p",
+          version: "1",
+          time: { created: 1, updated: 1 },
+        },
+      })
+    })
+    await page.goto(`/${base64Encode(directory)}/session`)
+    await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+    await expect(page).toHaveURL(/draftId=/)
+    await verb(page, "Vectorscope").click()
+    await expect(door(page, "place:vectorscope")).toBeVisible()
+    const made = () =>
+      page.evaluate(() =>
+        (window as unknown as { created: { sourcePath: string; parentSessionId: string }[] }).created.map((record) => [
+          record.sourcePath,
+          record.parentSessionId,
+        ]),
+      )
+    for (const count of [1, 2]) {
+      await page.evaluate(() =>
+        window.dispatchEvent(new CustomEvent("vector:delegate-parallel", { detail: { missions: ["Fix the tests"] } })),
+      )
+      await page
+        .getByRole("dialog")
+        .getByRole("button", { name: /^Launch/ })
+        .last()
+        .click()
+      await expect.poll(made).toEqual(Array.from({ length: count }, () => [directory, "ses_launched"]))
+      await expect(page.locator("[data-vector-agent-launcher-overlay]")).toHaveCount(0)
+      await expect(door(page, "place:vectorscope")).toBeVisible()
+    }
+    if (!deleted) {
+      // The browser's Back is the session the draft became, and Forward the place again.
+      await page.goBack()
+      await expect(page).toHaveURL(/\/session\/ses_launched/)
+      await page.goForward()
+      await expect(door(page, "place:vectorscope")).toBeVisible()
+      return
+    }
+    await page.evaluate(() =>
+      window.dispatchEvent(
+        new CustomEvent("vector:session-tabs-removed", { detail: { directory: "", sessionIDs: ["ses_launched"] } }),
+      ),
+    )
+    // Its session is gone, so Back leads Home, as for any draft that is no longer there.
+    await page.goBack()
+    await expect(page).not.toHaveURL(/draftId=|place\/vectorscope/)
+    await expect(page).not.toHaveURL(/ses_launched/)
+  })
 
 test("flag on: the /mcp command reaches the same place as the More menu", async ({ page }) => {
   await open(page, { places: ["connections"] })
