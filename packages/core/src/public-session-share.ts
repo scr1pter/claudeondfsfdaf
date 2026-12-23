@@ -7,6 +7,7 @@ import { PublicSession } from "@vectordevai/schema/public-session"
 import { Database } from "./database/database"
 import { makeGlobalNode } from "./effect/app-node"
 import { FreeModels } from "./free-models"
+import { ReviewMemoryFence } from "./review/memory-fence"
 import { ReviewSessionAdmission } from "./review/session-admission"
 import { EventV2 } from "./event"
 import { SessionEvent } from "./session/event"
@@ -71,6 +72,24 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
           if (yield* audience.containsPrivateText(body)) return yield* privateShare()
           return snapshot
         })
+      const memory = ReviewMemoryFence.make(db)
+      // A one-time copy goes out as it was reviewed and stored. The conversation may have grown since: what came later
+      // is not read here, so it neither goes out nor makes a copy it is not part of too large to send.
+      const reviewedCopy = (sessionID: SessionSchema.ID, copy: PublicSession.Archive | null) =>
+        Effect.gen(function* () {
+          if (!copy)
+            return yield* new PublicSession.Error({
+              code: "CONFLICT",
+              message:
+                "The reviewed copy is no longer stored. Unshare it, then review the conversation and share again.",
+            })
+          if (yield* audience.isPrivate(sessionID)) return yield* privateShare()
+          if (yield* memory.requiresLease(sessionID).pipe(Effect.orElseSucceed(() => true)))
+            return yield* privateShare()
+          const body = yield* Effect.try({ try: () => encodedBody(copy), catch: unavailable })
+          if (yield* audience.containsPrivateText(body)) return yield* privateShare()
+          return copy
+        })
       const credentials = yield* FreeModels.CredentialsService
       const events = yield* EventV2.Service
       const scope = yield* Scope.Scope
@@ -126,6 +145,8 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
         db
           .transaction(() =>
             Effect.gen(function* () {
+              // A one-time copy never falls behind the conversation, whatever that holds by now.
+              if (!row.updates) return
               // A remote write may have captured public history immediately before the family was fenced.
               // Its acknowledgement can commit without producing another public snapshot of this private session.
               if (yield* audience.isPrivate(SessionSchema.ID.make(row.session_id))) return
@@ -151,8 +172,10 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             }),
           )
           .pipe(Effect.mapError(unavailable))
-      const persist = (row: typeof PublicSessionShareTable.$inferSelect, value: PublicSession.Info, hash: string) =>
-        db
+      const persist = (row: typeof PublicSessionShareTable.$inferSelect, answer: PublicSession.Info, hash: string) => {
+        // Only the person's own consent makes a share follow the conversation, never the service's answer.
+        const value = { ...answer, updates: row.updates && answer.updates }
+        return db
           .transaction(
             () =>
               Effect.gen(function* () {
@@ -203,6 +226,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             { behavior: "immediate" },
           )
           .pipe(Effect.mapError(unavailable))
+      }
       const write = Effect.fn("PublicSessionShare.write")(function* (
         row: typeof PublicSessionShareTable.$inferSelect,
         auth: { token: string; owner: string },
@@ -223,18 +247,11 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             message: "This public session has expired. Unshare it before creating a new link.",
           })
         if (row.state === "active" && !row.updates) return info(row)
-        // A one-time copy is only ever the reviewed one: never the conversation as it reads now.
-        if (!row.updates && !row.initial_archive)
-          return yield* new PublicSession.Error({
-            code: "CONFLICT",
-            message: "The reviewed copy is no longer stored. Unshare it, then review the conversation and share again.",
-          })
         if (yield* zdrHeld(db, SessionSchema.ID.make(row.session_id))) return yield* zdrRefusal()
         // The network sends only these captured bytes, which a later fence cannot reach.
-        const snapshot = yield* captureArchive({
-          sessionID: SessionSchema.ID.make(row.session_id),
-          engine: row.engine,
-        })
+        const snapshot = row.updates
+          ? yield* captureArchive({ sessionID: SessionSchema.ID.make(row.session_id), engine: row.engine })
+          : yield* reviewedCopy(SessionSchema.ID.make(row.session_id), row.initial_archive)
         const hash = createHash("sha256").update(encodedBody(snapshot)).digest("hex")
         touched.add(SessionSchema.ID.make(row.session_id))
         if (row.state === "active" && liveBaseline(row) === hash) {

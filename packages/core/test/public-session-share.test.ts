@@ -63,6 +63,8 @@ function remoteFixture() {
   const requests: { method: string; id: string; body?: unknown }[] = []
   const state = {
     loseCreate: false,
+    // A faulty service: it says a one-time copy follows the conversation.
+    claimUpdates: false,
     rejectCreate: false,
     rejectDelete: false,
     loseDelete: false,
@@ -102,7 +104,7 @@ function remoteFixture() {
           expiresAt: archive.expiresAt,
           updatedAt: Date.now(),
           revision: 0,
-          updates: archive.consent.updates,
+          updates: archive.consent.updates || state.claimUpdates,
           archive: archive.archive,
         }
         snapshots.set(id, saved)
@@ -1809,6 +1811,71 @@ it.effect("a share that ends at a message never publishes the whole conversation
     yield* shares.publish(publish(session.sessionID))
     const { previewHash: __, ...unreviewed } = endingAt(session.sessionID, preview, chosen)
     expect((yield* shares.publish(unreviewed).pipe(Effect.flip)).code).toBe("CONFLICT")
+  }),
+)
+
+for (const [what, text] of [
+  ["more text than a share can hold", "x".repeat(1_900_000)],
+  ["a private directory's name", undefined],
+] as const) {
+  it.effect(`a share that ends at a message is not held back by ${what} after it`, () =>
+    Effect.gen(function* () {
+      const session = yield* ownerSetup()
+      const shares = yield* PublicSessionShare.Service
+      const remote = yield* Remote
+      const chosen = (yield* shares.preview(session)).messages[0]!.id
+      const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+      if (text) yield* Effect.forEach([1, 2, 3], () => edit(session.sessionID, text), { discard: true })
+      const directory = path.join(path.parse(process.cwd()).root, "private-vector-task", "ses_other")
+      const database = yield* Database.Service
+      const audience = SessionAudience.make(database)
+      yield* audience.fenceIsolation({ sessionID: "ses_other", actor: "owner", directory })
+      if (!text) yield* edit(session.sessionID, directory)
+      // The whole session cannot be shared any more.
+      expect(Exit.isFailure(yield* shares.publish(publish(session.sessionID)).pipe(Effect.exit))).toBe(true)
+      expect(remote.requests).toHaveLength(0)
+      const info = yield* shares.publish(endingAt(session.sessionID, preview, chosen))
+      expect(remote.requests.map((request) => request.method)).toEqual(["POST"])
+      expect(remote.snapshots.get(info.id)?.archive).toEqual(preview)
+      expect((yield* shareRow(session.sessionID))?.state).toBe("active")
+    }),
+  )
+}
+
+it.effect("a one-time copy stays one whatever the service answers", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const shares = yield* PublicSessionShare.Service
+    const remote = yield* Remote
+    const chosen = (yield* shares.preview(session)).messages[0]!.id
+    const preview = yield* shares.review({ ...session, untilMessageID: chosen })
+    remote.state.claimUpdates = true
+    const info = yield* shares.publish(endingAt(session.sessionID, preview, chosen))
+    expect(info.updates).toBe(false)
+    yield* goOn(session.sessionID)
+    yield* adjust("5 seconds")
+    yield* shares.flush(session.sessionID)
+    expect(remote.requests.map((request) => request.method)).toEqual(["POST"])
+  }),
+)
+
+it.effect("importing a copy that ends at a message leaves its closing notice out", () =>
+  Effect.gen(function* () {
+    const session = yield* ownerSetup()
+    const archives = yield* SessionArchive.Service
+    const chosen = (yield* archives.preview(session)).messages[1]!.id
+    const archive = yield* archives.preview({ ...session, untilMessageID: chosen })
+    expect(archive.messages).toHaveLength(3)
+    for (const targetEngine of ["v1", "v2"] as const) {
+      const imported = yield* archives.import({
+        archive,
+        targetEngine,
+        location: { directory: AbsolutePath.make("/tmp") },
+      })
+      const copy = yield* archives.preview(imported)
+      expect(copy.messages).toHaveLength(2)
+      expect(JSON.stringify(copy)).not.toContain("This shared session ends here")
+    }
   }),
 )
 

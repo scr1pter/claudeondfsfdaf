@@ -86,6 +86,19 @@ describe("a public transcript that ends at a chosen message", () => {
     expect(JSON.stringify(archive)).not.toContain(AFTER)
   })
 
+  test("keeps earlier answers that a slow sender's clock placed after it, in the order they were written", () => {
+    const archive = SessionArchive.publicArchive(
+      legacy([
+        { id: "msg_1", created: 1, text: "First question" },
+        { id: "msg_2", created: 8, text: "Chosen question" },
+        { id: "msg_5", created: 2, text: "First answer", parent: "msg_1" },
+        { id: "msg_6", created: 9, text: `${AFTER}_ANSWER`, parent: "msg_2" },
+      ]),
+      { untilMessageID: "msg_2" },
+    )
+    expect(ids(archive)).toEqual(["msg_1", "msg_5", "msg_2", PublicSession.END_ID])
+  })
+
   test("can end at an answer, and refuses a message that is not in the conversation", () => {
     const source = legacy([
       { id: "msg_1", created: 1, text: "x".repeat(200) },

@@ -286,11 +286,14 @@ function endingAt(local: Local, id: string): Local {
   }
   const last = local.messages.find((message) => message.info.id === id)
   if (!last) throw missing()
-  // This history is ordered by message id, and the sender's own clock makes a user message's id. A clock that runs fast
-  // would place the answers to the chosen message before it, so the engine's own time and the reply link count as well.
-  const kept = local.messages.filter(
-    (message) => message.info.id <= id && message.info.time.created <= last.info.time.created,
-  )
+  // This history is ordered by message id, and the sender's own clock makes a user message's id: a clock that runs fast
+  // or slow would misplace it among the answers. The engine's own time decides here, then the id, then the reply link.
+  // Two messages stand the wrong way round only if the engine's clock itself was set back between them; the review shows
+  // the copy as it will be.
+  const place = (message: Legacy["messages"][number]) => message.info.time.created
+  const kept = local.messages
+    .filter((message) => place(message) < place(last) || (place(message) === place(last) && message.info.id <= id))
+    .toSorted((a, b) => place(a) - place(b) || (a.info.id < b.info.id ? -1 : 1))
   const dropped = new Set(
     local.messages.filter((message) => !kept.includes(message)).map((message): string => message.info.id),
   )
@@ -475,9 +478,14 @@ const layer = Layer.effect(
       location: Location.Ref
       targetEngine?: "v1" | "v2"
     }) {
-      const archive = Option.getOrUndefined(
+      const decoded = Option.getOrUndefined(
         Schema.decodeUnknownOption(PublicSession.Archive, { onExcessProperty: "error" })(input.archive),
       )
+      // The notice that closes a shorter copy is for its readers. Imported, it would read as the agent's own answer.
+      const archive = decoded && {
+        ...decoded,
+        messages: decoded.messages.filter((message) => message.id !== PublicSession.END_ID),
+      }
       const local = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Union([Native, Legacy]))(input.archive))
       if (!archive && !local) return yield* invalid()
       // Capture the source string once. Serialized display metadata can neither
