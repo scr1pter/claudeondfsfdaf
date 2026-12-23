@@ -17,6 +17,8 @@ const glyphs = {
   problems: { box: 16, stroke: 1.4, size: 16, d: "M8 2.5 14.2 13.5H1.8Z M8 6.6v3.1 M8 11.7v.01" },
   chevron: { box: 20, stroke: 1.75, size: 12, d: "M6.67 8.33L10 11.67L13.33 8.33" },
   close: { box: 24, stroke: 2.5, size: 10, d: "M6.5 6.5l11 11M17.5 6.5l-11 11" },
+  plus: { box: 24, stroke: 1.75, size: 14, d: "M12 5.5v13M5.5 12h13" },
+  task: { box: 20, stroke: 1.6, size: 12, d: "M10 2.08V17.92M7.08 3.75H2.08V16.25H7.08M12.92 16.25H17.92V3.75H12.92" },
   clear: {
     box: 12,
     stroke: 1,

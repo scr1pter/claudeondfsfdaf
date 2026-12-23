@@ -94,7 +94,9 @@ html[data-shell="signature"] [data-component="vxs-editor-control"] {
   font: var(--vxs-type-picker-strong);
   white-space: nowrap;
   cursor: default;
-  transition: background-color 120ms, border-color 120ms;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
 }
 
 html[data-shell="signature"] [data-component="vxs-editor-control"]:hover:not(:disabled) {

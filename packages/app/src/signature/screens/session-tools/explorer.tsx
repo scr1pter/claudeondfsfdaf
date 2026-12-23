@@ -71,7 +71,11 @@ export function EditorSidebar(props: { view: CodeEditorView; onJump: (path: stri
           )}
         </For>
       </div>
-      <div id="vxs-editor-view" role="tabpanel" aria-label={language.t(VIEWS.find((item) => item.id === active())!.label)}>
+      <div
+        id="vxs-editor-view"
+        role="tabpanel"
+        aria-label={language.t(VIEWS.find((item) => item.id === active())!.label)}
+      >
         <Switch>
           <Match when={active() === "explorer"}>
             <Files view={props.view} />

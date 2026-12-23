@@ -29,6 +29,8 @@ const openEditor: Action[] = [
   { do: "click", selector: row(COMPONENTS) },
   { do: "click", selector: '[data-vxs-code-editor] [role="tab"]:has-text("ai-review.ts")' },
   { do: "wait", selector: "[data-vxs-code-editor] .vector-agent-cursor-label" },
+  // The board has no pointer over its tabs.
+  { do: "hover", selector: '[data-vxs-part="editor-path"]' },
 ]
 
 const states: BoardStates = {
@@ -51,6 +53,7 @@ const states: BoardStates = {
           { do: "click", selector: '[data-vxs-tool="terminal"]' },
           { do: "wait", selector: '#terminal-panel [role="tab"]:has-text("dev server")' },
           { do: "click", selector: '#terminal-panel [role="tab"]:has-text("dev server")' },
+          { do: "hover", selector: '[data-vxs-part="terminal-body"]' },
         ],
       },
     },

@@ -134,8 +134,12 @@ export function SignatureCodeEditor(props: { view: CodeEditorView }) {
         <Show when={props.view.openFiles.length > 0}>
           <FileTabs view={props.view} />
         </Show>
-        <Show when={props.view.copy}>{(copy) => <CopyBar view={props.view} name={copy().name} file={copy().relative} />}</Show>
-        <Show when={!props.view.copy && props.view.path}>{(path) => <CopiesNote view={props.view} path={path()} />}</Show>
+        <Show when={props.view.copy}>
+          {(copy) => <CopyBar view={props.view} name={copy().name} file={copy().relative} />}
+        </Show>
+        <Show when={!props.view.copy && props.view.path}>
+          {(path) => <CopiesNote view={props.view} path={path()} />}
+        </Show>
         <div data-vxs-part="editor-code">
           <Show
             when={props.view.copy}
@@ -325,7 +329,10 @@ function FileTabs(props: { view: CodeEditorView }) {
   createEffect(
     on(
       () => [props.view.path, props.view.openFiles.length],
-      () => queueMicrotask(() => list?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ inline: "nearest", block: "nearest" })),
+      () =>
+        queueMicrotask(() =>
+          list?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ inline: "nearest", block: "nearest" }),
+        ),
     ),
   )
   return (
@@ -356,7 +363,11 @@ function FileTabs(props: { view: CodeEditorView }) {
         {(path) => {
           const selected = () => props.view.path === path
           return (
-            <span role="presentation" data-vxs-part="editor-tab" data-unsaved={props.view.unsaved(path) ? "" : undefined}>
+            <span
+              role="presentation"
+              data-vxs-part="editor-tab"
+              data-unsaved={props.view.unsaved(path) ? "" : undefined}
+            >
               <button
                 type="button"
                 role="tab"
@@ -472,10 +483,7 @@ function LiveAgents(props: { view: CodeEditorView; name: string; state?: string;
           <span>{doing()}</span>
         </span>
       </Show>
-      <Show
-        when={!props.view.workspaceError}
-        fallback={<span data-slot="error">{props.view.workspaceError}</span>}
-      >
+      <Show when={!props.view.workspaceError} fallback={<span data-slot="error">{props.view.workspaceError}</span>}>
         <For each={props.view.workspaces}>
           {(item) => (
             <button
@@ -553,7 +561,8 @@ function InlineEdit(props: { view: CodeEditorView }) {
           <Show when={selected()}>
             {(selection) => (
               <span>
-                {language.t("vxs.editor.inlineLines", { start: selection().startLine, end: selection().endLine })} ·{" "}
+                {language.t("vxs.editor.inlineLines", { start: selection().startLine, end: selection().endLine })}{" "}
+                ·{" "}
               </span>
             )}
           </Show>

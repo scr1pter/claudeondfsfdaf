@@ -21,6 +21,9 @@ import { terminalTabLabel } from "@/pages/session/terminal-label"
 import { createSizing, createTerminalReveal, focusTerminalById } from "@/pages/session/helpers"
 import { getTerminalHandoff, setTerminalHandoff } from "@/pages/session/handoff"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { useSignature } from "@/signature/flag"
+import { terminalLook } from "@/signature/screens/session-tools/terminal-look"
+import { SignatureTerminalBar } from "@/signature/screens/session-tools/terminal-tabs"
 
 export function TerminalPanel() {
   const delays = [120, 240]
@@ -34,7 +37,9 @@ export function TerminalPanel() {
 
   const opened = createMemo(() => view().terminal.opened())
   const size = createSizing()
-  const height = createMemo(() => layout.terminal.height())
+  const signature = useSignature()
+  const offset = () => (signature() ? terminalLook.heightOffset : 0)
+  const height = createMemo(() => layout.terminal.height() - offset())
   const close = () => view().terminal.close()
   let root: HTMLDivElement | undefined
 
@@ -231,15 +236,16 @@ export function TerminalPanel() {
           collapseThreshold={50}
           onResize={(next) => {
             size.touch()
-            layout.terminal.resize(next)
+            layout.terminal.resize(next + offset())
           }}
           onCollapse={close}
         />
       </div>
       <div
         class="absolute inset-x-0 top-0 flex flex-col overflow-hidden"
+        data-vxs-part={signature() ? "terminal" : undefined}
         classList={{
-          "border-t border-border-weak-base": opened(),
+          "border-t border-border-weak-base": opened() && !signature(),
           "pointer-events-none": !opened(),
         }}
         style={{ height: `${pane()}px` }}
@@ -248,7 +254,10 @@ export function TerminalPanel() {
           when={terminal.ready()}
           fallback={
             <div class="flex flex-col h-full pointer-events-none">
-              <div class="h-10 flex items-center gap-2 px-2 border-b border-border-weaker-base bg-background-stronger overflow-hidden">
+              <div
+                data-vxs-part={signature() ? "terminal-bar" : undefined}
+                class="h-10 flex items-center gap-2 px-2 border-b border-border-weaker-base bg-background-stronger overflow-hidden"
+              >
                 <For each={handoff()}>
                   {(title) => (
                     <div class="px-2 py-1 rounded-md bg-surface-base text-14-regular text-text-weak truncate max-w-40">
@@ -275,41 +284,51 @@ export function TerminalPanel() {
             <DragDropSensors />
             <ConstrainDragYAxis />
             <div class="flex flex-col h-full">
-              <Tabs
-                variant="alt"
-                value={terminal.active()}
-                onChange={(id) => terminal.open(id)}
-                class="!h-auto !flex-none"
-              >
-                <Tabs.List class="h-10 border-b border-border-weaker-base">
-                  <SortableProvider ids={ids()}>
-                    <For each={all()}>{(pty) => <SortableTerminalTab terminal={pty} onClose={close} />}</For>
-                  </SortableProvider>
-                  <div class="h-full flex items-center justify-center">
-                    <TooltipKeybind
-                      title={language.t("command.terminal.new")}
-                      keybind={command.keybind("terminal.new")}
-                      class="flex items-center"
-                    >
-                      <IconButton
-                        icon="plus-small"
-                        variant="ghost"
-                        iconSize="large"
-                        onClick={terminal.new}
-                        aria-label={language.t("command.terminal.new")}
-                      />
-                    </TooltipKeybind>
-                  </div>
-                </Tabs.List>
-              </Tabs>
-              <div class="flex-1 min-h-0 relative">
+              <Show when={signature()}>
+                <SignatureTerminalBar hide={close} />
+              </Show>
+              <Show when={!signature()}>
+                <Tabs
+                  variant="alt"
+                  value={terminal.active()}
+                  onChange={(id) => terminal.open(id)}
+                  class="!h-auto !flex-none"
+                >
+                  <Tabs.List class="h-10 border-b border-border-weaker-base">
+                    <SortableProvider ids={ids()}>
+                      <For each={all()}>{(pty) => <SortableTerminalTab terminal={pty} onClose={close} />}</For>
+                    </SortableProvider>
+                    <div class="h-full flex items-center justify-center">
+                      <TooltipKeybind
+                        title={language.t("command.terminal.new")}
+                        keybind={command.keybind("terminal.new")}
+                        class="flex items-center"
+                      >
+                        <IconButton
+                          icon="plus-small"
+                          variant="ghost"
+                          iconSize="large"
+                          onClick={terminal.new}
+                          aria-label={language.t("command.terminal.new")}
+                        />
+                      </TooltipKeybind>
+                    </div>
+                  </Tabs.List>
+                </Tabs>
+              </Show>
+              <div class="flex-1 min-h-0 relative" data-vxs-part={signature() ? "terminal-body" : undefined}>
                 <Show when={opened() && terminal.active()} keyed>
                   {(id) => {
                     const ops = terminal.bind()
                     return (
                       <Show when={all().find((pty) => pty.id === id)}>
                         {(pty) => (
-                          <div id={`terminal-wrapper-${id}`} class="absolute inset-0">
+                          <div
+                            id={`terminal-wrapper-${id}`}
+                            class="absolute inset-0"
+                            role={signature() ? "tabpanel" : undefined}
+                            aria-labelledby={signature() ? `terminal-tab-${id}` : undefined}
+                          >
                             <Terminal
                               pty={pty()}
                               autoFocus={opened() && quiet() !== id}
@@ -342,7 +361,10 @@ export function TerminalPanel() {
                 {(id) => (
                   <Show when={all().find((pty) => pty.id === id)}>
                     {(t) => (
-                      <div class="relative p-1 h-10 flex items-center bg-background-stronger text-14-regular">
+                      <div
+                        data-vxs-part={signature() ? "terminal-drag" : undefined}
+                        class="relative p-1 h-10 flex items-center bg-background-stronger text-14-regular"
+                      >
                         {terminalTabLabel({
                           title: t().title,
                           titleNumber: t().titleNumber,

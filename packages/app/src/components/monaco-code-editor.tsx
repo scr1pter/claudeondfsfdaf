@@ -1028,10 +1028,10 @@ export function MonacoCodeEditor(props: {
         const label = look
           ? look.label(cursor, waiting)
           : waiting
-          ? `${cursor.agentName} · waiting for approval`
-          : typingHere || cursor.state === "editing"
-            ? `${cursor.agentName} · editing`
-            : cursor.agentName
+            ? `${cursor.agentName} · waiting for approval`
+            : typingHere || cursor.state === "editing"
+              ? `${cursor.agentName} · editing`
+              : cursor.agentName
         const decorations: monaco.editor.IModelDeltaDecoration[] = [
           {
             range: new monaco.Range(line, column, line, column),

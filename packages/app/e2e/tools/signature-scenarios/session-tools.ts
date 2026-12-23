@@ -179,10 +179,30 @@ function transcript(items: { info: Record<string, unknown>; parts: unknown[] }[]
       ...reply,
       info: { ...reply.info, time: { created: T0 + 1_000, completed: T0 + 90_000 }, finish: "stop" },
       parts: [
-        text(second, "a_text1", "I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel."),
-        tool(second, "a_grep", "grep", { status: "completed", input: { pattern: "modelEvidence" }, output: "6 matches", metadata: { matches: 6 }, time: done }),
-        tool(second, "a_read1", "read", { status: "completed", input: { filePath: AI_REVIEW }, output: "x", time: done }),
-        tool(second, "a_read2", "read", { status: "completed", input: { filePath: PULL_REQUESTS }, output: "x", time: done }),
+        text(
+          second,
+          "a_text1",
+          "I’ll find where Vectorscope builds findings, add an evidence check, then show a warning row in the panel.",
+        ),
+        tool(second, "a_grep", "grep", {
+          status: "completed",
+          input: { pattern: "modelEvidence" },
+          output: "6 matches",
+          metadata: { matches: 6 },
+          time: done,
+        }),
+        tool(second, "a_read1", "read", {
+          status: "completed",
+          input: { filePath: AI_REVIEW },
+          output: "x",
+          time: done,
+        }),
+        tool(second, "a_read2", "read", {
+          status: "completed",
+          input: { filePath: PULL_REQUESTS },
+          output: "x",
+          time: done,
+        }),
         tool(second, "a_shell", "bash", {
           status: "completed",
           input: { command: "pnpm --filter @vector/app typecheck" },
@@ -190,8 +210,16 @@ function transcript(items: { info: Record<string, unknown>; parts: unknown[] }[]
           metadata: { exit: 0, output: "ok" },
           time: done,
         }),
-        text(second, "a_text2", "Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change."),
-        text(second, "a_text3", "Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32."),
+        text(
+          second,
+          "a_text2",
+          "Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.",
+        ),
+        text(
+          second,
+          "a_text3",
+          "Fixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files, +318 −32.",
+        ),
       ],
     },
   ]
@@ -241,7 +269,14 @@ const TERMINALS = [
       `${ESC}38;2;149;146;156m  Watching for file changes${ESC}0m${ESC}?25l`,
     ].join("\r\n"),
   },
-  { id: "pty_tests", title: "tests", owner: { kind: "agent", sessionID: WARN_ID }, status: "exited", exitCode: 0, output: "" },
+  {
+    id: "pty_tests",
+    title: "tests",
+    owner: { kind: "agent", sessionID: WARN_ID },
+    status: "exited",
+    exitCode: 0,
+    output: "",
+  },
 ]
 
 const json = (route: Route, body: unknown) =>
@@ -309,7 +344,15 @@ export default function scenario(options: Options = {}): Scenario {
         ...(inner.mock.events?.() ?? []),
         { directory, payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff: CHANGED } } },
         ...(busy
-          ? [{ directory, payload: { type: "message.part.updated", properties: { sessionID: WARN_ID, part: editing, time: STARTED } } }]
+          ? [
+              {
+                directory,
+                payload: {
+                  type: "message.part.updated",
+                  properties: { sessionID: WARN_ID, part: editing, time: STARTED },
+                },
+              },
+            ]
           : []),
       ],
       // Nothing runs in the background here: the working line names the edit.
@@ -320,7 +363,10 @@ export default function scenario(options: Options = {}): Scenario {
       ...(options.terminals
         ? {
             // The user's own shell is a stored tab; the agents' come from the server's list.
-            [`vector.workspace.${directory}.terminal`]: "",
+            "vector.workspace.L1VzZXJzL3lv.7d0pb6.dat:workspace:terminal": JSON.stringify({
+              active: "pty_zsh",
+              all: [{ id: "pty_zsh", title: "zsh", titleNumber: 1 }],
+            }),
           }
         : {}),
     },
