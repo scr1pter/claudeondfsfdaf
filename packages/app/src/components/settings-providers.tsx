@@ -138,7 +138,7 @@ const SettingsProvidersContent: Component = () => {
       client: serverSDK().client,
       providerID,
       name,
-      configured: source(item) === "config",
+      source: source(item),
       env: item.env,
       t: language.t,
     })

@@ -157,6 +157,7 @@ Merge checklist:
 - The repository is public. Never put an email address, a personal folder path or a secret in a file, a comment or a picture.
 - Never name the project Vector was forked from. Never name other AI coding products: say "agent".
 - Codium is shown in percentages, never tokens or prices. Computer use is `Hands.NAME` in code. The word "team" does not appear in the app.
+- What people read says "repository", never "project". The compare tools read the boards that way, and `test/no-project-wording.test.ts` checks the app. Only another product's own project (Vercel, Supabase, GitLab) keeps the word.
 - Commit messages: `type(scope): summary (UNN)`, then your tool's own attribution line if it has one.
 - Report what is true. A failed gate that is written down is fine; a hidden one is not.
 

@@ -23,6 +23,11 @@
 // non-Anthropic request, and zdrBatchBodyRefusal on every direct one (runner-wiring R1). Google requests also pass a format-specific check for
 // Batch, Files, explicit cache resources and file references (SF-35).
 //
+// Zero data retention for everything adds the formats of core zdr/body.ts (ZdrBody): OpenAI-compatible Chat
+// Completions, Bedrock Converse, Mistral, Cohere, Groq and xAI Responses. zdrFeatureRefusal and zdrPathRefusal check
+// a request in one of them against its allowlist only when the caller names that format, so every route they checked
+// before decides as it did; a caller that passes `web: false` also refuses Anthropic's web search and web fetch.
+//
 // ZDR reduces retention; it cannot rule it out (invariant I-3). A provider may keep content its safety systems flag
 // (Anthropic up to two years), legal holds override any agreement, and account settings Vector cannot see, such as
 // OpenRouter's logging and Safety Retention, still apply. An entry in `zdrAttested` is the owner's statement about
@@ -38,6 +43,7 @@ import {
 } from "../free-model-catalog"
 import { LocalPolicy } from "../local-mode/policy"
 import { ModelPlanStatus } from "../model-plan-status"
+import { ZdrBody } from "../zdr/body"
 import type { ReviewConfig, ZdrAttestation, ZdrAttestedEntry } from "./types"
 
 export type ReviewPrivacy = NonNullable<ReviewConfig["privacy"]>
@@ -55,6 +61,18 @@ export type ReviewPrivacy = NonNullable<ReviewConfig["privacy"]>
 // - VS-23b's admission (engine review/route.ts) gives "attestation-unverified" for a route decideRoute allows whose
 //   decision lists an attestation with `verify: "api"`, which nothing can check yet (Q20), an OpenAI one included;
 // - "durable-cache" covers an explicit Google cache. Detecting project-wide caching still needs the metadata call Q20 decides.
+// Zero data retention for everything (core zdr/copy.ts words each one for the person who asked) adds eight more, which
+// core zdr/origins.ts and zdr/body.ts give:
+// - "destination-unresolved": a variable the provider's address needs, such as its region or project, is not set;
+// - "forwarding-provider": the provider sends requests through its own code, so where they go cannot be told;
+// - "subscription-sign-in" and "gateway": a subscription sign-in, or a gateway that passes requests on to another
+//   company, which no agreement of the owner's can cover;
+// - "unchecked-request": a kind of request, path or field no body check covers yet;
+// - "account-unpinned" and "account-mismatch": an agreement that names no project where requests are checked against
+//   one, or a request that goes to another project;
+// - "web-access-off": a provider-side web search or fetch while the owner has not let the agent use the web, given
+//   only where a caller passes `web: false`: the transport does for every request zero data retention holds while
+//   the web is off (ReviewRoutes.sendBody passes the hold's `web`).
 export const ROUTE_REFUSALS = [
   "free-model",
   "router-or-preset",
@@ -76,6 +94,14 @@ export const ROUTE_REFUSALS = [
   "durable-cache",
   "anthropic-non-zdr-feature",
   "attestation-unverified",
+  "destination-unresolved",
+  "forwarding-provider",
+  "subscription-sign-in",
+  "gateway",
+  "unchecked-request",
+  "account-unpinned",
+  "account-mismatch",
+  "web-access-off",
 ] as const
 export type RouteRefusal = (typeof ROUTE_REFUSALS)[number]
 
@@ -184,6 +210,9 @@ export function decideRoute(
  * attest nothing, as a phrase that follows "the entry" (with its `id` when that is readable). Every key must be one of
  * ZdrAttestation's, so a misspelt restriction fails closed; a key set to undefined is unset. "Text" is a string that is
  * not blank once trimmed and holds no control character. The result is a new object, trimmed, with only the keys set.
+ * `attestedAt` must be a calendar date written YYYY-MM-DD. An agreement for a provider whose requests are checked
+ * against its project (PROJECT_REQUIRED: Google Vertex's project ID, Azure's resource name) must name one; the `id` is
+ * matched in any case there, so a different spelling never escapes it.
  */
 export function readZdrAttestation(value: unknown): { attestation: ZdrAttestation } | { problem: string; id?: string } {
   const fields = record(value)
@@ -202,6 +231,8 @@ export function readZdrAttestation(value: unknown): { attestation: ZdrAttestatio
   if (operatorText === undefined) return problem('has an "operator" that is not text')
   const project = fields.project === undefined ? undefined : plainText(fields.project)
   if (fields.project !== undefined && project === undefined) return problem('has a "project" that is not text')
+  const needs = PROJECT_REQUIRED.get(named.toLowerCase())
+  if (needs !== undefined && project === undefined) return problem(`has no "project", ${needs} it covers`)
   const region = fields.region
   if (region !== undefined && region !== "eu" && region !== "us")
     return problem('has a "region" other than "eu" or "us"')
@@ -211,6 +242,9 @@ export function readZdrAttestation(value: unknown): { attestation: ZdrAttestatio
   const verify = fields.verify
   if (verify !== undefined && verify !== "attest" && verify !== "api")
     return problem('has a "verify" other than "attest" or "api"')
+  const attestedAt = fields.attestedAt === undefined ? undefined : isoDate(fields.attestedAt)
+  if (fields.attestedAt !== undefined && attestedAt === undefined)
+    return problem('has an "attestedAt" that is not a date such as "2026-12-04"')
   return {
     attestation: {
       id: named,
@@ -219,6 +253,7 @@ export function readZdrAttestation(value: unknown): { attestation: ZdrAttestatio
       ...(region === undefined ? {} : { region }),
       ...(extendedCache === undefined ? {} : { extendedCache }),
       ...(verify === undefined ? {} : { verify }),
+      ...(attestedAt === undefined ? {} : { attestedAt }),
     },
   }
 }
@@ -355,13 +390,13 @@ export function zdrRequestBody(body: unknown, modelID: string): Record<string, u
 
 // The request formats with features of their own that zero data retention does not cover. The transport tells which
 // format a request has (VS-23c, from the request's SDK). A request to OpenRouter needs no check here: zdrBodyRefusal
-// covers its Anthropic Messages fields.
-export type ZdrRequestFormat = "anthropic" | "google"
+// covers its Anthropic Messages fields. The formats of zdr/body.ts (ZdrBody.Format) are checked by ZdrBody.
+export type ZdrRequestFormat = "anthropic" | "google" | ZdrBody.Format
 
 /**
- * Why an Anthropic or Google request may not be sent on a ZDR route, or undefined when it may. Both are allow lists, so
- * a feature newer than this file is refused, and neither changes its input. `path` is the request's URL or path, which
- * the transport supplies for both formats. Without a path only the body is checked.
+ * Why an Anthropic or Google request, or one in a ZdrBody format, may not be sent on a ZDR route, or undefined when it
+ * may. Each is an allow list, so a feature newer than this file is refused, and none changes its input. `path` is the
+ * request's URL or path, which the transport supplies for every format. Without a path only the body is checked.
  * - Google: every tool must be function calling (`functionDeclarations`, or an OpenAI-style `type: "function"` tool),
  *   so Search, Maps, URL context, retrieval, code execution and computer use are "grounding-tool" [G4 §4.2].
  *   Explicit cache resources and cachedContent give "durable-cache". Batch, Files and external file references give "batch".
@@ -369,13 +404,22 @@ export type ZdrRequestFormat = "anthropic" | "google"
  *   puts it, and Claude's on Vertex and Bedrock), and Batch on any of them is "batch". The body may not set
  *   `mcp_servers` (the MCP connector), `container` (Agent Skills and code execution containers) or `thread` (message
  *   threads), call a tool outside the eligible list (anthropicZdrTool), or refer to a stored file (the Files API); each
- *   is "anthropic-non-zdr-feature".
+ *   is "anthropic-non-zdr-feature". When the caller passes `web: false`, a request that calls the web search or web
+ *   fetch server tool is then "web-access-off" (ZdrBody.anthropicWebRefusal); without `web` they are allowed as before.
+ * - A ZdrBody format: the path as zdrPathRefusal reads it for that format, then ZdrBody.bodyRefusal. This only
+ *   refuses: the body xAI Responses is sent with (`store: false`) is ZdrBody.check's.
  */
 export function zdrFeatureRefusal(request: {
   format: ZdrRequestFormat
   body: unknown
   path?: string
+  web?: boolean
 }): RouteRefusal | undefined {
+  if (ZdrBody.isFormat(request.format))
+    return (
+      (request.path === undefined ? undefined : zdrPathRefusal(request.path, request.format)) ??
+      ZdrBody.bodyRefusal(request.format, request.body)
+    )
   if (request.format !== "google" && request.path !== undefined) {
     const refused = anthropicPathRefusal(request.path)
     if (refused) return refused
@@ -411,7 +455,7 @@ export function zdrFeatureRefusal(request: {
     blocks.some(fileReference)
   )
     return "anthropic-non-zdr-feature"
-  return undefined
+  return request.web === false ? ZdrBody.anthropicWebRefusal(fields, false) : undefined
 }
 
 /**
@@ -426,11 +470,15 @@ export function zdrFeatureRefusal(request: {
  * chooses.
  * VS-23c's backstop (engine review/route.ts sendBody) calls it on every OpenRouter and other non-Anthropic request
  * (runner-wiring R1); the Anthropic format keeps anthropicPathRefusal, through zdrFeatureRefusal.
+ * With a ZdrBody `format`, a path the deny list allows must also end with that format's endpoint and hide nothing
+ * (ZdrBody.pathRefusal), or it is "unchecked-request". Without one, or with "anthropic" or "google", it is the deny
+ * list alone, as before.
  */
-export function zdrPathRefusal(path: unknown): RouteRefusal | undefined {
+export function zdrPathRefusal(path: unknown, format?: ZdrRequestFormat): RouteRefusal | undefined {
   if (typeof path !== "string") return "unreadable-body"
   const pathname = (URL.canParse(path) ? new URL(path).pathname : path.split(/[?#]/)[0]).replace(/\/+$/, "")
-  return BATCH_ENDPOINT.test(pathname) || BATCH_OR_FILES_PATH.test(pathname) ? "batch" : undefined
+  if (BATCH_ENDPOINT.test(pathname) || BATCH_OR_FILES_PATH.test(pathname)) return "batch"
+  return ZdrBody.isFormat(format) ? ZdrBody.pathRefusal(format, path) : undefined
 }
 
 // OpenRouter's `:online` variant turns on its web plugin, which sends the query to a search provider, wherever it sits
@@ -452,7 +500,24 @@ const GPT_VERSION = /gpt[-_]?(\d+)(?:\.(\d+)|[-_](\d{1,2})(?!\d))?/g
 // text entries with it too.
 export const NOT_A_NAME = /[\s/@?#\\]/
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/
-const ATTESTATION_KEYS: readonly string[] = ["id", "operator", "project", "region", "extendedCache", "verify"]
+const ATTESTATION_KEYS: readonly string[] = [
+  "id",
+  "operator",
+  "project",
+  "region",
+  "extendedCache",
+  "verify",
+  "attestedAt",
+]
+// The providers whose requests the transport checks against the agreement's project, with what that project is: the
+// path must name Vertex's /projects/{project}/, and Azure's host must start with the resource name. An agreement
+// without one cannot be checked there, so readZdrAttestation reads it as attesting nothing.
+const PROJECT_REQUIRED: ReadonlyMap<string, string> = new Map([
+  ["google-vertex", "the Google Cloud project ID"],
+  ["google-vertex-anthropic", "the Google Cloud project ID"],
+  ["azure", "the Azure resource name"],
+  ["azure-cognitive-services", "the Azure resource name"],
+])
 // `tool_choice` values that pick no particular tool, and the types of one that picks a function or a tool by name.
 const PLAIN_CHOICES: readonly unknown[] = ["none", "auto", "required", "any"]
 const NAMED_CHOICES: readonly unknown[] = [...PLAIN_CHOICES, "function", "tool"]
@@ -759,6 +824,15 @@ function given(fields: Record<string, unknown>, key: string) {
 
 function plainText(value: unknown) {
   return typeof value === "string" && value.trim() && !CONTROL.test(value) ? value.trim() : undefined
+}
+
+// A calendar date written YYYY-MM-DD (ISO 8601's extended date), trimmed; undefined for anything else, a date and time
+// or a day the month does not have included.
+function isoDate(value: unknown) {
+  const text = plainText(value)
+  if (text === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return undefined
+  const date = new Date(`${text}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text) ? text : undefined
 }
 
 function hostOf(origin: string) {

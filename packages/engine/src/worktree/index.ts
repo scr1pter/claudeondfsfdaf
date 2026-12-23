@@ -524,14 +524,14 @@ const layer: Layer.Layer<
       })
 
     // Vector everywhere's git: the runner's hardening, an environment that inherits nothing from this process (no
-    // GIT_DIR, GIT_CONFIG_* or GIT_SSH*, no system or global config), and on Windows never a git.exe in a repository.
+    // GIT_DIR, GIT_CONFIG_* or GIT_SSH*, no system or global config), and never a git in the repository it runs in.
     // Nothing here connects and every protocol is off, so neither the Local refusal nor gitEnvironment applies. Failing
     // to start, a timeout and cut-off output answer -1, which is never one of git's own exit codes. `error` is git's own
     // reason (its stderr, at most UNATTENDED_ERROR_BYTES), so a refusal can name it.
     const unattendedGit = Effect.fnUntraced(
       function* (args: string[], cwd: string) {
-        const program = UntrustedGit.program()
-        if (!program) return { code: -1, text: "", error: "No git.exe or git.com on PATH." }
+        const program = UntrustedGit.outside(cwd)
+        if (!program) return { code: -1, text: "", error: "No git on PATH outside the repository it runs in." }
         const result = yield* appProcess.run(
           ChildProcess.make(program, [...UNATTENDED_FLAGS, ...args], {
             cwd,

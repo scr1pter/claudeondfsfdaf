@@ -68,6 +68,7 @@ export namespace ProviderTest {
           ),
           line: Effect.fn("TestProvider.line")(() => Effect.succeed(undefined)),
           preconnect: Effect.fn("TestProvider.preconnect")(() => Effect.void),
+          origins: Effect.fn("TestProvider.origins")(() => Effect.succeed({})),
           closest: Effect.fn("TestProvider.closest")((providerID) =>
             Effect.succeed(providerID === row.id ? { providerID: row.id, modelID: mdl.id } : undefined),
           ),

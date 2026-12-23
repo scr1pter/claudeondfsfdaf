@@ -1,4 +1,6 @@
 import { afterAll, afterEach, expect } from "bun:test"
+import { OtelTracer } from "@effect/opentelemetry/Tracer"
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base"
 import type { LanguageModelV3, LanguageModelV3CallOptions } from "@ai-sdk/provider"
 import { APICallError } from "ai"
 import { eq } from "drizzle-orm"
@@ -15,6 +17,8 @@ import { ProviderV2 } from "@vectordevai/core/provider"
 import type { RouteRefusal } from "@vectordevai/core/review/privacy"
 import { PINNED_SESSION_PREFIX, VECTORSCOPE_AGENT } from "@vectordevai/core/review/prompt"
 import { REVIEW_LENSES, type ZdrAttestedEntry } from "@vectordevai/core/review/types"
+import { ZdrOrigins } from "@vectordevai/core/zdr/origins"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { AbsolutePath } from "@vectordevai/core/schema"
 import { SessionProjector } from "@vectordevai/core/session/projector"
 import { SessionTable } from "@vectordevai/core/session/sql"
@@ -22,6 +26,7 @@ import { SessionV1 } from "@vectordevai/core/v1/session"
 import type { LLMRequest } from "@vectordevai/llm"
 import { LLMClient } from "@vectordevai/llm/route"
 import { FREE_MODEL_FALLBACKS, type FreeModelInfo } from "@vectordevai/schema/free-model"
+import { OAUTH_DUMMY_KEY } from "@/auth"
 import { InstanceRef } from "@/effect/instance-ref"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Env } from "@/env"
@@ -34,6 +39,7 @@ import { codiumCatalogV2, codiumGateway, codiumModel } from "../../../core/test/
 import { NetworkGuard } from "../../../core/test/lib/network-guard"
 import { disposeAllInstances } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
+import { setZdr } from "../lib/zdr"
 
 // VS-23c (SF-12a): the transport backstop in provider.ts. Every model call of a session a review registered under
 // privacy "zdr" is decided again in its fetch, on the plan route, the free route and the generic V1 fetch, and its final
@@ -189,6 +195,7 @@ afterEach(async () => {
   success.clear()
   bounced.length = 0
   nativeRequests.length = 0
+  setZdr()
   await disposeAllInstances()
 })
 
@@ -290,6 +297,7 @@ const admittedOnLoopback = (found: Provider.Model, policy: ReviewRoutes.Policy) 
             options: { baseURL: `${origin}/v1` },
             models: {},
           }),
+        origins: () => Effect.succeed({}),
         line: () => Effect.succeed(undefined),
       }),
     ),
@@ -525,6 +533,12 @@ it.instance(
       const info = yield* provider.getProvider(ProviderV2.ID.make("loop"))
       info.options.baseURL = "http://192.168.1.50:8080/v1"
       const lan = yield* model("loop", "coder")
+      // The settings tab learns the host an agreement must name: one naming the provider never covers it.
+      const routes = yield* (provider.zdrRoutes?.() ?? Effect.succeed([]))
+      expect(routes.find((route) => route.providerID === "loop" && route.modelID === "coder")).toMatchObject({
+        refusal: "unattested-network-server",
+        agreement: "192.168.1.50",
+      })
       refusedAs(
         yield* send(lan, { headers: header(yield* admittedOnLoopback(lan, zdr())) }),
         "unattested-network-server",
@@ -863,6 +877,295 @@ it.instance(
       expect(guard.outside()).toEqual([])
     }),
   options,
+)
+
+// The cloud providers zero data retention can now cover, each on its own SDK with a synthetic key: an agreement covers
+// the hosts the SDK reaches on its own, filled in from the provider's settings, and nothing else. No request here may
+// reach them: every call below is refused before its connection, which the strict network guard checks.
+const key = "synthetic-not-a-key"
+const cloud = {
+  trusted: true,
+  config: {
+    provider: {
+      ...config.provider,
+      mistral: { options: { apiKey: key } },
+      groq: { options: { apiKey: key } },
+      xai: { options: { apiKey: key } },
+      cerebras: { options: { apiKey: key } },
+      togetherai: { options: { apiKey: key } },
+      deepinfra: { options: { apiKey: key } },
+      cohere: { options: { apiKey: key } },
+      deepseek: { options: { apiKey: key } },
+      "amazon-bedrock": { options: { apiKey: key, region: "us-east-1" } },
+      azure: { options: { apiKey: key, resourceName: "beta" } },
+      // Express mode (an API key), so the SDK asks no Google sign-in for a token before its fetch.
+      "google-vertex": { options: { apiKey: key, project: "acme-prod", location: "us-central1" } },
+    },
+  },
+}
+const agreement = (id: string, project?: string) => ({
+  id,
+  operator: "Synthetic Operator",
+  ...(project === undefined ? {} : { project }),
+})
+// Each newly covered provider, a model of it, and a request to its own host that its body policy refuses as
+// "unchecked-request" (a top-level key no SDK sends), so a refusal there shows the transport let the route through.
+const COVERED = [
+  { id: "mistral", model: "mistral-small-latest", url: "https://api.mistral.ai/v1/chat/completions" },
+  { id: "groq", model: "llama-3.3-70b-versatile", url: "https://api.groq.com/openai/v1/chat/completions" },
+  { id: "xai", model: "grok-2-1212", url: "https://api.x.ai/v1/responses" },
+  { id: "cerebras", model: "llama3.1-8b", url: "https://api.cerebras.ai/v1/chat/completions" },
+  { id: "togetherai", model: "essentialai/Rnj-1-Instruct", url: "https://api.together.xyz/v1/chat/completions" },
+  { id: "deepinfra", model: "Qwen/Qwen3.5-35B-A3B", url: "https://api.deepinfra.com/v1/openai/chat/completions" },
+  { id: "cohere", model: "command-r7b-12-2024", url: "https://api.cohere.com/v2/chat" },
+  {
+    id: "amazon-bedrock",
+    model: "openai.gpt-oss-safeguard-120b",
+    url: "https://bedrock-runtime.us-east-1.amazonaws.com/model/openai.gpt-oss-safeguard-120b/converse-stream",
+  },
+] as const
+const CLOUD_HOSTS = [
+  "api.mistral.ai",
+  "api.groq.com",
+  "api.x.ai",
+  "api.cerebras.ai",
+  "api.together.xyz",
+  "api.deepinfra.com",
+  "api.cohere.com",
+  "bedrock-runtime.us-east-1.amazonaws.com",
+  "beta.openai.azure.com",
+  "beta.services.ai.azure.com",
+  "aiplatform.googleapis.com",
+  "us-central1-aiplatform.googleapis.com",
+  "api.deepseek.com",
+  "api.anthropic.com",
+  "api.openai.com",
+]
+const untouched = () => {
+  expect(guard.attempts().filter((item) => CLOUD_HOSTS.includes(item.host))).toEqual([])
+  expect(guard.outside()).toEqual([])
+}
+
+it.instance(
+  "each newly covered provider is allowed with an agreement and refused without one, before any connection",
+  () =>
+    Effect.gen(function* () {
+      for (const item of COVERED) {
+        const found = yield* model(item.id, item.model)
+        const covered = yield* admitted(found, zdr([agreement(item.id)]))
+        expect([item.id, covered.decided.decision]).toEqual([
+          item.id,
+          { allowed: true, kind: "attested-provider", attestations: [agreement(item.id)] },
+        ])
+        // Allowed by the transport too: its body policy, not the route, refuses a key no SDK sends.
+        const fetcher = yield* sdkFetch(found)
+        const body = JSON.stringify({ model: found.api.id, messages: [], surprise: true })
+        refusedAs(
+          yield* call(fetcher, item.url, { method: "POST", headers: header(covered.id), body }),
+          "unchecked-request",
+        )
+        const bare = yield* admitted(found, zdr())
+        expect([item.id, bare.decided.decision]).toEqual([item.id, { allowed: false, refusal: "unattested-provider" }])
+        refusedAs(yield* send(found, { headers: header(bare.id) }), "unattested-provider")
+        // Another provider's agreement covers none of its hosts.
+        const other = yield* admitted(found, zdr([agreement("openai")]))
+        expect([item.id, other.decided.decision]).toEqual([item.id, { allowed: false, refusal: "unattested-provider" }])
+      }
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+it.instance(
+  "Azure is covered at its resource's hosts, and its agreement pins the resource on the wire",
+  () =>
+    Effect.gen(function* () {
+      const found = yield* model("azure", "gpt-5.2-chat")
+      const pinned = yield* admitted(found, zdr([agreement("azure", "beta")]))
+      expect(pinned.decided.decision).toEqual({
+        allowed: true,
+        kind: "attested-provider",
+        attestations: [agreement("azure", "beta")],
+      })
+      const fetcher = yield* sdkFetch(found)
+      const body = JSON.stringify({ model: found.api.id, input: [] })
+      // The resource is the one the agreement names, so the path check runs next and refuses a Batch call.
+      refusedAs(
+        yield* call(fetcher, "https://beta.openai.azure.com/openai/v1/batches", {
+          method: "POST",
+          headers: header(pinned.id),
+          body,
+        }),
+        "batch",
+      )
+      const elsewhere = yield* admitted(found, zdr([agreement("azure", "gamma")]))
+      expect(elsewhere.decided.decision).toMatchObject({ allowed: true, kind: "attested-provider" })
+      refusedAs(yield* send(found, { headers: header(elsewhere.id) }), "account-mismatch")
+      // Another resource's host is no host of this provider's.
+      refusedAs(
+        yield* call(fetcher, "https://gamma.openai.azure.com/openai/v1/responses", {
+          method: "POST",
+          headers: header(pinned.id),
+          body,
+        }),
+        "unattested-provider",
+      )
+      const bare = yield* admitted(found, zdr())
+      refusedAs(yield* send(found, { headers: header(bare.id) }), "unattested-provider")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+it.instance(
+  "Google Vertex's sign-in fetch is not a forwarding one, and its agreement pins the project on the wire",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const found = yield* model("google-vertex", "gemini-2.0-flash")
+      // The loader's own fetch only adds a token, so it is branded and the route is decided on where the SDK sends.
+      expect(ZdrOrigins.isAuthOnly((yield* provider.getProvider(found.providerID)).options.fetch)).toBe(true)
+      const pinned = yield* admitted(found, zdr([agreement("google-vertex", "acme-prod")]))
+      expect(pinned.decided.decision).toEqual({
+        allowed: true,
+        kind: "attested-provider",
+        attestations: [agreement("google-vertex", "acme-prod")],
+      })
+      // Express mode sends to a path that names no project, which the agreement cannot pin.
+      refusedAs(yield* send(found, { headers: header(pinned.id) }), "account-mismatch")
+      const fetcher = yield* sdkFetch(found)
+      const project =
+        "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/acme-prod/locations/us-central1/publishers/google/models/gemini-2.0-flash:streamGenerateContent"
+      refusedAs(
+        yield* call(fetcher, project, {
+          method: "POST",
+          headers: header(pinned.id),
+          body: JSON.stringify({ contents: [], tools: [{ googleSearch: {} }] }),
+        }),
+        "grounding-tool",
+      )
+      refusedAs(
+        yield* call(fetcher, project.replace("acme-prod", "other-project"), {
+          method: "POST",
+          headers: header(pinned.id),
+          body: JSON.stringify({ contents: [] }),
+        }),
+        "account-mismatch",
+      )
+      const bare = yield* admitted(found, zdr())
+      refusedAs(yield* send(found, { headers: header(bare.id) }), "unattested-provider")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+it.instance(
+  "any other provider's own fetch is a forwarding provider, at admission and at the transport",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const found = yield* model("mistral", "mistral-small-latest")
+      const info = yield* provider.getProvider(found.providerID)
+      info.options.fetch = async (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)
+      const { id, decided } = yield* admitted(found, zdr([agreement("mistral")]))
+      expect(decided.decision).toEqual({ allowed: false, refusal: "forwarding-provider" })
+      refusedAs(yield* send(found, { headers: header(id) }), "forwarding-provider")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+it.instance(
+  "a region that is not one name, or a base URL with an unfilled variable, is destination-unresolved",
+  () =>
+    Effect.gen(function* () {
+      const bedrock = yield* model("amazon-bedrock", "openai.gpt-oss-safeguard-120b")
+      const hostile = yield* admitted(bedrock, zdr([agreement("amazon-bedrock")]))
+      expect(hostile.decided.decision).toEqual({ allowed: false, refusal: "destination-unresolved" })
+      refusedAs(yield* send(bedrock, { headers: header(hostile.id) }), "destination-unresolved")
+      const unfilled = yield* model("templated", "coder")
+      const decided = yield* admitted(unfilled, zdr(["templated", "unfilled.example.invalid"]))
+      expect(decided.decided.decision).toEqual({ allowed: false, refusal: "destination-unresolved" })
+      expect(hits).toEqual([])
+      expect(guard.attempts().filter((item) => item.host.includes("evil.invalid"))).toEqual([])
+      expect(guard.outside()).toEqual([])
+    }),
+  {
+    trusted: true,
+    config: {
+      provider: {
+        "amazon-bedrock": { options: { apiKey: key, region: "us-east-1.amazonaws.com.evil.invalid#" } },
+        templated: server("https://${VECTOR_SYNTHETIC_UNSET_HOST}.unfilled.example.invalid/v1"),
+      },
+    },
+  },
+)
+
+it.instance(
+  "without what admission decided on, an agreement covers where the catalog ships its provider",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const found = yield* model("deepseek", "deepseek-chat")
+      expect(yield* provider.origins(found)).toEqual({
+        sent: "https://api.deepseek.com",
+        own: ["https://api.deepseek.com"],
+      })
+      // Admission read where the catalog ships DeepSeek. The transport, holding a session registered without what
+      // admission decided on, reads it from the provider.
+      const { id, decided } = yield* admitted(found, zdr([agreement("deepseek")]), {
+        catalogOrigins: ["https://api.deepseek.com"],
+      })
+      expect(decided.decision).toEqual({
+        allowed: true,
+        kind: "attested-provider",
+        attestations: [agreement("deepseek")],
+      })
+      const fetcher = yield* sdkFetch(found)
+      const held = (attested: readonly ZdrAttestedEntry[]) => {
+        ReviewRoutes.register(id, {
+          policy: zdr(attested),
+          agent: "review",
+          key: decided.key,
+          decision: decided.decision,
+        })
+        return call(fetcher, "https://api.deepseek.com/chat/completions", {
+          method: "POST",
+          headers: header(id),
+          body: JSON.stringify({ model: found.api.id, messages: [], surprise: true }),
+        })
+      }
+      // Allowed by the route: its body policy, not the route, refuses a key no SDK sends.
+      refusedAs(yield* held([agreement("deepseek")]), "unchecked-request")
+      refusedAs(yield* held([agreement("openai")]), "unattested-provider")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+it.instance(
+  "a ChatGPT sign-in is a subscription sign-in, whatever its plugin's own fetch is",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const found = yield* model("openai", "gpt-5.2")
+      // What the ChatGPT plugin's sign-in sets: a stand-in for the API key, and its own fetch.
+      const info = yield* provider.getProvider(found.providerID)
+      info.options.apiKey = OAUTH_DUMMY_KEY
+      info.options.fetch = async (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init)
+      expect(yield* provider.origins(found)).toEqual({ refusal: "subscription-sign-in" })
+      const { id, decided } = yield* admitted(found, zdr([agreement("openai")]))
+      expect(decided.decision).toEqual({ allowed: false, refusal: "subscription-sign-in" })
+      refusedAs(yield* send(found, { headers: header(id) }), "subscription-sign-in")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  { trusted: true, config: { provider: { ...cloud.config.provider, openai: { options: { apiKey: key } } } } },
 )
 
 // VS-23c (SF-12b): the session runtime (session/llm.ts). LLM.stream asks ReviewRoutes.turn before it reads anything
@@ -1235,4 +1538,258 @@ llmIt.instance(
       expect(guard.outside()).toEqual([])
     }),
   options,
+)
+
+// Azure's Claude models take their URL from the resource name in the environment, which this harness can set.
+llmIt.instance(
+  "Azure's Claude models are covered at the resource's hosts, and Anthropic's own host is not one of them",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      // On Anthropic's SDK, at the URL the catalog builds from the resource name the environment names.
+      const env = yield* Env.Service
+      yield* env.set("AZURE_RESOURCE_NAME", "beta")
+      const found = yield* model("azure", "claude-haiku-4-5")
+      expect(found.api.npm).toBe("@ai-sdk/anthropic")
+      expect(yield* provider.origins(found)).toEqual({
+        sent: "https://beta.services.ai.azure.com/anthropic/v1",
+        own: [
+          "https://beta.openai.azure.com",
+          "https://beta.cognitiveservices.azure.com",
+          "https://beta.services.ai.azure.com",
+        ],
+      })
+      const pinned = yield* admitted(found, zdr([agreement("azure", "beta")]))
+      expect(pinned.decided.decision).toEqual({
+        allowed: true,
+        kind: "attested-provider",
+        attestations: [agreement("azure", "beta")],
+      })
+      const fetcher = yield* sdkFetch(found)
+      const messages = (url: string) =>
+        call(fetcher, url, {
+          method: "POST",
+          headers: header(pinned.id),
+          body: JSON.stringify({ model: found.api.id, max_tokens: 1, messages: [], mcp_servers: [] }),
+        })
+      // The route is allowed, so the body check runs next and refuses the MCP connector.
+      refusedAs(
+        yield* messages("https://beta.services.ai.azure.com/anthropic/v1/messages"),
+        "anthropic-non-zdr-feature",
+      )
+      // Anthropic's own host is no host of Azure's, so the Azure agreement does not cover it.
+      refusedAs(yield* messages("https://api.anthropic.com/v1/messages"), "unattested-provider")
+      const bare = yield* admitted(found, zdr())
+      expect(bare.decided.decision).toEqual({ allowed: false, refusal: "unattested-provider" })
+      refusedAs(yield* send(found, { headers: header(bare.id) }), "unattested-provider")
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+// Zero data retention for this computer (ZdrState), set through the user's own config file and the owner's
+// confirmation: every model call is held, with no session header or a session nothing registered, on an SDK the
+// provider built before it was turned on; the session runtime takes the AI SDK runtime only and refuses a GitLab Duo
+// workflow model; and telemetry records nothing a call sends or receives.
+const refusedGlobally = (error: unknown, refusal: RouteRefusal) => {
+  expect(error).toBeInstanceOf(ReviewRoutes.Refused)
+  expect((error as ReviewRoutes.Refused).refusal).toBe(refusal)
+  expect((error as ReviewRoutes.Refused).site).toBe("global")
+  expect(String(error)).toContain("Nothing left this computer")
+}
+const OPENROUTER = { id: "openrouter", operator: "OpenRouter", attestedAt: "2026-12-04" }
+
+it.instance(
+  "global: every call is held while it is on, with a header or none, on an SDK built before it was turned on",
+  () =>
+    Effect.gen(function* () {
+      const found = yield* model("openrouter", "deepseek/deepseek-chat-v3.1")
+      const provider = yield* Provider.Service
+      // Built and used while it is off: every call below goes through this SDK and the fetch it was built with.
+      const language = yield* provider.getLanguage(found)
+      const stream = (headers?: Record<string, string>) =>
+        Effect.promise(() =>
+          language.doStream({ prompt: PROMPT, ...(headers ? { headers } : {}) }).then(
+            () => undefined,
+            (error: unknown) => error,
+          ),
+        )
+      sentToRecorder(yield* stream())
+      expect(hits).toHaveLength(1)
+      setZdr({ enabled: true })
+      refusedGlobally(yield* stream(), "unattested-openrouter")
+      refusedGlobally(yield* stream(header(fresh())), "unattested-openrouter")
+      expect(hits).toHaveLength(1)
+      // With the owner's agreement the call goes out with OpenRouter's ZDR body.
+      setZdr({ enabled: true, attested: [OPENROUTER] })
+      sentToRecorder(yield* stream())
+      expect(hits).toHaveLength(2)
+      expect(parsed(hits[1])).toEqual({ ...parsed(hits[0]), provider: { zdr: true, data_collection: "deny" } })
+      // Turned off, the same SDK sends exactly what it sent before.
+      setZdr()
+      sentToRecorder(yield* stream())
+      expect(hits[2]).toEqual(hits[0])
+      expect(guard.outside()).toEqual([])
+    }),
+  options,
+)
+
+it.instance(
+  "global: while it is on, a model it refuses is not offered, and helpers and the default take one that is Ready",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const acme = { providerID: ProviderV2.ID.make("acme"), modelID: ModelV2.ID.make("coder") }
+      const loop = { providerID: ProviderV2.ID.make("loop"), modelID: ModelV2.ID.make("coder") }
+      const planID = ProviderV2.ID.make(ModelPlans.PROVIDER_ID)
+      const codium = { providerID: planID, modelID: ModelV2.ID.make(codiumModel.id) }
+      // Off, every model is offered: the small model and the default are the ones the configuration names.
+      expect((yield* provider.getSmallModel(loop.providerID, loop.modelID))?.providerID).toBe(acme.providerID)
+      expect(yield* provider.defaultModel()).toEqual(acme)
+      expect(Object.keys(yield* provider.list())).toContain(planID)
+      expect((yield* provider.getModel(codium.providerID, codium.modelID)).id).toBe(codium.modelID)
+      // Built while it is off, which zero data retention then refuses before anything is sent.
+      const acmeModel = yield* provider.getModel(acme.providerID, acme.modelID)
+      const acmeLanguage = yield* provider.getLanguage(acmeModel)
+
+      setZdr({ enabled: true })
+      // What is listed is what is Ready now: the model servers on this computer, never Vector Codium or a free model.
+      const listed = yield* provider.list()
+      expect(Object.keys(listed[loop.providerID]?.models ?? {}).toSorted()).toEqual(["coder", "other"])
+      for (const id of ["acme", "openrouter", "vector", planID]) expect(listed[ProviderV2.ID.make(id)]).toBeUndefined()
+      const refusal = yield* provider.zdrRefusal!(acme.providerID, acme.modelID)
+      expect(refusal).toBe("unattested-provider")
+      const notice = {
+        id: "acme",
+        reason: "not-zdr" as const,
+        // The provider as configured names it ("Server"), not its ID.
+        message: `acme: ${ZdrCopy.withheld("unattested-provider", { provider: "Server" })}`,
+      }
+      expect(yield* provider.unavailable()).toContainEqual(notice)
+      // Choosing one fails before a stream starts, with why; admission refuses it for that reason.
+      expect((yield* provider.getModel(acme.providerID, acme.modelID).pipe(Effect.flip)).unavailable).toEqual(notice)
+      expect((yield* ReviewRoutes.decide(provider, acme, zdr())).decision).toEqual({
+        allowed: false,
+        refusal: "unattested-provider",
+      })
+      expect((yield* provider.getModel(codium.providerID, codium.modelID).pipe(Effect.flip)).unavailable).toEqual({
+        id: planID,
+        reason: "not-zdr",
+        message: `${planID}: ${ZdrCopy.withheld("codium-unaccepted", { provider: planID })}`,
+      })
+      expect(yield* provider.zdrRefusal!(codium.providerID, codium.modelID)).toBe("codium-unaccepted")
+      // A model chosen before it was turned on is refused with the same words, whether its SDK is built now or was
+      // built before, naming the provider as configured.
+      const named = ZdrCopy.message("unattested-provider", { provider: "Server" })
+      expect(yield* provider.zdrContext!(acme.providerID, acme.modelID)).toEqual({ provider: "Server" })
+      const died = yield* provider.getLanguage(acmeModel).pipe(Effect.exit)
+      const defect = Exit.isFailure(died) ? Cause.squash(died.cause) : undefined
+      refusedGlobally(defect, "unattested-provider")
+      expect(String(defect)).toBe(`ZdrRouteRefused: ${named}`)
+      const sent = yield* Effect.promise(() =>
+        acmeLanguage.doStream({ prompt: PROMPT }).then(
+          () => undefined,
+          (error: unknown) => error,
+        ),
+      )
+      refusedGlobally(sent, "unattested-provider")
+      expect(String(sent)).toBe(`ZdrRouteRefused: ${named}`)
+      // No helper runs on a model it keeps off, nor on Vector Codium: the caller takes the conversation's own model.
+      expect(yield* provider.getSmallModel(loop.providerID, loop.modelID)).toBeUndefined()
+      expect(yield* provider.getSmallModel(planID)).toBeUndefined()
+      expect(yield* provider.getBrainModel()).toBeUndefined()
+      // The default skips the configured model it keeps off and takes one that is listed.
+      const chosen = yield* provider.defaultModel()
+      expect(listed[chosen.providerID]?.models[chosen.modelID]).toBeDefined()
+
+      // Off again, everything is offered as before.
+      setZdr()
+      expect((yield* provider.getModel(acme.providerID, acme.modelID)).id).toBe(acme.modelID)
+      expect(yield* provider.zdrRefusal!(acme.providerID, acme.modelID)).toBeUndefined()
+      expect(yield* provider.defaultModel()).toEqual(acme)
+      expect(guard.outside()).toEqual([])
+    }),
+  { trusted: true, config: { ...config, model: "acme/coder", small_model: "acme/coder" } },
+)
+
+llmIt.instance(
+  "global: every agent's turn and helper call goes on the AI SDK runtime, never the native one",
+  () =>
+    Effect.gen(function* () {
+      const claude = yield* model("anthropic", "claude-haiku-4-5")
+      // Off, the native-enabled harness takes this Anthropic model native.
+      expect(yield* streamed(claude, fresh(), { agent: "build" })).toBeUndefined()
+      expect(nativeRequests).toHaveLength(1)
+      setZdr({ enabled: true })
+      for (const shape of SHAPES) {
+        const id = fresh()
+        success.add(id)
+        expect(yield* streamed(claude, id, { ...shape, agent: shape.agent ?? "build" })).toBeUndefined()
+      }
+      expect(nativeRequests).toHaveLength(1)
+      expect(hits.map((hit) => hit.path)).toEqual(SHAPES.map(() => "/v1/messages"))
+      expect(guard.outside()).toEqual([])
+    }),
+  options,
+)
+
+llmIt.instance(
+  "global: telemetry records neither what a call sends nor what it receives",
+  () =>
+    Effect.gen(function* () {
+      const exporter = new InMemorySpanExporter()
+      const tracer = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] }).getTracer("zdr")
+      const loop = yield* model("loop", "coder")
+      const traced = () => {
+        const id = fresh()
+        success.add(id)
+        return streamed(loop, id).pipe(Effect.provideService(OtelTracer, tracer))
+      }
+      const recorded = () => JSON.stringify(exporter.getFinishedSpans().map((span) => span.attributes))
+      // Off, the prompt and the reply are span attributes.
+      expect(yield* traced()).toBeUndefined()
+      expect(recorded()).toContain("Review src/list.ts")
+      expect(recorded()).toContain(answer)
+      exporter.reset()
+      setZdr({ enabled: true })
+      expect(yield* traced()).toBeUndefined()
+      expect(exporter.getFinishedSpans().length).toBeGreaterThan(0)
+      expect(recorded()).not.toContain("Review src/list.ts")
+      expect(recorded()).not.toContain(answer)
+      expect(hits).toHaveLength(2)
+      expect(guard.outside()).toEqual([])
+    }),
+  { trusted: true, config: { ...config, experimental: { openTelemetry: true } } },
+)
+
+llmIt.instance(
+  "global: a GitLab Duo workflow model is refused, since it sends on a connection of its own",
+  () =>
+    Effect.gen(function* () {
+      const env = yield* Env.Service
+      yield* env.set("GITLAB_TOKEN", "synthetic-not-a-token")
+      const duo = yield* model("gitlab", "duo-workflow-zdr")
+      expect(duo.api.npm).toBe("gitlab-ai-provider")
+      setZdr({ enabled: true })
+      // While it is on, GitLab Duo is not offered: a model chosen before is refused before an SDK is built for it.
+      refusedGlobally(yield* streamed(duo, fresh(), { agent: "build" }), "subscription-sign-in")
+      // A conversation that sent under it is held once it is off, and its runtime refuses the workflow model.
+      setZdr()
+      const held = fresh()
+      ReviewRoutes.stick(held)
+      refusedGlobally(yield* streamed(duo, held, { agent: "build" }), "forwarding-provider")
+      expect(nativeRequests).toEqual([])
+      expect(hits).toEqual([])
+      expect(guard.outside()).toEqual([])
+    }),
+  {
+    trusted: true,
+    config: {
+      provider: {
+        ...config.provider,
+        gitlab: { options: { instanceUrl: origin }, models: { "duo-workflow-zdr": listed("duo-workflow-zdr") } },
+      },
+    },
+  },
 )
