@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Session } from "@vectordevai/sdk/v2/client"
-import { listRows, orderProjects, projectCounts, type TreeSession } from "./model"
+import { groupRows, listRows, orderProjects, projectCounts, railTiles, rowLabel, rowTip, type TreeSession } from "./model"
 import { createPointed } from "./pointed"
 import { dropActive, mergeFolder, mergeOlder, mergeUpdate, readPages } from "./read-sessions"
 
@@ -214,6 +214,46 @@ describe("archived rows in the list", () => {
     const list = listRows(sessions, { ...input, restored: new Set(["older"]) })
     expect(list.rows.map((item) => item.id)).toEqual(["older"])
     expect(list.more).toBe(1)
+  })
+
+  test("one that works or waits is listed with the switch off too, and says so; otherwise it looks archived", () => {
+    const sessions = [
+      row("runs", 0, { archived: true, working: true, additions: 4, deletions: 2, unread: true }),
+      row("asks", 0.1, { archived: true, asks: "Wants to run ls" }),
+      row("gone", 0.2, { archived: true, unread: true }),
+      row("open", 0.3),
+    ]
+    const list = listRows(sessions, input)
+    expect(list.rows.map((item) => item.id)).toEqual(["open", "runs", "asks"])
+    expect(list.more).toBe(0)
+    expect(list.rows[1]).toMatchObject({ state: "running", archived: true, unread: false, emphasis: false })
+    expect(list.rows[1]?.diff).toBeUndefined()
+    expect(list.rows[2]).toMatchObject({ state: "needs", archived: true, emphasis: false, line2: "Wants to run ls" })
+    expect(rowLabel(list.rows[2]!, "Needs you", "unread", "Archived")).toBe("asks, Needs you: Wants to run ls, Archived")
+    expect(rowTip(list.rows[1]!, "Running", "Archived")).toBe("runs · Running · Archived · now")
+    const gone = listRows(sessions, { ...input, archived: true }).rows[3]!
+    expect(rowLabel(gone, "Archived", "unread", "Archived")).toBe("gone, Archived")
+    expect(projectCounts(sessions)).toEqual({ active: 2, needs: 1, running: 1 })
+    expect(railTiles([{ name: "a", sessions }]).map((tile) => `${tile.kind}:${tile.id}`)).toEqual([
+      "needs:asks",
+      "running:runs",
+    ])
+  })
+
+  test("Live has the one it draws, which leaves the list", () => {
+    const sessions = [
+      row("runs", 0, { archived: true, working: true }),
+      // It is in Live for its helper, which waits.
+      row("idle", 0.1, { archived: true }),
+      row("open", 0.2),
+    ]
+    const live = new Set(["runs", "idle"])
+    expect(listRows(sessions, { ...input, live })).toMatchObject({ rows: [{ id: "open" }], live: ["runs", "idle"], more: 0 })
+    const sections = (archived: boolean) =>
+      groupRows(sessions, { ...input, live, archived, group: "status" }).map((item) => `${item.key}:${item.count}`)
+    // No section named Archived while the switch is off.
+    expect(sections(false)).toEqual(["running:1", "done:1"])
+    expect(sections(true)).toEqual(["running:1", "done:1", "archived:1"])
   })
 
   test("they do not move their repository up", () => {

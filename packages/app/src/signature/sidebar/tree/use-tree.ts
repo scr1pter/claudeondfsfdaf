@@ -7,7 +7,16 @@ import { useLocation } from "@solidjs/router"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { getFilename } from "@vectordevai/core/util/path"
 import type { Session } from "@vectordevai/sdk/v2/client"
-import { batch, createComputed, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js"
+import {
+  batch,
+  createComputed,
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  onCleanup,
+  untrack,
+} from "solid-js"
 import { createStore, reconcile, unwrap } from "solid-js/store"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
@@ -242,8 +251,7 @@ export function useTree(options: { archived?: boolean } = {}) {
       ),
     )
     // A folder that was moved or deleted never answers, and the server does not say so: worth a word only when none does.
-    if (say && !done.includes(true))
-      showToast({ variant: "error", title: language.t("vxs.tree.view.archivedFailed") })
+    if (say && !done.includes(true)) showToast({ variant: "error", title: language.t("vxs.tree.view.archivedFailed") })
   }
 
   // The repositories "Show N more" was pressed for.
@@ -323,11 +331,20 @@ export function useTree(options: { archived?: boolean } = {}) {
           .map((session) => entry(session, directory))
       })
       const held = new Set(sessions.map((item) => item.id))
+      const atWork = live
+        .unlisted()
+        .filter((session) => directories.includes(session.directory) && !held.has(session.id))
+      atWork.forEach((session) => held.add(session.id))
       // What the app holds wins: it follows every event.
-      const own = Object.values(read).filter(
-        (session) =>
-          directories.includes(session.directory) && !held.has(session.id) && (!session.time.archived || view().archived),
-      )
+      const own = [
+        ...atWork,
+        ...Object.values(read).filter(
+          (session) =>
+            directories.includes(session.directory) &&
+            !held.has(session.id) &&
+            (!session.time.archived || view().archived),
+        ),
+      ]
       const known = [...(root.session ?? []), ...own].filter(
         (session) => !session.parentID && isActive(session) && session.directory === project.worktree,
       )
@@ -338,9 +355,7 @@ export function useTree(options: { archived?: boolean } = {}) {
         project,
         expanded: project.expanded,
         sessions: [...sessions, ...own.map((session) => entry(session, session.directory))],
-        beyond: complete().includes(project.worktree)
-          ? 0
-          : Math.max(0, root.sessionCount - known.length),
+        beyond: complete().includes(project.worktree) ? 0 : Math.max(0, root.sessionCount - known.length),
       }
     })
   })
@@ -404,7 +419,8 @@ export function useTree(options: { archived?: boolean } = {}) {
         groups,
         // A review Vectorscope runs here works on this host too, though it is not a session of the tree.
         running:
-          count(groups, "running") + live.items().filter((item) => item.kind === "scope" && item.state === "running").length,
+          count(groups, "running") +
+          live.items().filter((item) => item.kind === "scope" && item.state === "running").length,
         needs: count(groups, "needs"),
         counts: counts(groups),
       },
@@ -425,12 +441,13 @@ export function useTree(options: { archived?: boolean } = {}) {
 
   // What Live draws. Every host's sessions, also of one the Hosts menu leaves out: Live always lists them all.
   const input = () => ({ now: now(), selected: selected(), view: view(), word })
-  const lists = createMemo(() =>
-    hosts().flatMap((host) => {
-      const groups = host.groups.map((group) => group.sessions.filter((item) => !item.archived))
+  const lists = createMemo(() => {
+    const atWork = new Set(live.unlisted().map((session) => session.id))
+    return hosts().flatMap((host) => {
+      const groups = host.groups.map((group) => group.sessions.filter((item) => !item.archived || atWork.has(item.id)))
       return view().group === "project" ? groups : [groups.flat()]
-    }),
-  )
+    })
+  })
   const wanted = createMemo(() => drawLive(live.summary(), lists(), input()))
   const [drawn, setDrawn] = createSignal<LiveDrawn>(untrack(wanted))
   const rowInput = () => ({ ...input(), second: drawn().second })
@@ -504,7 +521,8 @@ export function useTree(options: { archived?: boolean } = {}) {
       const fetched = pinnedOlder.latest?.find((item) => item.id === id)
       // Read once, so an event since then knows better.
       const alone = read[id] ?? fetched
-      const session = everySession().find((item) => item.id === id) ?? (alone ? entry(alone, alone.directory) : undefined)
+      const session =
+        everySession().find((item) => item.id === id) ?? (alone ? entry(alone, alone.directory) : undefined)
       if (!session || inLive().has(id)) return []
       const value = rowState(session)
       const meta =
@@ -586,7 +604,8 @@ export function useTree(options: { archived?: boolean } = {}) {
     serverKey: () => server.key,
     connection: () => server.current,
     toggle: (group: TreeGroup) => {
-      if (!group.project) return setClosed((list) => (group.expanded ? [...list, group.key] : list.filter((key) => key !== group.key)))
+      if (!group.project)
+        return setClosed((list) => (group.expanded ? [...list, group.key] : list.filter((key) => key !== group.key)))
       if (group.expanded) return layout.projects.collapse(group.key)
       layout.projects.expand(group.key)
     },
@@ -598,7 +617,10 @@ export function useTree(options: { archived?: boolean } = {}) {
     },
     /** Collapses or opens a host's group (its head row). */
     toggleHost: (key: string) =>
-      setState("collapsed", collapsed().includes(key) ? collapsed().filter((item) => item !== key) : [...collapsed(), key]),
+      setState(
+        "collapsed",
+        collapsed().includes(key) ? collapsed().filter((item) => item !== key) : [...collapsed(), key],
+      ),
     href: (group: TreeGroup) => (group.project ? `/${base64Encode(group.key)}/session` : undefined),
     isArchived,
     /** Another session started it. */

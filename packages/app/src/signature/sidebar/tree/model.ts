@@ -49,6 +49,8 @@ export type TreeRow = {
   line2?: string
   unread: boolean
   selected: boolean
+  /** Its session is archived, whatever its status: the title is quiet, without the diff or the unread dot. */
+  archived?: boolean
   /** Selected, needs you, failed or unread: the title reads in the strong colour. */
   emphasis: boolean
   diff?: { add: string; del: string }
@@ -81,10 +83,11 @@ export const RECENT_ROWS = 6
 
 const MINUS = "−"
 
+/** An archived session that waits for the user or works says so, as any other. */
 export function rowState(session: TreeSession): RowState {
-  if (session.archived) return "archived"
   if (session.asks) return "needs"
   if (session.working) return "running"
+  if (session.archived) return "archived"
   if (session.failed) return "failed"
   if (session.queued) return "queued"
   if ((session.files ?? 0) > 0) return "ready"
@@ -140,7 +143,7 @@ export function secondLine(session: TreeSession, state = rowState(session)) {
 
 export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state = rowState(session)): TreeRow {
   const selected = session.id === input.selected
-  const unread = state !== "archived" && !selected && session.unread === true
+  const unread = !session.archived && !selected && session.unread === true
   const changed = (session.additions ?? 0) + (session.deletions ?? 0) > 0
   const says = secondLine(session, state)
   const two = state !== "archived" && (input.view.line === "all" || (input.second?.has(session.id) ?? !!says))
@@ -152,9 +155,10 @@ export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state
     line2: two ? (says ?? input.word?.(state) ?? state) : undefined,
     unread,
     selected,
-    emphasis: state !== "archived" && (selected || state === "needs" || state === "failed" || unread),
+    archived: session.archived,
+    emphasis: !session.archived && (selected || state === "needs" || state === "failed" || unread),
     diff:
-      changed && state !== "archived"
+      changed && !session.archived
         ? { add: `+${session.additions ?? 0}`, del: `${MINUS}${session.deletions ?? 0}` }
         : undefined,
     time: session.time ?? rowAge(session.updated, input.now),
@@ -163,7 +167,8 @@ export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state
   }
 }
 
-const newestFirst = (a: TreeSession, b: TreeSession) => b.created - a.created || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+const newestFirst = (a: TreeSession, b: TreeSession) =>
+  b.created - a.created || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
 const oldestFirst = (a: TreeSession, b: TreeSession) => -newestFirst(a, b)
 
 /**
@@ -172,8 +177,7 @@ const oldestFirst = (a: TreeSession, b: TreeSession) => -newestFirst(a, b)
  */
 function rootsOf(sessions: readonly TreeSession[], selected?: string) {
   const kept = sessions.filter(
-    (item) =>
-      !item.archivedAbove || item.id === selected || isAttention(rowState(item), item.unread === true),
+    (item) => !item.archivedAbove || item.id === selected || isAttention(rowState(item), item.unread === true),
   )
   const ids = new Set(kept.filter((item) => !item.archived).map((item) => item.id))
   return kept.filter((item) => !item.parentID || !ids.has(item.parentID))
@@ -237,30 +241,40 @@ export function listRows(sessions: readonly TreeSession[], input: ListInput) {
       .map((item) => item.id),
   )
   const listed = open.filter((root) => {
-    if (input.all || input.restored?.has(root.id) || recent.has(root.id) || root.id === input.selected || input.live?.has(root.id)) return true
+    if (
+      input.all ||
+      input.restored?.has(root.id) ||
+      recent.has(root.id) ||
+      root.id === input.selected ||
+      input.live?.has(root.id)
+    )
+      return true
     if (isAttention(rowState(root), root.unread === true)) return true
     return descendants(sessions, root.id).some(
       (item) => !item.archived && (item.id === input.selected || isAttention(rowState(item), item.unread === true)),
     )
   })
   const left = listed.filter((root) => !input.live?.has(root.id))
+  // One that works or waits is listed also with "Show archived" off, and one that Live draws has left the list.
+  const shelved = roots.filter(
+    (item) => item.archived && (input.archived || rowState(item) !== "archived" || input.live?.has(item.id)),
+  )
   return {
     rows: [
       ...left.flatMap((root) => [toRow(root, 0, input), ...childRows(childrenOf(sessions, root.id, input), input)]),
-      ...(input.archived ? roots.filter((item) => item.archived).map((item) => toRow(item, 0, input)) : []),
+      ...shelved.filter((root) => !input.live?.has(root.id)).map((root) => toRow(root, 0, input)),
     ],
-    live: listed.filter((root) => input.live?.has(root.id)).map((root) => root.id),
+    live: [...listed, ...shelved].filter((root) => input.live?.has(root.id)).map((root) => root.id),
     more: open.length - listed.length,
   }
 }
 
 /** A project's meta: the root sessions that are not done, and whether any session in it needs the user. */
 export function projectCounts(sessions: readonly TreeSession[]) {
-  const open = sessions.filter((item) => !item.archived)
   return {
-    active: rootsOf(sessions).filter((item) => !item.archived && rowState(item) !== "done").length,
-    needs: open.filter((item) => rowState(item) === "needs").length,
-    running: open.filter((item) => rowState(item) === "running").length,
+    active: rootsOf(sessions).filter((item) => !["done", "archived"].includes(rowState(item))).length,
+    needs: sessions.filter((item) => rowState(item) === "needs").length,
+    running: sessions.filter((item) => rowState(item) === "running").length,
   }
 }
 
@@ -269,7 +283,7 @@ export function projectCounts(sessions: readonly TreeSession[]) {
  * user or for its turn), children included.
  */
 export function hostCounts(sessions: readonly TreeSession[]) {
-  const states = sessions.filter((item) => !item.archived).map(rowState)
+  const states = sessions.map(rowState)
   return {
     needs: states.filter((state) => state === "needs").length,
     active: states.filter((state) => state === "running" || state === "needs" || state === "queued").length,
@@ -293,9 +307,13 @@ export function pinnedSessions(keys: readonly string[], servers: readonly string
 }
 
 /** "Sort projects": the order the user gave them, or the one with the latest activity first. */
-export function orderProjects<T extends { sessions: readonly TreeSession[] }>(projects: readonly T[], sort: ViewOptions["sort"]) {
+export function orderProjects<T extends { sessions: readonly TreeSession[] }>(
+  projects: readonly T[],
+  sort: ViewOptions["sort"],
+) {
   if (sort === "manual") return [...projects]
-  const latest = (project: T) => project.sessions.reduce((value, item) => (item.archived ? value : Math.max(value, item.updated)), 0)
+  const latest = (project: T) =>
+    project.sessions.reduce((value, item) => (item.archived ? value : Math.max(value, item.updated)), 0)
   return projects
     .map((project, index) => ({ project, index, latest: latest(project) }))
     .sort((a, b) => b.latest - a.latest || a.index - b.index)
@@ -329,7 +347,9 @@ export function groupRows(sessions: readonly TreeSession[], input: ListInput & {
     sections.set(key, [...(sections.get(key) ?? []), row])
     return key
   }, undefined)
-  const moved = rootsOf(sessions, input.selected).filter((item) => input.live?.has(item.id))
+  const moved = rootsOf(sessions, input.selected).filter(
+    (item) => input.live?.has(item.id) && (input.archived || rowState(item) !== "archived"),
+  )
   const order: readonly string[] = input.group === "status" ? STATUS_ORDER : RECENT_ORDER
   return order.flatMap((key) => {
     const rows = sections.get(key) ?? []
@@ -339,7 +359,13 @@ export function groupRows(sessions: readonly TreeSession[], input: ListInput & {
   })
 }
 
-export type RailTile = { id: string; title: string; project: string; kind: "needs" | "running" | "unread"; href?: string }
+export type RailTile = {
+  id: string
+  title: string
+  project: string
+  kind: "needs" | "running" | "unread"
+  href?: string
+}
 
 /** The rail's attention tiles: what needs you first, then what runs, then what is unread; tree order inside each. */
 export function railTiles(projects: readonly { name: string; sessions: readonly TreeSession[] }[]): RailTile[] {
@@ -363,14 +389,31 @@ export function sessionInPath(pathname: string) {
   return /\/session\/([^/?#]+)/.exec(pathname)?.[1]
 }
 
-/** "Recheck keyboard focus, Running", "Fix Codium P8 CI, Needs you: Wants to run pnpm install, unread". */
-export function rowLabel(row: TreeRow, word: string, unread: string) {
-  return `${row.title}, ${word}${row.line2 && row.line2 !== word ? `: ${row.line2}` : ""}${row.unread ? `, ${unread}` : ""}`
+/** An archived row that has another status: its title only looks quiet, so the word is added to what is read out. */
+const alsoArchived = (row: TreeRow) => row.archived === true && row.state !== "archived"
+
+/**
+ * "Recheck keyboard focus, Running", "Fix Codium P8 CI, Needs you: Wants to run pnpm install, unread", "Trim the update
+ * logs, Running, Archived".
+ */
+export function rowLabel(row: TreeRow, word: string, unread: string, archived = "") {
+  return [
+    `${row.title}, ${word}${row.line2 && row.line2 !== word ? `: ${row.line2}` : ""}`,
+    ...(row.unread ? [unread] : []),
+    ...(alsoArchived(row) && archived ? [archived] : []),
+  ].join(", ")
 }
 
 /** The row's tooltip: title, status, second line, meta. An item's row in Live puts its status first. */
-export function rowTip(row: TreeRow, word: string) {
-  if (row.live) return [word, row.title, ...(row.time ? [row.time] : [])].join(" · ")
+export function rowTip(row: TreeRow, word: string, archived = "") {
+  const also = alsoArchived(row) && archived ? [archived] : []
+  if (row.live) return [word, row.title, ...also, ...(row.time ? [row.time] : [])].join(" · ")
   const meta = row.diff ? `${row.diff.add} ${row.diff.del}` : row.time
-  return [row.title, word, ...(row.line2 && row.line2 !== word ? [row.line2] : []), ...(meta ? [meta] : [])].join(" · ")
+  return [
+    row.title,
+    word,
+    ...(row.line2 && row.line2 !== word ? [row.line2] : []),
+    ...also,
+    ...(meta ? [meta] : []),
+  ].join(" · ")
 }

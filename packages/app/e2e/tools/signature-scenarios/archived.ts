@@ -87,6 +87,7 @@ export function archiveServer() {
     /** What an agent of the vector repository says: its status, an approval or a question. Helpers are told of only here. */
     tell: (type: string, properties: { sessionID: string } & Record<string, unknown>) => {
       if (type === "question.asked") questions.push(properties)
+      if (type === "session.status") Object.assign(setup.mock.sessionStatus ?? {}, { [properties.sessionID]: properties.status })
       send(type, projects[0]!.directory, properties)
     },
     /** A helper says something of itself, which puts it in the app's list. */

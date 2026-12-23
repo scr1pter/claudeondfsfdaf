@@ -23,6 +23,7 @@ async function open(page: Page, server: Server, view: object = { archived: true 
 }
 
 const row = (page: Page, id: string) => page.locator(`[data-vxs-part="tree-host"] [data-vxs-key="${id}"]`)
+const strip = (page: Page, id: string) => page.locator(`[data-vxs-part="live"] [data-vxs-key="${id}"]`)
 const names = (page: Page) =>
   page
     .locator('[data-vxs-part="tree-host"] [data-component="vxs-tree-row"]')
@@ -316,6 +317,45 @@ test("the helpers of an archived session leave with it, but one that runs", asyn
   await expect(listed("ses_swarm2")).toHaveCount(0)
 })
 
+test("an archived session that works or waits is in Live, says so and can be unarchived there", async ({ page }) => {
+  const server = archiveServer()
+  // Show archived is off: a session at work is never hidden.
+  await open(page, server, {})
+  await expect(strip(page, "ses_recheck")).toHaveCount(1)
+  server.archive("ses_recheck")
+  const item = strip(page, "ses_recheck").locator('[data-component="vxs-tree-row"]').first()
+  await expect(item).toHaveAttribute("data-archived", "")
+  await expect(item).toHaveAttribute("data-state", "running")
+  await expect(item).toHaveAttribute("aria-label", /, Running, Archived$/)
+  // Another client starts a turn in one this window never read.
+  server.tell("session.status", { sessionID: RELEASE.id, status: { type: "busy" } })
+  await expect(strip(page, RELEASE.id)).toHaveCount(1)
+  await expect(row(page, RELEASE.id)).toHaveCount(0)
+  const ask = { id: "per_rel", sessionID: RELEASE.id, permission: "bash", patterns: ["pnpm lint"], always: [], metadata: {} }
+  server.tell("permission.asked", ask)
+  const waits = strip(page, RELEASE.id).locator('[data-component="vxs-tree-row"]').first()
+  await expect(waits).toHaveAttribute("aria-label", `${RELEASE.title}, Needs you: Wants to run pnpm lint, Archived`)
+  server.tell("permission.replied", { sessionID: RELEASE.id, requestID: ask.id, reply: "once" })
+  await expect(waits).toHaveAttribute("data-state", "running")
+  // Its turn is over: it is an archived session as any other.
+  server.tell("session.status", { sessionID: RELEASE.id, status: { type: "idle" } })
+  await expect(page.locator(`[data-vxs-key="${RELEASE.id}"]`)).toHaveCount(0)
+  await strip(page, "ses_recheck").first().hover()
+  await strip(page, "ses_recheck").getByRole("button", { name: /^Unarchive/ }).click()
+  await expect.poll(() => server.writes).toEqual(["unarchive ses_recheck"])
+  await expect(item).not.toHaveAttribute("data-archived")
+  await expect(item).toHaveAttribute("data-state", "running")
+})
+
+test("a window that opens later has the archived session at work in Live too", async ({ page }) => {
+  const server = archiveServer()
+  server.archive("ses_recheck")
+  await open(page, server, {})
+  const item = strip(page, "ses_recheck").locator('[data-component="vxs-tree-row"]').first()
+  await expect(item).toHaveAttribute("data-state", "running")
+  await expect(item).toHaveAttribute("data-archived", "")
+})
+
 test("an open archived session that updates does not inflate Show N more", async ({ page }) => {
   const server = archiveServer()
   await open(page, server)
@@ -358,7 +398,7 @@ test("the open session keeps its chat, its approval and Stop while it is archive
   await expect(stop).toBeVisible()
   // Another window archives it, then its agent works on.
   server.archive(WARN_ID)
-  await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length + 1)
+  await expect(strip(page, WARN_ID).locator("[data-archived]")).toHaveCount(1)
   server.update(WARN_ID)
   await page.waitForTimeout(600)
   await expect(answer).toBeVisible()
@@ -392,8 +432,9 @@ test("a helper's open question is there again after Archive and Unarchive", asyn
   await expect.poll(() => server.writes).toEqual(["archive ses_recheck"])
   await expect(page).not.toHaveURL(/ses_recheck/)
   await expect(dock(page, "question")).toHaveCount(0)
-  await row(page, "ses_recheck").hover()
-  await button(page, "ses_recheck", "Unarchive Recheck keyboard focus across menu reads").click()
+  // Its helper waits, so it is in Live, archived or not.
+  await strip(page, "ses_recheck").hover()
+  await strip(page, "ses_recheck").getByRole("button", { name: /^Unarchive/ }).click()
   await expect.poll(() => server.writes).toEqual(["archive ses_recheck", "unarchive ses_recheck"])
   await parent.locator('[data-component="vxs-tree-row"]').first().click()
   await expect(page).toHaveURL(/ses_recheck/)
