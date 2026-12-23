@@ -119,6 +119,7 @@ import {
 import { EventApi } from "./groups/event"
 import { PtyConnectApi } from "./groups/pty"
 import { eventHandlers } from "./handlers/event"
+import { artifactHandlers } from "./handlers/artifact"
 import { configHandlers } from "./handlers/config"
 import { computerHandlers } from "./handlers/computer"
 import { controlHandlers } from "./handlers/control"
@@ -204,6 +205,7 @@ const ptyConnectApiRoutes = HttpApiBuilder.layer(PtyConnectApi).pipe(
 )
 const instanceApiRoutes = HttpApiBuilder.layer(InstanceHttpApi).pipe(
   Layer.provide([
+    artifactHandlers,
     computerHandlers,
     configHandlers,
     experimentalHandlers,

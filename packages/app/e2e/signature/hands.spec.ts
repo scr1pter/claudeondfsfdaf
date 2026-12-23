@@ -2,6 +2,7 @@
 // computer is always the fake one (features/computer/fake-platform.ts), which only records what it is asked.
 // Run: bunx playwright test e2e/signature/hands.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
+import { ComputerOverlayPage } from "../../src/features/computer/overlay-page"
 import { calls, pushState, type ComputerTestWindow } from "../utils/fake-computer"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario, {
@@ -181,6 +182,41 @@ test("from Settings, the picked example goes into the message box and is not sen
   await expect(editor(page)).toContainText("copy the Q3 chart into my Keynote deck")
   expect((await calls(page)).filter((call) => call.method === "command")).toEqual([])
 })
+
+for (const width of [441, 640])
+  for (const up of [false, true])
+    test(`the banner shows a long question whole at ${width} px, ${up ? "at the bottom" : "at the top"}`, async ({
+      page,
+    }) => {
+      const title = "Vector Hands wants to click “Send message to everyone in the company” in Notes"
+      const ask = {
+        requestID: "per_1",
+        directory: "/r",
+        kind: "sensitive" as const,
+        title,
+        canAlways: false,
+        shownAt: 1,
+      }
+      const asking = { ...computerState("screen"), phase: "asking" as const, ask }
+      const height = ComputerOverlayPage.bannerHeight(asking, width, "signature")
+      await page.setViewportSize({ width, height })
+      await page.goto(ComputerOverlayPage.pageUrl(ComputerOverlayPage.bannerPage("signature")))
+      const view = ComputerOverlayPage.bannerView(asking, "signature")!
+      await page.evaluate(ComputerOverlayPage.messageScript({ ...view, up }))
+      const line = page.locator(".line")
+      await expect(line).toHaveText(title)
+      // Nothing is clipped inside the sentence, and the sentence is inside the window.
+      expect(
+        await line.evaluate((node) => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight]),
+      ).toEqual([0, 0])
+      const box = (await line.boundingBox())!
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height).toBeLessThanOrEqual(height)
+      // Stop is where a one-row banner has it, measured from the edge the banner stands at, and can be clicked.
+      const stop = page.getByRole("button", { name: "Stop" })
+      expect((await stop.boundingBox())!.y).toBe(up ? height - 32 : 8)
+      await stop.click({ trial: true })
+    })
 
 const looks = (page: Page) =>
   page.evaluate(() => [...(window as ComputerTestWindow).__vectorE2E!.computerControl!.looks])

@@ -5,6 +5,7 @@ import { createScrolledHairline, VxsRouteHeader } from "@vectordevai/ui/signatur
 import { useIsRouting, useLocation } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, Suspense } from "solid-js"
 import { Dynamic } from "solid-js/web"
+import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
 import { settingsPages } from "../registry/load.glob"
 import { parsePlacePath, placeHref } from "../registry/places"
@@ -13,7 +14,7 @@ import { canBack, historyBack } from "../sidebar/top/history"
 import { refreshSettingsFacts } from "./facts"
 import { SettingsNav } from "./nav"
 import { SettingsPage } from "./parts"
-import { parseSettingsRest, settingsCatalogue, settingsRow } from "./search-index"
+import { parseSettingsRest, settingsCatalogue } from "./search-index"
 
 /** Anything open over the page takes Escape first. */
 const OVER = '[role="dialog"], [role="alertdialog"], [data-vxs="menu"], [data-vxs="popover"]'
@@ -50,9 +51,12 @@ export function SettingsShell(props: { rest: string }) {
     return import.meta.env.DEV && settingsCatalogue.some((entry) => entry.id === id) ? id : "general"
   })
   const definition = () => settingsPages.get(page())
-  const row = () => {
-    const id = settingsRow(page())
-    return settingsPages.get(id) ?? settingsCatalogue.find((entry) => entry.id === id)
+  const row = () => definition() ?? settingsCatalogue.find((entry) => entry.id === page())
+  // A page nobody has built yet still opens in today's dialog, over this one. The boards' sample shows its empty page.
+  const pick = (id: string) => {
+    if (id === page()) return
+    if (!settingsPages.get(id) && !signatureSample().settings) return ctx.bridge.open.settings(id)
+    ctx.navigate(placeHref("settings", id))
   }
   const [content, setContent] = createSignal<HTMLElement>()
   const [closing, setClosing] = createSignal(false)
@@ -167,9 +171,9 @@ export function SettingsShell(props: { rest: string }) {
         windows={ctx.platform.desktop && ctx.platform.os === "windows"}
       />
       <div data-vxs-settings="body">
-        <SettingsNav page={page()} onPick={(id) => id !== page() && ctx.navigate(placeHref("settings", id))} />
+        <SettingsNav page={page()} onPick={pick} />
         <div data-vxs-settings="content" data-page={page()} tabIndex={-1} ref={setContent} onScroll={hairline.onScroll}>
-          {/* A page nobody has built yet shows its title (development builds only: the navigation lists no such page). */}
+          {/* A page nobody has built yet shows its title (development builds only: elsewhere its row opens today's dialog). */}
           <Show
             when={definition()}
             keyed

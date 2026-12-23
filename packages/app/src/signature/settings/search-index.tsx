@@ -31,7 +31,7 @@ export const settingsCatalogue = [
     group: personal,
     order: 100,
     glyph: "user",
-    keywords: "profile email plan billing codium credits sign in sign out invoices subscription delete",
+    keywords: "profile email plan billing codium usage sign in sign out invoices subscription delete",
   },
   {
     id: "roadmap",
@@ -292,8 +292,9 @@ export function settingsRest(page: string, section?: VxsKey) {
   return section ? `${page}/${section}` : page
 }
 
-/** The row that is selected while `page` is open. */
-export const settingsRow = (page: string) => byId.get(page)?.within ?? page
+/** The row that is selected while `page` is open: its own, or the one of the page it sits in. */
+export const settingsRow = (page: string, rows: readonly { id: string }[] = []) =>
+  rows.some((row) => row.id === page) ? page : (byId.get(page)?.within ?? page)
 
 /**
  * Whether the navigation is the 40 px icon rail on a stage this wide. The boards disagree at 977 px: General and
@@ -306,15 +307,19 @@ export type SettingsRow = Pick<SettingsPageDefinition, "id" | "label" | "group" 
 
 /**
  * The navigation's rows: the pages given, with the catalogue's label, group and order. `unbuilt` says whether a row of the
- * catalogue with no page file shows (development builds, where the page units are still being built).
+ * catalogue with no page file shows; it opens today's dialog. A page that sits in another one (Playbooks in Agents) has
+ * no row, but until that other page is there (`there`) it has its own, or nothing would lead to it.
  */
 export function settingsRows(
   pages: readonly SettingsPageDefinition[],
   unbuilt: (id: string) => boolean = () => false,
+  there: (id: string) => boolean = () => true,
 ): SettingsRow[] {
   const built = new Set(pages.map((page) => page.id))
   return [
-    ...catalogue.filter((entry) => !entry.within && (built.has(entry.id) || unbuilt(entry.id))),
+    ...catalogue.filter((entry) =>
+      entry.within ? built.has(entry.id) && !there(entry.within) : built.has(entry.id) || unbuilt(entry.id),
+    ),
     ...pages.filter((page) => !byId.has(page.id)),
   ].sort((a, b) => a.order - b.order)
 }
@@ -330,7 +335,7 @@ export function filterSettingsRows(
   t: (key: VxsKey) => string,
 ): { group: VxsKey; pages: SettingsRow[] }[] {
   const text = query.trim().toLowerCase()
-  const hits = new Set(searchSettings(pages, text, t).map((hit) => settingsRow(hit.page)))
+  const hits = new Set(searchSettings(pages, text, t).map((hit) => settingsRow(hit.page, rows)))
   const groups = new Map<VxsKey, SettingsRow[]>()
   for (const row of rows) {
     const words = `${t(row.label)} ${t(row.group)} ${byId.get(row.id)?.keywords ?? ""}`.toLowerCase()

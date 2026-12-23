@@ -5,11 +5,11 @@ import { useFrameContext } from "../frame/frame-context"
 
 /**
  * The repository a page's own settings are about (Memory, Repository trust, GitHub): the one of the task Settings was
- * opened from, else the one used last.
+ * opened from; with no task, the one used last. None while an open task's repository is not known: never another one.
  */
 export function useSettingsRepository() {
   const bridge = useFrameContext().bridge
-  return () => bridge.repository() ?? bridge.lastRepository()
+  return () => bridge.repository() ?? (bridge.taskOpen() ? undefined : bridge.lastRepository())
 }
 
 /**
@@ -18,11 +18,10 @@ export function useSettingsRepository() {
  */
 export function useSettingsFolder() {
   const bridge = useFrameContext().bridge
+  const repository = useSettingsRepository()
   return {
-    folder: () => {
-      if (bridge.sessionDirectoryState() !== "known") return undefined
-      return bridge.sessionDirectory() ?? bridge.repository() ?? bridge.lastRepository()
-    },
+    folder: () =>
+      bridge.sessionDirectoryState() === "known" ? (bridge.sessionDirectory() ?? repository()) : undefined,
     state: bridge.sessionDirectoryState,
   }
 }

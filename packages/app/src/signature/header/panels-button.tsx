@@ -21,12 +21,13 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { useFrameContext } from "../frame/frame-context"
 import type { PanelContext } from "../registry/context"
 import { panels } from "../registry/load.glob"
+import { panelKey } from "../registry/panel-key"
 import type { PanelBadge, PanelDefinition } from "../registry/panels"
 import { LiveOrbit } from "./live-popover"
 import { panelsActive, panelsMenu } from "./panels-menu"
 
-/** The command that shows or hides the side panel (⌥⌘0). */
-export const PANELS_TOGGLE_KEYBIND = "mod+alt+0"
+/** The command that shows or hides the side panel (⌥⌘0; Ctrl+Shift+0 off a Mac). */
+export const PANELS_TOGGLE_KEYBIND = panelKey(0)
 
 export type PanelsMenuRow =
   | { type: "panel"; id: string; label: string; glyph: PanelDefinition["glyph"]; shortcut?: string; checked: boolean; badge?: PanelBadge }

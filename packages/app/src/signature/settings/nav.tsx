@@ -36,12 +36,15 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
     onCleanup(() => observer.disconnect())
   })
 
-  const groups = createMemo(() => {
-    const pages = visibleSettingsPages(settingsPages.list(), ctx)
-    // A page nobody has built yet has a row in development builds only.
-    const unbuilt = (id: string) => import.meta.env.DEV && !settingsPages.get(id) && settingsShown(id)
-    return filterSettingsRows(settingsRows(pages, unbuilt), pages, query(), ctx.t)
+  const pages = createMemo(() => visibleSettingsPages(settingsPages.list(), ctx))
+  const rows = createMemo(() => {
+    // A page nobody has built yet has a row too: shell.tsx opens today's dialog for it.
+    const unbuilt = (id: string) => !settingsPages.get(id) && settingsShown(id)
+    // The boards' sample draws the finished navigation.
+    const there = (id: string) => !!sample() || !!settingsPages.get(id)
+    return settingsRows(pages(), unbuilt, there)
   })
+  const groups = createMemo(() => filterSettingsRows(rows(), pages(), query(), ctx.t))
   const clear = () => {
     setQuery("")
     input?.focus()
@@ -142,7 +145,7 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
                       data-settings-page={row.id}
                       title={rail() ? ctx.t(row.label) : undefined}
                       glyph={row.glyph}
-                      selected={settingsRow(props.page) === row.id}
+                      selected={settingsRow(props.page, rows()) === row.id}
                       meta={counts.get(row.id)?.() || sample()?.counts?.[row.id] || undefined}
                       onClick={() => props.onPick(row.id)}
                     >

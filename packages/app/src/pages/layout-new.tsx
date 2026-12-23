@@ -156,6 +156,7 @@ import {
   withExternalAgentFollowUpDraft,
   type ExternalAgentFollowUpDrafts,
 } from "@/features/agents/external-agent-follow-up"
+import { fileFindShown, findCovered } from "@/utils/find-shortcut"
 import {
   adoptCollaborationGraph,
   collaborationLinkKey,
@@ -1073,12 +1074,14 @@ export default function NewLayout(props: ParentProps) {
   const onPlace = () => signature() && parsePlacePath(location.pathname) !== undefined
   // An agent workspace is not a return target, so a place remembers it here, with its task: the list of workspaces can
   // still be loading, fail or lose it while the place is open, and nothing may fall back to another folder then.
-  const [lastWorkspace, setLastWorkspace] = createSignal<TaskScope & { id: string; isolatedPath?: string }>()
+  const [lastWorkspace, setLastWorkspace] = createSignal<
+    TaskScope & { id: string; isolatedPath?: string; repository?: string }
+  >()
   const coveredWorkspace = () => {
     const last = onPlace() ? lastWorkspace() : undefined
     if (!last) return undefined
     const record = parallelRecords().find((record) => record.id === last.id)
-    return record ? { ...last, isolatedPath: record.isolatedPath } : last
+    return record ? { ...last, isolatedPath: record.isolatedPath, repository: record.sourcePath } : last
   }
   const activeDraftID = () =>
     new URLSearchParams(location.search).get("draftId") ??
@@ -1094,9 +1097,50 @@ export default function NewLayout(props: ParentProps) {
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const coveredSessionID = () =>
     onPlace()
-      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
+      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) ||
+        undefined
       : undefined
   const coveredDirectory = () => (coveredSessionID() && serverSync().session.get(coveredSessionID()!)?.directory) || ""
+  // An agent's session names the session it works for in its address: that one runs in the repository, the agent's own
+  // in a folder apart.
+  const coveredParentDirectory = () => {
+    const id = onPlace()
+      ? sessionIDFromRouteValue(new URLSearchParams(fullscreenReturnPath().split("?")[1]).get("parentSession"))
+      : undefined
+    return id ? serverSync().session.get(id)?.directory : undefined
+  }
+  // The repository of the task that is open or covered, and nothing else: unlike activeProjectPath it never takes the
+  // recent one instead, because Settings binds and changes what it names. Undefined when it is not known.
+  const taskRepository = () => {
+    const covered = coveredWorkspace()
+    if (covered) return covered.repository
+    const draftID = activeDraftID()
+    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+    const directory = [
+      routeContextProjectPath(),
+      parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.sourcePath,
+      routeProjectPath(),
+      routeSessionDirectory(),
+      // Not its worktree: that can be "create", for one that is made with the first message.
+      draft && draft.type === "draft" ? draft.directory : undefined,
+      coveredParentDirectory(),
+      coveredDirectory(),
+    ].find((path): path is string => isUsableProjectPath(path))
+    if (!directory) return undefined
+    const record = parallelRecords().find((record) => record.isolatedPath === directory)
+    if (record) return record.sourcePath
+    const project = layout.projects.list().find((project) => project.sandboxes?.includes(directory))
+    if (project) return project.worktree
+    return isInternalProjectPath(directory) ? undefined : directory
+  }
+  const taskOpen = () =>
+    Boolean(
+      activeTaskSessionID() ||
+        activeDraftID() ||
+        coveredWorkspace() ||
+        coveredSessionID() ||
+        parallelWorkspaceIDFromPath(location.pathname),
+    )
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
   const projectPathCandidates = () => [
     ...new Set(
@@ -1220,7 +1264,8 @@ export default function NewLayout(props: ParentProps) {
     )
     return {
       projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
-      taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
+      taskId:
+        routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
   createEffect(() => {
@@ -1233,6 +1278,7 @@ export default function NewLayout(props: ParentProps) {
       ...activeTaskScope(),
       id,
       isolatedPath: record?.isolatedPath ?? (seen?.id === id ? seen.isolatedPath : undefined),
+      repository: taskRepository() ?? (seen?.id === id ? seen.repository : undefined),
     })
   })
   const activeWorkspaceScope = () => ({
@@ -1326,7 +1372,9 @@ export default function NewLayout(props: ParentProps) {
     typeof HTMLElement !== "undefined" &&
     target instanceof HTMLElement &&
     Boolean(
-      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]'),
+      target.closest(
+        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]',
+      ),
     )
 
   const eventTargetIsEditable = (target: EventTarget | null) =>
@@ -3648,8 +3696,9 @@ export default function NewLayout(props: ParentProps) {
     if (flags.tour || flags.dismissed || flags.taskCompleted) return
     // Activation is short and dismissible. The exhaustive spotlight tour is
     // still available from Getting started, but never takes over first launch.
-    // The redesign's first-run card belongs to its new Home (U14); it keeps the checklist under More. Settings can load later than
-    // the timer (desktop); until then the mirror of the last start answers.
+    // The redesign's first-run card belongs to its new Home (U14, signature/session/setup-card.tsx); it keeps the
+    // checklist under More. Settings can load later than the timer (desktop); until then the mirror of the last start
+    // answers.
     setTimeout(() => {
       if (settings.ready() ? signature() : readSignatureMirror()) return
       surfaces.gettingStarted.show()
@@ -3796,8 +3845,8 @@ export default function NewLayout(props: ParentProps) {
   const handleGlobalKeyDown = (event: KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
       // Chat search only exists on task routes; elsewhere pages own mod+f. So does
-      // a find scope (the Changes reader), whose diff has its own find bar.
-      if (!taskRoute()) return
+      // a find scope (the Changes reader), whose diff has its own find bar, and an open file.
+      if (!taskRoute() || findCovered() || fileFindShown()) return
       if (
         [document.activeElement, event.target].some(
           (node) => node instanceof Element && node.closest("[data-find-scope]"),
@@ -4414,11 +4463,13 @@ export default function NewLayout(props: ParentProps) {
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
-    repository: () => activeWorkspaceScope().sourcePath || undefined,
+    repository: taskRepository,
+    taskOpen,
     lastRepository: () => server.projects.last(),
     sessionDirectory: () => {
       if (coveredWorkspace()) return coveredWorkspace()?.isolatedPath
-      return activeSessionDirectory() || coveredDirectory() || undefined
+      // A draft's worktree can be "create", for one that is made with the first message: no folder yet.
+      return [activeSessionDirectory(), coveredDirectory()].find((path): path is string => isUsableProjectPath(path))
     },
     sessionDirectoryState: () => {
       const covered = coveredWorkspace()

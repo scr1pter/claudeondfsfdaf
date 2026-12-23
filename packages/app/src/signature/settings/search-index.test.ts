@@ -75,9 +75,23 @@ describe("settings catalogue", () => {
     ])
   })
 
-  test("a page nobody has built has no row outside development, and a page without a row never has one", () => {
+  test("a page nobody has built has a row when asked for, and a page that sits in another one has none", () => {
     expect(settingsRows([page("general"), page("playbooks")]).map((row) => row.id)).toEqual(["general"])
     expect(settingsRows([page("general")], (id) => id === "trust").map((row) => row.id)).toEqual(["general", "trust"])
+  })
+
+  test("a page that sits in another one has its own row until that one is built, and is the one selected", () => {
+    const only = [page("playbooks", [{ section: "vxs.settings.search", keywords: ["zebra"] }])]
+    const rows = settingsRows(
+      only,
+      (id) => id === "subagents",
+      () => false,
+    )
+    expect(rows.map((row) => row.id)).toEqual(["subagents", "playbooks"])
+    expect(settingsRow("playbooks", rows)).toBe("playbooks")
+    expect(filterSettingsRows(rows, only, "zebra", t).flatMap((group) => group.pages.map((row) => row.id))).toEqual([
+      "playbooks",
+    ])
   })
 })
 
