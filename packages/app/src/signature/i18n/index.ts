@@ -25,6 +25,8 @@ import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
+import { workflowReview } from "./workflow-review"
+import { workflowRuns } from "./workflow-runs"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
 import { settingsAbout } from "./settings-about"
@@ -59,6 +61,8 @@ export const signature = {
   ...settingsReview,
   ...tasks,
   ...hands,
+  ...workflowReview,
+  ...workflowRuns,
   ...palette,
   ...research,
   ...newSession,
