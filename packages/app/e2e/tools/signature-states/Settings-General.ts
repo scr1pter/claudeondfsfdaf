@@ -18,6 +18,19 @@ function withUsageSharing(patch: ReturnType<typeof settingsSample>) {
   )
 }
 
+function withDesktopBrowser(patch: ReturnType<typeof settingsSample>) {
+  return {
+    ...Object.fromEntries(
+      Object.entries(withUsageSharing(patch)).map(([key, value]) => {
+        const stored = JSON.parse(value) as { settings: object }
+        return [key, JSON.stringify({ ...stored, settings: { ...stored.settings, desktopBrowser: true } })]
+      }),
+    ),
+    [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }),
+    "vector.shell.open-links.v1": "vector",
+  }
+}
+
 const states: BoardStates = {
   board: "Settings-General",
   viewport: { width: 1360, height: 860 },
@@ -46,7 +59,8 @@ const states: BoardStates = {
         masks: [480, 529, 577].map((y) => ({ x: 682, y: y - 17, width: 420, height: 34, note: "provider names" })),
       },
       appearance: settingsPage("appearance"),
-      browser: settingsPage("browser"),
+      // Profile and Links are about the desktop's own browser, and the board has links opening in Vector's.
+      browser: { ...settingsPage("browser"), storage: withDesktopBrowser(sample) },
     },
     branches: { false: {}, true: { ...settingsSample("branches"), storage: withUsageSharing(settingsSample("branches")) } },
   },
