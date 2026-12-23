@@ -59,24 +59,33 @@ export function useSignatureCommands() {
  */
 function useDialogFocus() {
   const dialog = useDialog()
-  const focus = { last: undefined as HTMLElement | undefined }
+  const focus = {
+    last: undefined as HTMLElement | undefined,
+    timer: undefined as ReturnType<typeof setTimeout> | undefined,
+  }
   makeEventListener(document, "focusin", (event) => {
     if (!(event.target instanceof HTMLElement) || event.target.closest('[role="dialog"], [data-dialog-layer]')) return
     focus.last = event.target
   })
+  const free = () => document.activeElement === document.body
+  // More than one look: the dialog itself can give the keyboard to a menu that is still closing, and takes it along.
+  const restore = (looks: number, wait: number) => {
+    focus.timer = setTimeout(() => {
+      if (free() && focus.last?.isConnected) focus.last.focus({ preventScroll: true })
+      if (free()) document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus({ preventScroll: true })
+      if (looks > 1) restore(looks - 1, 50)
+    }, wait)
+  }
   createEffect(
     on(
       () => !!dialog.active,
       (open, before) => {
-        if (open || !before) return
-        const free = () => document.activeElement === document.body
-        setTimeout(() => {
-          if (free() && focus.last?.isConnected) focus.last.focus({ preventScroll: true })
-          if (free()) document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus()
-        }, 0)
+        clearTimeout(focus.timer)
+        if (!open && before) restore(10, 0)
       },
     ),
   )
+  onCleanup(() => clearTimeout(focus.timer))
 }
 
 export function SignatureFrame() {

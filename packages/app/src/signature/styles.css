@@ -10,8 +10,8 @@
 @import "./composer/chips.css";
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
-@import "./screens/automations/automations.css";
 @import "./screens/cloud-computer/cloud.css";
+@import "./screens/automations/automations.css";
 @import "./screens/session-tools/editor.css";
 @import "./screens/session-tools/terminal.css";
 @import "./settings/settings.css";
