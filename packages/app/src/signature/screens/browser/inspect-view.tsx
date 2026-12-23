@@ -1,9 +1,8 @@
-// Inspect (board Browser C): the element picker, page errors and failed requests. U22A builds it; until then the
-// panel's "Pick an element" button is off.
-import type { BrowserController } from "./controller"
-
-export const INSPECT_VIEW_AVAILABLE = false
-
-export function BrowserInspectView(_props: { browser: BrowserController }) {
-  return null
-}
+// Inspect (U22A, board Browser C): the page as a phone, a tablet or a desktop, picking on it for the chat, and its
+// console, its requests and the dev server's output in a drawer. browser-pane.tsx places these parts; what they do is
+// in inspect/use-inspect.ts.
+export { InspectDrawer } from "./inspect/drawer"
+export { FrozenPage, PageCaption, PickMarks, PickPalette } from "./inspect/frame"
+export { StatusBar } from "./inspect/status-bar"
+export { InspectTools } from "./inspect/tools"
+export { createInspect, type Inspect } from "./inspect/use-inspect"

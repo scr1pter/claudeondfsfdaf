@@ -229,10 +229,16 @@ export function createBrowserController(input: {
       : Promise.resolve(undefined)
   const quiet = (command: Omit<BrowserAgentInput, "contextId">) => send(command).catch(() => undefined)
 
+  /** The device Inspect shows the page as. */
+  let device: BrowserAgentInput["device"]
   const syncBounds = () => {
     const rect = viewport()?.getBoundingClientRect()
     if (!rect || blank() || !state.attached) return
-    void quiet({ command: "setBounds", bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } })
+    void quiet({
+      command: "setBounds",
+      bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      ...(device ? { device } : {}),
+    })
   }
 
   const failed = (key: VxsKey, error?: unknown) =>
@@ -327,24 +333,30 @@ export function createBrowserController(input: {
   }
 
   // ---- The chat ----
-  const attach = (dataUrl: string) => {
+  const attach = (dataUrl: string, filename = "vector-browser.png") => {
     const image: ImageAttachmentPart = {
       type: "image",
       id: uuid(),
-      filename: "vector-browser.png",
+      filename,
       mime: dataUrl.slice("data:".length).split(/[;,]/)[0] || "image/png",
       dataUrl,
     }
     prompt.set([...prompt.current(), image], prompt.cursor())
   }
-  const screenshot = () =>
-    send({ command: "takeScreenshot" })
-      .then((report) => {
+  /** A picture of the page as it is now, or undefined once the user was told why there is none. */
+  const shoot = () =>
+    send({ command: "takeScreenshot" }).then(
+      (report) => {
         // A view that has painted nothing yet comes back as a data URL with no picture in it.
-        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl)) return attach(report.screenshotDataUrl)
-        failed("vxs.browser.shot.failed", report?.error)
-      })
-      .catch((error: unknown) => failed("vxs.browser.shot.failed", error))
+        if (report && /^data:[^,]*,./.test(report.screenshotDataUrl)) return report.screenshotDataUrl
+        return void failed("vxs.browser.shot.failed", report?.error)
+      },
+      (error: unknown) => void failed("vxs.browser.shot.failed", error),
+    )
+  const screenshot = async (filename?: string) => {
+    const shot = await shoot()
+    if (shot) attach(shot, filename)
+  }
 
   // ---- Life ----
   const cover = (what: string, on: boolean) => setState("covers", what, on)
@@ -527,6 +539,10 @@ export function createBrowserController(input: {
     forward: () => state.forward,
     loading: () => state.loading,
     setViewport,
+    setDevice: (next: BrowserAgentInput["device"]) => {
+      device = next
+      syncBounds()
+    },
     drivingFront,
     newTab: () => {
       if (open().length > 0) setState("blank", true)
@@ -584,7 +600,8 @@ export function createBrowserController(input: {
     /** Back to the step the screenshots were opened from. */
     leaveFilm: () => (opener instanceof HTMLElement ? opener.focus({ preventScroll: true }) : undefined),
     attach,
-    screenshot: () => void screenshot(),
+    shoot,
+    screenshot: (filename?: string) => void screenshot(filename),
     cover,
     /** Something of the app stands over the page. */
     covered,

@@ -1,7 +1,13 @@
 // The Browser beside the chat (board Browser A): its tabs, the address, who is using the page, the page and the steps.
 // The rows here are the panel's own top rows: the side panel's strip steps aside while this pane is up (browser.css).
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
-import { VxsMenu, VxsMenuContent, VxsMenuItem, VxsMenuSeparator, VxsMenuTrigger } from "@vectordevai/ui/signature/recipes/menu"
+import {
+  VxsMenu,
+  VxsMenuContent,
+  VxsMenuItem,
+  VxsMenuSeparator,
+  VxsMenuTrigger,
+} from "@vectordevai/ui/signature/recipes/menu"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { useLocation } from "@solidjs/router"
@@ -16,7 +22,7 @@ import type { PanelContext } from "../../registry/context"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
 import { createBrowserController, type BrowserController } from "./controller"
-import { askCopies, browserRuns, setBrowserView, setRunCard, surface } from "./control-store"
+import { askCopies, browserRuns, setBrowserView, setRunCard, sideView, surface } from "./control-store"
 import { browserDataApi, browserWindowApi } from "./desktop-window"
 import { onEscape } from "./escape"
 import { BrowserFilm } from "./film"
@@ -33,7 +39,6 @@ import {
   MoreGlyph,
   NeedsGlyph,
   OrbitGlyph,
-  PickGlyph,
   PlayGlyph,
   PlusGlyph,
   ReloadGlyph,
@@ -42,7 +47,17 @@ import {
   SpinGlyph,
   WindowGlyph,
 } from "./glyphs"
-import { INSPECT_VIEW_AVAILABLE } from "./inspect-view"
+import {
+  createInspect,
+  FrozenPage,
+  InspectDrawer,
+  InspectTools,
+  PageCaption,
+  PickMarks,
+  PickPalette,
+  StatusBar,
+  type Inspect,
+} from "./inspect-view"
 import { BrowserRunView } from "./run-view"
 import { SiteData } from "./site-data"
 import { StepsDrawer } from "./steps-drawer"
@@ -116,6 +131,7 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
     contextId: props.contextId,
     sessionKey: props.sessionKey,
   })
+  const inspect = createInspect(browser)
   const dialog = useDialog()
   let section: HTMLElement | undefined
   // The "+" a user picks Browser from is in the strip this pane hides, so its focus would fall to nothing. The menu it
@@ -175,7 +191,14 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       const over = [...document.querySelectorAll("body > * [data-popper-positioner], body > [data-popper-positioner]")]
         .filter((node) => !node.querySelector('[role="tooltip"]'))
         .map((node) => node.getBoundingClientRect())
-        .some((box) => box.width > 0 && box.right > page.left && box.left < page.right && box.bottom > page.top && box.top < page.bottom)
+        .some(
+          (box) =>
+            box.width > 0 &&
+            box.right > page.left &&
+            box.left < page.right &&
+            box.bottom > page.top &&
+            box.top < page.bottom,
+        )
       browser.cover("other", over)
     }
     // A popover is placed a moment after it is added.
@@ -198,26 +221,92 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
       data-vxs-browser
       data-phase={browser.phase()}
       data-run={browserRuns(props.sessionKey) ? "" : undefined}
+      data-inspect={inspect.active() ? "" : undefined}
       aria-label={browser.t("vxs.browser.label")}
     >
-      <TabRow browser={browser} ctx={props.ctx} onClose={props.onClose} />
-      <ControlRow browser={browser} />
-      <div data-vxs-part="browser-page" data-driving={browser.drivingFront() ? "" : undefined}>
-        <div data-slot="viewport" ref={browser.setViewport} data-blank={browser.blank() ? "" : undefined}>
+      <TabRow browser={browser} inspect={inspect} ctx={props.ctx} onClose={props.onClose} />
+      <ControlRow browser={browser} inspect={inspect} />
+      <Show when={inspect.active() && ["driving", "control", "waiting"].includes(browser.phase())}>
+        <StatusBar browser={browser} stopTitle={stopTitle(browser)} onReview={() => review(browser)} />
+      </Show>
+      <div
+        ref={inspect.setRoom}
+        data-vxs-part="browser-page"
+        data-driving={browser.drivingFront() ? "" : undefined}
+        data-inspect={inspect.framed() ? "" : undefined}
+        style={{ "--vxs-pick-room": `${inspect.reserve()}px` }}
+      >
+        <Show when={inspect.framed() && browser.drivingFront()}>
+          <span
+            aria-hidden="true"
+            data-slot="drive"
+            style={{
+              width: `${inspect.frame().width + 6}px`,
+              height: `${inspect.frame().height + 6}px`,
+              "border-radius": `${inspect.frame().radius + 3}px`,
+            }}
+          />
+        </Show>
+        <div
+          data-slot="viewport"
+          ref={browser.setViewport}
+          data-blank={browser.blank() ? "" : undefined}
+          role={inspect.framed() || inspect.pick.shot ? "region" : undefined}
+          aria-label={pageLabel(browser, inspect)}
+          style={
+            inspect.framed()
+              ? {
+                  width: `${inspect.frame().width}px`,
+                  height: `${inspect.frame().height}px`,
+                  "border-radius": `${inspect.frame().radius}px`,
+                }
+              : undefined
+          }
+        >
           <Show when={browser.blank()}>
             <BlankPage browser={browser} />
           </Show>
+          <Show when={inspect.pick.shot}>
+            <FrozenPage browser={browser} inspect={inspect} />
+          </Show>
         </div>
+        <Show when={inspect.framed()}>
+          <PageCaption browser={browser} />
+        </Show>
+        <Show when={inspect.pick.shot}>
+          <PickMarks browser={browser} inspect={inspect} />
+        </Show>
+        <Show when={inspect.pick.on}>
+          <PickPalette browser={browser} inspect={inspect} />
+        </Show>
         <Show when={browserRuns(props.sessionKey)}>
           <BrowserRunView browser={browser} />
         </Show>
       </div>
-      <Show when={browser.tabs().length > 0 && !browserRuns(props.sessionKey)}>
+      <Show when={inspect.active()}>
+        <InspectDrawer
+          browser={browser}
+          inspect={inspect}
+          action={(server) => <ServerAction browser={browser} server={server} />}
+        />
+      </Show>
+      <Show when={browser.tabs().length > 0 && !browserRuns(props.sessionKey) && !inspect.active()}>
         <StepsDrawer browser={browser} />
       </Show>
       <BrowserFilm browser={browser} />
     </section>
   )
+}
+
+/** What the page's frame is called while Inspect shows it as a device, or a picture of it stands there. */
+function pageLabel(browser: BrowserController, inspect: Inspect) {
+  const tab = browser.front()
+  if (!tab || (!inspect.framed() && !inspect.pick.shot)) return undefined
+  return browser.t(inspect.pick.shot ? "vxs.inspect.page.frozen" : "vxs.inspect.page", {
+    title: browser.title(tab),
+    width: Math.round(inspect.frame().page.width),
+    height: Math.round(inspect.frame().page.height),
+  })
 }
 
 /** A 28 px button of the panel's rows. `off` keeps it in place and named while what it opens is not there. */
@@ -248,7 +337,7 @@ function Tool(props: {
 
 // ---- Row 1: the pages ----
 
-function TabRow(props: { browser: BrowserController; ctx: PanelContext; onClose(): void }) {
+function TabRow(props: { browser: BrowserController; inspect: Inspect; ctx: PanelContext; onClose(): void }) {
   const t = props.browser.t
   const [servers, setServers] = createSignal(false)
   const [menu, setMenu] = createSignal(false)
@@ -306,12 +395,7 @@ function TabRow(props: { browser: BrowserController; ctx: PanelContext; onClose(
       <div ref={list} role="tablist" aria-label={t("vxs.browser.pages")} onKeyDown={rove}>
         <For each={props.browser.tabs()}>
           {(tab) => (
-            <PageTab
-              browser={props.browser}
-              tab={tab}
-              selected={props.browser.front() === tab}
-              several={several()}
-            />
+            <PageTab browser={props.browser} tab={tab} selected={props.browser.front() === tab} several={several()} />
           )}
         </For>
         <Show when={props.browser.showBlank()}>
@@ -351,7 +435,12 @@ function TabRow(props: { browser: BrowserController; ctx: PanelContext; onClose(
           >
             <ServersGlyph />
           </VxsPopoverTrigger>
-          <VxsPopoverContent width={300} aria-label={t("vxs.browser.servers")} aria-labelledby="" data-vxs-browser-servers>
+          <VxsPopoverContent
+            width={300}
+            aria-label={t("vxs.browser.servers")}
+            aria-labelledby=""
+            data-vxs-browser-servers
+          >
             <div data-slot="heading">{t("vxs.browser.servers.in", { project: props.browser.project() })}</div>
             <For
               each={props.browser.servers.rows()}
@@ -375,7 +464,7 @@ function TabRow(props: { browser: BrowserController; ctx: PanelContext; onClose(
           >
             <MoreGlyph />
           </VxsMenuTrigger>
-          <MoreMenu browser={props.browser} ctx={props.ctx} onData={() => setData(true)} />
+          <MoreMenu browser={props.browser} inspect={props.inspect} ctx={props.ctx} onData={() => setData(true)} />
         </VxsMenu>
         <SiteData browser={props.browser} anchor={more} open={data()} onOpenChange={setData} />
         <Show
@@ -398,7 +487,9 @@ function TabRow(props: { browser: BrowserController; ctx: PanelContext; onClose(
           <Tool
             slot="mode"
             label={t(runs() ? "vxs.browser.collapse" : "vxs.browser.expand")}
-            onClick={() => setBrowserView(props.browser.sessionKey, runs() ? "beside" : "run")}
+            onClick={() =>
+              setBrowserView(props.browser.sessionKey, runs() ? sideView(props.browser.sessionKey) : "run")
+            }
           >
             <Show when={runs()} fallback={<ExpandGlyph />}>
               <CollapseGlyph />
@@ -465,7 +556,7 @@ function PageTab(props: { browser: BrowserController; tab: BrowserAgentTab; sele
   )
 }
 
-function MoreMenu(props: { browser: BrowserController; ctx: PanelContext; onData(): void }) {
+function MoreMenu(props: { browser: BrowserController; inspect: Inspect; ctx: PanelContext; onData(): void }) {
   const t = props.browser.t
   const url = () => props.browser.front()?.url ?? ""
   const external = () => {
@@ -478,6 +569,12 @@ function MoreMenu(props: { browser: BrowserController; ctx: PanelContext; onData
     }
     showToast({ title: t("vxs.browser.popupBlocked"), description: t("vxs.browser.popupBlocked.detail") })
   }
+  const deviceShot = () =>
+    t("vxs.inspect.shot.name", {
+      device: t(`vxs.inspect.name.${props.inspect.device()}`),
+      width: Math.round(props.inspect.frame().page.width),
+      height: Math.round(props.inspect.frame().page.height),
+    })
   // The menu hands the focus back to its button as it goes. A popover open by then would take that for a click
   // outside, and close.
   let next: (() => void) | undefined
@@ -493,9 +590,9 @@ function MoreMenu(props: { browser: BrowserController; ctx: PanelContext; onData
       {/* A capture takes the page's turn from Vector while it drives. */}
       <VxsMenuItem
         disabled={!url() || !props.browser.desktop || props.browser.phase() === "driving"}
-        onSelect={props.browser.screenshot}
+        onSelect={() => props.browser.screenshot(props.inspect.framed() ? deviceShot() : undefined)}
       >
-        {t("vxs.browser.menu.shot")}
+        {t(props.inspect.framed() ? "vxs.inspect.shot" : "vxs.browser.menu.shot")}
       </VxsMenuItem>
       <VxsMenuSeparator />
       <VxsMenuItem disabled={!url()} onSelect={external}>
@@ -515,20 +612,33 @@ function MoreMenu(props: { browser: BrowserController; ctx: PanelContext; onData
       <VxsMenuItem disabled={!browserDataApi()} onSelect={() => (next = props.onData)}>
         {t("vxs.browser.menu.data")}
       </VxsMenuItem>
-      <VxsMenuItem onSelect={() => openDoor("settings", { rest: "browser" }, props.ctx.bridge.open.settings)}>{t("vxs.browser.menu.settings")}</VxsMenuItem>
+      <VxsMenuItem onSelect={() => openDoor("settings", { rest: "browser" }, props.ctx.bridge.open.settings)}>
+        {t("vxs.browser.menu.settings")}
+      </VxsMenuItem>
     </VxsMenuContent>
   )
 }
 
 // ---- Row 2: the address and who is using the page ----
 
-function ControlRow(props: { browser: BrowserController }) {
+function ControlRow(props: { browser: BrowserController; inspect: Inspect }) {
   const t = props.browser.t
   const none = () => props.browser.blank()
   const phase = () => props.browser.phase()
-  const line = () => (phase() === "driving" && !props.browser.held() ? "drive" : ["driving", "control", "waiting"].includes(phase()) ? "control" : undefined)
+  const line = () =>
+    phase() === "driving" && !props.browser.held()
+      ? "drive"
+      : ["driving", "control", "waiting"].includes(phase())
+        ? "control"
+        : undefined
   return (
-    <div role="toolbar" aria-label={t("vxs.browser.controls")} data-vxs-part="browser-controls" data-line={line()}>
+    <div
+      role="toolbar"
+      aria-label={t("vxs.browser.controls")}
+      data-vxs-part="browser-controls"
+      data-line={props.inspect.active() ? undefined : line()}
+      data-inspect={props.inspect.framed() ? "" : undefined}
+    >
       <Tool
         slot="back"
         label={t("vxs.browser.back")}
@@ -552,29 +662,33 @@ function ControlRow(props: { browser: BrowserController }) {
       >
         <ReloadGlyph />
       </Tool>
-      <Address browser={props.browser} />
-      <Show when={line() && !browserRuns(props.browser.sessionKey)}>
+      <Address browser={props.browser} inspect={props.inspect} />
+      <Show when={line() && !browserRuns(props.browser.sessionKey) && !props.inspect.active()}>
         <RunControls browser={props.browser} />
       </Show>
-      <Tool label={t("vxs.browser.pick")} disabled={none()} off={!INSPECT_VIEW_AVAILABLE}>
-        <PickGlyph />
-      </Tool>
+      <InspectTools browser={props.browser} inspect={props.inspect} />
     </div>
   )
 }
 
-function Address(props: { browser: BrowserController }) {
+function Address(props: { browser: BrowserController; inspect: Inspect }) {
   const t = props.browser.t
   const [draft, setDraft] = createSignal<string>()
   let field: HTMLInputElement | undefined
   const url = () => props.browser.front()?.url ?? ""
   const parts = () => addressParts(url())
-  const value = () => draft() ?? url()
+  const [focused, setFocused] = createSignal(false)
+  // Beside Inspect's buttons the field has little room: until it is typed in it leaves out the protocol.
+  const short = () => props.inspect.framed() && !focused() && !!parts().host
+  const value = () => draft() ?? (short() ? `${parts().host}${parts().path}` : url())
 
   // A blank tab opens ready to type into, unless the user is typing somewhere else.
   const ready = () => {
     const active = document.activeElement
-    if (active instanceof HTMLElement && active.matches("input, textarea, [contenteditable]:not([contenteditable=false])"))
+    if (
+      active instanceof HTMLElement &&
+      active.matches("input, textarea, [contenteditable]:not([contenteditable=false])")
+    )
       return
     field?.focus()
   }
@@ -598,12 +712,15 @@ function Address(props: { browser: BrowserController }) {
         void props.browser.navigate(typed)
       }}
     >
+      <Show when={props.inspect.framed() && !props.browser.loading()}>
+        <span role="img" data-slot="loaded" aria-label={t("vxs.inspect.loaded")} title={t("vxs.inspect.loaded")} />
+      </Show>
       <Show when={parts().secure}>
         <span data-slot="lock" title={t("vxs.browser.address.secure")}>
           <LockGlyph />
         </span>
       </Show>
-      <Show when={parts().local}>
+      <Show when={parts().local && !props.inspect.framed()}>
         <span data-slot="local" title={t("vxs.browser.address.local")}>
           <span aria-hidden="true" />
           <span>localhost</span>
@@ -619,9 +736,15 @@ function Address(props: { browser: BrowserController }) {
           autocomplete="off"
           disabled={!props.browser.desktop}
           value={value()}
-          onFocus={(event) => event.currentTarget.select()}
+          onFocus={(event) => {
+            setFocused(true)
+            event.currentTarget.select()
+          }}
           onInput={(event) => setDraft(event.currentTarget.value)}
-          onBlur={() => setDraft(undefined)}
+          onBlur={() => {
+            setFocused(false)
+            setDraft(undefined)
+          }}
           onKeyDown={(event) => {
             if (event.key !== "Escape") return
             event.stopPropagation()
@@ -629,10 +752,12 @@ function Address(props: { browser: BrowserController }) {
             event.currentTarget.blur()
           }}
         />
-        <span data-slot="shown" aria-hidden="true">
-          <span>{parts().host}</span>
-          <span data-slot="path">{parts().path}</span>
-        </span>
+        <Show when={!props.inspect.framed()}>
+          <span data-slot="shown" aria-hidden="true">
+            <span>{parts().host}</span>
+            <span data-slot="path">{parts().path}</span>
+          </span>
+        </Show>
       </span>
       <Show when={!props.browser.blank()}>
         <button
@@ -700,7 +825,12 @@ function RunPill(props: { browser: BrowserController }) {
       </span>
       <Switch>
         <Match when={phase() === "waiting"}>
-          <button type="button" data-slot="bordered" title={t("vxs.browser.review.title")} onClick={() => review(props.browser)}>
+          <button
+            type="button"
+            data-slot="bordered"
+            title={t("vxs.browser.review.title")}
+            onClick={() => review(props.browser)}
+          >
             {t("vxs.browser.review")}
           </button>
         </Match>
@@ -716,7 +846,12 @@ function RunPill(props: { browser: BrowserController }) {
           </button>
         </Match>
         <Match when={phase() === "driving"}>
-          <button type="button" data-slot="filled" title={t("vxs.browser.takeOver.title")} onClick={props.browser.takeOver}>
+          <button
+            type="button"
+            data-slot="filled"
+            title={t("vxs.browser.takeOver.title")}
+            onClick={props.browser.takeOver}
+          >
             {t("vxs.browser.takeOver")}
           </button>
         </Match>
@@ -740,7 +875,13 @@ function RunControls(props: { browser: BrowserController }) {
       </span>
       <Switch>
         <Match when={phase() === "waiting"}>
-          <button type="button" data-slot="bordered" data-hover title={t("vxs.browser.review.title")} onClick={() => review(props.browser)}>
+          <button
+            type="button"
+            data-slot="bordered"
+            data-hover
+            title={t("vxs.browser.review.title")}
+            onClick={() => review(props.browser)}
+          >
             <span data-slot="needs">
               <NeedsGlyph />
             </span>
@@ -832,6 +973,35 @@ function BlankPage(props: { browser: BrowserController }) {
 
 function ServerRow(props: { browser: BrowserController; server: Server; card?: boolean; onOpen?(): void }) {
   const t = props.browser.t
+  // Any program can hold the port, so only a server started here is said to run.
+  const answering = () =>
+    props.server.ours()
+      ? t("vxs.browser.servers.running")
+      : t("vxs.browser.servers.answering", { address: props.server.address })
+  return (
+    <div data-slot="server">
+      <span data-slot="glyph">
+        <ServersGlyph />
+      </span>
+      <span data-slot="name">{props.server.name}</span>
+      <span data-slot="gap" />
+      <Show when={props.server.status() === "starting"}>
+        <span role="status" data-slot="starting">
+          {t("vxs.browser.servers.starting")}
+        </span>
+      </Show>
+      <Show when={props.server.status() === "running"}>
+        <span role="img" data-slot="running" aria-label={answering()} title={answering()} />
+      </Show>
+      <span data-slot="port">{props.server.port}</span>
+      <ServerAction browser={props.browser} server={props.server} card={props.card} onOpen={props.onOpen} />
+    </div>
+  )
+}
+
+/** Starts, stops or opens one dev server, whichever it can do now. */
+function ServerAction(props: { browser: BrowserController; server: Server; card?: boolean; onOpen?(): void }) {
+  const t = props.browser.t
   const name = () => props.server.name
   const act = () => {
     const status = props.server.status()
@@ -858,50 +1028,29 @@ function ServerRow(props: { browser: BrowserController; server: Server; card?: b
       run: () => props.server.start(opens),
     }
   }
-  // Any program can hold the port, so only a server started here is said to run.
-  const answering = () =>
-    props.server.ours()
-      ? t("vxs.browser.servers.running")
-      : t("vxs.browser.servers.answering", { address: props.server.address })
   return (
-    <div data-slot="server">
-      <span data-slot="glyph">
-        <ServersGlyph />
-      </span>
-      <span data-slot="name">{name()}</span>
-      <span data-slot="gap" />
-      <Show when={props.server.status() === "starting"}>
-        <span role="status" data-slot="starting">
-          {t("vxs.browser.servers.starting")}
-        </span>
-      </Show>
-      <Show when={props.server.status() === "running"}>
-        <span role="img" data-slot="running" aria-label={answering()} title={answering()} />
-      </Show>
-      <span data-slot="port">{props.server.port}</span>
-      <button
-        type="button"
-        data-slot="play"
-        disabled={act().glyph === "spin"}
-        aria-label={act().label}
-        title={act().title ?? act().label}
-        onClick={() => act().run()}
-      >
-        <Switch>
-          <Match when={act().glyph === "play"}>
-            <PlayGlyph />
-          </Match>
-          <Match when={act().glyph === "spin"}>
-            <SpinGlyph />
-          </Match>
-          <Match when={act().glyph === "stop"}>
-            <span data-slot="square" />
-          </Match>
-          <Match when={act().glyph === "open"}>
-            <GoGlyph />
-          </Match>
-        </Switch>
-      </button>
-    </div>
+    <button
+      type="button"
+      data-slot="play"
+      disabled={act().glyph === "spin"}
+      aria-label={act().label}
+      title={act().title ?? act().label}
+      onClick={() => act().run()}
+    >
+      <Switch>
+        <Match when={act().glyph === "play"}>
+          <PlayGlyph />
+        </Match>
+        <Match when={act().glyph === "spin"}>
+          <SpinGlyph />
+        </Match>
+        <Match when={act().glyph === "stop"}>
+          <span data-slot="square" />
+        </Match>
+        <Match when={act().glyph === "open"}>
+          <GoGlyph />
+        </Match>
+      </Switch>
+    </button>
   )
 }

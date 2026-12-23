@@ -20,7 +20,11 @@ type Shared = {
   held?: boolean
 }
 /** Each window's own: a browser in its own window is not the main window's full view. */
-type Control = Shared & { view?: BrowserViewMode }
+type Control = Shared & {
+  view?: BrowserViewMode
+  /** How the page stood beside the chat, which leaving the full view brings back. */
+  side?: Exclude<BrowserViewMode, "run">
+}
 
 /** What one copy asks of the others: the card is dragged in its own page, and the window it floats in moves it. */
 export type BrowserAct =
@@ -115,7 +119,8 @@ const share = (key: string, change: Shared) => {
 export const setTakenOver = (key: string, messageID: string | undefined) => share(key, { takenOver: messageID })
 export const setHeld = (key: string, held: boolean) => share(key, { held })
 export const setBrowserView = (key: string, view: BrowserViewMode) =>
-  setSessions(key, (current) => ({ ...current, view }))
+  setSessions(key, (current) => ({ ...current, view, ...(view === "run" ? {} : { side: view }) }))
+export const sideView = (key: string) => browserControl(key).side ?? "beside"
 /** The full view is up: the page has the stage and the chat floats over it. */
 export const browserRuns = (key: string) => browserControl(key).view === "run"
 

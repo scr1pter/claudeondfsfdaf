@@ -7,8 +7,11 @@
 
 export type Viewport = { width: number; height: number }
 
-/** A rectangle in window pixels (the cropped shot's own coordinates) that the comparison ignores. */
-export type Mask = { x: number; y: number; width: number; height: number; note?: string }
+/**
+ * A rectangle in window pixels (the cropped shot's own coordinates) that the comparison ignores. With `words` only the
+ * copy check ignores it: its pixels are still compared.
+ */
+export type Mask = { x: number; y: number; width: number; height: number; note?: string; words?: boolean }
 
 /** A step run in the app after it has loaded and before the shot. */
 export type Action =

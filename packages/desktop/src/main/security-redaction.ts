@@ -1,4 +1,5 @@
 import { homedir } from "node:os"
+import { redactSignIns } from "@vectordevai/core/review/redact"
 
 // One alternation feeds both the object-key check and the inline `key: value`
 // match. They used to be written out twice and had already drifted: an object
@@ -33,28 +34,8 @@ export function redactText(input: string) {
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]")
 }
 
-// What a page's own console and addresses carry that `redactText` leaves in part: a whole cookie or credentials header
-// (it stops at the first space or semicolon), sign-in names it does not know, and any scheme's address (wss, ftp).
-const HEADER = /((?:set-)?cookie2?|(?:proxy-)?authorization)([\\"']*\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\n]+)/gi
-const PASSWORD = /(pass(?:word|wd|phrase|code)|\bpwd)([\\"']*\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\n,;}&]+)/gi
-const SIGN_IN =
-  /((?:sess(?:ion)?[-_]?id|\bsid|\bjwt|csrf[\w-]*|xsrf[\w-]*|credentials?|x-amz-[\w-]+|\botp)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}&]+)/gi
-const QUERY =
-  /([?&#;](?:[\w.-]*(?:token|secret|password|passwd|signature|session|credential)[\w.-]*|auth|code|key|jwt|pass|pwd|sid|sig|state|ticket)=)[^&#\s"'<>]+/gi
-// "password hunter2": no separator, and a word that is not plain prose.
-const SPOKEN = /\b(pass(?:word|wd|phrase|code)|pwd|token|jwt)(\s+(?:is\s+)?)(?=[^\s\d]{0,200}\d)[^\s"',;]{4,}/gi
-
 /** Text of a page's console, requests and addresses, for a person to read and send on: no cookie, credentials header or password. */
-export function redactPageLog(input: string) {
-  return redactText(input)
-    .replace(/\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#"'<>@]+@/gi, "$1[REDACTED]@")
-    .replace(HEADER, "$1$2[REDACTED]")
-    .replace(PASSWORD, "$1$2[REDACTED]")
-    .replace(SIGN_IN, "$1[REDACTED]")
-    .replace(QUERY, "$1[REDACTED]")
-    .replace(SPOKEN, "$1$2[REDACTED]")
-    .replace(/\bAIza[A-Za-z0-9_-]{30,}/g, "[REDACTED]")
-}
+export const redactPageLog = (input: string) => redactSignIns(redactText(input))
 
 /**
  * A page's address for the log: where it is, without the query and the part after `#`. A live view's link carries its

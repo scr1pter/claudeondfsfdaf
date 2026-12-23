@@ -110,6 +110,8 @@ export function createDevServers(input: {
           status: () => (beginningServer(id) ? "starting" : state.up[id] ? "running" : "stopped"),
           /** Started from here, so it can be stopped from here. */
           ours: () => !!startedServer(id),
+          /** The terminal it runs in, when it was started from here. */
+          terminal: () => startedServer(id),
           start: (open: boolean) => void start(server, open),
           stop: () => {
             const tab = startedServer(id)

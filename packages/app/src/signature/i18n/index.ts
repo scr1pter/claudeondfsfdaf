@@ -18,6 +18,7 @@ import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { artifacts } from "./artifacts"
 import { commands } from "./commands"
+import { browserInspect } from "./browser-inspect"
 
 export const signature = {
   ...frame,
@@ -39,6 +40,7 @@ export const signature = {
   ...newSession,
   ...artifacts,
   ...commands,
+  ...browserInspect,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

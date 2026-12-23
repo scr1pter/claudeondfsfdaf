@@ -40,3 +40,26 @@ export function redactSecrets(text: string, values: string[], hide = (_value: st
   for (const shape of TOKEN_SHAPES) out = out.replace(shape, hide)
   return out
 }
+
+// What a page's console, its addresses and a server's output can carry: a whole cookie or credentials header, a
+// password with spaces in it, the names sign-ins go by, and the user in any scheme's address (https, wss, ftp).
+const HEADER = /((?:set-)?cookie2?|(?:proxy-)?authorization)([\\"']*\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\n]+)/gi
+const PASSWORD = /(pass(?:word|wd|phrase|code)|\bpwd)([\\"']*\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\n,;}&]+)/gi
+const SIGN_IN =
+  /((?:sess(?:ion)?[-_]?id|\bsid|\bjwt|csrf[\w-]*|xsrf[\w-]*|credentials?|x-amz-[\w-]+|\botp)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;}&]+)/gi
+const QUERY =
+  /([?&#;](?:[\w.-]*(?:token|secret|password|passwd|signature|session|credential)[\w.-]*|auth|code|key|jwt|pass|pwd|sid|sig|state|ticket)=)[^&#\s"'<>]+/gi
+// "password hunter2": no separator, and a word that is not plain prose.
+const SPOKEN = /\b(pass(?:word|wd|phrase|code)|pwd|token|jwt)(\s+(?:is\s+)?)(?=[^\s\d]{0,200}\d)[^\s"',;]{4,}/gi
+
+/** Log text a person reads and sends on, without its cookies, credentials headers, passwords and sign-in codes. */
+export function redactSignIns(text: string) {
+  return text
+    .replace(/\b([a-z][a-z0-9+.-]{0,20}:\/\/)[^\s/?#"'<>@]+@/gi, "$1[REDACTED]@")
+    .replace(HEADER, "$1$2[REDACTED]")
+    .replace(PASSWORD, "$1$2[REDACTED]")
+    .replace(SIGN_IN, "$1[REDACTED]")
+    .replace(QUERY, "$1[REDACTED]")
+    .replace(SPOKEN, "$1$2[REDACTED]")
+    .replace(/\bAIza[A-Za-z0-9_-]{30,}/g, "[REDACTED]")
+}

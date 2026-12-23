@@ -143,6 +143,7 @@ export const browser = {
   "vxs.browser.step.opening": "Opening",
   "vxs.browser.step.openTab": "Opened in a new tab",
   "vxs.browser.step.resize": "Resized to",
+  "vxs.browser.step.resizing": "Resizing to",
   "vxs.browser.step.screenshot": "Took a screenshot",
   "vxs.browser.step.read": "Read the page",
   "vxs.browser.step.console": "Read the console",
