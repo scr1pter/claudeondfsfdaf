@@ -23,11 +23,13 @@ export type VxsToastOptions = {
   dismissLabel?: string
   /** ms before it goes; Kobalte's default is 5000. */
   duration?: number
+  /** Stays until it is closed: give it a dismissLabel or an action. */
+  persistent?: boolean
 }
 
 function VxsToastBody(props: VxsToastOptions & { toastId: number }) {
   return (
-    <Toast toastId={props.toastId} duration={props.duration} data-vxs="toast" data-variant={props.variant ?? "card"}>
+    <Toast toastId={props.toastId} duration={props.duration} persistent={props.persistent} data-vxs="toast" data-variant={props.variant ?? "card"}>
       <div data-part="content">
         <Toast.Title data-part="title">{props.title}</Toast.Title>
         <Show when={props.description}>

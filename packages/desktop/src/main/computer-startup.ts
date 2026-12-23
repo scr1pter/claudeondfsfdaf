@@ -19,7 +19,8 @@ import { createComputerGrants } from "./computer-grants"
 import { ComputerHelper, HelperUnavailableError } from "./computer-helper"
 import { broadcastComputerState, broadcastScreenshotsRemoved, type ComputerIpcService } from "./computer-ipc"
 import { createComputerNotify, type ComputerNotification, type ComputerNotifyTarget } from "./computer-notify"
-import { createComputerOverlay } from "./computer-overlay"
+import { createComputerOverlay, createRunSkin } from "./computer-overlay"
+import { createAlongside } from "./alongside"
 import { setComputerOverlayControls } from "./computer-overlay-ipc"
 import { createComputerPermissions } from "./computer-permissions"
 import { createComputerPolicy } from "./computer-policy"
@@ -553,6 +554,8 @@ export type ComputerStartupDeps = {
   }
   exclusions(): { vectorPids: readonly number[]; vectorWindowIds: readonly string[] }
   windows(): readonly Window[]
+  /** Vector's own window, for setting it beside the app in use; without it no window ever moves. */
+  alongside?: Pick<Parameters<typeof createAlongside>[0], "window" | "workArea" | "saved">
   trustedUrl(url?: string): boolean
   notification(message: ComputerNotification, onClick: () => void): void
   focused(): boolean
@@ -626,6 +629,7 @@ function limited(
     // Screenshots taken before Hands became unavailable still follow the schedule, and Delete all still works.
     takeSetup: () => undefined,
     deleteScreenshots: () => (retention ? retention.deleteAll() : off()),
+    appearance() {},
   }
   return {
     environment: {},
@@ -741,8 +745,11 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     rootOf: (sessionID, directory) =>
       connection.engine ? connection.engine.rootOf(sessionID, directory) : Promise.resolve(undefined),
   })
+  const look: { skin: Computer.Appearance } = { skin: "classic" }
+  const runSkin = createRunSkin(() => look.skin)
   const overlay = createComputerOverlay({
     platform,
+    skin: runSkin,
     ...(deps.overlayPreload ? { preloadPath: deps.overlayPreload } : {}),
   })
   const keepAwake = createComputerKeepAwake({ blocker: deps.displayBlocker })
@@ -860,6 +867,21 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     setup: askSetup,
     front: () => deps.front(),
   })
+  const alongside =
+    deps.alongside &&
+    createAlongside({
+      ...deps.alongside,
+      skin: runSkin,
+      async target(state) {
+        const key = state.apps.at(-1)?.key
+        const window = (await backend.apps())
+          .find((app) => Computer.appKey(app.identity) === key)
+          ?.windows.find((item) => item.onScreen && !item.minimized)
+        if (!window) return undefined
+        const bounds = platform === "win32" && deps.toDip ? deps.toDip(window.bounds) : window.bounds
+        return { x: bounds.x, y: bounds.y, width: bounds.w, height: bounds.h }
+      },
+    })
   const mirror = createAskMirror({ controller, holder: (lease) => leases.get(lease) })
 
   function view(): Computer.ComputerState {
@@ -914,6 +936,8 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     mirror.state(state)
     retention.observe(state)
     changed()
+    // Last: it writes to disk, and a disk that cannot take it must not keep the state from the app's window.
+    alongside?.state(state)
   })
   const power = POWER_EVENTS.map((name) => {
     const callback = () => controller.powerEvent(name)
@@ -1295,6 +1319,9 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       alive()
       return retention.deleteAll()
     },
+    appearance(skin) {
+      look.skin = skin
+    },
   }
 
   /**
@@ -1419,6 +1446,8 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
       takeover.close()
       overlay.close()
       connection.closing = Promise.allSettled([bridge.stop(), backend.close()]).then(() => {})
+      // After everything is released: a store that cannot write must not hold that up.
+      alongside?.dispose()
       return connection.closing
     },
   }

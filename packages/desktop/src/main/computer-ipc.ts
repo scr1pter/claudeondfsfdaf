@@ -30,6 +30,7 @@ export type ComputerIpcService = {
   deleteScreenshots(): Promise<{ removed: number }>
   /** What a banner button or a notification asked Vector's window to open, given once. */
   takeSetup(): Computer.SetupRequest | undefined
+  appearance(skin: Computer.Appearance): void
 }
 
 const STATE_CHANNEL = "computer-state-changed"
@@ -120,6 +121,10 @@ export function registerComputerIpc<E>(
   })
   add("computer-unblock", (key: unknown) => current().unblock(text(key, 1024)))
   add("computer-delete-screenshots", () => current().deleteScreenshots())
+  add("computer-appearance", (skin: unknown) => {
+    if (!Schema.is(Computer.Appearance)(skin)) throw new Error("That appearance is unavailable.")
+    return current().appearance(skin)
+  })
 }
 
 /** Sends Hands state to Vector's own trusted renderer windows only: never an overlay or any other page. */

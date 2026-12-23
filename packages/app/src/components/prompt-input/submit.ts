@@ -783,6 +783,9 @@ export function showZdrRefusal(message: string, zdr?: ZdrSend, model?: { provide
  */
 export type ForegroundHold = { promote?: () => Promise<boolean> }
 
+/** How long Stop waits for a research plan to close before it aborts the turn. */
+const PLAN_CLOSE_MS = 3_000
+
 type PromptSubmitInput = {
   prompt: ReturnType<typeof usePrompt>
   info: Accessor<{ id: string } | undefined>
@@ -804,6 +807,8 @@ type PromptSubmitInput = {
   shouldQueue?: (alternate: boolean) => boolean
   queueWhileBlocked?: Accessor<boolean>
   onQueue?: (draft: FollowupDraft) => boolean | void
+  /** The research plan this session waits on. Stop closes it, and the turn ends on its own with nothing searched. */
+  plan?: { waiting: Accessor<boolean>; close: () => Promise<boolean> }
   onAbort?: () => void
   /** What Stop, Esc and Ctrl+G stop when no scope is named (Settings → General → Stop button). */
   stopScope?: Accessor<StopScope>
@@ -918,6 +923,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       })
   }
 
+  // Sessions whose waiting plan Stop is closing.
+  const closing = new Set<string>()
+
   // The person has just pressed Send, so the one thing missing opens at once; the message stays in the composer.
   const refuseComputer = (refusal: ComputerSendGate.Refusal) => {
     if (refusal.kind === "input" && input.openComputerSetup) return input.openComputerSetup("input")
@@ -931,11 +939,23 @@ export function createPromptSubmit(input: PromptSubmitInput) {
   const abort = async (scope: StopScope = input.stopScope?.() ?? "turn") => {
     const sessionID = params.id
     if (!sessionID) return Promise.resolve()
+    // Read before anything is awaited: another session can be open by the time a plan has closed.
     const target = stopTarget(sessionID)
-
-    serverSync().session.set("todo", sessionID, [])
-
+    const todos = serverSync().session
+    // What waits in the queue is held first. After a plan closes the turn goes on to its end by itself.
     input.onAbort?.()
+    // A second Stop while the plan is closing goes straight to the abort.
+    if (scope !== "all" && input.plan?.waiting() && !closing.has(sessionID)) {
+      closing.add(sessionID)
+      const closed = await Promise.race([
+        input.plan.close(),
+        new Promise<false>((resolve) => setTimeout(() => resolve(false), PLAN_CLOSE_MS)),
+      ])
+      if (!closing.delete(sessionID) || closed) return
+    }
+    closing.delete(sessionID)
+
+    todos.set("todo", sessionID, [])
 
     const key = pendingKey(sessionID)
     const queued = pending.get(key)
@@ -1421,7 +1441,8 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     }
 
     const slash = mode === "normal" && isCommand(text, sync().data.command)
-    const blockedQueue = mode === "normal" && input.queueWhileBlocked?.()
+    // The engine refuses a shell command while a plan waits, so one typed there waits in the queue as well.
+    const blockedQueue = (mode === "normal" || input.plan?.waiting()) && input.queueWhileBlocked?.()
     if (
       !isNewSession &&
       (blockedQueue || (!isPlanMode && queues(input.shouldQueue, { alternate, command: mode === "shell" || slash })))

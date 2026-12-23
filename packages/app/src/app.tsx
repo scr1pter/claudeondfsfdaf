@@ -55,7 +55,7 @@ import { usePlatform } from "@/context/platform"
 import { PromptProvider } from "@/context/prompt"
 import { resolveRouteServer, ServerConnection, ServerProvider, serverName, useServer } from "@/context/server"
 import { SettingsProvider, useSettings } from "@/context/settings"
-import { TabsProvider, useTabs, type DraftTab } from "@/context/tabs"
+import { TabsProvider, tabHref, useTabs, type DraftTab } from "@/context/tabs"
 import { SDKProvider, useSDK } from "@/context/sdk"
 import { WslServersProvider } from "@/wsl/context"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -171,12 +171,18 @@ function LegacyServerLayout(props: ParentProps) {
 function DraftRoute() {
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
+  const signature = useSignature()
+  // Back to a draft that was sent from a place over it: its session, not Home.
+  const gone = () => {
+    const session = signature() ? tabs.promotedTo(search.draftId) : undefined
+    return session ? tabHref(session) : "/"
+  }
   return (
     <Show when={tabs.ready()}>
       <Show
         when={tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === search.draftId)}
         keyed
-        fallback={<Navigate href="/" />}
+        fallback={<Navigate href={gone()} />}
       >
         {(draft) => <ResolvedDraftRoute draft={draft} />}
       </Show>
