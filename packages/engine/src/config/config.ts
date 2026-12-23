@@ -21,7 +21,7 @@ import { isRecord } from "@/util/record"
 import { FSUtil } from "@vectordevai/core/fs-util"
 import { Redaction } from "@vectordevai/core/redaction"
 import { InstanceState } from "@/effect/instance-state"
-import { Context, Duration, Effect, Fiber, Layer, Option, Schema } from "effect"
+import { Context, Duration, Effect, Fiber, Layer, Option, Schema, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { EffectFlock } from "@vectordevai/core/util/effect-flock"
 import type { InstanceContext } from "../project/instance-context"
@@ -670,6 +670,16 @@ function startsInWorkspace(config: Info) {
     )
   )
 }
+
+// An update reads its file, merges and writes it back, so two at once would lose the first one's change. One waits for
+// the other, across every Config service in this process. What holds the permit cannot be interrupted: a write stopped
+// halfway leaves half a file. A failure gives the permit back, and an update still waiting can be interrupted.
+const globalUpdates = Semaphore.makeUnsafe(1)
+const projectUpdates = Semaphore.makeUnsafe(1)
+const oneAtATime =
+  (updates: Semaphore.Semaphore) =>
+  <A, E, R>(update: Effect.Effect<A, E, R>) =>
+    updates.withPermit(Effect.uninterruptible(update))
 
 function globalConfigFile() {
   const candidates = ["vector.jsonc", "vector.json", "config.json"].map((file) => path.join(Global.Path.config, file))
@@ -2789,7 +2799,7 @@ const layer = Layer.effect(
       // merge replaces wholesale.
       const patch = Redaction.restore(writable(config), yield* storedFile(file))
       yield* fs.writeFileString(file, JSON.stringify(mergeDeep(writable(existing), patch), null, 2)).pipe(Effect.orDie)
-    })
+    }, oneAtATime(projectUpdates))
 
     const invalidate = Effect.fn("Config.invalidate")(function* () {
       yield* invalidateGlobal
@@ -2879,8 +2889,7 @@ const layer = Layer.effect(
       }
     })
 
-    const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
-      yield* importSettings(Global.Path.config)
+    const saveGlobal = Effect.fnUntraced(function* (config: Info) {
       const file = globalConfigFile()
       const original = (yield* readConfigFile(file)) ?? "{}"
       const before = ConfigSchema.rewrite(original)
@@ -2908,6 +2917,12 @@ const layer = Layer.effect(
       // So does zero data retention: a change that tightens it applies now, and one that loosens it waits.
       if (changed) ZdrState.refresh()
       return { info: next, changed }
+    }, oneAtATime(globalUpdates))
+
+    const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
+      // Before the permit: the import waits for a lock other processes also take.
+      yield* importSettings(Global.Path.config)
+      return yield* saveGlobal(config)
     })
 
     return Service.of({
