@@ -14,7 +14,8 @@ import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useSettings } from "@/context/settings"
 import { WindowsAppMenu } from "./windows-app-menu"
-import { applyPath, backPath, forwardPath } from "./titlebar-history"
+import { useSignature } from "@/signature/flag"
+import { applyPath, backPath, forwardPath, leaveHome } from "./titlebar-history"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/components/titlebar-session-events"
@@ -57,6 +58,7 @@ export function Titlebar() {
   const command = useCommand()
   const language = useLanguage()
   const settings = useSettings()
+  const signature = useSignature()
   const theme = useTheme()
   const server = useServer()
   const navigate = useNavigate()
@@ -102,7 +104,7 @@ export function Titlebar() {
     const current = path()
 
     untrack(() => {
-      const next = applyPath(history, current)
+      const next = signature() ? leaveHome(history, current) : applyPath(history, current)
       if (next === history) return
       setHistory(next)
     })
