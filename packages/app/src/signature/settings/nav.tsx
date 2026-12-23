@@ -3,7 +3,7 @@
 // computer have is decided here, by the same rules as today's Settings (settings-v2/dialog-settings-v2.tsx).
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import { VxsRow } from "@vectordevai/ui/signature/recipes/row"
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useEverywhereTab } from "@/components/settings-v2/everywhere"
 import { everywhereOffered } from "@/components/settings-v2/everywhere-model"
@@ -16,18 +16,8 @@ import { newestRead, onCodiumChange } from "@/vector-account"
 import { signatureSample } from "../data/sample"
 import { useFrameContext } from "../frame/frame-context"
 import { settingsPages } from "../registry/load.glob"
+import { settingsCounts } from "./page-data"
 import { filterSettingsRows, settingsRail, settingsRow, settingsRows } from "./search-index"
-
-const [counts, setCounts] = createStore<Record<string, number | undefined>>({})
-
-/**
- * The number at the right end of a page's row (Memory's new items). Lasts while the caller is mounted; nothing is
- * drawn for 0 or undefined.
- */
-export function provideSettingsCount(page: string, read: () => number | undefined) {
-  createEffect(() => setCounts(page, read()))
-  onCleanup(() => setCounts(page, undefined))
-}
 
 /**
  * Whether this account and this computer have a page: Roadmap vote, Remote, Production and Vector everywhere follow
@@ -98,8 +88,11 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
   const sample = () => signatureSample().settings
   const version = () => sample()?.version ?? platform.version
   const [stage, setStage] = createSignal(0)
-  // A typed search keeps the field in view, so a filtered list is never shown without its reason.
-  const rail = () => !query() && settingsRail(props.page, stage())
+  const [held, setHeld] = createSignal(false)
+  // The rail has no search field, so it waits while a search is typed (a filtered list needs its reason in view) and,
+  // once the field was used, until the focus leaves the navigation.
+  const rail = () => !query() && !held() && settingsRail(props.page, stage())
+  const counts = new Map([...settingsCounts].map(([page, useCount]) => [page, useCount()]))
   let input: HTMLInputElement | undefined
   let nav: HTMLElement | undefined
 
@@ -126,7 +119,15 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
   }
 
   return (
-    <nav ref={nav} data-vxs-settings="nav" data-rail={rail() ? "" : undefined} aria-label={ctx.t("vxs.settings.nav")}>
+    <nav
+      onFocusOut={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHeld(false)
+      }}
+      ref={nav}
+      data-vxs-settings="nav"
+      data-rail={rail() ? "" : undefined}
+      aria-label={ctx.t("vxs.settings.nav")}
+    >
       <div data-part="search">
         <span data-part="search-glyph" aria-hidden="true">
           <svg
@@ -151,6 +152,7 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
           aria-label={ctx.t("vxs.settings.search")}
           placeholder={ctx.t("vxs.settings.search")}
           value={query()}
+          onFocus={() => setHeld(true)}
           onInput={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === "Escape" && query()) {
@@ -190,28 +192,29 @@ export function SettingsNav(props: { page: string; onPick: (page: string) => voi
       </div>
       <div data-part="list">
         <div role="status">
-          <Show when={!groups().length}>
+          <Show when={query().trim() && !groups().length}>
             <div data-part="empty">
               <div data-part="empty-title">{ctx.t("vxs.settings.search.empty")}</div>
               <div data-part="empty-hint">{ctx.t("vxs.settings.search.hint")}</div>
             </div>
           </Show>
         </div>
-        <For each={groups()}>
+        {/* Keyed by the group's name: new group objects would build every row again and drop the focus. */}
+        <For each={groups().map((group) => group.group)}>
           {(group) => (
-            <div role="group" aria-label={ctx.t(group.group)}>
+            <div role="group" aria-label={ctx.t(group)}>
               <div data-part="group" aria-hidden="true">
-                {ctx.t(group.group)}
+                {ctx.t(group)}
               </div>
               <div data-part="rows">
-                <For each={group.pages}>
+                <For each={groups().find((item) => item.group === group)?.pages}>
                   {(row) => (
                     <VxsRow
                       data-settings-page={row.id}
                       title={rail() ? ctx.t(row.label) : undefined}
                       glyph={row.glyph}
                       selected={settingsRow(props.page) === row.id}
-                      meta={counts[row.id] || sample()?.counts?.[row.id] || undefined}
+                      meta={counts.get(row.id)?.() || sample()?.counts?.[row.id] || undefined}
                       onClick={() => props.onPick(row.id)}
                     >
                       {ctx.t(row.label)}
