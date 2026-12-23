@@ -168,11 +168,16 @@ function Pane(props: { ctx: PanelContext; sessionKey: string; contextId: string;
   onMount(() => {
     if (!browser.desktop) return
     // Menus and popovers of the rest of the app (the header's Panels menu lies over this panel) would open under the
-    // page. Each is a child of the body for as long as it is open.
+    // page, and so would a dialog of its own (the search palette, "Restart to update?"). Each is a child of the body
+    // for as long as it is open.
     const look = () => {
       const page = browser.viewport()?.getBoundingClientRect()
       if (!page) return
-      const over = [...document.querySelectorAll("body > * [data-popper-positioner], body > [data-popper-positioner]")]
+      const over = [
+        ...document.querySelectorAll(
+          'body > * [data-popper-positioner], body > [data-popper-positioner], [data-vxs="dialog-frame"]',
+        ),
+      ]
         .filter((node) => !node.querySelector('[role="tooltip"]'))
         .map((node) => node.getBoundingClientRect())
         .some((box) => box.width > 0 && box.right > page.left && box.left < page.right && box.bottom > page.top && box.top < page.bottom)
