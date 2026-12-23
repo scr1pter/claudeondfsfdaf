@@ -12,6 +12,7 @@ import { parsePlacePath } from "../../registry/places"
 import { SettingsGlyph, SpinnerGlyph, UpdateGlyph } from "../glyphs"
 import { shortcut } from "../keys"
 import { accountWords, useAccountRow } from "./account"
+import { AccountPopover } from "./account-popover"
 import { SidebarHelpMenu } from "./help-menu"
 
 export function SidebarFooter() {
@@ -42,12 +43,7 @@ export function SidebarFooter() {
   }
 
   return (
-    <div
-      data-vxs-part="sidebar-footer"
-      data-vector-nav-footer
-      data-update={pending() ? "" : undefined}
-      ref={setFooter}
-    >
+    <div data-vxs-part="sidebar-footer" data-vector-nav-footer data-update={pending() ? "" : undefined} ref={setFooter}>
       <Switch>
         <Match when={account().kind === "workspace"}>
           <span data-vxs-part="account-plain">{ctx.t("vxs.sidebar.account.workspace")}</span>
@@ -70,41 +66,43 @@ export function SidebarFooter() {
         </Match>
         <Match when={signedIn()}>
           {(row) => (
-            <button
-              type="button"
-              data-component="vxs-account-chip"
-              data-vector-account-chip
-              aria-label={ctx.t("vxs.sidebar.account.label", {
+            <AccountPopover
+              footer={footer}
+              label={ctx.t("vxs.sidebar.account.label", {
                 name: accountWords(row(), ctx.t("vxs.sidebar.account.foundingMember")),
               })}
               title={[row().name, ...(row().plan ? [row().plan] : [])].join(" · ")}
-              onClick={() => ctx.bridge.open.account()}
+              usage={row().usage}
+              face={() => (
+                <>
+                  <Show
+                    when={row().photo}
+                    fallback={
+                      <span data-slot="avatar" aria-hidden="true">
+                        {row().initial}
+                      </span>
+                    }
+                  >
+                    {(photo) => <img data-slot="avatar" src={photo()} alt="" decoding="async" draggable={false} />}
+                  </Show>
+                  <span data-slot="text">
+                    <span data-slot="name">{row().name}</span>
+                    <Show when={row().plan}>
+                      <span data-slot="plan" data-vector-account-plan>
+                        <span data-slot="dot" aria-hidden="true">
+                          {" · "}
+                        </span>
+                        {row().plan}
+                      </span>
+                    </Show>
+                  </span>
+                </>
+              )}
             >
-              <Show
-                when={row().photo}
-                fallback={
-                  <span data-slot="avatar" aria-hidden="true">
-                    {row().initial}
-                  </span>
-                }
-              >
-                {(photo) => <img data-slot="avatar" src={photo()} alt="" decoding="async" draggable={false} />}
-              </Show>
-              <span data-slot="text">
-                <span data-slot="name">{row().name}</span>
-                <Show when={row().plan}>
-                  <span data-slot="plan" data-vector-account-plan>
-                    <span data-slot="dot" aria-hidden="true">
-                      {" · "}
-                    </span>
-                    {row().plan}
-                  </span>
-                </Show>
-              </span>
               <Show when={row().founding}>
                 <span data-slot="founding">{ctx.t("vxs.sidebar.account.founding")}</span>
               </Show>
-            </button>
+            </AccountPopover>
           )}
         </Match>
       </Switch>

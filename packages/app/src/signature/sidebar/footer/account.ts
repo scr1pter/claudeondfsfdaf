@@ -7,6 +7,9 @@ import { usePlatform } from "@/context/platform"
 import { accountChip, onCodiumChange, type VectorAccountStatus } from "@/vector-account"
 import { signatureSample } from "../../data/sample"
 
+/** This month on a plan: the share left, from 0 to 1, when it could be verified, and when the plan renews or ends. */
+export type AccountUsage = { left?: number; at: number; ends: boolean }
+
 export type AccountRow =
   /** No account bridge (a web build): a plain line of text. */
   | { kind: "workspace" }
@@ -22,6 +25,7 @@ export type AccountRow =
       initial: string
       photo?: string
       email?: string
+      usage?: AccountUsage
     }
 
 const subscribed = (plan: string | undefined) => plan !== undefined && plan !== CodiumPlan.FREE
@@ -43,6 +47,15 @@ export function accountRow(input: {
     initial: chip.initial.toUpperCase(),
     photo: chip.photo,
     email: input.status.email,
+    ...(chip.plan && input.codium?.plan
+      ? {
+          usage: {
+            left: input.codium.plan.left,
+            at: input.codium.plan.renewsAt,
+            ends: input.codium.plan.cancelAtPeriodEnd,
+          },
+        }
+      : {}),
   }
 }
 

@@ -46,6 +46,17 @@ describe("accountRow", () => {
   })
 })
 
+test("the share left and the renewal come with a plan only", () => {
+  const plan = { id: "vector-100", name: "Max" }
+  expect(accountRow({ bridge: true, status: signedIn, codium: codium(plan) })).toMatchObject({
+    usage: { left: undefined, at: 0, ends: false },
+  })
+  expect(accountRow({ bridge: true, status: signedIn, codium: codium() })).not.toHaveProperty("usage")
+  expect(accountRow({ bridge: true, status: signedIn, codium: { ...codium(plan), error: "x" } })).not.toHaveProperty(
+    "usage",
+  )
+})
+
 describe("accountWords", () => {
   test("the words after Account: in the accessible name", () => {
     expect(accountWords({ name: "You", plan: "Codium Max", founding: false }, "Founding member")).toBe("You, Codium Max")
