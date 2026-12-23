@@ -4,7 +4,7 @@ import { VxsDialog, VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signa
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { createEffect, createSignal, For, onCleanup, Show, Suspense, type JSX } from "solid-js"
 import { OffInLocal } from "@/features/local/off-in-local"
-import { refusedServer, type McpSource, type Translate } from "./connections-model"
+import type { McpSource, Translate } from "./connections-model"
 import { ChevronDown, Drawing } from "./glyphs"
 import { keepFocus } from "./keep-focus"
 import type { RepositoryTools } from "./tool-sources"
@@ -31,6 +31,8 @@ type DialogProps = {
   open: boolean
   onClose: () => void
   repository: RepositoryTools
+  /** Why Vector Local keeps a server off; undefined for one that may run. */
+  refused: (server: string) => string | undefined
   /** Takes the focus once the dialog has left the page. */
   restore: () => HTMLElement | undefined
   t: Translate
@@ -182,7 +184,7 @@ function McpBody(props: DialogProps) {
                     <div>
                       <div data-part="name">{name}</div>
                       <Show
-                        when={refusedServer(server())}
+                        when={props.refused(name)}
                         fallback={
                           <>
                             <Status tone={TONE[server().status]}>{statusWord(server().status, props.t)}</Status>
@@ -209,14 +211,17 @@ function McpBody(props: DialogProps) {
                       onRemove={() => servers.remove.mutate(name, { onSuccess: () => setRemoving(undefined) })}
                       t={props.t}
                     />
-                    <VxsSwitch
-                      ariaLabel={props.t("vxs.connections.switch", { name })}
-                      // A server that waits for a sign-in is on: turning it off stops it, and signing in is its row's
-                      // Authorize button.
-                      checked={server().status === "connected" || server().status === "needs_auth"}
-                      readOnly={props.repository.switching(name)}
-                      onChange={(on: boolean) => props.repository.turn(name, on)}
-                    />
+                    {/* Turning on what Vector Local refuses does nothing: Allow… above the list does. */}
+                    <Show when={props.refused(name) === undefined}>
+                      <VxsSwitch
+                        ariaLabel={props.t("vxs.connections.switch", { name })}
+                        // A server that waits for a sign-in is on: turning it off stops it, and signing in is its row's
+                        // Authorize button.
+                        checked={server().status === "connected" || server().status === "needs_auth"}
+                        readOnly={props.repository.switching(name)}
+                        onChange={(on: boolean) => props.repository.turn(name, on)}
+                      />
+                    </Show>
                   </div>
                 )}
               </Show>

@@ -21,7 +21,7 @@ import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import type { PlaceProps } from "../../registry/places"
-import { canBack, historyBack } from "../../sidebar/top/history"
+import { canBack, canForward, historyBack } from "../../sidebar/top/history"
 import { createPlaceClose } from "./close-place"
 import {
   PLACES,
@@ -96,15 +96,15 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   // The engine should answer for this repository and has not: still on its way, or it could not be read.
   const missing = () => {
     const reader = connected()
-    return serverSync().capabilities().connections && !!directory() && !!reader && !reader.loaded() ? reader : undefined
+    return serverSync().capabilities().connections && !!directory() && !!reader && !reader.seen() ? reader : undefined
   }
   const unread = () => missing()?.loading() === false
   const tools = useToolSources({
     repository: props.repository,
     directory,
     connected: () => ({
-      members: connected()?.loaded()?.members ?? [],
-      runs: connected()?.loaded()?.runs ?? [],
+      members: connected()?.seen()?.members ?? [],
+      runs: connected()?.seen()?.runs ?? [],
       unread: unread(),
     }),
   })
@@ -125,8 +125,29 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   }
 
   // The dialogs have addresses, so More › MCP opens one also while this screen is already there, and Back closes it.
-  const open = createMemo(() => (props.rest === "mcp" || props.rest === "plugins" ? props.rest : undefined))
-  const opener: { element?: HTMLElement; here?: boolean } = {}
+  const address = createMemo((): ManageDialog | undefined => (props.rest === "mcp" || props.rest === "plugins" ? props.rest : undefined))
+  const [open, setOpen] = createSignal<ManageDialog | undefined>(address())
+  const opener: {
+    element?: HTMLElement
+    /** Opened from this screen, which is the step before the dialog's in the history. */
+    here?: boolean
+    /** A dialog was closed by going on to the list, so its own step is still behind it. */
+    past?: boolean
+  } = {}
+  createEffect(
+    on(
+      address,
+      (id) => {
+        if (place.closing()) return
+        if (!id) opener.here = false
+        if (!id || !opener.past) return void setOpen(id)
+        // Back passes by a dialog that was closed. The history knows a moment later whether this was Back.
+        const timer = setTimeout(() => (canForward() ? historyBack(ctx.trigger) : setOpen(id)))
+        onCleanup(() => clearTimeout(timer))
+      },
+      { defer: true },
+    ),
+  )
   const focused = () => (document.activeElement instanceof HTMLElement ? document.activeElement : undefined)
   const manage = (id: ManageDialog) => {
     opener.element = focused()
@@ -136,10 +157,12 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   // Opened from this screen, closing is a step back, so Back does not bring the closed dialog up again.
   const closeDialog = () => {
     if (!open()) return
-    if (!opener.here || !canBack()) return ctx.openPlace("connections")
-    opener.here = false
-    historyBack(ctx.trigger)
+    setOpen(undefined)
+    if (opener.here && canBack()) return historyBack(ctx.trigger)
+    opener.past = true
+    ctx.openPlace("connections")
   }
+  const refused = (server: string) => tools.sources().mcp.find((item) => item.name === server)?.refused
   const restore = () => (opener.element?.isConnected ? opener.element : content())
   /** Today's dialogs over this screen: the focus goes back to the button that opened one. */
   const showDialog = (element: () => JSX.Element) => {
@@ -153,7 +176,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
         title: ctx.t("vxs.connections.openRepository.title"),
         description: ctx.t(`vxs.connections.openRepository.${id}`),
       })
-      ctx.openPlace("connections")
+      closeDialog()
     }),
   )
 
@@ -182,8 +205,8 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
           reader.refresh()
           // The engine does not try a server again by itself, so the ones it refused are started now.
           if (id !== "mcp-remote") return
-          const refused = props.repository?.mcp().filter((server) => refusedServer(server) !== undefined) ?? []
-          refused.forEach((server) => props.repository?.turn(server.name, true))
+          const stopped = props.repository?.mcp().filter((server) => refusedServer(server) !== undefined) ?? []
+          stopped.forEach((server) => props.repository?.turn(server.name, true))
         }}
       />
     ))
@@ -256,17 +279,18 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       .finally(() => current() && reader.setState("acting", ""))
   }
 
+  // What the line above the list says while it is read again, so its button stays and keeps the focus.
+  const [kept, setKept] = createSignal<string>()
+  createEffect(() => !connected()?.loading() && setKept(undefined))
   const refresh = () => {
     if (connected()?.loading()) return
+    setKept(problem())
     tools.again()
     connected()?.refresh()
   }
   // What other programs changed (a workflow on GitHub) is read again when the person comes back. The members are not,
   // unless they are missing: one failed answer would take them and the review settings off the screen.
-  const returned = () => {
-    tools.again()
-    if (unread()) connected()?.refresh()
-  }
+  const returned = () => (unread() ? refresh() : tools.again())
   onMount(() => {
     // Opened with nothing focused (a link) or from a menu, which hands the focus back to its button a moment later:
     // the content takes it, so Tab goes on from here.
@@ -286,13 +310,12 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     })
   })
 
-  // What today's card says above its list, and its Refresh: only when something could not be read. It stays while that
-  // is read again, so the button keeps the focus.
-  const problem = createMemo((before: string | undefined) => {
+  // What today's card says above its list, and its Refresh: only when something could not be read.
+  const problem = createMemo(() => {
     const reader = connected()
     if (!reader || !directory()) return
-    if (reader.loading()) return before
-    if (reader.loaded()?.externalFailed) return ctx.t("vxs.connections.externalFailed")
+    if (reader.seen()) return reader.seen()?.externalFailed ? ctx.t("vxs.connections.externalFailed") : undefined
+    if (reader.loading()) return kept()
     if (unread()) return ctx.t("vxs.connections.error")
   })
   createEffect(
@@ -309,8 +332,8 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     onCleanup(() => clearTimeout(timer))
   })
 
-  /** The review settings can be read and changed. */
-  const settings = () => (connected()?.loaded() && connected()?.editable() ? connected() : undefined)
+  /** The review settings are the owner's to see. */
+  const settings = () => (connected()?.seen() && connected()?.editable() ? connected() : undefined)
 
   return (
     <section
@@ -447,7 +470,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
                 {(reader) => (
                   <ReviewRuns
                     tools={reader()}
-                    runs={reader().loaded()?.runs ?? []}
+                    runs={reader().seen()?.runs ?? []}
                     alone={!settings()}
                     onFix={fix}
                     t={ctx.t}
@@ -468,6 +491,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
               open={open() === "mcp"}
               onClose={closeDialog}
               repository={repository()}
+              refused={refused}
               restore={restore}
               t={ctx.t}
             />
@@ -475,6 +499,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
               open={open() === "plugins"}
               onClose={closeDialog}
               repository={repository()}
+              refused={refused}
               restore={restore}
               t={ctx.t}
             />

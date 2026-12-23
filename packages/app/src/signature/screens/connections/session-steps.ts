@@ -95,9 +95,11 @@ export async function fixInSession(input: {
   const there = () => sessionOf(input.ctx.pathname()) === sessionID
   if (!(await until(there))) throw unopened()
   // The message box comes once the session's saved draft is in it. It is asked once: a draft it holds is the person's,
-  // and nothing may be sent after they have dealt with it. A session that waits for an answer shows no box.
-  await until(() => !there() || !!document.querySelector('[data-component="prompt-input"]'), 3_000)
+  // and nothing may be sent after they have dealt with it.
+  const ready = await until(() => !there() || !!document.querySelector('[data-component="prompt-input"]'), 3_000)
   if (!there()) return
+  // A session that waits for an answer shows no box.
+  if (!ready) throw new Error("This conversation is waiting for you. Answer it first, then try the review action again.")
   if (requestComposerPrompt({ text: prompt.text, send: true })) return
   throw new Error("Keep or send your current draft, then try the review action again.")
 }

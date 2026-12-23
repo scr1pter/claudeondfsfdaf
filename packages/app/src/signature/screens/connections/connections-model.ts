@@ -5,6 +5,8 @@
 // A row is drawn only for something that is really there. A member of the engine's list that has no row of its own is
 // added to its group, so nothing today's Connected tools card lists is missing here.
 import type { Connect } from "@vectordevai/schema/connect"
+import type { LocalMode } from "@vectordevai/schema/local-mode"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { destinationLabel, type memberRows } from "@/features/connect/connect-model"
 import type { VxsKey } from "../../i18n"
 
@@ -119,6 +121,9 @@ export type McpSource = {
   status: "connected" | "failed" | "needs_auth" | "needs_client_registration" | "disabled"
   error?: string
   type?: "local" | "remote"
+  url?: string
+  /** Why Vector Local keeps it off (`refusal`). */
+  refused?: string
   /** Its sign-in was started and is not finished. */
   signingIn?: boolean
   plugin?: { name: string; token: boolean }
@@ -169,13 +174,27 @@ export type Sources = {
 /** Where code leaves the computer and the servers a person hosts. */
 export const isCloud = (to: Connect.SendsTo | undefined) => to === "vector-codium" || to?.startsWith("provider:") === true
 
-/**
- * The engine decides about a remote server by its host, before it connects: this is how it says no
- * (packages/engine/src/mcp/index.ts). Its own word is the only true one: a server on this computer or on the list runs.
- */
 const REFUSED = "Off in Vector Local: "
+/** The engine's own no to a remote server, as it says it (packages/engine/src/mcp/index.ts). */
 export const refusedServer = (server: Pick<McpSource, "status" | "error">) =>
   server.status === "failed" && server.error?.startsWith(REFUSED) ? server.error.slice(REFUSED.length) : undefined
+
+/**
+ * Why Vector Local keeps a remote server off. The engine decides by the server's host before it connects, so one on
+ * this computer or on the list runs. It does not ask again when Vector Local is switched on or off, so for a server
+ * that is not connected the same rule is asked here; one that is connected may have been allowed once.
+ */
+export function refusal(
+  policy: LocalMode.Policy | undefined,
+  server: Pick<McpSource, "status" | "error" | "type" | "url">,
+) {
+  if (!policy?.enabled || server.type === "local") return
+  const said = refusedServer(server)
+  if (said !== undefined) return said
+  if (server.status === "connected" || !server.url || !URL.canParse(server.url)) return
+  const verdict = LocalPolicy.decide(policy, { purpose: "mcp", source: "mcp-remote", url: server.url })
+  return verdict.decision === "allow" ? undefined : verdict.reason
+}
 
 export function toolRows(input: Sources, t: Translate): ToolRow[] {
   const taken = new Set<string>()
@@ -722,7 +741,7 @@ function mcp(server: McpSource, input: Sources, t: Translate, taken: Set<string>
     buttons: [],
     notes: [],
   }
-  const blocked = refusedServer(server) === undefined ? undefined : blockedBy(input, "mcp-remote")
+  const blocked = server.refused === undefined ? undefined : blockedBy(input, "mcp-remote")
   if (!blocked) return row
   return {
     ...row,

@@ -31,6 +31,7 @@ import { useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
+import { useMcpToggle } from "@/context/mcp"
 import { savedEntries, savedRequest } from "@/features/background-tasks/workflow-model"
 import { useHostedComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { decodeJobs, isLive, type HostedJob } from "@/features/cloud/hosted/hosted-model"
@@ -44,22 +45,23 @@ import { useMcpServers } from "@/components/use-mcp-servers"
 import { pluginServerName, usePlugins } from "@/components/plugins/use-plugins"
 import { desktopOwns } from "@/pages/layout-computer-notify"
 import { showToast } from "@/utils/toast"
-import type {
-  AutoReviewSource,
-  CloudSource,
-  HandsSource,
-  McpSource,
-  ModelChoice,
-  ReviewModel,
-  Sources,
-  WorkflowSource,
+import {
+  refusal,
+  type AutoReviewSource,
+  type CloudSource,
+  type HandsSource,
+  type McpSource,
+  type ModelChoice,
+  type ReviewModel,
+  type Sources,
+  type WorkflowSource,
 } from "./connections-model"
 import { connectionsSample } from "./sample"
 
 /**
  * What `read` answered last about `subject` (what is asked, and whom), and a way to ask again. It is asked again when
- * `when` changes too. The last answer stays until the next one is there, unless the subject is a different one. A
- * failure reads as nothing; never suspends.
+ * `when` changes too. The last answer stays until the next one is there, also when asking again fails, unless the
+ * subject is a different one. Never suspends.
  */
 export function createReading<K extends object, T>(
   subject: Accessor<K | undefined>,
@@ -77,9 +79,10 @@ export function createReading<K extends object, T>(
       if (current === undefined) return
       let live = true
       onCleanup(() => (live = false))
-      void read(current)
-        .catch(() => undefined)
-        .then((next) => live && setValue(() => next))
+      void read(current).then(
+        (next) => live && setValue(() => next),
+        () => undefined,
+      )
     }),
   )
   return { value, again: () => setVersion((count) => count + 1) }
@@ -129,32 +132,38 @@ export function useRepositoryTools() {
   // When each server that is being turned on or off, or signed in to, was asked to. Each waits for itself alone.
   const [asked, setAsked] = createStore<Record<string, number | undefined>>({})
   const waitsForSignIn = (name: string) => servers.status(name)?.status === "needs_auth"
-  // Turning a server that waits for a sign-in off has no toggle of its own: today's would open the sign-in instead.
-  const disconnect = (name: string) =>
-    sdk()
-      .client.mcp.disconnect({ name }, { throwOnError: true })
-      .then(() => sync().mcp.refresh())
-      .catch((error: unknown) =>
+  const toggle = useMcpToggle(() => undefined)
+  const turn = (name: string, on: boolean) => {
+    const now = performance.now()
+    const since = asked[name]
+    // A sign-in waits up to five minutes, also when its page was closed long ago: a later press starts it again, and
+    // the switch in the dialog turns the server off.
+    if (since !== undefined && !(waitsForSignIn(name) && (!on || now - since > 2_000))) return
+    setAsked(name, now)
+    // Turning a server that waits for a sign-in off has no toggle of its own: today's would open the sign-in instead.
+    const done =
+      on || !waitsForSignIn(name)
+        ? toggle.mutateAsync(name)
+        : sdk()
+            .client.mcp.disconnect({ name }, { throwOnError: true })
+            .then(() => sync().mcp.refresh())
+    void done
+      .catch((error: unknown) => {
+        // An attempt that was given up ends minutes later, when the person may long be signed in.
+        if (asked[name] !== now) return
         showToast({
           variant: "error",
           title: language.t("common.requestFailed"),
           description: error instanceof Error ? error.message : String(error),
-        }),
-      )
-  const turn = (name: string, on: boolean) => {
-    const now = performance.now()
-    const since = asked[name]
-    // A sign-in waits up to five minutes, also when its page was closed long ago: a later press starts it again.
-    if (since !== undefined && !(waitsForSignIn(name) && now - since > 2_000)) return
-    setAsked(name, now)
-    // What went wrong is said by useMcpToggle.
-    const done = on || !waitsForSignIn(name) ? servers.toggle.mutateAsync(name).catch(() => undefined) : disconnect(name)
-    void done.finally(() => asked[name] === now && setAsked(name, undefined))
+        })
+      })
+      .finally(() => asked[name] === now && setAsked(name, undefined))
   }
   // The engine's config is not read again after an add, so what was added here says itself what kind it is.
   const [added, setAdded] = createStore<Record<string, McpSource["type"]>>({})
   createEffect(() => {
-    for (const input of [servers.add.variables, plugins.add.variables]) if (input) setAdded(input.name, input.config.type)
+    for (const add of [servers.add, plugins.add])
+      if (add.isSuccess && add.variables) setAdded(add.variables.name, add.variables.config.type)
   })
   // In the order the repository's config lists them, which is the order they were added in.
   const mcp = createMemo(() =>
@@ -171,6 +180,7 @@ export function useRepositoryTools() {
           status: item.status,
           error: servers.error(item.name),
           type: added[item.name] ?? (config && "type" in config ? config.type : undefined),
+          url: config && "url" in config ? config.url : undefined,
           signingIn: item.status === "needs_auth" && asked[item.name] !== undefined,
           // Cards that share one server (Microsoft 365) are one tool here, by the name of their group.
           plugin: plugin && {
@@ -232,8 +242,8 @@ export function useRepositoryTools() {
     () => ({ client: sdk().client }),
     (input) =>
       input.client.memory.skills
-        .list({ filter: "all" })
-        .then((answer) => sections((answer.data?.skills ?? []) as readonly SkillEntryView[]).inUse.length),
+        .list({ filter: "all" }, { throwOnError: true })
+        .then((answer) => sections((answer.data.skills ?? []) as readonly SkillEntryView[]).inUse.length),
   )
 
   const jobs = createReading(
@@ -326,6 +336,7 @@ export function useConnectedReader(input: {
   confirm: (title: string, apply: () => void, cancel: () => void) => void
 }) {
   const serverSync = useServerSync()
+  const server = useServer()
   const reset = () => {
     const saved = tools.saved()
     tools.setState({
@@ -363,6 +374,19 @@ export function useConnectedReader(input: {
           },
         ),
   })
+  // The engine starts again after every saved setting and after a lost connection, and the hook then drops what it read
+  // until the owner's list has answered again. It stays on the screen that long, with its buttons waiting (`loaded`);
+  // when the answer is no, it goes.
+  const [seen, setSeen] = createSignal<ReturnType<typeof tools.loaded>>()
+  createEffect(on(() => server.key, () => setSeen(undefined), { defer: true }))
+  createEffect(() => {
+    const value = tools.loaded()
+    if (value) return void setSeen(value)
+    if (tools.data.loading) return
+    // Dropped a moment before it is asked again.
+    const timer = setTimeout(() => setSeen(undefined))
+    onCleanup(() => clearTimeout(timer))
+  })
   return {
     state: tools.state,
     setState: tools.setState,
@@ -375,6 +399,7 @@ export function useConnectedReader(input: {
     cancel: tools.cancel,
     refresh: tools.refresh,
     loaded: createMemo(() => tools.loaded()),
+    seen,
     loading: createMemo(() => tools.data.loading),
     /** The settings are the owner's saved ones; without them there is nothing to change. */
     editable: createMemo(() => serverSync().globalConfig() !== undefined),
@@ -495,7 +520,7 @@ export function useToolSources(input: {
       hands: sample.hands ?? (desktopOwns(platform.computer, serverSDK().scope) ? hands() : undefined),
       cloud: input.repository?.cloud(),
       autoReview: autoReview(),
-      mcp: input.repository?.mcp() ?? [],
+      mcp: (input.repository?.mcp() ?? []).map((item) => ({ ...item, refused: refusal(status()?.policy, item) })),
       workflows: input.repository?.workflows() ?? [],
       skills: input.repository?.skills(),
     }),

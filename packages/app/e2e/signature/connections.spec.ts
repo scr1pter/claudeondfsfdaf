@@ -3,6 +3,7 @@
 // the one key typed here is made up.
 // Run: bunx playwright test e2e/signature/connections.spec.ts (CI only).
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test"
+import { WORKFLOW_EVENT } from "../../src/features/background-tasks/workflow-model"
 import { reviewRun } from "../../src/features/connect/test-fixture"
 import { installScenario } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/connections"
@@ -30,6 +31,10 @@ type Setup = {
   repository?: boolean
   /** More servers than the board's, by name. */
   servers?: Record<string, { status: string; error?: string; config: Record<string, unknown> }>
+  /** Runs last before the page loads: its routes come first. */
+  before?: () => Promise<unknown>
+  /** Questions a session waits with. */
+  questions?: unknown[]
   /** The saved review settings. */
   review?: Record<string, unknown>
 }
@@ -37,14 +42,17 @@ type Setup = {
 async function open(page: Page, input: Setup = {}) {
   const setup = scenario({ local: input.local, connections: input.connections })
   if (input.idle) setup.mock.sessionStatus = {}
+  const events: unknown[] = []
+  setup.mock.events = () => events.splice(0)
+  setup.mock.questions = input.questions ?? []
   if (input.review) {
-    const config = setup.mock.globalConfig as typeof setup.mock.globalConfig & { connect: { review: object } }
+    const config = setup.mock.globalConfig as { connect: { review: object } }
     setup.mock.globalConfig = { ...config, connect: { review: { ...config.connect.review, ...input.review } } }
   }
   for (const [name, server] of Object.entries(input.servers ?? {})) {
     const config = setup.mock.directoryConfig as { mcp: Record<string, unknown> }
     config.mcp = { ...config.mcp, [name]: server.config }
-    setup.mock.mcpStatus = { ...setup.mock.mcpStatus, [name]: { status: server.status, error: server.error } }
+    setup.mock.mcpStatus = { ...(setup.mock.mcpStatus as object), [name]: { status: server.status, error: server.error } }
   }
   await page.setViewportSize(input.size ?? { width: 1360, height: 860 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -58,8 +66,10 @@ async function open(page: Page, input: Setup = {}) {
     })
   const saved: unknown[] = []
   page.on("request", (request) => {
-    if (request.method() === "PATCH" && new URL(request.url()).pathname === "/global/config")
-      saved.push(request.postDataJSON())
+    if (request.method() !== "PATCH" || new URL(request.url()).pathname !== "/global/config") return
+    saved.push(request.postDataJSON())
+    // The engine starts again after every saved setting, and says so.
+    events.push({ directory: "global", payload: { type: "global.disposed", properties: {} } })
   })
   await seedSignature(page, {
     settings: { appearance: { reduceAnimations: true } },
@@ -75,6 +85,7 @@ async function open(page: Page, input: Setup = {}) {
       [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
     },
   })
+  await input.before?.()
   await page.goto(input.path ?? setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   await page.locator("[data-vxs-sidebar]").waitFor()
@@ -230,11 +241,29 @@ test("a review setting is saved when picked, and running work is asked about fir
   await expect(after).toBeFocused()
   expect(app.saved).toEqual([])
 
+  // The engine starts again and its list is read again, which takes a while: the settings stay, and so does the focus.
+  const asked: number[] = []
+  await page.route(/\/experimental\/connect(?:\/runs)?(?:\?|$)/, async (route) => {
+    asked.push(1)
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    await route.fallback()
+  })
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = [] as string[])
+    document.addEventListener("focusin", (event) => {
+      const target = event.target as HTMLElement
+      seen.push(target.getAttribute("aria-label") ?? target.textContent ?? "")
+    })
+  })
   await after.click()
   await menu.getByRole("menuitemradio", { name: "Report" }).click()
   await ask.getByRole("button", { name: "Save anyway" }).click()
   await expect(after).toHaveAccessibleName(/Report/)
   await expect(after).toBeFocused()
+  await expect.poll(() => asked.length).toBeGreaterThan(1)
+  await expect(after).not.toHaveAttribute("aria-disabled")
+  await expect(after).toBeFocused()
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).not.toContain("Review my changes")
   await expect(rounds).toBeEnabled()
   expect(app.saved).toEqual([
     { connect: { review: { after_run: "report", before_commit: "offer", max_rounds: 2, max_cost_usd: 2 } } },
@@ -416,11 +445,11 @@ test("what was typed in the MCP dialog and not added is forgotten when it closes
 
 test("a sign-in that is not finished says so, can be started again and holds up no other server", async ({ page }) => {
   const app = await open(page, { path: "/place/connections" })
-  const asked: string[] = []
+  const asked: Route[] = []
   // The browser's sign-in page is open somewhere: the engine has not answered yet.
   await page.route(/\/mcp\/docs\/auth\/authenticate/, (route) => {
     if (route.request().method() === "OPTIONS") return route.fallback()
-    asked.push(route.request().method())
+    asked.push(route)
   })
   const docs = tool(page, "mcp:docs")
   await docs.getByRole("button", { name: /^Authorize/ }).click()
@@ -433,6 +462,26 @@ test("a sign-in that is not finished says so, can be started again and holds up 
     await docs.getByRole("button", { name: /^Authorize/ }).click()
     expect(asked.length).toBeGreaterThan(1)
   }).toPass({ timeout: 10_000 })
+  // Turned off at once: the dialog's switch does not wait. What the given-up sign-ins say minutes later concerns nobody.
+  await screen(page).getByRole("button", { name: "Manage MCP servers" }).click()
+  const row = dialog(page, "MCPs").locator('[data-server="docs"]')
+  await flip(row)
+  await expect(row).toContainText("Disabled")
+  const failed = page.waitForResponse(/\/mcp\/docs\/auth\/authenticate/)
+  await Promise.all(
+    asked.map((route) =>
+      route.fulfill({ status: 500, json: { message: "timeout" }, headers: { "access-control-allow-origin": "*" } }),
+    ),
+  )
+  await (await failed).finished()
+  // A failure that does concern the person is said, after the others would have been.
+  await page.route(/\/mcp\/tickets\/disconnect/, (route) =>
+    route.request().method() === "OPTIONS"
+      ? route.fallback()
+      : route.fulfill({ status: 500, json: { message: "no" }, headers: { "access-control-allow-origin": "*" } }),
+  )
+  await flip(dialog(page, "MCPs").locator('[data-server="tickets"]'))
+  await expect(page.getByText("Request failed")).toHaveCount(1)
 })
 
 test("a server of one's own with the name of a plugin that is not here yet stays in the MCP list", async ({ page }) => {
@@ -456,8 +505,45 @@ test("a remote server that was just added is listed as remote, not as this compu
   await form.getByRole("textbox", { name: "URL" }).fill("https://mcp.example.com/search")
   await form.getByRole("button", { name: "Add remote server" }).click()
   await expect(mcps.locator('[data-server="search"]')).toContainText("Connected")
+  // One that is refused changes nothing about the server that has its name.
+  await page.route(/\/mcp(?:\?|$)/, (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 400, json: { message: "no" }, headers: { "access-control-allow-origin": "*" } })
+      : route.fallback(),
+  )
+  await form.getByRole("textbox", { name: "Name" }).fill("filesystem")
+  await form.getByRole("textbox", { name: "URL" }).fill("https://mcp.example.com/files")
+  await form.getByRole("button", { name: "Add remote server" }).click()
+  await expect(page.getByText("Request failed")).toBeVisible()
   await mcps.getByRole("button", { name: "Close MCPs" }).click()
   await expect(tool(page, "mcp:search").locator('[data-cell="run"]')).toContainText("Remote")
+  await expect(tool(page, "mcp:filesystem").locator('[data-cell="run"]')).toContainText("This computer")
+})
+
+test("closing a dialog by Back leaves the screen as Close would, and never the screen itself", async ({ page }) => {
+  await open(page)
+  const session = page.url()
+  await fromMore(page, /^MCP/)
+  await expect(dialog(page, "MCPs")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog(page, "MCPs")).toHaveCount(0)
+  await screen(page).getByRole("button", { name: "Browse plugins" }).click()
+  await expect(dialog(page, "Plugins")).toBeVisible()
+  await page.keyboard.press("Control+BracketLeft")
+  await expect(dialog(page, "Plugins")).toHaveCount(0)
+  await expect(screen(page)).toBeVisible()
+  // The MCPs dialog was closed: Back passes its address by. Opened again from More it is there, and closes as ever.
+  await fromMore(page, /^MCP/)
+  await expect(dialog(page, "MCPs")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog(page, "MCPs")).toHaveCount(0)
+  await expect(screen(page)).toBeVisible()
+  await expect(page).toHaveURL(/\/place\/connections$/)
+  await expect(async () => {
+    await page.keyboard.press("Control+BracketLeft")
+    await expect(page).toHaveURL(session, { timeout: 1_000 })
+  }).toPass({ timeout: 10_000 })
+  await expect(dialog(page, "MCPs")).toHaveCount(0)
 })
 
 test("closing a dialog goes back, so Back does not open it again", async ({ page }) => {
@@ -487,6 +573,9 @@ for (const [row, title] of [
     await expect(opened).toHaveCount(0)
     await expect(screen(page)).toBeVisible()
     await expect.poll(() => screen(page).evaluate((element) => element.contains(document.activeElement))).toBe(true)
+    // Back leaves the screen: the closed dialog does not come up again on the way.
+    await page.locator("[data-vxs-sidebar]").getByRole("button", { name: /^(Go )?back/i }).click()
+    await expect(page).toHaveURL(/\/session\/ses_warn/)
   })
 
 test("a plugin that waits for a sign-in shows its Remove on hover and to the keyboard", async ({ page }) => {
@@ -529,6 +618,26 @@ test("Vector Local turns cloud tools off and offers what can be allowed", async 
   await expect(cloud.getByRole("button", { name: /^Allow/ })).toBeFocused()
 })
 
+test("Always allow starts the remote servers Vector Local kept off", async ({ page }) => {
+  const read = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/local" && response.request().method() === "GET",
+  )
+  const app = await open(page, { path: "/place/connections", local: true })
+  const status = await (await read).json()
+  await page.route(/\/local(?:\?|$)/, (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    return route.fulfill({
+      json: { ...status, policy: { ...status.policy, allow: [{ source: "mcp-remote", reason: "Docs" }] } },
+      headers: { "access-control-allow-origin": "*" },
+    })
+  })
+  await tool(page, "mcp:docs").getByRole("button", { name: /^Allow/ }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Always allow" }).click()
+  await expect.poll(() => app.mcp.map((item) => item.call)).toEqual(["POST docs connect"])
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(tool(page, "mcp:docs")).toContainText("Connected")
+})
+
 test("with Vector Local on, only the servers the engine refused are off", async ({ page }) => {
   await open(page, {
     path: "/place/connections",
@@ -556,6 +665,61 @@ test("an engine without the connected workspace still opens the screen, without 
   await expect(tool(page, "browser")).toBeVisible()
   await expect(screen(page).getByText("Review loops")).toHaveCount(0)
   await expect(screen(page).getByText(/^Could not load connected tools/)).toHaveCount(0)
+})
+
+test("coming back to the window keeps what is listed when it cannot be read again", async ({ page }) => {
+  await open(page, { path: "/place/connections" })
+  await expect(screen(page).getByText("vector · 14 tools", { exact: true })).toBeVisible()
+  const failed: string[] = []
+  await page.route(/\/(memory\/skills|experimental\/workflow\/saved|experimental\/connect(?:\/runs)?)(?:\?|$)/, (route) => {
+    if (route.request().method() === "OPTIONS") return route.fallback()
+    failed.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ status: 500, json: { message: "no" }, headers: { "access-control-allow-origin": "*" } })
+  })
+  const answers = [/\/memory\/skills/, /\/workflow\/saved/].map((path) => page.waitForResponse(path))
+  await page.evaluate(() => void window.dispatchEvent(new Event("focus")))
+  await Promise.all(answers)
+  // Asked twice more: the list is still whole after answers that came for certain.
+  const again = [/\/memory\/skills/, /\/workflow\/saved/].map((path) => page.waitForResponse(path))
+  await page.evaluate(() => void window.dispatchEvent(new Event("focus")))
+  await Promise.all(again)
+  await expect(screen(page).getByText("vector · 14 tools", { exact: true })).toBeVisible()
+  await expect(tool(page, "skills")).toBeVisible()
+  await expect(tool(page, "workflow:release-checklist")).toBeVisible()
+  await expect(screen(page).getByText("Review loops")).toBeVisible()
+  expect(failed.some((path) => path.startsWith("/experimental/connect"))).toBe(false)
+})
+
+test("a list that could not be read says so, and Refresh keeps the focus until it is there", async ({ page }) => {
+  const state = { answer: "slow" as "slow" | "no" | "yes" }
+  const release = Promise.withResolvers<void>()
+  await open(page, {
+    path: "/place/connections",
+    before: () =>
+      page.route(/\/experimental\/connect(?:\/runs)?(?:\?|$)/, async (route) => {
+        if (route.request().method() === "OPTIONS" || !["fetch", "xhr"].includes(route.request().resourceType()))
+          return route.fallback()
+        if (state.answer === "slow") await release.promise
+        if (state.answer === "yes") return route.fallback()
+        return route.fulfill({ status: 500, json: { message: "no" }, headers: { "access-control-allow-origin": "*" } })
+      }),
+  })
+  await expect(screen(page).getByText("Loading connected tools…")).toBeVisible()
+  state.answer = "no"
+  release.resolve()
+  await expect(screen(page).getByText(/^Could not load connected tools/)).toBeVisible()
+  await expect(screen(page).getByText("Loading connected tools…")).toHaveCount(0)
+  await expect(tool(page, "vectorscope")).toContainText("Can’t check")
+  const refresh = screen(page).getByRole("button", { name: "Refresh connected tools" })
+  await refresh.focus()
+  await page.keyboard.press("Enter")
+  await expect(refresh).not.toHaveAttribute("aria-disabled")
+  await expect(refresh).toBeFocused()
+  state.answer = "yes"
+  await page.keyboard.press("Enter")
+  await expect(refresh).toHaveCount(0)
+  await expect(tool(page, "vectorscope")).toContainText("Ready")
+  await expect.poll(() => screen(page).evaluate((element) => element.contains(document.activeElement))).toBe(true)
 })
 
 test("each button opens the page it names, and Back returns to the list", async ({ page }) => {
@@ -655,6 +819,26 @@ test("findings do not touch a message the person is writing, now or later", asyn
   expect(sent).toHaveLength(1)
 })
 
+test("findings for a conversation that waits for an answer say that, and are not sent after it", async ({ page }) => {
+  const sent = messages(page)
+  await open(page, {
+    path: "/place/connections",
+    idle: true,
+    runs: [warnReview()],
+    questions: [
+      {
+        id: "que_fixture",
+        sessionID: "ses_warn",
+        questions: [{ question: "Which one?", header: "Pick", options: [{ label: "First", description: "The first" }] }],
+      },
+    ],
+  })
+  await screen(page).locator('[data-part="runs"]').getByRole("button", { name: "Fix", exact: true }).click()
+  await expect(page).toHaveURL(/\/session\/ses_warn/)
+  await expect(page.getByText(/^This conversation is waiting for you/)).toBeVisible()
+  expect(sent).toEqual([])
+})
+
 test("a review that still runs can be stopped, and a refusal is said beside it", async ({ page }) => {
   const run = warnReview({ status: "running", result: undefined, progress: { message: "Reading 12 files", at: 2 } })
   await open(page, { path: "/place/connections", idle: true, runs: [run] })
@@ -696,9 +880,19 @@ test("Run without a session open says what is missing and starts nothing later",
   await open(page, { path: "/place/connections", idle: true })
   await tool(page, "workflow:release-checklist").getByRole("button", { name: /^Run/ }).click()
   await expect(page.getByText("Main agent unavailable")).toBeVisible()
+  await page.evaluate((event) => {
+    const counts = Object.assign(window as unknown as { looks: number; opened: number }, { looks: 0, opened: 0 })
+    window.addEventListener(event, () => counts.opened++)
+    setInterval(() => document.querySelector('[data-component="prompt-input"]') && counts.looks++, 100)
+  }, WORKFLOW_EVENT)
   await page.locator("[data-vxs-sidebar]").getByText("Shorten Windows installer progress copy").first().click()
   await expect(page).toHaveURL(/\/session\//)
   await expect(page.locator('[data-component="prompt-input"]')).toBeVisible()
+  // The session can run a workflow now. Two looks a tenth of a second apart is how a waiting Run would find it.
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { looks: number }).looks), { timeout: 10_000 })
+    .toBeGreaterThan(15)
+  expect(await page.evaluate(() => (window as unknown as { opened: number }).opened)).toBe(0)
   await expect(page.getByRole("dialog")).toHaveCount(0)
 })
 

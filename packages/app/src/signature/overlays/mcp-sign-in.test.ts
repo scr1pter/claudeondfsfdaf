@@ -1,0 +1,76 @@
+// Who asks for the address of an MCP sign-in on another computer: the redesign's overlay, or today's dialog with the
+// switch off, before the overlay exists, or while one of today's dialogs is in front. The real askMcpSignIn and doors;
+// the dialog stack and the frame are stand-ins, and nothing is drawn (the UI parts need a browser to load). The overlay
+// itself: e2e/signature/mcp-sign-in.spec.ts.
+import { afterAll, afterEach, expect, mock, test } from "bun:test"
+import { createRoot } from "solid-js"
+import { provideDoors } from "../frame/doors"
+import type { McpSignInProps } from "./mcp-sign-in.overlay"
+
+mock.module("@vectordevai/ui/button", () => ({ Button: () => null }))
+mock.module("@vectordevai/ui/dialog", () => ({ Dialog: () => null }))
+mock.module("@vectordevai/ui/text-field", () => ({ TextField: () => null }))
+mock.module("@vectordevai/ui/context/dialog", () => ({ useDialog: () => undefined }))
+mock.module("@/context/language", () => ({ useLanguage: () => undefined }))
+mock.module("@/context/platform", () => ({ usePlatform: () => undefined }))
+const { askMcpSignIn } = await import("@/components/dialog-mcp-sign-in")
+
+const roots: (() => void)[] = []
+afterEach(() => roots.splice(0).forEach((dispose) => dispose()))
+afterAll(() => mock.restore())
+
+const SIGN_IN = { name: "linear", url: "https://auth.example.com/authorize?state=s1", state: "s1" }
+
+function ask(input: { on?: boolean; overlay?: boolean; active?: boolean } = {}) {
+  const shown: McpSignInProps[] = []
+  const today: (() => void)[] = []
+  createRoot((dispose) => {
+    roots.push(dispose)
+    provideDoors({
+      on: () => input.on ?? true,
+      hasPlace: () => false,
+      hasOverlay: (id) => id === "mcp-sign-in" && (input.overlay ?? true),
+      hasSettingsPage: () => false,
+      openPlace: () => undefined,
+      openOverlay: (_id, props) => shown.push(props as unknown as McpSignInProps),
+      closeOverlay: () => undefined,
+      place: () => undefined,
+      overlayOpen: () => false,
+    })
+  })
+  const dialog = {
+    active: input.active ? {} : undefined,
+    push: (_element: unknown, onClose: () => void) => today.push(onClose),
+  }
+  const from = document.createElement("button")
+  return { shown, today, from, answer: askMcpSignIn(dialog as never, SIGN_IN, from) }
+}
+
+test("the overlay gets the sign-in and what had the focus, and its code is the answer", async () => {
+  const { shown, today, from, answer } = ask()
+  expect(shown).toMatchObject([SIGN_IN])
+  expect(shown[0].from).toBe(from)
+  expect(today).toEqual([])
+  shown[0].onCode("abc")
+  // The overlay leaves the page after the code, and says so as every other time.
+  shown[0].onCancel()
+  expect(await answer).toBe("abc")
+})
+
+test("an overlay that goes away without a code ends the sign-in", async () => {
+  const { shown, answer } = ask()
+  shown[0].onCancel()
+  expect(await answer).toBeUndefined()
+})
+
+test.each([
+  ["with the switch off", { on: false }],
+  ["before the overlay exists", { overlay: false }],
+  ["with one of today's dialogs in front", { active: true }],
+])("%s it is today's dialog", async (_name, input) => {
+  const { shown, today, answer } = ask(input)
+  expect(shown).toEqual([])
+  expect(today).toHaveLength(1)
+  today[0]()
+  expect(await answer).toBeUndefined()
+})
