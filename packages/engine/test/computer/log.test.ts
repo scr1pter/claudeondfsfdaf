@@ -213,6 +213,21 @@ it.live("screen labels are cleaned and bounded without retaining typed text or i
   }),
 )
 
+it.live("a control named after a secret is not kept, also when invisible characters split it", () =>
+  Effect.gen(function* () {
+    const rootSessionID = SessionID.descending()
+    const log = yield* ComputerLog.Service
+    const key = "sk-proj-abcdefghijklmnop1234567890"
+    yield* log.append(record(rootSessionID, { target: `Copy ${key}` }))
+    yield* log.append(
+      record(rootSessionID, { target: `Copy ${key.slice(0, 5)}\u2060${key.slice(5, 12)}\u{E0061}${key.slice(12)}` }),
+    )
+    yield* log.append(record(rootSessionID, { target: "Copy link" }))
+    const saved = yield* read(rootSessionID)
+    expect(saved.rows.map((row) => row.target)).toEqual([undefined, undefined, "Copy link"])
+  }),
+)
+
 it.live("typed content echoed through call, app and target fields is not retained", () =>
   Effect.gen(function* () {
     const log = yield* ComputerLog.Service
