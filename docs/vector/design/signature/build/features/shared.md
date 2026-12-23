@@ -102,4 +102,4 @@ The order says who goes first when both are open. **It is not a wait:** each ste
 
 ## 7. The owner's decisions of Dec 22
 
-The sidebar starts at 383 px, every screen must work from 228 to 460, and a running session shows once. Boards that still draw 264 are being changed, so **the `--region` numbers in these documents were measured at 264**: read the pane's position again after a board changes. Nothing here builds sidebar parts.
+The sidebar starts at 383 px, every screen must work from 228 to 460, and a running session shows once. The boards draw it too, and **the `--region` numbers in these documents are measured at 383**. A pane beside a 481 px chat starts at x 865, as before. Nothing here builds sidebar parts.

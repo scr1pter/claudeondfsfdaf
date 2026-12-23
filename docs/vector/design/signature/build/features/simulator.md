@@ -6,7 +6,7 @@ Board `canvas/Simulator.dc.html` (pane 531-836, data 838-1253). Spec `specs/4-pl
 
 - **Claim** U46A (pane), U46B (desktop), U46C (engine tool). Panes, permissions and file order: [shared.md](shared.md).
 - **By Dec 28:** U46A.1 to U46A.5, U46B.1 to U46B.4 and U46C.1 in the small form of section 10: it boots, builds, shows and logs. **After Jan 1:** touch (U46B.5, U46C.2), unless U46B.1 proves it early.
-- **Check:** `bun e2e/tools/signature-run.ts Simulator --state state=driving --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
+- **Check:** `bun e2e/tools/signature-run.ts Simulator --state state=driving --region 865,87,655,813 --url ... --out ...`.
 
 ## 1. What the person sees and does
 
@@ -227,7 +227,7 @@ On quit, within `stopSidecars`: cancel the build, stop logs and runner, shut dow
 - **Engine, under the default settings:** `run` asks `simulator_build`; a `simulator` approval does not cover it; both are denied in plan mode.
 - **Unit:** device JSON (old, new, none, broken); odd scheme names and links; error parsing; lease, pause and stale refs; guard; frame pacing; `simulatorView` for each state; tool asks, limits and images.
 - **Browser** (`app/e2e/signature/simulator.spec.ts`, CI, `fake.ts` as `window.api.simulator`): take over by click and by typing, Give back, Stop, Allow once, logs, screenshot, rotate, keyboard menus, reduced motion, no row without the API, the pane opening once per run and staying closed after a close, Review, ⌘R untouched.
-- **Gate** (`signature-run Simulator`): all eight states, plus `logs=true` with driving and failed; pane `865,87,655,813`, strip `864,44,656,43`, chat `264,87,600,813`, all at a 264 px sidebar: measure again when the board changes. The fake supplies the sample app's picture; product code never draws it.
+- **Gate** (`signature-run Simulator`): all eight states, plus `logs=true` with driving and failed; pane `865,87,655,813`, strip `864,44,656,43`, chat `383,87,481,813`. The fake supplies the sample app's picture; product code never draws it.
 - **macOS workflow:** boot, build, tap by ref, type, rotate, quit.
 - **Owner only:** a real project, the feel of touch, battery, both Xcode generations.
 

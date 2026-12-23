@@ -12,17 +12,14 @@
 // title and its four tools sit where the board draws them, with Panels lit and Changes not. The tree (U09) lists the
 // same session among the other repositories' and the Cloud computer's.
 
-import { cloudHost } from "./More"
+import { cloudHost, liveSample } from "./More"
 import { SIDEBAR_KEY, type BoardStates } from "./types"
 
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const sample = JSON.stringify({
   account: { name: "You", plan: "Max" },
   verbs: { automations: "2:00", oncall: { needs: 1, working: 2, until: "6:00 PM" }, vectorscope: 3 },
-  live: [
-    { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
-    { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
-  ],
+  live: liveSample,
   tree: { hosts: [cloudHost] },
 })
 
@@ -36,8 +33,7 @@ const states: BoardStates = {
     scenario: "sidebar",
     // The board's agent is at work (status "Working", Stop).
     scenarioOptions: { status: "busy", panels: true, open: "sim" },
-    // This board draws a fixed 264 px sidebar.
-    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 264 }), [SAMPLE_KEY]: sample },
+    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample },
     // The Panels menu opens the stand-in pane beside the chat.
     actions: [
       { do: "click", selector: '[data-vxs-tool="panels"]' },

@@ -5,7 +5,7 @@ Read with [shared.md](shared.md) (panes, permissions, file order) and `specs/4-p
 - **Claim** U44. It waits for nothing.
 - **By Dec 28:** U44.1 to U44.8. Hide first if late: U44.6, then the sidebar line. **After Jan 1:** U44.9.
 - **Board lines** in `canvas/Plan.dc.html`: docks 464 and 470, pane from 550, options menu 623, comment editor 687, "Run in" menu 737, words 1080 to 1213.
-- **Check:** `bun e2e/tools/signature-run.ts Plan --state state=ready --region 865,87,655,813 --url ... --out ...` (264 px sidebar).
+- **Check:** `bun e2e/tools/signature-run.ts Plan --state state=ready --region 865,87,655,813 --url ... --out ...`.
 
 ## 1. What the person sees and does
 

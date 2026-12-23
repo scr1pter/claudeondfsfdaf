@@ -1,4 +1,4 @@
-// The Signature sidebar's state: expanded (264), rail (52) or hidden (0), plus the expanded width. One persisted store,
+// The Signature sidebar's state: expanded (383), rail (52) or hidden (0), plus the expanded width. One persisted store,
 // Persist.global("shell.sidebar"), created once by <SignatureStores/> (frame/stores.tsx). Pure helpers are exported for
 // tests. Web keeps it in localStorage["vector.global.dat:shell.sidebar"]; desktop in vector.global.dat.
 import type { FrameSidebarMode } from "../registry/context"
@@ -6,18 +6,20 @@ import type { FrameSidebarMode } from "../registry/context"
 export type SidebarMode = FrameSidebarMode
 export type SidebarState = {
   mode: SidebarMode
-  /** Expanded width. 264 until a resize; clamped to [SIDEBAR_MIN, SIDEBAR_MAX]. */
+  /** Expanded width. SIDEBAR_EXPANDED until a resize; clamped to [SIDEBAR_MIN, SIDEBAR_MAX]. */
   width: number
   /** What collapsing goes back to: the board's toggle returns to the last collapsed mode. */
   collapsed: "rail" | "hidden"
-  /** True once the old frame's width key has been looked at. */
-  migrated: boolean
+  /** True once the width from before was looked at (`carriedWidth`). Stores from before the 383 start have `migrated`. */
+  carried: boolean
 }
 
 export const SIDEBAR_KEY = "shell.sidebar"
 /** The localStorage name the web build uses (tools and specs seed it). */
 export const SIDEBAR_STORAGE_KEY = `vector.global.dat:${SIDEBAR_KEY}`
-export const SIDEBAR_EXPANDED = 264
+export const SIDEBAR_EXPANDED = 383
+/** The start width until 2026-12-22. */
+const FORMER_EXPANDED = 264
 export const SIDEBAR_RAIL = 52
 export const SIDEBAR_MIN = 228
 export const SIDEBAR_MAX = 460
@@ -29,7 +31,7 @@ export const defaultSidebarState = (): SidebarState => ({
   mode: "expanded",
   width: SIDEBAR_EXPANDED,
   collapsed: "hidden",
-  migrated: false,
+  carried: false,
 })
 
 export const clampSidebarWidth = (width: number) =>
@@ -56,7 +58,7 @@ export function toggledSidebar(
 }
 
 /**
- * The width to carry over from the old frame, once. Its default (320) is not a choice the user made, so it maps to
+ * The width to carry over from the old frame. Its default (320) is not a choice the user made, so it maps to
  * the new default; a width the user dragged to is kept (clamped).
  */
 export function migratedWidth(raw: string | null | undefined): number | undefined {
@@ -64,6 +66,14 @@ export function migratedWidth(raw: string | null | undefined): number | undefine
   const value = Number(raw)
   if (!Number.isFinite(value) || value === LEGACY_DEFAULT_WIDTH) return
   return clampSidebarWidth(value)
+}
+
+/**
+ * The width a store starts from, once: the one chosen in the old frame, or the stored one. A stored 264 is the former
+ * start width, not a choice (nothing in this frame could set a width then), so it becomes the new one.
+ */
+export function carriedWidth(stored: number, legacy: string | null | undefined) {
+  return migratedWidth(legacy) ?? (stored === FORMER_EXPANDED ? SIDEBAR_EXPANDED : stored)
 }
 
 export const isSidebarMode = (value: unknown): value is SidebarMode =>

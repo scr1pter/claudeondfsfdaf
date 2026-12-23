@@ -7,33 +7,23 @@
 // store, the glass mirror) use the names from the build plan; the unit that owns them corrects a name here if it
 // differs.
 
-import { cloudHost } from "./More"
+import { SIM_ID } from "../signature-scenarios/simulator"
+import { cloudHost, liveSample } from "./More"
 import { SIDEBAR_KEY, type Action, type BoardStates, type StatePatch } from "./types"
 
 const TWEAKS_KEY = "vector.signature.tweaks.v1"
 // The frame's stores (U07, signature/frame/stores.tsx): Persist.global keys, which the web build keeps in localStorage
 // as "vector.global.dat:<key>" holding JSON. A partial object is merged with the store's defaults.
 const APPEARANCE_KEY = "vector.global.dat:shell.appearance"
-// U08: the board's sample values for sidebar parts with no real feed in a web build (signature/data/sample.ts, dev
-// builds only): the account, the verb counts, the review and cloud rows of the Live strip. The app draws six verbs
-// and this board five (no On-call, FRAME 14 item 1), so below Automations the app's sidebar sits 30 px lower.
+// The board's sample values for the sidebar parts with no real feed in a web build (signature/data/sample.ts, dev builds
+// only): the account, the verb counts, Live's review and cloud run, and the Cloud computer's sessions (More.ts). The
+// app draws six verbs and this board five (no On-call, FRAME 14 item 1), so below Automations the app's sidebar sits
+// 30 px lower.
 const SAMPLE_KEY = "vector.signature.sample.v1"
 const sample = JSON.stringify({
   account: { name: "You", plan: "Max" },
   verbs: { automations: "2:00", vectorscope: 3 },
-  live: [
-    { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
-    { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
-  ],
-})
-// U09: the rail's tiles are the tree's rows, so its state also seeds the Cloud computer's sessions (More.ts).
-const railSample = JSON.stringify({
-  account: { name: "You", plan: "Max" },
-  verbs: { automations: "2:00", vectorscope: 3 },
-  live: [
-    { title: "Vectorscope review · PR #2184", state: "running", kind: "scope", ago: 1, age: 41 },
-    { title: "Reproduce Windows packaging limit", state: "running", kind: "cloud", ago: 4, age: 40 },
-  ],
+  live: liveSample,
   tree: { hosts: [cloudHost] },
 })
 const tweak = (name: string, value: unknown): StatePatch => ({
@@ -56,12 +46,10 @@ const states: BoardStates = {
   },
   base: {
     route: "session",
-    // base.ts plus the header's data (branch, changed files, Codium usage): signature-scenarios/header.ts.
-    scenario: "header",
-    // The Chat board draws its sidebar `flex: 1 1 264px` with no min-width, so the Live rows' nowrap titles widen it to
-    // 383 px (measured in the rendered board; More and Simulator use a fixed 264). The app's default stays 264 (plan
-    // 1.3, FRAME 3); the Chat states seed the board's rendered width so the stage lines up. Owner decision pending.
-    // 383 is the width with SF Pro: signature-run replaces it with the width the board draws on the machine it runs on.
+    // The tree's data (signature-scenarios/sidebar.ts) over the header's (branch, changed files, Codium usage). The open
+    // session was started last here, so while it works Live lists it under the others.
+    scenario: "sidebar",
+    scenarioOptions: { header: true, started: { ses_warn: 35 }, without: [SIM_ID] },
     storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }), [SAMPLE_KEY]: sample },
     // The board's version string and the old More lists are not drawn by the app yet; later units add masks.
     masks: [],
@@ -71,11 +59,10 @@ const states: BoardStates = {
       session: {},
       // U12: while the agent works the composer's own data is added (signature-scenarios/composer.ts): the turn's
       // start, the running task's step and a queued helper, as the board's work line and stop menu write them.
-      running: { scenario: "composer", scenarioOptions: { status: "busy" } },
+      running: { scenarioOptions: { composer: true, status: "busy" } },
       // The dock takes focus when it appears (FRAME 7.1.2, "not drawn"): a click on its title puts the ring away.
       permission: {
-        scenario: "composer",
-        scenarioOptions: { status: "busy", permission: true },
+        scenarioOptions: { composer: true, status: "busy", permission: true },
         actions: [{ do: "click", selector: '[data-vxs-composer="permission"] [data-slot="title"]' }],
       },
       new: { route: "new-session" },
@@ -83,14 +70,10 @@ const states: BoardStates = {
     sidebar: {
       expanded: {},
       // Sidebar store (frame/sidebar-store.ts): "expanded", "rail" or "hidden".
-      // The rail's tiles come from the tree's data (U09): signature-scenarios/sidebar.ts on top of the header's. The
-      // review and the cloud run are no sessions of this Mac (five tiles, as on the board); the sample gives both to
-      // the Live count (the badge and the header's pill read one list) and the cloud run to the Cloud computer.
-      rail: {
-        scenario: "sidebar",
-        scenarioOptions: { header: true },
-        storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "rail", width: 383 }), [SAMPLE_KEY]: railSample },
-      },
+      // The rail's tiles come from the tree's data. The review and the cloud run are no sessions of this Mac (five
+      // tiles, as on the board); the sample gives both to the Live count (the badge and the header's pill read one
+      // list) and the cloud run to the Cloud computer.
+      rail: { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "rail", width: 383 }) } },
       hidden: { storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "hidden", width: 383 }) } },
     },
     pickers: { below: {}, inside: tweak("pickers", "inside") },

@@ -223,7 +223,7 @@ Goal: render one Signature screen in a browser at the board's window size, besid
 From `canvas/canvas.json` and `build/maps/board-frame.md` line 118 and `specs/5-app-map.md` line 193:
 
 - Earlier boards (`Chat`, `Settings-General`, `Settings-Models`, `Settings-Account`: artboard 1440 x 960; `Main`: 1440 x 960 and `Sidebar`: 1440 x 1000, both superseded): window `max-width 1360px; min-height 860px` (`board-frame.md` line 118 for Chat; the Settings boards were not read for this map), so use a 1360 x 860 viewport.
-- Whole-app boards (artboard 1600 x 1000, window 1520 x 900, sidebar 264, stage 1256): viewport 1520 x 900.
+- Whole-app boards (artboard 1600 x 1000, window 1520 x 900, sidebar 383, stage 1137): viewport 1520 x 900.
 - The board canvas is dark only; use `colorScheme: "dark"`.
 
 ### 6.2 Where the board comes from (the gap)
@@ -300,7 +300,7 @@ Single components, cheapest check: add `packages/app/e2e/fixtures/signature-<par
 
 ### 6.4 Numeric check beside the picture
 
-After `goto`, read computed values of landmark elements and compare to `board-frame.md`: sidebar width 264 px (board's Chat `expanded`), `rail` 52 px, main background `#161519`, sidebar `#201F24` (alpha 0.860 at glass 50), header and chip heights, composer radius and shadow, font family and sizes. A small `page.evaluate` that returns `getBoundingClientRect()` and `getComputedStyle()` for the hooks in section 2 gives the numbers; assert them in a spec once the screen is built, so CI keeps them true (this is how `workspace-global-tabs.spec.ts` works today).
+After `goto`, read computed values of landmark elements and compare to `board-frame.md`: sidebar width 383 px (board's Chat `expanded`), `rail` 52 px, main background `#161519`, sidebar `#201F24` (alpha 0.860 at glass 50), header and chip heights, composer radius and shadow, font family and sizes. A small `page.evaluate` that returns `getBoundingClientRect()` and `getComputedStyle()` for the hooks in section 2 gives the numbers; assert them in a spec once the screen is built, so CI keeps them true (this is how `workspace-global-tabs.spec.ts` works today).
 
 ### 6.5 Known limits of the loop
 

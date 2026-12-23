@@ -5,7 +5,7 @@ Board `Commands.dc.html`; specs `4-places.md` 3 and 6.6, `2-blend.md` 4.5. Paths
 - **Claim** U43A (the "/" menu), U43B (computer use).
 - **By Dec 28:** U43A.1 to U43A.5, U43B.1 and U43B.2. **After, if late:** U43B.3 (today's overlay is complete and safe), U43B.4.
 - **Board lines:** "/" list 469, palette 595, first run 617, banner 641; chat rows 403 to 430; words 1040 to 1080.
-- **Check:** `bun e2e/tools/signature-run.ts Commands --state state=menu --region 264,87,600,813 --url ... --out ...` (264 px sidebar).
+- **Check:** `bun e2e/tools/signature-run.ts Commands --state state=menu --region 383,87,1137,813 --url ... --out ...`.
 
 ## 1. What the person sees and does
 

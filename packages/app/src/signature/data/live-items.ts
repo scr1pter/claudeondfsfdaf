@@ -1,6 +1,7 @@
 // The Live strip's items (FRAME 3.4): what is running or needs you right now. One hook, useLiveItems(), shared by the
 // sidebar strip, the rail's Live button and the header's Live pill. Sessions come from the selected server's stores; a
-// unit with another kind of live work (a Vectorscope review, a cloud session) adds it with provideLiveSource().
+// unit with another kind of live work (a Vectorscope review, a cloud session) adds it with provideLiveSource(); an item
+// that stands for a session of the tree names it (`session`), so the sidebar draws that session once.
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { usePermission } from "@/context/permission"
@@ -67,6 +68,7 @@ export function useLiveItems() {
               created: session.time.created,
               updated: session.time.updated ?? session.time.created,
               href: legacySessionHref(session.directory, session.id),
+              session: session.id,
             },
           ]
         })
@@ -79,6 +81,7 @@ export function useLiveItems() {
       title: item.title,
       state: item.state,
       kind: item.kind,
+      session: item.session,
       created: Date.now() - item.age * 60_000,
       updated: Date.now() - item.ago * 60_000,
     }),

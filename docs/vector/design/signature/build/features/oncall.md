@@ -5,7 +5,7 @@ Board: `canvas/Oncall.dc.html`. Text: `specs/4-places.md` 2, 5.1 and 6.5. File o
 - **Claim** U47A (the place), U47B (this computer's side).
 - **By Dec 28:** U47A.1 to U47A.8. **After Jan 1:** U47B, which may merge earlier with everything still off.
 - **Board lines:** header and strip from 341, list 427, detail 482, rules 635 to 754, setup words 1398.
-- **Check:** `bun e2e/tools/signature-run.ts Oncall --state view=inbox --region 264,0,1256,900 --url ... --out ...` (264 px sidebar).
+- **Check:** `bun e2e/tools/signature-run.ts Oncall --state view=inbox --region 383,0,1137,900 --url ... --out ...`.
 
 ## 1. What the person sees and does
 

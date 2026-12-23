@@ -189,7 +189,7 @@ const openPlace = (id: string, fallback?: () => void) => (places.get(id) ? ctx.o
 | Use | From | Gives |
 |---|---|---|
 | `useSignature()` | `flag.ts` | `() => boolean`. The only way to read the flag |
-| `useShellSidebar()` | `frame/stores.tsx` | `mode() width() column() setMode() setWidth() toggle() ready()`; default width 383 (264 until the lead changes it) |
+| `useShellSidebar()` | `frame/stores.tsx` | `mode() width() column() setMode() setWidth() toggle() ready()`; default width 383 |
 | `useShellPinned()` | `frame/stores.tsx` | `keys() isPinned(server, session) pin() unpin() move()` |
 | `useShellAppearance()` | `frame/stores.tsx` | `translucent() setTranslucent(boolean)` |
 | `provideNavOrder(kind, list)`, `liveRequests()` | `frame/nav-order.ts` | previous and next session; the ⌘⇧L request |
@@ -305,7 +305,7 @@ const states: BoardStates = {
   base: {
     route: "session",
     scenario: "automations",
-    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 264 }) },
+    storage: { [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },
     actions: [
       { do: "click", selector: '[data-vxs-part="sidebar-verbs"] button:has-text("Automations")' },
       { do: "wait", selector: '[data-vxs-place="automations"]' },
