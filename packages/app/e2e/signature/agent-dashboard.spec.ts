@@ -74,10 +74,40 @@ test.describe("the board and the list", () => {
     await expect(dashboard(page).getByRole("group", { name: "Agent board" })).toBeVisible()
   })
 
-  test("a card and a row open the agent's session", async ({ page }) => {
+  test("a card and a row open the agent's session, and Back keeps the view and the filters", async ({ page }) => {
     await open(page)
     await card(page, "pw_installer").click()
-    await expect(page).toHaveURL(/\/parallel-workspaces\/pw_installer/)
+    await expect(page).toHaveURL(/\/place\/agent-dashboard\/pw_installer$/)
+    await expect(page.locator('[data-vxs-agent="session"]')).toBeVisible()
+    // Escape in the message box leaves the box first, so a draft is not lost.
+    await page.locator('[data-vxs-agent="session"] textarea').click()
+    await page.keyboard.press("Escape")
+    await expect(page).toHaveURL(/pw_installer$/)
+    await page.keyboard.press("Escape")
+    await expect(card(page, "pw_installer")).toBeFocused()
+
+    await dashboard(page).getByRole("button", { name: "List", exact: true }).click()
+    await dashboard(page).getByRole("searchbox").fill("installer")
+    await expect.poll(() => shown(page)).toEqual(["pw_installer"])
+    await card(page, "pw_installer").click()
+    await expect(page.locator('[data-vxs-agent="session"]')).toBeVisible()
+    await page.locator('[data-vxs-tool="changes"]').click()
+    await expect(page).toHaveURL(/\/place\/agent-dashboard\/pw_installer\?view=changes$/)
+    await page.locator('[data-vxs-tool="changes"]').click()
+    await expect(page).toHaveURL(/pw_installer$/)
+    await page.keyboard.press("Escape")
+    await expect(page).toHaveURL(/\/place\/agent-dashboard$/)
+    await expect(dashboard(page).getByRole("list", { name: "Agent list" })).toBeVisible()
+    await expect(dashboard(page).getByRole("searchbox")).toHaveValue("installer")
+    await expect.poll(() => shown(page)).toEqual(["pw_installer"])
+    await expect(card(page, "pw_installer")).toBeFocused()
+
+    // Closing goes to where the dashboard was opened from, not back into the agent; opened again, it starts afresh.
+    await dashboard(page).getByRole("button", { name: "Close Agent Dashboard" }).click()
+    await expect(page).toHaveURL(/\/session\/ses_warn/)
+    await visit(page)
+    await expect(dashboard(page).getByRole("searchbox")).toHaveValue("")
+    await expect(dashboard(page).getByRole("group", { name: "Agent board" })).toBeVisible()
   })
 
   test("the page of one agent is reached by its address", async ({ page }) => {
@@ -87,7 +117,8 @@ test.describe("the board and the list", () => {
       history.pushState(null, "", "/place/agent-dashboard/pw_installer")
       window.dispatchEvent(new PopStateEvent("popstate"))
     })
-    await expect(page).toHaveURL(/\/parallel-workspaces\/pw_installer/)
+    await expect(page.locator('[data-vxs-agent="session"]')).toBeVisible()
+    await expect(page).toHaveURL(/\/place\/agent-dashboard\/pw_installer$/)
   })
 
   test("a card keeps the focus while the workspaces are read again", async ({ page }) => {

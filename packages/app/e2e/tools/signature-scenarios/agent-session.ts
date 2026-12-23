@@ -34,6 +34,10 @@ type Check = {
 export type AgentSessionOptions = ScenarioOptions & {
   /** `missing`: the desktop has no such workspace, so opening it fails. `loading`: it has not answered yet. */
   workspace?: "ready" | "missing" | "loading"
+  /** The engine can keep zero data retention, so the window asks it. */
+  zeroDataRetention?: boolean
+  /** What the engine's event stream sends; the window asks again every 500 ms. */
+  events?: () => unknown[]
   /** Laid over the board's record. */
   record?: Partial<AgentWorkspace>
 }
@@ -100,6 +104,8 @@ type AgentWorkspace = {
   turns?: Turn[]
   validationReport?: { hadChecks: boolean; passed: boolean; checks: Check[] }
   error?: string
+  pullRequestUrl?: string
+  refusedRuntimeModel?: { model: string; at: string }
   contextFiles?: string[]
   contextIndexedFiles?: number
   contextTokenEstimate?: number
@@ -174,18 +180,22 @@ async function bridge(page: Page, options: AgentSessionOptions) {
   await page.addInitScript(
     ({ record, state }) => {
       const fake = { record, calls: [] as { method: string; args: unknown[] }[], state }
-      const answer = (method: string, change?: (...args: string[]) => void) => (...args: string[]) => {
-        fake.calls.push({ method, args })
-        if (fake.state === "loading") return new Promise(() => {})
-        if (fake.state === "missing")
-          return Promise.reject(
-            new Error(`Error invoking remote method 'parallel-workspaces:${method}': Error: Parallel workspace was not found.`),
-          )
-        change?.(...args)
-        // The window takes a record only when its revision has moved on, as the desktop's does with every change.
-        if (change) fake.record.revision += 1
-        return Promise.resolve(structuredClone(fake.record))
-      }
+      const answer =
+        (method: string, change?: (...args: string[]) => void) =>
+        (...args: string[]) => {
+          fake.calls.push({ method, args })
+          if (fake.state === "loading") return new Promise(() => {})
+          if (fake.state === "missing")
+            return Promise.reject(
+              new Error(
+                `Error invoking remote method 'parallel-workspaces:${method}': Error: Parallel workspace was not found.`,
+              ),
+            )
+          change?.(...args)
+          // The window takes a record only when its revision has moved on, as the desktop's does with every change.
+          if (change) fake.record.revision += 1
+          return Promise.resolve(structuredClone(fake.record))
+        }
       const turn = (role: "user" | "agent", text: string, running: boolean) => ({
         id: `turn-${(fake.record.turns?.length ?? 0) + 1}`,
         role,
@@ -200,7 +210,13 @@ async function bridge(page: Page, options: AgentSessionOptions) {
         api: {
           ...(window as { api?: object }).api,
           parallelWorkspaces: {
-            list: async () => (fake.state === "ready" ? [structuredClone(fake.record)] : []),
+            // As the desktop: the workspaces of the task that is asked about, and no other's.
+            list: async (scope?: { sourcePath?: string; parentSessionId?: string }) =>
+              fake.state === "ready" &&
+              scope?.sourcePath === fake.record.sourcePath &&
+              scope.parentSessionId === fake.record.parentSessionId
+                ? [structuredClone(fake.record)]
+                : [],
             refresh: answer("refresh"),
             followUp: answer("followUp", (_, text) => {
               fake.record.status = "editing"
@@ -219,9 +235,17 @@ async function bridge(page: Page, options: AgentSessionOptions) {
             setRuntimeModel: answer("setRuntimeModel", (_, model) => {
               fake.record.runtimeModel = model
             }),
-            discard: answer("discard"),
-            merge: answer("merge"),
-            openPullRequest: answer("openPullRequest"),
+            discard: answer("discard", () => {
+              fake.record.status = "discarded"
+              fake.record.mergeState = "discarded"
+            }),
+            merge: answer("merge", () => {
+              fake.record.status = "merged"
+              fake.record.mergeState = "merged"
+            }),
+            pullRequest: answer("pullRequest", () => {
+              fake.record.pullRequestUrl = "https://github.com/example/vector/pull/7"
+            }),
           },
         },
       })
@@ -237,6 +261,8 @@ export default function scenario(options: AgentSessionOptions = {}): Scenario {
     sessionID: PARENT_ID,
     mock: {
       ...base.mock,
+      ...(options.zeroDataRetention ? { capabilities: { zeroDataRetention: true } } : {}),
+      ...(options.events ? { events: options.events, eventRetry: 500 } : {}),
       fileContent: () => ({ type: "text", content: "// Progress copy\n" }),
       fileList: (path) =>
         path
