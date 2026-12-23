@@ -119,6 +119,9 @@ test("final verification runs for every platform and ARM64 executes its exact pa
   const arm = job("windows-arm64-helper")
   expect(arm["runs-on"]).toBe("windows-11-arm")
   expect(arm.needs).toEqual(["prepare", "windows"])
+  // Bun's executable cache can restore without bun.exe on this runner, which fails the job before it checks anything.
+  const setup = steps(arm).find((step) => step.uses === "./.github/actions/setup-bun")!
+  expect(record(setup.with)["no-cache"]).toBe(true)
   expect(commands(arm)).toContain("--expected-id $env:PROOF_ID --expected-digest $env:PROOF_DIGEST")
   expect(commands(arm)).toContain('"--arch", "arm64"')
   expect(commands(arm)).toContain("verify-computer-helper.ts")

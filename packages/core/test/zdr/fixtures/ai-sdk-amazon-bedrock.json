@@ -1,0 +1,298 @@
+{
+  "sdk": "@ai-sdk/amazon-bedrock",
+  "format": "bedrock-converse",
+  "model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+  "requests": [
+    {
+      "call": "turn",
+      "path": "/model/us.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse-stream",
+      "body": {
+        "system": [
+          {
+            "text": "You are Vector, a coding agent."
+          },
+          {
+            "cachePoint": {
+              "type": "default"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Fix the typo in README.md."
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": "I'll read it first."
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-1",
+                  "name": "read",
+                  "input": {
+                    "path": "README.md"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "toolResult": {
+                  "toolUseId": "call-1",
+                  "content": [
+                    {
+                      "text": "# Vectr"
+                    }
+                  ]
+                }
+              },
+              {
+                "text": "Go ahead."
+              },
+              {
+                "cachePoint": {
+                  "type": "default"
+                }
+              }
+            ]
+          }
+        ],
+        "additionalModelRequestFields": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 16000
+          }
+        },
+        "additionalModelResponseFieldPaths": [
+          "/delta/stop_sequence"
+        ],
+        "inferenceConfig": {
+          "maxTokens": 20096
+        },
+        "toolConfig": {
+          "tools": [
+            {
+              "toolSpec": {
+                "name": "read",
+                "description": "Read a file.",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "toolSpec": {
+                "name": "edit",
+                "description": "Replace text in a file.",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "old": {
+                        "type": "string"
+                      },
+                      "new": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "old",
+                      "new"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          ],
+          "toolChoice": {
+            "auto": {}
+          }
+        }
+      }
+    },
+    {
+      "call": "required",
+      "path": "/model/us.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse-stream",
+      "body": {
+        "system": [],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Read README.md."
+              }
+            ]
+          }
+        ],
+        "additionalModelResponseFieldPaths": [
+          "/delta/stop_sequence"
+        ],
+        "inferenceConfig": {
+          "maxTokens": 4096
+        },
+        "toolConfig": {
+          "tools": [
+            {
+              "toolSpec": {
+                "name": "read",
+                "description": "Read a file.",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            {
+              "toolSpec": {
+                "name": "edit",
+                "description": "Replace text in a file.",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "old": {
+                        "type": "string"
+                      },
+                      "new": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "old",
+                      "new"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          ],
+          "toolChoice": {
+            "any": {}
+          }
+        }
+      }
+    },
+    {
+      "call": "object",
+      "path": "/model/us.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse",
+      "body": {
+        "system": [],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Name three files to read."
+              }
+            ]
+          }
+        ],
+        "additionalModelResponseFieldPaths": [
+          "/delta/stop_sequence"
+        ],
+        "inferenceConfig": {
+          "maxTokens": 1024
+        },
+        "toolConfig": {
+          "tools": [
+            {
+              "toolSpec": {
+                "name": "json",
+                "description": "Respond with a JSON object.",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {
+                      "files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "files"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          ],
+          "toolChoice": {
+            "any": {}
+          }
+        }
+      }
+    },
+    {
+      "call": "title",
+      "path": "/model/us.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse-stream",
+      "body": {
+        "system": [
+          {
+            "text": "Write a short title for this conversation."
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Fix the typo in README.md."
+              }
+            ]
+          }
+        ],
+        "additionalModelResponseFieldPaths": [
+          "/delta/stop_sequence"
+        ],
+        "inferenceConfig": {
+          "maxTokens": 64
+        }
+      }
+    }
+  ]
+}

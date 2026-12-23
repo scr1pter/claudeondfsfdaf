@@ -13,6 +13,7 @@ import {
   type ScheduledAgentRecord,
 } from "./scheduled-agents"
 import { createSpendLedger, type SpendAllowance, type SpendLedger, type SpendPolicy } from "./spend-limits"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 
 const once = { kind: "once", at: "2026-08-20T10:00:00.000Z" } as const
 const daily = { kind: "daily", time: "09:00" } as const
@@ -304,6 +305,7 @@ function harness(options: {
   const promptedAt = new Map<string, number>()
   const created: string[] = []
   const createdModels: unknown[] = []
+  const createdTitles: unknown[] = []
   const spendChecks: Array<{ runId: string; source: string; reserve?: boolean; billing?: "codium" }> = []
   const reserved = new Map<string, number>()
   const released: string[] = []
@@ -365,10 +367,15 @@ function harness(options: {
         const id = `ses_new_${created.length + 1}`
         created.push(id)
         const body = init?.body as
-          | { location?: { directory?: string }; model?: { providerID?: string; id?: string; variant?: string } }
+          | {
+              location?: { directory?: string }
+              model?: { providerID?: string; id?: string; variant?: string }
+              title?: string
+            }
           | undefined
         sessionDirectory.set(id, body?.location?.directory ?? "")
         createdModels.push(body?.model)
+        createdTitles.push(body?.title)
         return { data: { id } }
       }
       if (path === "/api/session/active") {
@@ -449,6 +456,7 @@ function harness(options: {
     aborted,
     created,
     createdModels,
+    createdTitles,
     spendChecks,
     spendRecords,
     reserved,
@@ -608,6 +616,54 @@ describe("running across repositories", () => {
   })
 })
 
+describe("a prompt the engine refuses", () => {
+  test("shows the engine's own 403 message in the run status", async () => {
+    // The engine's V2 session API answers 403 while zero data retention is on, before anything is sent. The scheduler
+    // runs on its own transport here, against an engine on this computer.
+    const engine = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        const path = new URL(request.url).pathname
+        if (request.method === "POST" && path === "/api/session") return Response.json({ data: { id: "ses_held" } })
+        if (path === "/api/session/ses_held/prompt")
+          return Response.json(
+            { _tag: "ForbiddenError", message: ReviewSessionAdmission.GLOBAL_REFUSAL },
+            { status: 403 },
+          )
+        return Response.json({})
+      },
+    })
+    const persisted = { value: [scheduledRecord({})] as unknown }
+    const clock = { at: new Date(2026, 7, 19, 9, 0, 0, 0) }
+    const runtime = createScheduledAgents({
+      store: {
+        get: () => JSON.parse(JSON.stringify(persisted.value)),
+        set: (_key, value) => {
+          persisted.value = JSON.parse(JSON.stringify(value))
+        },
+      },
+      now: () => new Date(clock.at),
+      delay: async (milliseconds) => {
+        clock.at = new Date(clock.at.getTime() + milliseconds)
+      },
+      spend: async () => ({
+        checkAllowance: async () => ({ allowed: true, state: "ok", unmeasuredRuns: 0 }),
+        recordRunCost: async () => undefined,
+        release: () => undefined,
+      }),
+    })
+    runtime.start(async () => ({ url: `http://127.0.0.1:${engine.port}`, username: null, password: null }))
+    started.push(runtime, { stop: () => engine.stop(true) })
+
+    await runtime.tick()
+
+    const record = runtime.list().find((item) => item.id === "task-1")
+    expect(record?.results?.[0]).toMatchObject({ status: "failed", error: ReviewSessionAdmission.GLOBAL_REFUSAL })
+    expect(record?.error).toContain(ReviewSessionAdmission.GLOBAL_REFUSAL)
+  })
+})
+
 describe("targeting an existing session", () => {
   test("continues the thread instead of opening a new session", async () => {
     const harnessed = harness({
@@ -678,6 +734,30 @@ describe("engine message shapes", () => {
     expect(harnessed.createdModels).toEqual([
       { providerID: "provider-current", id: "model-current", variant: "balanced" },
     ])
+  })
+
+  test("names an unattended session after the task", async () => {
+    const harnessed = harness({
+      at: new Date(2026, 7, 19, 9, 0, 0, 0),
+      records: [scheduledRecord({ title: "Overnight summary" }), scheduledRecord({ id: "task-2" })],
+    })
+    await harnessed.runtime.tick()
+    // A record saved without a title, from before titles existed, leaves the engine's own default.
+    expect(harnessed.createdTitles).toHaveLength(2)
+    expect(harnessed.createdTitles).toContain("Overnight summary")
+    expect(harnessed.createdTitles).toContain(undefined)
+  })
+
+  test("create() titles a task's session with its first prompt line when it has no title", async () => {
+    const harnessed = harness({ at: new Date(2026, 7, 19, 8, 0, 0, 0) })
+    harnessed.runtime.create({
+      prompt: "Check the release notes.\nThen open a pull request.",
+      directory: "/repos/alpha",
+      model: { providerID: "provider-current", id: "model-current" },
+      runAt: new Date(2026, 7, 19, 8, 0, 0, 0).toISOString(),
+    })
+    await harnessed.runtime.tick()
+    expect(harnessed.createdTitles).toEqual(["Check the release notes."])
   })
 
   test("a v2 flat assistant message settles the run as completed", async () => {

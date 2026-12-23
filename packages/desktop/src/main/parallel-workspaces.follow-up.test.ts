@@ -43,7 +43,7 @@ mock.module("./store", () => ({
 }))
 type StubRunInput = Pick<
   RunExternalAgentInput,
-  "runtime" | "prompt" | "resumeSessionId" | "model" | "onChat" | "onEvent" | "signal"
+  "runtime" | "prompt" | "resumeSessionId" | "model" | "onChat" | "onEvent" | "signal" | "zeroDataRetention"
 >
 type StubRunResult = {
   exitCode: number
@@ -70,6 +70,7 @@ const dependencies = {
 
 const {
   createParallelWorkspace,
+  engineZeroDataRetention,
   followUpParallelWorkspace,
   getParallelWorkspace,
   listParallelWorkspaces,
@@ -81,6 +82,7 @@ const {
   setParallelWorkspaceRuntimeModel,
   stopParallelWorkspace,
 } = await import("./parallel-workspaces")
+const { externalAgentOffInZdr } = await import("./external-agents")
 const { setDesktopWorkBlocker } = await import("./keep-awake")
 const { addTeamMember, createAgentTeam, pendingTeamMessages, postTeamMessage } = await import("./agent-teams")
 const { readFailureMemory } = await import("./failure-memory")
@@ -213,6 +215,55 @@ describe("sending a follow-up to an external workspace", () => {
     expect(answer?.streamTail).toBeUndefined()
     expect(JSON.stringify(answer)).not.toContain("PRIVATE")
     expect(record.terminalOutput).toContain('{"type":"private_protocol"}')
+  })
+
+  // The runner asks before it starts the program (runExternalCodingAgent), so what it is handed decides every start.
+  test("a run, a run again and a follow-up each ask this run's engine whether zero data retention is on", async () => {
+    const asked: string[] = []
+    const answers = [
+      () => Response.json({ enabled: false }),
+      () => Response.json({ enabled: true }),
+      () => Response.json({ name: "UnknownError" }, { status: 500 }),
+      () => Response.json({}),
+    ]
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        asked.push(`${request.method} ${new URL(request.url).pathname} ${request.headers.get("authorization")}`)
+        return answers[asked.length - 1]!()
+      },
+    })
+    const live = { url: server.url.href, username: "vector", password: "secret" }
+    const read: unknown[] = []
+    runHandler = async (input) => {
+      read.push(await input.zeroDataRetention().catch(() => "unread"))
+      return { exitCode: 0, summary: "stubbed", output: [] }
+    }
+    const seeded = await seed()
+    started.push(seeded.id)
+    await runParallelWorkspace(seeded.id, live, undefined, dependencies)
+    await settle(seeded.id)
+    await runParallelWorkspace(seeded.id, live, undefined, dependencies)
+    await settle(seeded.id)
+    await followUpParallelWorkspace(seeded.id, live, "go on", dependencies)
+    await settle(seeded.id)
+    expect(read).toEqual([false, true, "unread"])
+    // An answer that says nothing about it is no answer.
+    await expect(engineZeroDataRetention(live)).rejects.toThrow("did not report")
+    expect(asked).toEqual(answers.map(() => `GET /zdr Basic ${Buffer.from("vector:secret").toString("base64")}`))
+  })
+
+  test("a refused start leaves the workspace failed with the reason, and the agent is not started again", async () => {
+    const seeded = await seed()
+    started.push(seeded.id)
+    runHandler = () => Promise.reject(new Error(externalAgentOffInZdr.on("Codex")))
+    await followUpParallelWorkspace(seeded.id, engine, "go on", dependencies)
+    const record = await settle(seeded.id)
+    expect(record.status).toBe("failed")
+    expect(record.error).toContain("does not start while zero data retention is on")
+    expect(record.externalSessionId).toBe("sid-1")
+    expect(runCalls).toHaveLength(1)
   })
 
   test("a missing workspace is refused", async () => {

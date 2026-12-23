@@ -110,14 +110,14 @@ export function computerSteps(state: ToolPart["state"], translate: Translate): C
   const steps: ComputerStep[] =
     batch && batch.length > 1
       ? [
-          ...batch.map((entry) => {
+          ...batch.map((entry, index) => {
             const step = record(entry)
             const action = literal(step?.action, ACTIONS)
-            return { label: actionLabel(action, { app: meta?.app }, step, t), state: actionState(meta) }
+            return { label: actionLabel(action, { app: meta?.app }, step, t), state: actionState(meta, index) }
           }),
           ...(blocked || handoff ? [outcome] : []),
         ]
-      : [blocked || handoff ? outcome : { label, state: actionState(meta) }]
+      : [blocked || handoff ? outcome : { label, state: actionState(meta, 0) }]
   if (blocked) return steps
 
   const paused = pause(meta?.paused)
@@ -147,9 +147,10 @@ export function computerStepStatus(state: ComputerStep["state"], t: Translate) {
  * What the run card's header counts: the apps in the order they were used, the actions known to have run, and the
  * time from the first call's start to the latest end (no live ticking).
  *
- * A refused, failed or interrupted call counts nothing. A paused or handed-off call also counts nothing: the engine
- * does not resume the rest of a batch after a pause (E6b.6) and its metadata does not say how many steps ran, so the
- * header never claims a step that may not have happened.
+ * A call counts the steps its `executed` says ran, whatever ended it, so the header matches the desktop's count. A
+ * part written before the engine recorded `executed` keeps the older rule: a refused, failed, paused or handed-off
+ * call counts nothing, so the header never claims a step that may not have happened. An interrupted call has no
+ * record and counts nothing either way, and a handoff is the user's step, not an action.
  */
 export function computerRun(parts: readonly ToolPart[]) {
   const apps = [
@@ -160,8 +161,11 @@ export function computerRun(parts: readonly ToolPart[]) {
   const actions = parts.reduce((total, part) => {
     if (part.state.status !== "completed") return total
     const meta = record(part.state.metadata)
-    if (!counted(meta) || literal(meta?.action, ACTIONS) === "handoff") return total
-    return total + (batchSteps(record(part.state.input))?.length ?? 1)
+    if (literal(meta?.action, ACTIONS) === "handoff") return total
+    const steps = batchSteps(record(part.state.input))?.length ?? 1
+    const executed = executedCount(meta)
+    if (executed !== undefined) return total + Math.min(executed, steps)
+    return counted(meta) ? total + steps : total
   }, 0)
   const times = parts.flatMap((part) => (part.state.status === "pending" ? [] : [part.state.time]))
   const start = Math.min(...times.map((time) => time.start))
@@ -218,10 +222,10 @@ export function ringPoint(point: unknown, frame: unknown, width: number) {
 
 /**
  * The ring on a completed call's screenshot preview, in frame pixels, with the frame's size for the overlay. Only a
- * single call the header counts marks its screenshot. A batch rewrites the point for each group of steps, so the point
- * need not belong to the step its last screenshot shows. A paused or handed-off call's screenshot is the frame captured
- * after the user, not the one its point belongs to, and its click, like a stopped or refused one, may never have run.
- * A call without a point (a zoom, a key press) has no ring.
+ * single call with no code, pause or handoff marks its screenshot, whatever its `executed` says. A batch rewrites the
+ * point for each group of steps, so the point need not belong to the step its last screenshot shows. A paused or
+ * handed-off call's screenshot is the frame captured after the user, not the one its point belongs to, and its click,
+ * like a stopped or refused one, may never have run. A call without a point (a zoom, a key press) has no ring.
  */
 export function computerRing(part: ToolPart) {
   if (part.state.status !== "completed") return
@@ -286,9 +290,9 @@ function actionLabel(
         : t("ui.tool.computer.scrolledIn", { app })
     }
     case "type": {
-      // A call the header does not count, such as a declined confirmation, a stop or a pause, may have typed none of
-      // its text, so the text is not shown as typed.
-      const text = counted(meta) ? preview(record(meta?.text)?.preview) : undefined
+      // Text is shown as typed only when the step is known to have run: a declined confirmation, a stop or a pause may
+      // have typed none of it.
+      const text = ran(meta, 0) ? preview(record(meta?.text)?.preview) : undefined
       return text ? t("ui.tool.computer.typed", { text, app }) : t("ui.tool.computer.typedText", { app })
     }
     case "key": {
@@ -350,21 +354,38 @@ function duration(ms: number, t: Translate) {
 }
 
 /**
- * A completed call's action, judged as the header counts it (`computerRun`): any code but `stopped` failed it. A
- * stopped, paused or handed-off call may have ended before or after its input reached the app, at a check-in, a
- * confirmation or a pointer wait, and the engine records no executed count (D8.9), so its action is unconfirmed,
- * never done.
+ * The state of a completed call's step at `index`, judged as the header counts it (`computerRun`): done when it is
+ * known to have run; otherwise failed under any code but `stopped`, and unconfirmed for a stop, pause or handoff, which
+ * may have ended before or after the step's input reached the app.
  */
-function actionState(meta: Record<string, unknown> | undefined): ComputerStep["state"] {
-  if (failed(meta)) return "failed"
-  return counted(meta) ? "done" : "unconfirmed"
+function actionState(meta: Record<string, unknown> | undefined, index: number): ComputerStep["state"] {
+  if (ran(meta, index)) return "done"
+  return failed(meta) ? "failed" : "unconfirmed"
+}
+
+/**
+ * Whether the call's step at `index` is known to have run: from the engine's `executed` count, or, on a part written
+ * before the engine recorded it, only when the header counts the whole call (D8.9).
+ */
+function ran(meta: Record<string, unknown> | undefined, index: number) {
+  const executed = executedCount(meta)
+  return executed === undefined ? counted(meta) : index < executed
+}
+
+/** The engine's count of the call's steps that ran (D12.6), when the part has a valid one. */
+function executedCount(meta: Record<string, unknown> | undefined) {
+  const executed = meta?.executed
+  return typeof executed === "number" && Number.isSafeInteger(executed) && executed >= 0 ? executed : undefined
 }
 
 function failed(meta: Record<string, unknown> | undefined) {
   return meta?.code !== undefined && meta.code !== "stopped"
 }
 
-/** Whether the header counts the call's actions as run: no code, pause or handoff (see `computerRun`). */
+/**
+ * Whether the call ended with no code, pause or handoff. For a part without `executed` this is whether its actions ran
+ * (see `computerRun`); `computerRing` asks it of every part.
+ */
 function counted(meta: Record<string, unknown> | undefined) {
   return meta?.code === undefined && meta?.paused === undefined && meta?.handoff === undefined
 }
