@@ -375,7 +375,7 @@ export function useConnectedReader(input: {
     // A pick is saved at once, so one that could not be saved goes back to what is.
     save: (patch) =>
       serverSync()
-        .updateConfig(patch)
+        .updateConfig({ connect: patch.connect })
         .then(
           () => undefined,
           (error: unknown) => {
