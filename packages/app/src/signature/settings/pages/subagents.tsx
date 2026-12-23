@@ -7,7 +7,7 @@ import { GENERAL_SUBAGENT_ID, SUBAGENT_IDENTITIES } from "@vectordevai/session-u
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
-import { createSignal, For, Show } from "solid-js"
+import { createEffect, createSignal, For, on, Show } from "solid-js"
 import { LEGACY_FACTS, subagentFacts } from "@/components/settings-v2/subagent-facts"
 import { SUBAGENT_LIMIT_DEFAULTS, type SubagentLimitKey } from "@/components/settings-v2/subagent-limits"
 import { SPECIALIST_IDS } from "@/components/settings-v2/subagent-switches"
@@ -305,6 +305,14 @@ function Limits(props: {
   const plan = usePlanStatus()
   const limits = useSubagentLimits(props)
   const [other, setOther] = createSignal<SubagentLimitKey>()
+  let from: Element | null = null
+  createEffect(
+    on(limits.saving, (saving) => {
+      // The menus are disabled while a limit saves, which drops the focus of the one in use.
+      if (saving) from = document.activeElement
+      if (!saving && document.activeElement === document.body && from instanceof HTMLElement) from.focus()
+    }),
+  )
   const [typed, setTyped] = createSignal("")
   const close = () => {
     limits.setError(undefined)
@@ -372,7 +380,12 @@ function Limits(props: {
             disabled={limits.saving()}
             onInput={(event) => setTyped(event.currentTarget.value)}
           />
-          <VxsButton type="button" kind="ghost" size={24} onClick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => back(event.currentTarget.form)}>
+          <VxsButton
+            type="button"
+            kind="ghost"
+            size={24}
+            onClick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => back(event.currentTarget.form)}
+          >
             {ctx.t("vxs.settings.agents.limits.cancel")}
           </VxsButton>
           <VxsButton type="submit" size={24} disabled={limits.saving()}>

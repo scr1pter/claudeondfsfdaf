@@ -36,3 +36,15 @@ html[data-shell="signature"] [data-vxs-link-row] [data-part="meta"] {
 html[data-shell="signature"] [data-vxs-link-row] [data-component="vxs-button"][data-kind="ghost"] {
   color: var(--vxs-text-2);
 }
+
+/* Today's Connected tools under its row, until the Connections place is built: its fields have no box of their own. */
+html[data-shell="signature"] [data-vxs-connected-tools] {
+  margin-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-connected-tools] :is(input, select) {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+}

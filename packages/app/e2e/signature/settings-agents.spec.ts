@@ -134,6 +134,7 @@ test("limits save as they are picked, a typed one is checked, and defaults come 
   await field.press("Enter")
   await expect.poll(() => app.saves.length).toBe(2)
   expect(app.saves[1]).toEqual({ budget: { subagents: { per_request: 20 } } })
+  await expect(control("Per request")).toBeFocused()
 
   await app.reload()
   await expect(control("At once")).toContainText("4")
@@ -169,9 +170,11 @@ test("two changes at once with work running ask one after the other", async ({ p
   // Both in one tick: the second comes before the first question is on screen.
   await expect(toggle(page, "Test specialist")).toBeChecked()
   await root(page).evaluate((node) =>
-    ["Review specialist", "Test specialist"].forEach((name) =>
-      node.querySelector<HTMLElement>(`[role="switch"][aria-label="${name}"]`)!.click(),
-    ),
+    ["Review specialist", "Test specialist"].forEach((name) => {
+      const item = node.querySelector<HTMLElement>(`[role="switch"][aria-label="${name}"]`)!
+      item.focus()
+      item.click()
+    }),
   )
   const dialog = page.getByRole("alertdialog")
   await expect(dialog).toContainText("Review")
@@ -180,6 +183,7 @@ test("two changes at once with work running ask one after the other", async ({ p
   await dialog.getByRole("button", { name: "Cancel" }).click()
   await expect(dialog).toHaveCount(0)
   await expect.poll(() => app.saves).toEqual([{ agent: { review: { disable: true } } }])
+  await expect(toggle(page, "Test specialist")).toBeFocused()
   await expect(toggle(page, "Review specialist")).not.toBeChecked()
   await expect(toggle(page, "Test specialist")).toBeChecked()
 })

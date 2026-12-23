@@ -45,6 +45,8 @@ export function useSubagentLimits(props: {
     if (!subagentLimitsChanged(props.config, { ...SUBAGENT_LIMIT_DEFAULTS })) return
     props.confirm("Reset subagent limits?", () => void apply(subagentLimitsResetPatch()))
   }
+  // One after the other: two updates at once can overwrite each other in the engine's config file.
+  let last = Promise.resolve()
   /** Saves one limit and leaves the others as they are. False when the text is not a value the engine takes. */
   const pick = (key: SubagentLimitKey, input: string) => {
     const parsed = parseSubagentLimit(key, input)
@@ -52,7 +54,9 @@ export function useSubagentLimits(props: {
     if (!parsed.ok) return false
     if (saved()[key] === parsed.value) return true
     // Only this limit: another one picked a moment ago may still be on its way.
-    props.confirm("Save subagent limits?", () => void apply(subagentLimitPatch(key, parsed.value)))
+    props.confirm("Save subagent limits?", () => {
+      last = last.then(() => apply(subagentLimitPatch(key, parsed.value)))
+    })
     return true
   }
   const changed = () => subagentLimitsChanged(props.config, { ...SUBAGENT_LIMIT_DEFAULTS })

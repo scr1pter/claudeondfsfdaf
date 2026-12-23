@@ -8,7 +8,7 @@ import { createConnectClient } from "@/features/connect/client"
 import { hasDoor, openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import { useSettingsRepository } from "../page-data"
-import { SettingsSection } from "../parts"
+import { SettingsNote, SettingsSection } from "../parts"
 import "./link-row.css"
 
 const ConnectedToolsToday = lazy(() => import("./connected-tools-today"))
@@ -93,7 +93,7 @@ export function ConnectedToolsLink() {
         onOpen={() => openDoor("connections", {}, () => setToday((open) => !open))}
       />
       <Show when={today()}>
-        <Suspense>
+        <Suspense fallback={<SettingsNote live>{ctx.t("vxs.settings.playbooks.tools.loading")}</SettingsNote>}>
           <ConnectedToolsToday directory={repository()} />
         </Suspense>
       </Show>

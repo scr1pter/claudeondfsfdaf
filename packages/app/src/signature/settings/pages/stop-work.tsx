@@ -16,12 +16,28 @@ import "./stop-work.css"
 export function useStopWorkQuestion() {
   const language = useLanguage()
   const [questions, setQuestions] = createSignal<StopWorkQuestion[]>([])
-  const next = () => setQuestions((all) => all.slice(1))
+  let from: Element | null = null
+  const next = () => {
+    setQuestions((all) => all.slice(1))
+    if (questions().length) return
+    // A second question opens where the first one's button was, so it cannot give the focus back itself.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body && from instanceof HTMLElement) from.focus()
+    })
+  }
+  /** The second click of a double-click must not answer a question that has only just come up. */
+  const once = (answer: () => void) => (event: MouseEvent) => {
+    if (event.detail < 2) answer()
+  }
   let left = false
   onCleanup(() => (left = true))
   return {
     ask: (question: StopWorkQuestion) => {
-      if (!left) return void setQuestions((all) => [...all, question])
+      if (!left) {
+        if (!questions().length) from = document.activeElement
+        setQuestions((all) => [...all, question])
+        return
+      }
       // The page was left before the answer about running work came: nothing can ask here any more, so say so.
       showVxsToast({ title: question.title, description: language.t("vxs.settings.playbooks.left") })
     },
@@ -39,15 +55,15 @@ export function useStopWorkQuestion() {
           >
             <VxsDialogHeader title={current.title} description={stopWorkDescription(current.work)} />
             <VxsDialogFooter>
-              <VxsButton kind="ghost" data-vxs-safe onClick={next}>
+              <VxsButton kind="ghost" data-vxs-safe onClick={once(next)}>
                 {language.t("vxs.settings.playbooks.cancel")}
               </VxsButton>
               <VxsButton
                 kind="primary"
-                onClick={() => {
+                onClick={once(() => {
                   next()
                   current.onConfirm()
-                }}
+                })}
               >
                 {current.confirm}
               </VxsButton>

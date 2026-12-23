@@ -16,6 +16,7 @@ export const settingsEverywhere = {
   "vxs.settings.everywhere.commands": "What jobs may run",
   "vxs.settings.everywhere.version": "Older versions of Vector",
   "vxs.settings.everywhere.how": "How jobs run",
+  "vxs.settings.everywhere.how.text": "A job stops at its own limit for dollars or minutes when that is lower.",
   "vxs.settings.everywhere.save": "Save settings",
   "vxs.settings.everywhere.model.placeholder": "Your default model",
   "vxs.settings.everywhere.folders": "Allowed repositories",

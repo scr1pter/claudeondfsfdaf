@@ -117,7 +117,10 @@ export default function EverywherePage() {
               <Show
                 when={jobs.editable()}
                 fallback={
-                  <SettingsSection title="vxs.settings.everywhere.how" description={HOW_JOBS_RUN}>
+                  <SettingsSection
+                    title="vxs.settings.everywhere.how"
+                    description={jobs.preferences.legacy() ? HOW_JOBS_RUN : ctx.t("vxs.settings.everywhere.how.text")}
+                  >
                     <For each={rows()}>
                       {(row) => (
                         <SettingsRow title={row.label} description={row.note}>
@@ -182,7 +185,7 @@ function JobSettings(props: { jobs: Everywhere }) {
     >
       <SettingsSection
         title="vxs.settings.everywhere.how"
-        description={HOW_JOBS_RUN}
+        description={ctx.t("vxs.settings.everywhere.how.text")}
         actions={
           <VxsButton type="submit" size={24} disabled={props.jobs.saving()}>
             {ctx.t("vxs.settings.everywhere.save")}

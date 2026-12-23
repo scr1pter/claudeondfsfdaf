@@ -1,5 +1,5 @@
 // Today's Connected tools list and its review settings, under the link row until the Connections place is built. Remove
-// it with that place.
+// it with that place. Settings covers the session, so the list is the last used repository's and a finding has no Fix here.
 import "@/components/settings-v2/settings-v2.css"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
 import { nothingRunning } from "@/components/settings-v2/subagent-switches"
