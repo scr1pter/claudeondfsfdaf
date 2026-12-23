@@ -104,7 +104,7 @@ Fix: Use ctx.bridge.gettingStarted.done(), which the bridge already offers, inst
 
 later · U14 · packages/app/src/signature/composer/where-chips.tsx:79
 
-Home is /home/sam and the repository is /home/samuel/app. homePath tests path.startsWith(home) without a separator, so the project chip's tooltip, the picker's rows and step 2 of the setup card show "~uel/app", a folder that does not exist.
+Home is /home/use and the repository is /home/user/app. homePath tests path.startsWith(home) without a separator, so the project chip's tooltip, the picker's rows and step 2 of the setup card show "~r/app", a folder that does not exist.
 
 Fix: Shorten only when the path equals home or continues with "/" or "\" right after it.
 
