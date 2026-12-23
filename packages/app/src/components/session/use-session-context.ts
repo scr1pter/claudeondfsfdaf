@@ -52,9 +52,10 @@ export function useSessionContext() {
 
   // Reading the data of a query still on its way would suspend the whole tab, so it is not read until there is some.
   const info = () => (params.id && supported() && !query.isPending ? query.data : undefined)
-  const reading = createMemo(() =>
-    measuredContext(getSessionContext(describedMessages(messages(), info()), [...providers.all().values()]), info()),
-  )
+  const reading = createMemo(() => {
+    const known = [...providers.all().values()]
+    return measuredContext(getSessionContext(describedMessages(messages(), info()), known), info(), known)
+  })
 
   return {
     supported,

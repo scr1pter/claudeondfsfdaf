@@ -28,7 +28,7 @@ export const FLAGS = [
   "connections",
   // Settings › Zero data retention and the GET /zdr the composer and the model picker read.
   "zeroDataRetention",
-  // GET /session/:id/context, which the Context tab and the context gauge read.
+  // GET /session/:id/context, which the context ring, the pop-up it opens and the Context tab read.
   "sessionContext",
 ] as const
 

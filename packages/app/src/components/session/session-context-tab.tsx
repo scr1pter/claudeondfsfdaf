@@ -189,7 +189,7 @@ export function SessionContextTab() {
 
   const breakdown = createMemo(() => {
     // Raw Codium context stays local to percentage calculation; its token quantities never enter titles.
-    const contextTokens = tokens() ?? ctx()?.message.tokens
+    const contextTokens = tokens() ?? ctx()?.message?.tokens
     const values = [
       { label: "Input", value: contextTokens?.input ?? 0, color: "#72e2a5" },
       { label: "Output", value: contextTokens?.output ?? 0, color: "#ffb49d" },

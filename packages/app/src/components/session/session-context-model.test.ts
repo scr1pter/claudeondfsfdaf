@@ -12,6 +12,7 @@ import {
   contextWhole,
   describedMessages,
   measuredContext,
+  sharesOnly,
 } from "./session-context-model"
 
 const info = (over: Partial<SessionContext> = {}): SessionContext => ({
@@ -132,6 +133,37 @@ describe("measuredContext", () => {
     })
     expect(measuredContext(reading, info({ window: undefined }))).toMatchObject({ limit: 200_000, usage: 20 })
     expect(measuredContext(undefined, info())).toBeUndefined()
+  })
+
+  test("needs no message of its own: the answer it measured may not be loaded", () => {
+    const last = { messageID: "msg_1", providerID: "acme", modelID: "one", agent: "build", time: 1 }
+    expect(measuredContext(undefined, info({ last }), providers)).toMatchObject({
+      tokens: 40_000,
+      limit: 100_000,
+      usage: 40,
+      providerLabel: "Acme",
+      modelLabel: "One",
+      codium: false,
+    })
+    // The window this app knows for the model, and the names as they are for one it does not know.
+    expect(measuredContext(undefined, info({ last, window: undefined }), providers)).toMatchObject({ usage: 20 })
+    expect(measuredContext(undefined, info({ last, window: undefined }))).toMatchObject({
+      modelLabel: "one",
+      usage: null,
+    })
+    expect(measuredContext(undefined, info({ last, codium: true }), providers)).toMatchObject({ codium: true })
+    expect(measuredContext(undefined, undefined, providers)).toBeUndefined()
+  })
+
+  test("a request that does not say who answered it exposes no size", () => {
+    for (const providerID of ["", "  ", " vector-plan "]) {
+      const last = { messageID: "msg_1", providerID, modelID: "one", agent: "build", time: 1 }
+      expect(measuredContext(undefined, info({ last }), providers)).toBeUndefined()
+      expect(sharesOnly(info({ last }))).toBe(true)
+    }
+    const last = { messageID: "msg_1", providerID: "acme", modelID: "one", agent: "build", time: 1 }
+    expect(sharesOnly(info({ last }))).toBe(false)
+    expect(sharesOnly(info({ last, codium: true }))).toBe(true)
   })
 
   test("an undone turn is not the latest one", () => {

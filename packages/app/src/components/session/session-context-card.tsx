@@ -4,6 +4,7 @@ import { SelectV2 } from "@vectordevai/ui/v2/select-v2"
 import { TooltipV2 } from "@vectordevai/ui/v2/tooltip-v2"
 import { createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
+import { contextUsage } from "./session-context-metrics"
 import {
   compactChoices,
   contextAgo,
@@ -13,6 +14,7 @@ import {
   contextLists,
   contextRows,
   contextWhole,
+  sharesOnly,
   type ContextKey,
 } from "./session-context-model"
 import "./session-context-card.css"
@@ -23,7 +25,7 @@ export type SessionContextCardProps = {
   supported: boolean
   failed: boolean
   onRetry: () => void
-  /** The ring's own percentage, so the two never differ by a rounding. */
+  /** The percentage the messages give, for the states without a measurement. A measurement has its own. */
   usage: number | null | undefined
   /** A subagent's session: what it was told came from another agent, not from you. */
   subagent: boolean
@@ -117,8 +119,9 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
   const row = (key: ContextKey) => rows().find((item) => item.key === key)
   const lists = createMemo(() => contextLists(rows()))
   const share = (tokens: number) => format().share(tokens, contextWhole(props.info))
+  const shares = createMemo(() => sharesOnly(props.info))
   /** A size where there is room for one figure. A Codium session is never shown a number of tokens. */
-  const size = (tokens: number) => (props.info.codium ? share(tokens) : format().tokens(tokens))
+  const size = (tokens: number) => (shares() ? share(tokens) : format().tokens(tokens))
   const label = (key: ContextKey) =>
     language.t(key === "prompts" && props.subagent ? "context.parts.instructions" : `context.parts.${key}`)
   const tools = (count: number) =>
@@ -161,7 +164,7 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
     <li class="vector-context-card-row">
       <i class="vector-context-card-swatch" data-part={item.colour} aria-hidden="true" />
       <span class="vector-context-card-name">{item.name}</span>
-      <Show when={!props.info.codium}>
+      <Show when={!shares()}>
         <span class="vector-context-card-tokens">{format().tokens(item.tokens)}</span>
       </Show>
       <span class="vector-context-card-share">{share(item.tokens)}</span>
@@ -173,12 +176,14 @@ function Measured(props: SessionContextCardProps & { info: SessionContext }) {
       <div class="vector-context-card-line vector-context-card-total">
         <span class="vector-context-card-used">
           {props.info.window !== undefined
-            ? language.t("context.parts.percentUsed", { percent: format().percent(props.usage ?? 0) })
-            : props.info.codium
+            ? language.t("context.parts.percentUsed", {
+                percent: format().percent(contextUsage(props.info.tokens, props.info.window) ?? 0),
+              })
+            : shares()
               ? undefined
               : language.t("context.parts.tokensUsed", { tokens: format().tokens(props.info.tokens) })}
         </span>
-        <Show when={!props.info.codium && props.info.window}>
+        <Show when={!shares() && props.info.window}>
           {(window) => (
             <span class="vector-context-card-quiet">
               {language.t("context.parts.ofWindow", {

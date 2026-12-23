@@ -174,6 +174,11 @@ describe("the context card", () => {
     expect(view.calls).toEqual(["details"])
   })
 
+  test("the percentage is the measurement's own, whatever the loaded messages say", () => {
+    for (const usage of [undefined, null, 0, 3]) expect(render({ usage }).text()).toContain("20% used40K / 200K")
+    expect(render({ usage: undefined, info: { ...info, codium: true } }).text()).toContain("20% used")
+  })
+
   test("names stay folded until their row is opened", () => {
     const view = render()
     const names = (list: string) => view.host.querySelector<HTMLElement>(`ul[aria-label="${list}"]`)!

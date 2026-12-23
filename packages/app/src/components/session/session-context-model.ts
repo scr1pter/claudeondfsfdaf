@@ -1,9 +1,11 @@
 import type { Message, SessionContext } from "@vectordevai/sdk/v2/client"
-import type { getSessionContext } from "./session-context-metrics"
+import { answeredBy, contextUsage, identified, type getSessionContext } from "./session-context-metrics"
 
 /** What the engine measured of the session's context (GET /session/:id/context), arranged for the context pop-up. */
 
-type Reading = NonNullable<ReturnType<typeof getSessionContext>>
+type Spoken = NonNullable<ReturnType<typeof getSessionContext>>
+/** `message` is the answer the numbers come from, when the page has it. */
+type Reading = Omit<Spoken, "message" | "input"> & { message?: Spoken["message"] }
 type EngineKey = SessionContext["groups"][number]["key"]
 // The latest reply is a reply to the reader: the engine lists it apart because it is not in the last request.
 export type ContextKey = Exclude<EngineKey, "reply">
@@ -57,11 +59,31 @@ export function contextWhole(info: SessionContext) {
   return Math.max(info.window ?? 0, info.tokens)
 }
 
-/** The ring's reading with the engine's numbers in place of the ones worked out from the messages. */
-export function measuredContext(reading: Reading | undefined, info: SessionContext | undefined): Reading | undefined {
-  if (!reading || !info) return reading
-  const limit = info.window ?? reading.limit
-  return { ...reading, limit, tokens: info.tokens, usage: limit ? Math.round((info.tokens / limit) * 100) : null }
+/**
+ * Whether sizes are shown as shares alone: for Codium always, and for a request that does not say who answered it, as
+ * it could be Codium's.
+ */
+export function sharesOnly(info: SessionContext) {
+  return info.codium || !info.last || !identified(info.last)
+}
+
+/**
+ * The ring's reading with the engine's numbers in place of the ones worked out from the messages. A session opens on
+ * its newest messages only, and the answer the engine measured may not be among them (a failed run after it, then a
+ * reload), so the engine's word is enough for a reading.
+ */
+export function measuredContext(
+  reading: Reading | undefined,
+  info: SessionContext | undefined,
+  providers: Parameters<typeof answeredBy>[1] = [],
+): Reading | undefined {
+  if (!info) return reading
+  const answered =
+    reading ??
+    (info.last && identified(info.last) ? { ...answeredBy(info.last, providers), codium: info.codium } : undefined)
+  if (!answered) return undefined
+  const limit = info.window ?? answered.limit
+  return { ...answered, limit, tokens: info.tokens, usage: contextUsage(info.tokens, limit) }
 }
 
 /** The messages up to the request the engine describes: an undone turn after it is not the latest one any more. */

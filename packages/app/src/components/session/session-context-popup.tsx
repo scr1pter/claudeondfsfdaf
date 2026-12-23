@@ -14,7 +14,7 @@ import { useSessionLayout } from "@/pages/session/session-layout"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
 import { SessionContextCard } from "./session-context-card"
-import { compactChoices } from "./session-context-model"
+import { compactChoices, sharesOnly } from "./session-context-model"
 import { contextPopup } from "./session-context-popup-state"
 import { ContextPopupSurface } from "./session-context-popup-surface"
 import { useSessionContext } from "./use-session-context"
@@ -84,7 +84,7 @@ function Body() {
   const limit = () => {
     const info = context.info()
     // A Codium session shows shares only, and this choice is a number of tokens.
-    if (!info || info.codium || compactChoices(info).length === 0) return undefined
+    if (!info || sharesOnly(info) || compactChoices(info).length === 0) return undefined
     if (!owner.isSuccess || !owner.data) return undefined
     const config = serverSync().globalConfig()
     if (!config || config.locked?.includes("compaction")) return undefined
