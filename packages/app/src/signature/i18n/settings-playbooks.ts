@@ -6,6 +6,7 @@ export const settingsPlaybooks = {
   "vxs.settings.playbooks.above": "Subagents, Subagent specialists and Limits are on the Agents page.",
   "vxs.settings.playbooks.loading": "Loading…",
   "vxs.settings.playbooks.unreadable": "Could not read this setting. Reopen Settings to try again.",
+  "vxs.settings.playbooks.unsupported": "This server's version has no workflow settings.",
   "vxs.settings.playbooks.owner": "Only the server’s owner can change workflows and install Playbooks here.",
   "vxs.settings.playbooks.workflows": "Workflows",
   "vxs.settings.playbooks.workflows.text":

@@ -8,8 +8,15 @@ import type { Route } from "@playwright/test"
 import { NOW, type Scenario } from "./base"
 import settingsScenario from "./settings"
 
-export type GithubStep = "ready" | "signin" | "bind" | "workflow" | "preview"
-type Options = Parameters<typeof settingsScenario>[0] & { github?: GithubStep; working?: boolean }
+// `stale` is bound but its workflow file is out of date; `taken` was bound by someone else while this account has
+// other bindings. The board draws neither: they are for the spec.
+export type GithubStep = "ready" | "signin" | "bind" | "workflow" | "preview" | "stale" | "taken"
+type Options = Parameters<typeof settingsScenario>[0] & {
+  github?: GithubStep
+  working?: boolean
+  /** An engine from before workflow settings. */
+  old?: boolean
+}
 
 const YAML = `name: vector
 on:
@@ -54,7 +61,9 @@ export function githubFake(step: GithubStep) {
     workflowVersion: "1",
     codium: "ready",
   }
-  const current = step === "ready" || step === "bind"
+  const current = step === "ready" || step === "bind" || step === "taken"
+  // The board's bind step has nothing bound yet.
+  const bound = step !== "bind"
   return {
     status: {
       authorityId: "authority",
@@ -64,34 +73,38 @@ export function githubFake(step: GithubStep) {
       publicRepository: true,
       signedIn: step !== "signin",
       canDispatch: step !== "signin",
-      workflow: current ? "current" : "missing",
+      workflow: current ? "current" : step === "stale" ? "old" : "missing",
       handleAvailable: "vector",
       listed: { agents: true, scheduled: true, noSecret: true, brain: true },
-      bound: step === "ready" ? "yours" : "not-yours-or-unknown",
-      ...(step === "ready" ? { binding } : {}),
+      bound: step === "ready" || step === "stale" ? "yours" : "not-yours-or-unknown",
+      ...(step === "ready" || step === "stale" ? { binding } : {}),
       timeoutMinutes: 30,
-      ...(current
+      ...(current || step === "stale"
         ? {
             options: {
               mode: "codium",
               autoReview: false,
               share: false,
-              schedules: [
-                {
-                  id: "nightly-deps",
-                  cron: "0 2 * * *",
-                  prompt: "Check for outdated dependencies and open a pull request with the safe updates.",
-                },
-              ],
+              schedules: bound
+                ? [
+                    {
+                      id: "nightly-deps",
+                      cron: "0 2 * * *",
+                      prompt: "Check for outdated dependencies and open a pull request with the safe updates.",
+                    },
+                  ]
+                : [],
             },
           }
         : {}),
     },
-    bindings: [binding],
-    runs: [
-      run(1, "Fix the lint error · PR #2188", day(1), 6),
-      run(2, "Update the docs index · PR #2171", Date.parse("2026-11-17T10:00:00.000Z"), 11),
-    ],
+    bindings: bound ? [binding] : [],
+    runs: !bound
+      ? []
+      : [
+          run(1, "Fix the lint error · PR #2188", day(1), 6),
+          run(2, "Update the docs index · PR #2171", Date.parse("2026-11-17T10:00:00.000Z"), 11),
+        ],
     artifacts: [{ artifactId: "11", name: "vector-session" }],
     returned: {
       id: "returned",
@@ -179,7 +192,12 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     mock: {
       ...inner.mock,
-      capabilities: { subagentLimits: true, workflows: true, connections: true, vectorscopeSettings: false },
+      capabilities: {
+        subagentLimits: !options.old,
+        workflows: !options.old,
+        connections: true,
+        vectorscopeSettings: false,
+      },
       // The board's stop-work question counts three working sessions.
       ...(options.working
         ? {

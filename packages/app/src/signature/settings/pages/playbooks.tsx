@@ -5,7 +5,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import type { Config } from "@vectordevai/sdk/v2/client"
-import { createResource, createSignal, createUniqueId, For, Show } from "solid-js"
+import { createResource, createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
 import { stopWorkDescription, nothingRunning, type RunningWork } from "@/components/settings-v2/subagent-switches"
 import { usePlaybooks } from "@/components/settings-v2/use-playbooks"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
@@ -15,6 +15,7 @@ import { useLanguage } from "@/context/language"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { createConnectClient } from "@/features/connect/client"
+import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import { SettingsNote, SettingsPage, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from "../parts"
 import { useSettingsRepository } from "../page-data"
@@ -43,22 +44,28 @@ export function WorkflowSections() {
     })
   }
   const owned = () => work.capabilities().subagentLimits && work.owner() === true
+  const unsupported = () => serverSync().capabilitiesRead() && !work.capabilities().subagentLimits
   return (
     <div data-vxs-playbooks="">
-      <Show
-        when={owned() && serverSync().globalConfig()}
-        fallback={
-          <SettingsNote live>
-            {serverSync().globalConfigFailed()
-              ? language.t("vxs.settings.playbooks.unreadable")
-              : work.owner() === false
-                ? language.t("vxs.settings.playbooks.owner")
-                : language.t("vxs.settings.playbooks.loading")}
-          </SettingsNote>
-        }
-      >
-        {(config) => <Workflows config={config()} confirm={confirm} save={work.saveConfig} />}
-      </Show>
+      {/* Reading the owner check suspends while it runs; without this the whole page would be blank. */}
+      <Suspense fallback={<SettingsNote live>{language.t("vxs.settings.playbooks.loading")}</SettingsNote>}>
+        <Show
+          when={owned() && serverSync().globalConfig()}
+          fallback={
+            <SettingsNote live>
+              {serverSync().globalConfigFailed()
+                ? language.t("vxs.settings.playbooks.unreadable")
+                : unsupported()
+                  ? language.t("vxs.settings.playbooks.unsupported")
+                  : work.owner() === false
+                    ? language.t("vxs.settings.playbooks.owner")
+                    : language.t("vxs.settings.playbooks.loading")}
+            </SettingsNote>
+          }
+        >
+          {(config) => <Workflows config={config()} confirm={confirm} save={work.saveConfig} />}
+        </Show>
+      </Suspense>
       <Show when={work.capabilities().connections}>
         <ConnectedToolsLink />
       </Show>
@@ -314,7 +321,10 @@ function ConnectedToolsLink() {
             <div data-part="meta">{counts()}</div>
           </Show>
         </div>
-        <VxsButton kind="ghost" onClick={() => ctx.openPlace("connections")}>
+        <VxsButton
+          kind="ghost"
+          onClick={() => openDoor("connections", {}, () => ctx.bridge.open.settings("subagents"))}
+        >
           {ctx.t("vxs.settings.playbooks.tools.open")}
           <VxsIcon name="chevron-right" size={12} />
         </VxsButton>
