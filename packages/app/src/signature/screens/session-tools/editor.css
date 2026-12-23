@@ -965,6 +965,19 @@ html[data-shell="signature"]
   padding-inline: 16px;
 }
 
+/* A pixel too many comes off the model chip's margins, as on the board; the speed dot keeps its room. */
+html[data-shell="signature"] [data-vxs-editor="agent"] [data-component="vxs-chip"][data-chip="speed"] {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-editor="agent"] [data-component="vxs-chip"][data-chip="model"],
+html[data-shell="signature"]
+  [data-vxs-editor="agent"]
+  [data-component="vxs-tooltip-trigger"]:has(> [data-chip="model"]) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 /* docks.css sets the dock's padding with !important in this layer (see there). */
 @layer base {
   /* So does vector-premium.css with the panel's frame and fill. */

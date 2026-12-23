@@ -330,12 +330,14 @@ async function terminals(page: Page) {
 export default function scenario(options: Options = {}): Scenario {
   const inner = sidebarScenario({ ...options, header: true })
   const busy = options.status === "busy"
+  // The board's terminal view counts no changed files in its header.
+  const changed = options.terminals ? [] : CHANGED
   const messages = inner.mock.pageMessages
   return {
     ...inner,
     mock: {
       ...inner.mock,
-      vcsDiff: CHANGED,
+      vcsDiff: changed,
       fileList: (path) =>
         (TREE[path.replace(/\/$/, "")] ?? []).map((entry) => {
           const name = entry.replace(/\/$/, "")
@@ -355,7 +357,7 @@ export default function scenario(options: Options = {}): Scenario {
       },
       events: () => [
         ...(inner.mock.events?.() ?? []),
-        { directory, payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff: CHANGED } } },
+        { directory, payload: { type: "session.diff", properties: { sessionID: WARN_ID, diff: changed } } },
         ...(busy
           ? [
               {
@@ -386,7 +388,7 @@ export default function scenario(options: Options = {}): Scenario {
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
       await page.route(new RegExp(`/session/${WARN_ID}/diff(?:\\?|$)`), (route) =>
-        reads(route) ? json(route, CHANGED) : route.fallback(),
+        reads(route) ? json(route, changed) : route.fallback(),
       )
       // No language server runs behind the fake backend: no symbols, no problems, no code actions.
       await page.route(/\/lsp\/(?:symbols|diagnostics|definition|references)(?:\?|$)/, (route) => json(route, []))
