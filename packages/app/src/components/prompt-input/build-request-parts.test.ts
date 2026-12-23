@@ -401,6 +401,23 @@ describe("buildRequestParts", () => {
     expect(files.some((part) => part.type === "file" && part.url === "file:///repo/src/shared.ts")).toBe(true)
   })
 
+  test("sends a comment on a plan step as a note that names the step, and no file", () => {
+    const plan = { step: "step-3", number: 3, title: "Show a note on the finding card" }
+    const result = buildRequestParts({
+      prompt: [{ type: "text", content: "look", start: 0, end: 4 }],
+      context: [{ key: "ctx:plan", type: "file", path: "Plan · Step 3", comment: "Use @src/words.ts", plan }],
+      images: [],
+      text: "look",
+      messageID: "msg_plan_comment",
+      sessionID: "ses_plan_comment",
+      sessionDirectory: "/repo",
+    })
+    expect(result.requestParts.filter((part) => part.type === "file" && part.url.includes("Plan"))).toEqual([])
+    const note = result.requestParts.find((part) => part.type === "text" && part.synthetic)
+    expect(note).toMatchObject({ metadata: { vectorComment: { comment: "Use @src/words.ts", plan } } })
+    expect(note?.type === "text" && note.text).toContain('step 3 of the plan (id step-3, "Show a note on the finding card")')
+  })
+
   test("handles Windows paths correctly (simulated on macOS)", () => {
     const prompt: Prompt = [{ type: "file", path: "src\\foo.ts", content: "@src\\foo.ts", start: 0, end: 11 }]
 
