@@ -110,6 +110,8 @@ beforeAll(async () => {
   }))
   mock.module("@/utils/toast", () => ({ showToast: () => undefined }))
   PreviewPanel = (await import("@/pages/session/preview-panel")).PreviewPanel
+  // The panel loads its tools only when it shows them; loaded here first, a test need not wait for them to compile.
+  await import("@/features/preview-inspect/preview-inspect")
 })
 
 afterEach(() => {
