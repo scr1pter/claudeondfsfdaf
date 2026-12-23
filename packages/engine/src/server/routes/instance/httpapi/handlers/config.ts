@@ -78,7 +78,10 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     // says it will.
     const trustStatus = Effect.fn("ConfigHttpApi.trustStatus")(function* () {
       const status = yield* trust()
-      if (status.revoked) yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
+      if (status.revoked) {
+        yield* markInstanceForDisposal(yield* InstanceState.context, { idle: true })
+        yield* GlobalLifecycle.reloadRevokedLocations()
+      }
       return status
     })
 
@@ -128,7 +131,8 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
 
     // Withdraws the approval, with the copies its isolated task checkouts made of it, then reloads every loaded folder
     // that runs settings it loaded trusted and no longer has an approval for, once no work runs there, as an approval
-    // reloads them. Until a folder reloads, the work running in it keeps those settings and its status says revoked.
+    // reloads them, and so does every folder the V2 runner has open. Until a folder reloads, the work running in it keeps
+    // those settings and its status says revoked.
     const revokeTrust = Effect.fn("ConfigHttpApi.revokeTrust")(function* () {
       yield* owner()
       yield* configSvc.revoke()
@@ -147,6 +151,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
           ),
         { discard: true },
       )
+      yield* GlobalLifecycle.reloadRevokedLocations()
       return status
     })
 
