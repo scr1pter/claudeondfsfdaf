@@ -106,13 +106,10 @@ test("an engine without it says so, by its address, and is never asked", async (
   await shot(page, "unsupported")
 })
 
-test("a guest sees both switches off and unusable, and nothing is sent", async ({ page }) => {
+test("a guest sees whose setting it is and no switch, because the engine tells a guest no value", async ({ page }) => {
   const engine = await open(page, { read: "guest" })
   await expect(content(page)).toContainText("Zero data retention is the server owner's setting. Ask them to change it.")
-  for (const target of [main(page), web(page)]) {
-    await expect(target).not.toBeChecked()
-    await expect(target).toBeDisabled()
-  }
+  await expect(content(page).getByRole("switch")).toHaveCount(0)
   await expect(content(page).getByRole("button")).toHaveCount(0)
   expect(engine.sent).toEqual([])
   await shot(page, "guest")

@@ -159,15 +159,8 @@ function Zdr() {
               </Show>
             }
           >
-            <SettingsSection>
-              <Notice>{ctx.t("vxs.settings.zdr.guest")}</Notice>
-              <SettingsRow name="zdr.enabled" title={SWITCH}>
-                {(row) => <SettingsSwitch {...row} checked={false} disabled onChange={() => {}} />}
-              </SettingsRow>
-              <SettingsRow name="zdr.web" title={WEB.label} description={WEB.description}>
-                {(row) => <SettingsSwitch {...row} checked={false} disabled onChange={() => {}} />}
-              </SettingsRow>
-            </SettingsSection>
+            {/* The engine tells a guest nothing, so there is no switch: one would show a value nobody knows. */}
+            <Line>{ctx.t("vxs.settings.zdr.guest")}</Line>
           </Show>
         }
       >
