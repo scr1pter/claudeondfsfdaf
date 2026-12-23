@@ -1,5 +1,5 @@
 // Live marks: what another part of the app adds to a session's row in Live and in the tree, by session id: a glyph
-// for what is working in it (Vector Hands) and a second line ("Plan ready for you").
+// for what is working in it (computer use) and a second line ("Plan ready for you").
 import { createSignal, onCleanup } from "solid-js"
 
 export type LiveMark = { kind?: "hands"; line2?: string }
