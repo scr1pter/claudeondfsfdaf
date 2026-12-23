@@ -164,9 +164,9 @@ export function toRow(session: TreeSession, level: 0 | 1, input: RowInput, state
 const newestFirst = (a: TreeSession, b: TreeSession) => b.created - a.created || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
 const oldestFirst = (a: TreeSession, b: TreeSession) => -newestFirst(a, b)
 
-/** The sessions with no parent among these. */
+/** The sessions with no parent among these. An archived parent lists nothing under it, so it does not count as one. */
 function rootsOf(sessions: readonly TreeSession[]) {
-  const ids = new Set(sessions.map((item) => item.id))
+  const ids = new Set(sessions.filter((item) => !item.archived).map((item) => item.id))
   return sessions.filter((item) => !item.parentID || !ids.has(item.parentID))
 }
 
@@ -208,6 +208,8 @@ export type ListInput = RowInput & {
   /** "Show N more" was pressed: every row is listed. */
   all?: boolean
   archived?: boolean
+  /** Just out of the archive: listed however old they are, so none seems lost under "Show N more". */
+  restored?: ReadonlySet<string>
 }
 
 /**
@@ -226,7 +228,7 @@ export function listRows(sessions: readonly TreeSession[], input: ListInput) {
       .map((item) => item.id),
   )
   const listed = open.filter((root) => {
-    if (input.all || recent.has(root.id) || root.id === input.selected || input.live?.has(root.id)) return true
+    if (input.all || input.restored?.has(root.id) || recent.has(root.id) || root.id === input.selected || input.live?.has(root.id)) return true
     if (isAttention(rowState(root), root.unread === true)) return true
     return descendants(sessions, root.id).some(
       (item) => !item.archived && (item.id === input.selected || isAttention(rowState(item), item.unread === true)),
@@ -284,7 +286,7 @@ export function pinnedSessions(keys: readonly string[], servers: readonly string
 /** "Sort projects": the order the user gave them, or the one with the latest activity first. */
 export function orderProjects<T extends { sessions: readonly TreeSession[] }>(projects: readonly T[], sort: ViewOptions["sort"]) {
   if (sort === "manual") return [...projects]
-  const latest = (project: T) => project.sessions.reduce((value, item) => Math.max(value, item.updated), 0)
+  const latest = (project: T) => project.sessions.reduce((value, item) => (item.archived ? value : Math.max(value, item.updated)), 0)
   return projects
     .map((project, index) => ({ project, index, latest: latest(project) }))
     .sort((a, b) => b.latest - a.latest || a.index - b.index)

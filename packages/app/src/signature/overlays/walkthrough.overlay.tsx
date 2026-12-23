@@ -155,7 +155,8 @@ function Walkthrough(props: WalkthroughProps) {
       if (!card?.contains(document.activeElement) && document.activeElement !== document.body) return
       const drafting = back?.isContentEditable && back.textContent?.trim()
       // The question's first button takes the focus as it does without a tour (composer/docks.tsx).
-      const answer = asked && !drafting ? document.querySelector<HTMLElement>('[data-vxs-composer="permission"] button') : null
+      const answer =
+        asked && !drafting ? document.querySelector<HTMLElement>('[data-vxs-composer="permission"] button') : null
       const target = answer ?? (back?.isConnected ? back : document.querySelector<HTMLElement>(PROMPT))
       target?.focus({ preventScroll: true })
     })
@@ -246,7 +247,16 @@ function Walkthrough(props: WalkthroughProps) {
             style={position()}
           >
             <span data-part="tile" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.75"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
                 <path d="M5 5.5l7 13 7-13" />
                 <path d="M9 5.5h6" />
               </svg>

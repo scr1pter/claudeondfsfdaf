@@ -59,10 +59,7 @@ export function placeCoach(input: {
   })
   if (!hole)
     return {
-      card: inside(
-        stage.left + (stage.width - card.width) / 2,
-        stage.top + (stage.height - card.height) / 2 + DROP,
-      ),
+      card: inside(stage.left + (stage.width - card.width) / 2, stage.top + (stage.height - card.height) / 2 + DROP),
     }
 
   const right = hole.left + hole.width

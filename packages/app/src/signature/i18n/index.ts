@@ -1,6 +1,8 @@
 // Signature copy, spread once into i18n/en.ts. Append-only: a new area adds one import and one spread line.
 import { cloud } from "./cloud"
+import { automations } from "./automations"
 import { composer } from "./composer"
+import { editor } from "./editor"
 import { frame } from "./frame"
 import { header } from "./header"
 import { newSession } from "./new-session"
@@ -8,7 +10,9 @@ import { panels } from "./panels"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { commands } from "./commands"
 import { walkthrough } from "./walkthrough"
+import { models } from "./models"
 import { settings } from "./settings"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
@@ -16,10 +20,20 @@ import { settingsAccount } from "./settings-account"
 import { settingsGithub } from "./settings-github"
 import { settingsPlaybooks } from "./settings-playbooks"
 import { gettingHelp } from "./getting-help"
+import { settingsUsage } from "./settings-usage"
+import { settingsSubagents } from "./settings-subagents"
+import { settingsEverywhere } from "./settings-everywhere"
+import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
+import { palette } from "./palette"
 import { artifacts } from "./artifacts"
-import { commands } from "./commands"
+import { settingsAbout } from "./settings-about"
+import { settingsAccessibility } from "./settings-accessibility"
+import { settingsNotifications } from "./settings-notifications"
+import { settingsRoadmap } from "./settings-roadmap"
+import { settingsShortcuts } from "./settings-shortcuts"
+import { settingsModels } from "./settings-models"
 
 export const signature = {
   ...frame,
@@ -30,6 +44,12 @@ export const signature = {
   ...tree,
   ...walkthrough,
   ...cloud,
+  ...commands,
+  ...cloud,
+  ...automations,
+  ...editor,
+  ...walkthrough,
+  ...models,
   ...settings,
   ...settingsGeneral,
   ...browser,
@@ -37,12 +57,22 @@ export const signature = {
   ...settingsGithub,
   ...settingsPlaybooks,
   ...gettingHelp,
+  ...settingsUsage,
+  ...settingsSubagents,
+  ...settingsEverywhere,
+  ...settingsReview,
   ...tasks,
   ...hands,
+  ...palette,
   ...research,
   ...newSession,
   ...artifacts,
-  ...commands,
+  ...settingsAbout,
+  ...settingsAccessibility,
+  ...settingsNotifications,
+  ...settingsRoadmap,
+  ...settingsShortcuts,
+  ...settingsModels,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

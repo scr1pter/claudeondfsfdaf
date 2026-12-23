@@ -52,6 +52,7 @@ async function open(page: Page, input: Input = {}) {
   )
   await seedSignature(page, {
     on: input.on ?? true,
+    tour: true,
     settings: input.keybinds && { keybinds: input.keybinds },
     storage: {
       ...setup.storage,
@@ -101,8 +102,7 @@ const card = (page: Page, step?: "welcome" | number) =>
   page.locator(step === undefined ? "[data-vxs-tour]" : `[data-vxs-tour="${step}"]`)
 const button = (page: Page, name: string) => card(page).getByRole("button", { name, exact: true })
 const prompt = (page: Page) => page.locator('[data-vxs-prompt] [data-component="prompt-input"]')
-const mod = (page: Page) =>
-  page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
+const mod = (page: Page) => page.evaluate(() => (/(Mac|iPhone|iPad)/.test(navigator.platform) ? "Meta" : "Control"))
 const saved = (page: Page) =>
   page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}")["tour-signature"] ?? false, FLAGS_KEY)
 const sidebar = (page: Page) =>
@@ -225,7 +225,10 @@ test("does not start under the Editor, and does back in the session", async ({ p
   )
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
   const editor = page.locator("[data-vector-codespace]").first()
-  await editor.getByRole("button", { name: /README\.md/ }).first().click()
+  await editor
+    .getByRole("button", { name: /README\.md/ })
+    .first()
+    .click()
   await expect(editor.locator("[data-vxs-prompt]")).toBeVisible()
   // Its toast must not be what keeps the tour away.
   const toasts = page.locator('[data-component="toast-v2"]')
@@ -258,7 +261,11 @@ test("comes in a session that was reached by going back from another one's Edito
 test("a toast over the message box does not keep it away", async ({ page }) => {
   const session = await open(page)
   await page.locator("[data-vector-mode-switch]").getByRole("button", { name: "Editor" }).click()
-  await page.locator("[data-vector-codespace]").first().getByRole("button", { name: /^Back to / }).click()
+  await page
+    .locator("[data-vector-codespace]")
+    .first()
+    .getByRole("button", { name: /^Back to / })
+    .click()
   await expect(page.locator("[data-vector-codespace]")).toHaveCount(0)
   // The Editor's toast and the file list's, which has no answer here: together they reach the middle of the box. Held
   // under the pointer, they stay for the whole test.
@@ -335,7 +342,8 @@ test("Tab stays inside, Back and the dots move, and nothing under the tour is re
   await prompt(page).click()
   await replay(page)
   const url = page.url()
-  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent)
+  const focused = () =>
+    page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent)
   const tab = async (key: string, count: number) => {
     const names: (string | null | undefined)[] = []
     for (let index = 0; index < count; index++) {
@@ -497,7 +505,9 @@ for (const width of [228, 383, 460])
     expect(list.card.left).toBeCloseTo(width + 10, 0)
     // The window gets smaller under it: the hole and the card go along.
     await page.setViewportSize({ width: 1200, height: 720 })
-    await expect.poll(async () => (await measured(page, '[data-vxs-part="sidebar-scroller"]')).hole.bottom).toBeLessThan(720)
+    await expect
+      .poll(async () => (await measured(page, '[data-vxs-part="sidebar-scroller"]')).hole.bottom)
+      .toBeLessThan(720)
     const smaller = await measured(page, '[data-vxs-part="sidebar-scroller"]')
     expect(smaller.hole.bottom).toBeCloseTo(smaller.place.bottom + 6, 0)
 
@@ -516,7 +526,9 @@ for (const width of [228, 383, 460])
     expect((await sidebar(page)).width ?? 383).toBe(width)
   })
 
-test("replay from Help on New session centres what it cannot point at, and gives focus back to Help", async ({ page }) => {
+test("replay from Help on New session centres what it cannot point at, and gives focus back to Help", async ({
+  page,
+}) => {
   await open(page, { route: "new-session" })
   await replay(page)
   await button(page, "Start").click()

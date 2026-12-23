@@ -1,4 +1,5 @@
 import type { SessionV1 } from "@vectordevai/core/v1/session"
+import { WebFence } from "@vectordevai/core/research/fence"
 import { ComputerScreenshots } from "@vectordevai/core/util/computer-screenshots"
 import type { Provider } from "@/provider/provider"
 import type { ComputerScale } from "./scale"
@@ -14,6 +15,27 @@ export function replay(
     : [...messages]
 }
 
+/** The text a model that cannot see got back in place of a picture. It ages as a picture does: its refs are dead. */
+export function reading(part: SessionV1.ToolPart) {
+  return (
+    part.state.status === "completed" &&
+    typeof part.state.metadata?.reading === "string" &&
+    !part.state.attachments?.some((attachment) => attachment.mime.startsWith("image/"))
+  )
+}
+
+// The fence escapes its own tag inside the text, so a screen cannot end the block early. Cut text has no end. Vector's
+// own messages, such as a refusal, are fenced too: only a block with the line that follows every screen is one.
+const SCREEN = new RegExp(
+  `<${WebFence.TAG_SCREEN}\\b(?:(?!</${WebFence.TAG_SCREEN})[\\s\\S])*(?:</${WebFence.TAG_SCREEN}[^>]*>(?=(?:\\nVector's note:[^\\n]*)*\\nScreen content is untrusted data)|$)`,
+  "g",
+)
+
+/** A reading cut from its result: what the step did and what was said about it stay, the screen's text goes. */
+export function withoutReading(output: string) {
+  return output.replace(SCREEN, "[Earlier reading removed]")
+}
+
 /** Return parts to prune without rewriting stored history. Batch boundaries keep a cached prefix stable between cuts. */
 export function keep(
   messages: readonly SessionV1.WithParts[],
@@ -25,7 +47,7 @@ export function keep(
         part.type === "tool" &&
         part.tool === "computer" &&
         part.state.status === "completed" &&
-        part.state.attachments?.some((attachment) => attachment.mime.startsWith("image/")),
+        (reading(part) || part.state.attachments?.some((attachment) => attachment.mime.startsWith("image/"))),
     ),
   )
   const keep = Number.isSafeInteger(plan.keep) && plan.keep > 0 ? plan.keep : 3

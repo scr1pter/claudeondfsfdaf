@@ -2,6 +2,7 @@
 // the repository's schedules and returned Brain proposals. All state and every GitHub call come from the controllers
 // today's page uses (features/github-agents); this file only draws them.
 import { Checkbox } from "@kobalte/core/checkbox"
+import { getFilename } from "@vectordevai/core/util/path"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialog, VxsDialogBody, VxsDialogFooter, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
@@ -51,6 +52,8 @@ export default function GithubPage() {
   const [page, setPage] = createStore({ change: false, run: false, signingIn: false })
   const status = () => setup.status.state.status
   const view = () => setup.view()
+  // Binding lets others spend the person's plan, so the steps that change a repository name it.
+  const name = () => status()?.repo || getFilename(repository())
   // The controller starts over when the repository or the account changes; so does what is open here.
   createEffect(on(repository, () => setPage({ change: false, run: false, signingIn: false }), { defer: true }))
   createEffect(() => {
@@ -183,7 +186,14 @@ export default function GithubPage() {
                 )}
               </Show>
               <Show when={view().kind === "bind"}>
-                <SettingsRow title={ctx.t("vxs.settings.github.bind.title")} description={<Warning />}>
+                <SettingsRow
+                  title={
+                    <>
+                      {ctx.t("vxs.settings.github.bind.title")} <code data-part="repository">{name()}</code>
+                    </>
+                  }
+                  description={<Warning />}
+                >
                   <Show when={setup.state.busy || setup.state.error || setup.state.opened}>
                     <CheckAgain reload={setup.status.reload} />
                   </Show>
@@ -213,10 +223,13 @@ export default function GithubPage() {
         </SettingsSection>
 
         <Show when={settingUp()}>
-          <Setup setup={setup} reveal={page.change} />
+          <Setup setup={setup} name={name()} reveal={page.change} />
         </Show>
 
-        <Show when={bindable() && status()}>{(current) => <Activity cwd={repository()} status={current()} />}</Show>
+        {/* As today: whatever the step, a signed-in account keeps Unbind, its runs and the workflow's schedules. */}
+        <Show when={status()?.signedIn && status()?.options?.mode && status()}>
+          {(current) => <Activity cwd={repository()} status={current()} quiet={!bindable()} />}
+        </Show>
 
         <Show when={view().kind === "ready" && status()?.workflow === "current" && status()}>
           {(current) => (
@@ -310,7 +323,7 @@ function Outcome(props: { setup: ReturnType<typeof useAgentsSetup> }) {
   )
 }
 
-function Setup(props: { setup: ReturnType<typeof useAgentsSetup>; reveal: boolean }) {
+function Setup(props: { setup: ReturnType<typeof useAgentsSetup>; name: string; reveal: boolean }) {
   const language = useLanguage()
   const id = createUniqueId()
   const status = () => props.setup.status.state.status
@@ -326,7 +339,14 @@ function Setup(props: { setup: ReturnType<typeof useAgentsSetup>; reveal: boolea
     section?.querySelector<HTMLElement>('[data-part="title"]')?.focus()
   })
   return (
-    <SettingsSection title="vxs.settings.github.setup" description={language.t("vxs.settings.github.setup.text")}>
+    <SettingsSection
+      title="vxs.settings.github.setup"
+      description={
+        <>
+          {language.t("vxs.settings.github.setup.text")} <code data-part="repository">{props.name}</code>
+        </>
+      }
+    >
       <Show when={view().codium}>
         <SettingsRow title={language.t("vxs.settings.github.mode")}>
           {(row) => (
@@ -522,11 +542,16 @@ function proposals(text: string) {
 /** Runs looked through, newest first, for returned proposals when the page opens. */
 const LOOKED = 5
 
-function Activity(props: { cwd?: string; status: AgentsStatus }) {
+function Activity(props: { cwd?: string; status: AgentsStatus; quiet: boolean }) {
   const language = useLanguage()
   const list = useAgentsBindings(props)
   const state = () => list.state
-  const shown = () => !state().retired && props.status.listed.agents && props.status.options?.mode === "codium"
+  // Before the repository is ready the board draws no bindings or runs: they show there only when there are some.
+  const shown = () =>
+    !state().retired &&
+    props.status.listed.agents &&
+    props.status.options?.mode === "codium" &&
+    (!props.quiet || !!state().bindings.length || !!state().runs.length || !!state().error)
   const schedules = () =>
     props.status.options?.mode === "own-key" || (props.status.listed.agents && props.status.listed.scheduled)
       ? (props.status.options?.schedules ?? [])

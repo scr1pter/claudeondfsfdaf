@@ -34,7 +34,9 @@ const never: [string, Partial<typeof ready>][] = [
   ["in a narrow window", { viewport: { width: 767, height: 900 } }],
   ["in a low window", { viewport: { width: 1520, height: 479 } }],
 ]
-never.forEach(([when, patch]) => test(`does not start ${when}`, () => expect(shouldStart({ ...ready, ...patch })).toBe(false)))
+never.forEach(([when, patch]) =>
+  test(`does not start ${when}`, () => expect(shouldStart({ ...ready, ...patch })).toBe(false)),
+)
 
 test("people who already use Vector have not seen it; Done or Skip is remembered, also when storage forgets", () => {
   setOnboardingFlag("taskCompleted")

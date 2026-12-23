@@ -15,7 +15,8 @@ import { shouldStart } from "./should-start"
 /** The reply settles first: a follow-up in the queue starts within this. */
 const SETTLE = 600
 /** What has the person's attention: dialogs, menus, and a message being dictated. */
-const FLOATING = '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], .vector-dictation-indicator'
+const FLOATING =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], .vector-dictation-indicator'
 const FIELD = 'input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])'
 
 export function WalkthroughAutoStart() {

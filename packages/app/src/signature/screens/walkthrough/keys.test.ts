@@ -14,14 +14,18 @@ beforeEach(() => {
   document.body.innerHTML = `<div id="card"><button name="one"></button><button name="back"></button><button name="next"></button></div><button name="under"></button>`
   document.addEventListener("keydown", under)
   listener = (event) =>
-    tourKey(event, {
-      card: document.querySelector<HTMLElement>("#card")!,
-      primary: button("next"),
-      next: () => calls.push("next"),
-      back: () => calls.push("back"),
-      skip: () => calls.push("skip"),
-      typed,
-    }, mac)
+    tourKey(
+      event,
+      {
+        card: document.querySelector<HTMLElement>("#card")!,
+        primary: button("next"),
+        next: () => calls.push("next"),
+        back: () => calls.push("back"),
+        skip: () => calls.push("skip"),
+        typed,
+      },
+      mac,
+    )
   window.addEventListener("keydown", listener, true)
   button("next").focus()
 })
