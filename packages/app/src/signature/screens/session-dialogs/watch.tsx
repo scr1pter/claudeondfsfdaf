@@ -24,6 +24,7 @@ import { useComputerState } from "@/features/computer/use-computer-state"
 import { showToast } from "@/utils/toast"
 import { SessionDialog } from "./frame"
 import { RunGlyph, type RunState } from "./glyphs"
+import { clock } from "./run-clock"
 
 /** The step picture's inside, in px. The marker keeps its size whatever the screenshot's. */
 const SHOT = { width: 94, height: 58 }
@@ -33,6 +34,11 @@ export function WatchDialog(props: ComputerWatchProps) {
   const computer = useComputerState()
   const card = createMemo(() => cardModel(computer?.state(), props.rootID))
   const title = () => language.t("computer.tasks.title", { name: Hands.NAME })
+  // What the holder does right now, in Vector's own words; a call that runs has no result to name yet.
+  const step = () => {
+    const current = card()
+    return current?.kind === "holder" && current.phase === "working" ? current.step : undefined
+  }
   return (
     <SessionDialog name="watch" width={720} maxHeight="86%" title={title()}>
       <VxsDialogBody>
@@ -45,7 +51,7 @@ export function WatchDialog(props: ComputerWatchProps) {
           </Match>
         </Switch>
         <Show when={props.run?.()}>
-          {(parts) => <Steps parts={parts()} startedAt={computer?.state()?.holder?.startedAt} />}
+          {(parts) => <Steps parts={parts()} startedAt={computer?.state()?.holder?.startedAt} step={step()} />}
         </Show>
       </VxsDialogBody>
     </SessionDialog>
@@ -316,7 +322,7 @@ function Queued(props: ComputerWatchProps & { card: QueuedCard }) {
 
 type Row = { part: ToolPart; label: string; state: ReturnType<typeof computerSteps>[number]["state"]; first: boolean }
 
-function Steps(props: { parts: Part[]; startedAt?: number }) {
+function Steps(props: { parts: Part[]; startedAt?: number; step?: string }) {
   const language = useLanguage()
   const ui = useI18n()
   const dialog = useDialog()
@@ -331,6 +337,8 @@ function Steps(props: { parts: Part[]; startedAt?: number }) {
     if (part.state.status === "pending" || part.state.status === "running") return language.t("vxs.dialogs.watch.now")
     return clock(part.state.time.start - start())
   }
+  // The agent's last note says what it is doing now, so it stands under the heading; earlier ones stay in their place.
+  const note = createMemo(() => props.parts.findLast((part) => !isComputerTool(part) && noteText(part)))
   const latest = createMemo(() => tools().findLast((part) => computerShot(part)?.image))
   const preview = (part: ToolPart, image: FilePart, label: string) =>
     // Over this window, not in its place: closing the picture comes back to the run.
@@ -355,7 +363,7 @@ function Steps(props: { parts: Part[]; startedAt?: number }) {
     isComputerTool(part)
       ? computerSteps((part as ToolPart).state, t).map((step, index) => ({
           part: part as ToolPart,
-          label: step.label,
+          label: (step.state === "running" && props.step) || step.label,
           state: step.state,
           first: index === 0,
         }))
@@ -367,13 +375,16 @@ function Steps(props: { parts: Part[]; startedAt?: number }) {
         <VxsIcon name="hands" size={14} />
         <span>{computerRunTitle(tools(), t)}</span>
       </div>
+      <Show when={note()}>
+        {(part) => <p data-part="steps-note">{t("ui.tool.computer.agent", { text: noteText(part()) })}</p>}
+      </Show>
       <ol>
         <Index each={props.parts}>
           {(part) => (
             <Show
               when={isComputerTool(part())}
               fallback={
-                <Show when={agentNote((part() as { text?: string }).text ?? "")}>
+                <Show when={part().id !== note()?.id && noteText(part())}>
                   {(text) => <li data-part="step-note">{t("ui.tool.computer.agent", { text: text() })}</li>}
                 </Show>
               }
@@ -410,17 +421,10 @@ function Steps(props: { parts: Part[]; startedAt?: number }) {
   )
 }
 
+const noteText = (part: Part) => (part.type === "text" || part.type === "reasoning" ? agentNote(part.text) : "")
+
 const intent = (part: ToolPart) =>
   part.state.status === "completed" || part.state.status === "running" ? agentNote(part.state.metadata?.intent) : ""
-
-/** m:ss since the run began, with hours when there are any. */
-export function clock(ms: number) {
-  const seconds = Math.max(0, Math.floor(ms / 1000))
-  const pad = (value: number) => String(value).padStart(2, "0")
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor(seconds / 60) % 60
-  return hours ? `${hours}:${pad(minutes)}:${pad(seconds % 60)}` : `${minutes}:${pad(seconds % 60)}`
-}
 
 /** A step's screenshot with the click marker. The step under way shows the last one taken. */
 function Shot(props: {

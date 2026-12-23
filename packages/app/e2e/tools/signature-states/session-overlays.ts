@@ -25,6 +25,12 @@ export const overlays: Record<string, StatePatch> = {
       { do: "type", selector: "[data-vxs-find] input", text: "evidence" },
       { do: "click", selector: '[data-vxs-part="header-title"]' },
     ],
+    masks: [
+      [1204, 84],
+      [1494, 84],
+      [1204, 110],
+      [1494, 110],
+    ].map(([x, y]) => ({ x: x!, y: y!, width: 10, height: 10, note: "what shows behind the bar's round corners" })),
   },
   status: {
     scenario,
@@ -85,13 +91,14 @@ export const overlays: Record<string, StatePatch> = {
       { do: "click", selector: 'button:has-text("Watch")' },
       settle,
     ],
+    masks: [{ x: 430, y: 222, width: 160, height: 100, note: "the computer's screenshot, which is the scenario's" }],
   },
 }
 
 /** Each state's own rectangle in the 1520 x 900 window (x,y,width,height), for signature-run's `--region`. */
 export const regions = {
-  find: "1204,40,300,36",
-  status: "795,40,300,139",
+  find: "1204,84,300,36",
+  status: "797,40,300,139",
   share: "500,290,520,321",
   fork: "500,290,520,321",
   push: "500,187,520,527",

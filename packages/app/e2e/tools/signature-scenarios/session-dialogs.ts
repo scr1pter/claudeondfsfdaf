@@ -32,6 +32,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   own?: boolean
   mcp?: Record<string, { status: string; error?: string }>
   plugins?: string[]
+  /** What the engine says about a plugin that did not start. */
+  pluginError?: string
 }
 
 const open = projects[0]!
@@ -169,11 +171,6 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       },
       parts: [
-        part("a_note", {
-          type: "text",
-          text: "Checking that focus moves through every row in Default models.",
-          time: { start: HANDS_START, end: HANDS_START + 1_000 },
-        }),
         ...CALLS.map((call, index) =>
           part(`call${index}`, {
             type: "tool",
@@ -190,13 +187,18 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
                 intent: call.intent,
                 ...("target" in call ? { target: { name: call.target } } : {}),
                 ...("point" in call ? { point: call.point, frame: { width: 94, height: 58 } } : {}),
-                ...(call.action === "key" ? { keys: ["Tab"] } : {}),
+                ...(call.action === "key" ? { keys: "Tab" } : {}),
               },
               time: { start: HANDS_START + call.after * 1000, end: HANDS_START + call.after * 1000 + 500 },
               attachments: [file(`call${index}`, call.focus)],
             },
           }),
         ),
+        part("call0_note", {
+          type: "text",
+          text: "Checking that focus moves through every row in Default models.",
+          time: { start: HANDS_START + 3_000, end: HANDS_START + 4_000 },
+        }),
         ...(live
           ? [
               part("running", {
@@ -210,7 +212,7 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
                   metadata: {
                     action: "key",
                     app: { name: "Vector Dev", key: "dev.vector.dev" },
-                    keys: ["Tab"],
+                    keys: "Tab",
                     intent: "Focus is on Review model",
                   },
                   time: { start: NOW - 2_000 },
@@ -295,6 +297,19 @@ export default function scenario(options: Options = {}): Scenario {
   const inner = sidebarScenario({ ...options, header: true })
   const holder = options.own ? WARN_ID : RECHECK_ID
   const messages = inner.mock.pageMessages
+  // An engine event, said once: a reconnecting stream does not repeat it.
+  const events = options.pluginError
+    ? [
+        {
+          directory: open.directory,
+          payload: {
+            id: "evt_plugin",
+            type: "session.error",
+            properties: { error: { name: "UnknownError", data: { message: options.pluginError } } },
+          },
+        },
+      ]
+    : []
   let share = options.shared
     ? { id: "7f3c9a2e5b1d4f60a8c2e9b7d1f4a6c3", url: SHARE_URL, expiresAt: NOW + 7 * 86_400_000, updatedAt: NOW, revision: 1, updates: false }
     : undefined
@@ -307,6 +322,7 @@ export default function scenario(options: Options = {}): Scenario {
           ? { ...(inner.mock.sessionStatus as object), [holder]: { type: "busy" } }
           : inner.mock.sessionStatus,
       mcpStatus: options.mcp ?? { filesystem: { status: "connected" }, docs: { status: "needs_auth" } },
+      ...(options.pluginError ? { events: () => events.splice(0) } : {}),
       ...(options.plugins ? { directoryConfig: { plugin: options.plugins } } : {}),
       pageMessages: (id, limit, before) => {
         if (options.hands && id === holder) return { items: hands(holder, options.hands) }
@@ -331,6 +347,8 @@ export default function scenario(options: Options = {}): Scenario {
         target.__sessionDialogs ??= { pushed: [], opened: [] }
       })
       if (options.github) await github(page, options.github)
+      // The second server does not answer, and no request leaves for it.
+      await page.route("https://build-box.example/**", (route) => route.abort())
       if (options.hands)
         await page.addInitScript(
           (computer) => {

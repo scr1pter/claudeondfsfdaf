@@ -62,6 +62,11 @@ html[data-shell="signature"] [data-vxs-session-dialog] p {
   margin: 0;
 }
 
+/* No description under the title: the title stands in the middle of the row. */
+html[data-shell="signature"] [data-vxs-session-dialog="watch"] [data-vxs="dialog-header"] {
+  align-items: center;
+}
+
 /* Words. */
 html[data-shell="signature"] [data-vxs-session-dialog] [data-part="label"] {
   display: block;
@@ -913,9 +918,11 @@ html[data-shell="signature"] [data-part="step-note"] {
   color: var(--vxs-text-2);
   overflow-wrap: anywhere;
 }
-html[data-shell="signature"] [data-part="step-note"]:first-child {
+html[data-shell="signature"] [data-vxs-session-dialog] [data-part="steps-note"] {
   padding: 0 12px 10px;
-  box-shadow: none;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  overflow-wrap: anywhere;
 }
 html[data-shell="signature"] [data-part="step"] {
   display: flex;

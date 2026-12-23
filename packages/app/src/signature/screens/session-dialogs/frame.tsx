@@ -6,6 +6,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
+import { makeEventListener } from "@solid-primitives/event-listener"
 import { onCleanup, Show, splitProps, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLanguage } from "@/context/language"
 
@@ -29,6 +30,19 @@ export function SessionDialog(
 ) {
   const language = useLanguage()
   const before = document.activeElement
+  // The menu this dialog was picked from is still closing. It takes the focus back twice, when the pointer leaves its
+  // row and when it goes away, so typing would land nowhere.
+  const menus = [...document.querySelectorAll('[role="menu"]')]
+  let focused: HTMLElement | undefined
+  makeEventListener(document, "focusin", (event) => {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    if (!target.matches(OPENER) && !menus.some((menu) => menu.contains(target))) {
+      focused = target
+      return
+    }
+    focused?.focus({ preventScroll: true })
+  })
   onCleanup(() =>
     // After Kobalte's own restore, which knows only a trigger and leaves the focus on the page.
     setTimeout(() => {

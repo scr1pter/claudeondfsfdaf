@@ -13,7 +13,7 @@ const block = (node: Node) => {
 export function findPattern(query: string) {
   const words = query.trim().split(/\s+/).filter(Boolean)
   if (!words.length) return
-  return new RegExp(words.map((word) => word.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")).join("\\s+"), "giu")
+  return new RegExp(words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "giu")
 }
 
 /** Every match under `root`, top to bottom. A match may run across inline elements, never across two blocks. */

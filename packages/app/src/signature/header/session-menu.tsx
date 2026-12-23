@@ -19,12 +19,14 @@ import { useOpenIn } from "@/components/session/session-header"
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { usePushCommands } from "../screens/session-dialogs/push-commands"
 
 export function SessionMenu(props: { sessionID: string; actions: ReturnType<typeof useSessionActions> }) {
   const language = useLanguage()
   const sdk = useSDK()
   const openIn = useOpenIn(() => sdk().directory)
   const view = () => props.actions.transcriptView()
+  usePushCommands(() => props.actions)
 
   return (
     <VxsMenu placement="bottom-end" gutter={4}>

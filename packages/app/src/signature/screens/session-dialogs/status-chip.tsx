@@ -6,12 +6,13 @@ import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { useMutation } from "@tanstack/solid-query"
-import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
 import { listServersByHealth, useDefaultServerKey } from "@/components/status-servers"
 import { useSessionHeaderState } from "@/components/session/use-session-header-state"
 import { useGlobal } from "@/context/global"
 import { useLanguage } from "@/context/language"
 import { useMcpToggle } from "@/context/mcp"
+import { useNotification } from "@/context/notification"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { ServerConnection, useServer } from "@/context/server"
@@ -20,13 +21,30 @@ import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
 import { useHostName } from "../../composer/where-chips"
 import { LiveOrbit } from "../../header/live-popover"
+import { pluginFailures, type PluginFailure } from "./plugin-failures"
 
 type Tab = "servers" | "mcp" | "lsp" | "plugins"
+
+/** Failures already said in a toast, so another session of the same project does not say them again. */
+const told = new Set<string>()
 
 export function StatusChip() {
   const language = useLanguage()
   const state = useSessionHeaderState()
+  const notification = useNotification()
+  const sdk = useSDK()
   const [open, setOpen] = createSignal(false)
+  const failures = createMemo(() =>
+    pluginFailures(notification.session.all("global"), sdk().directory, performance.timeOrigin),
+  )
+  createEffect(() =>
+    failures().forEach((item) => {
+      const key = `${item.time} ${item.message}`
+      if (told.has(key)) return
+      told.add(key)
+      showToast({ variant: "error", title: language.t("vxs.dialogs.status.pluginFailed"), description: item.message })
+    }),
+  )
   return (
     <VxsPopover open={open()} onOpenChange={setOpen} placement="bottom-start" gutter={7}>
       <VxsPopoverTrigger
@@ -54,20 +72,24 @@ export function StatusChip() {
         data-vxs-header-surface
         data-vxs-status-popover
       >
-        <StatusBody onDone={() => setOpen(false)} />
+        <StatusBody failures={failures()} onDone={() => setOpen(false)} />
       </VxsPopoverContent>
     </VxsPopover>
   )
 }
 
-function StatusBody(props: { onDone: () => void }) {
+function StatusBody(props: { failures: PluginFailure[]; onDone: () => void }) {
   const language = useLanguage()
   const sync = useSync()
   const id = createUniqueId()
   const [tab, setTab] = createSignal<Tab>("mcp")
-  const plugins = createMemo(() =>
-    (sync().data.config.plugin ?? []).map((item) => (typeof item === "string" ? item : item[0])),
-  )
+  const plugins = createMemo(() => [
+    ...new Set([
+      ...(sync().data.config.plugin ?? []).map((item) => (typeof item === "string" ? item : item[0])),
+      ...props.failures.map((item) => item.plugin),
+    ]),
+  ])
+  const failure = (plugin: string) => props.failures.find((item) => item.plugin === plugin)
   // The board draws three tabs. Plugins, which it does not draw, come fourth for a project that has any.
   const tabs = (): Tab[] => ["servers", "mcp", "lsp", ...(plugins().length ? (["plugins"] as const) : [])]
   const step = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
@@ -131,11 +153,14 @@ function StatusBody(props: { onDone: () => void }) {
           <Match when={tab() === "plugins"}>
             <For each={plugins()}>
               {(plugin) => (
-                <div data-part="row" data-size="lsp">
-                  <span data-part="dot" data-tone="ready" aria-hidden="true" />
-                  <span data-part="row-name" title={plugin}>
+                <div data-part="row" data-size="lsp" title={failure(plugin)?.message}>
+                  <span data-part="dot" data-tone={failure(plugin) ? "failed" : "ready"} aria-hidden="true" />
+                  <span data-part="row-name" title={failure(plugin)?.message ?? plugin}>
                     {plugin}
                   </span>
+                  <Show when={failure(plugin)}>
+                    <span data-part="row-word">{language.t("vxs.dialogs.status.failed")}</span>
+                  </Show>
                 </div>
               )}
             </For>

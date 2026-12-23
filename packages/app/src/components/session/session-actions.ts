@@ -197,6 +197,10 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
       const { DialogGithubPush } = await import("@/components/session-github-push")
       dialog.show(() => createComponent(DialogGithubPush, { projectPath: sdk().directory }))
     },
+    pushToGitLab: async () => {
+      const { DialogGitlabPush } = await import("@/components/session-gitlab-push")
+      dialog.show(() => createComponent(DialogGitlabPush, { projectPath: sdk().directory }))
+    },
     transcriptView: () =>
       transcriptView({
         reasoning: settings.general.showReasoningSummaries(),

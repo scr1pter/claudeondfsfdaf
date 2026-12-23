@@ -1,0 +1,43 @@
+import { expect, test } from "bun:test"
+import type { Notification } from "@/context/notification"
+import { pluginFailures } from "./plugin-failures"
+
+const failure = (message: string, time: number, directory = "/work/vector"): Notification => ({
+  type: "error",
+  directory,
+  session: "global",
+  time,
+  viewed: false,
+  error: { name: "UnknownError", data: { message } },
+})
+
+test("reads every way the engine says a plugin did not start", () => {
+  const list = [
+    failure("Failed to install plugin vector-notify@1.2.0: registry said no", 10),
+    failure("Failed to load plugin file:///work/plugin.ts: no default export", 11),
+    failure("Plugin vector-old skipped: needs Vector 3", 12),
+  ]
+  expect(pluginFailures(list, "/work/vector", 0).map((item) => item.plugin)).toEqual([
+    "vector-notify@1.2.0",
+    "file:///work/plugin.ts",
+    "vector-old",
+  ])
+})
+
+test("keeps the last failure of a plugin", () => {
+  const list = [failure("Failed to load plugin a: first", 10), failure("Failed to load plugin a: second", 20)]
+  expect(pluginFailures(list, "/work/vector", 0)).toEqual([
+    { plugin: "a", message: "Failed to load plugin a: second", time: 20 },
+  ])
+})
+
+test("leaves out other folders, earlier runs, other errors and finished turns", () => {
+  const list: Notification[] = [
+    failure("Failed to load plugin a: x", 20, "/work/other"),
+    failure("Failed to load plugin b: x", 5),
+    failure("The provider did not answer", 20),
+    { type: "turn-complete", directory: "/work/vector", time: 20, viewed: true },
+    { type: "error", directory: "/work/vector", time: 20, viewed: true, error: undefined },
+  ]
+  expect(pluginFailures(list, "/work/vector", 10)).toEqual([])
+})

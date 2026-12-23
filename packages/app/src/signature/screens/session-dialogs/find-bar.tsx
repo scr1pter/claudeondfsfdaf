@@ -2,7 +2,6 @@
 // (pages/layout-new.tsx), and searches the conversation alone, where today's search runs over the whole window. Like
 // today's, it finds what the transcript has on the page: older messages join as they scroll in.
 import { useLocation } from "@solidjs/router"
-import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createEffect, createSignal, createUniqueId, on, onCleanup, onMount } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { showToast } from "@/utils/toast"
@@ -131,7 +130,7 @@ export function FindBar(props: { onClose: () => void }) {
       data-vxs-find
       style={{ top: `${place().top}px`, right: `${place().right}px` }}
     >
-      <VxsIcon name="search" size={14} />
+      <Glyph d="M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12M15 15l5 5" />
       <label for={id} data-part="hidden-label">
         {language.t("vxs.dialogs.find.title")}
       </label>
@@ -184,7 +183,7 @@ export function FindBar(props: { onClose: () => void }) {
   )
 }
 
-/** The board's 14 px arrows and cross; the icon set's chevrons are drawn for 12 px. */
+/** The board's own 14 px glyphs; the icon set's search and chevrons are drawn in another weight. */
 const Glyph = (props: { d: string }) => (
   <svg
     width="14"
