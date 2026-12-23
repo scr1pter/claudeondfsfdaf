@@ -1,3 +1,4 @@
+import type { ConfigV1 } from "@vectordevai/core/v1/config/config"
 import { Config } from "@/config/config"
 import { PromptTrust } from "@/config/prompt-trust"
 import { Flag } from "@vectordevai/core/flag/flag"
@@ -13,6 +14,7 @@ import { omit } from "remeda"
 import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
 import { ServerAuth } from "@/server/auth"
 import { GlobalLifecycle } from "@/server/global-lifecycle"
+import { ZdrState } from "@/zdr/state"
 import { InstanceHttpApi } from "../api"
 import { ConfigLockedError, PromptTrustApproval } from "../groups/config"
 import { markInstanceForDisposal } from "../lifecycle"
@@ -28,6 +30,20 @@ export function configLocked(keys: readonly string[]) {
   })
 }
 
+/**
+ * What an invited guest reads of the owner's config. Vector everywhere's block holds the owner's project folders and
+ * limits, and the zero data retention agreements name their cloud accounts, as every /zdr route, which is the owner's,
+ * would. A guest still learns whether zero data retention is on, so its app can tell what may leave this conversation.
+ */
+export function guestConfig<T extends ConfigV1.Info>(config: T) {
+  const zdr = ZdrState.current()
+  return {
+    ...omit(config, ["everywhere"]),
+    ...(config.review ? { review: omit(config.review, ["zdrAttested"]) } : {}),
+    zdr: { enabled: zdr.enabled, web: zdr.web },
+  }
+}
+
 export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (handlers) =>
   Effect.gen(function* () {
     const providerSvc = yield* Provider.Service
@@ -38,8 +54,7 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
     // treats a MARKER sent back as "unchanged".
     const get = Effect.fn("ConfigHttpApi.get")(function* () {
       const config = { ...Redaction.redactConfig(yield* configSvc.get()), locked: Config.lockedKeys() }
-      // Vector everywhere's block holds the owner's project folders and limits, as on GET /global/config.
-      if (!(yield* RequestOwner.owner)) return omit(config, ["everywhere"])
+      if (!(yield* RequestOwner.owner)) return guestConfig(config)
       return config
     })
 

@@ -4,7 +4,7 @@ import { useGlobal } from "@/context/global"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
 import { capabilitiesChanged } from "@/features/background-tasks/engine-capabilities"
-import { holdOf, isStatus, readPolicy, type ZdrPolicy } from "./zdr-hold"
+import { guestPolicy, holdOf, isGuest, isStatus, readPolicy, type ZdrPolicy } from "./zdr-hold"
 
 // Zero data retention as the app reads it: GET /zdr, only from an engine that reports zeroDataRetention, read again when
 // the engine reloads its settings (a change through these routes or by hand reloads it) or the app reconnects. The
@@ -28,12 +28,13 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     (input) =>
       input.client.zdr
         .get(input.directory ? { directory: input.directory } : undefined, { throwOnError: false })
-        .then((result) => ({
+        .then(async (result) => ({
           data: isStatus(result.data) ? result.data : undefined,
           status: result.response?.status,
           error: result.error as unknown,
+          guest: isGuest(result.response?.status) ? await guestPolicy(input.client) : undefined,
         }))
-        .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause })),
+        .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause, guest: undefined })),
   )
 
   createEffect(() => {
@@ -51,6 +52,7 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || read.latest !== undefined)
   const shown = (): ZdrPolicy => {
     if (read.latest?.data) return read.latest.data.enabled ? "on" : "off"
+    if (read.latest?.guest) return read.latest.guest
     return settled() && !serverSync().capabilities().zeroDataRetention ? "off" : "unknown"
   }
 
@@ -67,16 +69,16 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     /** The same, asked of the engine now: what decides at the moment something would be sent. */
     holdNow: async (started: () => boolean | undefined = () => false) =>
       holdOf(await readPolicy(sdk()?.client), started()),
-    guest: () => read.latest?.status === 401 || read.latest?.status === 403,
+    guest: () => isGuest(read.latest?.status),
     /** What went wrong reading it, when the engine answered something other than a status or a guest's refusal. */
     failure: () => {
       const latest = read.latest
-      if (!latest || latest.data || latest.status === 401 || latest.status === 403) return undefined
+      if (!latest || latest.data || isGuest(latest.status)) return undefined
       const outcome = outcomeOf({ error: latest.error })
       return "error" in outcome ? outcome.error : undefined
     },
     refresh,
-    set: (status: ZdrStatus) => mutate({ data: status, status: 200, error: undefined }),
+    set: (status: ZdrStatus) => mutate({ data: status, status: 200, error: undefined, guest: undefined }),
     client: (): VectorClient | undefined => sdk()?.client,
   }
 }

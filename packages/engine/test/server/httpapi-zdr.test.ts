@@ -193,6 +193,43 @@ describe("the zero data retention API", () => {
     expect((await send("GET", "/zdr")).status).toBe(200)
   })
 
+  test("an invited guest reads whether it is on in the config answers, and none of the agreements", async () => {
+    const agreement = {
+      id: "google-vertex",
+      operator: "Google",
+      project: "acme-private-project",
+      attestedAt: "2026-12-01",
+    }
+    // As the owner records them: for every call, and for reviews alone.
+    expect((await send("PUT", "/zdr", { enabled: true })).status).toBe(200)
+    expect((await send("POST", "/zdr/attestations", { attestations: [agreement], confirm: true })).status).toBe(200)
+    const review = { privacy: "zdr", zdrAttested: [agreement] }
+    expect((await send("PATCH", "/global/config", { review })).status).toBe(200)
+    for (const route of ["/global/config", "/config"]) {
+      const response = await send("GET", route, undefined, guest)
+      expect([route, response.status]).toEqual([route, 200])
+      const text = await response.text()
+      expect(text).not.toContain("acme-private-project")
+      expect(text).not.toContain("google-vertex")
+      expect(JSON.parse(text).zdr).toEqual({ enabled: true, web: false })
+    }
+    const read = await json<{ review: unknown }>(await send("GET", "/global/config", undefined, guest))
+    expect(read.review).toEqual({ privacy: "zdr" })
+    // The owner still reads the whole of them.
+    const own = await json<{ zdr: unknown }>(await send("GET", "/global/config"))
+    expect(own.zdr).toEqual({ enabled: true, web: false, attested: [agreement] })
+  })
+
+  test("a guest is told that it is on while a change that would turn it off waits for the owner", async () => {
+    expect((await send("PUT", "/zdr", { enabled: true })).status).toBe(200)
+    edit({ enabled: false })
+    await AppRuntime.runPromise(Config.use.invalidate())
+    const read = async () => (await json<{ zdr: unknown }>(await send("GET", "/global/config", undefined, guest))).zdr
+    expect(await read()).toEqual({ enabled: true, web: false })
+    expect((await send("PUT", "/zdr", { enabled: false, confirm: true })).status).toBe(200)
+    expect(await read()).toEqual({ enabled: false, web: false })
+  })
+
   test("while it is off, GET says what turning it on would keep, and why each other model is refused", async () => {
     const body = await status()
     expect(body).toMatchObject({

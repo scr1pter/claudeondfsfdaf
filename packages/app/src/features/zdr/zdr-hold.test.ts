@@ -37,9 +37,28 @@ describe("readPolicy", () => {
     for (const missing of [() => Response.json({}, { status: 404 }), page])
       expect(
         await readPolicy(
-          engine({ "/zdr": missing, "/experimental/capabilities": () => Response.json({ backgroundSubagents: false }) }),
+          engine({
+            "/zdr": missing,
+            "/experimental/capabilities": () => Response.json({ backgroundSubagents: false }),
+          }),
         ),
       ).toBe("off")
+  })
+
+  test("an invited guest, refused the owner's route, takes it from the config it loads the app from", async () => {
+    const guest = (zdr?: unknown) =>
+      readPolicy(
+        engine({
+          "/zdr": () => Response.json({}, { status: 403 }),
+          "/global/config": () => Response.json({ zdr }),
+          "/experimental/capabilities": () => Response.json(current),
+        }),
+      )
+    expect(await guest({ enabled: true, web: false })).toBe("on")
+    expect(await guest({ enabled: false, web: false })).toBe("off")
+    // An engine that says nothing there has not said it is off.
+    expect(await guest()).toBe("unknown")
+    expect(await guest({ enabled: "no" })).toBe("unknown")
   })
 
   test("a failure, a refusal, a web page or no answer is not known, never off", async () => {
