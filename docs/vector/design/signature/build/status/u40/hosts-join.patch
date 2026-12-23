@@ -1,5 +1,5 @@
 diff --git a/packages/app/src/signature/sidebar/tree/use-tree.ts b/packages/app/src/signature/sidebar/tree/use-tree.ts
-index 58fbd893..622b8fd4 100644
+index 58fbd893..552fa24a 100644
 --- a/packages/app/src/signature/sidebar/tree/use-tree.ts
 +++ b/packages/app/src/signature/sidebar/tree/use-tree.ts
 @@ -1,8 +1,8 @@
@@ -14,19 +14,20 @@ index 58fbd893..622b8fd4 100644
  import { useLocation } from "@solidjs/router"
  import { base64Encode } from "@vectordevai/core/util/encode"
  import { getFilename } from "@vectordevai/core/util/path"
-@@ -17,6 +17,7 @@ import { usePermission } from "@/context/permission"
+@@ -17,13 +17,15 @@ import { usePermission } from "@/context/permission"
  import { usePlatform } from "@/context/platform"
  import { isLoopbackServerUrl, ServerConnection, serverName, useServer } from "@/context/server"
  import { useServerSync } from "@/context/server-sync"
 +import { decode64 } from "@/utils/base64"
  import { isInternalSession } from "@/utils/internal-sessions"
- import { legacySessionHref } from "@/utils/session-route"
+-import { legacySessionHref } from "@/utils/session-route"
++import { legacySessionHref, sessionHref } from "@/utils/session-route"
  import { useLiveItems } from "../../data/live-items"
-@@ -24,6 +25,7 @@ import { liveMark } from "../../data/live-marks"
+ import { liveMark } from "../../data/live-marks"
  import { signatureSample } from "../../data/sample"
  import { useShellPinned, useShellTree } from "../../frame/stores"
  import { createHold } from "./hold"
-+import { onServer, useServerHosts } from "./server-hosts"
++import { EVERY_SESSION, onServer, useServerHosts } from "./server-hosts"
  import { drawLive, liveIDs, liveMore, liveRows, sameDrawn, type LiveDrawn } from "./live"
  import {
    defaultView,
@@ -76,28 +77,32 @@ index 58fbd893..622b8fd4 100644
    // Opening a session reads it.
    createEffect(() => {
      const id = selected()
-@@ -113,9 +123,6 @@ export function useTree() {
+@@ -113,8 +123,10 @@ export function useTree() {
  
    const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
  
 -  // A sample group's open state; a repository's own lives in the layout's project list.
 -  const [closed, setClosed] = createSignal<string[]>([])
--
-   const entry = (session: Session, directory: string): TreeSession => {
-     const sync = serverSync()
-     const ask = sync.session.data.permission[session.id]?.find((item) => !permission.autoResponds(item, directory))
-@@ -188,14 +195,17 @@ export function useTree() {
-     groups.reduce((total, group) => total + group.sessions.filter((item) => rowState(item) === value).length, 0)
-   const counts = (groups: TreeGroup[]) => hostCounts(groups.flatMap((group) => group.sessions))
- 
 +  // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
 +  const open = (key: string) =>
 +    global.servers.list().length + (signatureSample().tree?.hosts ?? []).length >= 3 || !collapsed().includes(key)
 +  const servers = useServerHosts({ open, expanded: (key) => !closed().includes(key), sort: () => view().sort })
-+
-   const hosts = createMemo((): TreeHost[] => {
-     const conn = server.current
-     const local = !conn || conn.type === "sidecar" || (conn.type === "http" && isLoopbackServerUrl(conn.http.url))
+ 
+   const entry = (session: Session, directory: string): TreeSession => {
+     const sync = serverSync()
+@@ -145,7 +157,10 @@ export function useTree() {
+       // A failure shows as the row's status; the unread dot is for a turn that finished unseen.
+       unread: unseen.some((item) => item.type !== "error") || state.unread.includes(session.id),
+       mark: liveMark(session.id),
+-      href: legacySessionHref(session.directory, session.id),
++      // A folder's address opens the tab of that session id, which may be another server's.
++      href: servers.twin(session.id)
++        ? sessionHref(home(), session.id)
++        : legacySessionHref(session.directory, session.id),
+       directory: session.directory,
+     }
+   }
+@@ -194,8 +209,6 @@ export function useTree() {
      const mac = platform.os ? platform.os === "macos" : /mac/i.test(navigator.platform)
      const groups = orderProjects(projects(), view().sort)
      const sampled = signatureSample().tree?.hosts ?? []
@@ -106,7 +111,7 @@ index 58fbd893..622b8fd4 100644
      const samples = sampled.map((host, at): TreeHost => {
        const listed = (host.groups ?? []).map((group, index): TreeGroup => {
          const key = `sample:${at}:${index}`
-@@ -234,12 +244,12 @@ export function useTree() {
+@@ -234,12 +247,12 @@ export function useTree() {
      })
      return [
        {
@@ -122,7 +127,7 @@ index 58fbd893..622b8fd4 100644
          groups,
          // A review Vectorscope runs here works on this host too, though it is not a session of the tree.
          running:
-@@ -247,6 +257,7 @@ export function useTree() {
+@@ -247,6 +260,7 @@ export function useTree() {
          needs: count(groups, "needs"),
          counts: counts(groups),
        },
@@ -130,7 +135,7 @@ index 58fbd893..622b8fd4 100644
        ...samples,
      ]
    })
-@@ -262,7 +273,8 @@ export function useTree() {
+@@ -262,7 +276,8 @@ export function useTree() {
      return hosts().filter((host) => host.key === hostChoice())
    })
  
@@ -140,16 +145,32 @@ index 58fbd893..622b8fd4 100644
    const input = () => ({ now: now(), selected: selected(), view: view(), word })
    const lists = createMemo(() =>
      hosts().flatMap((host) => {
-@@ -390,6 +402,12 @@ export function useTree() {
+@@ -380,7 +395,7 @@ export function useTree() {
+       const parent = group?.sessions.find((item) => item.id === id)?.parentID
+       return [id, ...(parent ? [parent] : []), ...(group ? [group.key] : [])]
+     },
+-    serverKey: () => server.key,
++    serverKey: home,
+     connection: () => server.current,
+     toggle: (group: TreeGroup) => {
+       if (!group.project) return setClosed((list) => (group.expanded ? [...list, group.key] : list.filter((key) => key !== group.key)))
+@@ -390,13 +405,17 @@ export function useTree() {
      /** "Show N more": lists every row, and reads the repository's older sessions too. */
      unfold: async (group: TreeGroup) => {
        setUnfolded((list) => [...list, group.key])
++      // The line comes back, to press again, when the server did not answer.
++      const again = () => void setUnfolded((list) => list.filter((key) => key !== group.key))
 +      const read = servers.unfold(group)
-+      if (read) {
-+        // The line stays, to press again, when the server did not answer.
-+        if (!(await read)) setUnfolded((list) => list.filter((key) => key !== group.key))
-+        return
-+      }
++      if (read) return (await read) ? undefined : again()
        const conn = server.current
        if (!group.project || !group.beyond || !conn) return
        const result = await global
+         .ensureServerCtx(conn)
+-        .sdk.client.session.list({ directory: group.key, roots: true })
++        .sdk.client.session.list({ directory: group.key, roots: true, limit: EVERY_SESSION })
+         .catch(() => undefined)
+-      if (!result?.data) return
++      if (!result?.data) return again()
+       setOlder(
+         group.key,
+         result.data.filter((session) => !session.parentID && !session.time?.archived && !isInternalSession(session)),
