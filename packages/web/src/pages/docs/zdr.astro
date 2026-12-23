@@ -102,9 +102,10 @@ export const prerender = true
           <h2 id="log">The network log</h2>
           <p>
             While zero data retention is on, Vector writes down every request it decides: when, what for, where (the
-            host, and the provider for a model call), the session, the sizes, and whether it was allowed or refused. A
-            model call's line names the agreement that covers it, or the reason it was refused. A request that was
-            refused before anything was sent is listed too. The log never holds a path, a query, a header or a message.
+            host, and the provider for a model call), the session, the size of what it sends when Vector knows it
+            beforehand, and whether it was allowed or refused. A model call's line names the agreement that covers it, or
+            the reason it was refused. A request that was refused before anything was sent is listed too. The log never
+            holds a path, a query, a header or a message, and does not say how much came back.
           </p>
           <p>
             Open <strong>What Vector sent</strong> from <strong>Settings → Zero data retention → Network log</strong> or
