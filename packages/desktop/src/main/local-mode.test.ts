@@ -213,7 +213,11 @@ describe("Chromium under Vector Local", () => {
       filter,
       policy: on,
     })
-    expect([...made.made.keys()]).toEqual(["persist:vector-browser", "electron-updater"])
+    expect([...made.made.keys()]).toEqual(["persist:vector-browser", "vector-browser-temporary", "electron-updater"])
+    // The profile used while sign-ins are not remembered loses them too.
+    expect(made.made.get("vector-browser-temporary")!.preloads).toEqual(
+      made.made.get("persist:vector-browser")!.preloads,
+    )
     const agent = made.made.get("persist:vector-browser")!
     expect(agent.preloads).toEqual([
       {

@@ -1,3 +1,4 @@
+import { SAVED_PARTITION, TEMPORARY_PARTITION } from "./browser-profile"
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { App, CommandLine, Debugger, Session, WebContents } from "electron"
@@ -31,7 +32,6 @@ import { desktopLocalFolders, resolveDesktopLocal } from "./local-policy"
 //   how to run models, with no timeout, and go then;
 // - the services desktop main reaches (usage, updates, the help assistant) ask Vector Local before they connect.
 
-const AGENT_BROWSER = "persist:vector-browser"
 // electron-updater's own session (electronHttpExecutor.js, NET_SESSION_NAME), made with the options it makes it with.
 const UPDATER = "electron-updater"
 const UPDATER_OPTIONS = { cache: false }
@@ -210,13 +210,20 @@ export function installChromiumLocal(deps: {
   const policy = deps.policy ?? Egress.policy
   filter.prepare(deps.defaultSession, "app")
   deps.app.on("session-created", (created) => filter.prepare(created))
-  const agent = deps.fromPartition(AGENT_BROWSER)
-  filter.prepare(agent, "agent-browser")
+  // Both profiles of the agent's browser: the saved one, and the one used while sign-ins are not remembered.
+  const agents = [SAVED_PARTITION, TEMPORARY_PARTITION].map((name) => deps.fromPartition(name))
+  agents.forEach((agent) => filter.prepare(agent, "agent-browser"))
   filter.prepare(deps.fromPartition(UPDATER, UPDATER_OPTIONS), "updates")
   // The agent browser's web contents guarded while Vector Local is on, each with the function that stops its guard.
   const guarded = new Map<ChromiumContents, () => void>()
   const guard = (contents: ChromiumContents) => {
-    if (!policy().enabled || contents.session !== agent || guarded.has(contents) || !isDebuggee(contents)) return
+    if (
+      !policy().enabled ||
+      !agents.some((agent) => agent === contents.session) ||
+      guarded.has(contents) ||
+      !isDebuggee(contents)
+    )
+      return
     const stop = guardAgentContents(contents)
     if (!stop) return
     guarded.set(contents, stop)
@@ -226,7 +233,7 @@ export function installChromiumLocal(deps: {
     filter.protect(contents)
     guard(contents)
   })
-  const preload: { id?: string } = {}
+  const preloads = new Map<(typeof agents)[number], string>()
   const apply = () => {
     deps.webContents().forEach((contents) => {
       filter.protect(contents)
@@ -238,13 +245,16 @@ export function installChromiumLocal(deps: {
       guarded.forEach((stop) => stop())
       guarded.clear()
     }
-    if (!agent.registerPreloadScript) return
     const on = policy().enabled
-    if (on && !preload.id) preload.id = denyPeerConnections(agent as PreloadTarget, deps.directory)
-    if (on || !preload.id) return
-    // A page loaded while Vector Local was on keeps the preload until it loads again.
-    agent.unregisterPreloadScript?.(preload.id)
-    preload.id = undefined
+    agents.forEach((agent) => {
+      if (!agent.registerPreloadScript) return
+      const id = preloads.get(agent)
+      if (on && !id) preloads.set(agent, denyPeerConnections(agent as PreloadTarget, deps.directory))
+      if (on || !id) return
+      // A page loaded while Vector Local was on keeps the preload until it loads again.
+      agent.unregisterPreloadScript?.(id)
+      preloads.delete(agent)
+    })
   }
   apply()
   return { apply }

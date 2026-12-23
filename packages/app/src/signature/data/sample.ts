@@ -68,6 +68,8 @@ export type SignatureSample = {
     counts?: Record<string, number>
     /** General: show the usage counts switch as the desktop does (U37A). */
     usageSharing?: boolean
+    /** Draws the rows of Settings › Browser that only the desktop app has. */
+    desktopBrowser?: boolean
   }
 }
 

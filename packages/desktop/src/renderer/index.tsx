@@ -334,6 +334,11 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
 
     setUsageSharing: (enabled) => window.api.setUsageSharing(enabled),
 
+    browserProfile: {
+      remembers: () => window.api.getBrowserRemember(),
+      setRemember: (remember) => window.api.setBrowserRemember(remember),
+      clear: () => window.api.clearBrowserData(),
+    },
     getBackgroundMode: () => window.api.getBackgroundMode(),
 
     setBackgroundMode: (mode) => window.api.setBackgroundMode(mode),

@@ -22,12 +22,15 @@ function merge(target: Json, patch: Json): Json {
   )
 }
 
-/** The desktop's usage counts switch, which a browser build draws from the sample only. */
+/** The desktop's own rows (usage counts, the browser's profile), which a browser build draws from the sample only. */
 function withUsageSharing(storage: Record<string, string>) {
   return Object.fromEntries(
     Object.entries(storage).map(([key, value]) => {
       const sample = JSON.parse(value) as { settings: object }
-      return [key, JSON.stringify({ ...sample, settings: { ...sample.settings, usageSharing: true } })]
+      return [
+        key,
+        JSON.stringify({ ...sample, settings: { ...sample.settings, usageSharing: true, desktopBrowser: true } }),
+      ]
     }),
   )
 }
@@ -263,4 +266,66 @@ test("Browser: each choice is a permission rule that survives a reload", async (
   await expect(page.getByText("No sites yet.")).toBeVisible()
   await app.reload()
   await expect(page.getByText("No sites yet.")).toBeVisible()
+})
+
+/** Clicks a link put into a stand-in transcript, with a stand-in for the desktop's browser, and says where it went. */
+function clickTranscriptLink(page: Page, modifier: boolean, kind = "external-link") {
+  return page.evaluate(
+    ({ ctrlKey, kind }) => {
+      const seen: string[] = []
+      Object.assign(window, {
+        api: { runBrowserAgent: async (input: { command: string; url: string }) => void seen.push(input.url) },
+      })
+      window.open = () => {
+        seen.push("default browser")
+        return null
+      }
+      const turn = document.body.appendChild(document.createElement("div"))
+      turn.dataset.component = "session-turn"
+      const link = turn.appendChild(document.createElement("a"))
+      link.href = "https://docs.example.com/page"
+      link.className = kind
+      // Stops the test browser from leaving the page when nothing else takes the click.
+      link.addEventListener("click", (event) => event.preventDefault())
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey }))
+      turn.remove()
+      return seen
+    },
+    { ctrlKey: modifier, kind },
+  )
+}
+
+test("Browser: the profile rows ask before clearing, and links open where chosen", async ({ page }) => {
+  const app = await open(page, "browser")
+  const remember = toggle(page, "Remember sign-ins between sessions")
+  await expect(remember).toBeChecked()
+  await remember.focus()
+  await page.keyboard.press("Space")
+  await expect(remember).not.toBeChecked()
+  await expect(page.getByText("Sign-ins saved before stay on this computer")).toBeVisible()
+  await remember.locator("xpath=..").click()
+  await expect(remember).toBeChecked()
+
+  const clear = page.getByRole("button", { name: "Clear browsing data…" })
+  const confirm = page.getByRole("group", { name: "Confirm clear browsing data" })
+  await clear.click()
+  await confirm.getByRole("button", { name: "Cancel" }).click()
+  await expect(confirm).toHaveCount(0)
+  await clear.focus()
+  await page.keyboard.press("Enter")
+  await confirm.getByRole("button", { name: "Clear" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(confirm).toHaveCount(0)
+
+  await expect(select(page, "Open external links in")).toContainText("Your default browser")
+  // Left alone, a plain click on a message's link is not taken over; a tool output's link, which nothing else would
+  // open in the desktop app, goes to the default browser.
+  expect(await clickTranscriptLink(page, false)).toEqual([])
+  expect(await clickTranscriptLink(page, false, "web-results-link")).toEqual(["default browser"])
+  expect(await clickTranscriptLink(page, true)).toEqual(["https://docs.example.com/page"])
+  await mousePick(page, "Open external links in", "Vector")
+  await app.reload()
+  await expect(select(page, "Open external links in")).toContainText("Vector")
+  expect(await clickTranscriptLink(page, false)).toEqual(["https://docs.example.com/page"])
+  await keyboardPick(page, "Open external links in", "Your default browser")
 })
