@@ -117,7 +117,7 @@ export const controls: WantedControl[] = [
 ]
 ```
 
-**It cannot judge:** whether a control does the *right* thing; embedded pages; double clicks, right clicks, dragging things onto each other and shortcuts; controls hidden in closed shadow roots; a control that only listens for keys and has no role; what the fakes do not answer. What a control opens is followed one menu deep (`--depth 2` for more). Of many equal menus (one per row) it uses two at the most and says so in a `note`. What shows only under the pointer is used, not compared: a drawing cannot show it.
+**It cannot judge:** whether a control does the *right* thing; embedded pages; double clicks, right clicks, dragging things onto each other and shortcuts; controls hidden in closed shadow roots; a control that only listens for keys and has no role; what the fakes do not answer. What a control opens is followed one menu deep (`--depth 2` for more). A control that goes to another address is used, and the screen there is left to its own board. Of many equal menus (one per row) it uses two at the most and says so in a `note`. What shows only under the pointer is used, not compared: a drawing cannot show it.
 
 ## Finish
 

@@ -1268,6 +1268,23 @@ export function pageProbe() {
     return { effects, opened, crashed: broke }
   }
 
+  /** The menu or list an element is a member of; a list without a role counts when a field says it steers it. */
+  const groupOf = (element: Element) => {
+    const group = element.parentElement?.closest(COMPOSITE)
+    if (group) return group
+    return ancestors(element).find(
+      (near) =>
+        !!near.id &&
+        all().some(
+          (item) =>
+            (item.localName === "input" || item.localName === "textarea" || item.getAttribute("role") === "combobox") &&
+            [item.getAttribute("aria-controls"), item.getAttribute("aria-owns")].some((ids) =>
+              ids?.split(/\s+/).includes(near.id),
+            ),
+        ),
+    )
+  }
+
   const probe: Probe = {
     collect,
     areas: () => quietAreas,
@@ -1456,8 +1473,7 @@ export function pageProbe() {
     },
     stop: (index) => (items[index]!.element as HTMLElement).tabIndex >= 0,
     composite: (index) => {
-      const element = items[index]!.element
-      const group = element.parentElement?.closest(COMPOSITE)
+      const group = groupOf(items[index]!.element)
       if (!group) return null
       const now = active()
       const owner = now && (now.getAttribute("aria-controls") ?? now.getAttribute("aria-owns"))
@@ -1468,7 +1484,7 @@ export function pageProbe() {
       }
     },
     enter: (index) => {
-      const group = items[index]!.element.parentElement?.closest(COMPOSITE)
+      const group = groupOf(items[index]!.element)
       const stop =
         group &&
         [group, ...Array.from(group.querySelectorAll("*"))].find(
@@ -2475,6 +2491,8 @@ export type CheckInput = {
   /** Only the controls whose name contains one of these; the lists are not compared then. */
   names?: string[]
   listOnly?: boolean
+  /** Controls used before, in another state or on another board, and where. They are listed, not used again. */
+  before?: Map<string, string>
   progress?: (text: string) => void
 }
 
@@ -2542,6 +2560,18 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   if (!app.controls.length && !board?.controls.length)
     throw nothing("no control in this region, on the board or in the app")
   if (input.names?.length && !chosen.length) throw nothing(`no control with ${input.names.join(" or ")} in its name`)
+  // The same control: its role, name and state, what it is in the code, and what brought it up.
+  const sameAs = (item: { control: Listed; from?: string }) =>
+    [
+      item.control.role,
+      item.control.name,
+      item.control.kind,
+      item.control.path.replace(/:\d+/g, ""),
+      item.control.chosen,
+      item.from ?? "",
+    ].join("|")
+  if (input.listOnly && input.before)
+    for (const control of chosen) if (!control.disabled) input.before.set(sameAs({ control }), input.id)
   if (!input.listOnly) {
     const [quiet, anywhere] = await Promise.all([quietRun(input.app), inertRun(input.app)])
     const closing = new Map<string, Promise<Effect[]>>()
@@ -2554,8 +2584,19 @@ export async function checkControls(input: CheckInput): Promise<Report> {
     const followed = new Map<string, string[]>()
     const surroundings = new Map<string, Promise<boolean>>()
     const progress = { done: 0, all: 0 }
+    const screens: string[] = []
     const deeper = new Map<string, { control: Control; count: number }[]>()
-    let wave = chosen.map((control) => ({ control, from: undefined as string | undefined }))
+    const again = new Map<string, number>()
+    const first = <T extends { control: Listed; from?: string }>(list: T[]) =>
+      input.before
+        ? list.filter((item) => {
+            const place = input.before!.get(sameAs(item))
+            if (place === undefined || place === input.id || item.control.disabled) return true
+            again.set(place, (again.get(place) ?? 0) + 1)
+            return false
+          })
+        : list
+    let wave = first(chosen.map((control) => ({ control, from: undefined as string | undefined })))
     for (let depth = 0; wave.length; depth++) {
       const tasks = wave
         .filter((item) => !item.control.disabled)
@@ -2576,6 +2617,9 @@ export async function checkControls(input: CheckInput): Promise<Report> {
         return result
       })
       const next: typeof wave = []
+      if (input.before)
+        for (const item of wave)
+          if (!item.control.disabled && !input.before.has(sameAs(item))) input.before.set(sameAs(item), input.id)
       for (const item of done) {
         results.push({
           control: item.control,
@@ -2587,6 +2631,10 @@ export async function checkControls(input: CheckInput): Promise<Report> {
         })
         if (item.how !== "mouse" || !item.opened.length) continue
         const opener = label(item.control)
+        if (item.moved) {
+          screens.push(opener)
+          continue
+        }
         const names = [
           item.control.kind || item.control.path,
           ...item.opened.map((control) => `${control.role}|${control.name}`).sort(),
@@ -2598,8 +2646,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
         }
         if (item.opened.length > LONG_LIST) {
           const text = `it brings up ${item.opened.length} controls, a screen of its own: check that screen's own board`
-          if (item.moved) notes.push(`${opener}: ${text}.`)
-          else problems.push({ problem: "unsure", control: item.control, why: text })
+          problems.push({ problem: "unsure", control: item.control, why: text })
           continue
         }
         // Twenty equal rows have twenty equal menus. One is used; a second one too when its button has another name.
@@ -2635,8 +2682,13 @@ export async function checkControls(input: CheckInput): Promise<Report> {
             `${opener} brings up ${fresh.length} controls that this board state does not draw: used, not compared.`,
           )
       }
-      wave = next
+      wave = first(next)
     }
+    for (const [place, count] of again) notes.push(`${count} controls were used in ${place}: not again here.`)
+    if (screens.length)
+      notes.push(
+        `${screens.length} controls go to another address. The screens there were not followed, check them on their own boards: ${screens.join(", ")}`,
+      )
     for (const [from, list] of deeper)
       problems.push({
         problem: "unsure",
@@ -2949,6 +3001,36 @@ export function printReport(report: Report, all = false) {
   return lines.join("\n")
 }
 
+/** The wanted differences of a board, from its states file. */
+export async function wantedControls(board: string) {
+  const wanted = ((await import(`./signature-states/${board}.ts`)) as { controls?: WantedControl[] }).controls ?? []
+  const silent = wanted.find((item) => !item.reason?.trim())
+  if (silent) throw new Error(`the wanted difference "${silent.name}" in signature-states/${board}.ts has no reason`)
+  return wanted
+}
+
+/** A state on both sides, drawn as signature-run.ts draws it. */
+export async function boardStages(browser: Browser, board: string, state: State, baseURL: string, out: string) {
+  // Loaded here: it needs Bun, and the Chrome tests of this file run in Node.
+  const { shootBoards } = await import("./board-shot")
+  const request = {
+    board,
+    out: join(out, "board.png"),
+    props: state.props,
+    clip: "window" as const,
+    masks: state.masks,
+    // Some boards let their message box fall below the window (see board-shot.ts).
+    dock: true,
+  }
+  // The app gets the sidebar width the board drew on this machine, as in signature-run.ts.
+  const [shot] = await shootBoards(
+    [request],
+    handing(browser, async () => {}),
+  )
+  const drawn: Stage = { open: async (visit) => void (await shootBoards([request], handing(browser, visit))) }
+  return { board: drawn, app: appStage(browser, withSidebarWidth(state, shot!.sidebar), baseURL) }
+}
+
 async function main(argv: string[]) {
   const values = (flag: string) => argv.flatMap((item, index) => (item === flag ? [argv[index + 1] ?? ""] : []))
   const flagged = new Set(["--state", "--url", "--out", "--region", "--name", "--depth", "--jobs"])
@@ -3003,7 +3085,6 @@ async function main(argv: string[]) {
         }),
       )
     } else {
-      const { shootBoards } = await import("./board-shot")
       const baseURL = values("--url")[0] ?? DEFAULT_URL
       const alive = await fetch(baseURL).then(
         (response) => response.ok,
@@ -3011,9 +3092,7 @@ async function main(argv: string[]) {
       )
       if (!alive) throw new Error(`no dev server at ${baseURL} (HOW-TO.md, "Prove it", has the command)`)
       const def = await loadBoardStates(name!)
-      const wanted = ((await import(`./signature-states/${name}.ts`)) as { controls?: WantedControl[] }).controls ?? []
-      const silent = wanted.find((item) => !item.reason?.trim())
-      if (silent) throw new Error(`the wanted difference "${silent.name}" in signature-states/${name}.ts has no reason`)
+      const wanted = await wantedControls(name!)
       const asked = values("--state")
       const states = asked.includes("all")
         ? expandStates(def)
@@ -3021,26 +3100,11 @@ async function main(argv: string[]) {
           ? asked.map((text) => stateFor(def, parseStateId(text.includes(":") ? text : `${name}:${text}`).props))
           : [stateFor(def)]
       for (const state of states) {
-        const request = {
-          board: name!,
-          out: join(out, "board.png"),
-          props: state.props,
-          clip: "window" as const,
-          masks: state.masks,
-          dock: true,
-        }
-        // Docked: some boards let their message box fall below the window (see board-shot.ts).
-        // The app gets the sidebar width the board drew on this machine, as in signature-run.ts.
-        const [shot] = await shootBoards(
-          [request],
-          handing(browser, async () => {}),
-        )
-        const board: Stage = { open: async (visit) => void (await shootBoards([request], handing(browser, visit))) }
+        const stages = await boardStages(browser, name!, state, baseURL, out)
         add(
           await checkControls({
             id: state.id,
-            board,
-            app: appStage(browser, withSidebarWidth(state, shot!.sidebar), baseURL),
+            ...stages,
             region: region(state.viewport),
             wanted,
             ...options,
