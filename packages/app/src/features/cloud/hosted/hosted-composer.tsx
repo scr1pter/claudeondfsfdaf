@@ -2,10 +2,12 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { Dialog } from "@vectordevai/ui/dialog"
 import { ButtonV2 } from "@vectordevai/ui/v2/button-v2"
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
 import { ServerConnection } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
+import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useSignature } from "@/signature/flag"
 import { hasDoor, openDoor } from "@/signature/frame/doors"
 import { onCodiumChange } from "@/vector-account"
@@ -525,15 +527,21 @@ export function useHostedStart(
     toast?: typeof showToast
     /** How a delivery time reads in that toast. */
     time?: (at: number) => string
-    /** Asked at Start: true, once the person has been told, when nothing may be sent. */
-    shut?: () => boolean
+    /** Asked before a job is sent: true, once the person has been told, when nothing may be sent. `again` is Start pressed again. */
+    shut?: (again: () => void) => Promise<boolean>
     /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
     onStarted?: (cut: boolean) => void
     close: () => void
   },
 ) {
+  const language = useLanguage()
+  const signature = useSignature()
   const toast = input.toast ?? showToast
   const time = input.time ?? when
+  // A question in the chat takes the message box's place while this is open, and what the box reads ends with it. So the
+  // Signature shell reads both here too: the computer's status, and zero data retention.
+  useHostedReading(() => (signature() && computer.shown() ? "computer" : undefined))
+  const zdr = signature() ? useZdrStatus() : undefined
   const status = () => computer.status()
   const plan = () => status()?.plan
   const [mode, setMode] = createSignal<Mode>(input.mode)
@@ -566,17 +574,41 @@ export function useHostedStart(
 
   const title = () => cleanTitle(prompt().split("\n")[0]?.slice(0, LIMITS.title))
   const deliverBy = () => deliverByFromTime(deliverAt(), Date.now())
+  let closed = false
+  onCleanup(() => {
+    closed = true
+  })
+
+  /** True, once the person has been told, when nothing may be sent. Not known counts as on, as in the message box. */
+  const shut = async () => {
+    const again = () => void start()
+    if (await input.shut?.(again)) return true
+    if (zdr && !(await zdr.ensure(5_000))) {
+      showToast({
+        title: language.t("vxs.commands.cloud.unread"),
+        variant: "error",
+        actions: [{ label: language.t("vxs.commands.cloud.again"), onClick: again }],
+      })
+      return true
+    }
+    const retention = zdr?.status()
+    if (!retention?.enabled || retention.web) return false
+    showToast({ title: language.t("vxs.commands.cloud.zdr"), variant: "error" })
+    return true
+  }
 
   const start = async () => {
-    if (busy()) return
+    if (busy() || closed) return
     setProblem(undefined)
     setUnsure(false)
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
-    if (input.shut?.()) return
     setBusy(true)
     const chat = computer.sessionID()
     try {
+      if (await shut()) return
+      // Closed while it was asked: nothing starts.
+      if (closed) return
       if (mode() === "now") {
         const answer = await computer.request({
           kind: "start",
@@ -599,7 +631,7 @@ export function useHostedStart(
         try { returnReport = await computer.prepareReturn() }
         catch { return setProblem("Open a conversation on a current Vector engine before queueing this job so its report can return here.") }
         // It may have been shut while the engine answered.
-        if (input.shut?.()) return
+        if (await shut()) return
         const answer = await computer.request({
           kind: "queue",
           prompt: text.slice(0, LIMITS.jobPrompt),
@@ -659,7 +691,7 @@ export function DialogRunOnCloudComputer(props: {
   computer: HostedComputer
   prompt: string
   /** Both: see `useHostedStart`. */
-  shut?: () => boolean
+  shut?: (again: () => void) => Promise<boolean>
   onStarted?: (cut: boolean) => void
 }) {
   const dialog = useDialog()
@@ -667,7 +699,7 @@ export function DialogRunOnCloudComputer(props: {
   const job = useHostedStart(props.computer, {
     prompt: props.prompt,
     mode: "now",
-    shut: () => props.shut?.() ?? false,
+    shut: async (again) => (await props.shut?.(again)) ?? false,
     onStarted: (cut) => props.onStarted?.(cut),
     close: () => dialog.close(),
   })

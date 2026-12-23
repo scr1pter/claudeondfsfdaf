@@ -26,7 +26,6 @@ import {
 } from "@/features/cloud/hosted/hosted-model"
 import { LIMITS, SIZES, type HostedSize } from "@/features/cloud/hosted/hosted-requests"
 import { onePress, typeset } from "@/features/cloud/hosted/signature-hosted-bar"
-import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
 import { settled } from "./settled"
@@ -37,7 +36,7 @@ export default function MorningForm(props: {
   prompt?: string
   size?: HostedSize
   minutes?: number
-  shut?: () => boolean
+  shut?: (again: () => void) => Promise<boolean>
   onStarted?: (cut: boolean) => void
   close: () => void
 }) {
@@ -48,16 +47,6 @@ export default function MorningForm(props: {
   onCleanup(() => {
     life.shown = false
   })
-  // Zero data retention, read here too: a question in the chat takes the message box's place while the form is open, and
-  // `props.shut` then knows only what the box knew last.
-  const zdr = useZdrStatus()
-  const shut = () => {
-    if (props.shut?.()) return true
-    const retention = zdr.status()
-    if (!retention?.enabled || retention.web) return false
-    showToast({ title: language.t("vxs.commands.cloud.zdr"), variant: "error" })
-    return true
-  }
   const job = useHostedStart(props.computer, {
     prompt: props.prompt ?? "",
     mode: "morning",
@@ -73,7 +62,7 @@ export default function MorningForm(props: {
             description: options.description,
             dismiss: language.t("vxs.codium.dismiss"),
           }),
-    shut,
+    shut: props.shut,
     onStarted: (cut) => props.onStarted?.(cut),
     close: () => life.shown && props.close(),
   })

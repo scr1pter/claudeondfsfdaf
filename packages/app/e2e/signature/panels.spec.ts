@@ -120,7 +120,7 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
   await expect(menu).toHaveAttribute("data-vxs-panel-surface", "")
   expect(await glyphs()).toEqual(drawn)
   const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
-  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Context/, /^Hide side panel/])
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Artifacts/, /^Context/, /^Hide side panel/])
   await expect(rows.first()).toBeFocused()
   await page.keyboard.press("End")
   await expect(rows.last()).toBeFocused()

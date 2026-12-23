@@ -252,7 +252,8 @@ test("the view hides under a menu and a dialog, and only while they are there", 
   // Tall enough for the menu of panes to end above the screen.
   await page.setViewportSize({ width: 1520, height: 1100 })
   await watch(page)
-  // A menu that does not reach the screen leaves it.
+  // A menu that does not reach the screen leaves it. A tall window centres the screen well below the menu's last row.
+  await page.setViewportSize({ width: 1520, height: 1100 })
   await page.locator('#review-panel [data-vxs-part="panel-add"] button').click()
   const menu = page.locator("[data-vxs-panels-menu]")
   await expect(menu).toBeVisible()

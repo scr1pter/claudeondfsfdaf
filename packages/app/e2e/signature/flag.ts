@@ -9,6 +9,7 @@ import type { Page } from "@playwright/test"
 
 export const SETTINGS_KEY = "settings.v3"
 export const SIGNATURE_MIRROR_KEY = "vector.signature.v1"
+export const ONBOARDING_KEY = "vector.onboarding.v1"
 
 export type SignatureSeed = {
   /** Default true. `false` seeds the old shell, used for the flag-off baselines. */
@@ -17,12 +18,17 @@ export type SignatureSeed = {
   settings?: Record<string, unknown>
   /** Extra localStorage entries, written as given (values are strings). */
   storage?: Record<string, string>
+  /** Lets the quick tour come by itself after the first finished reply. It lies over the window and holds the keyboard. */
+  tour?: boolean
 }
 
 /** The localStorage entries a page needs for the flag, plus the caller's own, in write order. */
 export function signatureStorage(seed: SignatureSeed = {}): Record<string, string> {
   const on = seed.on ?? true
-  const settings = { ...(seed.settings ?? {}), shell: { ...((seed.settings?.shell as object | undefined) ?? {}), signature: on } }
+  const settings = {
+    ...(seed.settings ?? {}),
+    shell: { ...((seed.settings?.shell as object | undefined) ?? {}), signature: on },
+  }
   return {
     [SETTINGS_KEY]: JSON.stringify(settings),
     [SIGNATURE_MIRROR_KEY]: on ? "1" : "0",
@@ -35,6 +41,12 @@ export async function seedSignature(page: Page, seed: SignatureSeed = {}) {
   await page.addInitScript((entries) => {
     for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value)
   }, signatureStorage(seed))
+  if (seed.on === false || seed.tour) return
+  // Beside whatever flags the page has, which a reload keeps.
+  await page.addInitScript((key) => {
+    const flags = JSON.parse(localStorage.getItem(key) ?? "{}")
+    localStorage.setItem(key, JSON.stringify({ ...flags, "tour-signature": true }))
+  }, ONBOARDING_KEY)
 }
 
 /** True once the app has put `data-shell="signature"` on the root element. */
