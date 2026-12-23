@@ -1108,7 +1108,8 @@ export default function NewLayout(props: ParentProps) {
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const coveredSessionID = () =>
     onPlace()
-      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
+      ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) ||
+        undefined
       : undefined
   const coveredDirectory = () => (coveredSessionID() && serverSync().session.get(coveredSessionID()!)?.directory) || ""
   // The repository of the task that is open or covered, and nothing else: unlike activeProjectPath it never takes the
@@ -1256,7 +1257,8 @@ export default function NewLayout(props: ParentProps) {
     )
     return {
       projectPath: routeContextProjectPath() || routedWorkspace?.sourcePath || activeProjectPath(),
-      taskId: routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
+      taskId:
+        routeContextSessionID() || routedWorkspace?.parentSessionId || activeTaskSessionID() || coveredSessionID(),
     }
   }
   const activeWorkspaceScope = () => ({
@@ -1345,7 +1347,9 @@ export default function NewLayout(props: ParentProps) {
     typeof HTMLElement !== "undefined" &&
     target instanceof HTMLElement &&
     Boolean(
-      target.closest('[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]'),
+      target.closest(
+        '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [data-slot="dialog"], [data-vxs="dialog"]',
+      ),
     )
 
   const eventTargetIsEditable = (target: EventTarget | null) =>
@@ -2085,15 +2089,21 @@ export default function NewLayout(props: ParentProps) {
   })
   onCleanup(() => workspaceOutcomes.dispose())
 
+  // What the last reload itself reported. In the Signature shell a reload, every 1.5 s while agents run, takes back only
+  // that, so the message of a failed action stays until the next action. Today's app empties the error each time.
+  let reloadError = ""
   const loadParallelWorkspaces = async (scope = activeWorkspaceScope()) => {
     const api = parallelApi()
     if (!api) {
       setParallelError(PARALLEL_CONNECTION_MESSAGE)
       return
     }
-    setParallelError("")
+    if (!signature() || parallelError() === reloadError) setParallelError("")
+    reloadError = ""
     const records = await api.list(scope).catch((error: unknown) => {
-      setParallelError(error instanceof Error ? error.message : String(error))
+      if (signature() && parallelError()) return []
+      reloadError = error instanceof Error ? error.message : String(error)
+      setParallelError(reloadError)
       return [] as ParallelWorkspaceRecord[]
     })
     const runs = await loadSwarmRuns(scope)
@@ -2324,7 +2334,7 @@ export default function NewLayout(props: ParentProps) {
       if (existing) return existing
       return teamsApi
         .create({
-          name: parallelName().trim() || "Agent team",
+          name: parallelName().trim() || "Agent group",
           topology,
           sourcePath,
           parentSessionId: scope.parentSessionId,
@@ -2410,7 +2420,12 @@ export default function NewLayout(props: ParentProps) {
         joinedTeamId: parallelJoinTeamId(),
         adoptedTeamId: collaborationAdoptedTeamID(),
       })
-      const stored = persist ? await teamsApi.setGraph(team.id, graph).catch(() => undefined) : undefined
+      const stored = persist
+        ? await teamsApi.setGraph(team.id, graph).catch((error: unknown) => {
+            setParallelError(`Pairing was not saved: ${error instanceof Error ? error.message : String(error)}`)
+            return undefined
+          })
+        : undefined
       // Validation errors come back rather than throwing, and losing the pairing
       // silently is what made this area a data-loss bug in the first place. The
       // agents panel renders parallelError once the composer closes.
@@ -3146,6 +3161,12 @@ export default function NewLayout(props: ParentProps) {
     })
     if (!run) return
     replaceSwarmRun(run)
+    // A blocked merge comes back as the run with its error rather than as a rejection.
+    if (run.error) {
+      setParallelError(run.error)
+      showToast({ variant: "error", title: "Selective merge blocked", description: run.error })
+      return
+    }
     showToast({
       title: run.status === "merged" ? "Swarm merged" : "Approved changes merged",
       description: run.currentStep,

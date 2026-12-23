@@ -122,5 +122,5 @@ export function hostStatus(row: HostRow): VxsKey {
 }
 
 // Two names the app fills in itself (pages/layout-new.tsx) use a word the redesign never shows (D6).
-export const groupName = (name: string) => (name === "Agent team" ? undefined : name)
+export const groupName = (name: string) => (["Agent group", "Agent team"].includes(name) ? undefined : name)
 export const memberName = (name: string) => (name === "Teammate" ? undefined : name)

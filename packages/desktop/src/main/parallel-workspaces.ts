@@ -974,12 +974,6 @@ async function textPreview(path: string) {
   return text.slice(0, 40_000)
 }
 
-function normalizeStatusLine(line: string) {
-  const file = line.slice(3).trim()
-  if (file.includes(" -> ")) return file.split(" -> ").pop()?.trim() ?? file
-  return file
-}
-
 // External runtimes cannot accept a prompt while their CLI is running, so
 // their queued messages are folded into the next prompt. Vector sessions use
 // durable live admission below instead.
@@ -1392,19 +1386,18 @@ export function isInternalWorkspaceFile(file: string) {
   )
 }
 
+// Only the newlines at the end go. A blank context line is a space, and Windows line endings and trailing spaces belong
+// to the file: without them a hunk gets another ID than the one a selective merge works out from Git's own output.
+const trimDiff = (diff: string) => diff.replace(/\n+$/, "")
+
+// -z gives every name as it is. "status" puts one with a space in quotes, and then no file has that name.
+async function untrackedPaths(cwd: string) {
+  const listed = await runGit(["ls-files", "--others", "--exclude-standard", "-z"], cwd, { allowFailure: true })
+  return listed.stdout.split("\0").filter(Boolean)
+}
+
 async function gitDiff(record: ParallelWorkspaceRecord) {
-  // -uall lists untracked files individually. Without it git collapses a new
-  // directory to a single "dir/" entry, which both hid every file in a newly
-  // created directory from the review diff (textPreview cannot read a
-  // directory) and made per-file exclusions impossible to apply.
-  const status = await runGit(["status", "--porcelain", "-uall"], record.isolatedPath, { allowFailure: true })
-  const untrackedFiles = status.stdout
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("??"))
-    .map(normalizeStatusLine)
-    .filter(Boolean)
-    .filter((file) => !isInternalWorkspaceFile(file))
+  const untrackedFiles = (await untrackedPaths(record.isolatedPath)).filter((file) => !isInternalWorkspaceFile(file))
   const baseCommit = record.baseCommit ?? "HEAD"
   const trackedFiles = await runGit(["diff", "--name-only", baseCommit, "--"], record.isolatedPath, {
     allowFailure: true,
@@ -1422,7 +1415,7 @@ async function gitDiff(record: ParallelWorkspaceRecord) {
   const diff = await runGit(["diff", "--no-ext-diff", "--binary", baseCommit, "--"], record.isolatedPath, {
     allowFailure: true,
   })
-  const blocks = [diff.stdout.trim()]
+  const blocks = [trimDiff(diff.stdout)]
   for (const file of untrackedFiles) {
     const fullPath = join(record.isolatedPath, file)
     if (!TEXT_EXTENSIONS.has(extension(file))) continue
@@ -1451,19 +1444,11 @@ async function gitDiff(record: ParallelWorkspaceRecord) {
 // repository (read-only; never mutates the tree).
 export async function mainWorkingTreeDiff(sourcePath: string): Promise<string> {
   if (!(await gitRoot(sourcePath))) return ""
-  // -uall for the same reason as gitDiff: a collapsed "dir/" entry cannot be
-  // read by textPreview, so new directories would silently show no changes.
-  const status = await runGit(["status", "--porcelain", "-uall"], sourcePath, { allowFailure: true })
-  const untrackedFiles = status.stdout
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("??"))
-    .map(normalizeStatusLine)
-    .filter(Boolean)
+  const untrackedFiles = await untrackedPaths(sourcePath)
   const diff = await runGit(["diff", "--no-ext-diff", "--binary", "HEAD", "--"], sourcePath, {
     allowFailure: true,
   })
-  const blocks = [diff.stdout.trim()]
+  const blocks = [trimDiff(diff.stdout)]
   for (const file of untrackedFiles) {
     const fullPath = join(sourcePath, file)
     if (!TEXT_EXTENSIONS.has(extension(file))) continue
@@ -3523,7 +3508,9 @@ async function mergeSelectedGitChanges(
   checkpointPath: string,
 ) {
   const patch = (
-    await runGit(["diff", "--binary", record.baseCommit ?? "HEAD", "--"], record.isolatedPath, { allowFailure: true })
+    await runGit(["diff", "--no-ext-diff", "--binary", record.baseCommit ?? "HEAD", "--"], record.isolatedPath, {
+      allowFailure: true,
+    })
   ).stdout
   // Hunk IDs were hashed from the diff snapshot the user reviewed. If the
   // workspace changed since, missing IDs must fail loudly instead of being
@@ -3538,16 +3525,7 @@ async function mergeSelectedGitChanges(
     }
   }
   const selectedPatch = selectUnifiedDiff(patch, selection)
-  const untracked = new Set(
-    (
-      await runGit(["ls-files", "--others", "--exclude-standard"], record.isolatedPath, {
-        allowFailure: true,
-      })
-    ).stdout
-      .split("\n")
-      .map((item) => item.trim())
-      .filter(Boolean),
-  )
+  const untracked = new Set(await untrackedPaths(record.isolatedPath))
   const selectedUntracked = (selection.files ?? []).filter((file) => untracked.has(file))
 
   if (!selectedPatch.trim() && !selectedUntracked.length) {
@@ -3686,7 +3664,7 @@ export async function mergeParallelWorkspaceSelection(id: string, selection: Uni
     summaryBeforeMerge: current.summaryBeforeMerge ?? current.finalSummary,
     finalSummary: complete
       ? `All approved changes were merged into ${mergeTarget(current)}.`
-      : `${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? "" : "s"} remain in isolated review.`,
+      : `${current.changedFiles.length} changed file${current.changedFiles.length === 1 ? " remains" : "s remain"} in isolated review.`,
     logs: [
       `Merged ${acceptedCount} approved review item${acceptedCount === 1 ? "" : "s"} at ${now()}. Checkpoint: ${checkpointPath}`,
       ...current.logs,

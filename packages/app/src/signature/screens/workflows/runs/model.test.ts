@@ -71,7 +71,7 @@ describe("runs", () => {
   })
 
   test("the app's own filled-in group names are not shown", () => {
-    expect([groupName("Agent team"), groupName("Menu pass")]).toEqual([undefined, "Menu pass"])
+    expect(["Agent group", "Agent team", "Menu pass"].map(groupName)).toEqual([undefined, undefined, "Menu pass"])
     expect([memberName("Teammate"), memberName("This agent")]).toEqual([undefined, "This agent"])
   })
 })

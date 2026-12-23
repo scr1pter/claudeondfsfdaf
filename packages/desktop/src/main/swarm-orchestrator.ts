@@ -544,14 +544,20 @@ export async function mergeSwarmRunSelection(id: string, selection: UnifiedDiffS
   return updateRun(id, (current) => ({
     ...current,
     status: refreshed.status === "merged" ? "merged" : "needs review",
-    currentStep:
-      refreshed.status === "merged" ? "All approved changes merged" : "Approved changes merged; review remains",
+    currentStep: merged.error
+      ? "Selective merge blocked"
+      : refreshed.status === "merged"
+        ? "All approved changes merged"
+        : "Approved changes merged; review remains",
     completedAt: refreshed.status === "merged" ? now() : current.completedAt,
     changedFiles: refreshed.changedFiles,
     diff: refreshed.diff,
     riskLevel: refreshed.riskLevel,
     error: refreshed.error,
-    logs: [...current.logs, `${now()}  Selective aggregate review applied.`].slice(-240),
+    logs: [
+      ...current.logs,
+      `${now()}  ${merged.error ? `Selective merge blocked: ${merged.error}` : "Selective aggregate review applied."}`,
+    ].slice(-240),
   }))
 }
 
