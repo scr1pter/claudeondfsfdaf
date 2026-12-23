@@ -105,6 +105,8 @@ import { holdbackText } from "@vectordevai/core/review/holdback"
 import { holdsBack } from "@vectordevai/core/review/permission"
 import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import { ReviewRoutes } from "@/review/route"
+import { ZdrState } from "@/zdr/state"
+import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Git } from "@/git"
 import { DOCUMENTS as MEMORY_DOCUMENTS } from "@/tool/memory"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
@@ -374,14 +376,16 @@ export interface Interface {
   readonly prompt: (
     input: PromptInput,
     options?: PromptOptions,
-  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal | ZdrState.Refused>
   readonly loop: (input: LoopInput) => Effect.Effect<SessionV1.WithParts>
   readonly resumeFreeModels: (
     input: ResumeFreeModelsInput,
     options?: Pick<PromptOptions, "refuseTrainingFreeModels">,
   ) => Effect.Effect<SessionV1.WithParts, Session.BusyError | FreeModelsResumeError>
   readonly shell: (input: ShellInput) => Effect.Effect<SessionV1.WithParts, Session.BusyError | Refusal>
-  readonly command: (input: CommandInput) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal>
+  readonly command: (
+    input: CommandInput,
+  ) => Effect.Effect<SessionV1.WithParts, Image.Error | Refusal | ZdrState.Refused>
   readonly resolvePromptParts: (template: string) => Effect.Effect<PromptInput["parts"]>
   /**
    * Whether the session may run now. An isolated task, or a descendant of one whose work was retired, runs only
@@ -766,9 +770,18 @@ const layer = Layer.effect(
       const primary = yield* provider.getModel(input.providerID, input.modelID)
       // Codium Auto as the title agent's own model is a listing entry the gateway never serves: the title goes to the
       // helper model a Codium conversation gets, whichever provider this conversation is on, or is not generated.
-      const own = SessionCodiumAuto.isAuto(ag.model) ? undefined : ag.model
+      // While zero data retention is on, Codium Auto and an own model it keeps off give way to this conversation's helper
+      // model, else its own model, which admission let through.
+      const zdr = ZdrState.current().enabled
+      const pinned = SessionCodiumAuto.isAuto(ag.model) ? undefined : ag.model
+      const own =
+        pinned && zdr && Option.isNone(yield* provider.getModel(pinned.providerID, pinned.modelID).pipe(Effect.option))
+          ? undefined
+          : pinned
       const from =
-        own || !ag.model ? input : { providerID: ProviderV2.ID.make(ModelPlanStatus.PROVIDER_ID), modelID: undefined }
+        own || !ag.model || zdr
+          ? input
+          : { providerID: ProviderV2.ID.make(ModelPlanStatus.PROVIDER_ID), modelID: undefined }
       const small =
         isFreeModel(primary) || own ? undefined : yield* provider.getSmallModel(from.providerID, from.modelID)
       // A Codium conversation without a helper model gets no generated title rather than one on its own model.
@@ -1796,6 +1809,38 @@ const layer = Layer.effect(
       return yield* provider.defaultModel().pipe(Effect.orDie)
     })
 
+    // Zero data retention holds a session that has sent under it for good (ReviewRoutes.stick): the first time, its
+    // metadata is marked (ZdrState.METADATA), which its children and forks inherit and which holds it again after a
+    // restart. In one transaction, so a concurrent metadata write neither loses the mark nor is lost to it.
+    const stick = Effect.fn("SessionPrompt.stick")(function* (sessionID: SessionID) {
+      ReviewRoutes.stick(sessionID)
+      yield* database.db
+        .transaction(
+          () =>
+            Effect.gen(function* () {
+              const info = yield* sessions.get(sessionID)
+              if (ZdrState.sticky(info.metadata)) return
+              yield* sessions.setMetadata({
+                sessionID,
+                metadata: { ...info.metadata, [ZdrState.METADATA]: { since: Date.now() } },
+              })
+            }),
+          { behavior: "immediate" },
+        )
+        .pipe(Effect.orDie)
+    })
+
+    // Whether zero data retention holds a session: it is on, or the session or one above it has sent under it. A child
+    // made before its parent first sent under it has no mark of its own (Session.create copies the parent's), and the
+    // parent's task tool may resume it with what the parent holds, so the sessions above it are read too.
+    const zdrHeld = (info: Session.Info): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        if (ReviewRoutes.held(info.id) || ZdrState.sticky(info.metadata)) return true
+        if (!info.parentID) return false
+        const parent = yield* sessions.get(info.parentID).pipe(Effect.option)
+        return Option.isSome(parent) && (yield* zdrHeld(parent.value))
+      })
+
     const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (
       input: PromptInput,
       options?: PromptOptions,
@@ -1821,15 +1866,16 @@ const layer = Layer.effect(
       }
 
       const model = input.model ?? (yield* currentModel(input.sessionID, ag.model))
+      // The prompt's model, whether chosen or kept from the session, and the models its subtask parts name, each of which
+      // runs a subagent on its own model.
+      const named = [
+        model,
+        ...input.parts.flatMap((part) => (part.type === "subtask" && part.model ? [part.model] : [])),
+      ]
       // Before anything is saved: a sender who cannot accept the training notice, such as an invited guest, must not
-      // reach a may-train free model through the owner's acceptance, whether chosen, kept from the session or named by a
-      // subtask part, which runs a subagent on its own model. Every later request in the session is refused such a
-      // model too, where it is sent (FreeModelGuests); this refuses the prompt itself before it is saved.
+      // reach a may-train free model through the owner's acceptance. Every later request in the session is refused such
+      // a model too, where it is sent (FreeModelGuests); this refuses the prompt itself before it is saved.
       if (options?.refuseTrainingFreeModels) {
-        const named = [
-          model,
-          ...input.parts.flatMap((part) => (part.type === "subtask" && part.model ? [part.model] : [])),
-        ]
         const chosen = yield* Effect.forEach(named, (item) =>
           provider
             .getModel(item.providerID, item.modelID)
@@ -1840,6 +1886,28 @@ const layer = Layer.effect(
           yield* events.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
           return yield* Effect.fail(error)
         }
+      }
+      // Before anything is saved: while zero data retention is on, or once this session or one above it has sent under
+      // it, every named model must be on a route the route rules allow under the agreements in effect, decided as the
+      // transport decides each call (ReviewRoutes.hold), or the prompt is refused. The first prompt it lets through
+      // marks the session, which then stays held.
+      if (yield* zdrHeld(current)) {
+        const policy = { privacy: "zdr" as const, attested: ZdrState.current().attested }
+        const decided = yield* Effect.forEach(named, (item) =>
+          ReviewRoutes.decide(provider, { providerID: item.providerID, modelID: item.modelID }, policy).pipe(
+            Effect.map((result) => ({ item, decision: result.decision })),
+          ),
+        )
+        const refused = decided.find((result) => !result.decision.allowed)
+        if (refused && !refused.decision.allowed) {
+          const message = ZdrCopy.message(refused.decision.refusal, yield* zdrContext(provider, refused.item))
+          yield* events.publish(Session.Event.Error, {
+            sessionID: input.sessionID,
+            error: new NamedError.Unknown({ message }).toObject(),
+          })
+          return yield* new ZdrState.Refused({ code: refused.decision.refusal, message })
+        }
+        yield* stick(input.sessionID)
       }
       // Past every refusal; reading the parts may still wait, on a file part's permission request.
       if (options?.accepted) yield* options.accepted
@@ -2728,6 +2796,10 @@ const layer = Layer.effect(
         // replace the exact base instructions supplied by the owning service.
         if (pinnedReview && tasks.some((task) => task.type === "compaction"))
           throw new ReviewContextUnavailable("Compaction would discard the provided review context.")
+        // Zero data retention holds every call of this run while it is on, and of a session that has sent under it even
+        // once it is off: registered on every step, so the hold follows the session's mark, and a session that first
+        // sends now, or whose parent has sent under it, is marked.
+        if (yield* zdrHeld(session)) yield* stick(sessionID)
         // VS-23d (SF-15): a recorded review hold still requires a live ZDR policy after cache eviction or restart.
         // The desktop's HTTP prompt can adopt the policy. A command or summary cannot.
         const recordedHold = session.metadata?.[ReviewSessionAdmission.ZDR_METADATA] === true
@@ -4777,9 +4849,22 @@ const layer = Layer.effect(
       // Command and agent defaults cannot spend money on behalf of a free selection.
       const taskModel = isFreeSelection(selectedModel) ? selectedModel : (commandModel ?? selectedModel)
 
-      // Codium Auto is checked where it is resolved: by the command's message, or by its subtask.
-      if (!SessionCodiumAuto.isAuto(taskModel))
+      // Codium Auto is checked where it is resolved: by the command's message, or by its subtask. A model zero data
+      // retention keeps off is refused as admission refuses it, before anything is saved.
+      if (!SessionCodiumAuto.isAuto(taskModel)) {
+        const kept = provider.zdrRefusal
+          ? yield* provider.zdrRefusal(taskModel.providerID, taskModel.modelID)
+          : undefined
+        if (kept) {
+          const message = ZdrCopy.message(kept, yield* zdrContext(provider, taskModel))
+          yield* events.publish(Session.Event.Error, {
+            sessionID: input.sessionID,
+            error: new NamedError.Unknown({ message }).toObject(),
+          })
+          return yield* new ZdrState.Refused({ code: kept, message })
+        }
         yield* getModel(taskModel.providerID, taskModel.modelID, input.sessionID)
+      }
 
       // A slash command's text is not the user's words: a template someone wrote, an MCP server's prompt, a skill or
       // what its snippets printed. Memory takes only the arguments as theirs, and memory written after outside content
@@ -5754,6 +5839,13 @@ export function carriedOf(
   )
   const procedures = found ? parts.filter((part) => SessionMemory.skill(part) !== undefined).length : 0
   return { personal: own.size, documents: cards.size + passages, repository: repository.size + listed + procedures }
+}
+
+// What a zero data retention refusal of the model is worded with: its provider's name as its owner sees it, which a
+// provider it keeps off entirely no longer lists (Provider.zdrContext).
+function zdrContext(provider: Provider.Interface, model: { providerID: ProviderV2.ID; modelID: ModelV2.ID }) {
+  if (!provider.zdrContext) return Effect.succeed({ provider: model.providerID })
+  return provider.zdrContext(model.providerID, model.modelID)
 }
 
 export * as SessionPrompt from "./prompt"

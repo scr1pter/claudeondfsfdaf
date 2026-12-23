@@ -81,10 +81,10 @@ test("the research page's caps, limits and refusals are the engine's", () => {
   expect(ResearchPaywall.MESSAGE).toContain("Open the page yourself to read the rest with your own sign-in.")
   // The confidence rule is the one the report's hover gives.
   expect(ResearchConfidence.HOVER).toContain(
-    "at least two independent sites with quotes that support the claim, one of them a primary source, and nothing contradicting it",
+    "at least two sites with no known shared source lineage, quotes that support the claim, one primary source, and nothing contradicting it. Real-world independence is not verified.",
   )
   expect(page).toContain(
-    "Quotes that support the claim from at least two independent sites, one of them a primary source, and nothing contradicting it.",
+    "Quotes that support the claim from at least two sites with no known shared source lineage, one of them a primary source, and nothing contradicting it. Real-world independence is not verified.",
   )
   // The outbound check checks copied text; the page never says it prevents a leak.
   expect(page).toContain("Vector checks outgoing searches for text from your private files.")
@@ -107,8 +107,10 @@ test("the research page quotes the app's own words", async () => {
   const card = await read("packages/app/src/features/research/report-card.tsx")
   for (const action of [
     "Keep in brain",
-    "Export",
+    "Export Markdown",
     "Export JSON",
+    "Export Word",
+    "Export PDF",
     "Save to repository",
     "Keep this format",
     "Forget this research",
@@ -139,12 +141,13 @@ test("the Vector Local page lists what it does not cover in the app's words", as
   for (const [title, body] of covered) {
     expect(local).toContain(`<strong>${title}</strong><span>${body}</span>`)
   }
-  // Only the agent's shell tool runs in the sandbox: MCP servers and language servers do not, on any platform.
+  // With Web access None the agent's shell commands, stdio MCP servers and language servers all run in the sandbox.
   const engine = await read("packages/engine/src/tool/shell.ts")
   expect(engine).toContain("Sandbox.offline(input)")
-  expect(await read("packages/engine/src/mcp/index.ts")).not.toContain("Sandbox")
-  expect(local).toContain("MCP servers and language servers run outside it")
-  expect(LocalSources.get("agent-programs")?.note).toContain("run outside the sandbox")
+  expect(await read("packages/engine/src/mcp/index.ts")).toContain("Sandbox.offlineProgram(")
+  expect(await read("packages/engine/src/lsp/launch.ts")).toContain("Sandbox.offlineProgram(")
+  expect(local).toContain("they run in the shell sandbox on macOS and Linux")
+  expect(LocalSources.get("agent-programs")?.note).toContain("language servers run in the shell sandbox")
   for (const name of ["NOT_ENCRYPTED", "SHARED_MACHINE", "LOOSENING"])
     expect(text(local).toLowerCase()).toContain(
       constant(app, name)

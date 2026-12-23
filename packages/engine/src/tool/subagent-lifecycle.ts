@@ -18,6 +18,7 @@ import { RunBudget } from "@vectordevai/schema/run-budget"
 import { Task } from "@vectordevai/schema/task"
 import { Database } from "@vectordevai/core/database/database"
 import { SessionTable } from "@vectordevai/core/session/sql"
+import { ReviewSessionAdmission } from "@vectordevai/core/review/session-admission"
 import type { SpendGuard } from "@vectordevai/core/spend-guard"
 import { BackgroundJobStore } from "@vectordevai/core/background-job-store"
 import { BackgroundJob } from "@/background/job"
@@ -399,7 +400,10 @@ export function write(
   }).pipe(locked(metadataLock))
 }
 
-/** Public metadata replacement cannot forge, remove or race lifecycle-owned subagent fields or the unattended marks. */
+/**
+ * Public metadata replacement cannot forge, remove or race lifecycle-owned subagent fields, the unattended marks or the
+ * zero data retention marks. A held conversation must stay held after zero data retention is turned off.
+ */
 export function setPublicMetadata(
   sessions: Session.Interface,
   sessionID: SessionID,
@@ -407,7 +411,12 @@ export function setPublicMetadata(
 ) {
   return Effect.gen(function* () {
     const current = yield* sessions.get(sessionID)
-    const owned: readonly string[] = [METADATA_KEY, ...UnattendedShell.MARKS]
+    const owned: readonly string[] = [
+      METADATA_KEY,
+      ...UnattendedShell.MARKS,
+      ReviewSessionAdmission.ZDR_STICKY_METADATA,
+      ReviewSessionAdmission.ZDR_METADATA,
+    ]
     const next = Object.fromEntries([
       ...Object.entries(metadata).filter(([key]) => !owned.includes(key)),
       ...owned.flatMap((key) =>

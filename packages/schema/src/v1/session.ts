@@ -669,6 +669,9 @@ const events = {
     schema: {
       sessionID: SessionID,
       info: SessionInfo,
+      // An update whose snapshot has no time.archived keeps the stored archive time: it may be a stale snapshot.
+      // Only an update that unarchives the session clears it, and says so here.
+      unarchived: optional(Schema.Literal(true)),
     },
   }),
   Deleted: define({

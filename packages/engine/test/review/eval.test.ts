@@ -3033,6 +3033,7 @@ describe("ReviewEval.project", () => {
           getLanguage: () => Effect.die("booted a provider"),
           line: () => Effect.die("booted a provider"),
           preconnect: () => Effect.die("booted a provider"),
+          origins: () => Effect.die("booted a provider"),
           closest: () => Effect.die("booted a provider"),
           getSmallModel: () => Effect.die("booted a provider"),
           getBrainModel: () => Effect.die("booted a provider"),

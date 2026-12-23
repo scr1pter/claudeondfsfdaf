@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Option, Schema } from "effect"
-import { xdgConfig, xdgState } from "xdg-basedir"
+import { xdgConfig, xdgData, xdgState } from "xdg-basedir"
 import type { LocalMode } from "@vectordevai/schema/local-mode"
 import { ConfigManaged } from "../config/managed"
 import { ConfigLocalV1 } from "../v1/config/local"
@@ -27,6 +27,7 @@ const DIRECTORY_FILES = ["vector.json", "vector.jsonc", "vector.local.json", "ve
 const PROFILE = "ai.vector.managed.plist"
 const PREFERENCES = "/Library/Managed Preferences"
 // The user's block the owner last let apply, which config keeps in effect over a later edit that would loosen it.
+// Config keeps one copy in the state folder and a second in the data folder, so either one counts.
 const CONFIRMED = /^local-confirmed-[0-9a-f]+\.json$/
 const Confirmed = Schema.Struct({ local: Schema.NullOr(ConfigLocalV1.Info) })
 // A user block Vector cannot decode keeps Vector Local on with no web until it is fixed, as config does.
@@ -48,11 +49,12 @@ export type Input = {
   /** The folder of the macOS MDM profiles. */
   readonly preferences?: string
   /**
-   * Vector's global config folder and its state folder: the user's own unless a test names others, or the desktop's
-   * main process names the desktop's engine's.
+   * Vector's global config folder, its state folder and its data folder: the user's own unless a test names others, or
+   * the desktop's main process names the desktop's engine's.
    */
   readonly config?: string
   readonly state?: string
+  readonly data?: string
 }
 
 /** Whether the environment, company policy or the user's own config may turn Vector Local on. */
@@ -65,7 +67,7 @@ export function enabled(input: Input = {}) {
     files.managed.some((file) => turnsOn(managedBlock(file))) ||
     [...files.user, ...files.overrides].some((file) => turnsOn(block(text(file)))) ||
     turnsOn(block(env.VECTOR_CONFIG_CONTENT)) ||
-    confirmed(files.state).some(turnsOn) ||
+    files.confirmed.flatMap(confirmed).some(turnsOn) ||
     (platform === "darwin" && profile(input.preferences ?? PREFERENCES))
   )
 }
@@ -98,7 +100,7 @@ export function policy(input: Input = {}): LocalMode.Policy {
   const floors = [
     ...files.overrides.map((file) => block(text(file))),
     block(env.VECTOR_CONFIG_CONTENT),
-    ...confirmed(files.state),
+    ...files.confirmed.flatMap(confirmed),
   ].filter(turnsOn)
   if (floors.length === 0) return warned
   return {
@@ -194,7 +196,7 @@ function inspect(candidates: readonly string[], trust: ConfigManaged.TrustOption
 }
 
 // The files each source is read from: the managed folders, the user's own config, and the overrides that may only
-// tighten it, with the state folder that keeps the block the owner last let apply.
+// tighten it, with the state and data folders that keep the block the owner last let apply.
 function locations(input: Input) {
   const env = input.env ?? process.env
   const app = env.VECTOR_APP_NAMESPACE ?? "vector"
@@ -214,7 +216,10 @@ function locations(input: Input) {
       ...(desktop ? [] : directory),
       ...(env.VECTOR_AGENT_CONFIG ? [path.resolve(env.VECTOR_AGENT_CONFIG)] : []),
     ],
-    state: input.state ?? (xdgState ? path.join(xdgState, app) : undefined),
+    confirmed: [
+      input.state ?? (xdgState ? path.join(xdgState, app) : undefined),
+      input.data ?? (xdgData ? path.join(xdgData, app) : undefined),
+    ],
   }
 }
 
@@ -274,13 +279,13 @@ function plain(input: string) {
     .replace(/("(?:[^"\\]|\\.)*")|,(\s*[}\]])/g, (_match, string?: string, close?: string) => string ?? close ?? "")
 }
 
-// The blocks the owner last let apply, kept in the state folder.
-function confirmed(state: string | undefined) {
-  if (!state || !existsSync(state)) return []
-  return (readable(() => readdirSync(state)) ?? [])
+// The blocks the owner last let apply, as one of the folders config keeps a copy in has them.
+function confirmed(folder: string | undefined) {
+  if (!folder || !existsSync(folder)) return []
+  return (readable(() => readdirSync(folder)) ?? [])
     .filter((name) => CONFIRMED.test(name))
     .flatMap((name) =>
-      Option.match(Schema.decodeUnknownOption(Schema.fromJsonString(Confirmed))(text(path.join(state, name)) ?? ""), {
+      Option.match(Schema.decodeUnknownOption(Schema.fromJsonString(Confirmed))(text(path.join(folder, name)) ?? ""), {
         onNone: () => [],
         onSome: (saved) => (saved.local ? [saved.local] : []),
       }),
