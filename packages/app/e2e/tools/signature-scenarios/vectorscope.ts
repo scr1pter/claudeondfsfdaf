@@ -195,8 +195,6 @@ async function answerReviews(page: Page, options: VectorscopeOptions) {
     },
     parts: [],
   })
-  // The session page fetches a voice model from the internet; nothing here may leave this computer.
-  await page.route(/^https:\/\/([\w.-]+\.)?(huggingface\.co|hf\.co)\//, (route) => route.abort())
   await page.route(/\/session(?:\?|$)/, (route) => {
     if (route.request().method() !== "POST") return route.fallback()
     return json(route, { id: `ses_review_${++asked.sessions}` })
@@ -289,6 +287,13 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
         read.times++
         return json(route, files.map((file, index) => patch(file.file, index ? 1 : read.times)).join(""))
       })
+      // Zero data retention is off. A review does not start on an engine that cannot say so.
+      await page.route(
+        (url) => url.pathname === "/zdr",
+        (route) => json(route, { enabled: false, attested: [], review: { privacy: "standard", attested: [] }, models: [] }),
+      )
+      // The session page fetches a voice model from the internet; nothing here may leave this computer.
+      await page.route(/^https:\/\/([\w.-]+\.)?(huggingface\.co|hf\.co)\//, (route) => route.abort())
       await answerReviews(page, options)
       if (options.local) await page.route(/\/local(?:\?|$)/, (route) => json(route, LOCAL_STATUS))
       await page.addInitScript(
