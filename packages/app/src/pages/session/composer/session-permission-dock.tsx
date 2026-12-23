@@ -36,6 +36,9 @@ function GenericPermissionDock(props: PermissionDockProps) {
   const language = useLanguage()
 
   const toolDescription = () => {
+    // The engine says in words what a browser action that asks every time would do; its pattern names only the element.
+    if (props.request.permission === "browser_sensitive" && typeof props.request.metadata.description === "string")
+      return props.request.metadata.description
     const key = `settings.permissions.tool.${props.request.permission}.description`
     const value = language.t(key as Parameters<typeof language.t>[0])
     if (value === key) return ""

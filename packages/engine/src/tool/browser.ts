@@ -511,6 +511,7 @@ export function describeSensitiveBrowserAction(
   report: BrowserReport | undefined,
 ) {
   const dashboard = cloudDashboard(report?.finalUrl)
+  const site = (report && URL.canParse(report.finalUrl) && new URL(report.finalUrl).host) || "an external page"
   if (params.action === "press" && params.key) {
     const key = params.key.replace(/\r\n|\r|\n/g, "Enter").trim() || "Space"
     // The key comes last: `Control+Enter`, or `Control++` for the plus key itself.
@@ -522,7 +523,7 @@ export function describeSensitiveBrowserAction(
           .at(-1) ?? "",
       )
     ) {
-      return `Press ${key} on an external page, which may submit the active form or press the focused button`
+      return `Press ${key} on ${site}, which may submit the active form or press the focused button`
     }
     if (dashboard)
       return `Press ${key} on the ${dashboard} dashboard, where a key can confirm a release or settings action`
@@ -531,10 +532,10 @@ export function describeSensitiveBrowserAction(
   // Typing a line break presses Enter (sendInputEvent), which submits a form like a press does. A tab presses Tab, which
   // moves focus to the next control, where a space after it presses a button.
   if (params.action === "type" && /[\r\n]/.test(params.text ?? "")) {
-    return "Type text with a line break on an external page, which presses Enter and may submit the active form"
+    return `Type text with a line break on ${site}, which presses Enter and may submit the active form`
   }
   if (params.action === "type" && params.text?.includes("\t")) {
-    return "Type text with a tab on an external page, which moves to the next control, where the text after it may press a button"
+    return `Type text with a tab on ${site}, which moves to the next control, where the text after it may press a button`
   }
   // One target per call, as the action itself picks it: a ref wins over a selector, and "" is neither.
   const ref = params.ref || undefined
@@ -554,8 +555,9 @@ export function describeSensitiveBrowserAction(
     : undefined
   const label = [target?.text, target?.role, target?.type, resolved, selector].filter(Boolean).join(" ")
   // The ask names what the click presses: a selector can also match part of another element's selector in the summary.
-  const name = resolved?.slice(0, 80) || target?.text?.trim() || chosen
-  if (SENSITIVE_ACTION.test(label)) return `Click ${name} on an external page`
+  // The page wrote those words, so what could hide or reorder the site after them (bidirectional marks) goes.
+  const name = (resolved?.slice(0, 80) || target?.text?.trim() || chosen).replace(/[\p{C}\s]+/gu, " ").trim() || chosen
+  if (SENSITIVE_ACTION.test(label)) return `Click “${name}” on ${site}`
   // Each place one of the element's names begins, or its text, or the text after an icon or mark it starts with, read on
   // to the end, as the desktop reports them: a title, an image's alt or an icon's ligature ahead of the visible Comment
   // or Post starts the label, not the command. The desktop never splits ordinary text, so a count or a heading in a span
@@ -572,11 +574,11 @@ export function describeSensitiveBrowserAction(
   const banner =
     report?.target?.cookieBanner === true || COOKIE_BANNER.test([resolved, own?.text, own?.selector].join(" "))
   if (names.some((item) => SENSITIVE_COMMAND.test(item) || (!banner && CONSENT.test(item))))
-    return `Click ${name} on an external page`
+    return `Click “${name}” on ${site}`
   // On the Vercel and Supabase dashboards almost any button can change the
   // account the vector_cloud prompts protect, so every click there asks.
   if (dashboard) {
-    return `Click ${name} on the ${dashboard} dashboard, where a click can deploy, promote, roll back or change the ${dashboard} project`
+    return `Click “${name}” on the ${dashboard} dashboard, where a click can deploy, promote, roll back or change the ${dashboard} project`
   }
 }
 

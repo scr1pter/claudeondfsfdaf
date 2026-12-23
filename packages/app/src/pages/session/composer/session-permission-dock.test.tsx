@@ -322,6 +322,19 @@ describe("Hands permission dock", () => {
     expect(view.replies).toEqual(["once"])
   })
 
+  test("a browser action that asks every time shows what it would do in the engine's words", () => {
+    const pattern = "https://shop.example.com:click:#buy"
+    const ask = { ...app("buy"), permission: "browser_sensitive", patterns: [pattern], always: [] }
+    const metadata = { action: "click", description: "Click “Buy now” on shop.example.com" }
+    const view = mount({ ...ask, metadata })
+    expect(view.host.querySelector('[data-slot="permission-hint"]')?.textContent).toBe(metadata.description)
+    expect(view.host.textContent).toContain(pattern)
+    expect(view.button("Allow always")).toBeUndefined()
+    // Only this ask's description is the engine's sentence; any other permission keeps its fixed text.
+    const other = mount({ ...app("other"), permission: "bash", patterns: ["ls"], always: [], metadata })
+    expect(other.host.textContent).not.toContain("Buy now")
+  })
+
   test("another tool's permission that shares the computer_ prefix keeps the ordinary dock", () => {
     // A plugin tool can ask any id, and an MCP server named "computer use" asks `computer_use_<tool>` with empty
     // metadata (mcp/catalog.ts toolName); the engine refuses a server named "computer" itself.
