@@ -234,6 +234,14 @@ export async function startDesktop() {
       since = 0,
     ): Promise<{ contextId: string; url: string; title: string; tabs: number; shown: boolean; closed: boolean }[]> =>
       control(`/activity?since=${since}`),
+    /** A command from Preview's own tools (picking, errors) in the stand-in window. */
+    inspect: (input: Record<string, unknown>) => control("/inspect", input),
+    /** What the desktop told those tools, from index `since` on. */
+    inspected: (since = 0): Promise<{ contextId: string; type: string }[]> => control(`/inspected?since=${since}`),
+    /** Pointer and key input to the page the Preview shows, as the user's own. */
+    input: (events: Record<string, unknown>[]) => control("/input", events),
+    /** The value of a script run in the page the Preview shows. */
+    page: async <T>(script: string) => ((await control("/page", { script })) as { value: T }).value,
     stop: async () => {
       const exited = new Promise((resolve) => child.once("exit", resolve))
       await control("/quit", {}).catch(() => undefined)
@@ -274,19 +282,26 @@ export async function installPreload(page: Page, desktop: Desktop) {
   await page.exposeFunction("__brPreviewCommand", (input: Record<string, unknown>) => desktop.preview(input))
   await page.exposeFunction("__brPreviewEvents", (since: number) => desktop.events(since))
   await page.exposeFunction("__brActivity", (since: number) => desktop.activity(since))
+  await page.exposeFunction("__brInspect", (input: Record<string, unknown>) => desktop.inspect(input))
+  await page.exposeFunction("__brInspected", (since: number) => desktop.inspected(since))
   await page.addInitScript(() => {
     type Listener = (event: unknown) => void
     const bridge = window as unknown as {
       __brPreviewCommand: (input: unknown) => Promise<unknown>
       __brPreviewEvents: (since: number) => Promise<unknown[]>
       __brActivity: (since: number) => Promise<unknown[]>
+      __brInspect: (input: unknown) => Promise<unknown>
+      __brInspected: (since: number) => Promise<unknown[]>
     }
     const state = {
       on: false,
       seen: 0,
       seenActivity: 0,
+      seenInspected: 0,
+      inspecting: false,
       listeners: new Set<Listener>(),
       activity: new Set<Listener>(),
+      inspected: new Set<Listener>(),
       links: [] as string[],
       commands: [] as unknown[],
     }
@@ -299,8 +314,18 @@ export async function installPreload(page: Page, desktop: Desktop) {
       state.seenActivity += activity.length
       activity.forEach((event) => state.activity.forEach((listener) => listener(event)))
     }
+    // One at a time, unlike the polls above: a pick told twice would be added to the message twice.
+    const pollInspected = async () => {
+      if (!state.on || state.inspecting) return
+      state.inspecting = true
+      const inspected = await bridge.__brInspected(state.seenInspected).catch(() => [])
+      state.seenInspected += inspected.length
+      state.inspecting = false
+      inspected.forEach((event) => state.inspected.forEach((listener) => listener(event)))
+    }
     // The desktop's IPC delivers page events at once; polling often keeps this stand-in close to that.
     setInterval(() => void poll().catch(() => undefined), 50)
+    setInterval(() => void pollInspected(), 50)
     const api = {
       runBrowserAgent: (input: unknown) => {
         state.commands.push(JSON.parse(JSON.stringify(input)))
@@ -313,6 +338,11 @@ export async function installPreload(page: Page, desktop: Desktop) {
       onBrowserAgentActivity: (listener: Listener) => {
         state.activity.add(listener)
         return () => state.activity.delete(listener)
+      },
+      previewInspect: (input: unknown) => bridge.__brInspect(input),
+      onPreviewInspect: (listener: Listener) => {
+        state.inspected.add(listener)
+        return () => state.inspected.delete(listener)
       },
       onZoomFactorChanged: () => () => undefined,
       openLink: (url: string) => {
@@ -336,12 +366,20 @@ export async function installPreload(page: Page, desktop: Desktop) {
   return {
     enable: async () => {
       // Events from before now belong to earlier tests' browsers.
-      const seen = [(await desktop.events()).length, (await desktop.activity()).length]
+      const seen = [
+        (await desktop.events()).length,
+        (await desktop.activity()).length,
+        (await desktop.inspected()).length,
+      ]
       await page.evaluate((count) => {
-        const state = (window as unknown as { __brDesktop: { on: boolean; seen: number; seenActivity: number } })
-          .__brDesktop
+        const state = (
+          window as unknown as {
+            __brDesktop: { on: boolean; seen: number; seenActivity: number; seenInspected: number }
+          }
+        ).__brDesktop
         state.seen = count[0]
         state.seenActivity = count[1]
+        state.seenInspected = count[2]
         state.on = true
       }, seen)
     },
@@ -686,12 +724,16 @@ export async function serve(
   port: number,
   host: string,
   answer: (path: string, agent: string) => string,
+  status: (path: string) => number = () => 200,
 ) {
   const hits: { path: string; agent: string }[] = []
   const server = createServer((request, response) => {
     const agent = String(request.headers["user-agent"] ?? "")
     hits.push({ path: request.url ?? "/", agent })
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8", "access-control-allow-origin": "*" })
+    response.writeHead(status(request.url ?? "/"), {
+      "content-type": "text/html; charset=utf-8",
+      "access-control-allow-origin": "*",
+    })
     response.end(answer(request.url ?? "/", agent))
   })
   await listen(server, port, host)
