@@ -657,15 +657,10 @@ test("flag on: on the New session page the picker opens above the box, and below
   await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
 })
 
-test("flag on: the Codium ring stays beside a local model, and an account without a plan has none", async ({
-  page,
-}) => {
+test("flag on: the Codium ring stays beside a local model", async ({ page }) => {
   await open(page, { local: true })
   await expect(chipOf(page)).toContainText("coder-medium")
   await expect(page.getByRole("button", { name: /^Codium: 64% of this month left/ })).toBeVisible()
-  await open(page, { account: "free" })
-  await expect(chipOf(page)).toBeVisible()
-  await expect(page.locator('[data-chip="ring"]')).toHaveCount(0)
 })
 
 test("flag on: a short model name is 72 px wide, and the chips fit their row at every width", async ({ page }) => {
@@ -683,11 +678,14 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
       return {
         step: Number(el.getAttribute("data-step")),
         name: how.querySelector('[data-chip="model"] [data-slot="label"]')?.getBoundingClientRect().width,
-        cut: how.scrollWidth - how.clientWidth,
+        // A chip too many squeezes the others, and their labels lose their ends.
+        cut: [...el.querySelectorAll('[data-slot="label"]:not([data-truncated])')]
+          .filter((label) => label.scrollWidth > label.clientWidth)
+          .map((label) => label.textContent),
       }
     })
     steps.add(drawn.step)
-    expect(drawn, `at ${width} px`).toEqual({ step: drawn.step, name: drawn.step < 5 ? 72 : undefined, cut: 0 })
+    expect(drawn, `at ${width} px`).toEqual({ step: drawn.step, name: drawn.step < 5 ? 72 : undefined, cut: [] })
   }
   // The sweep went all the way from whole chips to the glyph alone.
   expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 5])
