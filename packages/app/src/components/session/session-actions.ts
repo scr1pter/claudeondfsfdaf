@@ -22,7 +22,13 @@ import { isInternalSession } from "@/utils/internal-sessions"
 import { legacySessionHref, requireServerKey, sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
 import { DialogDeleteSession, DialogRenameSession, type DeleteSessionResult } from "./session-action-dialogs"
-import { sessionAfterRemoval, sessionTreeIDs, transcriptView, type TranscriptView } from "./session-actions-model"
+import {
+  archivedTreeIDs,
+  sessionAfterRemoval,
+  sessionTreeIDs,
+  transcriptView,
+  type TranscriptView,
+} from "./session-actions-model"
 
 export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
   const navigate = useNavigate()
@@ -151,8 +157,15 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
         return false
       })
     if (!done) return false
+    const data = sync().data
     navigateAfterRemoval(sessionID, session.parentID, nextSession?.id)
-    dropFromList(sessionTreeIDs(sync().data.session, sessionID))
+    dropFromList(
+      archivedTreeIDs(
+        data.session,
+        sessionID,
+        (id) => data.session_working(id) || !!data.permission[id]?.length || !!data.question[id]?.length,
+      ),
+    )
     return true
   }
 

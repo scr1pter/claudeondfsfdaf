@@ -138,8 +138,9 @@ test("a slow answer to an older question never replaces the newer one", async ({
   await page.keyboard.press("Meta+k")
   await expect(field(page)).toBeFocused()
   const late = page.waitForResponse((response) => /\/find\/file\?.*query=m(&|$)/.test(response.url()))
+  const asked = page.waitForRequest((request) => /\/find\/file\?.*query=m(&|$)/.test(request.url()))
   await page.keyboard.type("m")
-  await page.waitForRequest((request) => /\/find\/file\?.*query=m(&|$)/.test(request.url()))
+  await asked
   await page.keyboard.type("odels")
   // The second one only the newer answer has.
   const files = group(page, "Files").getByRole("option")

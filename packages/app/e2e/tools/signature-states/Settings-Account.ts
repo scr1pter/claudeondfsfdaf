@@ -38,6 +38,7 @@ const states: BoardStates = {
     codium: "plan",
     founding: "false",
     delete: "false",
+    organization: "none",
   },
   base: {
     ...open,
@@ -71,6 +72,8 @@ const states: BoardStates = {
         storage: { "vector.signature.tweaks.v1": JSON.stringify({ founding: true }) },
       },
     },
+    // The page as the board draws it for an account in no organization: the Organization part is not there.
+    organization: { none: {} },
     delete: { true: click(`[data-part="delete"] [aria-expanded]`) },
   },
 }

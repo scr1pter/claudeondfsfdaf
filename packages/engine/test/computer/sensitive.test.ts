@@ -513,6 +513,29 @@ describe("computer sensitive steps", () => {
     expect(ComputerCredential.secret("Budget is 1234; order 42")).toBe(false)
   })
 
+  test("on a screen an ID's label is not an ID, and an ID still is", () => {
+    for (const label of [
+      "Passport number",
+      "Passport renewal",
+      "Passport photos 2026 - Google Chrome",
+      "Tax ID number",
+      "Social Security benefits",
+      "National ID number (required)",
+    ])
+      expect([label, ComputerCredential.shown(label)]).toEqual([label, false])
+    for (const id of [
+      "Passport X1234567",
+      "Passport number is X1234567",
+      "Tax ID: ABCDE1234F",
+      "National ID QQ 12 34 56 C",
+      "123-45-6789",
+      "4111 1111 1111 1111",
+    ])
+      expect([id, ComputerCredential.shown(id)]).toEqual([id, true])
+    // Before typing, nothing became looser.
+    expect(ComputerCredential.secret("Passport renewal")).toBe(true)
+  })
+
   const rows: {
     name: string
     step: ComputerSensitive.Step

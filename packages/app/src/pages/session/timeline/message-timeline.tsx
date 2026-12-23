@@ -1029,11 +1029,8 @@ export function MessageTimeline(props: {
             <div data-slot="session-turn-message-container" class="w-full px-4 md:px-5">
               <div
                 data-slot="session-turn-assistant-content"
-                // Signature: what the computer does now, and its pictures, stay readable while the turn works.
-                aria-hidden={
-                  workingTurn(assistantPartRow().userMessageID) &&
-                  !(vxs() && assistantPartRow().group.type === "computer")
-                }
+                // Signature: a reply stays readable while the turn works.
+                aria-hidden={!vxs() && workingTurn(assistantPartRow().userMessageID)}
               >
                 {renderAssistantPartGroup(assistantPartRow, onSizeChange)}
               </div>

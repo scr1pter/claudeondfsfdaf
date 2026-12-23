@@ -372,7 +372,9 @@ html[data-shell="signature"] .vxs-tasks-card:is([data-finished], [data-interrupt
   padding: 4px;
 }
 /* Links inside a 16 px line and the 22 px command buttons keep their look and take presses from 24 px. */
-html[data-shell="signature"] [data-vxs-tasks] :is(.vxs-tasks-card-toggle, .vxs-tasks-computer-jobs, [data-part="attention"]),
+html[data-shell="signature"]
+  [data-vxs-tasks]
+  :is(.vxs-tasks-card-toggle, .vxs-tasks-computer-jobs, [data-part="attention"]),
 html[data-shell="signature"] [data-vxs-tasks] .vxs-tasks-command button {
   position: relative;
 }
@@ -534,7 +536,8 @@ html[data-shell="signature"] .vxs-tasks-question > div {
   gap: 6px;
   margin-top: 8px;
 }
-html[data-shell="signature"] .vxs-tasks-question [data-component="vxs-button"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] .vxs-tasks-question [data-component="vxs-button"][data-component] {
   max-width: 100%;
   height: auto;
   min-height: 24px;

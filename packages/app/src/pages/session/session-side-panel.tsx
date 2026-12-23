@@ -142,6 +142,7 @@ import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
 import { useSignature } from "@/signature/flag"
+import { AFTER_CLOSE, handFocus } from "@/signature/frame/hand-focus"
 import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
 import type { CodeEditorView } from "@/signature/screens/session-tools/view"
 import { panels } from "@/signature/registry/load.glob"
@@ -4676,6 +4677,7 @@ export function SessionSidePanel(props: {
     const reader = document.querySelector('#review-panel [data-component="session-review-v2"][data-view="file"]')
     if (reader && (target === document.body || (target instanceof Node && reader.contains(target)))) return
     event.preventDefault()
+    if (signature()) return handFocus(closePanel, AFTER_CLOSE)
     closePanel()
   }
 

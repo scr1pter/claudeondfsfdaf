@@ -122,10 +122,23 @@ function watch(window: BrowserWindow) {
   })
 }
 
+const CARD_RELOADS = 3
+const CARD_CRASHES_WITHIN = 60_000
+
 function addCard(window: BrowserWindow, route: string) {
   const view = new WebContentsView({ webPreferences: SURFACE_PREFERENCES })
   const card = { view, route }
   loadSurface(view.webContents, "chat", route)
+  // A crashed page is a blank card over the user's page. It loads again, and one that keeps crashing goes away.
+  const crashes = { at: [] as number[] }
+  view.webContents.on("render-process-gone", (_event, details) => {
+    if (details.reason === "clean-exit" || cards.get(window) !== card) return
+    crashes.at = [...crashes.at.filter((at) => Date.now() - at < CARD_CRASHES_WITHIN), Date.now()]
+    if (crashes.at.length <= CARD_RELOADS) return view.webContents.reload()
+    dropCard(window)
+    // As when the browser's own window closes: the page stands beside the chat again, where there is one.
+    window.webContents.send("browser-window", { contextId: route.split("/").at(-1), open: false })
+  })
   window.contentView.addChildView(view)
   view.setVisible(!covered.has(window))
   watch(window)
@@ -157,7 +170,7 @@ export async function placeStepPill(event: IpcMainInvokeEvent, pill?: BrowserSte
   view.setBounds(scaledBounds(event.sender, pill.bounds))
   const shown = JSON.stringify({ tone: String(pill.tone), step: String(pill.step), text: String(pill.text) })
   await view.webContents.executeJavaScript(
-    `{ const s = ${shown}, d = document.querySelector("div"); d.dataset.tone = s.tone; d.children[1].textContent = s.step; d.children[1].hidden = !s.step; d.children[2].textContent = s.text }`,
+    `{ const s = ${shown}, d = document.querySelector("div"); d.dataset.tone = s.tone; d.setAttribute("aria-live", s.tone === "driving" ? "off" : "polite"); d.children[1].textContent = s.step; d.children[1].hidden = !s.step; d.children[2].textContent = s.text }`,
   )
 }
 
@@ -183,6 +196,14 @@ function dropPill(window: BrowserWindow) {
   pills.delete(window)
   if (!window.isDestroyed()) window.contentView.removeChildView(view)
   if (!view.webContents.isDestroyed()) view.webContents.close()
+}
+
+/** The chat cards, as windows: what every window is told, a card's page must hear too, and it is none of its own. */
+export function getChatCards() {
+  return [...cards.values()].map((card) => ({
+    isDestroyed: () => card.view.webContents.isDestroyed(),
+    webContents: card.view.webContents,
+  }))
 }
 
 function isChatCard(contents: WebContents) {
