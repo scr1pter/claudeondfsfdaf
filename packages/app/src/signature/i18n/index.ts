@@ -11,6 +11,8 @@ import { research } from "./research"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { commands } from "./commands"
+import { walkthrough } from "./walkthrough"
+import { models } from "./models"
 import { settings } from "./settings"
 import { settingsGeneral } from "./settings-general"
 import { browser } from "./browser"
@@ -23,6 +25,8 @@ import { settingsEverywhere } from "./settings-everywhere"
 import { settingsReview } from "./settings-review"
 import { tasks } from "./tasks"
 import { hands } from "./hands"
+import { workflowReview } from "./workflow-review"
+import { workflowRuns } from "./workflow-runs"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
 import { settingsAbout } from "./settings-about"
@@ -30,6 +34,7 @@ import { settingsAccessibility } from "./settings-accessibility"
 import { settingsNotifications } from "./settings-notifications"
 import { settingsRoadmap } from "./settings-roadmap"
 import { settingsShortcuts } from "./settings-shortcuts"
+import { settingsModels } from "./settings-models"
 
 export const signature = {
   ...frame,
@@ -42,6 +47,8 @@ export const signature = {
   ...cloud,
   ...automations,
   ...editor,
+  ...walkthrough,
+  ...models,
   ...settings,
   ...settingsGeneral,
   ...browser,
@@ -54,6 +61,8 @@ export const signature = {
   ...settingsReview,
   ...tasks,
   ...hands,
+  ...workflowReview,
+  ...workflowRuns,
   ...palette,
   ...research,
   ...newSession,
@@ -63,6 +72,7 @@ export const signature = {
   ...settingsNotifications,
   ...settingsRoadmap,
   ...settingsShortcuts,
+  ...settingsModels,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

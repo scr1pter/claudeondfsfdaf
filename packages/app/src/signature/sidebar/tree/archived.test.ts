@@ -147,6 +147,14 @@ describe("a session.updated event", () => {
     expect(mergeUpdate({}, session("a"), true).a?.id).toBe("a")
   })
 
+  test("the session is kept as a copy: the session store writes later events into the event's own object", () => {
+    const info = session("a", { archived: 5 })
+    const { a } = mergeUpdate({}, info)
+    expect(a).toEqual(info)
+    info.time.archived = undefined
+    expect(a?.time.archived).toBe(5)
+  })
+
   test("the app's own list has the rest: other sessions, helpers and children are left out", () => {
     expect(mergeUpdate({}, session("a"))).toEqual({})
     expect(mergeUpdate({}, session("a", { archived: 5, parentID: "b" }))).toEqual({})

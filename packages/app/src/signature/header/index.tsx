@@ -7,6 +7,7 @@ import { createEffect, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useFrameContext } from "../frame/frame-context"
 import { headerPaddingLeft } from "../frame/sidebar-store"
+import { WalkthroughAutoStart } from "../screens/walkthrough/auto-start"
 import { LivePill } from "./live-popover"
 import { SessionTitle, SessionTools } from "./row1"
 
@@ -84,6 +85,7 @@ export function SignatureHeader(props: SignatureHeaderProps) {
       <LivePill anchor={() => ref} />
       <Show when={props.kind === "session"}>
         <SessionTools />
+        <WalkthroughAutoStart />
       </Show>
       {props.children}
     </header>

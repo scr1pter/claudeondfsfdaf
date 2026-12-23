@@ -209,11 +209,15 @@ html[data-shell="signature"] [data-u37="name"] > span:first-child {
   font-weight: 500;
 }
 
-html[data-shell="signature"] [data-u37="card"] [data-vxs-settings="card-row"]:has([data-u37="popular"]) > [data-part="glyph"] {
+html[data-shell="signature"]
+  [data-u37="card"]
+  [data-vxs-settings="card-row"]:has([data-u37="popular"])
+  > [data-part="glyph"] {
   opacity: 0.7;
 }
 
-html[data-shell="signature"] [data-u37="card"] [data-component="vxs-button"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-u37="card"][data-u37] [data-component="vxs-button"] {
   border-radius: 7px;
 }
 

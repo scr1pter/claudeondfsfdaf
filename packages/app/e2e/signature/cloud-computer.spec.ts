@@ -250,7 +250,8 @@ test("a lost view is tried three more times, then the person decides", async ({ 
 test("the view hides under a menu and a dialog, and only while they are there", async ({ page }) => {
   await open(page)
   await watch(page)
-  // A menu that does not reach the screen leaves it.
+  // A menu that does not reach the screen leaves it. A tall window centres the screen well below the menu's last row.
+  await page.setViewportSize({ width: 1520, height: 1100 })
   await page.locator('#review-panel [data-vxs-part="panel-add"] button').click()
   const menu = page.locator("[data-vxs-panels-menu]")
   await expect(menu).toBeVisible()
@@ -387,7 +388,7 @@ test("a job started from this chat can open beside it", async ({ page }) => {
   await open(page, { runs: [] })
   await expect(bar(page)).toHaveCount(0)
   await page.locator('[data-chip="host"]').click()
-  await page.getByRole("menuitem", { name: "Move to Cloud computer…" }).click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
   await page.getByRole("dialog").getByRole("textbox").first().fill("Run the packaging dry run")
   await page
     .getByRole("dialog")

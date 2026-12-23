@@ -1,4 +1,4 @@
-import type { PermissionRequest, Session } from "@vectordevai/sdk/v2/client"
+import type { PermissionRequest, QuestionRequest, Session } from "@vectordevai/sdk/v2/client"
 import { cmp } from "./utils"
 import { SESSION_RECENT_LIMIT, SESSION_RECENT_WINDOW } from "./types"
 
@@ -32,7 +32,12 @@ export function takeRecentSessions(sessions: Session[], limit: number, cutoff: n
 
 export function trimSessions(
   input: Session[],
-  options: { limit: number; permission: Record<string, PermissionRequest[]>; now?: number },
+  options: {
+    limit: number
+    permission: Record<string, PermissionRequest[]>
+    question: Record<string, QuestionRequest[]>
+    now?: number
+  },
 ) {
   const limit = Math.max(0, options.limit)
   const cutoff = (options.now ?? Date.now()) - SESSION_RECENT_WINDOW
@@ -47,11 +52,21 @@ export function trimSessions(
   const recent = takeRecentSessions(roots.slice(limit), SESSION_RECENT_LIMIT, cutoff)
   const keepRoots = [...base, ...recent]
   const keepRootIds = new Set(keepRoots.map((s) => s.id))
-  const keepChildren = children.filter((s) => {
-    if (s.parentID && keepRootIds.has(s.parentID)) return true
-    const perms = options.permission[s.id] ?? []
-    if (perms.length > 0) return true
-    return sessionUpdatedAt(s) > cutoff
-  })
+  // The chat finds a helper's request by walking down the list, so the helpers above one that is kept stay with it.
+  const parents = new Map(children.map((s) => [s.id, s.parentID]))
+  const kept = new Set<string>()
+  const keep = (id: string | undefined): void => {
+    if (!id || kept.has(id) || !parents.has(id)) return
+    kept.add(id)
+    keep(parents.get(id))
+  }
+  children
+    .filter((s) => {
+      if (s.parentID && keepRootIds.has(s.parentID)) return true
+      if (options.permission[s.id]?.length || options.question[s.id]?.length) return true
+      return sessionUpdatedAt(s) > cutoff
+    })
+    .forEach((s) => keep(s.id))
+  const keepChildren = children.filter((s) => kept.has(s.id))
   return [...keepRoots, ...keepChildren].sort((a, b) => cmp(a.id, b.id))
 }
