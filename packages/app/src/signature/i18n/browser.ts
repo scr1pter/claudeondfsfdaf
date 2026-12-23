@@ -8,7 +8,6 @@ export const browser = {
   "vxs.browser.tab.using": "{{title}} · Vector is using this tab",
   "vxs.browser.more": "More",
   "vxs.browser.options": "Browser options",
-  "vxs.browser.window": "Open in a window",
   "vxs.browser.expand": "Expand to full view",
   "vxs.browser.close": "Close browser",
   "vxs.browser.controls": "Browser controls",

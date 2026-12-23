@@ -46,12 +46,6 @@ export const MoreGlyph = () => (
     <circle cx="18" cy="12" r="1.5" />
   </svg>
 )
-export const WindowGlyph = () => (
-  <Line>
-    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
-    <rect x="12" y="11.5" width="5.5" height="4.5" rx="1" fill="currentColor" stroke="none" />
-  </Line>
-)
 export const ExpandGlyph = () => (
   <Line>
     <path d="M14 4.5h5.5V10M10 19.5H4.5V14M19.5 4.5l-6 6M4.5 19.5l6-6" />

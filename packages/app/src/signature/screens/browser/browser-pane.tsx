@@ -28,7 +28,6 @@ import {
   ReloadGlyph,
   ServersGlyph,
   SpinGlyph,
-  WindowGlyph,
 } from "./glyphs"
 import { INSPECT_VIEW_AVAILABLE } from "./inspect-view"
 import { RUN_VIEW_AVAILABLE } from "./run-view"
@@ -231,10 +230,6 @@ function TabRow(props: { browser: BrowserController; onClose(): void }) {
           </VxsMenuTrigger>
           <MoreMenu browser={props.browser} />
         </VxsMenu>
-        {/* The desktop has no second window for the page yet. */}
-        <Tool slot="window" label={t("vxs.browser.window")} off>
-          <WindowGlyph />
-        </Tool>
         <Tool label={t("vxs.browser.expand")} off={!RUN_VIEW_AVAILABLE}>
           <ExpandGlyph />
         </Tool>
@@ -374,7 +369,7 @@ function ControlRow(props: { browser: BrowserController }) {
       <Show when={line()}>
         <RunControls browser={props.browser} />
       </Show>
-      <Tool label={t("vxs.browser.pick")} title={`${t("vxs.browser.pick")}  ⌥⌘P`} disabled={none()} off={!INSPECT_VIEW_AVAILABLE}>
+      <Tool label={t("vxs.browser.pick")} disabled={none()} off={!INSPECT_VIEW_AVAILABLE}>
         <PickGlyph />
       </Tool>
     </div>
