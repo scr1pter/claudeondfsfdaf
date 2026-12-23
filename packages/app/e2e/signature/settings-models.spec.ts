@@ -282,15 +282,18 @@ test("Providers & keys opens its page", async ({ page }) => {
   await expect(page.locator('[data-vxs-settings="content"] h1')).toHaveText("Providers")
 })
 
-test("Check is offered only for a model on a server someone hosts", async ({ page }) => {
+test("Check beside a cloud model says why it cannot be checked, and sends nothing", async ({ page }) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/local/check") asked.push(request.url())
+  })
   await open(page)
   await expect(chip(page, "Vectorscope")).toHaveAccessibleName("Vectorscope model: Codium Auto")
-  await expect(button(page, "Check the Vectorscope model")).toHaveCount(0)
-  await chip(page, "Vectorscope").click()
-  await menu(page)
-    .getByRole("button", { name: /coder-small/ })
-    .click()
-  await expect(button(page, "Check the Vectorscope model")).toBeVisible()
+  await button(page, "Check the Vectorscope model").click()
+  await expect(view(page).locator('[data-role="review"] [data-part="found"]')).toHaveText(
+    "Vector can check only a model on a server you or someone hosts.",
+  )
+  expect(asked).toEqual([])
 })
 
 test("while VectorScope runs reviews itself, the row says which reviews it is about and what the service uses", async ({

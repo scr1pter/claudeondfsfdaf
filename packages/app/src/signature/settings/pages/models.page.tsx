@@ -971,6 +971,10 @@ function JobsSection(props: { lists: Lists; reader: LocalStatusReader }) {
     const client = props.reader.client()
     const model = roles()[role.id]
     if (!client || !model || !role.check) return
+    const item = props.lists.all().find((entry) => refOf(entry) === model)
+    // The engine refuses every model without a server of its own, so say that here and send nothing.
+    if (item && !props.lists.server(item))
+      return setChecks(role.id, { result: undefined, error: ctx.t("vxs.settings.models.jobs.cloud") })
     const run = begin(role.id)
     setChecks(role.id, { running: true, result: undefined, error: undefined })
     const result = await client.local
@@ -1012,8 +1016,7 @@ function JobsSection(props: { lists: Lists; reader: LocalStatusReader }) {
           const current = () => roles()[role.id]
           const item = createMemo(() => props.lists.all().find((entry) => refOf(entry) === current()))
           const off = () => props.lists.refusedRef(current())
-          // The engine checks only models on a server someone hosts, and refuses every cloud model.
-          const checkable = () => !!role.check && !!item() && !!props.lists.server(item()!) && !off()
+          const checkable = () => !!role.check && !!item() && !off()
           const locked = () => {
             const policy = props.reader.status()?.policy
             return !!policy && roleLocked(role.id, policy)

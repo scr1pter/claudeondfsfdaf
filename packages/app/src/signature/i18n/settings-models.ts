@@ -76,6 +76,7 @@ export const settingsModels = {
   "vxs.settings.models.jobs.check.title":
     "Runs the role's real tools against the model: two or three requests to its server",
   "vxs.settings.models.jobs.checking": "Checking…",
+  "vxs.settings.models.jobs.cloud": "Vector can check only a model on a server you or someone hosts.",
   "vxs.settings.models.jobs.unchecked": "Vector did not check the model.",
   "vxs.settings.models.jobs.anyway": "Load it anyway",
   "vxs.settings.models.jobs.anyway.title":
