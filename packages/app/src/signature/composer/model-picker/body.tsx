@@ -311,7 +311,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"
     // After a press on a caption the list has the focus. A letter typed there goes to the search, not to the message
     // box, where the chat page sends it. A button keeps its keys.
-    if (!typing && event.key.length === 1 && !(event.target instanceof HTMLButtonElement)) {
+    const text = event.key.length === 1 || event.key === "Backspace"
+    if (!typing && text && !(event.target instanceof HTMLButtonElement)) {
       event.stopPropagation()
       refs.search?.focus()
       return
@@ -341,8 +342,8 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     setNav("pointer")
     setPicked(key)
   }
-  // Enter only takes a highlighted row: off the rows that is the first match of a search, or none. A row the arrow keys
-  // reached stays.
+  // Enter never takes a row the pointer has left: it is the first match of a search again, or the current model. A row
+  // the arrow keys reached stays.
   const onMouseLeave = () => {
     if (nav() !== "pointer") return
     setNav(searching() && document.activeElement === refs.search ? "key" : "rest")
