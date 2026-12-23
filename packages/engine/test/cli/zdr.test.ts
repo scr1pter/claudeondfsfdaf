@@ -210,7 +210,9 @@ describe("vector zdr", () => {
         vector.expectExit(yield* vector.run("hello", { env }), 0)
         const refused = yield* vector.run("hello", { env, model: "acme/coder" })
         expect(refused.exitCode).not.toBe(0)
-        expect(refused.stderr).toContain("Vector has no record that your agreement with Acme covers zero data retention")
+        expect(refused.stderr).toContain(
+          "Vector has no record that your agreement with Acme covers zero data retention",
+        )
 
         const log = yield* vector.spawn(["zdr", "log", "--json"])
         vector.expectExit(log, 0)

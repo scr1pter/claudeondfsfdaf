@@ -25,8 +25,9 @@ import { desktopLocalFolders, resolveDesktopLocal } from "./local-policy"
 //   and when they differ it uses the stricter of the two and says so; a change applies to Chromium at once where it
 //   can (WebRTC, spellcheck dictionaries, the agent browser's peer connections and WebTransport), and DNS prefetching
 //   and QUIC, which only a start sets, say a restart is needed; and it sends what its own windows and requests did to
-//   the engine's network log (POST /local/egress/report), so "What Vector sent" lists the desktop's requests too, also while only zero data retention is on, which this
-//   process reads from its own folders as the engine does (local-policy.ts);
+//   the engine's network log (POST /local/egress/report), so "What Vector sent" lists the desktop's requests too,
+//   also while only zero data retention is on, which this process reads from its own folders as the engine does
+//   (local-policy.ts);
 // - on the first run, with no company policy and no model connected, the requests Vector makes for itself at start
 //   (the usage check-in, the update check, the dictation model's pre-warm, release notes, and in the engine the model
 //   catalog's refresh, the free models and plans catalogs and the provider policy) wait until the person has chosen

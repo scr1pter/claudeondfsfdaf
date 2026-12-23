@@ -213,8 +213,8 @@ function declaredMcp(mcp: ConfigMCPV1.Info, configured: unknown, onDisk: Record<
 }
 
 // A remote MCP server's requests, labelled so Vector Local decides and logs each one (mcp-remote), and zero data
-// retention lists it. With Vector Local off they go out as they are. While zero data retention is on with the web off, none goes out: each is checked here
-// too, for a server connected before that changed.
+// retention lists it. With Vector Local off they go out as they are. While zero data retention is on with the web off,
+// none goes out: each is checked here too, for a server connected before that changed.
 function remoteFetch(name: string) {
   return (input: string | URL, init?: RequestInit) => {
     if (ZdrState.webOff()) {

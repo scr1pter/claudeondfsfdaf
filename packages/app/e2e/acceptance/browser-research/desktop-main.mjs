@@ -6,9 +6,9 @@
 // Printed once it is ready: {"ready":true,"bridge":{"url","token"},"control":"http://127.0.0.1:<port>"}. The control
 // server takes the Preview's own commands (POST /preview, as the window's IPC sends them), returns the page events the
 // window received since an index (GET /events?since=N), the agent browsers' activity it was told of (GET
-// /activity?since=N), and quits (POST /quit). For Preview's own tools it takes their commands (POST /inspect) and returns
-// what the window was told (GET /inspected?since=N). POST /input gives the page in the Preview pointer and key input as
-// the user's own, and POST /page runs a script in it and returns the value.
+// /activity?since=N), and quits (POST /quit). For Preview's own tools it takes their commands (POST /inspect) and
+// returns what the window was told (GET /inspected?since=N). POST /input gives the page in the Preview pointer and key
+// input as the user's own, and POST /page runs a script in it and returns the value.
 import { app, BrowserWindow } from "electron"
 import { createServer } from "node:http"
 import path from "node:path"
