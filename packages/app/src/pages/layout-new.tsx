@@ -3728,8 +3728,13 @@ export default function NewLayout(props: ParentProps) {
         dialog.show(() => (
           <x.DialogSettings
             section={isSettingsTab(tab) ? tab : undefined}
-            repositoryPath={activeWorkspaceScope().sourcePath}
-            sessionDirectory={options?.sessionDirectory === false ? undefined : activeSessionDirectory()}
+            // Over the Settings place the address names no session; the one it covers is still the one these pages act on.
+            repositoryPath={onPlace() ? taskRepository() : activeWorkspaceScope().sourcePath}
+            sessionDirectory={
+              options?.sessionDirectory === false
+                ? undefined
+                : activeSessionDirectory() || coveredDirectory() || undefined
+            }
           />
         ))
       })

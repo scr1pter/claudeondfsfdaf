@@ -12,7 +12,7 @@ import scenario, {
   researcherID,
   type ResearchOptions,
 } from "../tools/signature-scenarios/research"
-import { openEditor, withReadme } from "./editor"
+import { editorBox, openEditor, withReadme } from "./editor"
 import { seedSignature } from "./flag"
 
 type Sent = { path: string; body: unknown }
@@ -244,7 +244,8 @@ test.describe("the plan", () => {
   test("the code editor's message box answers the plan, and queues what the plan cannot carry", async ({ page }) => {
     const sent = await open(page, { phase: "plan" })
     await expect(plan(page)).toBeVisible()
-    const editor = (await openEditor(page)).locator('[data-component="prompt-input"]')
+    await openEditor(page)
+    const editor = editorBox(page)
     const long = "Cover renewals as well. ".repeat(100).trim()
     await editor.fill(long)
     await editor.press("Enter")

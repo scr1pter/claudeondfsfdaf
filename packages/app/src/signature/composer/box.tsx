@@ -48,7 +48,7 @@ export function SignatureComposerBox(props: {
   /** The turn is running with helpers live: the menu that chooses what Stop stops. */
   stop?: { helpers: number; onStop: (scope: StopScope) => void }
   /** `tip` replaces the hover line while the message still needs something: "Choose a repository to send". */
-  send: { kind: SendKind; disabled: boolean; tabIndex?: number; tip?: string }
+  send: { kind: SendKind; disabled: boolean; busy?: boolean; tabIndex?: number; tip?: string }
 }) {
   const language = useLanguage()
   const sendLabel = () => {
@@ -116,6 +116,7 @@ export function SignatureComposerBox(props: {
             data-component="vxs-send"
             data-kind={props.send.kind}
             disabled={props.send.disabled}
+            aria-busy={props.send.busy || undefined}
             tabIndex={props.send.tabIndex}
             aria-label={sendLabel()}
           >
