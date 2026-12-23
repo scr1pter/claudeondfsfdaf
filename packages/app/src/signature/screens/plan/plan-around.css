@@ -1,7 +1,9 @@
 /* Around the Plan pane (U44): the plan above the composer, a step's comment in the composer box, and the plan's rows
    in the conversation. The pane itself is plan.css. */
 
-html[data-shell="signature"] [data-vxs-plan] {
+/* The old component sheets set geometricPrecision on every element, which draws 13 px text a pixel high. */
+html[data-shell="signature"] [data-vxs-plan],
+html[data-shell="signature"] [data-vxs-plan] * {
   text-rendering: auto;
 }
 
@@ -57,10 +59,16 @@ html[data-shell="signature"] [data-vxs-plan="dock"] [data-slot="done"] {
 
 html[data-shell="signature"] [data-vxs-plan="dock"] [data-component="vxs-button"] {
   flex: none;
+  border-radius: 7px;
 }
 
 html[data-shell="signature"] [data-vxs-plan="dock"] [data-component="vxs-button"][data-kind="ghost"] {
   padding: 0 8px;
+}
+
+/* The running dock's small button keeps the 12 px words of the big one. */
+html[data-shell="signature"] [data-vxs-plan="dock"] [data-component="vxs-button"][data-size="20"] {
+  font: 500 12px/16px var(--vxs-font-ui);
 }
 
 /* ---- A step's comment in the composer box ---- */

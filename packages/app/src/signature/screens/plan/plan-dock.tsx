@@ -50,7 +50,8 @@ export function PlanDock(props: {
   // Plan mode is forgotten when a session is left. Coming back to a plan that waits turns it on again, once per visit.
   const visited = { session: undefined as string | undefined }
   createEffect(() => {
-    if (!props.sessionID || plan.loading() || visited.session === props.sessionID) return
+    // Empty may only mean that the session's status is not here yet, so it does not count as the visit.
+    if (!props.sessionID || view().state === "empty" || visited.session === props.sessionID) return
     visited.session = props.sessionID
     if (view().state === "ready" || view().state === "drafting") planMode.setEnabled(true)
   })
