@@ -4,9 +4,9 @@ This is the only plan. If another file disagrees with it, this one wins. Updated
 
 ## 1. The goal
 
-Vector gets a new look and five new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
+Vector gets a new look and six new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
 
-**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 60 units before the release; On-call and the iOS Simulator come after it.
+**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 61 units before the release; On-call and the iOS Simulator come after it.
 
 ## 2. See the designs
 
@@ -26,14 +26,14 @@ Vector gets a new look and five new features, and **ships by January 1, 2027**. 
 
 Builder A's 51 units are about 37 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
 
-**If we run late, cut in this order:** the live cloud screen inside the pane (second half of U49); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
+**If we run late, cut in this order:** importing sign-ins (U58); the live cloud screen inside the pane (second half of U49); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
 ## 4. Who builds what
 
 | Builder | Account | Takes |
 |---|---|---|
 | **A** | Claude (2) | **The whole redesign: every board, copied into the app and working.** All of Settings, the editor, every pane, dialog, menu and button. **It also builds the Plan and Artifacts features completely,** with everything behind them |
-| **Lead** | Claude (1) | What has no board: bringing in `main`, the browser tests, the frame check, the final check |
+| **Lead** | Claude (1) | What has no board: bringing in `main`, importing sign-ins from Chrome, the browser tests, the frame check, the final check |
 
 The two Codex accounts are a reserve. They build nothing unless the owner says so.
 
@@ -60,6 +60,7 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 | **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
 | **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
+| **U58** | Import sign-ins from Chrome into Vector's browser, on a Mac ([details](build/features/import-signins.md)) | no board: unit tests with a made-up cookie file | now for steps 1 to 3; U37B and U20 for the rest | L |
 
 The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
@@ -174,6 +175,7 @@ Each has one file with its states, data, safety rules and tests. Read it before 
 | [Artifacts](build/features/artifacts.md) | One pane with everything Vector made that you can look at: pages, documents, diagrams, reports, screenshots. | Nothing extra |
 | [Walkthrough](build/features/walkthrough.md) | A 30-second tour of four places after the first reply. | Nothing extra |
 | [Cloud computer](build/features/cloud-computer.md) | Watch Vector work on the cloud computer beside the chat, take over, give it back. | A plan with a cloud computer |
+| [Import sign-ins](build/features/import-signins.md) | Bring your sign-ins from Chrome into Vector's browser, for the sites you pick. | A Mac with Chrome |
 
 **Build the "/" menu first** (U43A step 1): each command appears by itself once its feature is merged.
 
