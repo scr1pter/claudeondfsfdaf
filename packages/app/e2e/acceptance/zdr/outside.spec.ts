@@ -1,17 +1,6 @@
-import { readdir, rm } from "node:fs/promises"
-import path from "node:path"
 import type { Page, Route } from "@playwright/test"
-import {
-  composer,
-  expect,
-  harness,
-  newSession,
-  openProject,
-  restartEngine,
-  sendPrompt,
-  test,
-  waitForReply,
-} from "../helpers"
+import { composer, expect, harness, newSession, openProject, sendPrompt, test, waitForReply } from "../helpers"
+import { forgetZdr, setZdr } from "./support"
 
 // What the app itself would send to a service no agreement covers, under zero data retention: a question for the help
 // assistant, which goes to vectordev.ai, and speech, which the browser version hands to the browser's own recognition.
@@ -33,18 +22,7 @@ test.afterEach(async () => {
   await setZdr(false)
 })
 
-// The confirmed copy outlives an engine restart (zdr.spec.ts says why it is removed).
-test.afterAll(async () => {
-  for (const folder of ["xdg/state/vector", "xdg/data/vector"].map((name) => path.join(harness().root, name))) {
-    const files = await readdir(folder).catch(() => [])
-    await Promise.all(
-      files
-        .filter((file) => file.startsWith("zdr-confirmed-"))
-        .map((file) => rm(path.join(folder, file), { force: true })),
-    )
-  }
-  await restartEngine()
-})
+test.afterAll(forgetZdr)
 
 test("the help assistant sends no question until the app knows zero data retention is off", async ({ page }) => {
   const sent = await helpService(page)
@@ -140,17 +118,6 @@ test("dictation in the browser stays off under zero data retention, and in a con
   await expect(composer(page)).toContainText("spoken words")
   expect(await listened()).toBe(1)
 })
-
-/** Turns zero data retention on or off as its owner, over the engine's own route. */
-async function setZdr(enabled: boolean) {
-  const response = await fetch(`${harness().engine}/zdr`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ enabled, confirm: true }),
-  })
-  expect(response.status, await response.clone().text()).toBe(200)
-  expect((await response.json()).enabled).toBe(enabled)
-}
 
 /** Stands in for vectordev.ai's help service, and keeps every question that reaches it. */
 async function helpService(page: Page) {
