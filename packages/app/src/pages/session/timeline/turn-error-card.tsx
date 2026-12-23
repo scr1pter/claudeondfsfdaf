@@ -31,10 +31,14 @@ export function CodiumLimitCard(props: { month: UsedMonth; changePlan: () => voi
         <span>{language.t("vxs.codium.limit.title")}</span>
       </div>
       <div data-slot="text">
-        {language.t(props.month.ends ? "vxs.codium.limit.ends" : "vxs.codium.limit.renews", {
-          plan: props.month.plan,
-          date: props.month.date,
-        })}
+        {language.t(
+          props.month.next
+            ? "vxs.codium.limit.switches"
+            : props.month.ends
+              ? "vxs.codium.limit.ends"
+              : "vxs.codium.limit.renews",
+          { plan: props.month.plan, date: props.month.date, next: props.month.next ?? "" },
+        )}
       </div>
       <div data-slot="actions">
         <VxsButton

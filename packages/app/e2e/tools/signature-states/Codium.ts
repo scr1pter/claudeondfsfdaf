@@ -3,8 +3,8 @@
 // `jobs` over the same chat with its pane closed, `alert` and `limit` over the Warn session.
 //
 // Three things on the board are samples no service sends, so they are masked: the picture inside the computer's screen
-// (with the board's ghost pointer), the step the run is on (the app names the run's title there), and nothing else in
-// the pane. The chat's own transcript rows are outside this unit's regions.
+// (with the board's ghost pointer), the step the run is on (the app names the run's title there), and a chat row that
+// lies behind the form. The chat's own transcript rows are outside this unit's regions.
 
 import { cloudHost, liveSample } from "./More"
 import { USED_UP } from "../signature-scenarios/codium"
@@ -83,6 +83,8 @@ const states: BoardStates = {
           // The board draws no field in focus.
           { do: "click", selector: '[data-vxs-codium="morning"] [data-part="title"]' },
         ],
+        // The gate reads words that lie behind the form too. The form itself is empty here.
+        masks: [{ x: 655, y: 212, width: 135, height: 12, note: "a chat row of the board's, hidden behind the form" }],
       },
       jobs: {
         scenario: "codium",

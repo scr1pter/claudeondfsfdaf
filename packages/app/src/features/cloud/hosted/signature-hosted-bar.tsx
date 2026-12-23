@@ -186,6 +186,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
               size={24}
               kind="ghost"
               title={language.t("vxs.cloud.files.tip")}
+              onKeyDown={onePress}
               onClick={() => void actions.files(run.session.id)}
               {...waiting()}
             >
@@ -323,6 +324,7 @@ export function SignatureHostedBar(props: { computer: HostedComputer }) {
             type="button"
             data-slot="jobs"
             title={language.t("vxs.cloud.jobs.tip")}
+            onKeyDown={onePress}
             onClick={() =>
               openDoor("cloud-jobs", { computer: props.computer }, () =>
                 dialog.show(() => <DialogHostedJobs computer={props.computer} />),

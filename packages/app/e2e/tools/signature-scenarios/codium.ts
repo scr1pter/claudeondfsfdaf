@@ -19,7 +19,14 @@ export const RENEWS = Date.parse("2027-12-01T12:00:00.000Z")
 export const USED_UP = "You've used this month's Vector Codium. See plans at https://vectordev.ai/codium"
 
 type Job = { id: string; state: string; [key: string]: unknown }
-type Plan = { id: string; name: string; left: number; renewsAt: number; cancelAtPeriodEnd: boolean }
+type Plan = {
+  id: string
+  name: string
+  left: number
+  renewsAt: number
+  cancelAtPeriodEnd: boolean
+  scheduled?: { id: string; name: string; at: number }
+}
 export type CodiumOptions = CloudOptions & {
   /** The Warn session in place of the cloud computer's chat. */
   chat?: boolean
@@ -44,7 +51,9 @@ export type CodiumWindow = CloudWindow & {
     /** What opened outside the app: links, pull requests and recordings. */
     opened: { kind: string; url: string }[]
     notices: { title: string; body?: string }[]
-    /** Sets the account's plan and has every open view read it again, as the desktop's account change does. */
+    /** Sets the account's plan, which the app hears of only when it reads. */
+    plan(plan: Partial<Plan> | null): void
+    /** Sets it and has every open view read it again, as the desktop's account change does. */
     account(plan: Partial<Plan> | null): void
     reads: number
   }
@@ -103,8 +112,9 @@ function fakeCodium(options: Install) {
     opened: [],
     notices: [],
     reads: 0,
+    plan: (plan) => void (options.plan = plan && ({ ...options.plan, ...plan } as Plan)),
     account: (plan) => {
-      options.plan = plan && ({ ...options.plan, ...plan } as Plan)
+      codium.plan(plan)
       accounts.forEach((listener) => listener(signedIn))
     },
   }

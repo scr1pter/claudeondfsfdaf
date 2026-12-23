@@ -249,6 +249,8 @@ test("a lost view is tried three more times, then the person decides", async ({ 
 
 test("the view hides under a menu and a dialog, and only while they are there", async ({ page }) => {
   await open(page)
+  // Tall enough for the menu of panes to end above the screen.
+  await page.setViewportSize({ width: 1520, height: 1100 })
   await watch(page)
   // A menu that does not reach the screen leaves it.
   await page.locator('#review-panel [data-vxs-part="panel-add"] button').click()
@@ -387,7 +389,7 @@ test("a job started from this chat can open beside it", async ({ page }) => {
   await open(page, { runs: [] })
   await expect(bar(page)).toHaveCount(0)
   await page.locator('[data-chip="host"]').click()
-  await page.getByRole("menuitem", { name: "Move to Cloud computer…" }).click()
+  await page.getByRole("menuitem", { name: "Run a job on Cloud computer…" }).click()
   await page.getByRole("dialog").getByRole("textbox").first().fill("Run the packaging dry run")
   await page
     .getByRole("dialog")
@@ -411,6 +413,34 @@ test("a second window on the chat comes up with the pane, and hiding it there le
   await button(second, "Watch").click()
   await expect(view(second)).toHaveCount(0)
   await expect(view(page)).toHaveCount(1)
+})
+
+test("signing out takes the bar at once with the pane closed too", async ({ page }) => {
+  await open(page)
+  await expect(button(page, "Watch")).toBeVisible()
+  await page.evaluate(() => {
+    const cloud = (window as unknown as CloudWindow).__cloud
+    cloud.refuse.status = { code: "SIGN_IN", message: "Sign in to Vector to use your cloud computer." }
+    cloud.signed(false)
+  })
+  // The next read of the status is up to 15 seconds away.
+  await expect(bar(page)).toHaveCount(0, { timeout: 3_000 })
+})
+
+test("Files held down asks once, in the bar and in the pane", async ({ page }) => {
+  await open(page)
+  await watch(page)
+  const asked = async () => (await calls(page, "files")).length
+  for (const [index, files] of [button(page, "Files"), pane(page).getByRole("button", { name: "Files" })].entries()) {
+    await files.focus()
+    await page.keyboard.down("Enter")
+    for (const _ of Array.from({ length: 8 })) {
+      await page.waitForTimeout(60)
+      await page.keyboard.down("Enter")
+    }
+    await page.keyboard.up("Enter")
+    expect(await asked()).toBe(index + 1)
+  }
 })
 
 test("signing out, and turning Vector Local on, close a live screen and leave nothing to press", async ({ page }) => {

@@ -2,7 +2,7 @@
 // only (e2e/tools/signature-scenarios/codium.ts): no job is queued, no pull request opens and nothing is bought.
 // Run: bunx playwright test e2e/signature/codium.spec.ts (CI only).
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { installScenario, NOW } from "../tools/signature-scenarios/base"
+import { installScenario, NOW, projects } from "../tools/signature-scenarios/base"
 import scenario, {
   JOBS,
   NEW_JOB,
@@ -17,10 +17,37 @@ import { seedSignature } from "./flag"
 
 test.use({ timezoneId: "UTC", locale: "en-US" })
 
-type Seed = { on?: boolean; width?: number; height?: number; sidebar?: number; settings?: Record<string, unknown> }
+type Seed = {
+  on?: boolean
+  width?: number
+  height?: number
+  sidebar?: number
+  settings?: Record<string, unknown>
+  turns?: ReturnType<typeof codiumTurns>
+}
+
+/** Codium turns in another chat, which the page hears of on its connection to the server as each one ends. */
+function codiumTurns() {
+  const sent: object[] = []
+  const send = (type: string, properties: object) =>
+    sent.push({ directory: projects[0]!.directory, payload: { type, properties } })
+  return {
+    sent,
+    end: () => {
+      const id = `msg_turn_${sent.length}`
+      const created = NOW + sent.length
+      send("message.updated", {
+        info: { id, sessionID: "ses_other", role: "assistant", providerID: "vector-plan", time: { created } },
+      })
+      send("session.idle", { sessionID: "ses_other" })
+    },
+  }
+}
 
 async function open(page: Page, options: CodiumOptions = {}, seed: Seed = {}) {
-  const setup = scenario(options)
+  const inner = scenario(options)
+  const events = () => [...(inner.mock.events?.() ?? []), ...(seed.turns?.sent ?? [])]
+  const setup = seed.turns ? { ...inner, mock: { ...inner.mock, events, eventRetry: 200 } } : inner
   await page.setViewportSize({ width: seed.width ?? 1520, height: seed.height ?? 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await page.clock.setFixedTime(new Date(NOW))
@@ -155,6 +182,101 @@ test("a job the form or the service refuses says why and keeps every word", asyn
   await expect(queue).toBeFocused()
   await expect(form(page).getByLabel("What should Vector do?")).toHaveValue("Fix the site")
   expect(await calls(page, "queue")).toHaveLength(1)
+})
+
+test("a job refused after the form was closed is said all the same", async ({ page }) => {
+  await open(page, { refuse: { queue: { status: 409, message: "The queue is full tonight. Try again tomorrow." } } })
+  await page.evaluate(() => {
+    const hosted = (window as unknown as { __hostedPlatform: { hosted: { request(input: object): Promise<object> } } })
+      .__hostedPlatform.hosted
+    const request = hosted.request
+    hosted.request = async (input) => {
+      if ("kind" in input && input.kind === "queue") await new Promise((done) => setTimeout(done, 700))
+      return request(input)
+    }
+  })
+  await openForm(page)
+  await form(page).getByLabel("What should Vector do?").fill("Fix the site")
+  await form(page)
+    .getByLabel(/Success criteria/)
+    .fill("It builds")
+  await form(page).getByRole("button", { name: "Queue it" }).click()
+  await page.keyboard.press("Escape")
+  await expect(form(page)).toHaveCount(0)
+  await expect(toast(page)).toContainText("The job was not queued")
+  await expect(toast(page)).toContainText("The queue is full tonight. Try again tomorrow.")
+})
+
+test("while the form or the jobs are open, the app behind them stays as it is", async ({ page }) => {
+  await page.addInitScript(() => {
+    const told: boolean[] = []
+    Object.assign(window, {
+      __told: told,
+      api: {
+        runBrowserAgent: async (input: { command: string; visible: boolean }) => {
+          if (input.command === "setVisible") told.push(input.visible)
+        },
+      },
+    })
+  })
+  // Whether the browser's page, which the desktop draws over everything, is told to stay out of the way.
+  const visible = () => page.evaluate(() => (window as unknown as { __told: boolean[] }).__told.at(-1))
+  await open(page)
+  const url = page.url()
+  const untouched = async () => {
+    await expect.poll(visible).toBe(false)
+    // The next chat, the palette and Settings: the page's own shortcuts.
+    for (const key of ["Alt+ArrowDown", "Control+k", "Control+Comma"]) await page.keyboard.press(key)
+    await page.waitForTimeout(300)
+    expect(page.url()).toBe(url)
+    await expect(page.getByRole("dialog")).toHaveCount(1)
+  }
+  await link(page).click()
+  await expect(jobs(page)).toBeVisible()
+  await untouched()
+  await page.keyboard.press("Escape")
+  await expect(jobs(page)).toHaveCount(0)
+  await expect.poll(visible).toBe(true)
+  await openForm(page)
+  await untouched()
+  // Once it is gone they work again.
+  await page.keyboard.press("Escape")
+  await expect(form(page)).toHaveCount(0)
+  await page.keyboard.press("Alt+ArrowDown")
+  await expect(page).not.toHaveURL(url)
+})
+
+test("a key held down opens the jobs or the form once, and types nothing", async ({ page }) => {
+  await open(page)
+  const hold = async () => {
+    await page.keyboard.down("Enter")
+    for (const _ of Array.from({ length: 12 })) {
+      await page.waitForTimeout(50)
+      await page.keyboard.down("Enter")
+    }
+    await page.keyboard.up("Enter")
+  }
+  await link(page).focus()
+  await hold()
+  await expect(jobs(page)).toBeVisible()
+  expect(await calls(page, "jobs")).toHaveLength(1)
+  // Closing is a press of its own, and the link does not open them again under the same press.
+  await jobs(page).getByRole("button", { name: "Close" }).focus()
+  await hold()
+  await expect(jobs(page)).toHaveCount(0)
+  await expect(link(page)).toBeFocused()
+
+  await composer(page).fill("Upgrade the site")
+  await page.locator('[data-action="prompt-host"]').click()
+  await page.locator('[data-vxs-chips="host"] [role="menuitem"]').first().click()
+  await page.getByRole("tab", { name: "Done by Morning" }).focus()
+  await hold()
+  const what = form(page).getByLabel("What should Vector do?")
+  await expect(what).toHaveValue("Upgrade the site")
+  await expect(what).toBeFocused()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" today")
+  await expect(what).toHaveValue("Upgrade the site today")
 })
 
 test("a job that would take more than the month cannot be queued", async ({ page }) => {
@@ -333,6 +455,19 @@ test("the 80% alert says it once in the app beside the computer's notification",
   await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
 })
 
+test("the 80% alert comes after a Codium turn, with Settings closed", async ({ page }) => {
+  const turns = codiumTurns()
+  await page.clock.install()
+  await open(page, { chat: true, plan: { left: 0.1 } }, { settings: { codium: { alert80: true } }, turns })
+  turns.end()
+  // The app waits 15 seconds for the meter; the page hears of the turn some time before.
+  await expect(async () => {
+    await page.clock.fastForward(16_000)
+    await expect(toast(page)).toContainText("You’ve used 80% of this month’s Codium usage", { timeout: 500 })
+  }).toPass()
+  expect((await codium(page)).notices).toHaveLength(1)
+})
+
 test("no alert before 80%, nor with its switch off", async ({ page }) => {
   await open(page, { chat: true, plan: { left: 0.21 } }, { settings: { codium: { alert80: true } } })
   await page.locator('[data-action="prompt-codium-ring"]').click()
@@ -365,14 +500,43 @@ test("Change plan opens Settings, Account, with the monthly plans open", async (
   await expect(page.getByRole("group", { name: "Monthly plans" })).toBeVisible()
 })
 
-test("the card goes once the month renews, and never shows without a plan", async ({ page }) => {
-  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+test("the card goes once a Codium turn has run, whatever the last answer said", async ({ page }) => {
+  const turns = codiumTurns()
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP }, { turns })
   await expect(limit(page)).toBeVisible()
-  // The cards share one answer for a minute.
-  await page.clock.setFixedTime(new Date(NOW + 61_000))
-  await page.evaluate(() => (window as unknown as CodiumWindow).__codium.account({ left: 1 }))
+  // Bought on the website, so nothing tells the app of it.
+  await page.evaluate(() => (window as unknown as CodiumWindow).__codium.plan({ left: 1 }))
+  turns.end()
   await expect(limit(page)).toHaveCount(0)
   await expect(page.locator("[data-codium-error]")).toBeVisible()
+})
+
+test("the card goes as the renewal passes", async ({ page }) => {
+  await page.clock.install()
+  await open(page, { chat: true, plan: { left: 0, renewsAt: NOW + 60_000 }, refused: USED_UP })
+  await expect(limit(page)).toContainText("renews Dec 9")
+  await page.clock.setFixedTime(new Date(NOW + 61_000))
+  await page.clock.fastForward(31_000)
+  await expect(limit(page)).toHaveCount(0)
+  await expect(page.locator("[data-codium-error]")).toBeVisible()
+})
+
+test("news of the same account leaves the card and its keyboard alone", async ({ page }) => {
+  await open(page, { chat: true, plan: { left: 0 }, refused: USED_UP })
+  const change = limit(page).getByRole("button", { name: "Change plan" })
+  await change.focus()
+  await page.evaluate(() => (window as unknown as CodiumWindow).__codium.account({ left: 0 }))
+  await page.waitForTimeout(500)
+  await expect(change).toBeFocused()
+})
+
+test("a planned move to a smaller plan is named, not a renewal", async ({ page }) => {
+  await open(page, {
+    chat: true,
+    plan: { left: 0, scheduled: { id: "vector-50", name: "Pro", at: Date.parse("2027-12-01T12:00:00.000Z") } },
+    refused: USED_UP,
+  })
+  await expect(limit(page)).toContainText("Codium Max switches to Pro on Dec 1. Change plan to keep going now")
 })
 
 test("without a plan the turn keeps today's card", async ({ page }) => {
@@ -414,7 +578,16 @@ for (const sidebar of [228, 383, 460]) {
 }
 
 test("with the redesign off nothing here changes", async ({ page }) => {
-  await open(page, { plan: { left: 0.2 } }, { on: false, settings: { codium: { alert80: true } } })
+  const turns = codiumTurns()
+  await page.clock.install()
+  await open(page, { plan: { left: 0.2 } }, { on: false, settings: { codium: { alert80: true } }, turns })
+  // The alert is the computer's notification alone.
+  turns.end()
+  await expect(async () => {
+    await page.clock.fastForward(16_000)
+    expect((await codium(page)).notices).toHaveLength(1)
+  }).toPass()
+  await expect(page.locator("[data-vxs-codium]")).toHaveCount(0)
   await page.getByText("Done by Morning: jobs and reports").click()
   await expect(page.locator('[data-component="hosted-jobs"]')).toBeVisible()
   await page.keyboard.press("Escape")

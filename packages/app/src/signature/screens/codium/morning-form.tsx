@@ -194,7 +194,17 @@ export default function MorningForm(props: {
             disabled={!ready() && !job.busy()}
             aria-disabled={job.busy() || undefined}
             onKeyDown={onePress}
-            onClick={() => void job.start()}
+            onClick={() =>
+              void job.start().then(() => {
+                const problem = job.problem()
+                if (life.shown || !problem) return
+                showToast({
+                  variant: "error",
+                  title: language.t("vxs.codium.morning.refused"),
+                  description: typeset(problem),
+                })
+              })
+            }
           >
             {language.t("vxs.codium.morning.queue")}
           </VxsButton>

@@ -29,8 +29,8 @@ export function aim(job: Pick<HostedJob, "deliverBy">, now: number) {
   return { time: value.time, date: value.day === "today" || near ? undefined : value.date }
 }
 
-/** A month of Codium that is used up, on a plan that renews or ends: what the card in the chat names. */
-export type UsedMonth = { plan: string; date: string; ends: boolean }
+/** A month of Codium that is used up, on a plan that renews, ends or gives way to `next`: what the chat's card names. */
+export type UsedMonth = { plan: string; date: string; ends: boolean; next?: string }
 
 /**
  * The account's month while it is used up. Undefined for every other account, so the card never claims it for someone
@@ -40,6 +40,8 @@ export function usedMonth(status: ModelPlanStatus.Status | undefined, now: numbe
   const plan = status?.plan
   if (!status?.signedIn || status.error || !status.enabled || !status.empty || !plan) return undefined
   if (plan.state === "paused" || plan.state === "frozen" || plan.renewsAt <= now) return undefined
+  if (plan.scheduled && !plan.cancelAtPeriodEnd)
+    return { plan: plan.name, date: shortDate(plan.scheduled.at), ends: false, next: plan.scheduled.name }
   return { plan: plan.name, date: shortDate(plan.renewsAt), ends: plan.cancelAtPeriodEnd }
 }
 

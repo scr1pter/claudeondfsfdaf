@@ -5,6 +5,7 @@ import { createSignal, onCleanup, onMount, Show } from "solid-js"
 import { CodiumError } from "@/components/codium-error"
 import { useCommand } from "@/context/command"
 import { usePlatform } from "@/context/platform"
+import { useNow } from "@/features/cloud/hosted/signature-hosted-bar"
 import { CodiumLimitCard } from "@/pages/session/timeline/turn-error-card"
 import { openDoor } from "@/signature/frame/doors"
 import { codiumStatus, newestRead, onCodiumChange, onCodiumTurnEnd } from "@/vector-account"
@@ -19,10 +20,11 @@ export function CodiumTurnError(props: { text: string; action: ModelPlanStatus.A
   const platform = usePlatform()
   const command = useCommand()
   const refused = () => monthRefused(props.action, props.text)
+  const now = useNow()
   const read = () => {
     if (!refused()) return
     const newest = reads()
-    void codiumStatus(platform.vectorAccount).then((next) => {
+    void codiumStatus(platform.vectorAccount, Date.now(), true).then((next) => {
       if (newest()) setStatus(next)
     })
   }
@@ -30,19 +32,13 @@ export function CodiumTurnError(props: { text: string; action: ModelPlanStatus.A
     onCleanup(onCodiumChange(read))
     // A turn that did run says the month has renewed: the card must not go on claiming it is used up.
     onCleanup(onCodiumTurnEnd(read))
-    const account = platform.vectorAccount
-    if (account)
-      onCleanup(
-        account.onChange(() => {
-          setStatus(undefined)
-          read()
-        }),
-      )
+    // A notice can be only the profile's daily refresh, so the card keeps what it says until the answer is here.
+    if (platform.vectorAccount) onCleanup(platform.vectorAccount.onChange(read))
     read()
   })
   return (
     <Show
-      when={refused() ? usedMonth(status(), Date.now()) : undefined}
+      when={refused() ? usedMonth(status(), now()) : undefined}
       fallback={<CodiumError text={props.text} action={props.action} />}
     >
       {(month) => (

@@ -37,6 +37,7 @@ const Context = createContext<ReturnType<typeof init>>()
 
 function init() {
   const [stack, setStack] = createSignal<Active[]>([])
+  const [held, setHeld] = createSignal(0)
   const timer = { current: undefined as ReturnType<typeof setTimeout> | undefined }
   const lock = { value: false }
 
@@ -184,8 +185,15 @@ function init() {
     mount(element, owner, onClose, 0)
   }
 
+  const hold = () => {
+    setHeld((count) => count + 1)
+    onCleanup(() => setHeld((count) => count - 1))
+  }
+
   return {
     stack,
+    held,
+    hold,
     close,
     show,
     push,
@@ -216,8 +224,13 @@ export function useDialog() {
   }
 
   return {
+    /** A dialog is open: one of this stack, or a modal that holds (`hold`). The page behind takes no keys or drops. */
     get active() {
-      return ctx.stack().at(-1)
+      return ctx.stack().at(-1) ?? (ctx.held() > 0 || undefined)
+    },
+    /** Counts the calling component as an open dialog while it lives: for a modal drawn outside this stack. */
+    hold() {
+      ctx.hold()
     },
     show(element: DialogElement, onClose?: () => void) {
       const base = ctx.stack().at(-1)?.owner ?? owner

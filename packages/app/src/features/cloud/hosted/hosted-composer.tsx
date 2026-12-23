@@ -207,6 +207,10 @@ export function useHostedComputer(sessionID: () => string | undefined) {
     await readShared()
     schedule()
   }
+  // The Signature shell says signing in or out at once, and not at the next read of the status.
+  createEffect(() => {
+    if (signature() && platform.vectorAccount) onCleanup(platform.vectorAccount.onChange(() => void refresh()))
+  })
   const live = createMemo(() => (status()?.sessions ?? []).filter(isLive))
   const kept = createMemo(() => keptView(status()))
   const [linked, { refetch: reconnect }] = createResource(

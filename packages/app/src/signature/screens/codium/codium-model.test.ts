@@ -39,6 +39,12 @@ describe("a month of Codium used up", () => {
   test("names the plan and the day it renews, or ends", () => {
     expect(usedMonth(used, NOW)).toMatchObject({ plan: "Max", ends: false })
     expect(usedMonth({ ...used, plan: { ...plan, cancelAtPeriodEnd: true } }, NOW)).toMatchObject({ ends: true })
+    // A smaller plan takes over then: Max does not renew. A plan that was cancelled since ends all the same.
+    const scheduled = { id: "vector-50", name: "Pro", at: at(21, 12) }
+    expect(usedMonth({ ...used, plan: { ...plan, scheduled } }, NOW)).toMatchObject({ plan: "Max", next: "Pro" })
+    expect(usedMonth({ ...used, plan: { ...plan, scheduled, cancelAtPeriodEnd: true } }, NOW)).toEqual(
+      usedMonth({ ...used, plan: { ...plan, cancelAtPeriodEnd: true } }, NOW),
+    )
   })
 
   test("is claimed only while the account says so", () => {

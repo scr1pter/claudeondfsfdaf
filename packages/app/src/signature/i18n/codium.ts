@@ -15,6 +15,7 @@ export const codium = {
   "vxs.codium.morning.jobs": "Queued jobs and reports",
   "vxs.codium.morning.cancel": "Cancel",
   "vxs.codium.morning.queue": "Queue it",
+  "vxs.codium.morning.refused": "The job was not queued",
   "vxs.codium.close": "Close",
   "vxs.codium.dismiss": "Dismiss",
   "vxs.codium.jobs.about": "Jobs your cloud computer runs while you are away, and their reports.",
@@ -47,6 +48,8 @@ export const codium = {
     "Codium {{plan}} renews {{date}}. Change plan to keep going now, or pick a model on your own key or a free model.",
   "vxs.codium.limit.ends":
     "Codium {{plan}} ends {{date}}. Change plan to keep going now, or pick a model on your own key or a free model.",
+  "vxs.codium.limit.switches":
+    "Codium {{plan}} switches to {{next}} on {{date}}. Change plan to keep going now, or pick a model on your own key or a free model.",
   "vxs.codium.limit.change": "Change plan",
   "vxs.codium.limit.change.tip": "Opens Settings › Account with Monthly plans open",
   "vxs.codium.limit.choose": "Choose another model",
