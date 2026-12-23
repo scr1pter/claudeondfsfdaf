@@ -1170,7 +1170,12 @@ export default function Page() {
 
   const isEditableTarget = (target: EventTarget | null | undefined) => {
     if (!(target instanceof HTMLElement)) return false
-    return /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) || target.isContentEditable
+    // The code editor types through an edit context: its field is a plain element with this role.
+    return (
+      /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName) ||
+      target.isContentEditable ||
+      target.closest('[role="textbox"]') !== null
+    )
   }
 
   const deepActiveElement = () => {
