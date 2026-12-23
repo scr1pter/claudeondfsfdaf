@@ -54,10 +54,12 @@ export const Native = Schema.Struct({
 export type Native = typeof Native.Type
 export type Local = Legacy | Native
 export type Selection = { sessionID: SessionSchema.ID; engine?: "v1" | "v2"; includeScreenshots?: boolean }
+// Only a public transcript can end at a chosen message: a local export always holds the whole conversation.
+export type PublicSelection = Selection & { untilMessageID?: string }
 
 export interface Interface {
   readonly export: (input: Selection) => Effect.Effect<Local, PublicSession.Error>
-  readonly preview: (input: Selection) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
+  readonly preview: (input: PublicSelection) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
   readonly import: (input: {
     archive: unknown
     location: Location.Ref
@@ -115,12 +117,17 @@ function screenshots(files: readonly { name?: string; mime: string; url?: string
   })
 }
 
-export function publicArchive(local: Local, options: { includeScreenshots?: boolean } = {}): PublicSession.Archive {
-  if (local.privacy === "owner-only")
+export function publicArchive(
+  source: Local,
+  options: { includeScreenshots?: boolean; untilMessageID?: string } = {},
+): PublicSession.Archive {
+  if (source.privacy === "owner-only")
     throw new PublicSession.Error({
       code: "INVALID",
       message: "Private conversations cannot be published or publicly exported.",
     })
+  // The cut comes first, so nothing below ever sees a message that is not shared.
+  const local = options.untilMessageID === undefined ? source : endingAt(source, options.untilMessageID)
   const messages: PublicSession.Message[] =
     "engine" in local
       ? local.messages.flatMap((message): PublicSession.Message[] => {
@@ -244,9 +251,68 @@ export function publicArchive(local: Local, options: { includeScreenshots?: bool
   return Schema.decodeUnknownSync(PublicSession.Archive)({
     version: 1,
     engine: "engine" in local ? "v2" : "v1",
-    title: local.info.title,
-    messages,
+    title: options.untilMessageID === undefined ? local.info.title : openingWords(messages),
+    messages:
+      options.untilMessageID === undefined
+        ? messages
+        : [
+            ...messages,
+            {
+              id: PublicSession.END_ID,
+              role: "notice",
+              createdAt: messages.at(-1)?.createdAt ?? 0,
+              parts: [
+                {
+                  type: "text",
+                  text: "This shared session ends here. The person who shared it chose to stop at the message above; anything after it is not included.",
+                },
+              ],
+            },
+          ],
   })
+}
+
+/** The conversation up to and including one message. */
+function endingAt(local: Local, id: string): Local {
+  const missing = () =>
+    new PublicSession.Error({
+      code: "NOT_FOUND",
+      message: "The message this share should end at is no longer in the conversation. Review it again before sharing.",
+    })
+  if ("engine" in local) {
+    const index = local.messages.findIndex((message) => message.id === id)
+    if (index === -1) throw missing()
+    return { ...local, messages: local.messages.slice(0, index + 1) }
+  }
+  const last = local.messages.find((message) => message.info.id === id)
+  if (!last) throw missing()
+  // This history is ordered by message id, and the sender's own clock makes a user message's id. A clock that runs fast
+  // would place the answers to the chosen message before it, so the engine's own time and the reply link count as well.
+  const kept = local.messages.filter(
+    (message) => message.info.id <= id && message.info.time.created <= last.info.time.created,
+  )
+  const dropped = new Set(
+    local.messages.filter((message) => !kept.includes(message)).map((message): string => message.info.id),
+  )
+  if (last.info.role === "user") dropped.add(id)
+  return {
+    ...local,
+    messages: kept.filter((message) => message.info.role === "user" || !dropped.has(message.info.parentID)),
+  }
+}
+
+// A session's title can be written or changed after the message a share ends at, so such a share is named by its own
+// first question instead.
+function openingWords(messages: readonly PublicSession.Message[]) {
+  const line = messages
+    .filter((message) => message.role === "user")
+    .flatMap((message) => message.parts)
+    .flatMap((part) => (part.type === "text" ? part.text.split("\n") : []))
+    .map((text) => text.trim())
+    .find(Boolean)
+  if (!line) return "Shared session"
+  const letters = Array.from(line)
+  return letters.length > 80 ? `${letters.slice(0, 79).join("").trimEnd()}…` : line
 }
 
 const layer = Layer.effect(

@@ -22,11 +22,11 @@ import { ZdrCopy } from "./zdr/copy"
 export { shareID }
 export interface Interface extends SessionArchive.Interface {
   readonly publish: (
-    input: SessionArchive.Selection & PublicSession.Publish,
+    input: SessionArchive.PublicSelection & PublicSession.Publish,
   ) => Effect.Effect<PublicSession.Info, PublicSession.Error>
   // The share dialog's review. Unlike `preview`, which local export also uses, it refuses an opted-in copy that is
   // too large to publish instead of returning every screenshot.
-  readonly review: (input: SessionArchive.Selection) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
+  readonly review: (input: SessionArchive.PublicSelection) => Effect.Effect<PublicSession.Archive, PublicSession.Error>
   readonly flush: (sessionID: SessionSchema.ID) => Effect.Effect<PublicSession.Info, PublicSession.Error>
   readonly unshare: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>
   readonly removeTree: (sessionID: SessionSchema.ID) => Effect.Effect<void, PublicSession.Error>
@@ -59,7 +59,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
       // adds rows and comes before any private bytes, so a snapshot that does not show it holds none of them. Building,
       // encoding and scanning the public archive run after that snapshot is released: a live share captures about once
       // a second, and must neither hold back another engine's writes nor wait on them.
-      const captureArchive = (input: SessionArchive.Selection) =>
+      const captureArchive = (input: SessionArchive.PublicSelection) =>
         Effect.gen(function* () {
           const local = yield* archive.export(input)
           if (local.privacy === "owner-only") return yield* privateShare()
@@ -223,6 +223,12 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             message: "This public session has expired. Unshare it before creating a new link.",
           })
         if (row.state === "active" && !row.updates) return info(row)
+        // A one-time copy is only ever the reviewed one: never the conversation as it reads now.
+        if (!row.updates && !row.initial_archive)
+          return yield* new PublicSession.Error({
+            code: "CONFLICT",
+            message: "The reviewed copy is no longer stored. Unshare it, then review the conversation and share again.",
+          })
         if (yield* zdrHeld(db, SessionSchema.ID.make(row.session_id))) return yield* zdrRefusal()
         // The network sends only these captured bytes, which a later fence cannot reach.
         const snapshot = yield* captureArchive({
@@ -347,7 +353,7 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             yield* write(row, auth)
           }),
         )
-      const publish = (input: SessionArchive.Selection & PublicSession.Publish) =>
+      const publish = (input: SessionArchive.PublicSelection & PublicSession.Publish) =>
         lock(input.sessionID).withPermit(
           Effect.gen(function* () {
             if (yield* audience.isPrivate(input.sessionID)) return yield* privateShare()
@@ -356,6 +362,11 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
               return yield* new PublicSession.Error({
                 code: "CONSENT_REQUIRED",
                 message: "Confirm that this conversation will be public before sharing it.",
+              })
+            if (input.untilMessageID !== undefined && input.consent.updates)
+              return yield* new PublicSession.Error({
+                code: "INVALID",
+                message: "A share that ends at a chosen message cannot include future updates.",
               })
             if (
               !Number.isSafeInteger(input.expiresAt) ||
@@ -374,7 +385,9 @@ export const layerWith = (options?: { fetch?: typeof fetch }) =>
             // Unreviewed callers such as `vector run --share` after automatic sharing, or on a session it already
             // shared, still receive the existing share.
             if (
-              (input.previewHash !== undefined || input.includeScreenshots === true) &&
+              (input.previewHash !== undefined ||
+                input.includeScreenshots === true ||
+                input.untilMessageID !== undefined) &&
               prior?.state === "active" &&
               prior.owner === auth.owner &&
               prior.expires_at > Date.now()

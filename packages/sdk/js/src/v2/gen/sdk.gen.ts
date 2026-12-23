@@ -10017,6 +10017,7 @@ export class Session2 extends HeyApiClient {
       directory?: string
       workspace?: string
       includeScreenshots?: "true" | "false"
+      untilMessageID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -10029,6 +10030,7 @@ export class Session2 extends HeyApiClient {
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
             { in: "query", key: "includeScreenshots" },
+            { in: "query", key: "untilMessageID" },
           ],
         },
       ],
@@ -13515,6 +13517,7 @@ export class Session4 extends HeyApiClient {
     parameters: {
       sessionID: string
       includeScreenshots?: "true" | "false"
+      untilMessageID?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -13525,6 +13528,7 @@ export class Session4 extends HeyApiClient {
           args: [
             { in: "path", key: "sessionID" },
             { in: "query", key: "includeScreenshots" },
+            { in: "query", key: "untilMessageID" },
           ],
         },
       ],
