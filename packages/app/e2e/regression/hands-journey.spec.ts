@@ -18,6 +18,7 @@ import {
   validateTimelineMessages,
   type TimelineMessage,
 } from "../performance/timeline-stability/fixture"
+import { closeSettings, openSettings, workLine } from "../utils/app"
 import { calls, grantAlways, installFakeComputer, pushState } from "../utils/fake-computer"
 import { installSseTransport } from "../utils/sse-transport"
 import { expectSessionTitle } from "../utils/waits"
@@ -121,12 +122,16 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   await next.click()
   await expect(onboarding.getByRole("heading", { name: "Try it", exact: true })).toBeVisible()
   // The composer path gives onboarding no example handler (D5b.7): the examples show, but none can replace the draft.
-  for (const example of [
-    `@${Hands.MENTION} put my October receipts into a Numbers table`,
-    "@Excel copy the Q3 chart into my PowerPoint deck",
-    `@${Hands.MENTION} open the app you just built in the iOS Simulator and tap through sign-up`,
+  const example = (words: string) => onboarding.getByRole("button", { name: words, exact: true })
+  for (const offered of [
+    example(`@${Hands.MENTION} put my October receipts into a Numbers table`),
+    // Each design has its own words for this one.
+    example("@Excel copy the Q3 chart into my PowerPoint deck").or(
+      example(`@${Hands.MENTION} copy the Q3 chart into my Keynote deck`),
+    ),
+    example(`@${Hands.MENTION} open the app you just built in the iOS Simulator and tap through sign-up`),
   ])
-    await expect(onboarding.getByRole("button", { name: example, exact: true })).toBeDisabled()
+    await expect(offered).toBeDisabled()
   await onboarding.getByRole("button", { name: "Finish", exact: true }).click()
   // Finish enables once and sends the same consent again (D6a.1).
   await expect
@@ -139,12 +144,12 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   await expect(journey.pills).toHaveCount(1)
   // Desktop main moves its phase once Hands is on; the fake leaves that to the test (D12.4).
   await pushState(page, desk({ phase: "ready" }))
-  const setup = await openSettings(page)
+  const setup = await openHandsSettings(page)
   await expect(statusPill(setup)).toHaveText("Ready")
   await expect(setup.locator('[data-section="always"]')).toContainText(
     "When you choose Always allow, the app appears here.",
   )
-  await closeSettings(setup)
+  await closeSettings(page)
   await expect(journey.pills).toHaveCount(1)
   await journey.beat()
 
@@ -219,7 +224,7 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
       { action: "type", app: NUMBERS, text: { length: 16, preview: "October receipts" }, executed: 1 },
     ),
   )
-  await expect(card.locator('[data-slot="computer-run-last"]')).toHaveText("Typed “October receipts” in Numbers")
+  await expect(lastStep(card, "Typed “October receipts” in Numbers", "Typing in Numbers")).toBeVisible()
   await expect(card).toHaveAttribute(
     "data-timeline-part-ids",
     "prt_journey_01,prt_journey_02,prt_journey_03,prt_journey_04",
@@ -372,9 +377,8 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
     [1, 2, 3, 4, 5, 6, 7, 8].map((index) => `prt_journey_0${index}`).join(","),
   )
   await expect(page.locator('[data-component="text-part"][data-timeline-part-id="prt_journey_09"]')).toBeVisible()
-  const trigger = card.locator('[data-slot="computer-run-trigger"]')
-  await expect(trigger).toContainText(`${Hands.NAME} · Numbers · 5 actions`)
-  await trigger.click()
+  await expect(closedRun(card, `${Hands.NAME} · Numbers · 5 actions`, `${Hands.NAME}Pressed ⌘S5 actions`)).toBeVisible()
+  await runTrigger(card).click()
   await expect(labels(card)).toHaveText([
     "Looked at Numbers",
     "Clicked “New Table” in Numbers",
@@ -393,7 +397,7 @@ test("first run: onboarding to Ready, a marked send, each ask, take-over and han
   await expect(card).not.toContainText("sign in")
 
   // 9. Allow once saved nothing: Settings still lists no always-allowed app.
-  const after = await openSettings(page)
+  const after = await openHandsSettings(page)
   await expect(statusPill(after)).toHaveText("Ready")
   await expect(after.locator('[data-section="always"]')).toContainText(
     "When you choose Always allow, the app appears here.",
@@ -445,7 +449,7 @@ test("second run: Always allow, Stop on the card, then Settings lists Numbers", 
   await pushState(page, holding(1, { step: "Clicking “Add Row” in Numbers" }))
   await journey.part(computer("prt_journey_11", click, { action: "click" }, { ...clicked("Add Row"), executed: 1 }))
   await expect(page.locator('[data-component="computer-run"]')).toHaveCount(2)
-  await expect(card.locator('[data-slot="computer-run-last"]')).toHaveText("Clicked “Add Row” in Numbers")
+  await expect(lastStep(card, "Clicked “Add Row” in Numbers", "Clicking “Add Row” in Numbers")).toBeVisible()
   const typing = await journey.step()
   await tasks(journey, true)
   await journey.card.getByRole("button", { name: "Stop", exact: true }).click()
@@ -466,9 +470,9 @@ test("second run: Always allow, Stop on the card, then Settings lists Numbers", 
   )
   await journey.end({ error: { name: "MessageAbortedError", data: { message: "Aborted" } } })
   await journey.status("idle")
-  await expect(card.locator('[data-slot="computer-run-last"]')).toHaveText("Stopped")
-  const trigger = card.locator('[data-slot="computer-run-trigger"]')
-  await expect(trigger).toContainText("Numbers · 1 action")
+  await expect(lastStep(card, "Stopped", "Stopped")).toBeVisible()
+  // The new design's row for a run the user stopped counts no actions; its steps are read below.
+  await expect(closedRun(card, `${Hands.NAME} · Numbers · 1 action`, `${Hands.NAME}Stopped`)).toBeVisible()
   await expect(card).toHaveAttribute("data-timeline-part-ids", "prt_journey_11,prt_journey_12")
   // The aborted step's interrupted marker follows the run card, which holds the completed step before it too.
   const divider = page.locator('[data-timeline-row="TurnDivider"]')
@@ -480,12 +484,12 @@ test("second run: Always allow, Stop on the card, then Settings lists Numbers", 
   expect(dividerBox!.y).toBeGreaterThanOrEqual(cardBox!.y + cardBox!.height - 1)
   // The stopped call's step is not recorded as run, so it may not have typed anything and its text is never shown
   // as typed (D8.9, D12.6).
-  await trigger.click()
+  await runTrigger(card).click()
   await expect(labels(card)).toHaveText(["Clicked “Add Row” in Numbers", "Typed text in Numbers", "Stopped"])
   await expect(card.locator('[data-slot="computer-run-step-status"]')).toHaveText(["May not have run"])
   await expect(card).not.toContainText("=SUM")
 
-  const settings = await openSettings(page)
+  const settings = await openHandsSettings(page)
   await expect(statusPill(settings)).toHaveText("Ready")
   const listed = settings.locator(`[data-section="always"] [data-key="${numbers.key}"]`)
   await expect(listed).toContainText("Numbers")
@@ -554,9 +558,10 @@ test("screen-reader mode: a refused coordinate click is labeled by Vector, and r
   })
   const card = page.locator('[data-component="computer-run"]')
   await expect(card).toHaveCount(1)
-  const trigger = card.locator('[data-slot="computer-run-trigger"]')
-  await expect(trigger).toContainText("Numbers · 3 actions")
-  await trigger.click()
+  await expect(
+    closedRun(card, `${Hands.NAME} · Numbers · 3 actions`, `${Hands.NAME}Clicked “Save” in Numbers3 actions`),
+  ).toBeVisible()
+  await runTrigger(card).click()
   await expect(labels(card)).toHaveText([
     "Looked at Numbers",
     "Clicked in the app",
@@ -617,7 +622,7 @@ test("a dropped stream: the page re-reads the turn and its ask, and the ask is a
   await journey.part(computer("prt_journey_21", click, { action: "click" }, clicked("Add Row")))
   await expect(runs).toHaveCount(2)
   await expect(runs.last()).toHaveAttribute("data-timeline-part-ids", "prt_journey_21")
-  await expect(runs.last().locator('[data-slot="computer-run-last"]')).toHaveText("Clicked “Add Row” in Numbers")
+  await expect(lastStep(runs.last(), "Clicked “Add Row” in Numbers", "Clicking “Add Row” in Numbers")).toBeVisible()
   expect(journey.replies).toHaveLength(1)
 })
 
@@ -872,7 +877,7 @@ async function openJourney(
     dot: launch.locator("[data-computer-dot]"),
     pane: page.locator("#vector-bg-tasks"),
     card: page.locator('#vector-bg-tasks [data-computer-card="holder"]'),
-    workingLine: page.locator('[data-component="session-composer-region"] [role="status"]'),
+    workingLine: workLine(page),
     prompts,
     replies,
     answers,
@@ -995,22 +1000,41 @@ async function tasks(journey: Journey, open: boolean) {
   if (!open) await expect(journey.pane).toHaveCount(0)
 }
 
-async function openSettings(page: Page) {
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await expect(settings).toBeVisible()
-  await settings.getByRole("tab", { name: Hands.NAME, exact: true }).click()
+async function openHandsSettings(page: Page) {
+  const settings = await openSettings(page, Hands.NAME)
   await expect(settings.getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
   return settings
 }
 
-async function closeSettings(settings: Locator) {
-  await settings.getByRole("button", { name: "Back", exact: true }).click()
-  await expect(settings).toHaveCount(0)
-}
-
 function statusPill(settings: Locator) {
   return settings.locator("[data-computer-status]").getByRole("status")
+}
+
+/** What opens and closes a run card: the old design's title, or the new one's row. */
+function runTrigger(card: Locator) {
+  return card.locator('[data-slot="computer-run-trigger"], [data-slot="vxs-hands-row"]')
+}
+
+/**
+ * The run card's closed line, starting with these words. The old design's title is the name, the apps and the count;
+ * the new one's row is the name, the last step and the count.
+ */
+function closedRun(card: Locator, old: string, now: string) {
+  return card
+    .locator('[data-slot="computer-run-trigger"]')
+    .filter({ hasText: new RegExp(`^\\s*${old}`) })
+    .or(card.locator('[data-slot="vxs-hands-row"]').filter({ hasText: new RegExp(`^\\s*${now}`) }))
+}
+
+/**
+ * The step a closed run card shows: the last one `recorded` in the old design; in the new one, while the desktop holds
+ * the run, what it says it does now (`live`).
+ */
+function lastStep(card: Locator, recorded: string, live: string) {
+  return card
+    .locator('[data-slot="computer-run-last"]')
+    .filter({ hasText: new RegExp(`^${recorded}$`) })
+    .or(card.locator('[data-slot="vxs-hands-step"]').filter({ hasText: new RegExp(`^${live}$`) }))
 }
 
 /** The step labels of an expanded run card, without the Failed or May not have run marker beside them. */

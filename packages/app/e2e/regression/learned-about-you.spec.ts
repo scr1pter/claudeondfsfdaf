@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "../utils/test"
+import { openSettings } from "../utils/app"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { mockVectorServer } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -307,9 +308,7 @@ const paste = (page: Page, text: string) =>
 const chip = (page: Page) => page.locator('[data-component="learned-chip"]')
 
 async function openAboutYou(page: Page) {
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settingsPage = page.locator(".settings-v2-workspace")
-  await settingsPage.getByRole("tab", { name: "Memory", exact: true }).first().click()
+  const settingsPage = await openSettings(page, "Memory")
   await settingsPage.getByRole("tab", { name: "About you", exact: true }).click()
   return settingsPage
 }

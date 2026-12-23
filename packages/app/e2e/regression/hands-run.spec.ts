@@ -4,6 +4,7 @@ import { Hands } from "@vectordevai/schema/hands"
 import type { Computer } from "@vectordevai/schema/computer"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { toolPart } from "../performance/timeline-stability/fixture"
+import { workLine } from "../utils/app"
 import { calls, installFakeComputer, pushState } from "../utils/fake-computer"
 import { mockVectorServer, type MockServerConfig } from "../utils/mock-server"
 import { expectSessionTitle } from "../utils/waits"
@@ -203,9 +204,10 @@ test("Watch opens the run live from the screenshot or the button", async ({ page
   const fixture = await openRun(page, { messages: runMessages() })
   await pushState(page, state())
   await fixture.launch.click()
-  const thumb = fixture.card.locator(".vector-bg-tasks-computer-thumb")
+  const watch = fixture.card.getByRole("button", { name: /^Watch/ })
+  const thumb = watch.filter({ has: page.locator("img") })
   await expect(thumb.locator("img")).toHaveAttribute("src", PNG)
-  const button = fixture.card.locator(".vector-bg-tasks-computer-actions").getByRole("button", { name: "Watch" })
+  const button = watch.filter({ hasText: /^Watch$/ })
   const dialog = page.getByRole("dialog").filter({ has: page.locator('[data-computer-card="holder"]') })
   for (const open of [thumb, button]) {
     await open.click()
@@ -493,6 +495,6 @@ async function openRun(
     dot: launch.locator("[data-computer-dot]"),
     card: page.locator('#vector-bg-tasks [data-computer-card="holder"]'),
     queued: page.locator('#vector-bg-tasks [data-computer-card="queued"]'),
-    status: page.locator('[data-component="session-composer-region"] [role="status"]'),
+    status: workLine(page),
   }
 }

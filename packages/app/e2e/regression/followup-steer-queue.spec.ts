@@ -1,3 +1,4 @@
+import { followups, signature } from "../utils/app"
 import { expect, test, type Page } from "../utils/test"
 import {
   assistantInfo,
@@ -17,7 +18,7 @@ import {
 
 const ASSISTANT = "msg_0002_assistant"
 const prompt = `/session/${rootID}/prompt_async`
-const dock = (page: Page) => page.locator('[data-component="session-followup-dock"]')
+const row = (page: Page) => followups(page).locator('[data-component="session-followup-row"], [data-slot="row"]')
 
 /** The root is mid-turn: its assistant message has not completed. */
 function running() {
@@ -51,6 +52,20 @@ async function type(page: Page, text: string) {
   await page.keyboard.type(text)
 }
 
+/** Closes the session's page for Home or, in the new design, for the new session that took Home's place. */
+async function leaveSession(page: Page) {
+  await page
+    .locator("[data-vector-nav-home]")
+    .or(
+      page
+        .getByRole("navigation", { name: "Vector sidebar", exact: true })
+        .getByRole("button", { name: "New session", exact: true }),
+    )
+    .click()
+  await expect(page).toHaveURL((await signature(page)) ? /\/new-session\?/ : /\/$/)
+  await expect(followups(page)).toHaveCount(0)
+}
+
 test("Enter steers the running turn through prompt_async and shows no queue dock", async ({ page }) => {
   const { app } = await busySession(page)
   const text = "Also keep the error messages unchanged"
@@ -61,7 +76,7 @@ test("Enter steers the running turn through prompt_async and shows no queue dock
   await expect.poll(() => posts(app.capture.session, prompt).length).toBe(1)
   expect(JSON.stringify(posts(app.capture.session, prompt)[0]!.body)).toContain(text)
   await expect(composer(page)).not.toContainText(text)
-  await expect(dock(page)).toHaveCount(0)
+  await expect(followups(page)).toHaveCount(0)
 })
 
 test("Alt+Enter queues one message while Enter steers", async ({ page }) => {
@@ -71,7 +86,7 @@ test("Alt+Enter queues one message while Enter steers", async ({ page }) => {
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Send")
   await page.keyboard.press("Alt+Enter")
 
-  await expect(dock(page).locator('[data-component="session-followup-row"]')).toContainText(text)
+  await expect(row(page)).toContainText(text)
   await expect(composer(page)).not.toContainText(text)
   expect(posts(app.capture.session, prompt)).toHaveLength(0)
 })
@@ -83,12 +98,11 @@ test("with Queue a message waits, and goes out when the turn ends after the page
   await expect(submitButton(page)).toHaveAttribute("aria-label", "Queue")
   await page.keyboard.press("Enter")
 
-  await expect(dock(page).locator('[data-component="session-followup-row"]')).toContainText(text)
+  await expect(row(page)).toContainText(text)
   expect(posts(app.capture.session, prompt)).toHaveLength(0)
 
-  // Home closes the session's page; the queue drains from the window, not the page.
-  await page.locator("[data-vector-nav-home]").click()
-  await expect(page).toHaveURL(/\/$/)
+  // The queue drains from the window, not the session's page.
+  await leaveSession(page)
   expect(posts(app.capture.session, prompt)).toHaveLength(0)
 
   await idle()
@@ -104,7 +118,7 @@ test("a spend-stopped last run pauses the queue until Resume", async ({ page }) 
   const text = "Then summarise what changed"
   await type(page, text)
   await page.keyboard.press("Enter")
-  await expect(dock(page).locator('[data-component="session-followup-row"]')).toContainText(text)
+  await expect(row(page)).toContainText(text)
 
   // The run ends in a spend stop, then the session goes idle.
   await app.send("message.updated", {
@@ -119,7 +133,7 @@ test("a spend-stopped last run pauses the queue until Resume", async ({ page }) 
   await idle()
 
   await expect(toast(page, "Queue paused: the last run hit its spend limit")).toBeVisible()
-  const paused = page.locator('[data-component="session-followup-paused"]')
+  const paused = followups(page).getByRole("status")
   await expect(paused).toContainText("Queue paused: the last run hit its spend limit")
   await page.waitForTimeout(500)
   expect(posts(app.capture.session, prompt)).toHaveLength(0)
@@ -145,10 +159,9 @@ test("a failed drain says so and offers Open session", async ({ page }) => {
   const text = "Then open a pull request"
   await type(page, text)
   await page.keyboard.press("Enter")
-  await expect(dock(page).locator('[data-component="session-followup-row"]')).toContainText(text)
+  await expect(row(page)).toContainText(text)
 
-  await page.locator("[data-vector-nav-home]").click()
-  await expect(page).toHaveURL(/\/$/)
+  await leaveSession(page)
   await idle()
 
   await expect.poll(() => sent.length, { timeout: 15_000 }).toBe(1)
@@ -156,10 +169,9 @@ test("a failed drain says so and offers Open session", async ({ page }) => {
   await expect(failure).toBeVisible()
   await failure.getByRole("button", { name: "Open session", exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/session/${rootID}$`))
-  const row = dock(page).locator('[data-component="session-followup-row"]')
-  await expect(row).toHaveAttribute("data-failed", "")
-  await expect(row).toContainText("Not sent")
-  await expect(row.getByRole("button", { name: "Retry" })).toBeVisible()
+  await expect(row(page)).toHaveAttribute("data-failed", "")
+  await expect(row(page)).toContainText("Not sent")
+  await expect(row(page).getByRole("button", { name: "Retry" })).toBeVisible()
   // A failed item waits for Retry; nothing is resent on its own.
   expect(sent).toHaveLength(1)
 })

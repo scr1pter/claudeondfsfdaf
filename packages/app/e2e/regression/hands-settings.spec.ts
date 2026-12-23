@@ -3,6 +3,7 @@ import { base64Encode } from "@vectordevai/core/util/encode"
 import type { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
 import type { FakeComputerScript } from "../../src/features/computer/fake-platform"
+import { openSettings, settingsAt, settingsRows } from "../utils/app"
 import { calls, installFakeComputer, type ComputerTestWindow } from "../utils/fake-computer"
 import { expectSessionTitle } from "../utils/waits"
 
@@ -40,9 +41,9 @@ const enabled: FakeComputerScript = { prefs: { enabled: true, consentedAt: 1 }, 
 test("Settings search finds the Hands page by its words and leaves keyboard and terminal where they were", async ({
   page,
 }) => {
-  const settings = await openSettings(page, enabled, false)
-  const search = settings.getByRole("searchbox", { name: "Search settings" })
-  const visibleTabs = settings.locator('[role="tab"]:visible')
+  const opened = await openFixture(page, enabled, false)
+  const search = opened.getByRole("searchbox", { name: "Search settings" })
+  const visibleTabs = settingsRows(opened)
   for (const query of ["hands", "always allowed apps", "screenshots", "mouse"]) {
     await search.fill(query)
     await expect(visibleTabs).toHaveText([Hands.NAME])
@@ -52,14 +53,14 @@ test("Settings search finds the Hands page by its words and leaves keyboard and 
   await search.fill("terminal")
   await expect(visibleTabs).toHaveText(["General"])
   await search.fill("hands")
-  await visibleTabs.click()
+  const settings = await settingsAt(page, Hands.NAME)
   await expect(settings.getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
   await expect(status(settings)).toHaveText("Ready")
   expect(await calls(page)).toEqual([])
 })
 
 test("Remove and Remove all take apps off the always-allowed list", async ({ page }) => {
-  const settings = await openSettings(page, {
+  const settings = await openFixture(page, {
     ...enabled,
     always: [
       { key: "app:macos:com.apple.notes", name: "Notes", publisher: "Apple Inc.", addedAt: Date.UTC(2026, 9, 1) },
@@ -85,7 +86,7 @@ test("Remove and Remove all take apps off the always-allowed list", async ({ pag
 test("company-locked controls are disabled with the label, company rules are read-only and retention is capped", async ({
   page,
 }) => {
-  const settings = await openSettings(page, {
+  const settings = await openFixture(page, {
     prefs: { enabled: true, consentedAt: 1, mode: "background", keepAwake: true, retention: "30d" },
     permissions: granted,
     policy: {
@@ -140,7 +141,7 @@ test("company-locked controls are disabled with the label, company rules are rea
 test("a mode or mouse choice main does not keep, or fails to save, leaves the saved choice selected", async ({
   page,
 }) => {
-  const settings = await openSettings(page, enabled)
+  const settings = await openFixture(page, enabled)
   const working = settings.locator('[data-section="working"]')
   const alongside = working.getByRole("radio", { name: "Alongside me" })
   const screen = working.getByRole("radio", { name: "Take the screen" })
@@ -175,7 +176,7 @@ test("a mode or mouse choice main does not keep, or fails to save, leaves the sa
 })
 
 test("Delete all screenshots asks first; Cancel deletes nothing and Delete deletes once", async ({ page }) => {
-  const settings = await openSettings(page, { ...enabled, removedScreenshots: 4 })
+  const settings = await openFixture(page, { ...enabled, removedScreenshots: 4 })
   const screenshots = settings.locator('[data-section="screenshots"]')
   const confirm = screenshots.getByRole("group", { name: "Delete all screenshots?" })
   await screenshots.getByRole("button", { name: "Delete all screenshots", exact: true }).click()
@@ -193,7 +194,7 @@ test("Delete all screenshots asks first; Cancel deletes nothing and Delete delet
 test("blocked apps: built-in groups are fixed, defaults can be allowed, and your own blocks can be added and removed", async ({
   page,
 }) => {
-  const settings = await openSettings(page, {
+  const settings = await openFixture(page, {
     ...enabled,
     builtins: [
       { key: "builtin:terminal", name: "Terminal", reason: "terminal", removable: false },
@@ -255,7 +256,7 @@ test("blocked apps: built-in groups are fixed, defaults can be allowed, and your
 test("turning Use on opens onboarding in place of Settings without enabling; turning it off writes enabled false", async ({
   page,
 }) => {
-  const settings = await openSettings(page, { permissions: granted })
+  const settings = await openFixture(page, { permissions: granted })
   await expect(status(settings)).toHaveText("Off")
   const use = settings.getByRole("switch", { name: `Use ${Hands.NAME}` })
   await expect(use).toBeEnabled()
@@ -267,7 +268,7 @@ test("turning Use on opens onboarding in place of Settings without enabling; tur
 })
 
 test("turning Use off records enabled false", async ({ page }) => {
-  const settings = await openSettings(page, enabled)
+  const settings = await openFixture(page, enabled)
   await expect(status(settings)).toHaveText("Ready")
   const use = settings.getByRole("switch", { name: `Use ${Hands.NAME}` })
   await expect(use).toBeChecked()
@@ -278,9 +279,12 @@ test("turning Use off records enabled false", async ({ page }) => {
 })
 
 test("the Reduced motion setting reaches the desktop, and only when it changes", async ({ page }) => {
-  const settings = await openSettings(page, enabled, false)
-  await settings.getByRole("tab", { name: "Accessibility", exact: true }).click()
-  const reduced = settings.locator(".settings-v2-row-modern", { hasText: "Reduced motion" }).getByRole("switch")
+  await openFixture(page, enabled, false)
+  const settings = await settingsAt(page, "Accessibility")
+  // The old page's switches have no name of their own, only the row's words beside them.
+  const reduced = settings
+    .getByRole("switch", { name: "Reduced motion" })
+    .or(settings.locator(".settings-v2-row-modern", { hasText: "Reduced motion" }).getByRole("switch"))
   expect(await calls(page)).toEqual([])
   await reduced.click({ force: true })
   await expect.poll(() => calls(page)).toEqual([{ method: "setPrefs", prefs: { reduceMotion: true } }])
@@ -294,7 +298,7 @@ test("the Reduced motion setting reaches the desktop, and only when it changes",
 })
 
 test("Change records a new stop shortcut, Esc cancels, and a bad chord explains itself", async ({ page }) => {
-  const settings = await openSettings(page, enabled)
+  const settings = await openFixture(page, enabled)
   const stop = settings.locator('[data-row="stop"]')
   await expect(stop).toContainText("This shortcut stops it any time: ⌘⇧Esc")
   const recorder = stop.getByRole("textbox", { name: "Press the new shortcut, or Esc to cancel." })
@@ -318,7 +322,7 @@ test("Change records a new stop shortcut, Esc cancels, and a bad chord explains 
 })
 
 test("an Escape stop shortcut is recorded on Windows without closing Settings", async ({ page }) => {
-  const settings = await openSettings(page, {
+  const settings = await openFixture(page, {
     prefs: { enabled: true, consentedAt: 1, stopChord: "Control+Alt+Shift+K" },
     state: { backend: "local-windows" },
     permissions: windows,
@@ -341,7 +345,7 @@ function status(settings: Locator) {
   return settings.locator("[data-computer-status]").getByRole("status")
 }
 
-async function openSettings(page: Page, script: FakeComputerScript, openTab = true) {
+async function openFixture(page: Page, script: FakeComputerScript, openTab = true) {
   const project = { id: "project-computer-settings", worktree: directory, vcs: "git", name: "Computer settings" }
   await installFakeComputer(page, script, {
     directory,
@@ -364,11 +368,8 @@ async function openSettings(page: Page, script: FakeComputerScript, openTab = tr
   }, directory)
   await page.goto(`/${base64Encode(directory)}/session/${sessionID}`)
   await expectSessionTitle(page, title)
-  await page.getByRole("button", { name: "Settings", exact: true }).click()
-  const settings = page.locator(".settings-v2-workspace")
-  await expect(settings).toBeVisible()
-  if (!openTab) return settings
-  await settings.getByRole("tab", { name: Hands.NAME, exact: true }).click()
+  if (!openTab) return openSettings(page)
+  const settings = await openSettings(page, Hands.NAME)
   await expect(settings.getByRole("heading", { name: Hands.NAME, exact: true })).toBeVisible()
   await expect(status(settings)).toBeVisible()
   return settings
