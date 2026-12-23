@@ -3,6 +3,7 @@ import { Effect, Layer, Context, Schema } from "effect"
 import { formatPatch, structuredPatch } from "diff"
 import { InstanceState } from "@/effect/instance-state"
 import { Watcher } from "@vectordevai/core/filesystem/watcher"
+import { GitStage } from "@vectordevai/core/git-stage"
 import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Git } from "@/git"
 import { EventV2Bridge } from "@/event-v2-bridge"
@@ -537,10 +538,19 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
         }
         const cwd = ctx.directory
         const message = input.message.trim() || "Update"
+        const local = Egress.policy().enabled
 
-        // Never commit a clean tree — report a no-op instead of creating an empty commit.
+        // Never commit a clean tree — report a no-op instead of creating an empty commit. With Vector Local on, git may
+        // also find nothing because it did not start (core git-guard.ts), and then the reason is what matters.
         const changed = yield* git.status(cwd)
-        if (changed.length === 0) return { committed: false }
+        if (changed.length === 0) {
+          const started = local ? yield* git.run(["rev-parse", "--git-dir"], { cwd }) : undefined
+          if (!started || started.exitCode === 0) return { committed: false }
+          return yield* new CommitError({
+            message: started.stderr.toString("utf8").trim() || "Failed to read the changes",
+            reason: "commit-failed",
+          })
+        }
 
         // Capture a restore point BEFORE committing. A lightweight tag at the current
         // HEAD gives a named anchor to reset back to; the commit itself is reversible
@@ -552,15 +562,12 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
 
         // With Vector Local on, neither `git add` nor `git commit` may look inside a repository in this one (core
         // git-guard.ts): files are staged without it, and git commits only once something is found to be staged.
-        const local = Egress.policy().enabled
-        const files = local
-          ? yield* git.run(["ls-files", "-z", "--modified", "--others", "--exclude-standard"], { cwd })
-          : undefined
+        const files = local ? yield* git.run(GitStage.FILES, { cwd }) : undefined
         const staged = !files
           ? yield* git.run(["add", "-A", "--", "."], { cwd })
           : files.exitCode !== 0
             ? files
-            : yield* Git.stage(git, files.text().split("\0").filter(Boolean), { cwd })
+            : yield* Git.stage(git, GitStage.names(files.stdout), { cwd })
         if (staged.exitCode !== 0) {
           return yield* new CommitError({
             message: staged.stderr.toString("utf8").trim() || "Failed to stage changes for commit",
@@ -586,6 +593,21 @@ const layer: Layer.Layer<Service, never, Git.Service | EventV2Bridge.Service> = 
             message: committed.stderr.toString("utf8").trim() || "Failed to commit changes",
             reason: "commit-failed",
           })
+        }
+
+        // What a commit of `.` holds, git takes from the work tree and not from what is staged, and it leaves out a folder
+        // that has become a link. Allowed to, it then makes a commit without any change, which is taken back here.
+        if (local) {
+          const made = yield* git.run(["rev-parse", "HEAD", "HEAD~1", "HEAD^{tree}", "HEAD~1^{tree}"], { cwd })
+          const [commit, parent, tree, before] = made.text().split("\n")
+          if (made.exitCode === 0 && tree === before) {
+            yield* git.run(["update-ref", "-m", "Vector: take back an empty commit", "HEAD", parent!, commit!], { cwd })
+            return yield* new CommitError({
+              message:
+                "Nothing was committed, because Git left the changes out of the commit. That happens when a folder has become a link. Commit it from your own terminal with git add -A and git commit.",
+              reason: "commit-failed",
+            })
+          }
         }
 
         const head = yield* git.run(["rev-parse", "HEAD"], { cwd })

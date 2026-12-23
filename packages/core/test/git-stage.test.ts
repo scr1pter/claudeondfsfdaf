@@ -16,10 +16,14 @@ async function repository(at: string) {
 
 /** Stages as a caller of the plan does, and returns the commands it ran. */
 async function stage(cwd: string) {
-  const files = await $`git ${GitStage.FILES}`.cwd(cwd).quiet().text()
-  const plan = GitStage.plan(cwd, files.split("\0").filter(Boolean))
-  const commands = plan.commands(plan.folders.length ? await $`git ${GitStage.INDEX}`.cwd(cwd).quiet().text() : "")
-  for (const command of commands) await $`git ${command.args} < ${Buffer.from(command.stdin)}`.cwd(cwd).quiet()
+  const print = (args: string[]) =>
+    $`git ${args}`
+      .cwd(cwd)
+      .quiet()
+      .then((done) => done.stdout)
+  const plan = GitStage.plan(cwd, GitStage.names(await print(GitStage.FILES)))
+  const commands = plan.commands(plan.folders.length ? await print(GitStage.INDEX) : Buffer.alloc(0))
+  for (const command of commands) await $`git ${command.args} < ${command.stdin}`.cwd(cwd).quiet()
   return commands
 }
 
@@ -90,4 +94,41 @@ test.skipIf(process.platform === "win32")("staging runs nothing a repository ins
   // What this is about: `git add` does run it.
   await $`git add -A`.cwd(outer).quiet()
   expect(existsSync(marker)).toBe(true)
+})
+
+test.skipIf(process.platform !== "linux")("a name that is not text is staged by its bytes", async () => {
+  await using tmp = await tmpdir()
+  const make = async (name: string) => {
+    const root = path.join(tmp.path, name)
+    const file = (name: string) => Buffer.concat([Buffer.from(`${root}/`), Buffer.from(name, "latin1")])
+    await $`git init -q ${root}`.quiet()
+    await fs.mkdir(file("d\xe9"))
+    await fs.mkdir(file("becomes-file\xe9"))
+    for (const name of ["changed\xe9", "gone\xe9", "d\xe9/x", "becomes-file\xe9/x"])
+      await fs.writeFile(file(name), name)
+    await $`git add -A && git ${id} commit -qm all`.cwd(root).env(env).quiet()
+    await fs.writeFile(file("changed\xe9"), "changed again")
+    await fs.rm(file("gone\xe9"))
+    await fs.writeFile(file("d\xe9/new\xe9"), "new")
+    await fs.rm(file("becomes-file\xe9"), { recursive: true })
+    await fs.writeFile(file("becomes-file\xe9"), "file")
+    return root
+  }
+  const added = await make("added")
+  const planned = await make("planned")
+  await $`git add -A`.cwd(added).quiet()
+  await stage(planned)
+  expect(await index(planned)).toBe(await index(added))
+  expect(await $`git status --porcelain`.cwd(planned).quiet().text()).not.toMatch(/^.[^ ]/m)
+})
+
+test.skipIf(process.platform === "win32")("a name git does not store is told from one it staged", async () => {
+  await using tmp = await tmpdir()
+  await $`git init -q ${tmp.path} && ln -s x ${path.join(tmp.path, ".gitmodules")}`.quiet()
+  await fs.writeFile(path.join(tmp.path, "x"), "x\n")
+  const ran = await $`git update-index --add -z --stdin < ${Buffer.from(".gitmodules\0x\0")}`.cwd(tmp.path).quiet()
+  expect(ran.exitCode).toBe(0)
+  expect(GitStage.refused(ran.stderr.toString())).toContain(".gitmodules")
+  const fine = await $`git update-index --add -z --stdin < ${Buffer.from("x\0")}`.cwd(tmp.path).quiet()
+  expect(GitStage.refused(fine.stderr.toString())).toBeUndefined()
 })

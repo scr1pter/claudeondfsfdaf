@@ -48,11 +48,14 @@ function localBlocks(remote: string, method: "GET" | "POST") {
   return Egress.decide({ source: "git-remote", url: `${new URL(remote).origin}/`, method }).decision !== "allow"
 }
 
-export type GitExec = (input: { readonly directory: string; readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv; readonly signal?: AbortSignal; readonly input?: string; readonly maxBuffer?: number }) => Promise<string>
+export type GitExec = (input: { readonly directory: string; readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv; readonly signal?: AbortSignal; readonly input?: Buffer; readonly maxBuffer?: number; readonly bytes?: boolean }) => Promise<string>
 
 const execute: GitExec = async (input) => {
   const result = await execGit(input.args, { cwd: input.directory, env: input.env, timeoutMs: 60_000,
-    maxBuffer: input.maxBuffer, signal: input.signal, input: input.input })
+    maxBuffer: input.maxBuffer, bytes: input.bytes, signal: input.signal, input: input.input })
+  // Staging: git says it staged a file it leaves out.
+  const refused = input.input && !result.failed ? GitStage.refused(result.stderr) : undefined
+  if (refused) throw new Error(refused)
   // Child-process errors quote their arguments (identity, commit message, the --config-env name), and stdout is
   // repository content, so neither is carried. git's own stderr is, at most 2 KB of it: the authorization reaches git
   // only through the variable --config-env names, git prints header values only under GIT_TRACE_CURL or
@@ -78,7 +81,7 @@ export function createEverywhereGit(input: {
   readonly refused?: (reason: string) => void
 }) {
   if (!isRepositoryName(input.repository)) throw new Error("Invalid Everywhere repository")
-  const run = async (args: readonly string[], directory = input.directory, network = false, more: { readonly input?: string; readonly maxBuffer?: number } = {}) => {
+  const run = async (args: readonly string[], directory = input.directory, network = false, more: Pick<Parameters<GitExec>[0], "input" | "maxBuffer" | "bytes"> = {}) => {
     const authorization = network ? await input.authenticate?.() : undefined
     const env = runnerGitEnvironment()
     if (authorization) env.VECTOR_EVERYWHERE_GIT_AUTH = authorization
@@ -142,9 +145,10 @@ export function createEverywhereGit(input: {
   const stageAll = async (directory: string) => {
     if (!Egress.policy().enabled) return void (await run(["add", "-A", "--", "."], directory))
     // A listing names every file in a large repository, which `add` never prints.
-    const list = (args: readonly string[]) => run(args, directory, false, { maxBuffer: 256 * 1024 * 1024 })
-    const plan = GitStage.plan(directory, (await list(GitStage.FILES)).split("\0").filter(Boolean))
-    for (const step of plan.commands(plan.folders.length > 0 ? await list(GitStage.INDEX) : ""))
+    const list = async (args: readonly string[]) =>
+      Buffer.from(await run(args, directory, false, { maxBuffer: 256 * 1024 * 1024, bytes: true }), "latin1")
+    const plan = GitStage.plan(directory, GitStage.names(await list(GitStage.FILES)))
+    for (const step of plan.commands(plan.folders.length > 0 ? await list(GitStage.INDEX) : Buffer.alloc(0)))
       await run(step.args, directory, false, { input: step.stdin })
   }
   return {

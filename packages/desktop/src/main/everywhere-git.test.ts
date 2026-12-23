@@ -1,7 +1,7 @@
 import { installFetchGuard } from "../../../web/test/lib/everywhere-fetch-guard"
 import { expect, test } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { chmod, mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import path from "node:path"
 import os from "node:os"
 import { GitGuard } from "@vectordevai/core/git-guard"
@@ -348,6 +348,27 @@ test.skipIf(process.platform === "win32")("with Vector Local on, stage and commi
     expect(await runner.commit(snapshot, f.project, "Fixture [skip ci]")).toMatch(/^[0-9a-f]{40}$/)
     expect(await readFile(marker).catch(() => undefined)).toBeUndefined()
     expect(f.git("show", "--format=", "--name-only", "HEAD").trim().split("\n")).toEqual(["README.md", "new.txt"])
+  } finally {
+    Egress.configure(LocalPolicy.OFF)
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
+test.skipIf(process.platform !== "linux")("with Vector Local on, staging leaves no file out without saying so", async () => {
+  const f = await linkedRepository()
+  try {
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    const runner = createEverywhereGit({ directory: f.project, repository: "acme/app", identity: { name: "Fixture", email: "fixture@example.invalid" } })
+    const snapshot = await runner.snapshot()
+    // git does not store a link of this name.
+    await symlink("README.md", path.join(f.project, ".gitmodules"))
+    await expect(runner.stage(snapshot, f.project)).rejects.toThrow(".gitmodules")
+    await rm(path.join(f.project, ".gitmodules"))
+    // A name in bytes that are no text.
+    await writeFile(Buffer.concat([Buffer.from(`${f.project}/n`), Buffer.from([0xe9]), Buffer.from("w")]), "new\n")
+    expect((await runner.stage(snapshot, f.project))?.files).toBe(1)
+    expect(await runner.commit(snapshot, f.project, "Fixture [skip ci]")).toMatch(/^[0-9a-f]{40}$/)
+    expect(f.git("show", "--format=", "--name-only", "HEAD").trim()).toBe('"n\\351w"')
   } finally {
     Egress.configure(LocalPolicy.OFF)
     await rm(f.root, { recursive: true, force: true })

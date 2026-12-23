@@ -1,12 +1,11 @@
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { AppProcess } from "@vectordevai/core/process"
 import { refusal, gitEnvironment } from "@vectordevai/core/git"
-import { GitGuard } from "@vectordevai/core/git-guard"
+import { GitStage } from "@vectordevai/core/git-stage"
 import { Global } from "@vectordevai/core/global"
 import { WorkTree } from "@vectordevai/core/util/work-tree"
 import { Effect, Layer, Context, Stream } from "effect"
 import { ChildProcess } from "effect/unstable/process"
-import { lstatSync } from "fs"
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "fs/promises"
 import path from "path"
 
@@ -107,53 +106,24 @@ const kind = (code: string): Kind => {
 export class Service extends Context.Service<Service, Interface>()("@vector/Git") {}
 
 /**
- * Stages `files`, as `git ls-files -z` lists them in `cwd`, as `git add -A` does and through the same filters, but looks
- * inside no repository among them (core git-guard.ts): of one it takes the commit it is at.
+ * Stages `files`, the names `git ls-files -z` lists in `cwd` (GitStage.names), as `git add -A` does and through the same
+ * filters, but looks inside no repository among them (core git-stage.ts).
  */
 export const stage = Effect.fn("Git.stage")(function* (
   git: Pick<Interface, "run">,
   files: readonly string[],
   opts: Omit<Options, "stdin">,
 ) {
-  const listed = new Set(files)
-  // git lists a repository no index holds yet with a slash at its end.
-  const names = Array.from(new Set(files.map((file) => file.replace(/\/$/, ""))))
-  const at = (file: string) => {
-    try {
-      return lstatSync(path.join(opts.cwd, file))
-    } catch {
-      return undefined
-    }
+  const plan = GitStage.plan(opts.cwd, files)
+  const index = plan.folders.length ? yield* git.run(GitStage.INDEX, opts) : { ...fail(""), exitCode: 0 }
+  if (index.exitCode !== 0) return index
+  for (const step of plan.commands(index.stdout)) {
+    const done = yield* git.run(step.args, { ...opts, stdin: Stream.make(step.stdin) })
+    if (done.exitCode !== 0) return done
+    const refused = GitStage.refused(done.stderr.toString("utf8"))
+    if (refused) return fail(refused)
   }
-  const links = new Map<string, boolean>()
-  const beyondLink = (file: string): boolean => {
-    const folder = path.dirname(file)
-    if (folder === ".") return false
-    const known = links.get(folder)
-    if (known !== undefined) return known
-    const found = at(folder)?.isSymbolicLink() || beyondLink(folder)
-    links.set(folder, found)
-    return found
-  }
-  const folders = names.filter((file) => listed.has(file) && at(file)?.isDirectory())
-  const held = folders.length
-    ? GitGuard.submodules((yield* git.run(["ls-files", "--stage", "-z"], opts)).text()).map((item) => item.file)
-    : []
-  const update = (args: string[], list: readonly string[]) =>
-    git.run(["update-index", ...args, "-z", "--stdin"], {
-      ...opts,
-      stdin: Stream.make(Buffer.from(list.map((file) => `${file}\0`).join(""))),
-    })
-  // Updating the index takes no file that has become a folder, and none whose own folder has become a link. Such a
-  // folder's own files are listed, unless it is a repository.
-  const replaced = new Set(folders.filter((file) => !held.includes(file)))
-  const gone = names.filter((file) => replaced.has(file) || beyondLink(file))
-  const removed = gone.length ? yield* update(["--force-remove"], gone) : undefined
-  if (removed && removed.exitCode !== 0) return removed
-  return yield* update(
-    ["--add", "--remove", "--replace"],
-    names.filter((file) => !beyondLink(file) && (!replaced.has(file) || at(path.join(file, ".git")))),
-  )
+  return index
 })
 
 /**

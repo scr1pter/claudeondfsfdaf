@@ -141,6 +141,36 @@ posix("staging everything", () => {
     expect(existsSync(marker)).toBe(true)
   })
 
+  test.skipIf(process.platform !== "linux")("takes a file whose name is not text", async () => {
+    await using tmp = await temporary()
+    const root = await repository(join(tmp.path, "project"))
+    const place = (name: string) => Buffer.concat([Buffer.from(`${root}/`), Buffer.from(name, "latin1")])
+    await writeFile(place("caf\xe9"), "0000\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "all")
+    for (const enabled of [false, true]) {
+      await writeFile(place("caf\xe9"), `${enabled}\n`)
+      await writeFile(place(`n\xe9w-${enabled}`), "new\n")
+      local(enabled)
+      expect(await stageAll({ cwd: root })).toMatchObject({ failed: false })
+      expect(git(root, "status", "--porcelain")).toBe(`M  "caf\\351"\nA  "n\\351w-${enabled}"\n`)
+      expect(await execGit(commitStaged("next"), { cwd: root })).toMatchObject({ failed: false })
+    }
+  })
+
+  test("stops at a file git does not store", async () => {
+    await using tmp = await temporary()
+    const root = await repository(join(tmp.path, "project"))
+    await symlink("f", join(root, ".gitmodules"))
+    for (const enabled of [false, true]) {
+      local(enabled)
+      expect(await stageAll({ cwd: root })).toMatchObject({
+        failed: true,
+        stderr: expect.stringContaining(".gitmodules"),
+      })
+    }
+  })
+
   test("says why it failed", async () => {
     await using tmp = await temporary()
     for (const enabled of [false, true]) {

@@ -10,6 +10,7 @@ import { AppProcess } from "./process"
 import { makeGlobalNode } from "./effect/app-node"
 import { File } from "./file"
 import { GitGuard } from "./git-guard"
+import { GitStage } from "./git-stage"
 import { KeyedMutex } from "./effect/keyed-mutex"
 import { Egress } from "./local-mode/egress"
 
@@ -336,7 +337,7 @@ const layer = Layer.effect(
       operationName: OperationError["operation"],
       repository: Repository,
       args: string[],
-      options?: { stdin?: string; env?: Record<string, string> },
+      options?: { stdin?: string | Buffer; env?: Record<string, string> },
     ) {
       const result = yield* proc
         .run(
@@ -437,6 +438,23 @@ const layer = Layer.effect(
       return repository
     })
 
+    // `git add` looks inside a repository among the files, and a command can make one where a file was listed a moment
+    // ago. With Vector Local on git may not run what is written there (git-stage.ts).
+    const update = Effect.fnUntraced(function* (repository: Repository, files: readonly string[]) {
+      const failed = (message: string) =>
+        new OperationError({ operation: "refresh", directory: repository.worktree, message })
+      const names = GitStage.encode(repository.worktree, files)
+      if (!names) return yield* failed("A file has a name that is not text")
+      const plan = GitStage.plan(repository.worktree, names)
+      const index = plan.folders.length ? (yield* repositoryOperation("refresh", repository, GitStage.INDEX)).text : ""
+      for (const step of plan.commands(Buffer.from(index))) {
+        const refused = GitStage.refused(
+          (yield* repositoryOperation("refresh", repository, step.args, { stdin: step.stdin })).stderr,
+        )
+        if (refused) return yield* failed(refused)
+      }
+    })
+
     const refresh = Effect.fn("Git.index.refresh")(function* (input: {
       repository: Repository
       scope: RelativePath
@@ -489,7 +507,8 @@ const layer = Layer.effect(
           ["rm", "--cached", "-f", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"],
           { stdin: remove.join("\0") + "\0" },
         )
-      if (stage.length)
+      if (stage.length && Egress.policy().enabled) yield* update(input.repository, stage)
+      if (stage.length && !Egress.policy().enabled)
         yield* repositoryOperation(
           "refresh",
           input.repository,

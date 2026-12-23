@@ -24,7 +24,9 @@ export type GitOptions = {
   env?: NodeJS.ProcessEnv
   timeoutMs?: number
   maxBuffer?: number
-  input?: string
+  input?: string | Buffer
+  /** Have stdout hold a character for each byte: a file's name need not be text (GitStage.names). */
+  bytes?: boolean
   signal?: AbortSignal
   /** The git to start, where the caller has found one outside every folder an agent may write (stillOutside). */
   file?: string
@@ -80,6 +82,7 @@ export function execGit(args: readonly string[], options: GitOptions) {
       command.args,
       {
         cwd: options.cwd,
+        encoding: "buffer",
         env: command.env,
         timeout: options.timeoutMs,
         maxBuffer: options.maxBuffer ?? 8 * 1024 * 1024,
@@ -88,8 +91,8 @@ export function execGit(args: readonly string[], options: GitOptions) {
       },
       (error, stdout, stderr) =>
         resolve({
-          stdout,
-          stderr,
+          stdout: stdout.toString(options.bytes ? "latin1" : "utf8"),
+          stderr: stderr.toString("utf8"),
           failed: error !== null,
           code: error === null ? 0 : typeof error.code === "number" ? error.code : null,
           error: error ?? undefined,
@@ -111,17 +114,22 @@ export async function stageAll(options: Omit<GitOptions, "input">): Promise<GitR
   if (!Egress.policy().enabled) return execGit(["add", "-A"], options)
   const top = await execGit(["rev-parse", "--show-toplevel"], options)
   if (top.failed) return top
-  const at = { ...options, cwd: top.stdout.replace(/\r?\n$/, ""), maxBuffer: 256 * 1024 * 1024 }
+  const at = { ...options, cwd: top.stdout.replace(/\r?\n$/, ""), maxBuffer: 256 * 1024 * 1024, bytes: true }
   const files = await execGit(GitStage.FILES, at)
   if (files.failed) return files
-  const plan = GitStage.plan(at.cwd, files.stdout.split("\0").filter(Boolean))
+  const plan = GitStage.plan(at.cwd, GitStage.names(Buffer.from(files.stdout, "latin1")))
   const index = plan.folders.length > 0 ? await execGit(GitStage.INDEX, at) : { ...files, stdout: "" }
   if (index.failed) return index
-  return plan
-    .commands(index.stdout)
-    .reduce<
-      Promise<GitResult>
-    >((before, step) => before.then((result) => (result.failed ? result : execGit(step.args, { ...at, input: step.stdin }))), Promise.resolve({ stdout: "", stderr: "", failed: false, code: 0 }))
+  return plan.commands(Buffer.from(index.stdout, "latin1")).reduce<Promise<GitResult>>(
+    async (before, step) => {
+      const result = await before
+      if (result.failed) return result
+      const done = await execGit(step.args, { ...at, input: step.stdin })
+      const refused = done.failed ? undefined : GitStage.refused(done.stderr)
+      return refused ? { ...done, stderr: refused, failed: true } : done
+    },
+    Promise.resolve({ stdout: "", stderr: "", failed: false, code: 0 }),
+  )
 }
 
 /**

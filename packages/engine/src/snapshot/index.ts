@@ -8,6 +8,8 @@ import path from "path"
 import { AppProcess } from "@vectordevai/core/process"
 import { InstanceState } from "@/effect/instance-state"
 import { FSUtil } from "@vectordevai/core/fs-util"
+import { GitStage } from "@vectordevai/core/git-stage"
+import { Egress } from "@vectordevai/core/local-mode/egress"
 import { Hash } from "@vectordevai/core/util/hash"
 import { Config } from "@/config/config"
 import { Database } from "@vectordevai/core/database/database"
@@ -197,7 +199,7 @@ const layer: Layer.Layer<
           encodeNulTerminatedPaths(files.map((file) => `:(top,literal)${file}`))
 
         const git = Effect.fnUntraced(
-          function* (cmd: string[], opts?: { cwd?: string; env?: Record<string, string>; stdin?: string }) {
+          function* (cmd: string[], opts?: { cwd?: string; env?: Record<string, string>; stdin?: string | Buffer }) {
             const result = yield* appProcess.run(
               ChildProcess.make("git", cmd, { cwd: opts?.cwd, env: opts?.env, extendEnv: true }),
               { stdin: opts?.stdin },
@@ -261,15 +263,37 @@ const layer: Layer.Layer<
           )
         })
 
+        // `git add` looks inside a repository among the files, and a command can make one where a file was listed a moment
+        // ago. With Vector Local on git may not run what is written there (core git-stage.ts).
+        const update = Effect.fnUntraced(function* (files: string[]) {
+          const none = { code: ChildProcessSpawner.ExitCode(0), text: "", stderr: "" } satisfies GitResult
+          const failed = (stderr: string) => ({ ...none, code: ChildProcessSpawner.ExitCode(128), stderr })
+          const names = GitStage.encode(state.worktree, files)
+          if (!names) return failed("a file has a name that is not text")
+          const plan = GitStage.plan(state.worktree, names)
+          const index = plan.folders.length
+            ? yield* git([...quote, ...args(GitStage.INDEX)], { cwd: state.worktree })
+            : none
+          if (index.code !== 0) return index
+          for (const step of plan.commands(Buffer.from(index.text))) {
+            const done = yield* git([...cfg, ...args(step.args)], { cwd: state.worktree, stdin: step.stdin })
+            if (done.code !== 0) return done
+            if (GitStage.refused(done.stderr)) return failed(done.stderr)
+          }
+          return none
+        })
+
         const stage = Effect.fnUntraced(function* (files: string[]) {
           if (!files.length) return true
-          const result = yield* git(
-            [...cfg, ...args(["add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"])],
-            {
-              cwd: state.worktree,
-              stdin: encodeTopLevelLiteralPathspecs(files),
-            },
-          )
+          const result = Egress.policy().enabled
+            ? yield* update(files)
+            : yield* git(
+                [...cfg, ...args(["add", "--all", "--sparse", "--pathspec-from-file=-", "--pathspec-file-nul"])],
+                {
+                  cwd: state.worktree,
+                  stdin: encodeTopLevelLiteralPathspecs(files),
+                },
+              )
           if (result.code === 0) return true
           yield* Effect.logWarning("failed to add snapshot files", {
             exitCode: result.code,

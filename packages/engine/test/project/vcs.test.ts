@@ -445,6 +445,99 @@ describe("Vcs commit", () => {
     await disposeAllInstances()
   })
 
+  // Vector Local changes how files are staged, and must not change which ones.
+  for (const local of [false, true])
+    it.instance(
+      `commit() with Vector Local ${local ? "on" : "off"} takes files whose names are not UTF-8`,
+      () =>
+        Effect.gen(function* () {
+          if (process.platform !== "linux") return
+          const test = yield* TestInstance
+          const place = (name: string) =>
+            Buffer.concat([Buffer.from(`${test.directory}/`), Buffer.from(name, "latin1")])
+          const put = (name: string, text: string) => Effect.promise(() => fs.writeFile(place(name), text))
+          yield* Effect.promise(() => fs.mkdir(place("d\xe9")))
+          for (const name of ["a", "caf\xe9", "gone\xe9", "d\xe9/x"]) yield* put(name, "before\n")
+          yield* git(test.directory, ["add", "-A"])
+          yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "all"])
+          Egress.configure(local ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
+          const vcs = yield* init()
+
+          yield* put("caf\xe9", "after\n")
+          expect(yield* vcs.commit({ message: "one" })).toMatchObject({ committed: true })
+          expect(yield* output(test.directory, ["status", "--porcelain"])).toBe("")
+
+          yield* put("a", "after\n")
+          yield* put("n\xe9w", "new\n")
+          yield* put("d\xe9/n\xe9w", "new\n")
+          yield* Effect.promise(() => fs.rm(place("gone\xe9")))
+          expect(yield* vcs.commit({ message: "more" })).toMatchObject({ committed: true })
+          expect(yield* output(test.directory, ["status", "--porcelain"])).toBe("")
+          const shown = yield* Git.Service.use((git) =>
+            git.run(["show", "--format=", "--name-status", "-z", "HEAD"], { cwd: test.directory }),
+          )
+          expect(shown.stdout.toString("latin1").split("\0")).toEqual([
+            "M",
+            "a",
+            "A",
+            "d\xe9/n\xe9w",
+            "D",
+            "gone\xe9",
+            "A",
+            "n\xe9w",
+            "",
+          ])
+        }),
+      { git: true },
+    )
+
+  for (const local of [false, true])
+    it.instance(
+      `commit() with Vector Local ${local ? "on" : "off"} never reports a commit that leaves the change out`,
+      () =>
+        Effect.gen(function* () {
+          if (process.platform === "win32") return
+          const test = yield* TestInstance
+          const outside = yield* tmpdirScoped()
+          yield* write(path.join(test.directory, "d", "x"), "x\n")
+          yield* git(test.directory, ["add", "-A"])
+          yield* git(test.directory, ["commit", "--no-gpg-sign", "-m", "all"])
+          const before = yield* output(test.directory, ["rev-parse", "HEAD"])
+          yield* Effect.promise(() => fs.rename(path.join(test.directory, "d"), path.join(outside, "d")))
+          yield* Effect.promise(() => fs.symlink(path.join(outside, "d"), path.join(test.directory, "d")))
+          Egress.configure(local ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
+          const vcs = yield* init()
+          const refused = yield* vcs.commit({ message: "link" }).pipe(Effect.flip)
+          expect(refused.reason).toBe("commit-failed")
+          if (local) expect(refused.message).toContain("Git left the changes out of the commit")
+          expect(yield* output(test.directory, ["rev-parse", "HEAD"])).toBe(before)
+          expect(yield* output(test.directory, ["log", "--format=%s", "-1"])).toBe("all")
+          expect(yield* output(test.directory, ["status", "--porcelain"])).not.toBe("")
+        }),
+      { git: true },
+    )
+
+  for (const local of [false, true])
+    it.instance(
+      `commit() with Vector Local ${local ? "on" : "off"} stops at a file Git does not store`,
+      () =>
+        Effect.gen(function* () {
+          if (process.platform === "win32") return
+          const test = yield* TestInstance
+          Egress.configure(local ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF)
+          const vcs = yield* init()
+          yield* write(path.join(test.directory, "a"), "a\n")
+          yield* Effect.promise(() => fs.symlink("a", path.join(test.directory, ".gitmodules")))
+          const before = yield* output(test.directory, ["rev-parse", "HEAD"])
+          const refused = yield* vcs.commit({ message: "all" }).pipe(Effect.flip)
+          expect(refused.message).toContain(".gitmodules")
+          expect(yield* output(test.directory, ["rev-parse", "HEAD"])).toBe(before)
+          yield* Effect.promise(() => fs.rm(path.join(test.directory, ".gitmodules")))
+          expect(yield* vcs.commit({ message: "all" })).toMatchObject({ committed: true })
+        }),
+      { git: true },
+    )
+
   it.instance(
     "commit() under Vector Local takes the commit a submodule is at and runs nothing in it",
     () =>

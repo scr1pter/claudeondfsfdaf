@@ -258,6 +258,31 @@ it.instance(
   { git: true },
 )
 
+for (const local of [false, true])
+  it.instance(
+    `a task with Vector Local ${local ? "on" : "off"} is kept when a file it wrote has a name that is not UTF-8`,
+    () =>
+      Effect.gen(function* () {
+        if (process.platform !== "linux") return
+        const f = yield* fixture
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            Egress.configure(local ? LocalPolicy.resolve({ global: { enabled: true } }) : LocalPolicy.OFF),
+          ),
+          () => Effect.sync(() => Egress.configure(LocalPolicy.OFF)),
+        )
+        yield* f.start
+        yield* write(f.workPath, "own.txt", "own\n")
+        const odd = Buffer.concat([Buffer.from(`${f.workPath}/n`), Buffer.from([0xe9]), Buffer.from("w")])
+        yield* Effect.promise(() => fs.writeFile(odd, "odd\n"))
+        const saved = yield* f.settle()
+        expect(saved.state).toBe("failed")
+        if (local) expect(saved.error).toContain("not UTF-8 text")
+        expect(yield* Effect.promise(() => fs.readFile(odd, "utf8"))).toBe("odd\n")
+      }),
+    { git: true },
+  )
+
 it.instance(
   "Git seed preserves absent sparse entries without changing the parent index",
   () =>

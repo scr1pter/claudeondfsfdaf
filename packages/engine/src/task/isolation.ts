@@ -1,5 +1,6 @@
 import path from "node:path"
 import os from "node:os"
+import { isUtf8 } from "node:buffer"
 import { createHash, randomUUID } from "node:crypto"
 import {
   chmod,
@@ -1335,7 +1336,8 @@ export const make = Effect.gen(function* () {
         .map((entry) => entry.slice(2)),
     )
     yield* clearIndexFlags(cwd, index)
-    const listed = nuls(yield* command(cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]))
+    const listing = yield* command(cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    const listed = nuls(listing)
     const tracked = initial ? new Set(nuls(yield* command(cwd, ["ls-files", "-z", "--cached"]))) : undefined
     const eligible: string[] = [],
       skipped: string[] = []
@@ -1366,7 +1368,17 @@ export const make = Effect.gen(function* () {
       })
       return skipped
     }
-    const staged = yield* Git.stage({ run: (args, opts) => run(cwd, args, opts) }, eligible, { cwd, env })
+    // A task's record and its merge name each file as text. Of one whose name is not text git finds nothing to stage and
+    // does not say so, where the `git add` above stops.
+    if (!isUtf8(listing))
+      return yield* err(
+        "path",
+        `A file here has a name that is not UTF-8 text, so a task cannot save it: ${listed
+          .filter((file) => file.includes("\uFFFD"))
+          .join(", ")}. Rename it, then try again.`,
+      )
+    const names = eligible.map((file) => Buffer.from(file).toString("latin1"))
+    const staged = yield* Git.stage({ run: (args, opts) => run(cwd, args, opts) }, names, { cwd, env })
     if (staged.exitCode !== 0) return yield* err("git", staged.stderr.toString("utf8") || "Staging the task failed.")
     return skipped
   })
@@ -1826,8 +1838,9 @@ export const make = Effect.gen(function* () {
                       "-c",
                       "commit.gpgsign=false",
                       "commit",
-                      // Something is staged (`dirty`). Finding nothing, git would look inside each repository in this one.
-                      "--allow-empty",
+                      // Something is staged (`dirty`). With Vector Local on git does not look again: finding nothing, it
+                      // would look inside each repository in this one (core git-guard.ts).
+                      ...(Egress.policy().enabled ? ["--allow-empty"] : []),
                       "-m",
                       `Vector subagent: ${record.title}`,
                     ],
