@@ -61,7 +61,25 @@ test("counts only the closed, observed first-root signature and validated native
   })
 })
 
-test("reports which first root attempt failed without changing its classification", () => {
+test("reports which first attempt failed, and at which lookup, without changing its classification", () => {
+  // The line that Windows printed on 23 December 2026: the first point query, before it could be tried again.
+  const hit = { ...uia, call: "hit" }
+  expect(observeComputerStop(failed("uia-hit-setup", hit))).toEqual({
+    status: "failed",
+    stage: "uia-hit-setup",
+    cause: "core_failure:no_ui_tree",
+    uia: hit,
+    reason: "native_proof_invalid",
+  })
+  for (const call of ["hit", "security", "name", "belongs", "equal", "parent"]) {
+    const traced = { ...uia, call, rootAttempt: "third-replacement", rootWait: "exited" }
+    expect(observeComputerStop(failed("uia-hit-setup", traced))).toMatchObject({ status: "failed", uia: traced })
+    // Only a first root is counted as that known signature, whatever stage is named beside another lookup.
+    expect(observeComputerStop(failed("uia-runtime-id", traced)).status).toBe("failed")
+    expect(observeComputerStop(failed("uia-hit-setup", { ...traced, lookup: "refresh" })).reason).toBe(
+      "malformed_evidence",
+    )
+  }
   for (const rootAttempt of ["initial", "replacement", "second-replacement", "third-replacement"]) {
     const traced = { ...uia, rootAttempt }
     expect(observeComputerStop(failed("uia-root-wrap", traced))).toMatchObject({
@@ -82,7 +100,8 @@ test("reports which first root attempt failed without changing its classificatio
     { ...traced, rootWait: "stuck" },
     { ...uia, rootWait: "exited" },
     { ...traced, lookup: "refresh" },
-    { ...traced, call: "hit" },
+    { ...traced, call: "overlay_hit" },
+    { ...hit, rootWait: "exited" },
   ]) {
     expect(observeComputerStop(failed("uia-root-wrap", invalid)).reason).toBe("malformed_evidence")
   }
