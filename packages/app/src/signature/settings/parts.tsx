@@ -14,7 +14,6 @@
 //       </SettingsPage>
 //     )
 //   }
-import { Switch } from "@kobalte/core/switch"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsCard } from "@vectordevai/ui/signature/recipes/card"
 import {
@@ -25,6 +24,7 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import { VxsSegmented, VxsSegmentedItem } from "@vectordevai/ui/signature/recipes/segmented"
+import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { createMemo, createUniqueId, For, Show, type ComponentProps, type JSX, type ParentProps } from "solid-js"
 import { useLanguage } from "@/context/language"
 import type { VxsKey } from "../i18n"
@@ -163,26 +163,20 @@ export function SettingsRow(props: RowContent) {
   )
 }
 
-/**
- * The switch of a row. Drawn by the switch recipe's css; built here because the recipe puts `aria-labelledby` on its
- * wrapper, which leaves the switch itself without a name.
- */
+/** The switch of a row. */
 export function SettingsSwitch(
   props: SettingsControlName & { checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean },
 ) {
   return (
     <span data-vxs-settings="switch">
-      <Switch checked={props.checked} onChange={props.onChange} disabled={props.disabled} data-component="vxs-switch">
-        <Switch.Input
-          data-slot="input"
-          aria-label={"aria-label" in props ? props["aria-label"] : undefined}
-          aria-labelledby={props["aria-labelledby"]}
-          aria-describedby={props["aria-describedby"]}
-        />
-        <Switch.Control data-slot="control">
-          <Switch.Thumb data-slot="thumb" />
-        </Switch.Control>
-      </Switch>
+      <VxsSwitch
+        checked={props.checked}
+        onChange={props.onChange}
+        disabled={props.disabled}
+        ariaLabel={"aria-label" in props ? props["aria-label"] : undefined}
+        aria-labelledby={props["aria-labelledby"]}
+        aria-describedby={props["aria-describedby"]}
+      />
     </span>
   )
 }
