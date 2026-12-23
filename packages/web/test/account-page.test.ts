@@ -105,6 +105,27 @@ test("the CLI section offers to sign out every terminal and app, and says a GitH
   expect(html).not.toContain(">Sign out everywhere</button>")
 })
 
+test("an email link that no longer works is told apart from a sign-in that was stopped, by its code alone", async () => {
+  const { accountLinkExpired } = await import("../src/lib/account-client")
+  const words = "error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired"
+  // The auth service puts the error in the query, the hash or both.
+  expect(accountLinkExpired({ search: `?${words}`, hash: "" })).toBe(true)
+  expect(accountLinkExpired({ search: "", hash: `#${words}` })).toBe(true)
+  expect(accountLinkExpired({ search: `?${words}`, hash: `#${words}&sb=` })).toBe(true)
+  expect(accountLinkExpired({ search: "", hash: "" })).toBe(false)
+  expect(accountLinkExpired({ search: "?code=one-use-code", hash: "" })).toBe(false)
+  // Closing Google's window is not an expired link, and neither is a description anyone can write.
+  expect(
+    accountLinkExpired({ search: "?error=access_denied&error_description=Email+link+has+expired", hash: "" }),
+  ).toBe(false)
+  // The page never reads the description.
+  const source = await Bun.file(
+    path.join(import.meta.dir, "../src/components/marketing/account/AccountPage.tsx"),
+  ).text()
+  expect(source).toContain('location.replace("/login?link=expired")')
+  expect(source).not.toContain("error_description")
+})
+
 test("only a reset link's exchange counts as a recovery, and the new password is set once it has", async () => {
   const { exchangeAccountCode, setAccountPassword } = await import("../src/lib/account-client")
   const exchange = (redirectType: unknown, error: Error | null = null) => ({
