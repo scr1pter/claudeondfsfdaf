@@ -68,11 +68,16 @@ export function EgressLog(props: {
   const [version, setVersion] = createSignal(0)
   const [notice, setNotice] = createSignal("")
   const [error, setError] = createSignal("")
+  // Zero data retention's view also lists what the log kept from before this Vector started, and asks for a session's
+  // requests by themselves, since they may be older than the latest of every session. Vector Local's lists this run's.
+  const session = createMemo(() => (props.view === "zdr" ? filter().session : undefined))
   const [events] = createResource(
-    () => version() + 1,
-    () =>
+    () => ({ version: version(), session: session() }),
+    (asked) =>
       props.client.local.egress
-        .list({}, { throwOnError: false })
+        .list(props.view === "zdr" ? { kept: true, ...(asked.session ? { session: asked.session } : {}) } : {}, {
+          throwOnError: false,
+        })
         .then((result) => ({ data: result.data, status: result.response?.status, error: result.error }))
         .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause })),
   )
@@ -88,6 +93,10 @@ export function EgressLog(props: {
   // A line is written before its request is sent, so it can't say what came back. Vector Local's own view keeps the column.
   const received = () => !zdr() || all().some((event) => event.bytes_in !== undefined)
   createEffect(() => props.onSettings?.(settings()))
+  // The choice between the settings goes with the last request of one of them, and what was chosen with it.
+  createEffect(() => {
+    if (!both()) setFilter((current) => (current.setting ? { ...current, setting: undefined } : current))
+  })
   const refresh = () => setVersion((value) => value + 1)
   // Read again every five seconds while the log is open, so a running session's requests appear.
   const timer = setInterval(refresh, 5_000)

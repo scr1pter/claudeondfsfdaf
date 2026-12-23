@@ -5,8 +5,9 @@ import { LOG_TITLE } from "@/features/local/local-model"
 import type { ZdrReader } from "./use-zdr"
 import "./zdr-popover.css"
 
-// What the composer's zero data retention chip opens: what this session sent and what was refused, its subagents and
-// helpers included, read from the network log each time it opens. Its items open the log for this session, and Settings.
+// What the composer's zero data retention chip opens: what the network log has of this session, sent and refused, its
+// subagents and helpers included, read each time it opens, with what was logged before this Vector started. Its items
+// open the log for this session, and Settings.
 
 export function ZdrPopover(props: {
   on: boolean
@@ -22,7 +23,10 @@ export function ZdrPopover(props: {
     () => (kept() ? props.reader.client() : false),
     (client) =>
       client.local.egress
-        .list({ setting: "zdr", ...(props.sessionID ? { session: props.sessionID } : {}) }, { throwOnError: false })
+        .list(
+          { kept: true, setting: "zdr", ...(props.sessionID ? { session: props.sessionID } : {}) },
+          { throwOnError: false },
+        )
         .then((result) => result.data)
         .catch(() => undefined),
   )

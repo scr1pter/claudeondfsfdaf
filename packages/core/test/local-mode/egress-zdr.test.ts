@@ -384,6 +384,58 @@ describe("the log on disk", () => {
     expect(EgressLogStore.open({ directory }).files()).toEqual([])
   })
 
+  test("what it kept from before this Vector started is read with what this one decided", async () => {
+    await using dir = await tmpdir()
+    const directory = path.join(dir.path, "local")
+    const line = (id: string, session: string, root = session): LocalMode.Event => ({
+      id,
+      time: Date.now() - 60_000,
+      source: "cloud-inference",
+      purpose: "inference",
+      class: "internet",
+      origin: "https://api.anthropic.com",
+      method: "POST",
+      decision: "allow",
+      rule: "zero-data-retention",
+      reason: AGREED.reason,
+      session_id: session,
+      root_session_id: root,
+      carried: { personal: 0, documents: 0, repository: 0 },
+      zdr: AGREED,
+      settings: ["zdr"],
+    })
+    const before = EgressLogStore.open({ directory })
+    ;[line("mine", "ses_a"), line("helper", "ses_helper", "ses_a"), line("other", "ses_b")].forEach(before.append)
+    await before.flush()
+
+    Egress.configure(LocalPolicy.OFF, { log: { directory } })
+    Egress.configureZdr(ZDR)
+    const decide = () =>
+      EgressAttribution.run({ sessionID: "ses_a" }, () =>
+        Egress.decide({ source: "webfetch", url: "https://example.com/" }),
+      ).event!.id
+    const ids = async (filter: Egress.Filter = {}) => (await Egress.kept(filter)).map((event) => event.id)
+    const first = decide()
+    expect(Egress.events().map((event) => event.id)).toEqual([first])
+    expect(await ids()).toEqual(["mine", "helper", "other", first])
+    expect(await ids({ session: "ses_a", setting: "zdr" })).toEqual(["mine", "helper", first])
+    expect(await ids({ setting: "local" })).toEqual([])
+    // Read again, it has what was decided since, and each line once.
+    const second = decide()
+    expect(await ids({ session: "ses_a", setting: "zdr" })).toEqual(["mine", "helper", first, second])
+
+    // More than memory holds since: the latest of them, none missing where the disk and memory meet.
+    const later = Array.from({ length: EgressLogStore.RING_SIZE + 5 }, decide)
+    expect(await ids({ session: "ses_a", setting: "zdr" })).toEqual(later.slice(-EgressLogStore.RING_SIZE))
+
+    await Egress.erase()
+    expect(await ids()).toEqual([])
+    // The folder is gone with everything in it: this run's own requests are still listed.
+    fs.rmSync(directory, { recursive: true })
+    const last = decide()
+    expect(await ids({ session: "ses_a" })).toEqual([last])
+  })
+
   test("a folder Vector cannot use keeps the log in memory and says so, without a warning on Vector Local", async () => {
     await using dir = await tmpdir()
     const directory = path.join(dir.path, "local")

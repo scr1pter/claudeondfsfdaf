@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect } from "bun:test"
-import { rm } from "node:fs/promises"
+import { appendFile, rm } from "node:fs/promises"
 import path from "node:path"
 import { Effect, Layer } from "effect"
 import { AppNodeBuilder } from "@vectordevai/core/effect/app-node-builder"
@@ -194,6 +194,22 @@ describe("the network log while zero data retention is on", () => {
         const status = (yield* (yield* request(at("/zdr"))).json) as { log: unknown }
         expect(status.log).toEqual({ directory: path.join(Global.Path.data, "local"), retain_days: 30 })
 
+        // A line from before this Vector started is on disk alone, and is listed with this run's when asked for.
+        const older = { ...(yield* log("?blocked=false"))[0]!, id: "older", time: Date.now() - 1_000 }
+        yield* Effect.promise(async () => {
+          await Egress.exported()
+          const day = new Date().toISOString().slice(0, 10)
+          await appendFile(path.join(Global.Path.data, "local", `egress-${day}.jsonl`), `${JSON.stringify(older)}\n`)
+        })
+        const listed = (events: readonly LocalMode.Event[]) => events.map((event) => event.id).toSorted()
+        const run = listed(yield* log())
+        expect(run).not.toContain("older")
+        expect(listed(yield* log("?kept=true"))).toEqual([...run, "older"].toSorted())
+        expect(listed(yield* log(`?kept=true&setting=zdr&session=${id}`))).toEqual(
+          [...listed(mine(yield* log())), "older"].toSorted(),
+        )
+        expect(yield* log("?kept=true&setting=local")).toEqual([])
+
         // Off, nothing more is listed; what was stays until it is erased.
         const kept = (yield* log()).length
         setZdr({ enabled: false })
@@ -205,7 +221,7 @@ describe("the network log while zero data retention is on", () => {
         })
         expect(yield* log()).toHaveLength(kept)
         expect((yield* request(at("/local/egress"), { method: "DELETE" })).status).toBe(200)
-        expect(yield* log()).toEqual([])
+        expect(yield* log("?kept=true")).toEqual([])
       }).pipe(Effect.provide(TestLLMServer.layer), Effect.provide(AppNodeBuilder.build(CrossSpawnSpawner.node))),
     60_000,
   )

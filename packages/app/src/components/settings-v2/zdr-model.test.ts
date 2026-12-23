@@ -142,10 +142,14 @@ describe("zero data retention settings", () => {
     const allow = { decision: "allow" } as const
     const block = { decision: "block" } as const
     expect(logCounts([allow, block, allow], true)).toBe(
-      "This session, with its subagents and helpers: 2 requests sent, 1 not sent.",
+      "Network log for this session, its subagents and helpers: 2 requests sent, 1 not sent.",
     )
-    expect(logCounts([allow], false)).toBe("This Vector: 1 request sent, 0 not sent.")
-    expect(logCounts([], true)).toBe("This session, with its subagents and helpers: no requests yet.")
+    expect(logCounts([allow], false)).toBe("Network log: 1 request sent, 0 not sent.")
+    // It speaks of the log: a session can have sent requests before the log was cleared, or before the setting was on.
+    expect(logCounts([], true)).toBe("Network log for this session, its subagents and helpers: no requests.")
+    expect(logCounts([block, ...Array.from({ length: 1_999 }, () => allow)], false)).toBe(
+      "Network log: 1,999 requests sent, 1 not sent of the latest 2,000.",
+    )
     expect(logCounts(undefined, true)).toBe("Vector could not read the network log.")
   })
 

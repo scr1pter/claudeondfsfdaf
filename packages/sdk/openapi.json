@@ -7978,11 +7978,27 @@
               "$ref": "#/components/schemas/EgressSetting"
             },
             "required": false
+          },
+          {
+            "name": "kept",
+            "in": "query",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string",
+                  "enum": ["true", "false"]
+                }
+              ]
+            },
+            "required": false
           }
         ],
         "responses": {
           "200": {
-            "description": "The network log in memory, oldest first",
+            "description": "The network log's latest requests, oldest first",
             "content": {
               "application/json": {
                 "schema": {
@@ -7990,7 +8006,7 @@
                   "items": {
                     "$ref": "#/components/schemas/EgressEvent"
                   },
-                  "description": "The network log in memory, oldest first"
+                  "description": "The network log's latest requests, oldest first"
                 }
               }
             }
@@ -8016,7 +8032,7 @@
             }
           }
         },
-        "description": "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body.",
+        "description": "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.",
         "summary": "List what Vector sent",
         "x-codeSamples": [
           {

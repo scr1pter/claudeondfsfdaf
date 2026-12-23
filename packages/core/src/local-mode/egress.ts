@@ -152,6 +152,10 @@ type State = {
   zdrVersion?: Version
   channel?: BroadcastChannel
   ring: EgressLogStore.Ring
+  /** How many events the ring has taken, which says when what `kept` read from disk no longer joins up with it. */
+  logged: number
+  /** What `kept` last read from disk, and for which filter. */
+  read?: { readonly key: string; readonly at: number; readonly events: Promise<LocalMode.Event[]> }
   log?: LogOptions
   store?: EgressLogStore.Store
   /** Why the log could not be written to disk the last time it was opened. */
@@ -184,6 +188,7 @@ const state: State = (holder[KEY] ??= {
   zdr: ZDR_OFF,
   early: [],
   ring: EgressLogStore.ring(),
+  logged: 0,
   writing: Promise.resolve(),
   listeners: new Set(),
   noticeListeners: new Set(),
@@ -308,6 +313,7 @@ function receive(message: Message) {
   if (message.kind === "event") return remember(message.event, message.notify, message.agent)
   if (message.kind === "erase") {
     state.ring.clear()
+    state.read = undefined
     state.totals.clear()
     state.noticed.clear()
     state.early = []
@@ -511,7 +517,8 @@ export async function fetch(
   // Under Bun, a company's certificate authorities go with each request (LocalCA), Local on or off.
   const options = LocalCA.request(rest)
   if (!recording()) return send(input, options)
-  // Zero data retention alone lists each hop and changes nothing about how it is sent.
+  // Zero data retention alone lists each hop, and changes how a request is sent in one way: a model call follows no
+  // redirect, since what covers it is an agreement or a server checked for the address it is sent to.
   const local = state.policy.enabled
   const inference = (LocalSources.get(source)?.purpose ?? "unknown") === "inference"
   const mode = inference ? "error" : (options.redirect ?? (input instanceof Request ? input.redirect : "follow"))
@@ -557,23 +564,61 @@ export async function fetch(
 
 /** The events in memory, oldest first. */
 export function events(filter: Filter = {}) {
-  return state.ring
-    .list()
-    .filter((event) => (filter.since === undefined || event.time >= filter.since) && matches(event, filter))
+  return state.ring.list().filter((event) => matches(event, filter))
+}
+
+/**
+ * The latest events with those on disk, oldest first: what was logged before this process started too, which `events`
+ * does not know. At most as many as the ring holds.
+ */
+export async function kept(filter: Filter = {}) {
+  const key = JSON.stringify([filter.since, filter.session, filter.blocked, filter.setting])
+  // The view reads the log every few seconds. What is on disk is read once, and again only when the ring has turned
+  // over since, so that no event falls between the two.
+  if (state.read?.key !== key || state.logged - state.read.at >= EgressLogStore.RING_SIZE)
+    state.read = { key, at: state.logged, events: onDisk(filter) }
+  const disk = await state.read.events
+  const recent = events(filter)
+  const known = new Set(recent.map((event) => event.id))
+  return [...disk.filter((event) => !known.has(event.id)), ...recent]
+    .toSorted((a, b) => a.time - b.time)
+    .slice(-EgressLogStore.RING_SIZE)
+}
+
+async function onDisk(filter: Filter) {
+  const store = await stored()
+  if (!store) return []
+  return (
+    store
+      .latest({
+        limit: EgressLogStore.RING_SIZE,
+        keep: (event) => matches(event, filter),
+        // A session's ID as a line writes it, so the lines of every other session are not decoded.
+        holding: filter.session === undefined ? undefined : JSON.stringify(filter.session),
+      })
+      // A folder that was removed keeps nothing, and the ring still has this run's.
+      .catch(() => [])
+  )
 }
 
 /** Every event on disk, for Export; the events in memory when no log directory is configured. */
 export async function exported(filter: Filter = {}) {
-  await state.writing
-  const opened = state.store ?? (state.log ? openLog(state.log) : undefined)
-  const store = typeof opened === "string" ? undefined : opened
+  const store = await stored()
   if (!store) return events(filter)
   const all = await store.read({ since: filter.since })
   return all.filter((event) => matches(event, filter))
 }
 
+// The log on disk, once the writes of a store that was let go are done; undefined when there is none Vector can use.
+async function stored() {
+  await state.writing
+  const opened = state.store ?? (state.log ? openLog(state.log) : undefined)
+  return typeof opened === "string" ? undefined : opened
+}
+
 function matches(event: LocalMode.Event, filter: Filter) {
   return (
+    (filter.since === undefined || event.time >= filter.since) &&
     (filter.session === undefined || event.session_id === filter.session || event.root_session_id === filter.session) &&
     (filter.blocked === undefined || (event.decision !== "allow") === filter.blocked) &&
     (filter.setting === undefined || EgressLine.settings(event).includes(filter.setting))
@@ -583,13 +628,12 @@ function matches(event: LocalMode.Event, filter: Filter) {
 /** Erases the log: memory, counters and files, in every thread of this process. */
 export async function erase() {
   state.ring.clear()
+  state.read = undefined
   state.totals.clear()
   state.noticed.clear()
   state.early = []
   post({ kind: "erase" })
-  await state.writing
-  const opened = state.store ?? (state.log ? openLog(state.log) : undefined)
-  if (typeof opened === "object") await opened.clear()
+  await (await stored())?.clear()
 }
 
 /**
@@ -768,6 +812,7 @@ function push(
 
 function remember(event: LocalMode.Event, notify: boolean, agent?: string) {
   state.ring.push(event)
+  state.logged += 1
   state.store?.append(event)
   if (!state.store && !state.known && event.zdr) state.early = [...state.early, event].slice(-EgressLogStore.RING_SIZE)
   // The counters are Vector Local's, so what only zero data retention decided is not in them.

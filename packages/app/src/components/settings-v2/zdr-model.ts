@@ -1,7 +1,7 @@
 import type { EgressEvent, ZdrAttestation, ZdrModel, ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { FREE_MODELS_DATA_POLICY } from "@vectordevai/core/free-model-choice"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
-import { count, retention } from "@/features/local/local-model"
+import { LOG_HELD, count, retention } from "@/features/local/local-model"
 
 // Settings › Zero data retention, the agreement dialog, the model picker's "Not zero data retention" group and the
 // composer's chip and banner, as data. The engine decides every model (GET /zdr); nothing here decides a route, so a
@@ -54,13 +54,18 @@ export function logCardText(days: number) {
   return `What Vector sent and what was refused: where each request went and why, never what it said. ${retention(days)} The log records while zero data retention is on. It doesn't list connections that commands, MCP servers and other programs on this computer make themselves.`
 }
 
-/** The chip's counts: a session's, with its subagents and helpers, or this Vector's. Undefined when they can't be read. */
+/**
+ * The chip's counts: what the network log has of a session, with its subagents and helpers, or of every session.
+ * Undefined events can't be read. A session can have sent more: before zero data retention was on, or before the log was
+ * cleared or an old day of it removed. So the counts are the log's, not the session's.
+ */
 export function logCounts(events: readonly Pick<EgressEvent, "decision">[] | undefined, session: boolean) {
   if (!events) return "Vector could not read the network log."
-  const whose = session ? "This session, with its subagents and helpers" : "This Vector"
-  if (events.length === 0) return `${whose}: no requests yet.`
+  const whose = session ? "Network log for this session, its subagents and helpers" : "Network log"
+  if (events.length === 0) return `${whose}: no requests.`
   const sent = events.filter((event) => event.decision === "allow").length
-  return `${whose}: ${count(sent, "request")} sent, ${events.length - sent} not sent.`
+  const held = events.length < LOG_HELD ? "" : ` of the latest ${LOG_HELD.toLocaleString("en-US")}`
+  return `${whose}: ${count(sent, "request")} sent, ${events.length - sent} not sent${held}.`
 }
 
 /** The card offering to copy the review settings' agreements, or nothing when there are none to copy. */

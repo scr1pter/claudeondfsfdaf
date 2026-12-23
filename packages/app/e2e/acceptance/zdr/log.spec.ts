@@ -23,36 +23,36 @@ test.describe.configure({ mode: "serial" })
 const CHIP = "Zero data retention is on. Only models marked Ready can be used."
 const NOT_LOGGED =
   "Commands an agent runs, MCP servers and other programs on this computer make their own connections. Vector doesn't see those, so they aren't listed here."
+// What the badge says of a session, for the numbers in it.
+const COUNTS = /Network log for this session, its subagents and helpers: (\d+) requests? sent, (\d+) not sent\./
 const conversation: { url?: string; session?: string } = {}
 
-test.beforeAll(async () => {
-  await restartEngine({
-    config: {
-      provider: {
-        archive: {
-          name: "Archive",
-          npm: "@ai-sdk/openai-compatible",
-          env: [],
-          models: {
-            "mythos-preview": {
-              id: "mythos-preview",
-              name: "Mythos Preview",
-              attachment: false,
-              reasoning: false,
-              temperature: false,
-              tool_call: true,
-              release_date: "2025-01-01",
-              limit: { context: 100_000, output: 10_000 },
-              cost: { input: 0, output: 0 },
-              options: {},
-            },
-          },
-          options: { apiKey: "acceptance", baseURL: `${harness().model}/v1` },
+const config = () => ({
+  provider: {
+    archive: {
+      name: "Archive",
+      npm: "@ai-sdk/openai-compatible",
+      env: [],
+      models: {
+        "mythos-preview": {
+          id: "mythos-preview",
+          name: "Mythos Preview",
+          attachment: false,
+          reasoning: false,
+          temperature: false,
+          tool_call: true,
+          release_date: "2025-01-01",
+          limit: { context: 100_000, output: 10_000 },
+          cost: { input: 0, output: 0 },
+          options: {},
         },
       },
+      options: { apiKey: "acceptance", baseURL: `${harness().model}/v1` },
     },
-  })
+  },
 })
+
+test.beforeAll(() => restartEngine({ config: config() }))
 
 // Both settings keep what the owner confirmed outside the config folder, which an engine restart keeps.
 test.afterAll(async () => {
@@ -105,7 +105,8 @@ test("a conversation's model calls are listed, and the composer's badge opens th
   await badge.focus()
   await page.keyboard.press("Enter")
   const popover = page.getByRole("menu")
-  await expect(popover).toContainText(/This session, with its subagents and helpers: \d+ requests? sent, 0 not sent\./)
+  await expect(popover).toContainText(COUNTS)
+  expect(COUNTS.exec(await popover.innerText())?.[2]).toBe("0")
   await expect(popover.getByRole("menuitem", { name: "Settings" })).toBeVisible()
   await expect(popover.getByRole("menuitem", { name: "What Vector sent" })).toBeFocused()
   await page.keyboard.press("Enter")
@@ -171,6 +172,37 @@ test("a model call it refuses is listed with why, though nothing was sent", asyn
   ])
 })
 
+test("after Vector starts again, the badge and the log still have what was sent before", async ({ page }) => {
+  const lines = (await events()).filter((event) => event.session_id === conversation.session)
+  const sent = lines.filter((event) => event.decision === "allow").length
+  expect(sent).toBeGreaterThan(0)
+  await restartEngine({ config: config() })
+  // This run of the engine has sent nothing for the session.
+  expect((await events()).filter((event) => event.session_id === conversation.session)).toEqual([])
+
+  await page.goto(conversation.url!)
+  await waitForIdle(page)
+  await page.getByRole("button", { name: CHIP }).click()
+  const popover = page.getByRole("menu")
+  await expect(popover).toContainText(COUNTS)
+  const said = COUNTS.exec(await popover.innerText())!
+  expect(Number(said[1])).toBeGreaterThanOrEqual(sent)
+  expect(said[2]).toBe("1")
+  await popover.getByRole("menuitem", { name: "What Vector sent" }).click()
+  const log = page.getByRole("dialog", { name: "What Vector sent" })
+  await expect(log.getByRole("checkbox", { name: "This session only" })).toBeChecked()
+  const rows = log.locator("tbody").getByRole("row")
+  await expect(rows.filter({ hasText: "Agent: build" }).filter({ hasText: "Allowed" }).first()).toBeVisible()
+  await expect(rows.filter({ hasText: "Archive" })).toContainText("30-day data retention")
+  await expect(rows).toHaveCount(Number(said[1]) + 1)
+  await page.keyboard.press("Escape")
+  await expect(log).toBeHidden()
+
+  // And so has the log Settings opens, which is every session's.
+  const all = await openFromSettings(page)
+  await expect(all.getByRole("row").filter({ hasText: "Archive" })).toHaveCount(1)
+})
+
 test("with Vector Local on too, one log says which setting decided each request", async ({ page, model }) => {
   await send("PATCH", "/local", { enabled: true, endpoints: { add: [harness().model] }, confirm: true })
   await model.text("Both settings are on.")
@@ -226,6 +258,7 @@ test("exports what it keeps and clears it after asking", async ({ page }) => {
 
 type Line = {
   origin: string
+  session_id?: string
   purpose: string
   decision: string
   provider?: string

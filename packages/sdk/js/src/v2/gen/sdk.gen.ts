@@ -4575,7 +4575,7 @@ export class Egress extends HeyApiClient {
   /**
    * List what Vector sent
    *
-   * The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body.
+   * The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.
    */
   public list<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -4585,6 +4585,7 @@ export class Egress extends HeyApiClient {
       session?: string
       blocked?: boolean | "true" | "false"
       setting?: EgressSetting
+      kept?: boolean | "true" | "false"
     },
     options?: Options<never, ThrowOnError>,
   ) {
@@ -4599,6 +4600,7 @@ export class Egress extends HeyApiClient {
             { in: "query", key: "session" },
             { in: "query", key: "blocked" },
             { in: "query", key: "setting" },
+            { in: "query", key: "kept" },
           ],
         },
       ],

@@ -15814,6 +15814,7 @@ export type LocalEgressListData = {
     session?: string
     blocked?: boolean | "true" | "false"
     setting?: EgressSetting
+    kept?: boolean | "true" | "false"
   }
   url: "/local/egress"
 }
@@ -15833,7 +15834,7 @@ export type LocalEgressListError = LocalEgressListErrors[keyof LocalEgressListEr
 
 export type LocalEgressListResponses = {
   /**
-   * The network log in memory, oldest first
+   * The network log's latest requests, oldest first
    */
   200: Array<EgressEvent>
 }

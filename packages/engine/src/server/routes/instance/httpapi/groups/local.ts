@@ -66,6 +66,12 @@ export const LocalEgressQuery = Schema.Struct({
   setting: Schema.optional(LocalMode.Setting),
 })
 
+export const LocalEgressListQuery = Schema.Struct({
+  ...LocalEgressQuery.fields,
+  /** Also the requests the log keeps on disk from before this Vector started. */
+  kept: Schema.optional(QueryBoolean),
+})
+
 export const LocalEgressExportQuery = Schema.Struct({
   ...LocalEgressQuery.fields,
   format: Schema.optional(Schema.Literals(["jsonl", "csv"])),
@@ -210,14 +216,14 @@ export const LocalApi = HttpApi.make("local")
           }),
         ),
         HttpApiEndpoint.get("egress", `${root}/egress`, {
-          query: LocalEgressQuery,
-          success: described(Schema.Array(LocalMode.Event), "The network log in memory, oldest first"),
+          query: LocalEgressListQuery,
+          success: described(Schema.Array(LocalMode.Event), "The network log's latest requests, oldest first"),
         }).annotateMerge(
           OpenApi.annotations({
             identifier: "local.egress.list",
             summary: "List what Vector sent",
             description:
-              "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body.",
+              "The last 2,000 requests Vector decided while Vector Local or zero data retention was on: when, which kind of request, where it went (origin and class), the session, the size it sent, and whether it was allowed or blocked, with the rule and the settings that were on. A line written while zero data retention was on also says what it decided and why. Never a path, a query, a header or a body. It lists what this Vector decided since it started; with `kept`, also what the log keeps on disk from before.",
           }),
         ),
         HttpApiEndpoint.get("egressSummary", `${root}/egress/summary`, {

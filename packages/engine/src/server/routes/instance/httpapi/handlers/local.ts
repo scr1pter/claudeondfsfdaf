@@ -55,9 +55,9 @@ export const localHandlers = HttpApiBuilder.group(InstanceHttpApi, "local", (han
     })
 
     const egress = Effect.fn("LocalHttpApi.egress")(function* (ctx: {
-      query: { since?: number; session?: string; blocked?: boolean; setting?: LocalMode.Setting }
+      query: { since?: number; session?: string; blocked?: boolean; setting?: LocalMode.Setting; kept?: boolean }
     }) {
-      return Egress.events(ctx.query)
+      return ctx.query.kept ? yield* Effect.promise(() => Egress.kept(ctx.query)) : Egress.events(ctx.query)
     })
 
     const egressSummary = Effect.fn("LocalHttpApi.egressSummary")(function* (ctx: { query: { session?: string } }) {

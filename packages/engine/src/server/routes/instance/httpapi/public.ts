@@ -64,6 +64,7 @@ const QueryParameterSchemas: Record<string, OpenApiSchema> = {
   "GET /find/file limit": { type: "integer", minimum: 1, maximum: 200 },
   "GET /local/egress since": { type: "integer", minimum: 0 },
   "GET /local/egress blocked": QueryBooleanOpenApi,
+  "GET /local/egress kept": QueryBooleanOpenApi,
   "GET /local/egress/export since": { type: "integer", minimum: 0 },
   "GET /local/egress/export blocked": QueryBooleanOpenApi,
   "GET /experimental/session cursor": { type: "number" },

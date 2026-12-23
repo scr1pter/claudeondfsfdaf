@@ -668,11 +668,11 @@ export function bytes(value: number | undefined) {
   return `${(value / 1024 / 1024).toFixed(1)} MB`
 }
 
-// How many requests GET /local/egress answers with: the engine's in-memory ring (EgressLogStore.RING_SIZE, which reads
-// files, so the app does not import it). Older requests are only in the files on disk and in an export.
+// The most requests GET /local/egress answers with: the size of the engine's in-memory ring (EgressLogStore.RING_SIZE,
+// whose module reads files, so the app does not import it). Older requests are only in the files on disk and an export.
 export const LOG_HELD = 2_000
 
-/** What the network log view shows: the requests the engine holds in memory, which Export goes beyond. */
+/** What the network log view shows: the latest requests, which Export goes beyond. */
 export function logDescription(days: number, settings: readonly Setting[] = ["local"]) {
   const went = settings.includes("zdr") ? "where each went or would have gone" : "where each went"
   return `The latest ${LOG_HELD.toLocaleString("en-US")} requests Vector decided while ${settingNames(settings)} was on: ${went}, never what it said. Export includes every request kept on this computer. ${retention(days)}`
