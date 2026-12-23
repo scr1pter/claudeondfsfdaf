@@ -25,7 +25,6 @@ import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
-import { commands } from "./commands"
 import { context } from "./context"
 import { settingsAbout } from "./settings-about"
 import { settingsAccessibility } from "./settings-accessibility"
@@ -60,7 +59,6 @@ export const signature = {
   ...research,
   ...newSession,
   ...artifacts,
-  ...commands,
   ...context,
   ...settingsAbout,
   ...settingsAccessibility,
