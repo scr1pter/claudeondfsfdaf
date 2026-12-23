@@ -68,7 +68,9 @@ function withFixtures(kind, modules) {
       if (wanted.runs) provideSidebarFacts(() => ({ runs: wanted.runs }))
     } }] : [],
   }
-  return [...fromModules(kind, modules), ...(made[kind] ?? [])]
+  // A stand-in takes the place of the real entry with its id, for this page only.
+  const fakes = made[kind] ?? []
+  return [...fromModules(kind, modules).filter((def) => !fakes.some((fake) => fake.id === def.id)), ...fakes]
 }
 `
 }
