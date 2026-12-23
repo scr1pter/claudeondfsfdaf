@@ -20,7 +20,7 @@ The owner said on December 23: "ur now in charge of the entire redesign", "take 
    Then `node_modules/.bin/husky` if `.husky/_` is missing: without it the pre-push check does not run.
 3. Chrome is at `/usr/bin/google-chrome`. Install no browsers.
 4. `gh pr` is refused; use REST: `gh api -X POST repos/scr1pter/claudeondfsfdaf/pulls -f title=... -f head=<branch> -f base=redesign -F draft=true -f body=...`. Checks: `commits/<sha>/check-runs`. Ready: `gh api -X PUT repos/scr1pter/claudeondfsfdaf/pulls/<n>/ccr/ready_for_review`.
-5. The pre-push hook typechecks everything: `export TURBO_CONCURRENCY=1 GOMEMLIMIT=5GiB`, never `--no-verify`. At most two heavy jobs at once. A push is done only when `git ls-remote origin <branch>` shows your commit.
+5. The pre-push hook typechecks everything: `export TURBO_ENV_MODE=loose TURBO_CONCURRENCY=1 GOMEMLIMIT=5GiB` first (without `loose` turbo drops the limit and the engine's check is killed for memory), never `--no-verify`. At most two heavy jobs at once. A push is done only when `git ls-remote origin <branch>` shows your commit.
 6. `git config user.name "Vector"; git config user.email "bot@vectordev.ai"`.
 7. A file kept on a GitHub storage host may be blocked. Never wait on a permission prompt for it: read the job log instead, or report it.
 
@@ -31,7 +31,7 @@ The owner said on December 23: "ur now in charge of the entire redesign", "take 
 - **Push only to your own branch.** If you get a second unit, put it on the same branch after the first one has been joined, and change the pull request's title. That needs no new permission, so do not ask the owner for one.
 - Push every hour, with the next step in the status file. Merge the newest `redesign` or `redesign-batch-two` in when it moves; never rebase or force-push.
 - Use your own subagents freely, side by side, where the work splits. Strong model for hard parts and reviews, a cheaper one for plain copying.
-- **The owner wants everything built by December 25, 06:00 UTC** (dates in PLAN.md). Never stop to ask. Take the plan's default or the board, and write it down.
+- **The owner wants everything built by December 25, 06:00 UTC** (dates in PLAN.md). Never ask the owner anything and never open a permission card: they said so on December 23. If something is refused, leave it, go on and tell the coordinating session. Take the plan's default or the board, and write it down.
 - The words: "repository", never "project"; never the word "team"; never another AI coding product's name; Codium in percentages only, never credits, tokens or prices. Sentence case, short.
 - With `shell.signature` off, today's app must look exactly as it does now.
 - A control that would do nothing is left out and reported, never faked. Nothing today's app can do may get lost.
