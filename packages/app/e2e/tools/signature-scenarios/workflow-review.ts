@@ -384,21 +384,18 @@ function installDesk(input: {
 }
 
 function openWhenReady(open: { workspace?: string; run?: string }) {
-  performance.setResourceTimingBufferSize(10_000)
-  // By the address the page itself loaded: after an edit the dev server adds a time to it, and the bare one would be a
-  // second copy of the module.
-  const load = (path: string) =>
-    import(
-      performance
-        .getEntriesByType("resource")
-        .map((entry) => entry.name)
-        .findLast((name) => new URL(name).pathname === path) ?? path
-    )
+  // The dev server adds a time to the address of an edited module, and its bare address would load a second copy, with
+  // a list of overlays the app never reads. So the address is the one the app's own module imports. (The page's list of
+  // requests has it too, but is empty under the gate's fixed clock.)
+  const load = async (name: string) => {
+    const source = await fetch("/src/signature/frame/frame-context.ts").then((response) => response.text())
+    return import(new RegExp(`from "([^"]*/${name}\\.tsx[^"]*)"`).exec(source)![1]!)
+  }
   const ready = async () => {
     if (!document.querySelector("[data-vxs-sidebar]") || document.querySelector("#vector-launch")) return false
-    const bridge = (await load("/src/signature/frame/shell-bridge.tsx")).useShellBridge()
+    const bridge = (await load("shell-bridge")).useShellBridge()
     if (!(open.run ? bridge.swarmRuns() : bridge.parallelRecords()).length) return false
-    const overlays = await load("/src/signature/frame/overlays.tsx")
+    const overlays = await load("overlays")
     overlays.openSignatureOverlay("selective-review", open)
     return true
   }
