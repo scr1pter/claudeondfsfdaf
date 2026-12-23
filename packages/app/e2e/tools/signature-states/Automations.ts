@@ -64,4 +64,13 @@ const states: BoardStates = {
   },
 }
 
+/** Wanted differences for the button check (signature-controls.ts, U57). */
+export const controls = ["Once", "Every day", "Weekdays", "Weekly"].map((name) => ({
+  problem: "different" as const,
+  name,
+  state: "view=create",
+  reason:
+    "The board draws Repeat as radio buttons; the shared segmented control is a named group of pressed buttons, as everywhere in the redesign.",
+}))
+
 export default states
