@@ -55,7 +55,7 @@ export type ImportSigninsProblem =
 
 /** The import, where this window has one: the desktop app of this version or later. */
 export const importSigninsApi = () =>
-  (globalThis.window?.api as { importSignins?: ImportSigninsAPI } | undefined)?.importSignins
+  (globalThis.window as unknown as { api?: { importSignins?: ImportSigninsAPI } } | undefined)?.api?.importSignins
 
 /**
  * Every address a site's cookies can go to, as the patterns of its browser rules: the site and its subdomains, over
