@@ -1,0 +1,218 @@
+// The first run's "Get set up" card (Onboarding step=welcome): connect a model, open a project, try a safe first task.
+// It reads the same state the composer under it does, so a step done anywhere in the app is done here too. The sign-in
+// is the desktop app's; the other two ways to connect a model open the dialogs Getting started opens.
+import { createEffect, createMemo, Match, on, Show, Switch, type JSX, type ParentProps } from "solid-js"
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { useLanguage } from "@/context/language"
+import { useLocal } from "@/context/local"
+import { usePlatform } from "@/context/platform"
+import { pickerModelName } from "@/utils/provider-brand"
+import { showToast } from "@/utils/toast"
+import { LiveOrbit } from "../header/live-popover"
+import { useAccountRow } from "../sidebar/footer/account"
+import type { setupSteps } from "./new-session-model"
+
+export function SetupCard(props: {
+  steps: ReturnType<typeof setupSteps>
+  /** The chosen project, "vector · ~/code/vector". */
+  project?: string
+  /** The computer the folder is picked on, as the sentence has it: "this Mac". */
+  host: string
+  onOwnKey: () => void
+  onHost: () => void
+  onFolder: () => void
+  onClone: () => void
+  onTry: () => void
+}) {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const account = useAccountRow()
+  const model = useModelWords(account)
+  const signing = createMemo(() => {
+    const row = account()
+    return props.steps.model !== "done" && row.kind === "signed-out" && row.pending
+  })
+  let card: HTMLElement | undefined
+
+  // A step's buttons leave with it; the keyboard goes on to the next one instead of back to the top of the window.
+  createEffect(
+    on(
+      [signing, () => props.steps.done],
+      () =>
+        queueMicrotask(() => {
+          if (document.activeElement !== document.body) return
+          card?.querySelector<HTMLElement>("button")?.focus()
+        }),
+      { defer: true },
+    ),
+  )
+
+  const failed = (message?: string) =>
+    showToast({
+      variant: "error",
+      title: language.t("vxs.new.setup.model.signIn"),
+      description: message ?? language.t("freeModels.start.signInFailed"),
+    })
+  const signIn = () => {
+    // Outside the desktop app the engine itself is signed in, so this says how.
+    if (!platform.vectorAccount)
+      return void showToast({
+        title: language.t("vxs.new.setup.model.signIn"),
+        description: language.t("freeModels.start.signInEngine"),
+      })
+    void platform.vectorAccount
+      .start()
+      .then((status) => status.error && failed(status.error))
+      .catch(() => failed())
+  }
+
+  return (
+    <section ref={card} data-vxs-part="setup" aria-labelledby="vxs-setup-title">
+      <div data-slot="head">
+        <h2 id="vxs-setup-title">{language.t("vxs.new.setup.title")}</h2>
+        <span data-slot="count">{language.t("vxs.new.setup.count", { done: props.steps.done })}</span>
+      </div>
+      <ol aria-label={language.t("vxs.new.setup.steps")}>
+        <Step
+          number={1}
+          state={signing() ? "busy" : props.steps.model}
+          title={language.t("vxs.new.setup.model.title")}
+          status={
+            props.steps.model === "done"
+              ? language.t("vxs.new.setup.done")
+              : signing()
+                ? language.t("vxs.new.setup.waiting")
+                : undefined
+          }
+          live
+          detail={
+            <Switch fallback={language.t("vxs.new.setup.model.detail")}>
+              <Match when={props.steps.model === "done"}>{model()}</Match>
+              <Match when={signing()}>{language.t("vxs.new.setup.model.signing")}</Match>
+            </Switch>
+          }
+        >
+          <Switch>
+            <Match when={signing()}>
+              <VxsButton
+                kind="ghost"
+                size={24}
+                data-action="setup-cancel"
+                onClick={() => void platform.vectorAccount?.cancel()}
+              >
+                {language.t("vxs.new.setup.model.cancel")}
+              </VxsButton>
+            </Match>
+            <Match when={props.steps.model !== "done"}>
+              <VxsButton kind="primary" size={24} data-action="setup-sign-in" onClick={signIn}>
+                {language.t("vxs.new.setup.model.signIn")}
+              </VxsButton>
+              <VxsButton kind="ghost" size={24} data-action="setup-own-key" onClick={() => props.onOwnKey()}>
+                {language.t("vxs.new.setup.model.ownKey")}
+              </VxsButton>
+              <VxsButton kind="ghost" size={24} data-action="setup-host" onClick={() => props.onHost()}>
+                {language.t("vxs.new.setup.model.host")}
+              </VxsButton>
+            </Match>
+          </Switch>
+        </Step>
+        <Step
+          number={2}
+          state={props.steps.project}
+          title={language.t("vxs.new.setup.project.title")}
+          status={props.steps.project === "done" ? language.t("vxs.new.setup.done") : undefined}
+          detail={props.project ?? language.t("vxs.new.setup.project.detail", { host: props.host })}
+        >
+          <Show when={props.steps.project !== "done"}>
+            <VxsButton kind="secondary" size={24} data-action="setup-folder" onClick={() => props.onFolder()}>
+              {language.t("vxs.composer.project.open")}
+            </VxsButton>
+            <VxsButton kind="ghost" size={24} data-action="setup-clone" onClick={() => props.onClone()}>
+              {language.t("vxs.composer.project.clone")}
+            </VxsButton>
+          </Show>
+        </Step>
+        <Step
+          number={3}
+          state={props.steps.task}
+          title={language.t("vxs.new.setup.task.title")}
+          status={props.steps.task === "locked" ? language.t("vxs.new.setup.locked") : undefined}
+          detail={language.t("vxs.new.setup.task.detail")}
+        >
+          <Show when={props.steps.task !== "locked"}>
+            <VxsButton kind="primary" size={24} data-action="setup-try" onClick={() => props.onTry()}>
+              {language.t("vxs.new.setup.task.action")}
+            </VxsButton>
+          </Show>
+        </Step>
+      </ol>
+    </section>
+  )
+}
+
+function Step(
+  props: ParentProps<{
+    number: number
+    state: ReturnType<typeof setupSteps>["model"] | "busy"
+    title: string
+    /** Read after the title, never drawn: ", done". */
+    status?: string
+    detail: JSX.Element
+    /** Its second line changes on its own (the browser sign-in), so it is read out. */
+    live?: boolean
+  }>,
+) {
+  return (
+    <li data-state={props.state}>
+      <span data-slot="mark" aria-hidden="true">
+        <Switch fallback={<span data-slot="number">{props.number}</span>}>
+          <Match when={props.state === "busy"}>
+            <LiveOrbit size={14} spin />
+          </Match>
+          <Match when={props.state === "done"}>
+            <svg width="16" height="16" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.1">
+              <circle cx="6" cy="6" r="4.75" />
+              <path d="M3.9 6.1l1.4 1.4 2.8-2.9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </Match>
+        </Switch>
+      </span>
+      <div data-slot="text">
+        <div data-slot="title">
+          {props.title}
+          <Show when={props.status}>
+            <span data-slot="status">{props.status}</span>
+          </Show>
+        </div>
+        <div data-slot="detail" aria-live={props.live ? "polite" : undefined}>
+          {props.detail}
+        </div>
+        <div data-slot="actions">{props.children}</div>
+      </div>
+    </li>
+  )
+}
+
+/** Step 1 once it is done: the model a message goes to and where it comes from, or where to pick one. */
+function useModelWords(account: ReturnType<typeof useAccountRow>) {
+  const language = useLanguage()
+  const local = useLocal()
+  return createMemo(() => {
+    const row = account()
+    const plan = row.kind === "account" && row.subscribed ? row.plan : undefined
+    const current = local.model.current()
+    if (!current)
+      return plan ? language.t("vxs.new.setup.model.pick.plan", { plan }) : language.t("vxs.new.setup.model.pick.any")
+    const model = pickerModelName(current)
+    if (current.provider.id === ModelPlanStatus.PROVIDER_ID)
+      return plan
+        ? language.t("vxs.new.setup.model.done.plan", { model, plan })
+        : language.t("vxs.new.setup.model.done.codium", { model })
+    if (local.model.hosted()) return language.t("vxs.new.setup.model.done.host", { model })
+    // Vector's own provider serves the free models every account has.
+    if (current.provider.id === "vector") return language.t("vxs.new.setup.model.done.free", { model })
+    if (current.provider.source === "api") return language.t("vxs.new.setup.model.done.key", { model })
+    return language.t("vxs.new.setup.model.done.provider", { model, provider: current.provider.name })
+  })
+}
