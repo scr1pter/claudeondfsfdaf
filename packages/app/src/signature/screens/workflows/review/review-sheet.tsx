@@ -130,27 +130,37 @@ function Review(props: {
   // Confirming: the second press counts only for the same action, agent and diff as the first.
   const [armed, setArmed] = createSignal<{ step: Confirmed; id: string; shown: Changes }>()
   let ready = false
+  /** A question that new changes took away: the press on its way was meant for the old changes, so it does nothing. */
+  let withdrawn: Confirmed | undefined
   let timers: ReturnType<typeof setTimeout>[] = []
   const disarm = () => {
     timers.forEach(clearTimeout)
     timers = []
     ready = false
+    withdrawn = undefined
     setArmed(undefined)
   }
   onCleanup(disarm)
   createEffect(
     on([id, changes], (_, before) => {
-      if (!before || !armed()) return
-      if (before[0] === id()) setReviewNote(id(), { key: "vxs.review.changed", tone: "warning" })
+      const question = armed()
+      if (!before || !question) return
       disarm()
+      if (before[0] !== id()) return
+      setReviewNote(id(), { key: "vxs.review.changed", tone: "warning" })
+      withdrawn = question.step
+      timers = [setTimeout(disarm, CONFIRM_MS)]
     }),
   )
   const act = { merge: mergeAll, pullRequest: openPullRequest, discard: discardAll }
   const confirm = (next: Confirmed) => {
+    if (withdrawn === next) return disarm()
     const current = armed()
     if (current?.step !== next) {
       disarm()
-      setReviewNote(id())
+      // That the changes are new stays on screen until something is done with them.
+      const note = reviewNote(id())
+      if (!note || !("key" in note) || note.key !== "vxs.review.changed") setReviewNote(id())
       setArmed({ step: next, id: id(), shown: changes() })
       timers = [setTimeout(() => (ready = true), SECOND_PRESS_MS), setTimeout(disarm, CONFIRM_MS)]
       return

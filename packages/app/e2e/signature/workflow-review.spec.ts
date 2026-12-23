@@ -146,6 +146,45 @@ test("changes that arrive after the question stop the merge and say so", async (
   expect(await calls(page)).toEqual([`merge ${SWARM_AGENT}`])
 })
 
+test("changes that the list brings between the two presses: the second press answers nothing and the warning stays", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page)
+  const merge = sheet.locator("[data-vector-merge-action]")
+  // The app's own refresh, held back until the question is on screen.
+  await page.evaluate((id) => {
+    const { api } = window as unknown as { api: { parallelWorkspaces: { list: () => Promise<unknown> } } }
+    const list = api.parallelWorkspaces.list
+    api.parallelWorkspaces.list = () =>
+      new Promise((resolve) => {
+        const wait = setInterval(() => {
+          if (document.querySelector("[data-vector-merge-action]")?.textContent !== "Confirm merge") return
+          clearInterval(wait)
+          api.parallelWorkspaces.list = list
+          const agent = window.reviewDesk.agents.find((item) => item.id === id)!
+          agent.diff = String(agent.diff).replace("firstEnabled(items())", "somethingElse()")
+          agent.revision = Number(agent.revision) + 1
+          resolve(list())
+        }, 20)
+      })
+    const held = api.parallelWorkspaces.list
+    api.parallelWorkspaces.list = () => {
+      document.documentElement.dataset.held = "yes"
+      return held()
+    }
+  }, SWARM_AGENT)
+  await expect(page.locator("html")).toHaveAttribute("data-held", "yes")
+  await button(sheet, "Merge all").click()
+  await expect(sheet.getByRole("alert")).toContainText("not the ones you were looking at")
+  await merge.click()
+  await expect(merge).toHaveText("Merge all")
+  await expect(sheet.getByRole("alert")).toContainText("not the ones you were looking at")
+  expect(await calls(page)).toEqual([])
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect(sheet.locator(".vxs-rv-status")).toContainText("Merged")
+  expect(await calls(page)).toEqual([`merge ${SWARM_AGENT}`])
+})
+
 test("the sheet stays on its agent when the lists change, and offers nothing once that agent is gone", async ({
   page,
 }) => {
