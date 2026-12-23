@@ -266,6 +266,22 @@ test("a second Enter before the waiting command goes out does not send it as a m
   expect(sent.created).toEqual([`${HOME}/vector-codium`])
 })
 
+test("where the models cannot be read, the waiting command stays as one and Send works again", async ({ page }) => {
+  const sent = await open(page, { home: true, unread: true })
+  await page.keyboard.type("!")
+  await page.keyboard.type("git status")
+  await page.keyboard.press("Enter")
+  await expect(picker(page).getByRole("combobox")).toBeFocused()
+  await page.keyboard.type("codium")
+  await page.keyboard.press("Enter")
+  await expect(toast(page).filter({ hasText: "Your message was not sent" })).toBeVisible({ timeout: 30_000 })
+  await expect(editor(page)).toHaveText("git status")
+  const button = page.locator('[data-vxs-part="new-dock"] [data-action="prompt-submit"]')
+  await expect(button).toBeEnabled()
+  await expect(button).toHaveAccessibleName(/Run/)
+  expect(sent.prompts).toEqual([])
+})
+
 test("a message that waited keeps its model, effort and speed", async ({ page }) => {
   const sent = await open(page, { home: true })
   await chip(page, "model").click()

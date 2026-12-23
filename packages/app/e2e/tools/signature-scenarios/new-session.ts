@@ -23,6 +23,8 @@ export type NewSessionOptions = ScenarioOptions & {
   offline?: boolean
   /** The engine has no research agent in vector-codium, so Deep research cannot run there. */
   noResearch?: boolean
+  /** The engine cannot say which models vector-codium has. */
+  unread?: boolean
   /** The second server of the startup fixture (127.0.0.1:4097): it refuses, or it never answers. */
   other?: "down" | "silent"
   /** The open project has a very long name, and five more follow it. */
@@ -134,6 +136,12 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
         await page.route(/\/project(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
         await page.route(/\/session(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       }
+      if (options.unread)
+        await page.route(/\/provider(?:\?|$)/, (route) =>
+          data(route) && folder(route)?.endsWith("vector-codium")
+            ? json(route, { name: "UnknownError", data: { message: "No" } }, 500)
+            : route.fallback(),
+        )
       if (options.noResearch)
         await page.route(/\/agent(?:\?|$)/, (route) =>
           data(route) && folder(route)?.endsWith("vector-codium")

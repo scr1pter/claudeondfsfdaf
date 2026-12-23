@@ -12,6 +12,7 @@ let queueEnabled: typeof import("./submit").queueEnabled
 const createdClients: string[] = []
 const createdSessions: string[] = []
 const enabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
+const disabledAutoAccept: Array<{ sessionID: string; directory: string }> = []
 const optimistic: Array<{
   directory?: string
   sessionID?: string
@@ -234,6 +235,9 @@ beforeAll(async () => {
 
   mock.module("@/context/permission", () => ({
     usePermission: () => ({
+      disableAutoAccept(sessionID: string, directory: string) {
+        disabledAutoAccept.push({ sessionID, directory })
+      },
       enableAutoAccept(sessionID: string, directory: string) {
         enabledAutoAccept.push({ sessionID, directory })
       },
@@ -383,6 +387,7 @@ beforeEach(() => {
   createdClients.length = 0
   createdSessions.length = 0
   enabledAutoAccept.length = 0
+  disabledAutoAccept.length = 0
   optimistic.length = 0
   optimisticSeeded.length = 0
   promoted.length = 0
@@ -2014,6 +2019,14 @@ describe("the first send of a draft", () => {
     expect(createdWorktrees).toEqual(["/repo/main"])
     expect(createdSessions).toEqual(["/repo/main/new-1"])
     expect(used).toEqual(["draft-failed"])
+  })
+
+  test("a message kept as Manual sets its own session to ask", async () => {
+    selected = "main"
+    await composer({ askInSession: () => true }).handleSubmit(enter)
+    await composer().handleSubmit(enter)
+    expect(createdSessions).toHaveLength(2)
+    expect(disabledAutoAccept).toEqual([{ sessionID: "session-1", directory: "/repo/main" }])
   })
 
   test("a chosen worktree is kept when the session cannot be made in it", async () => {

@@ -293,6 +293,8 @@ export interface PromptInputProps {
    */
   keptSettings?: KeptSettings
   onSettingsBack?: (all: boolean) => void
+  /** The chips as they were left, once they are the person's again. */
+  onSettingsLeft?: (settings: KeptSettings) => void
   /** Something the message must wait for, such as a branch switch; false when it failed, and nothing is sent. */
   before?: () => Promise<boolean> | undefined
   /**
@@ -2075,7 +2077,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const { abort } = submission
   // Set while the message waits for `props.before`: Send is busy, as it is while the session is being made.
   const [waitingFirst, setWaitingFirst] = createSignal(false)
-  const sending = () => waitingFirst() || !!props.keptSettings || submission.sending?.() === true
+  const sending = () => waitingFirst() || (!!props.keptSettings && !props.needs) || submission.sending?.() === true
   const chips = {
     controls: () => props.controls,
     shell: () => store.mode === "shell",
@@ -2092,10 +2094,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setScope: setResearchScope,
   }
   const composerGone = { value: false }
-  onCleanup(() => (composerGone.value = true))
+  onCleanup(() => {
+    composerGone.value = true
+    if (props.onSettingsLeft && !props.keptSettings) props.onSettingsLeft(keepSettings(chips))
+  })
   const handleSubmit: PromptInputSubmission["handleSubmit"] = (event, options) => {
-    if (props.keptSettings) return event.preventDefault()
     const needs = props.needs
+    if (props.keptSettings && !needs) return event.preventDefault()
     if (!needs && props.before?.()) {
       event.preventDefault()
       if (send.blank() || waitingFirst()) return
@@ -2119,7 +2124,12 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     const kept = props.keptSettings
     if (!kept) return
     // At once: a command must not stand there as a message to a model.
-    untrack(() => chips.setShell(kept.shell))
+    untrack(() => {
+      chips.setShell(kept.shell)
+      chips.setAccess(kept.access)
+    })
+    // The models could not be read: nothing more will come, so the message stays and Send works again.
+    if (sync().data.provider_ready && !sync().data.provider_loaded) return untrack(() => props.onSettingsBack?.(false))
     if (!sync().data.provider_loaded || props.controls.model.loading || props.controls.agents.loading) return
     untrack(() => {
       void restoreSettings(chips, kept).then((all) => {

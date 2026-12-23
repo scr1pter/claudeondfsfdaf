@@ -2,7 +2,7 @@
 // picker, the worktree, a prompt another surface hands over) and passes it in; here are the parts only this screen
 // has: the chips under the composer, what a message still needs before it goes out, the first run's card and the
 // offline notice.
-import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createSignal, on, onCleanup, Show, untrack } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useSearchParams } from "@solidjs/router"
 import { makeEventListener } from "@solid-primitives/event-listener"
@@ -42,7 +42,12 @@ import { createStartFrom } from "./start-from"
 const waiting = { draft: undefined as string | undefined }
 // What its chips showed. It outlives the wait: a draft left at the trust question has them again when it is opened,
 // but is then only sent by hand.
-const kept = { draft: undefined as string | undefined, settings: undefined as KeptSettings | undefined }
+const kept = {
+  draft: undefined as string | undefined,
+  settings: undefined as KeptSettings | undefined,
+  /** The message as it was when Send was pressed: another one is not sent by itself. */
+  words: "",
+}
 const rest = () => {
   waiting.draft = undefined
   kept.draft = undefined
@@ -146,11 +151,16 @@ export function SignatureNewSessionPage(props: {
   })
   const settingsBack = (all: boolean) => {
     setSettings(undefined)
-    if (all) return
-    kept.draft = undefined
+    if (!all) kept.draft = undefined
     if (!chosen()) return
+    // Without a model it would wait here and go out whenever one is chosen.
+    const model = !!local.model.current() || noModels()
+    if (all && model) return
     setChosen(false)
-    showToast({ title: language.t("vxs.new.waiting.title"), description: language.t("vxs.new.waiting.detail") })
+    showToast({
+      title: language.t("vxs.new.waiting.title"),
+      description: language.t(all ? "vxs.new.need.model" : "vxs.new.waiting.detail"),
+    })
   }
 
   // A project with settings of its own asks to be trusted first (components/project-trust-prompt.tsx): they only take
@@ -169,7 +179,7 @@ export function SignatureNewSessionPage(props: {
     const answer = current && projectTrustRecord(current, trust.answer(sdk().scope, current.workspace))
     if (projectTrustPrompt(current, answer)) return
     setChosen(false)
-    props.onAutoSubmit(true)
+    if (JSON.stringify(untrack(() => prompt.current())) === kept.words) props.onAutoSubmit(true)
   })
 
   // A dialog opened from here gives the keyboard back to what opened it, or to the composer when that is gone. It is
@@ -217,7 +227,7 @@ export function SignatureNewSessionPage(props: {
         open: (settings: KeptSettings) => {
           props.projects.setOpen(true)
           waiting.draft = search.draftId
-          Object.assign(kept, { draft: search.draftId, settings })
+          Object.assign(kept, { draft: search.draftId, settings, words: JSON.stringify(prompt.current()) })
         },
       }
     if (need === "server") return { tip: language.t("vxs.new.offline.title"), open: () => offline()?.onReconnect() }
@@ -297,6 +307,9 @@ export function SignatureNewSessionPage(props: {
           autoSubmit={props.autoSubmit}
           keptSettings={settings()}
           onSettingsBack={settingsBack}
+          onSettingsLeft={(settings) => {
+            if (kept.draft && kept.draft === given.draft) kept.settings = settings
+          }}
           before={start().switching}
           onAutoSubmit={() => props.onAutoSubmit(undefined)}
           connect={() => void connect()}
