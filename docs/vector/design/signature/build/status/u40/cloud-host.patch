@@ -1,0 +1,150 @@
+--- a/packages/app/src/signature/sidebar/tree/use-tree.ts
++++ b/packages/app/src/signature/sidebar/tree/use-tree.ts
+@@ -22,6 +22,7 @@
+ import { isInternalSession } from "@/utils/internal-sessions"
+ import { legacySessionHref, sessionHref } from "@/utils/session-route"
+ import { showToast } from "@/utils/toast"
++import { useCloudHost } from "../../data/cloud-host"
+ import { useLiveItems } from "../../data/live-items"
+ import { liveMark } from "../../data/live-marks"
+ import { signatureSample } from "../../data/sample"
+@@ -73,6 +74,8 @@
+   running: number
+   needs: number
+   counts: ReturnType<typeof hostCounts>
++  /** Said in place of its sessions: the app cannot list a cloud computer's jobs, only count them. */
++  note?: string
+ }
+ 
+ // The Live strip is open until its chevron closes it. Kept across the sidebar's own remounts (expanded, rail, hidden).
+@@ -129,9 +132,13 @@
+ 
+   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
+ 
++  // The person's cloud computer, once its first status is here. The app knows how many jobs run there, not which.
++  const cloud = useCloudHost()
++  const cloudShown = () => cloud.setUp() && cloud.state() !== undefined
+   // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
+   const open = (key: string) =>
+-    global.servers.list().length + (signatureSample().tree?.hosts ?? []).length >= 3 || !collapsed().includes(key)
++    global.servers.list().length + (cloudShown() ? 1 : 0) + (signatureSample().tree?.hosts ?? []).length >= 3 ||
++    !collapsed().includes(key)
+   const servers = useServerHosts({ open, expanded: (key) => !closed().includes(key), sort: () => view().sort })
+ 
+   const entry = (session: Session, directory: string): TreeSession => {
+@@ -409,6 +416,26 @@
+         counts: counts(groups),
+       },
+       ...servers.hosts(),
++      ...(cloudShown()
++        ? [
++            {
++              key: "cloud",
++              kind: "cloud" as const,
++              name: cloud.name(),
++              online: cloud.state() !== "off",
++              current: false,
++              open: open("cloud"),
++              groups: [],
++              running: cloud.running(),
++              needs: 0,
++              counts: { needs: 0, active: cloud.running() },
++              note:
++                cloud.state() === "ready"
++                  ? language.t("vxs.tree.host.jobs", { count: cloud.running() })
++                  : language.t(cloud.state() === "off" ? "vxs.tree.host.jobsOff" : "vxs.tree.host.jobsStarting"),
++            },
++          ]
++        : []),
+       ...samples,
+     ]
+   })
+diff --git a/packages/app/e2e/signature/sidebar-cloud.spec.ts b/packages/app/e2e/signature/sidebar-cloud.spec.ts
+new file mode 100644
+index 00000000..4adc56bd
+--- /dev/null
++++ b/packages/app/e2e/signature/sidebar-cloud.spec.ts
+@@ -0,0 +1,47 @@
++// The person's cloud computer as a host of the sidebar: it is there when their plan has one, says how many jobs run and
++// never claims to list them. The service is the stand-in of signature-scenarios/cloud.ts: no computer starts.
++// Run: bunx playwright test e2e/signature/sidebar-cloud.spec.ts (CI only).
++import { expect, test, type Page } from "@playwright/test"
++import { installScenario } from "../tools/signature-scenarios/base"
++import scenario, { RUN, type CloudOptions } from "../tools/signature-scenarios/cloud"
++import { seedSignature } from "./flag"
++
++async function open(page: Page, options: CloudOptions) {
++  const setup = scenario(options)
++  await page.setViewportSize({ width: 1360, height: 1000 })
++  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
++  await seedSignature(page, { on: true, storage: setup.storage })
++  await page.goto(setup.paths.session)
++  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
++  await expect(page.locator('[data-vxs-part="tree-host"]').first()).toBeVisible()
++}
++const cloud = (page: Page) => page.getByRole("group", { name: "Cloud computer", exact: true })
++
++const cases: { name: string; options: CloudOptions; note: string; offline?: boolean }[] = [
++  { name: "a job at work", options: { runs: [{ id: RUN, state: "running" }] }, note: "Jobs running: 1" },
++  { name: "no job", options: { runs: [] }, note: "Jobs running: 0" },
++  { name: "a job that starts", options: { runs: [{ id: RUN, state: "starting" }] }, note: "Starting its first job…" },
++  {
++    name: "a service that does not answer",
++    options: { runs: [], refuse: { status: { status: 500, message: "No answer" } } },
++    note: "Takes no jobs right now",
++    offline: true,
++  },
++]
++for (const item of cases)
++  test(`the cloud computer is a host: ${item.name}`, async ({ page }) => {
++    await open(page, item.options)
++    await expect(cloud(page).locator('[data-vxs-part="tree-note"]')).toHaveText(item.note)
++    await expect(cloud(page).locator('[data-slot="offline"]')).toHaveCount(item.offline ? 1 : 0)
++    // New session, Open a folder and Clone work on servers.
++    await cloud(page).locator('[data-vxs-part="tree-host-head"]').hover()
++    await expect(cloud(page).getByRole("button", { name: /^New session on/ })).toHaveCount(0)
++    await cloud(page).locator('[data-component="vxs-tree-host"]').click()
++    await expect(cloud(page).locator('[data-vxs-part="tree-note"]')).toHaveCount(0)
++  })
++
++test("without a cloud computer there is no such host", async ({ page }) => {
++  await open(page, { account: "signed-out" })
++  await page.waitForTimeout(2_000)
++  await expect(cloud(page)).toHaveCount(0)
++})
+diff --git a/packages/app/src/signature/i18n/tree.ts b/packages/app/src/signature/i18n/tree.ts
+index b9b58211..cda1576c 100644
+--- a/packages/app/src/signature/i18n/tree.ts
++++ b/packages/app/src/signature/i18n/tree.ts
+@@ -10,6 +10,9 @@ export const tree = {
+   "vxs.tree.host.add": "New session on {{host}}",
+   "vxs.tree.host.addMenu": "New on {{host}}",
+   "vxs.tree.host.empty": "No sessions yet",
++  "vxs.tree.host.jobs": "Jobs running: {{count}}",
++  "vxs.tree.host.jobsStarting": "Starting its first job…",
++  "vxs.tree.host.jobsOff": "Takes no jobs right now",
+   "vxs.tree.host.offlineNote": "Offline. Its sessions show again when it reconnects.",
+   "vxs.tree.project.new": "New session in {{name}}",
+   "vxs.tree.project.needs": "{{count}} needs you",
+diff --git a/packages/app/src/signature/sidebar/tree/host.tsx b/packages/app/src/signature/sidebar/tree/host.tsx
+index 09c2d04b..39520527 100644
+--- a/packages/app/src/signature/sidebar/tree/host.tsx
++++ b/packages/app/src/signature/sidebar/tree/host.tsx
+@@ -81,12 +81,15 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
+           </HostsMenu>
+         </Show>
+         <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
+-        <HostAddMenu host={props.host.name} anchor={head} />
++        {/* New session, Open a folder and Clone work on servers, not on a cloud computer the app only knows a count of. */}
++        <Show when={!props.host.note}>
++          <HostAddMenu host={props.host.name} anchor={head} />
++        </Show>
+       </div>
+       <Show when={props.host.open}>
+         <Show when={!props.host.online || !props.host.groups.length}>
+           <div data-vxs-part="tree-note">
+-            {ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
++            {props.host.note ?? ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
+           </div>
+         </Show>
+         <Show
