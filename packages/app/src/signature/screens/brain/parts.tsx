@@ -265,13 +265,13 @@ export function More(props: ParentProps<{ label: string; title: string; always?:
       <VxsMenuContent
         data-brain="menu"
         label={props.label}
-        onCloseAutoFocus={(event: Event) => {
-          // A box the menu opened in this row has the focus; the menu must not take it back.
-          const box = host?.closest('[data-brain="item"]')?.querySelector<HTMLElement>("[data-focus]")
-          if (!box) return
-          event.preventDefault()
-          box.focus()
-        }}
+        onCloseAutoFocus={() =>
+          // The menu gives the focus to its button right after this call, whatever the call does. A box the menu
+          // opened in this row gets it back then.
+          queueMicrotask(() =>
+            host?.closest('[data-brain="item"]')?.querySelector<HTMLElement>("[data-focus]")?.focus(),
+          )
+        }
       >
         {props.children}
       </VxsMenuContent>

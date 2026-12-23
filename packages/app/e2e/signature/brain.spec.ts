@@ -2,7 +2,7 @@
 // Backups go through a fake bridge in the page; nothing leaves this machine.
 // Run: bunx playwright test e2e/signature/brain.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
-import { installScenario } from "../tools/signature-scenarios/base"
+import { installScenario, NOW } from "../tools/signature-scenarios/base"
 import scenario from "../tools/signature-scenarios/brain"
 import { settingsSample } from "../tools/signature-scenarios/settings"
 import { seedSignature } from "./flag"
@@ -14,6 +14,8 @@ async function open(page: Page, input: Input = {}) {
   const { tab, ...options } = input
   const setup = scenario({ settings: "memory", board: "more", ...sample.scenarioOptions, ...options })
   await page.setViewportSize({ width: 1520, height: 900 })
+  // The sample's ages are counted from its own clock.
+  await page.clock.setFixedTime(new Date(NOW))
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, { on: true, storage: { ...setup.storage, ...sample.storage } })
   await page.goto(setup.paths.session)
@@ -95,7 +97,7 @@ test("memory: use in reviews asks before it changes", async ({ page }) => {
   const control = brain(page).getByRole("switch", { name: "Use in reviews" })
   await expect(control).toBeEnabled()
   await expect(control).not.toBeChecked()
-  await control.click()
+  await control.press("Space")
   await brain(page).getByRole("button", { name: "Use them", exact: true }).click()
   await expect(control).toBeChecked()
 })
@@ -170,7 +172,7 @@ test("documents: nothing is sent to a model before the preview and Send", async 
   await expect(helper).toContainText("Prepare a new preview")
   expect(sent).toEqual([])
 
-  await brain(page).getByRole("switch", { name: "Use Codium for Brain helpers" }).click()
+  await brain(page).getByRole("switch", { name: "Use Codium for Brain helpers" }).press("Space")
   await says(page, "Saved in your personal Brain settings.")
   await helper.getByRole("button", { name: "Prepare the preview" }).click()
   await send.click()
@@ -198,7 +200,7 @@ test("held prompt files: review, then approve", async ({ page }) => {
   await says(page, "Approved.")
 })
 
-test("a guest is told whose memory it is, and an engine that fails can be asked again", async ({ page }) => {
+test("a guest is told whose memory it is", async ({ page }) => {
   await open(page, { guest: true })
   await expect(brain(page).getByRole("status").filter({ hasText: "owner" }).first()).toBeVisible()
   await expect(brain(page).getByRole("switch", { name: "Let Vector learn as it works" })).toBeDisabled()

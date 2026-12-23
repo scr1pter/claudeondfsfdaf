@@ -53,6 +53,8 @@ export function Helpers(props: { documents: readonly MemoryDocument[]; onReview:
   const [plan, { mutate }] = createResource(
     () => ({ revision: revision() }),
     () => brain.plan(),
+    // With a first value the page stays in place, and keeps its focus, while the plan is read.
+    { initialValue: undefined },
   )
   const offered = createMemo(() => brainOffered(plan.latest))
   const accessible = createMemo(() => brainAccessible(plan.latest))

@@ -50,7 +50,8 @@ function Backup(props: { vault: VaultPlatform }) {
   const [busy, setBusy] = createSignal(false)
   const [asking, setAsking] = createSignal<"code" | "delete">()
   const [now, setNow] = createSignal(Date.now())
-  const [plan, { refetch }] = createResource(() => brain.plan())
+  // With a first value the page stays in place, and keeps its focus, while the plan is read.
+  const [plan, { refetch }] = createResource(() => brain.plan(), { initialValue: undefined })
   const offer = () => vectorOffer(plan.latest)
   const listing = createMemo(() => {
     const found = versions()
