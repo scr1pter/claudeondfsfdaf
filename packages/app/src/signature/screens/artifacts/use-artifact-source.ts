@@ -2,10 +2,10 @@ import type { Artifact } from "@vectordevai/schema/artifact"
 import { readsQuickly } from "@vectordevai/session-ui/markdown-trial"
 import { createStore } from "solid-js/store"
 import { useSDK } from "@/context/sdk"
-import { useSync } from "@/context/sync"
 import type { PanelContext } from "../../registry/context"
 import type { Folder } from "./artifact-feeds"
 import { createBodyLoader } from "./artifact-body"
+import { useFolderData } from "./folder-data"
 import { titleOf } from "./artifacts-model"
 import { useArtifactActions, useSessionTarget, type Notify } from "./use-artifact-actions"
 import { heldArtifacts, useArtifacts } from "./use-artifacts"
@@ -16,7 +16,7 @@ import { heldArtifacts, useArtifacts } from "./use-artifacts"
  */
 export function useArtifactSource(input: { ctx: PanelContext; notify: Notify; folder?: Folder }) {
   const sdk = useSDK()
-  const sync = useSync()
+  const data = useFolderData()
   // The pane reads the list its session already keeps.
   const held = input.folder === undefined ? heldArtifacts() : undefined
   held?.ask()
@@ -27,7 +27,7 @@ export function useArtifactSource(input: { ctx: PanelContext; notify: Notify; fo
   const loader = createBodyLoader({
     readsQuickly: (text, signal) => readsQuickly(text, { signal }),
     client: () => sdk().client,
-    part: (messageID, partID) => sync().data.part[messageID]?.find((part) => part.id === partID),
+    part: (messageID, partID) => data.part(messageID)?.find((part) => part.id === partID),
     text: (item, text) => {
       const found = titleOf(item.kind, text)
       if (found) setHeadings(item.id, found)

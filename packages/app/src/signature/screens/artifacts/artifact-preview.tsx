@@ -67,6 +67,17 @@ export function ArtifactPreview(props: {
     ),
   )
 
+  // A report that could not be read has no article to notice a new version.
+  createEffect(
+    on(
+      () => props.item.updated,
+      () => {
+        if (runID() && body()?.type !== "report") setTries((count) => count + 1)
+      },
+      { defer: true },
+    ),
+  )
+
   const missing = () => {
     const value = body()
     if (props.item.source.type === "file" && props.item.source.exists === false) return true

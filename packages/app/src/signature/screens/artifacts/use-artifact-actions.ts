@@ -1,11 +1,10 @@
 import type { Artifact } from "@vectordevai/schema/artifact"
 import { createMediaQuery } from "@solid-primitives/media"
 import { batch } from "solid-js"
-import { useSessionActions } from "@/components/session/session-actions"
+import { useSessionLink } from "@/components/session/session-actions"
 import { useFile } from "@/context/file"
 import { usePrompt } from "@/context/prompt"
 import { useSDK } from "@/context/sdk"
-import { useSync } from "@/context/sync"
 import { OPEN_PREVIEW } from "@/features/browser-agent/activity"
 import { downloadResearch, type ReportFormat } from "@/features/research/report-download"
 import { openSources } from "@/features/research/report-card"
@@ -15,6 +14,7 @@ import type { PanelContext } from "../../registry/context"
 import { imageBlob, saveBlob, type BodyLoader } from "./artifact-body"
 import { fileName } from "./artifacts-model"
 import { openInSession, type Cited, type SessionStep } from "./open"
+import { useFolderData } from "./folder-data"
 
 export type Notify = (text: string, failed?: boolean) => void
 
@@ -65,8 +65,8 @@ export function useArtifactActions(input: {
   target?: ReturnType<typeof useSessionTarget>
 }) {
   const sdk = useSDK()
-  const sync = useSync()
-  const session = useSessionActions()
+  const data = useFolderData()
+  const session = useSessionLink()
   // Below this a session has no side panel (session-side-panel.tsx), so nothing there could finish these.
   const wide = createMediaQuery("(min-width: 768px)")
   const t = input.ctx.t
@@ -195,7 +195,7 @@ export function useArtifactActions(input: {
     },
     /** The transcript scrolls to a person's message, so this goes to the one that led to the artifact. */
     async showInSession(item: Artifact.Info) {
-      const loaded = sync().data.message[item.sessionID]?.find((message) => message.id === item.messageID)
+      const loaded = data.message(item.sessionID)?.find((message) => message.id === item.messageID)
       const message =
         loaded ??
         (
@@ -204,9 +204,9 @@ export function useArtifactActions(input: {
             .catch(() => undefined)
         )?.data?.info
       // A helper's message is in the helper's session: the person's message before it is the one that led there.
-      const before = sync().data.message[item.sessionID]?.findLast(
-        (entry) => entry.role === "user" && entry.time.created <= item.created,
-      )
+      const before = data
+        .message(item.sessionID)
+        ?.findLast((entry) => entry.role === "user" && entry.time.created <= item.created)
       const id = message?.role === "assistant" ? message.parentID : (message ?? before)?.id
       input.ctx.navigate(`${session.href(item.sessionID)}${id ? `#message-${id}` : ""}`)
     },

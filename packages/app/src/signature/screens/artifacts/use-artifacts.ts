@@ -8,6 +8,7 @@ import { useSync } from "@/context/sync"
 import { pathKey } from "@/utils/path-key"
 import { Persist, persisted } from "@/utils/persist"
 import type { PanelContext } from "../../registry/context"
+import { useFolderData } from "./folder-data"
 import { mergeSession, partRows, sortItems, undone, type Scope, type TypeFilter } from "./artifacts-model"
 
 /** What the engine can tell this window: everything, this session only (a guest), or nothing (an older engine). */
@@ -48,7 +49,9 @@ export function useOtherFolders() {
   const sync = useSync()
   return createMemo(() => {
     const project = sync().project
-    return project ? foldersOf(project).filter((folder) => pathKey(folder) !== pathKey(sdk().directory)) : []
+    // Every folder without git shares one project, whose folder is the root of the disk.
+    if (!project || project.id === "global") return []
+    return foldersOf(project).filter((folder) => pathKey(folder) !== pathKey(sdk().directory))
   })
 }
 
@@ -64,7 +67,7 @@ const PATIENCE = 20_000
 
 export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {}) {
   const sdk = useSDK()
-  const sync = useSync()
+  const data = useFolderData()
   const serverSDK = useServerSDK()
   const sessionID = () => ctx.session?.id
 
@@ -157,10 +160,15 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
       if (asked() && (before || !loading())) start()
     }),
   )
-  // A session that has just stopped may have made something.
+  // A session of this folder that has just stopped may have made something. One this window knows nothing of may be a
+  // helper of the open session.
+  const here = (id: string) => {
+    const folder = data.folderOf(id)
+    return folder === undefined ? !!sessionID() : pathKey(folder) === pathKey(sdk().directory)
+  }
   const busy = createMemo(() =>
-    Object.entries(sync().data.session_status)
-      .filter(([, status]) => status && status.type !== "idle")
+    Object.entries(data.status())
+      .filter(([id, status]) => status && status.type !== "idle" && here(id))
       .map(([id]) => id)
       .toSorted()
       .join(" "),
@@ -178,7 +186,7 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
 
   // The engine leaves out what an undo took away, in messages that are not loaded here too.
   const undo = createMemo(() => {
-    const revert = sync().data.session.find((item) => item.id === sessionID())?.revert
+    const revert = data.sessions().find((item) => item.id === sessionID())?.revert
     return revert ? `${revert.messageID} ${revert.partID ?? ""}` : ""
   })
   createEffect(on(undo, () => asked() && void refresh(), { defer: true }))
@@ -187,7 +195,7 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
   const helpers = createMemo(() => {
     const id = sessionID()
     if (!id) return {}
-    const parents = new Map(sync().data.session.map((session) => [session.id, session.parentID]))
+    const parents = new Map(data.sessions().map((session) => [session.id, session.parentID]))
     const under = (child: string, depth = 0): boolean => {
       const parent = parents.get(child)
       return parent === id || (!!parent && depth < 20 && under(parent, depth + 1))
@@ -200,8 +208,8 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
     if (!id) return []
     const rows = [id, ...Object.keys(helpers())].flatMap((session) => {
       // An undo hides its messages at once and deletes them at the next prompt; what they made goes with them.
-      const revert = sync().data.session.find((item) => item.id === session)?.revert
-      return partRows(sync().data.message[session] ?? [], (messageID) => sync().data.part[messageID] ?? []).filter(
+      const revert = data.sessions().find((item) => item.id === session)?.revert
+      return partRows(data.message(session) ?? [], (messageID) => data.part(messageID) ?? []).filter(
         (row) => !undone(row, revert),
       )
     })
@@ -224,7 +232,7 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
     const id = sessionID()
     if (!id) return []
     // An undone message counts as loaded: what it made is gone from the live rows on purpose.
-    const loaded = new Set((sync().data.message[id] ?? []).map((message) => message.id))
+    const loaded = new Set((data.message(id) ?? []).map((message) => message.id))
     return mergeSession(
       live(),
       listed().filter((item) => item.sessionID === id),
@@ -241,12 +249,12 @@ export function useArtifacts(ctx: PanelContext, options: { quiet?: boolean } = {
   // A number of its own, so what draws it is not made anew each time the session streams.
   const count = createMemo(() => everything().length)
   createEffect(() => {
-    if (!sessionID() && project()) setCounts(key, count())
+    if (project()) setCounts(key, count())
   })
   const mine = createMemo(() => sortItems(visible(session())))
 
   const sessionTitle = (id: string) =>
-    sync().data.session.find((item) => item.id === id)?.title ?? project()?.sessions[id] ?? ""
+    data.sessions().find((item) => item.id === id)?.title ?? project()?.sessions[id] ?? ""
 
   return {
     ready,

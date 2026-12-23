@@ -2,14 +2,15 @@
 // engine, sharing, the person's own names and removals, and that nothing of it exists with the flag off.
 // Run: bunx playwright test e2e/signature/artifacts.spec.ts (CI only).
 import { expect, test, type Page, type Request } from "@playwright/test"
-import scenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, STACK_ID } from "../tools/signature-scenarios/artifacts"
+import scenario, { ARTIFACTS_KEY, HIDDEN, RENAMES, RESEARCH_ID, STACK_ID } from "../tools/signature-scenarios/artifacts"
 import { installScenario, projects } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
 
-type Options = Parameters<typeof scenario>[0] & { on?: boolean; kept?: boolean }
+type Options = Parameters<typeof scenario>[0] & { on?: boolean; kept?: boolean; events?: () => unknown[] }
 
 async function open(page: Page, options: Options = {}, routes?: () => Promise<unknown>) {
   const setup = scenario(options)
+  if (options.events) setup.mock.events = options.events
   await page.setViewportSize({ width: 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
@@ -745,29 +746,149 @@ test("on the full screen a report is the same page, and a citation goes to its s
 const WORKTREE = "/tmp/worktrees/quiet-fern"
 
 /** The open repository has a worktree, whose own session made one file. */
-const withWorktree = (page: Page) => async () => {
-  await page.route(/\/project(?:\?|$)/, (route) =>
-    ["fetch", "xhr"].includes(route.request().resourceType())
-      ? route.fulfill({
-          json: projects.map((item) => ({
-            id: item.id,
-            worktree: item.directory,
-            vcs: "git",
-            name: item.name,
-            time: { created: 1, updated: 1 },
-            sandboxes: item.id === "proj_site" ? [WORKTREE] : [],
-          })),
-        })
-      : route.fallback(),
+const withWorktree =
+  (page: Page, git = true) =>
+  async () => {
+    await page.route(/\/project(?:\?|$)/, (route) =>
+      ["fetch", "xhr"].includes(route.request().resourceType())
+        ? route.fulfill({
+            json: projects.map((item) => ({
+              // The engine gives every folder without git this one project, at the root of the disk.
+              id: git || item.id !== "proj_site" ? item.id : "global",
+              worktree: git || item.id !== "proj_site" ? item.directory : "/",
+              vcs: git ? "git" : undefined,
+              name: item.name,
+              time: { created: 1, updated: 1 },
+              sandboxes: git && item.id === "proj_site" ? [WORKTREE] : [],
+            })),
+          })
+        : route.fallback(),
+    )
+    await page.route(/\/artifact(?:\?|$)/, (route) => {
+      const request = route.request()
+      const asked = decodeURIComponent(`${request.url()} ${request.headers()["x-vector-directory"] ?? ""}`)
+      if (asked.includes(WORKTREE)) return route.fulfill({ json: OTHER })
+      if (asked.includes("vectordev.ai")) return route.fallback()
+      return route.fulfill({ json: { items: [], sessions: [], more: false } })
+    })
+  }
+
+const folderOf = (request: Request) =>
+  decodeURIComponent(
+    request.headers()["x-vector-directory"] ?? new URL(request.url()).searchParams.get("directory") ?? "",
   )
-  await page.route(/\/artifact(?:\?|$)/, (route) => {
-    const request = route.request()
-    const asked = decodeURIComponent(`${request.url()} ${request.headers()["x-vector-directory"] ?? ""}`)
-    if (asked.includes(WORKTREE)) return route.fulfill({ json: OTHER })
-    if (asked.includes("vectordev.ai")) return route.fallback()
-    return route.fulfill({ json: { items: [], sessions: [], more: false } })
+
+test("a worktree is asked for its artifacts and nothing else, and counted from its own sessions too", async ({
+  page,
+}) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    if (folderOf(request) === WORKTREE) asked.push(new URL(request.url()).pathname)
   })
-}
+  await open(page, {}, withWorktree(page))
+  asked.length = 0
+  await openPane(page)
+  await expect(rows(page)).toHaveCount(8)
+  await page.waitForTimeout(1_000)
+  expect(asked).toEqual(["/artifact"])
+
+  await row(page, /^Document: other\.md/).click()
+  await pane(page).getByRole("button", { name: "More actions" }).click()
+  await page.getByRole("menuitem", { name: "Show in session" }).click()
+  await expect(page).toHaveURL(/\/session\/ses_other/)
+  await expect(pane(page)).toHaveCount(0)
+  // The folder that was left still counts.
+  await expect((await menuRow(page)).getByRole("img", { name: "8 artifacts", exact: true })).toBeVisible()
+})
+
+test("a folder without git has no other folders: the root of the disk is never asked", async ({ page }) => {
+  const asked: string[] = []
+  page.on("request", (request) => {
+    if (folderOf(request) === "/") asked.push(request.url())
+  })
+  await open(page, {}, withWorktree(page, false))
+  await openPane(page)
+  await expect(rows(page)).toHaveCount(7)
+  await page.waitForTimeout(500)
+  expect(asked).toEqual([])
+})
+
+/** What the engine says of one session, in the directory it belongs to. */
+const says = (directory: string, sessionID: string, type: "busy" | "idle") => ({
+  directory,
+  payload: { type: "session.status", properties: { sessionID, status: { type } } },
+})
+
+test("a session of another repository that stops asks nothing here; one of this repository asks once", async ({
+  page,
+}) => {
+  const other = projects.find((item) => item.id !== "proj_site")!
+  const site = projects.find((item) => item.id === "proj_site")!
+  const known = (id: string, directory: string) => ({
+    directory,
+    payload: {
+      type: "session.created",
+      properties: {
+        sessionID: id,
+        info: { id, slug: id, title: id, directory, projectID: "x", version: "1", time: { created: 1, updated: 1 } },
+      },
+    },
+  })
+  const state = { events: [] as unknown[] }
+  const asked = watch(page, /\/artifact(?:\?|$)/)
+  await open(page, { events: () => state.events })
+  await openPane(page)
+  await expect(rows(page)).toHaveCount(7)
+  const stops = async (id: string, directory: string) => {
+    state.events = [known(id, directory), says(directory, id, "busy")]
+    await page.waitForTimeout(2_000)
+    asked.length = 0
+    state.events = [says(directory, id, "idle")]
+    await page.waitForTimeout(3_000)
+    return asked.length
+  }
+  expect(await stops("ses_away", other.directory)).toBe(0)
+  expect(await stops("ses_near", site.directory)).toBe(1)
+})
+
+test("a report that could not be read is read again when it has a new version", async ({ page }) => {
+  const site = projects.find((item) => item.id === "proj_site")!
+  const state = { broken: true, events: [] as unknown[] }
+  await open(page, { events: () => state.events }, async () => {
+    await page.route(/\/memory\/research\/run_[^/]+(?:\?|$)/, (route) =>
+      state.broken ? route.fulfill({ status: 500, json: {} }) : route.fallback(),
+    )
+    await page.route(/\/artifact(?:\?|$)/, (route) =>
+      route.fulfill({
+        json: {
+          sessions: [{ id: "ses_other", title: "Another", updated: 1 }],
+          more: false,
+          items: [
+            {
+              id: `report:${RESEARCH_ID}`,
+              kind: "report",
+              title: "What people ask about Codium",
+              sessionID: "ses_other",
+              messageID: "msg_1",
+              partID: "prt_1",
+              created: 1,
+              updated: state.broken ? 1 : 2,
+              source: { type: "report", runID: RESEARCH_ID },
+            },
+          ],
+        },
+      }),
+    )
+  })
+  await openPane(page)
+  await row(page, /^Report: What people ask/).click()
+  await expect(pane(page).getByRole("button", { name: "Try again" })).toBeVisible()
+  state.events = [says(site.directory, STACK_ID, "busy")]
+  await page.waitForTimeout(2_000)
+  state.broken = false
+  state.events = [says(site.directory, STACK_ID, "idle")]
+  await expect(pane(page).getByRole("article", { name: "What people ask about Codium" })).toBeVisible()
+})
 
 test("what a worktree's sessions made is listed with its repository's, on the full screen and in the pane", async ({
   page,
