@@ -31,11 +31,16 @@ export function stillOutside(file: string, cwd: string, platform: NodeJS.Platfor
   return outside(cwd, platform)(file)
 }
 
-function outside(cwd: string, platform: NodeJS.Platform) {
+/** The folders an agent may write that a program run in `cwd` must not come from, by real path. */
+export function agentFolders(cwd: string): readonly string[] {
   // The home folder opens where a request names no folder, and programs are installed in it (~/.local/bin, Homebrew on
   // Linux), so while Vector works elsewhere, having it open leaves none of them out.
   const home = WorkTree.real(process.env.VECTOR_TEST_HOME ?? os.homedir())
-  const excluded = [...WorkTree.around(cwd), ...OpenFolders.all().filter((folder) => !WorkTree.within(home, folder))]
+  return [...WorkTree.around(cwd), ...OpenFolders.all().filter((folder) => !WorkTree.within(home, folder))]
+}
+
+function outside(cwd: string, platform: NodeJS.Platform) {
+  const excluded = agentFolders(cwd)
   return (file: string) =>
     executable(file, platform) &&
     [WorkTree.real(path.dirname(file)), WorkTree.real(file)].every(
