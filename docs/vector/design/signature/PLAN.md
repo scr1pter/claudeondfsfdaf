@@ -4,9 +4,9 @@ This is the only plan. If another file disagrees with it, this one wins. Updated
 
 ## 1. The goal
 
-Vector gets a new look and seven new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
+Vector gets a new look and six new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
 
-**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** the 65 units below.
+**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 63 units before the release, and On-call after it.
 
 ## 2. See the designs
 
@@ -24,9 +24,9 @@ Vector gets a new look and seven new features, and **ships by January 1, 2027**.
 | Dec 30 | Fix it. Read all the code once more |
 | Dec 31 | Switch the new design on and open the final pull request into `main` |
 
-Builder A's 55 units are about 44 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
+Builder A's 53 units are about 41 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
 
-**If we run late, cut in this order:** touch in the simulator, if it is not proven by Dec 28; the agent driving the simulator (U46C); the real simulator (U46B, so the pane stays hidden); the live cloud screen inside the pane (second half of U49) and the real On-call list (U47B); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
+**If we run late, cut in this order:** touch in the simulator, if it is not proven by Dec 28; the agent driving the simulator (U46C); the real simulator (U46B, so the pane stays hidden); the live cloud screen inside the pane (second half of U49); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
 ## 4. Who builds what
 
@@ -135,8 +135,6 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U26B** | Workflow and Race dialogs | Workflows surface=workflow (list, form, sent), race | U19, U25A | M |
 | **U26C** | Review sheet and merge | Workflows surface=review, merge | U07B, U19, U25A | M |
 | **U32** | Codium: Done by Morning, jobs, alert, limit | Codium view=morning, jobs, alert, limit | U19, U38B | M |
-| **U47A** | On-call: requests, rules, sources, setup ([details](build/features/oncall.md)) | Oncall view=inbox, rules, sources, setup, empty; request (4); duty=on, off | now | XL |
-| **U47B** | On-call: the real list of requests ([details](build/features/oncall.md)) | no board: engine unit tests | now | L |
 | **U31A** | Connections | Connections filter (5), selected (4), local=true, dialog=mcp, plugins | now | M |
 | **U31B** | Automations | Automations view=list, create, created, empty | now | M |
 | **U36** | Getting started, Help drawer, feedback, notes, update | More open=getting; menu=feedback, notes, update | now | M |
@@ -156,6 +154,15 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U54** | Read all the code once more | no board | U51, U52, U53B | M |
 | **U55** | Switch the new design on, delete the old deploy console, open the final pull request | flag on by default | U54 | M |
 
+### After the release: On-call
+
+Do not start these before Jan 1. The owner moved On-call to after the release on Dec 23.
+
+| Unit | What | Match these boards and states | After | Size |
+|---|---|---|---|---|
+| **U47A** | On-call: requests, rules, sources, setup ([details](build/features/oncall.md)) | Oncall view=inbox, rules, sources, setup, empty; request (4); duty=on, off | the release | XL |
+| **U47B** | On-call: the real list of requests ([details](build/features/oncall.md)) | no board: engine unit tests | the release | L |
+
 ## 6. The new features
 
 Each has one file with its states, data, safety rules and tests. Read it before you build, after [shared.md](build/features/shared.md), which holds what they have in common. Steps such as U44.2 are for your own helpers; **only the whole units in section 5 can be claimed.**
@@ -166,11 +173,12 @@ Each has one file with its states, data, safety rules and tests. Read it before 
 | [Plan](build/features/plan-pane.md) | Vector writes numbered steps and changes nothing until you approve. You can edit or comment on a step, then watch each one run. | Nothing extra |
 | [Artifacts](build/features/artifacts.md) | One pane with everything Vector made that you can look at: pages, documents, diagrams, reports, screenshots. | Nothing extra |
 | [iOS Simulator](build/features/simulator.md) | Build, run and tap your iPhone app beside the chat. Needs a Mac with Xcode. | A Mac with Xcode |
-| [On-call](build/features/oncall.md) | Requests from Slack, Linear, Jira and GitHub, and failed production checks, in one list. Vector picks them up and opens pull requests for you to review. It never merges or deploys. | Shows its setup page. Outside requests stay off |
 | [Walkthrough](build/features/walkthrough.md) | A 30-second tour of four places after the first reply. | Nothing extra |
 | [Cloud computer](build/features/cloud-computer.md) | Watch Vector work on the cloud computer beside the chat, take over, give it back. | A plan with a cloud computer |
 
 **Build the "/" menu first** (U43A step 1): each command appears by itself once its feature is merged.
+
+[On-call](build/features/oncall.md) comes after the release: its file waits there.
 
 Two more files cover what is not new: [Research](build/features/research.md), which gets the new look, and [screens no board shows](build/features/new-screens.md). [feature-parity.md](build/features/feature-parity.md) lists every feature of today's app and where it lives in the new design. Use it to make sure nothing is lost.
 
@@ -195,6 +203,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - A running session shows once in the sidebar: in Live while it runs, otherwise in its project.
 - The Vector Cloud deploy console goes away. The cloud computer, cloud workspaces and cloud agents stay.
 - Codium shows percentages only, never tokens or prices.
+- On-call comes after the release. Until then nothing in the app mentions it. Many boards still draw an On-call row in the sidebar, and one Live row that came from Slack: leave both out. For the sidebar, match the Chat board, which has neither the row nor a gap.
 
 **Defaults, until the owner says otherwise**
 - If two boards disagree about a shared part, the Chat board wins. A unit's own board wins for its own content.
@@ -206,7 +215,7 @@ We talk only through GitHub. Commands are in [HOW-TO.md](HOW-TO.md).
 - `/cloud` says "run a job on your cloud computer". Moving a whole session comes after v2.
 - Control of the cloud computer ends after 30 minutes, a server limit. The screen says so.
 - Plan files are ignored by git. Delete in Artifacts removes the list entry, never the file. Public links leave pictures out.
-- On-call registers Slack first. Publishing from this computer waits for a security review.
+- Publishing from this computer waits for a security review. When On-call is built, it registers Slack first.
 - **Open:** "Manual" says it asks before edits and commands, but today it does not. Until the owner decides, do not change it, and write nothing new that claims it asks.
 
 ## 9. Also needed before release

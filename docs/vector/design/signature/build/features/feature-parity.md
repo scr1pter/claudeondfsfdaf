@@ -89,7 +89,7 @@ Nothing they rely on disappears when the new design is switched on. A feature ma
 | Memory, documents, backup, helpers consent | Settings › Memory; docks | U29 | |
 | Vector Local and its log | Settings › Vector Local; the lock on the host chip and its popover | U39, U24A | |
 | Vector Hands, "Watch" | Settings › Vector Hands; Tasks; `/computer` | U39, U43, U35 | |
-| GitHub, @vector, schedules | Settings › GitHub; On-call | U39, U47 | |
+| GitHub, @vector, schedules | Settings › GitHub; Vector everywhere settings | U39, U42B | On-call comes after the release |
 | Remote phones | Settings › Remote | U40 | |
 | Production checks | Settings › Production | U40 | |
 | Permissions, Repository trust | Settings, two pages | U56.5, U40B | Permissions: **NO UNIT**, now U56.5 |

@@ -72,7 +72,7 @@ Two facts shape this plan:
 | `/model` | Select a different model | `model.choose` |
 | `/init` (not drawn) | Set up AGENTS.md for this project | Engine; takes arguments |
 
-`/agent` and `/workspace` are drawn but left out (map section 8, item 11): the new shell disables or lacks both. ⌘K also has "Toggle Plan", "Toggle Artifacts", "Toggle side panel" (U07B.2), "Open On-call" (U47A.2) and "Take the tour" (U48.3).
+`/agent` and `/workspace` are drawn but left out (map section 8, item 11): the new shell disables or lacks both. ⌘K also has "Toggle Plan", "Toggle Artifacts", "Toggle side panel" (U07B.2), "Open On-call" (U47A.2, after the release) and "Take the tour" (U48.3).
 
 ### The terminal interface
 

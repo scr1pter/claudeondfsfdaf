@@ -110,7 +110,7 @@ U22A, U24A, U24B, U34C, U43A and U44 add or change files in `composer/`, so comp
 | `features/cloud/hosted/*` | U49, U43A, U32 |
 | `features/computer/*` (small exports) | U39A, U43B |
 | `features/memory/*` | U29A, U29B |
-| `desktop/src/main/ipc.ts`, `desktop/src/preload/{index,types}.ts` | U22B, U43B, U49, U46B, U45, U47B |
+| `desktop/src/main/ipc.ts`, `desktop/src/preload/{index,types}.ts` | U22B, U43B, U49, U46B, U45 |
 | `signature-states/SessionTools.ts` | U34A creates; U34B, U34C, U35 add |
 | `signature-states/Settings-*.ts` | U17 creates; each page unit adds |
 | `signature-states/Workflows.ts` | U26B creates; U26A, U26C add |
