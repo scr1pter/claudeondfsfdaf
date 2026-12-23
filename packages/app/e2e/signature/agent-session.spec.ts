@@ -196,9 +196,24 @@ test("picks the agent's model in the app's own picker", async ({ page }) => {
   const chip = page.locator('[data-action="external-agent-model"]')
   await expect(chip).toHaveText("Agent default")
   await chip.click()
-  await page.locator(".vector-model-popover").getByRole("menuitemradio").nth(1).click()
+  await page.getByRole("menuitemradio").nth(1).click()
   await expect.poll(async () => (await asked(page, "setRuntimeModel")).length).toBe(1)
   await expect(chip).not.toHaveText("Agent default")
+})
+
+test("the branch, host and repository chips open, and the repository's path copies", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await open(page)
+  const branch = session(page).getByRole("button", { name: /^Branch installer-copy/ })
+  await branch.click()
+  await expect(branch).toHaveAttribute("aria-expanded", "true")
+  await page.keyboard.press("Escape")
+  await page.locator('[data-action="prompt-host"]').click()
+  await expect(page.getByRole("menu", { name: "Host" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "Repository: vector", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Copy path" }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(boardRecord.sourcePath)
 })
 
 test("Add files says why it can't in a window without file paths", async ({ page }) => {
