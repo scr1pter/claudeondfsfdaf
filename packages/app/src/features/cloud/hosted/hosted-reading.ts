@@ -134,7 +134,14 @@ export function useHostedReading(mode: Accessor<"computer" | "kept" | undefined>
     const account = platform.vectorAccount
     if (!signature() || !account) return
     void account.status().then(
-      (now) => (person = now.email),
+      (now) => {
+        // The desktop answers with the new person a moment before it sends the news.
+        if (person !== undefined && now.email !== person) {
+          forget()
+          void refresh()
+        }
+        person = now.email
+      },
       () => undefined,
     )
     onCleanup(

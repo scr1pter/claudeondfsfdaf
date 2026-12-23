@@ -9,6 +9,9 @@ import { settled } from "@/features/cloud/hosted/hosted-pane-model"
 import { useHostedReading } from "@/features/cloud/hosted/hosted-reading"
 import { codiumStatus, newestRead, onCodiumChange, SUBSCRIBED_FOR_MS } from "@/vector-account"
 
+/** A plan that keeps failing is asked for ever less often, up to this wait. */
+const LONGEST_WAIT_MS = 600_000
+
 export type CloudHostState = "ready" | "starting" | "off"
 
 /** The jobs at work. A computer that starts, saves its disk or only packs files for download does no job. */
@@ -41,7 +44,7 @@ export function useCloudHost() {
     setUp: false,
   })
   const reads = newestRead()
-  const again: { timer?: ReturnType<typeof setTimeout> } = {}
+  const again: { timer?: ReturnType<typeof setTimeout>; wait: number } = { wait: SUBSCRIBED_FOR_MS }
   onCleanup(() => {
     // Whatever is still on its way answers nobody.
     reads()
@@ -59,9 +62,17 @@ export function useCloudHost() {
     if (!person.authenticated) return
     const plan = await codiumStatus(account)
     if (!newest()) return
-    if (plan) return void setKnown((now) => ({ ...now, setUp: computerShown(plan) }))
+    if (plan) {
+      again.wait = SUBSCRIBED_FOR_MS
+      return void setKnown((now) => ({ ...now, setUp: computerShown(plan) }))
+    }
     // The plan could not be read. An app opened offline must not go without its computer for the rest of the day.
-    again.timer = setTimeout(() => void read(), SUBSCRIBED_FOR_MS)
+    again.timer = setTimeout(retry, again.wait)
+    again.wait = Math.min(again.wait * 2, LONGEST_WAIT_MS)
+  }
+  const retry = () => {
+    if (document.visibilityState !== "hidden") return void read()
+    again.timer = setTimeout(retry, SUBSCRIBED_FOR_MS)
   }
   onCleanup(account?.onChange(() => void read()) ?? (() => {}))
   onCleanup(onCodiumChange(() => void read()))

@@ -251,6 +251,16 @@ describe("the sidebar's cloud computer", () => {
     expect([host.state(), host.running()]).toEqual(["ready", 0])
   })
 
+  test("a chat that opens before the news of someone else's sign-in shows nothing of the first person", async () => {
+    const fake = desktop({ sessions: [run("running")] })
+    const host = await open()
+    fake.person = { ...fake.person, email: "two" }
+    fake.held = []
+    inRoot(() => model.reading!(() => "computer"))
+    await answers()
+    expect([host.state(), host.running()]).toEqual([undefined, 0])
+  })
+
   test("news of the same person changes nothing while it is read again", async () => {
     const fake = desktop({ sessions: [run("running")] })
     const host = await open()
@@ -272,6 +282,26 @@ describe("the sidebar's cloud computer", () => {
     jest.advanceTimersByTime(10 * 60_000)
     await answers()
     expect(fake.plans).toBe(2)
+  })
+
+  test("a plan that keeps failing is asked for ever less often, and not while the window is hidden", async () => {
+    const fake = desktop()
+    fake.planless = true
+    await open()
+    const minutes = async (count: number) => {
+      for (const _ of Array.from({ length: count })) {
+        jest.advanceTimersByTime(60_000)
+        await answers()
+      }
+      return fake.plans
+    }
+    // After 1, 2, 4, 8 and then every 10 minutes.
+    expect([await minutes(1), await minutes(2), await minutes(4), await minutes(8)]).toEqual([2, 3, 4, 5])
+    expect(await minutes(30)).toBe(8)
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    expect(await minutes(30)).toBe(8)
+    Reflect.deleteProperty(document, "visibilityState")
+    expect(await minutes(1)).toBe(9)
   })
 })
 
