@@ -2,7 +2,7 @@
 // window's left edge; NewLayout pads the stage by the same column (useShellSidebar().column()). The slots are filled
 // by their own files: top/index.tsx (chrome row, verbs, Live), tree/index.tsx (Pinned, host groups), footer/index.tsx
 // (account row), rail.tsx (the collapsed rail), resize-handle.tsx (the edge). Live and the tree read one `useTree()`: a session is in one of them.
-import { Match, onCleanup, Show, Switch } from "solid-js"
+import { Match, onCleanup, onMount, Show, Switch } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useShellSidebar } from "../frame/stores"
 import { SidebarFooter } from "./footer"
@@ -42,6 +42,9 @@ export function SignatureSidebar() {
 /** Where rows can slip from under the pointer: Live's rows and the list. */
 const ROWS = '[data-vxs-part="live"] ul, [data-vxs-part="sidebar-scroller"]'
 
+/** Where the list was scrolled: the rail and hidden unmount it, and it comes back to the same place. */
+let scrolled = 0
+
 function Expanded() {
   const sidebar = useShellSidebar()
   const language = useLanguage()
@@ -49,6 +52,28 @@ function Expanded() {
   const { hold } = tree.strip
   let nav: HTMLElement | undefined
   const follow = followFocus(() => nav, tree)
+
+  onMount(() => {
+    const list = nav?.querySelector<HTMLElement>('[data-vxs-part="sidebar-scroller"]')
+    if (!list) return
+    const remember = () => (scrolled = list.scrollTop)
+    // Some rows arrive a moment after the mount. Anchoring would shift the restored place by their height.
+    list.style.overflowAnchor = "none"
+    const anchor = setTimeout(() => list.style.removeProperty("overflow-anchor"), 1000)
+    // Tried again while the list is still too short to hold the place, for half a second at most.
+    const place = scrolled
+    let tries = 30
+    let frame = requestAnimationFrame(function restore() {
+      list.scrollTop = place
+      if (list.scrollTop < place && --tries > 0) return void (frame = requestAnimationFrame(restore))
+      list.addEventListener("scroll", remember, { passive: true })
+    })
+    onCleanup(() => {
+      clearTimeout(anchor)
+      cancelAnimationFrame(frame)
+      list.removeEventListener("scroll", remember)
+    })
+  })
 
   const release = () => hold({ pressed: false })
   window.addEventListener("pointerup", release, true)
