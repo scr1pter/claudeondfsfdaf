@@ -1,4 +1,5 @@
-// More › Coordinated runs: shown only once a coordinated run exists (today's rule). The meta is "N running" while any
+// More › Coordinated runs: shown once a coordinated run or an agent workspace exists: the drawer behind it lists both,
+// and is the way to review, merge or discard a finished agent. The meta is "N running" while any
 // run is going, otherwise the total. A discarded run is gone, so it is not counted. Opens the drawer
 // (overlays/coordinated-runs.overlay.tsx) through its door.
 import { sidebarFacts } from "../data/sidebar-facts"
@@ -15,6 +16,11 @@ const runs = (ctx: FrameContext) => {
 
 function meta(ctx: FrameContext) {
   const current = runs(ctx)
+  const agents = ctx.bridge.parallelRecords().length
+  if (!current.total)
+    return agents === 1
+      ? ctx.t("vxs.sidebar.more.coordinatedRuns.agent")
+      : ctx.t("vxs.sidebar.more.coordinatedRuns.agents", { count: agents })
   if (current.running > 0) return ctx.t("vxs.sidebar.more.coordinatedRuns.running", { count: current.running })
   return String(current.total)
 }
@@ -30,6 +36,6 @@ export default defineMoreRow({
   label: "vxs.sidebar.more.coordinatedRuns",
   glyph: "runs",
   order: 20,
-  visible: (ctx) => runs(ctx).total > 0,
+  visible: (ctx) => runs(ctx).total > 0 || ctx.bridge.parallelRecords().length > 0,
   open: (ctx) => ctx.bridge.open.coordinatedRuns(),
 })

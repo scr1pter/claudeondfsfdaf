@@ -1,5 +1,5 @@
 // The session "…" menu on header row 2 (BLEND 4.2 item 3): today's Share, Rename and Delete plus Pin, Copy link,
-// Open in, Transcript view and Archive. Every row calls the shared actions (components/session/session-actions.ts).
+// Open in, Transcript view and Archive, and Review & merge in an isolated agent's own session. Every row calls the shared actions (components/session/session-actions.ts).
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import {
   VxsMenu,
@@ -18,11 +18,18 @@ import { useOpenIn } from "@/components/session/session-header"
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { useFrameContext } from "../frame/frame-context"
 
 export function SessionMenu(props: { sessionID: string; actions: ReturnType<typeof useSessionActions> }) {
   const language = useLanguage()
   const sdk = useSDK()
   const openIn = useOpenIn(() => sdk().directory)
+  const frame = useFrameContext()
+  // The isolated agent this session belongs to, until its work is merged or discarded.
+  const workspace = () =>
+    frame.bridge
+      .parallelRecords()
+      .find((record) => record.agentSessionId === props.sessionID && record.mergeState === "none")
   const view = () => props.actions.transcriptView()
 
   return (
@@ -35,6 +42,16 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
         data-vxs-part="session-menu-trigger"
       />
       <VxsMenuContent width={220} label={language.t("vxs.header.menu.label")} data-vxs-header-surface>
+        <Show when={workspace()}>
+          {(record) => (
+            <>
+              <VxsMenuItem aria-haspopup="dialog" onSelect={() => frame.bridge.open.review(record().id)}>
+                {language.t("vxs.header.menu.review")}
+              </VxsMenuItem>
+              <VxsMenuSeparator />
+            </>
+          )}
+        </Show>
         <VxsMenuItem onSelect={() => void props.actions.share(props.sessionID)}>
           {language.t("vxs.header.menu.share")}
         </VxsMenuItem>

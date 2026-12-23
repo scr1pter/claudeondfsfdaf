@@ -1,5 +1,5 @@
 // A repository row's hover actions and its menu (FRAME 3.7, 3.10; More 246-249 and 396-403): New session, then "More"
-// with New session, Edit repository, Trust this repository (only while Vector ignores the repository's own settings),
+// with New session, New workspace (the agent launcher), Edit repository, Trust this repository (only while Vector ignores the repository's own settings),
 // Clear notifications and Close repository. The actions are the ones Home's repository cards run (pages/home.tsx).
 import {
   VxsMenu,
@@ -8,7 +8,7 @@ import {
   VxsMenuSeparator,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { createMemo, createResource, createSignal, Show } from "solid-js"
+import { createEffect, createMemo, createResource, createRoot, createSignal, on, Show } from "solid-js"
 import { useProjectTrustDialog } from "@/components/project-trust-prompt"
 import { useGlobal } from "@/context/global"
 import { useLayout, type LocalProject } from "@/context/layout"
@@ -46,6 +46,29 @@ export function ProjectActions(props: {
     projects.open(props.project.worktree)
     projects.touch(props.project.worktree)
     tabs.newDraft({ server: ServerConnection.key(conn), directory: props.project.worktree })
+  }
+
+  // The launcher works in the repository that is open. From another repository's row that one is opened first, and the
+  // launcher waits for it, so an agent never starts in the wrong repository. The row takes these actions away when the
+  // pointer leaves it, so the wait has a root of its own; it ends with the first repository that opens.
+  const newWorkspace = () => {
+    if (ctx.bridge.repository() === props.project.worktree) return ctx.bridge.open.launcher()
+    const wanted = props.project.worktree
+    createRoot((dispose) =>
+      createEffect(
+        on(
+          ctx.bridge.repository,
+          (repository) => {
+            if (!repository) return
+            dispose()
+            // After this update: the layout closes an open launcher while it changes repository.
+            if (repository === wanted) setTimeout(() => ctx.bridge.open.launcher())
+          },
+          { defer: true },
+        ),
+      ),
+    )
+    newSession()
   }
 
   // The trust status is read when the menu opens, so a closed menu costs nothing.
@@ -101,6 +124,9 @@ export function ProjectActions(props: {
           data-vxs-sidebar-menu="project"
         >
           <VxsMenuItem onSelect={newSession}>{ctx.t("vxs.tree.project.session")}</VxsMenuItem>
+          <VxsMenuItem aria-haspopup="dialog" onSelect={newWorkspace}>
+            {ctx.t("vxs.tree.add.workspace")}
+          </VxsMenuItem>
           <VxsMenuItem aria-haspopup="dialog" onSelect={() => setEditing(true)}>
             {ctx.t("vxs.tree.project.edit")}
           </VxsMenuItem>

@@ -38,6 +38,7 @@ export const tree = {
   "vxs.tree.bucket.week": "This week",
   "vxs.tree.bucket.older": "Older",
 
+  "vxs.tree.add.workspace": "New workspace…",
   "vxs.tree.add.open": "Open a folder…",
   "vxs.tree.add.clone": "Clone from GitHub…",
   "vxs.tree.add.cloneUnavailable": "Cloning runs on this computer, so it needs the Vector desktop app.",

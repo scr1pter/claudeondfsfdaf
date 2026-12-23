@@ -246,12 +246,15 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
   const options = page.getByRole("menu", { name: "vector options" })
   await expect(options.getByRole("menuitem")).toHaveText([
     "New session",
+    "New workspace…",
     "Edit repository…",
     "Clear notifications",
     "Close repository",
   ])
   // An open menu takes the focus a moment after it is drawn; each key waits for the row it acts on.
   await expect(options.getByRole("menuitem", { name: "New session" })).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(options.getByRole("menuitem", { name: "New workspace…" })).toBeFocused()
   await page.keyboard.press("ArrowDown")
   await expect(options.getByRole("menuitem", { name: "Edit repository…" })).toBeFocused()
   await page.keyboard.press("Enter")
