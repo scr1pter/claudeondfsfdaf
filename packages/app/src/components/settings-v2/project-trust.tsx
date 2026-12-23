@@ -1,45 +1,13 @@
-import type { ProjectTrustStatus, VectorClient } from "@vectordevai/sdk/v2/client"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createMemo, createResource, createSignal, For, Show } from "solid-js"
-import { useGlobal } from "@/context/global"
-import { useProjectTrust } from "@/context/project-trust"
-import { projectTrustStatus } from "@/context/project-trust-policy"
-import { useServer } from "@/context/server"
-import type { ServerScope } from "@/utils/server-scope"
-import {
-  projectTrustFolders,
-  projectTrustRefusal,
-  projectTrustSummary,
-  uniqueTrustWorkspaces,
-  type ProjectTrustFolder,
-} from "./project-trust-model"
+import { For, Show } from "solid-js"
+import { projectTrustSummary } from "./project-trust-model"
+import { useTrustEntry, useTrustFolders, type TrustEntry } from "./use-repository-trust"
 
 // Where a repository the user answered "Not now" for, or one opened before the trust dialog existed, can be trusted
 // later. It approves through the same engine API as the dialog, so the open repository picks the change up at once.
 // From an agent or parallel workspace session it also shows that session's own folder, which has its own trust.
 export function SettingsProjectTrustV2(props: { repositoryPath?: string; sessionDirectory?: string }) {
-  const global = useGlobal()
-  const server = useServer()
-  const trust = useProjectTrust()
-  const folders = createMemo(() => projectTrustFolders(props.sessionDirectory, props.repositoryPath))
-  const [entries] = createResource(
-    () => {
-      const conn = server.current
-      if (!conn || folders().length === 0) return false
-      return { sdk: global.ensureServerCtx(conn).sdk, folders: folders(), version: trust.version() }
-    },
-    (input) =>
-      Promise.all(
-        input.folders.map((folder) => {
-          const client = input.sdk.createClient({ directory: folder.path })
-          return client.config.trust
-            .get()
-            .then((result) => projectTrustStatus(result.data))
-            .catch(() => undefined)
-            .then((status) => ({ ...folder, client, scope: input.sdk.scope, status }))
-        }),
-      ).then(uniqueTrustWorkspaces),
-  )
+  const { folders, entries } = useTrustFolders(props)
 
   return (
     <section class="settings-v2-page">
@@ -88,36 +56,8 @@ export function SettingsProjectTrustV2(props: { repositoryPath?: string; session
   )
 }
 
-function ProjectTrustCard(props: {
-  entry: ProjectTrustFolder & { client: VectorClient; scope: ServerScope; status?: ProjectTrustStatus }
-  labelled: boolean
-}) {
-  const trust = useProjectTrust()
-  const [error, setError] = createSignal("")
-  const [busy, setBusy] = createSignal(false)
-  const path = () => props.entry.status?.workspace ?? props.entry.path
-  const name = () => getFilename(path()) || "This repository"
-  const summary = () => projectTrustSummary(props.entry.status, name())
-  // Only the owner may withdraw trust, as only the owner may give it.
-  const revocable = () => props.entry.status?.trusted === true && props.entry.status.approvable
-
-  const approve = async () => {
-    if (busy()) return
-    setBusy(true)
-    setError("")
-    const status = await trust.approve(props.entry.client, props.entry.scope)
-    setBusy(false)
-    if (!status?.trusted) setError(projectTrustRefusal(status, name()))
-  }
-
-  const revoke = async () => {
-    if (busy()) return
-    setBusy(true)
-    setError("")
-    const status = await trust.revoke(props.entry.client, props.entry.scope)
-    setBusy(false)
-    if (!status || status.trusted) setError(`Vector could not stop trusting ${name()}. Try again in a moment.`)
-  }
+function ProjectTrustCard(props: { entry: TrustEntry; labelled: boolean }) {
+  const { busy, error, path, name, summary, revocable, approve, revoke } = useTrustEntry(props)
 
   return (
     <div class="settings-v2-card settings-v2-card--wide" data-component="settings-project-trust">

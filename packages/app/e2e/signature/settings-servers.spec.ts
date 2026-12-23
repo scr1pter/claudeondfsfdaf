@@ -165,6 +165,8 @@ test.describe("Environment & servers", () => {
   })
 
   test("the default server is set, taken away and kept", async ({ page }) => {
+    // It loads the app three times.
+    test.slow()
     await open(page)
     await pick(page, "build-box", "Set as default")
     await expect(row(page, "build-box")).toContainText("Default")
@@ -333,6 +335,74 @@ test.describe("a server's password", () => {
     await hidden(SAVED.password)
   })
 
+  /** The password in each request the fake servers were sent, by host. */
+  const watchLogins = (page: Page) => {
+    const seen: { host: string; password: string | undefined }[] = []
+    page.on("request", (request) => {
+      const host = new URL(request.url()).host
+      if (!host.includes("-box.local")) return
+      const token = request.headers().authorization?.replace("Basic ", "")
+      seen.push({ host, password: token && Buffer.from(token, "base64").toString().split(":").slice(1).join(":") })
+    })
+    return (host: string) => seen.filter((item) => item.host === host)
+  }
+
+  test("at another address the saved one is neither checked nor saved, and is asked for again", async ({ page }) => {
+    const hidden = watchSecrets(page)
+    const logins = watchLogins(page)
+    const spare = new URL(SPARE_BOX).host
+    const next = "typed-Pa55-spare-box"
+    await open(page, { servers: "online" })
+    await pick(page, "build-box", "Edit")
+    await expect(password(page)).toHaveAttribute("placeholder", "A password is saved")
+    // The same server at another path keeps it.
+    await field(page, "Server address").fill(`${BUILD_BOX_ONLINE}/`)
+    await expect(password(page)).toHaveAttribute("placeholder", "A password is saved")
+    await field(page, "Server address").fill(SPARE_BOX)
+    await expect(password(page)).toHaveAttribute("placeholder", "Enter it again")
+    await expect(password(page)).toHaveAccessibleDescription(/not sent to this one\. Enter the password again/)
+    await expect(dialog(page, "Edit server")).toContainText("Server is reachable")
+    await save(page)
+    await expect(password(page)).toBeFocused()
+    expect(await server(page, SPARE_BOX)).toBeUndefined()
+    expect(logins(spare).length).toBeGreaterThan(0)
+    expect(logins(spare).map((item) => item.password)).toEqual(logins(spare).map(() => undefined))
+    // Another port and another scheme are other servers too, and going back brings the saved one back.
+    for (const other of [BUILD_BOX_ONLINE.replace("4096", "4097"), BUILD_BOX]) {
+      await field(page, "Server address").fill(other)
+      await expect(password(page)).toHaveAttribute("placeholder", "Enter it again")
+    }
+    await field(page, "Server address").fill(BUILD_BOX_ONLINE)
+    await expect(password(page)).toHaveAttribute("placeholder", "A password is saved")
+    await expect(dialog(page, "Edit server")).toContainText("Server is reachable")
+    await field(page, "Server address").fill(SPARE_BOX)
+    await password(page).fill(next)
+    await save(page)
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(await server(page, SPARE_BOX)).toMatchObject({ http: { username: SAVED.username, password: next } })
+    expect(await server(page, BUILD_BOX_ONLINE)).toBeUndefined()
+    expect(new Set(logins(spare).map((item) => item.password))).toEqual(new Set([undefined, next]))
+    expect(logins(new URL(BUILD_BOX_ONLINE).host.replace("4096", "4097")).filter((item) => item.password)).toEqual([])
+    await hidden(SAVED.password)
+    await hidden(next)
+  })
+
+  test("at another address No password saves the server without one", async ({ page }) => {
+    const logins = watchLogins(page)
+    await open(page, { servers: "online" })
+    await pick(page, "build-box", "Edit")
+    await field(page, "Server address").fill(SPARE_BOX)
+    await choice(page, "No password").click()
+    // Changing one's mind does not bring the saved one to the other address.
+    await choice(page, "Password set").click()
+    await expect(password(page)).toHaveAttribute("placeholder", "Enter it again")
+    await choice(page, "No password").click()
+    await save(page)
+    await expect(page.getByRole("dialog")).toHaveCount(0)
+    expect(await server(page, SPARE_BOX)).toEqual({ type: "http", displayName: "build-box", http: { url: SPARE_BOX } })
+    expect(logins(new URL(SPARE_BOX).host).filter((item) => item.password)).toEqual([])
+  })
+
   test("in the desktop's keychain it is kept, and removed, there", async ({ page }) => {
     const hidden = watchSecrets(page)
     await open(page, { servers: "lenient", keychain: true })
@@ -352,10 +422,10 @@ test.describe("a server's password", () => {
 })
 
 test.describe("Repository trust", () => {
-  const approvals = (page: Page) => {
+  const approvals = (page: Page, route = /\/config\/trust(?:\?|$)/) => {
     const sent: string[] = []
     page.on("request", (request) => {
-      if (request.method() !== "POST" || !/\/config\/trust(?:\?|$)/.test(request.url())) return
+      if (request.method() !== "POST" || !route.test(request.url())) return
       // The client names the folder in a header, and in the address only when it reads.
       sent.push(decodeURIComponent(request.headers()["x-vector-directory"] ?? ""))
     })
@@ -373,6 +443,28 @@ test.describe("Repository trust", () => {
     await expect(button(page, "Trust this repository")).toHaveCount(0)
     expect(sent).toEqual(["/Users/you/vector"])
     await reopen(page)
+    await expect(root(page).getByText("Trusted", { exact: true })).toBeVisible()
+  })
+
+  test("Stop trusting takes it back, by keyboard, and the focus stays on the card", async ({ page }) => {
+    const sent = approvals(page, /\/config\/trust\/revoke(?:\?|$)/)
+    await open(page, { settings: "trust", trust: "trusted" })
+    await button(page, "Stop trusting").press("Enter")
+    await expect(root(page).getByText("Not trusted", { exact: true })).toBeVisible()
+    await expect(button(page, "Trust this repository")).toBeFocused()
+    expect(sent).toEqual(["/Users/you/vector"])
+    await reopen(page)
+    await expect(root(page).getByText("Not trusted", { exact: true })).toBeVisible()
+    await button(page, "Trust this repository").press("Enter")
+    await expect(button(page, "Stop trusting")).toBeFocused()
+  })
+
+  test("Stop trusting that does not take says why", async ({ page }) => {
+    await open(page, { settings: "trust", trust: "revoke-fails" })
+    await button(page, "Stop trusting").click()
+    await expect(root(page).getByRole("alert")).toHaveText(
+      "Vector could not stop trusting vector. Try again in a moment.",
+    )
     await expect(root(page).getByText("Trusted", { exact: true })).toBeVisible()
   })
 
@@ -394,6 +486,7 @@ test.describe("Repository trust", () => {
       await expect(root(page).getByText(state.text)).toBeVisible()
       if (state.title) await expect(root(page).getByText(state.title, { exact: true })).toBeVisible()
       await expect(button(page, "Trust this repository")).toHaveCount(state.can ? 1 : 0)
+      await expect(button(page, "Stop trusting")).toHaveCount(state.title === "Trusted" ? 1 : 0)
     })
   }
 
@@ -477,6 +570,28 @@ test.describe("Spend limits", () => {
     await cap(page, "While you watch", "Per run").press("Enter")
     await expect(root(page).getByRole("alert")).toHaveCount(0)
     expect(await calls(page, "spend.setLimits")).toHaveLength(1)
+  })
+
+  test("a bad number does not stay behind once another field is saved", async ({ page }) => {
+    await open(page, { settings: "spend" })
+    await cap(page, "While you watch", "Per run").fill("abc")
+    await cap(page, "While you watch", "Per day").fill("12.345")
+    await cap(page, "While you watch", "Per day").press("Enter")
+    await expect(root(page).getByRole("alert")).toHaveCount(0)
+    await expect(cap(page, "While you watch", "Per run")).toHaveValue("$2.00")
+    // Every digit that is saved is shown.
+    await expect(cap(page, "While you watch", "Per day")).toHaveValue("$12.345")
+    expect(await calls(page, "spend.setLimits")).toEqual([
+      [{ interactive: { perRun: { usd: 2, warnAt: 0.8 }, perDay: { usd: 12.345, warnAt: 0.8 } } }],
+    ])
+  })
+
+  test("a ledger that cannot be read is said, and nothing can be saved over it", async ({ page }) => {
+    await open(page, { settings: "spend", spend: "read-fails" })
+    await expect(root(page).getByText("Vector could not read the totals.")).toBeVisible()
+    await expect(root(page).getByRole("alert")).toHaveText("Vector could not read the spend limits.")
+    await expect(root(page).getByText("Vector could not read the runs.")).toBeVisible()
+    await expect(cap(page, "While you watch", "Per run")).toBeDisabled()
   })
 
   test("a Warn at typed before any cap goes with the first one", async ({ page }) => {
