@@ -229,6 +229,7 @@ html[data-shell="signature"] [data-vxs-composer="child"] {
 
 html[data-shell="signature"] [data-vxs-composer="child"] [data-slot="text"] {
   flex: 1 1 260px;
+  min-width: 0;
   font: 400 13px/18px var(--vxs-font-ui);
   color: var(--vxs-text-2);
 }

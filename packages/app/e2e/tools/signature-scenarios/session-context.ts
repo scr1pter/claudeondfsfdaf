@@ -1,0 +1,237 @@
+// A session whose context can be read (U34A), as the SessionTools board draws it in view=context: 14 messages, 76,000
+// of the model's 200,000 tokens in use, and parts whose sizes give the board's shares (system and tools 9%, memory 4%,
+// conversation 15%, files read 7%, tool output 3%). It wraps the sidebar scenario; the other files stay as they are.
+// The long texts are parts the transcript does not print, so the chat beside the pane stays short.
+
+import type { Route } from "@playwright/test"
+import { base64Encode } from "@vectordevai/core/util/encode"
+import { RECALL } from "@vectordevai/session-ui/knowledge-citations"
+import { minutes, projects, WARN_ID, type Scenario } from "./base"
+import sidebarScenario from "./sidebar"
+
+type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
+  /** How many of the 14 messages the session has. 0: nothing was said yet. */
+  messages?: number
+  /**
+   * Only the newest two messages come first, as from a real server, and the rest when the chat asks for them. The last
+   * reply is long, so the chat is full and does not ask on its own.
+   */
+  paged?: boolean
+  /** The model is one the person connected themselves, with a price; `unlimited` lists no context size. */
+  own?: "limited" | "unlimited"
+  /** The conversation was compacted this many minutes ago and nothing was sent since; with `status: "busy"` it still is. */
+  compacted?: number
+  /** Auto-compact is turned off in the configuration. */
+  manual?: boolean
+  /** The session's title. */
+  title?: string
+  /** The latest request's own system prompt. */
+  system?: string
+  /** The latest reply's tokens, in place of the 76,000. */
+  tokens?: number
+}
+
+const directory = projects[0]!.directory
+const TOKENS = 76_000
+export const OWN = { providerID: "openrouter", modelID: "glm-5-air", name: "GLM 5 Air" }
+
+export const CHILD_ROUTE = `/${base64Encode(directory)}/session/ses_swarm2`
+export const GONE_ID = "ses_2f91c4a07ffeK8mTq3VbXwR6nD"
+export const goneRoute = (id = GONE_ID) => `/server/${base64Encode("http://127.0.0.1:4096")}/session/${id}`
+
+const json = (route: Route, body: unknown) =>
+  route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body),
+  })
+const data = (route: Route) =>
+  route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
+
+/** Four characters are one token to the app's estimate. */
+const words = (tokens: number) => "word".repeat(tokens)
+
+function conversation(options: Options) {
+  const model = options.own ? OWN : { providerID: "vector-plan", modelID: "vector/codium-auto" }
+  const count = options.messages ?? 14
+  const total = options.tokens ?? TOKENS
+  const id = (index: number) => `msg_${1000 + index}`
+  const part = (index: number, name: string, body: Record<string, unknown>) => ({
+    id: `prt_${1000 + index}_${name}`,
+    sessionID: WARN_ID,
+    messageID: id(index),
+    ...body,
+  })
+  const tool = (index: number, name: string, output: string) =>
+    part(index, name, {
+      type: "tool",
+      callID: `call_${index}_${name}`,
+      tool: name,
+      state: {
+        status: "completed",
+        // One argument counts as 16 characters, 4 tokens.
+        input:
+          name === "read" ? { filePath: "packages/app/src/vectorscope/ai-review.ts" } : { command: "bun typecheck" },
+        output,
+        title: name,
+        metadata: {},
+        time: { start: minutes(20), end: minutes(20) + 1000 },
+      },
+    })
+  const user = (index: number, parts: unknown[]) => ({
+    info: {
+      id: id(index),
+      sessionID: WARN_ID,
+      role: "user",
+      time: { created: minutes(30 - index) },
+      summary: { diffs: [] },
+      agent: "build",
+      model: { ...model, variant: "medium" },
+      ...(index === count - 2 && options.system ? { system: options.system } : {}),
+    },
+    parts,
+  })
+  const assistant = (index: number, parts: unknown[], rest: Record<string, unknown> = {}) => ({
+    info: {
+      id: id(index),
+      sessionID: WARN_ID,
+      role: "assistant",
+      time: { created: minutes(30 - index), completed: minutes(30 - index) + 20_000 },
+      parentID: id(index - 1),
+      modelID: model.modelID,
+      providerID: model.providerID,
+      mode: "build",
+      agent: "build",
+      path: { cwd: directory, root: directory },
+      cost: options.own ? 0.03 : 0,
+      tokens: { input: total - 2_000, output: 200, reasoning: 0, cache: { read: 1_800, write: 0 } },
+      ...rest,
+    },
+    parts,
+  })
+  const said = Array.from({ length: count }, (_, index) => {
+    const text = part(index, "text", {
+      type: "text",
+      text:
+        index % 2
+          ? `Step ${(index + 1) / 2} is done.${options.paged && index === count - 1 ? "\n\nNothing else changed.".repeat(60) : ""}`
+          : `Do step ${index / 2 + 1} of the plan.`,
+    })
+    if (index % 2 === 0)
+      return user(index, [
+        text,
+        ...(index === 0
+          ? [
+              part(index, "memory", {
+                type: "text",
+                synthetic: true,
+                text: words(8_000),
+                metadata: { [RECALL]: { ids: [], cards: [], personal: [], tokens: 8_000 } },
+              }),
+              part(index, "notes", { type: "text", synthetic: true, text: words(29_900) }),
+            ]
+          : []),
+      ])
+    return assistant(index, [
+      ...(index === 1 ? [tool(index, "read", words(13_996)), tool(index, "bash", words(5_996))] : []),
+      text,
+    ])
+  })
+  if (options.compacted === undefined) return said
+  const at = minutes(options.compacted)
+  return [
+    ...said,
+    {
+      ...user(count, [part(count, "compaction", { type: "compaction", auto: false })]),
+      info: { ...user(count, []).info, time: { created: at - 9_000 } },
+    },
+    assistant(count + 1, [part(count + 1, "text", { type: "text", text: "The evidence check is in place." })], {
+      summary: true,
+      mode: "compaction",
+      agent: "compaction",
+      time: { created: at - 8_000, ...(options.status === "busy" ? {} : { completed: at }) },
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    }),
+  ]
+}
+
+export default function scenario(options: Options = {}): Scenario {
+  const inner = sidebarScenario(options)
+  const said = conversation(options)
+  const provider = inner.mock.provider as { all: unknown[]; connected: string[] }
+  const sessions = inner.mock.sessions.map((row) =>
+    row.id === WARN_ID
+      ? {
+          ...row,
+          ...(options.title ? { title: options.title } : {}),
+          ...(options.own
+            ? {
+                codiumSteps: 0,
+                unpricedSteps: 0,
+                cost: 0.21,
+                tokensOwnOnly: true,
+                subagentTokensOwnOnly: true,
+                tokens: { input: 60_000, output: 10_000, reasoning: 10_000, cache: { read: 15_000, write: 5_000 } },
+              }
+            : {}),
+        }
+      : row,
+  )
+  return {
+    ...inner,
+    mock: {
+      ...inner.mock,
+      ...(options.own
+        ? {
+            provider: {
+              ...provider,
+              all: [
+                ...provider.all,
+                {
+                  id: OWN.providerID,
+                  name: "OpenRouter",
+                  source: "api",
+                  models: {
+                    [OWN.modelID]: {
+                      id: OWN.modelID,
+                      name: OWN.name,
+                      providerID: OWN.providerID,
+                      limit: { context: options.own === "limited" ? 200_000 : 0 },
+                      cost: { input: 1, output: 2, cache: { read: 0.1, write: 0 } },
+                      variants: { low: {}, medium: {}, high: {} },
+                    },
+                  },
+                },
+              ],
+              connected: [...provider.connected, OWN.providerID],
+            },
+          }
+        : {}),
+      sessions,
+      pageMessages: (sessionID, limit, before) => {
+        if (sessionID !== WARN_ID) return inner.mock.pageMessages(sessionID, limit, before)
+        if (!options.paged) return { items: said }
+        const end = before ? said.findIndex((message) => message.info.id === before) : said.length
+        const items = said.slice(Math.max(0, end - limit), end)
+        return { items, cursor: end > limit ? items[0]?.info.id : undefined }
+      },
+    },
+    setup: async (page, baseURL) => {
+      await inner.setup?.(page, baseURL)
+      // The sidebar's own answer has the sessions as it knows them.
+      await page.route(/\/session(?:\?|$)/, (route) => {
+        if (!data(route)) return route.fallback()
+        const wanted = new URL(route.request().url()).searchParams.get("directory")
+        return json(
+          route,
+          sessions.filter((row) => !("parentID" in row) && (!wanted || row.directory === wanted)),
+        )
+      })
+      if (!options.manual) return
+      await page.route(/\/config(?:\?|$)/, (route) =>
+        data(route) ? json(route, { compaction: { auto: false } }) : route.fallback(),
+      )
+    },
+  }
+}

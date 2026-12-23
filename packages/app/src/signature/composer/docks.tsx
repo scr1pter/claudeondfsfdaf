@@ -2,12 +2,15 @@
 // before a command runs, the follow-up queue, and the notice that takes the box's place on a subagent's session. The
 // state and the decisions stay in pages/session/composer; these only draw. Their look is in docks.css.
 
-import { For, Show, onCleanup, onMount, type JSX } from "solid-js"
+import { For, Show, onMount, type JSX } from "solid-js"
 import type { PermissionRequest } from "@vectordevai/sdk/v2"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
+import { useParams } from "@solidjs/router"
 import { useLanguage } from "@/context/language"
+import { useSync } from "@/context/sync"
+import { focusFree } from "./docks-session"
 
 // Stands in for the project's name while the sentence around it is translated, so the name can be drawn on its own.
 const NAME = "\u0001"
@@ -42,28 +45,11 @@ export function SignatureCommandDock(props: {
   const language = useLanguage()
   const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
   let root: HTMLElement | undefined
-  const editor = () =>
-    root
-      ?.closest('[data-component="session-composer-region"]')
-      ?.querySelector<HTMLElement>('[data-component="prompt-input"]')
-  // The dock's first button takes the focus when the dock appears, so the keyboard can answer at once (FRAME 7.1.2).
-  // Someone with a draft in a field, or inside a dialog or a menu, keeps their place.
+  // The dock's first button takes the focus when the dock appears (FRAME 7.1.2), unless the message box has it.
+  // SignatureAsk, around it, gives the focus back to the message box.
   onMount(() => {
-    const active = document.activeElement
-    if (active?.closest('[role="dialog"], [role="menu"], [role="listbox"]')) return
-    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return
-    if (active instanceof HTMLElement && active.isContentEditable && active.textContent?.trim()) return
-    root?.querySelector("button")?.focus({ preventScroll: true })
-  })
-  // Answered, the dock goes and the focus with it (a pressed button that turns disabled drops it at once): the editor
-  // under the dock takes the focus back.
-  let held = false
-  const decide = (response: "once" | "always" | "reject") => {
-    held = !!root?.contains(document.activeElement)
-    props.onDecide(response)
-  }
-  onCleanup(() => {
-    if (held || root?.contains(document.activeElement)) editor()?.focus({ preventScroll: true })
+    const first = root?.querySelector("button")
+    if (focusFree(first)) first?.focus({ preventScroll: true })
   })
   return (
     <section
@@ -83,7 +69,7 @@ export function SignatureCommandDock(props: {
       </p>
       <For each={props.request.patterns}>{(command) => <div data-slot="command">{command}</div>}</For>
       <div data-slot="actions">
-        <VxsButton kind="ghost" disabled={props.responding} onClick={() => decide("reject")}>
+        <VxsButton kind="ghost" disabled={props.responding} onClick={() => props.onDecide("reject")}>
           {language.t("ui.permission.deny")}
         </VxsButton>
         <Show when={props.always}>
@@ -91,12 +77,12 @@ export function SignatureCommandDock(props: {
             kind="secondary"
             disabled={props.responding}
             title={language.t("vxs.composer.permission.always", { rule: props.request.always.join(", ") })}
-            onClick={() => decide("always")}
+            onClick={() => props.onDecide("always")}
           >
             {language.t("ui.permission.allowAlways")}
           </VxsButton>
         </Show>
-        <VxsButton kind="primary" disabled={props.responding} onClick={() => decide("once")}>
+        <VxsButton kind="primary" disabled={props.responding} onClick={() => props.onDecide("once")}>
           {language.t("ui.permission.allowOnce")}
         </VxsButton>
       </div>
@@ -240,16 +226,39 @@ export function SignatureChildNotice(props: {
   onBack?: () => void
 }) {
   const language = useLanguage()
+  const sync = useSync()
+  const params = useParams()
+  const child = () => (params.id ? sync().session.get(params.id) : undefined)
+  // The buttons' hover texts name the two sessions, once their titles are known.
+  const name = () => child()?.title
+  const main = () => {
+    const id = child()?.parentID
+    return id ? sync().session.get(id)?.title : undefined
+  }
   return (
     <div ref={props.ref} role="note" data-component="session-child-notice" data-vxs-composer="child">
       <span data-slot="text">{language.t("session.child.notice")}</span>
       <Show when={props.onTalk}>
-        <VxsButton kind="secondary" size={24} title={language.t("vxs.composer.child.talk")} onClick={props.onTalk}>
+        <VxsButton
+          kind="secondary"
+          size={24}
+          title={
+            name() ? language.t("vxs.child.talk", { name: name() ?? "" }) : language.t("vxs.composer.child.talk")
+          }
+          onClick={props.onTalk}
+        >
           {language.t("session.child.talk")}
         </VxsButton>
       </Show>
       <Show when={props.onBack}>
-        <VxsButton kind="ghost" size={24} title={language.t("vxs.composer.child.back")} onClick={props.onBack}>
+        <VxsButton
+          kind="ghost"
+          size={24}
+          title={
+            main() ? language.t("vxs.child.back", { name: main() ?? "" }) : language.t("vxs.composer.child.back")
+          }
+          onClick={props.onBack}
+        >
           {language.t("session.child.backToParent")}
         </VxsButton>
       </Show>

@@ -1,0 +1,596 @@
+// The Context pane (U34A, SessionTools view=context): how full the model's context is, what fills it, Compact now and
+// what the session used. Every figure comes from the functions today's Context tab uses. What that tab also lists (the
+// session's ledger, the token mix, model economics) is behind "Session details" in the pane's first line: the board
+// has no place for it, and nothing it says may be lost.
+import { VxsBadge } from "@vectordevai/ui/signature/recipes/badge"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { VxsCard } from "@vectordevai/ui/signature/recipes/card"
+import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
+import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
+import { CodiumUsage } from "@vectordevai/core/codium-usage"
+import { Billing } from "@vectordevai/schema/billing"
+import type { Message } from "@vectordevai/sdk/v2/client"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  For,
+  Index,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+} from "solid-js"
+import { createDelegatedSpend } from "@/components/session-delegated-spend"
+import { createSessionContextFormatter } from "@/components/session/session-context-format"
+import { getSessionContext } from "@/components/session/session-context-metrics"
+import { rankModelsForCategory } from "@/components/session/session-model-economics"
+import { useCommand } from "@/context/command"
+import { useLanguage } from "@/context/language"
+import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
+import { createOutcomes } from "@/features/economics/economics-repository"
+import { lastAssistantModel, sessionReading, spendKind } from "@/features/economics/format-spend"
+import { categorizeTask } from "@/features/economics/task-categorizer"
+import { useProviders } from "@/hooks/use-providers"
+import { useSessionLayout } from "@/pages/session/session-layout"
+import { same } from "@/utils/same"
+import { formatSessionCost, legacyCodium, sessionSpend, sessionTokens } from "@/utils/session-cost"
+import { getRelativeTime } from "@/utils/time"
+import { contextFill, isSummary, sentMessages, wholePercents } from "./context.model"
+
+const none: Message[] = []
+// The length of the ring's circle (radius 27).
+const ROUND = 169.6
+
+// Whether Session details is open. It stays as it was while the pane is closed or another tab is in front.
+const [details, setDetails] = createSignal(false)
+
+/** The open session as today's Context tab reads it. */
+function createReading() {
+  const sync = useSync()
+  const sdk = useSDK()
+  const language = useLanguage()
+  const providers = useProviders(() => sdk().directory)
+  const { params } = useSessionLayout()
+
+  const info = createMemo(() => (params.id ? sync().session.get(params.id) : undefined))
+  const messages = createMemo(() => (params.id && sync().data.message[params.id]) || none, none, { equals: same })
+  const context = createMemo(() => getSessionContext(messages(), [...providers.all().values()]))
+  const delegated = createDelegatedSpend(info, undefined, messages)
+  const children = () => [
+    ...delegated().sessions,
+    ...sync().data.session.filter((child) => child.parentID !== undefined && child.parentID === info()?.id),
+  ]
+  const spend = createMemo(() => sessionSpend(info(), messages(), children()))
+  const tokens = createMemo(() => sessionTokens(info(), messages(), children()))
+  const usd = createMemo(() => new Intl.NumberFormat(language.intl(), { style: "currency", currency: "USD" }))
+  const cost = createMemo(() => {
+    const model = lastAssistantModel(messages())
+    return sessionReading({
+      ...spend(),
+      tokens: tokens(),
+      kind: spendKind(providers.all(), model?.providerID, model?.modelID),
+      format: (value) => usd().format(value),
+      t: language.t,
+    })
+  })
+
+  return {
+    info,
+    messages,
+    context,
+    delegated,
+    codium: () => spend().codiumSteps,
+    legacy: createMemo(() => legacyCodium(info(), messages(), children())),
+    tokens,
+    cost,
+    usd: (value: number) => usd().format(value),
+    format: createMemo(() => createSessionContextFormatter(language.intl())),
+    providers: () => providers.all(),
+    directory: () => sdk().directory,
+    older: () => (params.id ? sync().session.history.more(params.id) : false),
+    working: () => (params.id ? sync().data.session_working(params.id) : false),
+  }
+}
+
+type Reading = ReturnType<typeof createReading>
+
+export function ContextPane() {
+  const sync = useSync()
+  const language = useLanguage()
+  const command = useCommand()
+  const { view } = useSessionLayout()
+  const reading = createReading()
+  const context = reading.context
+  const region = createUniqueId()
+  const refs: { scroll?: HTMLDivElement; details?: HTMLElement } = {}
+
+  const [now, setNow] = createSignal(Date.now())
+  const clock = setInterval(() => setNow(Date.now()), 30_000)
+  onCleanup(() => clearInterval(clock))
+
+  const usage = () => context()?.usage
+  const percent = (value: number | null | undefined) => reading.format().percent(value)
+
+  const rows = createMemo(() => {
+    const last = context()
+    if (!last) return []
+    const sent = sentMessages({
+      messages: reading.messages(),
+      parts: sync().data.part,
+      last: last.message.id,
+      older: reading.older(),
+    })
+    const fill = contextFill({ messages: sent.messages, parts: sync().data.part, total: last.tokens })
+    const percents = wholePercents(
+      fill.map((part) => part.tokens),
+      // A model that lists no size has none or 0.
+      last.usage === null ? last.tokens : (last.limit ?? 0),
+      last.usage ?? 100,
+    )
+    return [
+      ...fill
+        .map((part, index) => ({ ...part, percent: percents[index] ?? 0 }))
+        // What the system prompt holds of memory cannot be told apart here, so memory is only listed when a message
+        // carried some: "0%" would not be true.
+        .filter((part) => part.key !== "memory" || part.tokens > 0)
+        .map((part) => ({
+          key: part.key,
+          label: language.t(
+            part.key === "system" && !sent.whole ? "vxs.context.fill.systemOlder" : `vxs.context.fill.${part.key}`,
+          ),
+          width: part.percent,
+          // A small part does not read as nothing.
+          text: part.tokens > 0 && part.percent === 0 ? `<${percent(1)}` : percent(part.percent),
+        })),
+      ...(last.usage === null
+        ? []
+        : [
+            {
+              key: "free",
+              label: language.t("vxs.context.fill.free"),
+              width: 0,
+              text: percent(Math.max(0, 100 - last.usage)),
+            },
+          ]),
+    ]
+  })
+
+  const title = () => {
+    if (!context()) return language.t("vxs.context.empty")
+    if (usage() === null) return language.t("vxs.context.noLimit")
+    return language.t("vxs.context.used", { percent: percent(usage()) })
+  }
+  // Nothing was sent since the last compaction.
+  const compacted = createMemo(() => {
+    const last = reading.messages().at(-1)
+    return !reading.working() && isSummary(last) ? last.time.completed : undefined
+  })
+  const subtitle = () => {
+    const at = compacted()
+    if (at !== undefined)
+      return now() - at < 60_000
+        ? language.t("vxs.context.compactedNow")
+        : language.t("vxs.context.compactedAgo", { ago: getRelativeTime(new Date(at).toISOString(), language.t) })
+    if (!context()) return language.t("vxs.context.emptyNote")
+    if (usage() === null) return language.t("vxs.context.noLimitNote")
+    return language.t(sync().data.config.compaction?.auto === false ? "vxs.context.autoOff" : "vxs.context.auto")
+  }
+
+  const compacting = createMemo(() => {
+    const last = reading.messages().findLast((message) => message.role === "assistant")
+    return reading.working() && last?.summary === true && last.time.completed === undefined
+  })
+  // Today's command: the ⌘K row and /compact run the same one.
+  const compact = () => command.options.find((option) => option.id === "session.compact")
+  const blocked = () => !compact() || compact()?.disabled || reading.working() || compacted() !== undefined
+
+  const restore = () => {
+    const saved = view().scroll("context")
+    if (!refs.scroll || !saved) return
+    refs.scroll.scrollTop = saved.y
+  }
+  onMount(restore)
+  createEffect(
+    on(
+      () => reading.messages().length,
+      () => requestAnimationFrame(restore),
+      { defer: true },
+    ),
+  )
+
+  return (
+    <div data-vxs-context>
+      <div data-slot="bar">
+        <span data-slot="turn">
+          {context()
+            ? language.t("vxs.context.turnModel", { model: context()?.modelLabel ?? "" })
+            : language.t("vxs.context.turn")}
+        </span>
+        <VxsTooltip label={language.t("vxs.context.details")} placement="bottom-end">
+          <VxsIconButton
+            label={language.t("vxs.context.details")}
+            name="report"
+            tone="quiet"
+            open={details()}
+            aria-expanded={details()}
+            aria-controls={details() ? region : undefined}
+            onClick={() => {
+              setDetails(!details())
+              // It opens under what the board draws, which can be below the pane's edge. Only the pane scrolls:
+              // scrollIntoView would also move the clipped boxes around it.
+              if (details())
+                requestAnimationFrame(() => {
+                  if (!refs.scroll || !refs.details) return
+                  refs.scroll.scrollTop +=
+                    refs.details.getBoundingClientRect().top - refs.scroll.getBoundingClientRect().top
+                })
+            }}
+          />
+        </VxsTooltip>
+      </div>
+      <div
+        data-slot="scroll"
+        // The keys scroll it, as they do today's tab.
+        tabIndex={0}
+        role="region"
+        aria-label={language.t("vxs.panels.context")}
+        ref={(el) => {
+          refs.scroll = el
+        }}
+        onScroll={(event) => view().setScroll("context", { x: 0, y: event.currentTarget.scrollTop })}
+      >
+        <div data-slot="column">
+          <div data-slot="summary">
+            <div data-slot="ring" role="img" aria-label={title()}>
+              <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">
+                <circle cx="32" cy="32" r="27" data-part="track" />
+                <Show when={usage()}>
+                  {(value) => (
+                    <circle
+                      cx="32"
+                      cy="32"
+                      r="27"
+                      data-part="arc"
+                      stroke-dasharray={`${(Math.min(100, value()) / 100) * ROUND} ${ROUND}`}
+                      transform="rotate(-90 32 32)"
+                    />
+                  )}
+                </Show>
+              </svg>
+              <span aria-hidden="true">{percent(usage())}</span>
+            </div>
+            <div data-slot="words">
+              <div data-slot="title">{title()}</div>
+              <div data-slot="subtitle">{subtitle()}</div>
+            </div>
+          </div>
+
+          <Show when={rows().length > 0}>
+            <h3 data-slot="heading">{language.t("vxs.context.fill")}</h3>
+            <div role="list" aria-label={language.t("vxs.context.fill.list")} data-slot="fill">
+              {/* By place, so a bar moves to its new length and is not drawn anew. */}
+              <Index each={rows()}>
+                {(row) => (
+                  <div
+                    role="listitem"
+                    data-slot="part"
+                    data-part={row().key}
+                    aria-label={language.t(
+                      usage() === null ? "vxs.context.fill.shareInUse" : "vxs.context.fill.share",
+                      { part: row().label, percent: row().text },
+                    )}
+                  >
+                    <span data-slot="name">{row().label}</span>
+                    <span data-slot="bar-track" aria-hidden="true">
+                      <span style={{ width: `${Math.min(100, row().width)}%` }} />
+                    </span>
+                    <span data-slot="percent">{row().text}</span>
+                  </div>
+                )}
+              </Index>
+            </div>
+          </Show>
+
+          <div data-slot="compact">
+            <VxsButton
+              // It stays in the tab order while it waits, so the reason beside it can be read from the keyboard too.
+              aria-disabled={blocked() ? "true" : undefined}
+              aria-describedby={`${region}-compact`}
+              onClick={() => {
+                if (!blocked()) command.trigger("session.compact")
+              }}
+            >
+              {language.t(compacting() ? "vxs.context.compacting" : "vxs.context.compact")}
+            </VxsButton>
+            <span id={`${region}-compact`}>
+              {language.t(
+                reading.working() && !compacting()
+                  ? "vxs.context.compactBusy"
+                  : reading.messages().length === 0
+                    ? "vxs.context.compactEmpty"
+                    : "vxs.context.compactNote",
+              )}
+            </span>
+          </div>
+
+          <Facts
+            rows={[
+              { label: language.t("vxs.context.usage"), value: percent(usage()) },
+              {
+                label: language.t("vxs.context.messages"),
+                // Only the newest messages of a long session are loaded.
+                value: `${reading.format().number(reading.messages().length)}${reading.older() ? "+" : ""}`,
+              },
+              { label: language.t("vxs.context.cost"), value: reading.cost().label },
+            ]}
+          />
+          <Show when={reading.cost().kind === "codium"}>
+            <p data-slot="note">{language.t("vxs.context.codiumNote")}</p>
+          </Show>
+
+          <Show when={details()}>
+            <section
+              id={region}
+              aria-label={language.t("vxs.context.details")}
+              data-slot="details"
+              ref={(el) => {
+                refs.details = el
+              }}
+            >
+              <Details reading={reading} />
+            </section>
+          </Show>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Facts(props: { rows: { label: string; value: string }[] }) {
+  return (
+    <VxsCard as="dl" data-slot="facts">
+      <Index each={props.rows}>
+        {(row) => (
+          <div>
+            <dt>{row().label}</dt>
+            <dd>{row().value}</dd>
+          </div>
+        )}
+      </Index>
+    </VxsCard>
+  )
+}
+
+/** What today's Context tab lists and the board leaves out. It exists only while it is open, so it asks for nothing before. */
+function Details(props: { reading: Reading }) {
+  const language = useLanguage()
+  const reading = props.reading
+  const info = reading.info
+  const codium = reading.codium
+  const number = (value: number | null | undefined) => reading.format().number(value)
+  const said = (role: Message["role"]) => reading.messages().filter((message) => message.role === role).length
+  // Without trusted own-only totals the mix falls back to the latest measured turn's.
+  const own = () => (info()?.tokensOwnOnly === true ? info()?.tokens : undefined)
+
+  const rows = createMemo(() => [
+    {
+      label: language.t("vxs.context.details.session"),
+      value: info()?.title || language.t("vxs.context.details.untitled"),
+    },
+    {
+      label: language.t("vxs.context.details.provider"),
+      value: reading.context()?.providerLabel ?? language.t("vxs.context.details.noProvider"),
+    },
+    {
+      label: language.t("vxs.context.details.model"),
+      value: reading.context()?.modelLabel ?? language.t("vxs.context.details.noModel"),
+    },
+    ...(reading.context()?.codium
+      ? []
+      : [{ label: language.t("vxs.context.details.limit"), value: number(reading.context()?.limit) }]),
+    {
+      label: language.t(
+        codium() && !reading.tokens() ? "vxs.context.details.tokens" : "vxs.context.details.totalTokens",
+      ),
+      value: CodiumUsage.withCodium(
+        reading.tokens() || (reading.tokens() === 0 && !codium())
+          ? number(reading.tokens())
+          : codium()
+            ? undefined
+            : language.t("vxs.context.details.unavailable"),
+        codium(),
+      ),
+    },
+    ...(!own() || (codium() && !reading.tokens())
+      ? []
+      : [
+          { label: language.t("context.scope.chatInputTokens"), value: number(own()?.input) },
+          { label: language.t("context.scope.chatOutputTokens"), value: number(own()?.output) },
+          { label: language.t("context.scope.chatReasoningTokens"), value: number(own()?.reasoning) },
+          {
+            label: language.t("context.scope.chatCacheTokens"),
+            value: `${number(own()?.cache.read)} / ${number(own()?.cache.write)}`,
+          },
+        ].map((row) => ({ ...row, value: CodiumUsage.withCodium(row.value, codium()) }))),
+    { label: language.t("vxs.context.details.userMessages"), value: number(said("user")) },
+    { label: language.t("vxs.context.details.assistantMessages"), value: number(said("assistant")) },
+    // Work Vector ran for this session under the hood, by helper, then its subagents; both are in the cost above.
+    ...[
+      ...reading.delegated().helpers,
+      ...[reading.delegated().subagents].flatMap((part) =>
+        part
+          ? [
+              {
+                ...part,
+                label: language.t(
+                  reading.delegated().split ? "vxs.context.details.subagents" : "vxs.context.details.subagentsHelpers",
+                ),
+              },
+            ]
+          : [],
+      ),
+    ].map((part) => ({
+      label: language.t("vxs.context.details.ofWhich", { part: part.label }),
+      value: [
+        formatSessionCost({ ...part, format: reading.usd, t: language.t }),
+        ...(part.tokens
+          ? [
+              CodiumUsage.withCodium(
+                language.t("vxs.context.details.tokenCount", { count: number(part.tokens) }),
+                part.codiumSteps,
+              ),
+            ]
+          : []),
+      ].join(" · "),
+    })),
+    { label: language.t("vxs.context.details.created"), value: reading.format().time(info()?.time.created) },
+    {
+      label: language.t("vxs.context.details.activity"),
+      value: reading.format().time(info()?.time.updated ?? info()?.time.created),
+    },
+  ])
+
+  // The numbers of a Codium turn stay in here: only their shares are shown.
+  const mix = createMemo(() => {
+    const used = own() ?? reading.context()?.message.tokens
+    const parts = [
+      { key: "input" as const, tokens: used?.input ?? 0 },
+      { key: "output" as const, tokens: used?.output ?? 0 },
+      { key: "reasoning" as const, tokens: used?.reasoning ?? 0 },
+      { key: "cache" as const, tokens: (used?.cache.read ?? 0) + (used?.cache.write ?? 0) },
+    ]
+    const total = parts.reduce((sum, part) => sum + part.tokens, 0)
+    return parts.map((part) => ({
+      ...part,
+      name: language.t(`vxs.context.mix.${part.key}`),
+      share: total ? (part.tokens / total) * 100 : 0,
+    }))
+  })
+
+  // The models Vector has verified for this kind of task, learned from real parallel-workspace outcomes.
+  const outcomes = createOutcomes(reading.directory)
+  const category = createMemo(() => categorizeTask(info()?.title ?? ""))
+  const models = createMemo(() =>
+    rankModelsForCategory(outcomes() ?? [], category(), reading.context()?.tokens ?? 0, reading.providers()),
+  )
+  // Per-run prices of cheap models are often below a cent, where two decimals would read as free.
+  const price = (value: number) => {
+    const digits = value > 0 && value < 0.01 ? 4 : 2
+    return new Intl.NumberFormat(language.intl(), {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(value)
+  }
+  const time = (ms: number | undefined) => {
+    if (ms === undefined) return language.t("vxs.context.models.timeUnknown")
+    return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+  }
+  const facts = (row: ReturnType<typeof models>[number]) => {
+    const count = row.sampleSize
+    return [
+      { text: count === 1 ? language.t("vxs.context.models.run") : language.t("vxs.context.models.runs", { count }) },
+      { text: language.t("vxs.context.models.completed", { count: row.completedSamples }) },
+      { text: language.t("vxs.context.models.failed", { count: row.unsuccessfulSamples }) },
+      {
+        text: language.t("vxs.context.models.checks", {
+          percent: row.checkPassRate === undefined ? "-" : `${Math.round(row.checkPassRate * 100)}%`,
+        }),
+      },
+      {
+        text: language.t("vxs.context.models.time", {
+          time: time(row.medianLatencyMs),
+          timed: row.timedSamples,
+          count,
+        }),
+        note: language.t("vxs.context.models.timeNote"),
+      },
+      ...(row.medianCostUsd === undefined
+        ? []
+        : [{ text: language.t("vxs.context.models.median", { cost: price(row.medianCostUsd) }) }]),
+      { text: language.t("vxs.context.models.priced", { priced: row.pricedSamples, count }) },
+      {
+        text:
+          row.projectedCostUsd === undefined
+            ? language.t("vxs.context.models.noRate")
+            : language.t("vxs.context.models.next", { cost: price(row.projectedCostUsd) }),
+      },
+    ]
+  }
+  const effort = (variant: ReturnType<typeof models>[number]["variant"]) => {
+    if (variant?.kind === "named") return language.t("vxs.context.models.effort", { name: variant.name })
+    return language.t(variant?.kind === "mixed" ? "vxs.context.models.mixedEffort" : "vxs.context.models.unknownEffort")
+  }
+
+  return (
+    <>
+      <h3 data-slot="heading">{language.t("vxs.context.details")}</h3>
+      <p data-slot="text">
+        {language.t("context.scope.summary")} {language.t("vxs.context.details.estimate")}
+      </p>
+      <Facts rows={rows()} />
+
+      <h3 data-slot="heading">{language.t("context.scope.breakdownTitle")}</h3>
+      <p data-slot="text">{language.t(own() ? "context.scope.breakdownNote" : "vxs.context.mix.latest")}</p>
+      <div data-slot="mix" aria-hidden="true">
+        <For each={mix()}>
+          {(part) => (
+            <span
+              data-part={part.key}
+              style={{ width: `${part.share}%` }}
+              title={
+                reading.context()?.codium || !own()
+                  ? language.t("vxs.context.mix.share", { part: part.name, percent: `${part.share.toFixed(1)}%` })
+                  : language.t("vxs.context.mix.tokens", { part: part.name, count: number(part.tokens) })
+              }
+            />
+          )}
+        </For>
+      </div>
+      <ul data-slot="legend">
+        <For each={mix()}>
+          {(part) => (
+            <li>
+              <i data-part={part.key} aria-hidden="true" />
+              {part.name} {part.share.toFixed(1)}%
+            </li>
+          )}
+        </For>
+      </ul>
+
+      <h3 data-slot="heading">
+        {language.t("vxs.context.models")} <VxsBadge>{category()}</VxsBadge>
+      </h3>
+      <Show when={models().length > 0} fallback={<p data-slot="text">{language.t("vxs.context.models.empty")}</p>}>
+        <ul data-slot="models">
+          <For each={models()}>
+            {(row) => (
+              <VxsCard as="li">
+                <div data-slot="model">
+                  <span>
+                    {language.t("vxs.context.models.name", {
+                      model: row.mixedModels
+                        ? language.t("vxs.context.models.mixed")
+                        : (row.model ?? language.t("vxs.context.models.unknown")),
+                      effort: effort(row.variant),
+                    })}
+                  </span>
+                  <span>{Billing.isCodium(row.provider) ? language.t("vxs.context.models.codium") : row.provider}</span>
+                </div>
+                <div data-slot="model-facts">
+                  <Show when={!Billing.isCodium(row.provider)} fallback={<span>{Billing.LABEL}</span>}>
+                    <For each={facts(row)}>{(fact) => <span title={fact.note}>{fact.text}</span>}</For>
+                  </Show>
+                </div>
+              </VxsCard>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </>
+  )
+}
