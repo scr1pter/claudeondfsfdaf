@@ -3107,7 +3107,8 @@ for (const input of [
       Effect.gen(function* () {
         const result = yield* execute(input, { extra: { model: readerModel } })
         expect(result.output).toContain("This model cannot see screenshots; use read_ui refs")
-        // Only scrolling names the keys that replace it.
+        // The field the app reads to offer a model that can see, and only scrolling names the keys that replace it.
+        expect(result.metadata.needs).toBe("vision")
         expect(result.output.includes('keys "pagedown"')).toBe(input.action === "scroll")
         expect(bridge.commands()).not.toContain("act")
         expect(bridge.commands()).not.toContain("zoom")
@@ -3143,6 +3144,7 @@ toolTests.instance("an action returns the active window as text to a model that 
       yield* execute({ action: "read_ui", app: "Notes" }, unseeing)
       const result = yield* execute({ action: "click", ref: "ui_7" }, unseeing)
       expect(result.metadata.code).toBeUndefined()
+      expect(result.metadata.needs).toBeUndefined()
       expect(result.output).toContain("ui_7 button “Next”")
       // Exactly as read_ui shows them: a private field's value is never read back.
       expect(result.output).toContain("ui_8 text “Password” [secure field]")
