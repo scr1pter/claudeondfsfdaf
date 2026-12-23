@@ -2,18 +2,14 @@
  * /codium: everything between the site's top bar and footer, which are the landing page's own. Every size is in rem
  * on a 15px root that becomes 16px at 900px, so the layout scales as one piece; the bar and footer are sized in px and
  * stay exactly as on the landing page. Spacing runs on two units: g (0.625rem, horizontal) and v (1.4rem, vertical).
- * Neutrals carry a faint violet hue; the translucent tones are mixes of the text colour.
+ * The colours are the site's own, from MarketingLayout: its near-black page, lavender lines, glass fill and purple.
  */
 html:has(.cx-page) {
-  /* The palette is vectorsystemdesign.vercel.app's: ground, surface, raised, ink and accent. Dark only, like the rest of the site. */
-  --cx-bg: #131017;
-  --cx-card: #1a1620;
-  --cx-card-02: #1e1a24;
-  --cx-card-03: #221d29;
-  --cx-card-04: #27212f;
-  --cx-fg: #ece7f4;
-  --cx-fg-02: #d6cfe2;
-  --cx-accent: #b69cff;
+  /* Dark only, like the rest of the site. */
+  --cx-bg: var(--page);
+  --cx-fg: var(--ink);
+  --cx-accent: var(--accent);
+  --cx-accent-02: var(--accent-strong);
   color-scheme: dark;
   font-size: 15px;
   background: var(--cx-bg);
@@ -33,22 +29,42 @@ body:has(.cx-page) {
   background: var(--cx-bg);
 }
 
-body:has(.cx-page)::before {
-  content: none;
-}
-
 .cx-page {
-  --cx-sec: color-mix(in oklab, var(--cx-fg) 60%, transparent);
-  --cx-border-01: color-mix(in oklab, var(--cx-fg) 2.5%, transparent);
-  --cx-fg-05: color-mix(in oklab, var(--cx-fg) 5%, transparent);
-  --cx-border-02: color-mix(in oklab, var(--cx-fg) 10%, transparent);
+  --cx-sec: var(--muted-strong);
+  --cx-border-01: var(--line);
+  --cx-border-02: var(--line);
   --cx-pad: 0.89em 1.45em 0.91em;
   --cx-pad-md-sm: 0.64em 1.2em 0.66em;
   --cx-pad-sm: 0.45em 0.8em 0.46em;
   --cx-g: 0.625rem;
   --cx-v: 1.4rem;
+  position: relative;
+  isolation: isolate;
   min-height: 100vh;
-  background: var(--cx-bg);
+  /* The bar's moving light is wider than the window. */
+  overflow-x: clip;
+  background: linear-gradient(
+    118deg,
+    rgba(143, 82, 255, 0.065),
+    transparent 27%,
+    transparent 72%,
+    rgba(95, 49, 185, 0.055)
+  );
+}
+
+/* The landing page's purple light, behind the plans. */
+.cx-page::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 78rem;
+  pointer-events: none;
+  background:
+    radial-gradient(46rem 26rem at 50% 9rem, rgba(143, 82, 255, 0.26), transparent 70%),
+    radial-gradient(34rem 26rem at 6% 26rem, rgba(120, 64, 220, 0.2), transparent 70%),
+    radial-gradient(36rem 30rem at 95% 34rem, rgba(88, 44, 176, 0.28), transparent 70%),
+    radial-gradient(48rem 24rem at 50% 62rem, rgba(143, 82, 255, 0.1), transparent 70%);
 }
 
 @media (min-width: 900px) {
@@ -90,7 +106,7 @@ body:has(.cx-page)::before {
 }
 
 .cx-main ::selection {
-  background: color-mix(in oklab, var(--cx-fg) 15%, transparent);
+  background: color-mix(in oklab, var(--cx-accent) 35%, transparent);
 }
 
 :where(.cx-main) a {
@@ -105,7 +121,7 @@ body:has(.cx-page)::before {
 }
 
 .cx-main :focus-visible {
-  outline: 2px solid var(--cx-fg);
+  outline: 2px solid var(--cx-accent-02);
   outline-offset: 0.3ch;
 }
 
@@ -189,9 +205,9 @@ body:has(.cx-page)::before {
   align-items: center;
   justify-content: center;
   padding: var(--cx-pad);
-  color: var(--cx-bg);
-  background: var(--cx-fg);
-  border: 1px solid var(--cx-fg);
+  color: #120d17;
+  background: linear-gradient(rgba(245, 240, 255, 0.98), rgba(207, 184, 255, 0.94)) border-box;
+  border: 1px solid rgba(255, 255, 255, 0.62);
   border-radius: 3.4e38px;
   font-size: 1rem;
   font-weight: 400;
@@ -201,20 +217,18 @@ body:has(.cx-page)::before {
   cursor: pointer;
 }
 
-.cx-btn:hover {
-  background: var(--cx-fg-02);
-  border-color: var(--cx-fg-02);
+.cx-btn:not(:disabled):hover {
+  background: linear-gradient(#fff, rgba(222, 205, 255, 0.98)) border-box;
 }
 
 .cx-btn--secondary {
   color: var(--cx-fg);
-  background: var(--cx-card-03);
-  border-color: var(--cx-border-01);
+  background: var(--accent-soft) border-box;
+  border-color: var(--line-strong);
 }
 
-.cx-btn--secondary:hover {
-  background: var(--cx-card-04);
-  border-color: var(--cx-border-01);
+.cx-btn--secondary:not(:disabled):hover {
+  background: rgba(154, 117, 255, 0.24) border-box;
 }
 
 .cx-btn--sm {
@@ -225,16 +239,6 @@ body:has(.cx-page)::before {
 /* While sales are off the buttons keep their fill and size, and only stop reacting. */
 .cx-btn:disabled {
   cursor: not-allowed;
-}
-
-.cx-btn:disabled:hover {
-  background: var(--cx-fg);
-  border-color: var(--cx-fg);
-}
-
-.cx-btn--secondary:disabled:hover {
-  background: var(--cx-card-03);
-  border-color: var(--cx-border-01);
 }
 
 .cx-btn-icon {
@@ -277,8 +281,9 @@ body:has(.cx-page)::before {
 .cx-card {
   position: relative;
   padding: calc(var(--cx-g) * 1.5 - 0.1rem) calc(var(--cx-g) * 1.5) calc(var(--cx-g) * 1.5);
-  background: var(--cx-card);
+  background: var(--glass-fill), var(--surface);
   border-radius: 4px;
+  box-shadow: var(--glass-shadow-soft);
 }
 
 .cx-card::before {
@@ -313,8 +318,8 @@ body:has(.cx-page)::before {
 
 .cx-badge {
   padding: 0.125rem 0.5rem;
-  color: var(--cx-accent);
-  background: color-mix(in oklab, var(--cx-accent) 10%, transparent);
+  color: var(--cx-accent-02);
+  background: color-mix(in oklab, var(--cx-accent) 18%, transparent);
   border-radius: 3.4e38px;
   white-space: nowrap;
 }
@@ -367,12 +372,16 @@ body:has(.cx-page)::before {
   margin-top: calc(var(--cx-v) * 0.75);
 }
 
+.cx-group-text {
+  margin-top: calc(var(--cx-v) * 0.5);
+}
+
 .cx-group-label {
   padding-bottom: 0.5rem;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  color: var(--cx-sec);
+  color: var(--cx-accent-02);
   border-bottom: 1px solid var(--cx-border-02);
 }
 
@@ -394,6 +403,7 @@ body:has(.cx-page)::before {
   width: 1rem;
   height: 1rem;
   flex: none;
+  color: var(--cx-accent);
 }
 
 .cx-footnote {
@@ -516,6 +526,7 @@ body:has(.cx-page)::before {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  color: var(--cx-accent-02);
 }
 
 .cx-group-icon {
@@ -530,6 +541,7 @@ body:has(.cx-page)::before {
 }
 
 .cx-mark {
+  color: var(--cx-accent);
   display: inline-block;
   vertical-align: top;
 }
@@ -549,7 +561,8 @@ body:has(.cx-page)::before {
 .cx-faq {
   margin-top: calc(var(--cx-v) * 3);
   padding-block: calc(var(--cx-v) * 4);
-  background: var(--cx-card);
+  background: linear-gradient(118deg, rgba(143, 82, 255, 0.14), rgba(42, 31, 64, 0.34) 45%, rgba(95, 49, 185, 0.16));
+  border-block: 1px solid var(--cx-border-02);
 }
 
 .cx-faq-grid {
@@ -651,6 +664,7 @@ body:has(.cx-page)::before {
 /* Get started */
 .cx-cta {
   padding-block: calc(var(--cx-v) * 6);
+  background: radial-gradient(44rem 22rem at 50% 50%, rgba(143, 82, 255, 0.2), transparent 70%);
 }
 
 .cx-cta-inner {
@@ -673,11 +687,11 @@ body:has(.cx-page)::before {
 
 /* Listed premium tiers and coming work have distinct, restrained treatments. */
 .cx-card--premium {
-  background: var(--cx-card-02);
+  background: linear-gradient(180deg, rgba(143, 82, 255, 0.16), transparent 22rem), var(--glass-fill), var(--surface);
 }
 
 .cx-card--premium::before {
-  border-color: color-mix(in oklab, var(--cx-accent) 22%, transparent);
+  border-color: color-mix(in oklab, var(--cx-accent) 34%, transparent);
 }
 
 .cx-coming-pill {
@@ -685,8 +699,8 @@ body:has(.cx-page)::before {
   padding: 0.1em 0.55em;
   margin-inline-start: 0.35em;
   border-radius: 999px;
-  color: var(--cx-accent);
-  background: color-mix(in oklab, var(--cx-accent) 12%, transparent);
+  color: var(--cx-accent-02);
+  background: color-mix(in oklab, var(--cx-accent) 18%, transparent);
   font-size: 0.75rem;
 }
 

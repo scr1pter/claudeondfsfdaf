@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { CodiumCopy } from "@vectordevai/schema/codium-copy"
 import { CodiumPlan } from "@vectordevai/schema/codium-plan"
 import { ENTITLEMENTS, PERK_IDS, publicEntitlements } from "@vectordevai/schema/codium-entitlements"
-import { codiumPricing, refreshCodiumPricing } from "../../../lib/codium-pricing"
+import { codiumPricing, PLANNED_EVERYDAY, PLANNED_PREMIUM, refreshCodiumPricing } from "../../../lib/codium-pricing"
 import { readModelPlanConfig, type ModelPlanConfig, type ModelPlanStatus } from "../../../lib/model-plans"
 import { CodiumPricing, codiumPlansUrl } from "./CodiumPricing"
 
@@ -130,17 +130,51 @@ describe("Codium pricing", () => {
     expect(html).not.toContain("Most popular")
   })
 
-  test("the empty listing advertises no gated card perks or staged models", () => {
+  test("the empty listing advertises no gated card perks and offers nothing for sale", () => {
     const html = render(empty)
     for (const card of cards(html)) {
       expect(card).not.toContain(">Headlines<")
-      expect(card).not.toMatch(/Brain Vault|Second opinion|Ship Desk|Cloud computer|GitHub agents|Sol Deep|Astra|Terra/)
-      expect(card).toContain("Model access is not available yet")
+      expect(card).not.toMatch(/Brain Vault|Second opinion|Ship Desk|Done by Morning|GitHub agents|Sol Deep/)
       expect(card).toContain('disabled=""')
       expect(card).toContain("Coming soon")
     }
     expect(html).not.toContain("Vector Labs")
     expect(html).not.toContain("768K")
+  })
+
+  test("until the server lists a model, each plan names its planned models as Coming", () => {
+    const html = render(empty)
+    for (const [index, card] of cards(html).entries()) {
+      const visible = text(card)
+      expect(visible).toContain("Models Coming")
+      expect(visible).not.toContain("Model access is not available")
+      for (const name of PLANNED_EVERYDAY) expect(visible.includes(name)).toBe(index < 2)
+      for (const name of PLANNED_PREMIUM) expect(visible.includes(name)).toBe(index >= 2)
+      expect(visible.includes("Everything in Pro, plus:")).toBe(index >= 2)
+    }
+    const row = (name: string) => html.match(new RegExp(`<th scope="row">${name}</th>(.*?)</tr>`))![1]!
+    for (const name of PLANNED_EVERYDAY) expect(row(name).match(/>Included</g)).toHaveLength(4)
+    for (const name of PLANNED_PREMIUM) {
+      expect(row(name).match(/>Included</g)).toHaveLength(2)
+      expect(row(name).match(/>Not included</g)).toHaveLength(2)
+    }
+    expect(text(html)).toContain("Each model joins once it has a zero-data-retention endpoint.")
+    // The server's own list replaces the planned one completely.
+    expect(html).toContain("GPT Terra")
+    expect(render(full)).not.toMatch(new RegExp([...PLANNED_EVERYDAY, ...PLANNED_PREMIUM].join("|")))
+  })
+
+  test("every plan states its cloud computer hours, from the plan limits, as Coming until the server lists them", () => {
+    for (const [index, plan] of CodiumPlan.PLANS.entries()) {
+      const hosted = ENTITLEMENTS[plan.id].hosted
+      const card = text(cards(render(empty))[index]!)
+      expect(card).toContain(hosted ? `Cloud computer Coming ${hosted.hours} hours a month` : "No cloud computer hours")
+      // Once listed, the headline carries the hours and the card does not say them twice.
+      const listed = text(cards(render(full))[index]!)
+      expect(listed).not.toContain("Cloud computer Coming")
+      if (hosted) expect(listed).toContain(`${hosted.hours} hours a month, jobs up to`)
+    }
+    expect(text(render(empty))).toContain("Hours a month — Not included — Not included 20 hours 60 hours")
   })
 
   test("cards keep tagline, usage, headlines, models, Coming and limits in that order", () => {
@@ -194,6 +228,7 @@ describe("Codium pricing", () => {
       "Usage",
       "Headline perks",
       "Models",
+      "Cloud computer",
       "Typical tasks a month",
       "Limits",
       "Coming",
@@ -250,10 +285,10 @@ describe("Codium pricing", () => {
     }
   })
 
-  test("all eleven FAQ questions start collapsed and are independently labelled", () => {
+  test("all twelve FAQ questions start collapsed and are independently labelled", () => {
     const html = render(full)
     const buttons = [...html.matchAll(/id="(cx-faq-q-[^"]+)" aria-expanded="(true|false)" aria-controls="([^"]+)"/g)]
-    expect(buttons).toHaveLength(11)
+    expect(buttons).toHaveLength(12)
     for (const item of buttons) {
       expect(item[2]).toBe("false")
       expect(html).toContain(`id="${item[3]}"`)

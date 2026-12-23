@@ -1,8 +1,12 @@
 /** @jsxImportSource react */
 import React from "react"
 import { CodiumCopy } from "@vectordevai/schema/codium-copy"
+import { ENTITLEMENTS } from "@vectordevai/schema/codium-entitlements"
 import { CodiumPlan } from "@vectordevai/schema/codium-plan"
 import {
+  PLANNED_EVERYDAY,
+  PLANNED_MODELS,
+  PLANNED_PREMIUM,
   refreshCodiumPricing,
   unavailablePricing,
   type CodiumOffer,
@@ -14,6 +18,8 @@ import "./codium-pricing.css"
 const INTENT_KEY = "vector-codium-intent"
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })
 const count = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 })
+// British list style has no comma before "and", as in the rest of the page's copy.
+const list = new Intl.ListFormat("en-GB", { type: "conjunction" })
 const range = (tasks: readonly [number, number]) => `${count.format(tasks[0])}–${count.format(tasks[1])}`
 const FOOTNOTE = "Renews monthly until you cancel. Coming items are not part of today's purchase and have no date."
 
@@ -161,7 +167,8 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
                 : `Get ${offer.name}`}
       </button>
     )
-  const groups: { label: string; rows: { label: string; values: (string | boolean)[] }[] }[] = [
+  const computer = plans.some((plan) => plan.cloudComputer.listed)
+  const groups: { label: string; coming?: boolean; rows: { label: string; values: (string | boolean)[] }[] }[] = [
     { label: "Usage", rows: [{ label: "Monthly usage", values: plans.map((plan) => plan.usage) }] },
     {
       label: "Headline perks",
@@ -172,10 +179,27 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
     },
     {
       label: "Models",
-      rows: pricing.models.map((model) => ({
-        label: model.name,
-        values: plans.map((plan) => plan.models.some((item) => item.id === model.id)),
-      })),
+      coming: !pricing.models.length,
+      rows: pricing.models.length
+        ? pricing.models.map((model) => ({
+            label: model.name,
+            values: plans.map((plan) => plan.models.some((item) => item.id === model.id)),
+          }))
+        : PLANNED_MODELS.map((name) => ({ label: name, values: plans.map((plan) => plan.planned.all.includes(name)) })),
+    },
+    {
+      label: "Cloud computer",
+      coming: !computer,
+      rows: [
+        {
+          label: "Hours a month",
+          values: plans.map((plan) => plan.cloudComputer.hours > 0 && `${plan.cloudComputer.hours} hours`),
+        },
+        {
+          label: "Computers at once",
+          values: plans.map((plan) => plan.cloudComputer.atOnce > 0 && String(plan.cloudComputer.atOnce)),
+        },
+      ],
     },
     {
       label: "Typical tasks a month",
@@ -284,21 +308,43 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
                       <FeatureGroup label="Headlines" items={offer.headlines.map((perk) => perk.text)} />
                     )}
                     <div className="cx-group">
-                      <p className="cx-group-label cx-type-sm">Models</p>
-                      {offer.modelLead && <p className="cx-type-sm">{offer.modelLead}</p>}
-                      {offer.models.length ? (
-                        <ul className="cx-list cx-type-sm">
-                          {offer.additions.map((model) => (
-                            <li key={model.id}>
-                              <Tick />
-                              {model.name}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p className="cx-type-sm cx-muted">Model access is not available yet.</p>
-                      )}
+                      <p className="cx-group-label cx-type-sm">Models{!pricing.models.length && <ComingPill />}</p>
+                      <ModelLead text={pricing.models.length ? offer.modelLead : offer.planned.lead} />
+                      <ul className="cx-list cx-type-sm">
+                        {(pricing.models.length
+                          ? offer.additions.map((model) => model.name)
+                          : offer.planned.additions
+                        ).map((name) => (
+                          <li key={name}>
+                            <Tick />
+                            {name}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
+                    {!offer.cloudComputer.listed && (
+                      <div className="cx-group">
+                        <p className="cx-group-label cx-type-sm">
+                          Cloud computer{offer.cloudComputer.hours > 0 && <ComingPill />}
+                        </p>
+                        {offer.cloudComputer.hours > 0 ? (
+                          <ul className="cx-list cx-type-sm">
+                            <li>
+                              <Tick />
+                              {offer.cloudComputer.hours} hours a month
+                            </li>
+                            <li>
+                              <Tick />
+                              {offer.cloudComputer.atOnce === 1
+                                ? "1 computer at a time"
+                                : `${offer.cloudComputer.atOnce} computers at once`}
+                            </li>
+                          </ul>
+                        ) : (
+                          <p className="cx-group-text cx-type-sm cx-muted">No cloud computer hours</p>
+                        )}
+                      </div>
+                    )}
                     {offer.coming.length > 0 && (
                       <div className="cx-group">
                         <p className="cx-group-label cx-type-sm">Coming</p>
@@ -369,7 +415,10 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
                     <tbody className="cx-type-sm" key={group.label}>
                       <tr>
                         <th className="cx-compare-group" colSpan={plans.length + 1} scope="rowgroup">
-                          <div>{group.label}</div>
+                          <div>
+                            {group.label}
+                            {group.coming && <ComingPill />}
+                          </div>
                         </th>
                       </tr>
                       {group.rows.map((row) => (
@@ -403,6 +452,14 @@ export function CodiumPricing(props: { pricing: CodiumPricingView; accountPrevie
       <CodiumQuestions models={pricing.models} />
     </React.Fragment>
   )
+}
+
+function ComingPill() {
+  return <span className="cx-coming-pill">{CodiumCopy.COMING.velocity.label}</span>
+}
+
+function ModelLead(props: { text?: string }) {
+  return props.text ? <p className="cx-group-text cx-type-sm">{props.text}</p> : null
 }
 
 function FeatureGroup(props: { label: string; items: readonly string[] }) {
@@ -490,7 +547,7 @@ export function CodiumQuestions(props: { models: CodiumPricingView["models"] }) 
           <p>
             {props.models.length
               ? "The currently offered models are listed below. Availability differs by plan; the comparison table shows which you can use."
-              : "Model access is not available yet. The current model list will appear here when access is ready."}
+              : `Codium has not opened yet. Every plan is planned with ${list.format(PLANNED_EVERYDAY)}. Max and Ultra add ${list.format(PLANNED_PREMIUM)}. Each model joins once it has a zero-data-retention endpoint.`}
           </p>
           {props.models.length > 0 && (
             <ul>
@@ -518,6 +575,17 @@ export function CodiumQuestions(props: { models: CodiumPricingView["models"] }) 
           When listed, Codium model use comes from your month. Runs happen in your own repo, on your own Actions
           minutes. GitHub bills Actions minutes on private repos beyond your GitHub plan's included minutes. GitHub
           agents with your own key as a repo secret stay part of the free workspace.
+        </p>
+      ),
+    },
+    {
+      id: "computer",
+      question: "How many cloud computer hours do I get?",
+      answer: (
+        <p>
+          Max is planned with {ENTITLEMENTS["vector-100"].hosted!.hours} hours a month and Ultra with{" "}
+          {ENTITLEMENTS["vector-200"].hosted!.hours}, on a computer Vector runs for you. Ultra can also use a large
+          computer, which uses hours twice as fast. Plus and Pro have no cloud computer hours.
         </p>
       ),
     },
