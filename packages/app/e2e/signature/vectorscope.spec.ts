@@ -5,69 +5,8 @@
 // recent runs that opens it again, goes on while another screen is open, and is asked about first when it is large;
 // signing in, Vector Local, the checks, a new pull request, and the keyboard.
 // Run: bunx playwright test e2e/signature/vectorscope.spec.ts (CI only).
-import { expect, test, type Page } from "@playwright/test"
-import { installScenario, NOW } from "../tools/signature-scenarios/base"
-import scenario, { type VectorscopeOptions } from "../tools/signature-scenarios/vectorscope"
-import { seedSignature } from "./flag"
-
-async function open(page: Page, options: VectorscopeOptions = {}, size = { width: 1520, height: 900 }) {
-  const setup = scenario(options)
-  await page.setViewportSize(size)
-  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
-  // The recent runs are a few minutes to a day old, so the page starts at the scenario's own time.
-  await page.clock.install({ time: new Date(NOW) })
-  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
-  await seedSignature(page, { storage: setup.storage })
-  await page.goto(setup.paths.session)
-  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
-  await expect(page.locator('[data-vxs-part="sidebar-verbs"]')).toBeVisible()
-  const from = page.url()
-  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ }).click()
-  await expect(screen(page)).toBeVisible()
-  return { from }
-}
-
-const screen = (page: Page) => page.getByRole("region", { name: "Vectorscope", exact: true }).first()
-const list = (page: Page) => page.getByRole("region", { name: "Changes, pull requests and checks" })
-const card = (page: Page) => page.getByRole("region", { name: "Your changes", exact: true })
-const runs = (page: Page) => page.locator('[data-vxs-part="vs-run"]')
-const calls = (page: Page, name: string) =>
-  page.evaluate(
-    (wanted) =>
-      (window as unknown as { __vectorscope: { calls: { name: string; input?: unknown }[] } }).__vectorscope.calls
-        .filter((call) => call.name === wanted)
-        .map((call) => call.input),
-    name,
-  )
-/** A reviewer that answers when the test says so. */
-function gate() {
-  const answer = Promise.withResolvers<void>()
-  const asked = Promise.withResolvers<void>()
-  return {
-    open: answer.resolve,
-    /** Settles when the reviewer has been asked. */
-    asked: asked.promise,
-    until: () => {
-      asked.resolve()
-      return answer.promise
-    },
-  }
-}
-
-const first = {
-  summary: "The format change is safe, with two things to look at.",
-  findings: [
-    { title: "The count is read twice", severity: "blocking" as const, line: 1 },
-    { title: "The name repeats the type", severity: "concern" as const, line: 2 },
-  ],
-}
-const second = {
-  summary: "One thing is left.",
-  findings: [
-    { title: "The name repeats the type", severity: "concern" as const, line: 2 },
-    { title: "The added constant is unused", severity: "concern" as const, line: 2 },
-  ],
-}
+import { expect, test } from "@playwright/test"
+import { calls, card, first, gate, list, open, runs, screen, second } from "./vectorscope-fixture"
 
 test("opens from the sidebar, filters the pull requests, and Escape goes back", async ({ page }) => {
   const { from } = await open(page)
@@ -88,7 +27,9 @@ test("opens from the sidebar, filters the pull requests, and Escape goes back", 
   await expect(screen(page)).toBeVisible()
   await filter.fill("")
 
-  await list(page).getByRole("button", { name: /^Overview/ }).focus()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .focus()
   await page.keyboard.press("Escape")
   await expect(screen(page)).toHaveCount(0)
   expect(page.url()).toBe(from)
@@ -101,7 +42,9 @@ test("a review of the changes runs to its end, is kept, and opens again after a 
   // The result takes the page.
   await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
 
-  await list(page).getByRole("button", { name: /^Overview/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .click()
   await expect(runs(page)).toHaveCount(1)
   await expect(runs(page).first()).toContainText("Blocking")
   await expect(runs(page).first()).toContainText("3 files")
@@ -114,7 +57,9 @@ test("a review of the changes runs to its end, is kept, and opens again after a 
   await runs(page).first().click()
   await page.getByRole("button", { name: "Review again" }).click()
   await expect(page.getByText("The added constant is unused", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
-  await list(page).getByRole("button", { name: /^Overview/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .click()
   await expect(runs(page)).toHaveCount(2)
   await expect(runs(page).first()).toContainText("Review again: 1 fixed · 1 still open · 1 new")
 
@@ -141,9 +86,13 @@ test("a running review holds the other rows, not the Automatic reviews page, and
     "true",
   )
 
-  await list(page).getByRole("button", { name: /^Automatic reviews/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Automatic reviews/ })
+    .click()
   await expect(page.getByRole("heading", { name: "Overview" })).toHaveCount(0)
-  await list(page).getByRole("button", { name: /^Overview/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .click()
   await expect(card(page).getByRole("button", { name: "Stop review" })).toBeVisible()
 
   // Away from the screen the review is in Live, and its row leads back.
@@ -156,7 +105,10 @@ test("a running review holds the other rows, not the Automatic reviews page, and
   await expect(page.locator('[data-vxs-part="live"]').getByText("Vectorscope review · Your changes")).toHaveCount(0, {
     timeout: 20_000,
   })
-  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ }).click()
+  await page
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^Vectorscope/ })
+    .click()
   await expect(runs(page)).toHaveCount(1)
 })
 
@@ -169,20 +121,27 @@ test("a review stays with its repository when another one is opened, and lands i
   await page.getByText("Show 2 sessions").click()
   await page.getByText("Fix the pricing table").click()
   await expect(screen(page)).toHaveCount(0)
-  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ }).click()
+  await page
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^Vectorscope/ })
+    .click()
   // Still the repository that is being reviewed.
   await expect(screen(page).getByText("vector · 3 open pull requests")).toBeVisible()
   await expect(card(page).getByRole("button", { name: "Stop review" })).toBeVisible()
   answer.open()
-  await expect(screen(page).getByText(/^vectordev\.ai · /).first()).toBeVisible({ timeout: 20_000 })
+  await expect(
+    screen(page)
+      .getByText(/^vectordev\.ai · /)
+      .first(),
+  ).toBeVisible({ timeout: 20_000 })
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible()
   await expect(runs(page)).toHaveCount(0)
 
+  await page.locator("[data-vxs-sidebar]").getByText("Warn on review model evidence").click()
   await page
-    .locator("[data-vxs-sidebar]")
-    .getByText("Warn on review model evidence")
+    .locator('[data-vxs-part="sidebar-verbs"]')
+    .getByRole("button", { name: /^Vectorscope/ })
     .click()
-  await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: /^Vectorscope/ }).click()
   await expect(screen(page).getByText("vector · 3 open pull requests")).toBeVisible()
   await expect(runs(page)).toHaveCount(1)
   await expect(runs(page).first()).toContainText("Blocking")
@@ -195,7 +154,9 @@ test("Stop ends a review with what it has found so far", async ({ page }) => {
   await answer.asked
   await card(page).getByRole("button", { name: "Stop review" }).click()
   await expect(page.getByText("The count is read twice", { exact: true }).first()).toBeVisible({ timeout: 20_000 })
-  await list(page).getByRole("button", { name: /^Overview/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .click()
   await expect(runs(page)).toHaveCount(1)
   await expect(runs(page).first()).toContainText("Incomplete")
 })
@@ -211,9 +172,13 @@ test("a large review waits for an answer; opening something else turns it down",
 
   await card(page).getByRole("button", { name: "Review my changes" }).click()
   await expect(start).toBeVisible()
-  await list(page).getByRole("button", { name: /Warn on review/ }).click()
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click()
   await expect(page.getByText("Vectorscope reads each finding's model evidence")).toBeVisible()
-  await list(page).getByRole("button", { name: /^Overview/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .click()
   await expect(card(page).getByRole("button", { name: "Review my changes" })).toBeVisible()
 
   await card(page).getByRole("button", { name: "Review my changes" }).click()
@@ -224,20 +189,29 @@ test("a large review waits for an answer; opening something else turns it down",
 test("pull requests open from the list, the table and a run, and are left as they were", async ({ page }) => {
   await open(page)
   const opened = page.getByText("Vectorscope reads each finding's model evidence")
-  await list(page).getByRole("button", { name: /Warn on review/ }).click()
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click()
   await expect(opened).toBeVisible()
   await expect(list(page).getByRole("button", { name: /Warn on review/ })).toHaveAttribute("aria-current", "true")
   // The pull request draws today's view, whose texts keep their room inside the card.
   await expect(page.getByText(/^A reviewer reads the diff/)).not.toHaveCSS("padding-left", "0px")
-  await list(page).getByRole("button", { name: /^Overview/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .click()
 
   await page.getByRole("button", { name: "Open pull request #2179" }).click()
   await expect(opened).toBeVisible()
   expect((await calls(page, "view")).at(-1)).toMatchObject({ number: 2179 })
-  await list(page).getByRole("button", { name: /^Overview/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .click()
 
   // The third run is the older review of #2184.
-  await page.getByRole("group", { name: /Show runs/ }).getByRole("button", { name: "Pull requests" }).click()
+  await page
+    .getByRole("group", { name: /Show runs/ })
+    .getByRole("button", { name: "Pull requests" })
+    .click()
   await expect(runs(page)).toHaveCount(3)
   await runs(page).nth(1).click()
   await expect(opened).toBeVisible()
@@ -336,10 +310,14 @@ test("Vector Local on: no cloud review starts, and the GitHub row says why and c
 
 test("Change opens the default models, and the page stays usable in a narrow window", async ({ page }) => {
   await open(page, {}, { width: 760, height: 700 })
-  await list(page).getByRole("button", { name: /Warn on review/ }).click()
+  await list(page)
+    .getByRole("button", { name: /Warn on review/ })
+    .click()
   // The page is under the list there: choosing a row brings it into view.
   await expect(page.getByText("Vectorscope reads each finding's model evidence")).toBeInViewport()
-  await list(page).getByRole("button", { name: /^Overview/ }).click()
+  await list(page)
+    .getByRole("button", { name: /^Overview/ })
+    .click()
   await expect(page.getByRole("heading", { name: "Overview" })).toBeInViewport()
   const wide = await page.evaluate(() => {
     const root = document.querySelector("[data-vxs-vectorscope]")!

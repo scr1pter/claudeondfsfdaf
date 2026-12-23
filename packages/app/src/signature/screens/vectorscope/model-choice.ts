@@ -85,11 +85,11 @@ export function chooseReviewModel(input: {
     sends: targets
       .map((item) => item.sends)
       .filter((item, index, all) => all.findIndex((other) => sameSends(item, other)) === index),
-    cost: costs.filter((item, index) => costs.findIndex((other) => JSON.stringify(other) === JSON.stringify(item)) === index),
+    cost: costs.filter(
+      (item, index) => costs.findIndex((other) => JSON.stringify(other) === JSON.stringify(item)) === index,
+    ),
     off: false,
-    notes: input.config
-      ? reviewModelNotes(model, input.config).map((note) => readable(note, input.providers))
-      : [],
+    notes: input.config ? reviewModelNotes(model, input.config).map((note) => readable(note, input.providers)) : [],
   }
 }
 

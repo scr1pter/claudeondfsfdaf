@@ -22,7 +22,8 @@ export function VectorscopeList(props: {
   const [scrolled, setScrolled] = createSignal(false)
   const signedIn = () => model().status()?.authenticated === true
   const overview = () => state().page() === "overview" && state().row() === "overview"
-  const changes = () => state().row() === "changes" && (state().page() === "overview" || model().panel.view === "changes")
+  const changes = () =>
+    state().row() === "changes" && (state().page() === "overview" || model().panel.view === "changes")
 
   // The two boards draw this column a little differently: beside one review the checks keep to its foot.
   const beside = () => state().page() === "detail"

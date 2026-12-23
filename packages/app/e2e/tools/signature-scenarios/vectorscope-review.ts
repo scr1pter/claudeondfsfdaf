@@ -32,34 +32,62 @@ const finding = ({
 })
 
 const crash = finding({
-  id: "f1", severity: "blocking", path: RENDER, line: 88, category: "correctness", verified: true,
+  id: "f1",
+  severity: "blocking",
+  path: RENDER,
+  line: 88,
+  category: "correctness",
+  verified: true,
   title: "The CLI report reads `evidence` from findings saved before it existed",
   body: 'Findings saved by an earlier version have no `evidence` field, so `EVIDENCE_LABEL[finding.evidence]` is undefined and `label.text` throws. `vector review` then prints nothing for that branch. Treat a missing field as "missing".',
   suggestion: '  const label = EVIDENCE_LABEL[finding.evidence ?? "missing"]',
 })
 const tone = finding({
-  id: "f2", severity: "concern", path: RENDER, line: 97, category: "clarity",
+  id: "f2",
+  severity: "concern",
+  path: RENDER,
+  line: 97,
+  category: "clarity",
   title: "Stale evidence prints in the same colour as checked",
   body: "Every evidence state uses the success tone, so in the terminal a stale finding looks verified. Use the warning tone for stale and the dim tone for missing, as severities do.",
-  suggestion: '  const tone = finding.evidence === "checked" ? TONE.ok : finding.evidence === "stale" ? TONE.warn : TONE.dim',
+  suggestion:
+    '  const tone = finding.evidence === "checked" ? TONE.ok : finding.evidence === "stale" ? TONE.warn : TONE.dim',
 })
 const twice = finding({
-  id: "f3", severity: "nit", path: EVIDENCE, line: 61, category: "naming", verified: true,
+  id: "f3",
+  severity: "nit",
+  path: EVIDENCE,
+  line: 61,
+  category: "naming",
+  verified: true,
   title: "`evidenceAt` duplicates `checkedAt`",
   body: "Both fields hold the time the evidence was recorded. Keep `checkedAt` and drop `evidenceAt` so callers read one name.",
 })
 const fixture = finding({
-  id: "f4", severity: "nit", path: TEST, line: 14, category: "tests",
+  id: "f4",
+  severity: "nit",
+  path: TEST,
+  line: 14,
+  category: "tests",
   title: "The new test builds findings by hand instead of the shared fixture",
   body: "`review.render.test.ts` writes each finding inline, so it misses fields the fixture keeps current, which is how the missing `evidence` case slipped through. Use `fixtureFinding()` and override what the test needs.",
 })
 const copy = finding({
-  id: "f5", severity: "nit", path: COPY, line: 412, category: "copy",
+  id: "f5",
+  severity: "nit",
+  path: COPY,
+  line: 412,
+  category: "copy",
   title: "Prefer `stale` over `old` in copy",
   body: 'The hint calls stale evidence "old" while the chip says "stale".',
 })
 const stale = finding({
-  id: "f6", severity: "concern", path: REVIEW, line: 147, category: "correctness", verified: true,
+  id: "f6",
+  severity: "concern",
+  path: REVIEW,
+  line: 147,
+  category: "correctness",
+  verified: true,
   title: "Stale evidence is labelled as checked",
   body: 'When the evidence timestamp is older than the head commit on this branch, the label still says "Double-checked". Compare it with the head commit time before calling it current.',
   suggestion: '  return recorded.checkedAt < head.time ? "stale" : "checked"',
@@ -201,8 +229,13 @@ export const REVIEWED: Record<string, Partial<VectorscopeRun>> = {
         ],
         fixes: {
           f1: {
-            path: RENDER, line: 88, endLine: 88, above: [], below: [],
-            before: [CODE.f1.lines[3]!], after: [crash.suggestion!],
+            path: RENDER,
+            line: 88,
+            endLine: 88,
+            above: [],
+            below: [],
+            before: [CODE.f1.lines[3]!],
+            after: [crash.suggestion!],
           },
         },
       },
@@ -248,9 +281,20 @@ export const PULL_DETAIL = {
   ],
 }
 
-/** The diff of a third review: two files that changed once more, and what they read then. */
-export const CHANGED = { files: [RENDER, TEST], text: "const kept = 2\nconst added = 3\nexport { kept }\n" }
-export const PULL_DIFF = CHANGED.files
+/** The two files a third review reads again, as they are in the checkout: the start the diff changes, then the code. */
+export const CONTENT: Record<string, string> = Object.fromEntries(
+  [
+    { path: RENDER, code: [CODE.f1, CODE.f2] },
+    { path: TEST, code: [CODE.f4] },
+  ].map((file) => {
+    const lines = ["const kept = 2", "const added = 3", "export { kept }"]
+    file.code.forEach((part) => part.lines.forEach((line, index) => (lines[part.from - 1 + index] = line)))
+    return [file.path, `${Array.from(lines, (line) => line ?? "").join("\n")}\n`]
+  }),
+)
+
+/** The diff of that review. */
+export const PULL_DIFF = Object.keys(CONTENT)
   .map((path) =>
     [
       `diff --git a/${path} b/${path}`,

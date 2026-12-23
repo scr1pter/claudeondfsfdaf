@@ -101,7 +101,10 @@ function Screen(props: { state: VectorscopeState }) {
       const outcome = model.review()
       queueMicrotask(() => {
         const found = model.review() ?? outcome
-        if (!found) return setHeard(language.t(model.reviewFailed() ? "vxs.vectorscope.heard.failed" : "vxs.vectorscope.heard.stopped"))
+        if (!found)
+          return setHeard(
+            language.t(model.reviewFailed() ? "vxs.vectorscope.heard.failed" : "vxs.vectorscope.heard.stopped"),
+          )
         const count = model.groups().reduce((sum, group) => sum + group.findings.length, 0)
         setHeard(
           count === 1

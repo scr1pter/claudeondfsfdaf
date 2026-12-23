@@ -19,7 +19,13 @@ const sample = (reproduce = 40) => ({
         {
           name: "Cloud computer",
           kind: "cloud",
-          groups: [{ name: "Morning queue", label: true, sessions: [{ title: "Reproduce Windows packaging limit", state: "queued" }] }],
+          groups: [
+            {
+              name: "Morning queue",
+              label: true,
+              sessions: [{ title: "Reproduce Windows packaging limit", state: "queued" }],
+            },
+          ],
         },
       ],
     },

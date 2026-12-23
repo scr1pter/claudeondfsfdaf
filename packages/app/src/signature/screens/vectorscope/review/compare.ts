@@ -2,6 +2,7 @@
 // good the evidence behind each one is, and the code each one is about. The reviews are the runs this repository keeps
 // (../runs.ts); each names the run it went on from. Pure.
 import { findingGroups, type ReviewFindingView, type ReviewOutcomeLite } from "@/features/pull-requests/ai-review"
+import { verdictOf } from "../runs"
 
 /**
  * `checked`: a second pass confirmed the finding in the code that is there now. `stale`: it was confirmed, but in an
@@ -16,11 +17,7 @@ export const findingsOf = (outcome: ReviewOutcomeLite) => findingGroups(outcome)
 export type Comparison = ReturnType<typeof compareRun>
 
 /** `head` is the commit the pull request is at now; without it, the commit that was reviewed. */
-export function compareRun(
-  run: Reviewed,
-  find: (id: string) => Reviewed | undefined,
-  head = run.outcome.head,
-) {
+export function compareRun(run: Reviewed, find: (id: string) => Reviewed | undefined, head = run.outcome.head) {
   const last = (at: Reviewed) => (at.after === undefined ? undefined : find(at.after))
   // The review that last read a finding. A later one takes it over unread while its file's diff stays the same.
   const readBy = (finding: ReviewFindingView, at = run): Reviewed => {
@@ -50,14 +47,22 @@ export function compareRun(
     /** The commit of the review before it. */
     before: before?.outcome.head,
     /** What the review before it had and this one does not, unless it stopped before it looked everywhere. */
-    fixed: before && !run.outcome.partial ? older.filter((finding) => !has(now, finding)) : [],
+    fixed: before && !unfinished(run.outcome) ? older.filter((finding) => !has(now, finding)) : [],
   }
 }
+
+/** Stopped, out of time or partly failed: it did not look everywhere, whatever it found (the Overview says Incomplete). */
+export const unfinished = (outcome: ReviewOutcomeLite) =>
+  Boolean(outcome.partial) || verdictOf(outcome) === "incomplete"
 
 function tookOver(now: ReviewOutcomeLite, before: ReviewOutcomeLite, finding: ReviewFindingView) {
   if (!now.carried && !now.unchanged) return false
   const key = now.fileKeys?.[finding.path]
-  return key !== undefined && key === before.fileKeys?.[finding.path] && findingsOf(before).some((other) => other.id === finding.id)
+  return (
+    key !== undefined &&
+    key === before.fileKeys?.[finding.path] &&
+    findingsOf(before).some((other) => other.id === finding.id)
+  )
 }
 
 /** Lines of a file as a review read them, and which of them the finding is about. */

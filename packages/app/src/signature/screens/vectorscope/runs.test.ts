@@ -5,6 +5,7 @@ import {
   addRun,
   failedRun,
   finishedRun,
+  readRuns,
   RUNS_KEPT,
   runAge,
   runCost,
@@ -197,4 +198,44 @@ test("durations and ages", () => {
   expect(runAge(ago(3 * 24 * 60), now)).toBe("3d ago")
   expect(runMoment(ago(4), now)).toMatch(/^Today at 4:56\sPM$/)
   expect(runMoment(ago(23 * 60), now)).toMatch(/^Yesterday at 6:00\sPM$/)
+})
+
+describe("the runs that were kept", () => {
+  const kept: VectorscopeRun = {
+    id: "1",
+    at: 1,
+    verdict: "blocking",
+    pr: { number: 7, head: "a1c4e02d9b7f" },
+    sends: [{ to: "codium" }],
+    outcome: outcome([finding("one", "blocking")]),
+    done: { dismissed: { one: "Not a bug" }, posted: {} },
+  }
+
+  test("come back as they were, with what was done to them", () => {
+    expect(readRuns(JSON.parse(JSON.stringify({ list: [kept] })))).toEqual({ list: [kept] })
+  })
+
+  test("a line that cannot be drawn is left out, and the others stay", () => {
+    const { pr, ...nameless } = kept
+    const broken = [
+      null,
+      "run",
+      {},
+      { ...kept, verdict: "toString" },
+      { ...kept, sends: "codium" },
+      { ...kept, at: "1" },
+      nameless,
+    ]
+    expect(readRuns({ list: [...broken, kept] }).list).toEqual([kept])
+  })
+
+  test("a run whose review cannot be read keeps its line", () => {
+    const [run] = readRuns({ list: [{ ...kept, outcome: { report: {} } }] }).list
+    expect(run).toMatchObject({ id: "1", verdict: "blocking" })
+    expect(run!.outcome).toBeUndefined()
+  })
+
+  test("anything else is an empty list", () => {
+    expect([undefined, null, [], {}, { list: {} }, "x"].map(readRuns)).toEqual(Array(6).fill({ list: [] }))
+  })
 })

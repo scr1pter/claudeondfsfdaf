@@ -345,9 +345,7 @@ export function createVectorscope(ctx: FrameContext) {
       .toReversed()
   })
   const latestRun = () => subjectRuns().at(-1)
-  const shownRun = createMemo(() =>
-    model.review() ? subjectRuns().find((run) => run.id === shownId()) : undefined,
-  )
+  const shownRun = createMemo(() => (model.review() ? subjectRuns().find((run) => run.id === shownId()) : undefined))
   /** An older run than the newest one: read, and nothing more. */
   const earlier = () => shownRun() !== undefined && shownRun() !== latestRun()
   const comparison = createMemo(() => {
@@ -394,7 +392,10 @@ export function createVectorscope(ctx: FrameContext) {
       model.showReview(outcome, {
         // One whose rule was still being saved when the window closed is dismissed, and the rule may not be there.
         dismissed: Object.fromEntries(
-          Object.entries(run.done?.dismissed ?? {}).map(([id, reason]) => [id, reason === REMEMBER ? "Dismissed" : reason]),
+          Object.entries(run.done?.dismissed ?? {}).map(([id, reason]) => [
+            id,
+            reason === REMEMBER ? "Dismissed" : reason,
+          ]),
         ),
         applied: fixes.get(run.id) ?? {},
         posted: run.done?.posted !== undefined,
@@ -483,7 +484,8 @@ export function createVectorscope(ctx: FrameContext) {
   const inView = () => {
     const run = model.reviewRun()
     if (!run || !onScreen()) return false
-    if (run.subject === "changes") return page() === "overview" || (page() === "detail" && model.panel.view === "changes")
+    if (run.subject === "changes")
+      return page() === "overview" || (page() === "detail" && model.panel.view === "changes")
     return page() === "detail" && !model.panel.view
   }
   const showRunning = () => (model.reviewRun()?.subject === "changes" ? overview() : setPage("detail"))

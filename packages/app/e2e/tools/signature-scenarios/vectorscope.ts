@@ -9,7 +9,7 @@ import type { VectorscopeRun } from "../../../src/signature/screens/vectorscope/
 import baseScenario, { minutes, projects, type Scenario, type ScenarioOptions } from "./base"
 import { withSidebar } from "./sidebar"
 import { SIM_ID } from "./simulator"
-import { CHANGED, HEAD, PULL_DETAIL, PULL_DIFF, REVIEWED } from "./vectorscope-review"
+import { CONTENT, HEAD, PULL_DETAIL, PULL_DIFF, REVIEWED } from "./vectorscope-review"
 
 export type VectorscopeOptions = ScenarioOptions & {
   /** Uncommitted files: the board's three, or 64 for a review that asks before it starts. */
@@ -83,9 +83,37 @@ const pull = (row: {
 })
 
 export const PULLS = [
-  pull({ number: 2184, title: "Warn on review model evidence", ago: 5, add: 372, del: 36, files: 8, decision: "REVIEW_REQUIRED", branch: "scope-evidence" }),
-  pull({ number: 2179, title: "Recheck keyboard focus across menu reads", ago: 60 * 24, add: 142, del: 18, files: 5, decision: "APPROVED", branch: "focus-recheck" }),
-  pull({ number: 2171, title: "Shorten Windows installer progress copy", ago: 60 * 48, add: 12, del: 9, files: 2, decision: "REVIEW_REQUIRED", branch: "installer-copy", draft: true }),
+  pull({
+    number: 2184,
+    title: "Warn on review model evidence",
+    ago: 5,
+    add: 372,
+    del: 36,
+    files: 8,
+    decision: "REVIEW_REQUIRED",
+    branch: "scope-evidence",
+  }),
+  pull({
+    number: 2179,
+    title: "Recheck keyboard focus across menu reads",
+    ago: 60 * 24,
+    add: 142,
+    del: 18,
+    files: 5,
+    decision: "APPROVED",
+    branch: "focus-recheck",
+  }),
+  pull({
+    number: 2171,
+    title: "Shorten Windows installer progress copy",
+    ago: 60 * 48,
+    add: 12,
+    del: 9,
+    files: 2,
+    decision: "REVIEW_REQUIRED",
+    branch: "installer-copy",
+    draft: true,
+  }),
 ]
 
 const run = (id: number, name: string, conclusion: string) => ({
@@ -106,32 +134,70 @@ const yesterday = (hours: number, mins: number) => 10 * 60 + (24 - hours) * 60 -
 /** The board's six runs. The three that this app cannot record yet (a terminal's, an automation's, a message's). */
 export const RUNS: VectorscopeRun[] = [
   {
-    id: "run-1", at: minutes(4), verdict: "blocking", pr: { number: 2184, head: "a1c4e02" }, model: "Codium Auto",
-    sends: [codium], cost: "Codium", durationMs: 124_000, counts: { blocking: 1, concern: 1, nit: 2 },
+    id: "run-1",
+    at: minutes(4),
+    verdict: "blocking",
+    pr: { number: 2184, head: "a1c4e02" },
+    model: "Codium Auto",
+    sends: [codium],
+    cost: "Codium",
+    durationMs: 124_000,
+    counts: { blocking: 1, concern: 1, nit: 2 },
     delta: { fixed: 1, open: 1, added: 3 },
   },
   {
-    id: "run-2", at: minutes(52), verdict: "clean", changes: { files: 3 }, model: "coder-large",
-    sends: [{ to: "your-network", server: "gpu-box" }], cost: "no charge (local model)", durationMs: 220_000,
-    counts: { blocking: 0, concern: 0, nit: 0 }, origin: { code: "vector review --uncommitted", text: ", in the terminal" },
+    id: "run-2",
+    at: minutes(52),
+    verdict: "clean",
+    changes: { files: 3 },
+    model: "coder-large",
+    sends: [{ to: "your-network", server: "gpu-box" }],
+    cost: "no charge (local model)",
+    durationMs: 220_000,
+    counts: { blocking: 0, concern: 0, nit: 0 },
+    origin: { code: "vector review --uncommitted", text: ", in the terminal" },
   },
   {
-    id: "run-3", at: minutes(122), verdict: "findings", pr: { number: 2184, head: "9f8e7d6" }, model: "Codium Auto",
-    sends: [codium], cost: "Codium", durationMs: 112_000, counts: { blocking: 0, concern: 1, nit: 1 },
+    id: "run-3",
+    at: minutes(122),
+    verdict: "findings",
+    pr: { number: 2184, head: "9f8e7d6" },
+    model: "Codium Auto",
+    sends: [codium],
+    cost: "Codium",
+    durationMs: 112_000,
+    counts: { blocking: 0, concern: 1, nit: 1 },
   },
   {
-    id: "run-4", at: minutes(15 * 60), verdict: "not-reviewed", title: "Branch scope-evidence vs main",
-    model: "Codium Auto", sends: [], origin: { text: "Automation “Nightly branch review”" },
+    id: "run-4",
+    at: minutes(15 * 60),
+    verdict: "not-reviewed",
+    title: "Branch scope-evidence vs main",
+    model: "Codium Auto",
+    sends: [],
+    origin: { text: "Automation “Nightly branch review”" },
     note: "Vector Local was on, so cloud models were refused",
   },
   {
-    id: "run-5", at: minutes(yesterday(14, 12)), verdict: "clean", pr: { number: 2179, head: "51d0b7a" },
-    model: "Codium Auto", sends: [codium], cost: "Codium", durationMs: 70_000,
+    id: "run-5",
+    at: minutes(yesterday(14, 12)),
+    verdict: "clean",
+    pr: { number: 2179, head: "51d0b7a" },
+    model: "Codium Auto",
+    sends: [codium],
+    cost: "Codium",
+    durationMs: 70_000,
     counts: { blocking: 0, concern: 0, nit: 0 },
   },
   {
-    id: "run-6", at: minutes(yesterday(11, 20)), verdict: "incomplete", changes: { files: 2 }, model: "coder-small",
-    sends: [{ to: "this-computer" }], cost: "no charge (local model)", durationMs: 600_000,
+    id: "run-6",
+    at: minutes(yesterday(11, 20)),
+    verdict: "incomplete",
+    changes: { files: 2 },
+    model: "coder-small",
+    sends: [{ to: "this-computer" }],
+    cost: "no charge (local model)",
+    durationMs: 600_000,
     counts: { blocking: 0, concern: 0, nit: 1 },
     origin: { code: "/vectorscope", text: " in “Recheck keyboard focus across menu reads”" },
     note: "Stopped at the 10-minute time limit; 1 file not reviewed",
@@ -156,8 +222,16 @@ const GITHUB_SOURCE = {
 
 const LOCAL_STATUS = {
   policy: {
-    enabled: true, web: "ask", lock: false, endpoints: [], web_domains: { allow: [], deny: [] }, allow: [],
-    user_may: [], locked_keys: [], endpoint_domains: [], warnings: [],
+    enabled: true,
+    web: "ask",
+    lock: false,
+    endpoints: [],
+    web_domains: { allow: [], deny: [] },
+    allow: [],
+    user_may: [],
+    locked_keys: [],
+    endpoint_domains: [],
+    warnings: [],
   },
   locked: [],
   log: { directory: "/Users/you/.vector/network", retain_days: 30 },
@@ -199,8 +273,12 @@ async function answerReviews(page: Page, options: VectorscopeOptions) {
   const stops = new Map<string, () => void>()
   const message = (structured: unknown) => ({
     info: {
-      role: "assistant", providerID: "vector-plan", modelID: "vector/codium-auto", cost: 0,
-      tokens: { input: 1000, output: 200, reasoning: 0, cache: { read: 0, write: 0 } }, structured,
+      role: "assistant",
+      providerID: "vector-plan",
+      modelID: "vector/codium-auto",
+      cost: 0,
+      tokens: { input: 1000, output: 200, reasoning: 0, cache: { read: 0, write: 0 } },
+      structured,
     },
     parts: [],
   })
@@ -229,7 +307,11 @@ async function answerReviews(page: Page, options: VectorscopeOptions) {
             risk: "low",
             files: FILES.map((file) => ({ path: file.file, note: "Read." })),
             findings: report.findings.map((finding) => ({
-              path: FILES[0]!.file, ...finding, category: "bug", body: `${finding.title}, in this change.`, confidence: 0.95,
+              path: FILES[0]!.file,
+              ...finding,
+              category: "bug",
+              body: `${finding.title}, in this change.`,
+              confidence: 0.95,
             })),
           }
         : { results: candidates.map((id) => ({ id, verdict: "confirmed", reason: "Checked." })) },
@@ -270,12 +352,21 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
           ? "# Rules\n\n- Say what a warning means.\n- Keep the panel layout.\n- Test each reviewer's report.\n"
           : options.evidence && path.endsWith("review.json")
             ? JSON.stringify({ modelEvidence: "warn" })
-            : options.review && CHANGED.files.some((file) => path.endsWith(file))
-              ? CHANGED.text
+            : options.review
+              ? (Object.entries(CONTENT).find(([file]) => path.endsWith(file))?.[1] ?? "")
               : "",
       }),
     },
-    storage: { ...inner.storage, ...(options.noRuns ? {} : { [RUNS_KEY]: JSON.stringify({ list: options.review ? RUNS.map((run) => ({ ...run, ...REVIEWED[run.id] })) : RUNS }) }) },
+    storage: {
+      ...inner.storage,
+      ...(options.noRuns
+        ? {}
+        : {
+            [RUNS_KEY]: JSON.stringify({
+              list: options.review ? RUNS.map((run) => ({ ...run, ...REVIEWED[run.id] })) : RUNS,
+            }),
+          }),
+    },
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
       await page.route(/\/vcs(?:\?|$)/, (route) => {
@@ -303,7 +394,8 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
       // Zero data retention is off. A review does not start on an engine that cannot say so.
       await page.route(
         (url) => url.pathname === "/zdr",
-        (route) => json(route, { enabled: false, attested: [], review: { privacy: "standard", attested: [] }, models: [] }),
+        (route) =>
+          json(route, { enabled: false, attested: [], review: { privacy: "standard", attested: [] }, models: [] }),
       )
       // The session page fetches a voice model from the internet; nothing here may leave this computer.
       await page.route(/^https:\/\/([\w.-]+\.)?(huggingface\.co|hf\.co)\//, (route) => route.abort())
@@ -331,19 +423,23 @@ export function withVectorscope(inner: Scenario, options: VectorscopeOptions = {
                 status: () => called("status", undefined, access()),
                 list: (cwd: string) => called("list", cwd, seed.pulls),
                 view: (cwd: string, number: number) =>
-                  called("view", { cwd, number }, {
-                    ...seed.pulls.find((pr) => pr.number === number)!,
-                    body: "Vectorscope reads each finding's model evidence, and warns when it is missing.",
-                    headRefOid: seed.head,
-                    baseRefOid: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
-                    isCrossRepository: false,
-                    files: [],
-                    commits: [],
-                    comments: [],
-                    reviews: [],
-                    statusCheckRollup: [],
-                    ...(number === 2184 ? seed.detail : {}),
-                  }),
+                  called(
+                    "view",
+                    { cwd, number },
+                    {
+                      ...seed.pulls.find((pr) => pr.number === number)!,
+                      body: "Vectorscope reads each finding's model evidence, and warns when it is missing.",
+                      headRefOid: seed.head,
+                      baseRefOid: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c",
+                      isCrossRepository: false,
+                      files: [],
+                      commits: [],
+                      comments: [],
+                      reviews: [],
+                      statusCheckRollup: [],
+                      ...(number === 2184 ? seed.detail : {}),
+                    },
+                  ),
                 diff: () => called("diff", undefined, seed.diff),
                 review: (input: { comments?: unknown[] }) =>
                   called("review", input, { posted: true, inline: seed.inline ?? input.comments?.length ?? 0 }),

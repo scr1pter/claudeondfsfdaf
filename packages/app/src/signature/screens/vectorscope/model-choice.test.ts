@@ -6,7 +6,10 @@ import { automaticReviews, secretsUrl } from "./automatic"
 import { chooseReviewModel, countRules, sendsTo } from "./model-choice"
 
 const providers = new Map([
-  ["vector-plan", { id: "vector-plan", name: "Vector Codium", models: { "vector/codium-auto": { name: "Codium Auto" } } }],
+  [
+    "vector-plan",
+    { id: "vector-plan", name: "Vector Codium", models: { "vector/codium-auto": { name: "Codium Auto" } } },
+  ],
   ["ollama", { id: "ollama", name: "Ollama", models: { coder: { name: "coder-large" } } }],
   ["acme", { id: "acme", name: "Acme", models: { fast: { name: "Fast" }, free: { name: "Free" } } }],
 ])
@@ -128,7 +131,14 @@ test("automatic reviews in one line", () => {
     bound: "not-yours-or-unknown",
     ...patch,
   })
-  const options = { mode: "codium" as const, provider: "vector-plan", model: "vector/codium-auto", keys: [], schedules: [], version: "1.0.0" }
+  const options = {
+    mode: "codium" as const,
+    provider: "vector-plan",
+    model: "vector/codium-auto",
+    keys: [],
+    schedules: [],
+    version: "1.0.0",
+  }
   const words = (patch: Partial<AgentsStatus>) => {
     const line = automaticReviews(status(patch))
     return [line.on, line.words.replace("vxs.vectorscope.automatic.", "")]

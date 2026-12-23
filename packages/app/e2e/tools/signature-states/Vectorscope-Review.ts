@@ -30,7 +30,15 @@ const states: BoardStates = {
   board: "Vectorscope-Review",
   // The board's window grows by the line under its header strip.
   viewport: { width: 1520, height: 901 },
-  defaults: { state: "done", filter: "all", evidence: "any", peek: "true", menu: "none", glass: "50", accent: "#9274EC" },
+  defaults: {
+    state: "done",
+    filter: "all",
+    evidence: "any",
+    peek: "true",
+    menu: "none",
+    glass: "50",
+    accent: "#9274EC",
+  },
   base: { ...home.base, scenarioOptions: { review: true }, actions: open },
   tweaks: {
     state: {
@@ -57,16 +65,15 @@ const states: BoardStates = {
         ],
       },
       posted: {
-        actions: [
-          { do: "click", selector: part("vr-comment") },
-          { do: "wait", selector: part("vr-posted") },
-          ...top,
-        ],
+        actions: [{ do: "click", selector: part("vr-comment") }, { do: "wait", selector: part("vr-posted") }, ...top],
       },
     },
     filter: { all: {}, blocking: severity("blocking"), concerns: severity("concern"), nits: severity("nit") },
     evidence: { any: {}, checked: evidence("checked"), missing: evidence("missing"), stale: evidence("stale") },
-    peek: { true: {}, false: { actions: [{ do: "click", selector: `button${part("vr-location")}[aria-expanded="true"]` }, away] } },
+    peek: {
+      true: {},
+      false: { actions: [{ do: "click", selector: `button${part("vr-location")}[aria-expanded="true"]` }, away] },
+    },
     menu: {
       none: {},
       dismiss: {
@@ -88,3 +95,33 @@ const states: BoardStates = {
 }
 
 export default states
+
+/** Where the button check (signature-controls.ts) finds the app apart from the board on purpose. */
+export const controls = [
+  { problem: "extra", role: "link", name: "CI · build", reason: "Opens the run on GitHub, as it does today." },
+  { problem: "extra", role: "link", name: "CI · test", reason: "Opens the run on GitHub, as it does today." },
+  {
+    problem: "missing",
+    role: "button",
+    name: "Open in editor",
+    reason: "Nothing in the app opens a file of the checkout at a line from here, so the button would do nothing.",
+  },
+  {
+    problem: "different",
+    name: "Ask the agent",
+    reason:
+      "It sends the finding to the open task at once, as it does today, where the board opens a box of its own first. On a pull request it is off until the double-check confirmed the finding, and says so.",
+  },
+  {
+    problem: "different",
+    name: "Sign out of GitHub",
+    state: "state=running",
+    reason: "Signing out ends the review that is under way, so today's app turns it off too.",
+  },
+  ...["Squash", "Merge commit", "Rebase", "Merge…"].map((name) => ({
+    problem: "different",
+    name,
+    state: "state=running",
+    reason: "Today's app merges nothing while a review of the pull request runs. The card says so.",
+  })),
+]

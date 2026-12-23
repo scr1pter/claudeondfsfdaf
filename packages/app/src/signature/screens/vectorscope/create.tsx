@@ -226,9 +226,7 @@ function BaseBranch(props: { state: VectorscopeState; defaultBranch?: string }) 
             each={rows()}
             fallback={
               <p>
-                {language.t(
-                  store.loading ? "vxs.vectorscope.create.base.loading" : "vxs.vectorscope.create.base.none",
-                )}
+                {language.t(store.loading ? "vxs.vectorscope.create.base.loading" : "vxs.vectorscope.create.base.none")}
               </p>
             }
           >

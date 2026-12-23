@@ -82,7 +82,7 @@ const isRun = (value: unknown): value is VectorscopeRun =>
   typeof value.id === "string" &&
   typeof value.at === "number" &&
   typeof value.verdict === "string" &&
-  value.verdict in VERDICTS &&
+  Object.hasOwn(VERDICTS, value.verdict) &&
   Array.isArray(value.sends) &&
   value.sends.every((item) => isRecord(item) && typeof item.to === "string") &&
   (value.pr === undefined || (isRecord(value.pr) && typeof value.pr.number === "number")) &&
@@ -101,7 +101,10 @@ const isOutcome = (value: unknown): value is ReviewOutcomeLite =>
 export const addRun = (runs: readonly VectorscopeRun[], run: VectorscopeRun) => [run, ...runs].slice(0, RUNS_KEPT)
 
 export function verdictOf(outcome: ReviewOutcomeLite): Verdict {
-  const verdict = reviewVerdict({ kind: "outcome", outcome: { ...outcome, unreviewed: outcome.unreviewed ?? [] } }).verdict
+  const verdict = reviewVerdict({
+    kind: "outcome",
+    outcome: { ...outcome, unreviewed: outcome.unreviewed ?? [] },
+  }).verdict
   if (verdict === "clean-complete") return "clean"
   if (verdict === "policy-skip") return "not-reviewed"
   return verdict
@@ -229,6 +232,10 @@ const midnight = (at: number) => new Date(at).setHours(0, 0, 0, 0)
 
 /** The first sentence or two of a note, without the Markdown it is posted with. */
 function plain(text: string) {
-  const line = text.replaceAll("**", "").replaceAll("`", "").replace(/^Partial review\.\s*/, "").trim()
+  const line = text
+    .replaceAll("**", "")
+    .replaceAll("`", "")
+    .replace(/^Partial review\.\s*/, "")
+    .trim()
   return line.length > 200 ? `${line.slice(0, 199).trimEnd()}…` : line
 }

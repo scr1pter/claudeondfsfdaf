@@ -233,7 +233,10 @@ function MergeCard(props: { state: VectorscopeState }) {
         <h3>{language.t("vxs.vectorscope.merge")}</h3>
       </div>
       <p>{language.t("vxs.vectorscope.merge.note")}</p>
-      <div ref={(el) => (actions = el)}>
+      <div
+        ref={(el) => (actions = el)}
+        title={model().reviewing() ? language.t("vxs.vectorscope.merge.wait") : undefined}
+      >
         <VxsSegmented
           aria-label={language.t("vxs.vectorscope.merge")}
           value={model().mergeStrategy()}

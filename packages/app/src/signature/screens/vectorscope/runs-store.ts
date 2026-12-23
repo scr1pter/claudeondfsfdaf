@@ -43,9 +43,7 @@ export function createRunsStore() {
     change: (scope: ServerScope, directory: string, id: string, patch: Pick<VectorscopeRun, "code" | "done">) => {
       if (patch.code && JSON.stringify(patch.code).length > CODE_KEPT) return
       const store = of(scope, directory)
-      store.setStore("list", (list) =>
-        unwrap(list).map((run) => (run.id === id ? { ...run, ...patch } : run)),
-      )
+      store.setStore("list", (list) => unwrap(list).map((run) => (run.id === id ? { ...run, ...patch } : run)))
     },
   }
 }

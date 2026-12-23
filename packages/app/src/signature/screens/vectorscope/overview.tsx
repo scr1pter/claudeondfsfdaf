@@ -102,7 +102,10 @@ function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: b
   const estimate = () => (run()?.subject === "changes" ? model().estimate() : undefined)
   const files = () => state().files() ?? []
   const shown = () => (files().length > FILES_SHOWN + 1 ? files().slice(0, FILES_SHOWN) : files())
-  const last = () => state().history().find((item) => item.changes && item.model)
+  const last = () =>
+    state()
+      .history()
+      .find((item) => item.changes && item.model)
   const empty = () => model().panel.changes?.files === 0
   const choice = () => state().choice()
   // Why it cannot start, on the button itself: it stays in reach of the keyboard, so the reason is read out.
@@ -130,9 +133,7 @@ function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: b
   const progress = () => {
     const label = model().checkout()?.label ?? language.t("vxs.vectorscope.changes.progress")
     const used = spend()
-    return used
-      ? language.t("vxs.vectorscope.changes.spend", { label, spend: reviewSpendText(used) })
-      : label
+    return used ? language.t("vxs.vectorscope.changes.spend", { label, spend: reviewSpendText(used) }) : label
   }
   // What a review that ended without a result spent; the error above the page says why it failed.
   const ended = () => (!run() && !model().review() && !model().selected() ? model().liveSpend() : undefined)
@@ -213,10 +214,10 @@ function ChangesCard(props: { state: VectorscopeState; now: number; signedOut: b
           <div data-vxs-part="vs-last">
             <VerdictChip verdict={item().verdict} />
             <span>
-              {language.t(
-                item().sends.length ? "vxs.vectorscope.changes.last" : "vxs.vectorscope.changes.last.none",
-                { ago: runAge(item().at, props.now), model: item().model ?? "" },
-              )}
+              {language.t(item().sends.length ? "vxs.vectorscope.changes.last" : "vxs.vectorscope.changes.last.none", {
+                ago: runAge(item().at, props.now),
+                model: item().model ?? "",
+              })}
             </span>
             <For each={item().sends}>{(sends) => <SendsChip sends={sends} />}</For>
           </div>
@@ -313,7 +314,10 @@ function ModelCard(props: { state: VectorscopeState; name: string; onChange: () 
       { name: props.name, model },
     )
   }
-  const cost = () => choice().cost.map((value) => ("text" in value ? value.text : language.t(value.key))).join(" + ")
+  const cost = () =>
+    choice()
+      .cost.map((value) => ("text" in value ? value.text : language.t(value.key)))
+      .join(" + ")
   const Row = (row: { label: VxsKey; children: JSX.Element }) => (
     <div>
       <dt>{language.t(row.label)}</dt>
@@ -342,9 +346,7 @@ function ModelCard(props: { state: VectorscopeState; name: string; onChange: () 
         </VxsButton>
       </div>
       <dl>
-        <Show when={choice().why}>
-          {(why) => <Row label="vxs.vectorscope.model.why">{language.t(why())}</Row>}
-        </Show>
+        <Show when={choice().why}>{(why) => <Row label="vxs.vectorscope.model.why">{language.t(why())}</Row>}</Show>
         <Show when={choice().sends.length || choice().off}>
           <Row label="vxs.vectorscope.model.sends">
             <For
@@ -425,9 +427,7 @@ function SignIn(props: { state: VectorscopeState; signIn: OverviewProps["signIn"
         when={available() && props.signIn.started}
         fallback={
           <div data-vxs-part="vs-signin-box">
-            <p>
-              {language.t(available() ? "vxs.vectorscope.signIn.intro" : "vxs.vectorscope.signIn.unavailable")}
-            </p>
+            <p>{language.t(available() ? "vxs.vectorscope.signIn.intro" : "vxs.vectorscope.signIn.unavailable")}</p>
             <div>
               <Show when={available()}>
                 <VxsButton kind="primary" data-vxs-part="vs-connect" onClick={props.signIn.start}>
@@ -536,7 +536,9 @@ function RunRow(props: { state: VectorscopeState; run: VectorscopeRun; now: numb
     const delta = run().delta
     return [
       run().origin ? run().origin!.text : language.t("vxs.vectorscope"),
-      ...(delta ? [language.t("vxs.vectorscope.runs.again", { fixed: delta.fixed, open: delta.open, added: delta.added })] : []),
+      ...(delta
+        ? [language.t("vxs.vectorscope.runs.again", { fixed: delta.fixed, open: delta.open, added: delta.added })]
+        : []),
       ...(run().note ? [run().note!] : []),
     ].join(" · ")
   }
@@ -749,4 +751,3 @@ function AutomaticCard(props: { state: VectorscopeState; agents: ReturnType<type
     </div>
   )
 }
-

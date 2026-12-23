@@ -35,10 +35,7 @@ export function VectorscopeStrip(props: { state: VectorscopeState; onChangeModel
             </>
           }
         >
-          <Show
-            when={choice().sends.length}
-            fallback={<span>{language.t("vxs.vectorscope.strip.none")}</span>}
-          >
+          <Show when={choice().sends.length} fallback={<span>{language.t("vxs.vectorscope.strip.none")}</span>}>
             <span>{language.t("vxs.vectorscope.strip.sends")}</span>
             <For each={choice().sends}>{(sends) => <SendsChip sends={sends} />}</For>
           </Show>
@@ -54,7 +51,9 @@ export function VectorscopeStrip(props: { state: VectorscopeState; onChangeModel
           <span data-vxs-part="vs-gap" />
           <Show when={choice().name}>
             {(model) => (
-              <span data-vxs-part="vs-strip-model">{language.t("vxs.vectorscope.strip.model", { model: model() })}</span>
+              <span data-vxs-part="vs-strip-model">
+                {language.t("vxs.vectorscope.strip.model", { model: model() })}
+              </span>
             )}
           </Show>
           <button
@@ -116,7 +115,12 @@ function GithubInLocal(props: { onChanged: () => void }) {
               ·
             </span>
             <span>GitHub</span>
-            <button type="button" data-vxs-part="vs-quiet" aria-expanded={why()} onClick={() => setWhy((open) => !open)}>
+            <button
+              type="button"
+              data-vxs-part="vs-quiet"
+              aria-expanded={why()}
+              onClick={() => setWhy((open) => !open)}
+            >
               {language.t("vxs.vectorscope.local.why")}
             </button>
             <Show when={entry().allowable && entry().state !== "allowed" && local.client()}>

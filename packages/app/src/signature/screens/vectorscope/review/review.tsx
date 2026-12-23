@@ -48,7 +48,7 @@ import {
 import { at, createClock, SendsChip, useTargetWords, VerdictChip } from "../parts"
 import { runAge, runDuration, runMoment, type VectorscopeRun } from "../runs"
 import type { VectorscopeState } from "../state"
-import { type Evidence } from "./compare"
+import { type Evidence, unfinished } from "./compare"
 import { EvidenceMark, FindingCard, FixedTag, severityKey, short, Ticked } from "./finding"
 
 const SEVERITIES = ["blocking", "concern", "nit"] as const
@@ -59,8 +59,7 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
   const state = () => props.state
   const model = () => props.state.model
   const running = () => model().reviewing() && !model().estimate()
-  const subject = (head: string | undefined) =>
-    props.pr ? short(head) : language.t("vxs.vectorscope.review.changes")
+  const subject = (head: string | undefined) => (props.pr ? short(head) : language.t("vxs.vectorscope.review.changes"))
   const status = () => {
     if (model().reviewing())
       return [
@@ -81,7 +80,7 @@ export function ReviewCard(props: { state: VectorscopeState; pr?: PullRequestDet
       ? [run.model, run.cost, run.durationMs === undefined ? undefined : runDuration(run.durationMs)]
       : [reviewFooter(outcome)]
     return [
-      language.t(outcome.partial ? "vxs.vectorscope.review.partial" : "vxs.vectorscope.review.done", {
+      language.t(unfinished(outcome) ? "vxs.vectorscope.review.partial" : "vxs.vectorscope.review.done", {
         subject: subject(outcome.head),
       }),
       ...facts.filter(Boolean),
@@ -235,7 +234,9 @@ function RunSwitch(props: { state: VectorscopeState; changes: boolean }) {
                 <VxsMenuRadioItem value={run.id} mark="fine" data-lines="">
                   <span data-vxs-part="vr-run-line">
                     <VerdictChip verdict={run.verdict} />
-                    <span>{language.t("vxs.vectorscope.review.runs.row", { number: number(run), subject: subject(run) })}</span>
+                    <span>
+                      {language.t("vxs.vectorscope.review.runs.row", { number: number(run), subject: subject(run) })}
+                    </span>
                     <span title={runMoment(run.at, now())}>{runAge(run.at, now())}</span>
                   </span>
                   <span>{facts(run)}</span>
@@ -254,7 +255,9 @@ function Running(props: { state: VectorscopeState }) {
   const model = () => props.state.model
   const spend = () =>
     model().liveSpend() ??
-    (props.state.choice().sends.some((sends) => sends.to === "codium") ? { tokens: 0, codium: true as const } : undefined)
+    (props.state.choice().sends.some((sends) => sends.to === "codium")
+      ? { tokens: 0, codium: true as const }
+      : undefined)
   return (
     <div data-vxs-part="vr-running">
       <div role="status">
@@ -263,8 +266,9 @@ function Running(props: { state: VectorscopeState }) {
         </span>
         {/* The plan's name after a step says what the line under the bar says. */}
         <span title={model().checkout()?.mode === "in-place" ? model().checkout()?.label : undefined}>
-          {model().busy()?.replace(/ Codium\.$/, "") ??
-            language.t("vxs.vectorscope.review.running", { subject: "" }).trim()}
+          {model()
+            .busy()
+            ?.replace(/ Codium\.$/, "") ?? language.t("vxs.vectorscope.review.running", { subject: "" }).trim()}
         </span>
       </div>
       <div data-vxs-part="vs-track" aria-hidden="true">
@@ -326,9 +330,7 @@ function Notes(props: { state: VectorscopeState; pr?: PullRequestDetail }) {
       <Show when={moved()}>
         {(head) => (
           <div role="note" data-vxs-part="vr-note">
-            <span>
-              {language.t("vxs.vectorscope.review.moved", { at: short(reviewed()), head: short(head()) })}
-            </span>
+            <span>{language.t("vxs.vectorscope.review.moved", { at: short(reviewed()), head: short(head()) })}</span>
           </div>
         )}
       </Show>
@@ -350,10 +352,7 @@ function Results(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; p
         <span data-vxs-part="vs-strip-glyph" aria-hidden="true">
           <Shield />
         </span>
-        <Show
-          when={run()?.sends.length}
-          fallback={<span>{language.t("vxs.vectorscope.review.sentNothing")}</span>}
-        >
+        <Show when={run()?.sends.length} fallback={<span>{language.t("vxs.vectorscope.review.sentNothing")}</span>}>
           <span>{language.t("vxs.vectorscope.review.sent")}</span>
           <For each={run()!.sends}>{(sends) => <SendsChip sends={sends} />}</For>
         </Show>
@@ -394,7 +393,7 @@ function Results(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; p
             </ul>
           </Show>
         </div>
-        <Show when={!props.outcome.partial}>
+        <Show when={!unfinished(props.outcome)}>
           <Risk outcome={props.outcome} counts={model().counts()} />
         </Show>
       </div>
@@ -439,7 +438,8 @@ function Since(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; cha
       : props.state.model
           .groups()
           .flatMap((group) => group.findings)
-          .filter((finding) => compared()!.tag(finding) === "still" && !props.state.model.dismissed()[finding.id]).length
+          .filter((finding) => compared()!.tag(finding) === "still" && !props.state.model.dismissed()[finding.id])
+          .length
   const tip = (named: "fixed" | "still") =>
     named === "fixed"
       ? props.changes
@@ -520,7 +520,9 @@ function Grounding(props: { outcome: ReviewOutcomeLite }) {
         ? language.t("vxs.vectorscope.review.ci.failingOne")
         : language.t("vxs.vectorscope.review.ci.failing", { count: failing })
     if (!checks) return undefined
-    return checks === 1 ? language.t("vxs.vectorscope.review.ci.one") : language.t("vxs.vectorscope.review.ci", { count: checks })
+    return checks === 1
+      ? language.t("vxs.vectorscope.review.ci.one")
+      : language.t("vxs.vectorscope.review.ci", { count: checks })
   }
   const callers = () => {
     const count = context()?.callers
@@ -585,7 +587,9 @@ function Risk(props: { outcome: ReviewOutcomeLite; counts: Record<ReviewFindingV
     const value = props.counts[severity]
     if (severity === "blocking") return language.t("vxs.vectorscope.runs.blocking", { count: value })
     if (severity === "concern")
-      return language.t(value === 1 ? "vxs.vectorscope.runs.concern" : "vxs.vectorscope.runs.concerns", { count: value })
+      return language.t(value === 1 ? "vxs.vectorscope.runs.concern" : "vxs.vectorscope.runs.concerns", {
+        count: value,
+      })
     return language.t(value === 1 ? "vxs.vectorscope.runs.nit" : "vxs.vectorscope.runs.nits", { count: value })
   }
   return (
@@ -641,8 +645,7 @@ function Findings(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; 
       .map((section) => ({
         severity: section.severity,
         findings: section.findings.filter(
-          (finding) =>
-            !evidence() || (!model().dismissed()[finding.id] && evidenceOf(finding) === evidence()),
+          (finding) => !evidence() || (!model().dismissed()[finding.id] && evidenceOf(finding) === evidence()),
         ),
       }))
       .filter((section) => section.findings.length),
@@ -670,7 +673,7 @@ function Findings(props: { state: VectorscopeState; outcome: ReviewOutcomeLite; 
       <Show
         when={groups().length}
         fallback={
-          <Show when={!props.outcome.notes.length}>
+          <Show when={!props.outcome.notes.length && !unfinished(props.outcome)}>
             <div data-vxs-part="vr-clean">
               <span data-vxs-part="vr-mark" data-evidence="checked" aria-hidden="true">
                 <CheckRing size={12} />
@@ -862,7 +865,12 @@ function PostBar(props: { state: VectorscopeState; pr: PullRequestDetail }) {
           </>
         }
       >
-        <VxsButton kind="primary" data-vxs-part="vr-comment" disabled={Boolean(model().busy())} onClick={() => post("comment")}>
+        <VxsButton
+          kind="primary"
+          data-vxs-part="vr-comment"
+          disabled={Boolean(model().busy())}
+          onClick={() => post("comment")}
+        >
           <Comment />
           {language.t("vxs.vectorscope.post.comment")}
         </VxsButton>

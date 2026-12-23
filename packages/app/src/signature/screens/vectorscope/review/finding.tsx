@@ -15,7 +15,19 @@ import { useLanguage } from "@/context/language"
 import { REMEMBER_COPY, type ReviewFindingView } from "@/features/pull-requests/ai-review"
 import { DISMISS_REASONS, REMEMBER, REMEMBERED, rulesApi } from "@/features/pull-requests/pull-requests"
 import type { VxsKey } from "../../../i18n"
-import { Check, CheckMark, CheckRing, ChevronRight, Comment, Diamond, Lens, Orbit, Rules, Wand, Workspace } from "../icons"
+import {
+  Check,
+  CheckMark,
+  CheckRing,
+  ChevronRight,
+  Comment,
+  Diamond,
+  Lens,
+  Orbit,
+  Rules,
+  Wand,
+  Workspace,
+} from "../icons"
 import type { VectorscopeState } from "../state"
 import { codeRead, type Evidence } from "./compare"
 
@@ -27,7 +39,11 @@ export function Ticked(props: { text: string }) {
   return (
     <For each={props.text.split("`")}>
       {(part, index) =>
-        index() % 2 ? <code data-vxs-part="vr-code">{part}</code> : <Show when={part}>{(text) => <span>{text()}</span>}</Show>
+        index() % 2 ? (
+          <code data-vxs-part="vr-code">{part}</code>
+        ) : (
+          <Show when={part}>{(text) => <span>{text()}</span>}</Show>
+        )
       }
     </For>
   )
@@ -82,7 +98,9 @@ export function FindingCard(props: {
   let card: HTMLElement | undefined
   // The card changes its shape, so the button that was pressed is gone: the keyboard goes on from the one in its place.
   const follow = (part: string) =>
-    requestAnimationFrame(() => card?.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`)?.focus({ preventScroll: true }))
+    requestAnimationFrame(() =>
+      card?.querySelector<HTMLElement>(`[data-vxs-part="${part}"]`)?.focus({ preventScroll: true }),
+    )
 
   const evidence = () => compared()?.evidence(finding()) ?? (finding().verified ? "checked" : "missing")
   const evidenceTip = () => {
@@ -113,8 +131,7 @@ export function FindingCard(props: {
     ].join(" · ")
 
   const code = () =>
-    props.state.shownRun()?.code?.[finding().id] ??
-    codeRead(finding().line, model().review()?.anchored[finding().id])
+    props.state.shownRun()?.code?.[finding().id] ?? codeRead(finding().line, model().review()?.anchored[finding().id])
   const codeNote = () => {
     if (changes()) return language.t("vxs.vectorscope.finding.code.changes")
     const head = short(compared()?.readAt(finding()) ?? model().review()?.head)
@@ -125,7 +142,8 @@ export function FindingCard(props: {
   }
   const location = () => `${finding().path}:${finding().line}`
 
-  const apply = () => (finding().apply && props.state.props.onApplyFix ? (model().applied()[finding().id] ?? "idle") : undefined)
+  const apply = () =>
+    finding().apply && props.state.props.onApplyFix ? (model().applied()[finding().id] ?? "idle") : undefined
   // Today's rule: a finding on a pull request goes to the agent in the person's own checkout only once the
   // double-check confirmed it, and only while that checkout is what was reviewed.
   const askable = () => {
@@ -274,7 +292,9 @@ export function FindingCard(props: {
         <Show when={!earlier()}>
           <Show when={apply() === "changed" || apply() === "failed"}>
             <p data-vxs-part="vr-apply-note" role="status">
-              {language.t(apply() === "changed" ? "vxs.vectorscope.finding.moved" : "vxs.vectorscope.finding.applyFailed")}
+              {language.t(
+                apply() === "changed" ? "vxs.vectorscope.finding.moved" : "vxs.vectorscope.finding.applyFailed",
+              )}
             </p>
           </Show>
           <div data-vxs-part="vr-actions">
@@ -359,9 +379,7 @@ export function FindingCard(props: {
                         : "vxs.vectorscope.finding.dismiss.note",
                     )}
                   </VxsMenuHeading>
-                  <For
-                    each={[...DISMISS_REASONS, changes() ? "Won't fix now" : "Won't fix in this pull request"]}
-                  >
+                  <For each={[...DISMISS_REASONS, changes() ? "Won't fix now" : "Won't fix in this pull request"]}>
                     {(why) => <VxsMenuItem onSelect={() => dismiss(why)}>{why}</VxsMenuItem>}
                   </For>
                 </VxsMenuGroup>

@@ -188,8 +188,7 @@ export const vectorscope = {
   "vxs.vectorscope.model.note.none": "{{name}} sets none.",
   "vxs.vectorscope.model.note.set": "{{name}} sets {{model}}.",
   "vxs.vectorscope.model.note.missing": "{{name}} sets {{model}}, which is not connected here.",
-  "vxs.vectorscope.model.local":
-    "Vector Local refuses cloud models. Choose a model on your model server to review.",
+  "vxs.vectorscope.model.local": "Vector Local refuses cloud models. Choose a model on your model server to review.",
   "vxs.vectorscope.model.connect": "Connect a provider or a model server, then choose a model to review with.",
 
   "vxs.vectorscope.runs": "Recent runs",
@@ -247,6 +246,7 @@ export const vectorscope = {
   "vxs.vectorscope.merge.note":
     "Merges only the commits shown here. If anything is pushed first, GitHub refuses the merge.",
   "vxs.vectorscope.merge.ask": "Merge…",
+  "vxs.vectorscope.merge.wait": "Merging waits until this review ends",
   "vxs.vectorscope.merge.confirm.squash": "Confirm squash merge",
   "vxs.vectorscope.merge.confirm.merge": "Confirm merge commit",
   "vxs.vectorscope.merge.confirm.rebase": "Confirm rebase merge",

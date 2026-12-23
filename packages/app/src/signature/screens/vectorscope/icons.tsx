@@ -157,7 +157,13 @@ export const Diamond = (props: { size?: number }) => (
 export const CrossRing = () => (
   <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
     <circle cx="6" cy="6" r="5.5" fill="currentColor" fill-opacity="0.18" />
-    <path d="M3.6 3.6l4.8 4.8M8.4 3.6L3.6 8.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+    <path
+      d="M3.6 3.6l4.8 4.8M8.4 3.6L3.6 8.4"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+    />
   </svg>
 )
 
