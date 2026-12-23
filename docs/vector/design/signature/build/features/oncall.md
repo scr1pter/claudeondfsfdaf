@@ -1,6 +1,11 @@
 # On-call (U47)
 
-Board: `canvas/Oncall.dc.html`. Text: `specs/4-places.md` 2, 5.1 and 6.5. Paths starting `signature/`, `components/`, `features/`, `context/` or `pages/` are under `packages/app/src/`; `main/` is `packages/desktop/src/main/`.
+Board: `canvas/Oncall.dc.html`. Text: `specs/4-places.md` 2, 5.1 and 6.5. File order: [shared.md](shared.md). Paths starting `signature/`, `components/`, `features/`, `context/` or `pages/` are under `packages/app/src/`; `main/` is `packages/desktop/src/main/`. A path that is not on `redesign` yet is NEW.
+
+- **Claim** U47A (the place), U47B (this computer's side).
+- **By Dec 28:** U47A.1 to U47A.8. **After Jan 1:** U47B, which may merge earlier with everything still off.
+- **Board lines:** header and strip from 341, list 427, detail 482, rules 635 to 754, setup words 1398.
+- **Check:** `bun e2e/tools/signature-run.ts Oncall --state view=inbox --region 264,0,1256,900 --url ... --out ...` (264 px sidebar).
 
 ## 1. What the person sees and does
 
@@ -41,15 +46,16 @@ All of it sits behind switches that are off.
 
 | State | Tweak | Data | Unit |
 |---|---|---|---|
-| Working | default | journal row `running` | U47C, D, I |
-| PR opened | `request=pr` | outcome `changes` with `prUrl` | U47D, I, L |
-| Needs you | `request=needs` | open monitor incident, `canFix` true | U47D, G |
-| Declined | `request=declined` | refused record; board example is fixture only | U47D, K |
-| Off call | `duty=off` | `enabled` false, or outside hours | U47B, J |
-| Rules, Sources | `view=rules`, `view=sources` | preferences, duty file, listings | U47E, F |
-| Setup | `view=setup` | no source ready, no rows | U47B |
-| No requests | `view=empty` | a source ready, no rows | U47C |
-| Held branch, permission refused | not drawn; spec 2.3 | outcome `held`, `needs-approval` | U47D, I |
+| Working | default | journal row `running` | U47A.3, U47A.4, U47B.1 |
+| PR opened | `request=pr` | outcome `changes` with `prUrl` | U47A.4, U47B.1, U47B.4 |
+| Needs you | `request=needs` | open monitor incident, `canFix` true | U47A.4, U47A.7 |
+| Declined | `request=declined` | refused record; board example is fixture only | U47A.4, U47B.3 |
+| Outside hours, switch on | `duty=off` | duty file | "Off call until 9:00 AM"; "9:00" in the sidebar. U47A.2, U47B.2 |
+| Switched off | `duty=off` | `enabled` false | "Off call", no time, because nothing turns it on again; no sidebar meta, tooltip "On-call · off". U47A.2 |
+| Rules, Sources | `view=rules`, `view=sources` | preferences, duty file, listings | U47A.5, U47A.6 |
+| Setup | `view=setup` | no source ready, no rows | U47A.2 |
+| No requests | `view=empty` | a source ready, no rows | U47A.3 |
+| Held branch, permission refused | not drawn; spec 2.3 | outcome `held`, `needs-approval` | U47A.4, U47B.1 |
 
 States no board draws. Unless noted, the line replaces the duty strip's left text; no new control.
 
@@ -71,10 +77,10 @@ States no board draws. Unless noted, the line replaces the duty strip's left tex
 
 ## 4. Architecture
 
-Four feeds become one list in the renderer. **No engine endpoint is added** (plan.md suggested one): the SDK already gives sessions, messages and to-dos, and the engine knows nothing of hosted or GitHub runs.
+Four feeds become one list in the renderer. **No engine endpoint is added** (units.md suggests one): the SDK already gives sessions, messages and to-dos, and the engine knows nothing of hosted or GitHub runs.
 
 ```ts
-// signature/oncall/types.ts (renderer)
+// features/oncall/types.ts (renderer)
 export type OncallSource = "github" | "slack" | "linear" | "jira" | "production"
 export type OncallStatus = "picked" | "working" | "waiting" | "needs" | "pr" | "done" | "declined" | "failed"
 export type OncallStep = { text: string; at: number; state: "done" | "running" | "stopped" }
@@ -91,12 +97,12 @@ export type OncallRow = {
   pr?: { url: string; number: number; title: string; draft: boolean; added?: number; removed?: number; files?: number }
   openUrl?: string; sessionID?: string; directory?: string; jid?: string
 }
-// signature/oncall/model.ts (pure)
+// signature/screens/oncall/model.ts (pure)
 export function oncallRows(input: { jobs: OncallJob[]; history: OncallHistory[]; runs: AgentRun[]; incidents: OpsIncident[]; words: Record<string, OncallWords>; dismissed: string[] }): OncallRow[]
 export function oncallFacts(rows: OncallRow[], duty: DutyState): NonNullable<SidebarFacts["oncall"]>
 export function oncallText(value: string, max: number): string
 export function oncallView(input: OncallAvailability): "setup" | "inbox"
-// signature/oncall/use-oncall.ts: polls, listens, joins; mounted once
+// signature/screens/oncall/use-oncall.ts: polls, listens, joins; mounted once
 export function useOncall(): { rows(): OncallRow[]; loading(): boolean; problem(): string | undefined; stop(jid: string): Promise<void>; dismiss(key: string): Promise<void>; startFix(id: string): Promise<string | undefined> }
 
 // packages/core/src/everywhere/duty.ts (shared, pure)
@@ -125,7 +131,7 @@ export type OncallPlatform = {
 }
 ```
 
-`OncallHistory` is `AccountJob` without `installation` and `summary`. `OncallWords` is `{ request?, threadCount?, plan? }` from the job's session. `OncallAvailability` is `{ desktop, signedIn, offered, github, production }`.
+`OncallHistory` is `AccountJob` without `installation` and `summary`. `OncallWords` is `{ request?, threadCount?, plan? }` from the job's session. The session's first message is a framed block with JSON strings and safety labels, never to be shown raw: U47A.1 adds `parseFrameTask(text)` beside `frameTask` in `packages/core/src/everywhere/frame.ts`, tested against every shape `frameTask` writes, and returning nothing for anything else. `OncallAvailability` is `{ desktop, signedIn, offered, github, production }`.
 
 **Lifetime.** Hosted request text is sealed for at most 2 hours and erased when the job ends. This computer keeps a copy only as the first message of the job's session, until that session is deleted. The job's folder lasts 7 unused days. The journal (`userData/everywhere/oncall.json`, mode 0600, atomic, 200 rows, 30 days) holds ids, codes, times, branch, folder and repository names: **never request words, thread text or a summary**. Sign-out or an account change erases it. Dismiss is local. Join journal and history by `jid`; the journal wins while the job is live.
 
@@ -140,14 +146,14 @@ export type OncallPlatform = {
 | Action | What happens |
 |---|---|
 | Answer a question | A job cannot wait. The runner rejects the ask and ends the job. The detail says "Vector needed a permission it can't ask for on its own:" and what it was; answer in **Continue in a new session** |
-| Approve | Start fix run (`{kind:"fix", id}`). A held branch reads "The branch is on this Mac. Vector can't push it from here yet." until U47L adds **Push and open draft PR** |
+| Approve | Start fix run (`{kind:"fix", id}`). A held branch reads "The branch is on this Mac. Vector can't push it from here yet." until U47B.4 adds **Push and open draft PR** |
 | Decline | Automatic, with fixed codes; the board draws no button |
 | Stop | `stop(jid)` aborts one job; it settles `cancelled` |
 | Open PR | `platform.openLink`, only for `https://github.com/<owner>/<repo>/pull/<n>` |
 | Review with Vectorscope | `openPlace("vectorscope")`; at that PR once U27's route takes one |
 | Open in Slack, Linear, Jira | Hidden until history carries a link that `threadUrlAllowed` accepts |
 
-**Sidebar, Live, notifications.** `useOncall` mounts once in `SignatureFrame`; the place reads the same store. Verb meta, first match: needs diamond and count, working count, next start ("9:00", a new `next` field on `SidebarFacts.oncall`), nothing. Live marks sessions carrying `UNATTENDED_KEY` with kind `oncall`; incidents stay out. Notify once per change to Needs you or PR opened, under the existing agent preference, in fixed words ("A Slack request needs you", "Draft pull request ready"). The server already sends the phone alert for production checks.
+**Sidebar, Live, notifications.** `useOncall` mounts once per window, as a feed (`feeds/oncall.feed.ts`, the registry U07B adds); the place reads the same store. With two windows open, both read, but only one notifies: take a Web Lock named `vector.oncall.notify` (`navigator.locks`) before sending, and skip when another window holds it. Verb meta, first match: needs diamond and count, working count, next start while outside hours ("9:00"), nothing. The verb draws only the needs count today; U07B.2 adds the other two and the fields `next` and `off`. Live marks sessions carrying `UNATTENDED_KEY` with kind `oncall` through `provideLiveMarks` ([shared.md](shared.md) 2); incidents stay out. This unit edits no sidebar file. Notify once per change to Needs you or PR opened, under the existing agent preference, in fixed words ("A Slack request needs you", "Draft pull request ready"). Today's own alerts must stay quiet for these sessions, or a stranger's words would reach the notification: a job's title is the first 60 characters of its request. In `context/notification.tsx`, `handleSessionIdle` and `handleSessionError` skip the sound, the system notification and the phone alert when the session has `UNATTENDED_KEY`. The server already sends the phone alert for production checks.
 
 ## 5. Safety
 
@@ -160,40 +166,40 @@ export type OncallPlatform = {
 
 ## 6. Work split
 
-A to H can start today against the merged frame, in the order below.
+Everything in U47A can start now against the merged frame, in the order below.
 
 | Unit | Files and work | Needs; fake | Model, new lines |
 |---|---|---|---|
-| **U47A** Model | `signature/oncall/{types,model,sample}.ts`, `packages/core/src/everywhere/{duty,oncall}.ts`, tests. `sample.ts` reads `vector.signature.oncall.v1` in dev builds only | Today | Strong, 380 |
-| **U47B** Shell | `signature/places/oncall.place.tsx` (`header: "none"`, draws its own), `signature/oncall/{header,strip,setup}.tsx`, `oncall.css`, `i18n/oncall.ts`, `commands/oncall.command.ts` ("Open On-call"), gate states | A's types | Strong, 380 |
-| **U47C** List | `signature/oncall/list.tsx`: segments, filter, days, empty lines | A, B; sample | Fast, 250 |
-| **U47D** Detail | `signature/oncall/{detail,result}.tsx`, every need, footer | A, B; sample | Strong, 400 |
-| **U47E** Rules | `signature/oncall/rules.tsx`; each control writes one existing settings key | A, B; fake platform | Fast, 380 |
-| **U47F** Sources | `signature/oncall/sources.tsx` | A, B; sample | Fast, 160 |
-| **U47G** Feeds that exist | `signature/oncall/use-oncall.ts`: GitHub runs, incidents, job sessions, optional `platform.oncall`; one mount line in `frame-root.tsx` | A; fake APIs | Strong, 300 |
-| **U47H** Sidebar and alerts | verb meta and tooltip, Live kind, tree glyph, notifications; `createAskNotificationController` skips `UNATTENDED_KEY` sessions, whose asks are already refused | G | Strong, 250 |
-| **U47I** Journal and stop | `main/oncall-journal.ts`, runner hooks and `stopJob(jid)`, IPC `oncall-read`, `-stop`, `-dismiss`, event, preload, platform type | A; existing runner fakes | Strong, 400 |
-| **U47J** Hours | `main/oncall-duty.ts`, IPC `oncall-set-hours`, runner and `pending` gate, `off-call` in `DECLINE_CODES`, `LASTING_DECLINES` and `renderRefusal` ("Your computer is off call right now. Ask again during its hours.") | I | Strong, 250 |
-| **U47K** History | accept an unrevoked desktop token on `history` GET only; main client under the `everywhere` egress source | I; fake server | Strong, 250 |
-| **U47L** Publishing | wire `repositoryPrivate` and `openEverywherePr`, held-branch push with a main dialog. After launch | I, owner's switch | Strong, 400 |
+| **U47A.1** Model | `features/oncall/types.ts`, `signature/screens/oncall/{model,sample}.ts`, `packages/core/src/everywhere/{duty,oncall}.ts`, tests. `sample.ts` reads `vector.signature.oncall.v1` in dev builds only | Today | Strong, 380 |
+| **U47A.2** Shell | `signature/places/oncall.place.tsx` (`header: "none"`, draws its own), `signature/screens/oncall/{header,strip,setup}.tsx`, `oncall.css`, `i18n/oncall.ts`, `commands/oncall.command.ts` ("Open On-call"), gate states | U47A.1 types | Strong, 380 |
+| **U47A.3** List | `signature/screens/oncall/list.tsx`: segments, filter, days, empty lines | U47A.2; sample | Fast, 250 |
+| **U47A.4** Detail | `signature/screens/oncall/{detail,result}.tsx`, every need, footer | U47A.2; sample | Strong, 400 |
+| **U47A.5** Rules | `signature/screens/oncall/rules.tsx`; each control writes one existing settings key | U47A.2; fake platform | Fast, 380 |
+| **U47A.6** Sources | `signature/screens/oncall/sources.tsx` | U47A.2; sample | Fast, 160 |
+| **U47A.7** Feeds that exist | `signature/screens/oncall/use-oncall.ts`: GitHub runs, incidents, job sessions, optional `platform.oncall`; `feeds/oncall.feed.ts` | U47A.1; U07B's feeds registry; fake APIs | Strong, 300 |
+| **U47A.8** Sidebar and alerts | `provideSidebarFacts`, `provideLiveMarks`, notifications; `createAskNotificationController` and `context/notification.tsx` skip `UNATTENDED_KEY` sessions, whose asks are already refused | U47A.7, U07B.2 | Strong, 250 |
+| **U47B.1** Journal and stop | `main/oncall-journal.ts`, runner hooks and `stopJob(jid)`, IPC `oncall-read`, `-stop`, `-dismiss`, event, preload, platform type | U47A.1; existing runner fakes | Strong, 400 |
+| **U47B.2** Hours | `main/oncall-duty.ts`, IPC `oncall-set-hours`, runner and `pending` gate, `off-call` in `DECLINE_CODES`, `REFUSAL_CODES`, `LASTING_DECLINES`, **`LASTING_ORDER`** (`everywhere-policy.ts`; without it no refusal is sent, and nothing fails to compile) and `renderRefusal` ("Your computer is off call right now. Ask again during its hours.") | U47B.1 | Strong, 250 |
+| **U47B.3** History | accept an unrevoked desktop token on `history` GET only; main client under the `everywhere` egress source | U47B.1; fake server | Strong, 250 |
+| **U47B.4** Publishing | wire `repositoryPrivate` and `openEverywherePr`, held-branch push with a main dialog. After launch | U47B.1, owner's switch | Strong, 400 |
 
-Order: A; then B, G and I together; then C to F, H, J, K. **Jan 1 needs A to H.** I to K may merge dark.
+Order: U47A.1; then U47A.2 and U47A.7 together; then the rest of U47A. **Jan 1 needs all of U47A.** U47B.1 to U47B.3 may merge dark. units.md calls U47B an engine endpoint; this replaces it.
 
 ## 7. Shared files and order
 
-- `signature/i18n/index.ts`, `signature/styles.css`: one appended line each (B). `signature/frame/frame-root.tsx`: one line (G).
-- `signature/data/{sidebar-facts,live-order,live-items}.ts`, `signature/sidebar/top/{verbs,live-strip}.tsx`, `signature/sidebar/tree/{model,row}` and `signature/header/live-popover.tsx`: U08, U09 and U10 are merged; H alone edits them.
-- `pages/layout/ask-notification-controller.ts`: H, one guard; it also applies with the redesign off.
-- `context/platform.tsx`, `packages/desktop/src/preload/{index,types}.ts`, `main/ipc.ts`, `packages/desktop/src/renderer/index.tsx`: I, additive.
-- `everywhere-*.ts` in main and `api/_lib/everywhere/`: another agent may be there. Check open branches before I, J or K. Deploy J's server change before its desktop release.
-- U42 owns the Everywhere settings page and links here; U40 owns Production.
+- `signature/i18n/index.ts`, `signature/styles.css`: one appended line each (U47A.2). `frame/` is not edited.
+- Sidebar, header and Live files belong to the lead and U07B.2. On-call only provides facts, and edits none of them.
+- `pages/layout/ask-notification-controller.ts` and `context/notification.tsx`: U47A.8, one guard each. They also apply with the redesign off, which fixes today's false alert.
+- `context/platform.tsx`, `packages/desktop/src/preload/{index,types}.ts`, `main/ipc.ts`, `packages/desktop/src/renderer/index.tsx`: U47B.1, additive.
+- `everywhere-*.ts` in main and `api/_lib/everywhere/`: another agent may be there. Check open branches before any U47B step. Deploy U47B.2's server change before its desktop release.
+- U42B owns the Everywhere settings page and links here; U40A owns Production.
 - No edit to `app.tsx`, `layout-new.tsx` or `en.ts`.
 
 ## 8. Tests
 
-- **Unit:** `signature/oncall/model.test.ts` (every state, merge, missing words, hostile text), `packages/core/test/everywhere/duty.test.ts` (midnight, clock changes, zones), `main/oncall-journal.test.ts` (caps, erase, **no request words on disk**), additions to `everywhere-runner.test.ts` (stop one of two; hours end mid-job; decline), `ask-notification-controller.test.ts`, and a new `packages/web/test/everywhere-desktop-history.test.ts` (desktop token reads history, cannot write).
+- **Unit:** `signature/screens/oncall/model.test.ts` (every state, merge, missing words, hostile text), `packages/core/test/everywhere/duty.test.ts` (midnight, clock changes, zones), `main/oncall-journal.test.ts` (caps, erase, **no request words on disk**), additions to `everywhere-runner.test.ts` (stop one of two; hours end mid-job; decline), a policy test (every computer declines with `off-call`: refused with that code and its sentence), a finished job whose title is hostile text (no notification carries it), `ask-notification-controller.test.ts`, and a new `packages/web/test/everywhere-desktop-history.test.ts` (desktop token reads history, cannot write).
 - **Browser:** `packages/app/e2e/signature/oncall.spec.ts`, CI only: list 380 wide, rows at least 60 tall, detail at most 720 wide, Esc closes, a request containing HTML shows as text, feature off shows no switch.
-- **Gate:** `signature-states/Oncall.ts` at 1520 x 900 with `signature-scenarios/oncall.ts`: default; `request=pr`, `needs`, `declined`; `duty=off`; `view=rules`, `sources`, `setup`, `empty`. Clock fixed at 10:48, sidebar masked; compare header, strip, list and detail.
+- **Gate:** `signature-states/Oncall.ts` at 1520 x 900 with `signature-scenarios/oncall.ts`: default; `request=pr`, `needs`, `declined`; `duty=off`; `view=rules`, `sources`, `setup`, `empty`. Clock fixed at 10:48, sidebar masked; compare header, strip, list and detail. `duty=off` is checked with the outside-hours case.
 - **Owner only:** a real mention from each platform, sleep, an off-call reply, stopping a live job, a draft PR on a private repository.
 
 ## 9. Decisions
@@ -202,7 +208,7 @@ Order: A; then B, G and I together; then C to F, H, J, K. **Jan 1 needs A to H.*
 |---|---|
 | **Owner:** does the On-call verb ship while every source is off? | Yes, with the setup view |
 | **Owner:** app registrations, keys and switch order | Slack first. Nothing here waits for it |
-| **Owner:** when does laptop publishing open (U47L)? | After a security review; until then branches stay here |
+| **Owner:** when does laptop publishing open (U47B.4)? | After a security review; until then branches stay here |
 | Requests outside hours | Refused, not queued: the text expires in 2 hours |
 | Hours before anyone sets them | Weekdays, 9 AM to 6 PM, this Mac's time zone |
 | Custom hours | Opens a small popover of seven days; without it the drawn segment means nothing |
@@ -212,8 +218,8 @@ Order: A; then B, G and I together; then C to F, H, J, K. **Jan 1 needs A to H.*
 
 ## 10. If time runs short
 
-**Ships Jan 1 with the switch off (U47A to U47H).** Setup view with the board's title, tiles and footnote. Its paragraph reads: "Slack, Linear and Jira requests aren't available yet. When they are, you can turn them on here." **Set up On-call** is hidden; **How it works** stays. The verb shows no count, tooltip "On-call · not set up". If GitHub runs or production checks are listed, the inbox shows those rows, Sources marks Slack, Linear and Jira "Off · Not available yet" with no Connect, and the switch, subtitle and Rules stay hidden. Hide **Start fix run** when `canFix` is false.
+**Ships Jan 1 with the switch off (U47A).** Setup view with the board's title, tiles and footnote. Its paragraph reads: "Slack, Linear and Jira requests aren't available yet. When they are, you can turn them on here." **Set up On-call** stays whenever GitHub or production checks are available to this account: it opens Sources, where those two link to their Settings pages and Slack, Linear and Jira read "Off · Not available yet". It hides only when neither is available. **How it works** stays. The verb shows no count, tooltip "On-call · not set up". If GitHub runs or production checks are listed, the inbox shows those rows, Sources marks Slack, Linear and Jira "Off · Not available yet" with no Connect, and the switch, subtitle and Rules stay hidden. Hide **Start fix run** when `canFix` is false.
 
-**Full version** (I to K, the owner's steps, then L) appears when `everywhereOffered` is true.
+**Full version** (U47B.1 to U47B.3, the owner's steps, then U47B.4) appears when `everywhereOffered` is true.
 
-**Cut in this order:** tree glyph, notifications, filter field. **Hide, never fake:** counts, sample rows, thread links, PR stats, "Testing", push buttons and connected states. Never cut the ask guard, plain-text drawing or the no-words-on-disk test.
+**Cut in this order:** Live glyph, notifications (but keep today's quiet for job sessions), filter field. **Hide, never fake:** counts, sample rows, thread links, PR stats, "Testing", push buttons and connected states. Never cut the ask guard, plain-text drawing or the no-words-on-disk test.
