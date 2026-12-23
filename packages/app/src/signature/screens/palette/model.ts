@@ -183,6 +183,8 @@ export function findSettings(
     const row = rows.find((item) => item.id === page.id)
     if (!row) return []
     return page.search
+      // A section named as its page is that page, which may be listed already.
+      .filter((entry) => t(entry.section) !== t(page.label) || !found.some((item) => item.id === `setting:${page.id}`))
       .filter((entry) => words.every((word) => [t(entry.section), ...entry.keywords].some((item) => hasWord(item, word))))
       .map(
         (entry): SettingRow => ({

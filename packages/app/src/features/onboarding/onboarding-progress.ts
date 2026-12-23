@@ -12,6 +12,8 @@ export type OnboardingFlags = {
   preview?: boolean
   /** The first-run tour was finished or skipped — never auto-open it again. */
   tour?: boolean
+  /** The redesign's quick tour was finished or skipped (signature/screens/walkthrough). */
+  "tour-signature"?: boolean
   dismissed?: boolean
 }
 

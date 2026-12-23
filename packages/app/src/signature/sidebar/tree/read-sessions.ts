@@ -11,6 +11,12 @@ export type ReadPatch = Record<string, Session | undefined>
 
 export const READ_PAGE = 200
 
+/**
+ * An event's session as the tree keeps it. The session store keeps the event's own object and writes the next event
+ * into it, so without a copy the tree would find a session archived before it was told.
+ */
+export const copySession = (session: Session): Session => ({ ...session, time: { ...session.time } })
+
 const listed = (session: Session) => !session.parentID && !isInternalSession(session)
 
 /** Reads every page, newest first. `page` answers up to `size` sessions updated before `cursor`. */
@@ -78,5 +84,5 @@ export function dropActive(
 /** A `session.updated` event, from this window or another one: archived, back from the archive, renamed. */
 export function mergeUpdate(kept: ReadSessions, session: Session, unarchived?: boolean): ReadPatch {
   if (!listed(session)) return {}
-  return session.time.archived || unarchived || kept[session.id] ? { [session.id]: session } : {}
+  return session.time.archived || unarchived || kept[session.id] ? { [session.id]: copySession(session) } : {}
 }

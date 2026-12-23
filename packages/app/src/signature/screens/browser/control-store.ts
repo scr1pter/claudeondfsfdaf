@@ -5,6 +5,7 @@
 // view. Each is a second copy of the app, so what is set in one is told to the others over a channel. The main window
 // says nothing until such a copy has said it is there.
 import { createStore } from "solid-js/store"
+import type { OpenSources } from "@/features/research/research-model"
 
 /** `beside` the chat, `run` (the page takes the stage) and `inspect` (elements, console, network). */
 export type BrowserViewMode = "beside" | "run" | "inspect"
@@ -28,6 +29,8 @@ export type BrowserAct =
   | { do: "drop"; dx: number; dy: number }
   | { do: "film"; index: number }
   | { do: "review" }
+  /** The chat card has no side panel: its Review and its Sources open in the window it floats in. */
+  | { do: "pane"; pane: string; sources?: OpenSources }
   /** Asked again until it is answered with `linked`. After `until` the asker has opened it elsewhere. */
   | { do: "link"; id: string; url: string; until: number }
   | { do: "linked"; id: string }
