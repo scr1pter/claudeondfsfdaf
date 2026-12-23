@@ -36,8 +36,6 @@ export function SignatureChipRow(props: {
     onConnect?: () => void
     title: string
     keys: string
-    /** Not read here: the ring belongs to the account, whatever the model. */
-    providerID: string | undefined
     selection: ModelSelectorModelState
     /** The providers are still loading: the model and effort chips wait. */
     loading: boolean

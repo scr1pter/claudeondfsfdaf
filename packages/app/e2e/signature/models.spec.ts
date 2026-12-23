@@ -10,10 +10,19 @@ import { provider, setup } from "../utils/multiagent"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
-type Seed = { on?: boolean; width?: number; height?: number; sidebar?: number; route?: "session" | "new-session" }
+type Seed = {
+  on?: boolean
+  width?: number
+  height?: number
+  sidebar?: number
+  route?: "session" | "new-session"
+  /** The primary agents, shown in the message box as Settings can have them. */
+  agents?: unknown[]
+}
 
 async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
-  const scenario = models(options)
+  const base = models(options)
+  const scenario = seed.agents ? { ...base, mock: { ...base.mock, agents: seed.agents } } : base
   await page.setViewportSize({ width: seed.width ?? 1520, height: seed.height ?? 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await page.clock.setFixedTime(new Date(NOW))
@@ -21,7 +30,11 @@ async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
   const sidebar = seed.sidebar && {
     [SIDEBAR_KEY]: JSON.stringify({ ...JSON.parse(scenario.storage[SIDEBAR_KEY] ?? "{}"), width: seed.sidebar }),
   }
-  await seedSignature(page, { on: seed.on, storage: { ...scenario.storage, ...sidebar } })
+  await seedSignature(page, {
+    on: seed.on,
+    settings: seed.agents && { general: { showCustomAgents: true } },
+    storage: { ...scenario.storage, ...sidebar },
+  })
   await page.goto(scenario.paths[seed.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
@@ -678,6 +691,100 @@ test("flag on: a short model name is 72 px wide, and the chips fit their row at 
   }
   // The sweep went all the way from whole chips to the glyph alone.
   expect([Math.min(...steps), Math.max(...steps)]).toEqual([0, 5])
+})
+
+// Opening the picker reads the providers again, and that builds the agents' list anew. The agent in use must not count
+// as chosen a second time: it took the focus, which closed the picker, and put its own model over the person's.
+const agents: { name: string; mode: string; model?: { providerID: string; modelID: string } }[] = [
+  { name: "build", mode: "primary" },
+  { name: "specialist", mode: "primary", model: { providerID: "anthropic", modelID: "claude-opus-5-5" } },
+]
+const modelButton = (page: Page) => page.locator('[data-action="prompt-model"]').filter({ visible: true })
+
+async function pickAgent(page: Page, name: string) {
+  const button = page.locator('[data-action="prompt-agent"]').filter({ visible: true })
+  await button.click()
+  await page.getByRole("option", { name, exact: true }).click()
+  await expect(button).toContainText(name)
+}
+
+async function pickSpecialist(page: Page) {
+  await pickAgent(page, "specialist")
+  await expect(modelButton(page)).toContainText("Claude Opus 5.5")
+}
+
+/** Opens the picker and waits until the providers it reads again have come and been drawn. */
+async function openAndRead(page: Page) {
+  const read = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/provider"))
+  await modelButton(page).click()
+  await read
+  await page.waitForTimeout(500)
+}
+
+/** Another paid model than the agent's own, picked by its name. */
+async function pickHaiku(page: Page) {
+  await page.keyboard.type("haiku 5.5")
+  await page.locator('[data-option-key="anthropic:claude-haiku-5-5"]').click()
+  await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+}
+
+test("flag on: with the custom agents shown, the picker stays open while the providers are read", async ({ page }) => {
+  await open(page, {}, { agents })
+  await pickSpecialist(page)
+  await openAndRead(page)
+  await expect(searchOf(pickerOf(page))).toBeFocused()
+  await pickHaiku(page)
+})
+
+for (const on of [true, false]) {
+  test(`flag ${on ? "on" : "off"}: opening the picker never puts an agent's own model over the person's`, async ({
+    page,
+  }) => {
+    await open(page, {}, { on, agents })
+    await pickSpecialist(page)
+    await openAndRead(page)
+    await pickHaiku(page)
+    await openAndRead(page)
+    await page.keyboard.press("Escape")
+    await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+
+    // An agent the person picks still brings its own model.
+    await pickAgent(page, "build")
+    await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+    await pickSpecialist(page)
+  })
+}
+
+test("flag on: an agent added while the picker is open leaves the picker and the model as they are", async ({
+  page,
+}) => {
+  const list = [...agents]
+  await open(page, {}, { agents: list })
+  await pickSpecialist(page)
+  await openAndRead(page)
+  await pickHaiku(page)
+  await openAndRead(page)
+  list.push({ name: "third", mode: "primary" })
+  const directory = models().mock.directory
+  const read = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/agent"))
+  const event = { directory, payload: { type: "server.instance.disposed", properties: { directory } } }
+  await page.route(
+    /\/global\/event/,
+    (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        headers: { "access-control-allow-origin": "*" },
+        body: `retry: 200\n\ndata: ${JSON.stringify(event)}\n\n`,
+      }),
+    { times: 1 },
+  )
+  await read
+  await page.waitForTimeout(500)
+  await expect(searchOf(pickerOf(page))).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(modelButton(page)).toContainText("Claude Haiku 5.5")
+  await page.locator('[data-action="prompt-agent"]').filter({ visible: true }).click()
+  await expect(page.getByRole("option", { name: "third", exact: true })).toBeVisible()
 })
 
 test("flag off: the model button opens today's picker", async ({ page }) => {
