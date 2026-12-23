@@ -135,9 +135,12 @@ import {
   type EngineeringTimelineEvent,
 } from "@/utils/engineering-timeline"
 import { showToast } from "@/utils/toast"
+import { toaster } from "@kobalte/core/toast"
 import { PreviewPanel, setPreviewRequest } from "@/pages/session/preview-panel"
 import "@/pages/session/session-registrations"
 import { useSignature } from "@/signature/flag"
+import { SignatureCodeEditor } from "@/signature/screens/session-tools/editor"
+import type { CodeEditorView } from "@/signature/screens/session-tools/view"
 import { panels } from "@/signature/registry/load.glob"
 import { SignaturePanelBody, SignaturePanelShortcuts, SignaturePanelStrip } from "@/signature/session/panel-host"
 import { chipClosesPanel, panelStripKind } from "@/signature/session/panel-strip"
@@ -2760,6 +2763,146 @@ export function CodespaceWorkbench(props: {
     })
   })
 
+  // Signature draws the same state with its own parts (signature/screens/session-tools). An installed agent's editor
+  // has a chat of its own and keeps the look below.
+  const signature = useSignature()
+  if (signature() && !props.externalAgent) {
+    const view: CodeEditorView = {
+      get directory() {
+        return sdk().directory
+      },
+      get sessionID() {
+        return editorSessionID()
+      },
+      get path() {
+        return selectedPath()
+      },
+      get openFiles() {
+        return openFiles()
+      },
+      get loaded() {
+        return Boolean(state()?.loaded)
+      },
+      get error() {
+        return state()?.error
+      },
+      get draft() {
+        return draft()
+      },
+      get patch() {
+        return props.diffs().find((item) => item.file === selectedPath())?.patch
+      },
+      unsaved: (path) => drafts[path] !== undefined && drafts[path] !== (file.get(path)?.content?.content ?? ""),
+      open: openFile,
+      close: closeFile,
+      update: updateDraft,
+      absolute: workspaceAbsolutePath,
+      get kinds() {
+        return props.kinds()
+      },
+      tree: {
+        state: file.tree.state,
+        children: file.tree.children,
+        expand: file.tree.expand,
+        collapse: file.tree.collapse,
+        refresh: () => void file.tree.refresh(""),
+      },
+      search: (text) =>
+        sdk()
+          // The server searches by pattern; what the user typed is plain text.
+          .client.find.text({ directory: sdk().directory, pattern: text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") })
+          .then((result) =>
+            (result.data ?? []).map((hit) => ({
+              path: workspacePath(hit.path.text),
+              line: hit.line_number,
+              text: hit.lines.text,
+            })),
+          ),
+      get problems() {
+        return problems()
+      },
+      ignoreProblem: (problem) => setIgnoredProblems(new Set([...ignoredProblems(), problemKey(problem)])),
+      follow,
+      get reveal() {
+        return editorReveal()
+      },
+      get followAgent() {
+        return followAgent()
+      },
+      setFollowAgent: settings.editor.setFollowAgent,
+      get following() {
+        return follow.following()
+      },
+      get running() {
+        return agentRunning()
+      },
+      get vectorTab() {
+        return settings.editor.aiAutocomplete()
+      },
+      setVectorTab: settings.editor.setAiAutocomplete,
+      get workspaces() {
+        return editorWorkspaces().map((workspace) => {
+          const files = [
+            ...workspace.changedFiles.filter((path) => !workspaceTouches[workspace.id]?.includes(path)),
+            ...(workspaceTouches[workspace.id] ?? []),
+          ].map(normalizedWorkspacePath)
+          const latest = files.at(-1)
+          return {
+            id: workspace.id,
+            name: workspace.name,
+            color: workspaceColor(workspace.id),
+            file: latest,
+            files,
+            running: workspaceIsRunning(workspace.status),
+            tip: `${workspace.taskPrompt}\n${workspace.lastAction}\n${workspace.gitBranch ?? workspace.isolatedPath}`,
+            watched: followedWorkspace() === workspace.id,
+            watch: () => {
+              if (!latest) return
+              if (isForeignWorkspace(workspace)) return watchWorkspace(workspace, latest)
+              openFile(latest)
+            },
+          }
+        })
+      },
+      get workspaceError() {
+        return liveWorkspaceError()
+      },
+      get copy() {
+        const copy = workspaceView()
+        return copy ? { ...copy, text: workspaceTexts[copy.key], reveal: workspaceReveal() } : undefined
+      },
+      stopWatching: stopWatchingWorkspace,
+      complete: aiComplete,
+      languageService,
+      inline: {
+        get open() {
+          return inlineEditOpen()
+        },
+        get text() {
+          return inlineEditInput()
+        },
+        get running() {
+          return inlineEditRunning()
+        },
+        get selection() {
+          return inlineEditSelection()
+        },
+        show: (selection) => {
+          setInlineEditSelection(selection)
+          setInlineEditOpen(true)
+        },
+        type: setInlineEditInput,
+        run: () => void runInlineEdit(inlineEditInput()),
+        hide: () => {
+          setInlineEditOpen(false)
+          setInlineEditSelection(undefined)
+        },
+      },
+      back: () => props.onClose(),
+    }
+    return <SignatureCodeEditor view={view} />
+  }
+
   return (
     <Portal mount={props.portalMount}>
       <div
@@ -4410,6 +4553,13 @@ export function SessionSidePanel(props: {
   // Root session → the turn last toasted; undefined when it was not known.
   const followToasts = new Map<string, string | undefined>()
   const sessionParent = (sessionID: string) => sync().session.get(sessionID)?.parentID
+  // Signature takes the offer to watch away once the editor is open.
+  let followToast: number | undefined
+  createEffect(() => {
+    if (!signature() || !codespaceOpen() || followToast === undefined) return
+    toaster.dismiss(followToast)
+    followToast = undefined
+  })
   // A toast whose turn was not known stands until the session goes idle.
   createEffect(() => {
     const page = params.id
@@ -4441,7 +4591,7 @@ export function SessionSidePanel(props: {
           return
         }
         followToasts.set(root, turn)
-        showToast({
+        followToast = showToast({
           title: `${target.agentName} is editing ${fileBasename(target.path)}`,
           description: target.path,
           actions: [{ label: "Watch", onClick: vectorspaceTab }],

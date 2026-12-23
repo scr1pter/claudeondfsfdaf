@@ -540,9 +540,30 @@ function cursorStyles(cursors: readonly Pick<MonacoAgentCursor, "color">[]) {
   cursorStyleEl.textContent = CURSOR_BASE_RULES + [...cursorRules.values()].join("")
 }
 
+/** Another look for this editor (signature/screens/session-tools/code-look.ts). Without one it draws as it always has. */
+export type MonacoLook = {
+  /** Runs once before the first editor with this look is created: defines the theme. */
+  prepare: () => void
+  theme: string
+  options: monaco.editor.IEditorOptions
+  /** Where the code starts, in px from the editor's left edge. */
+  contentLeft: number
+  /** A reveal puts the agent's line this many lines below the top. */
+  linesAbove: number
+  /** The words beside an agent's caret. */
+  label: (cursor: MonacoAgentCursor, waiting: boolean) => string
+  /** Extra classes for the line an agent's caret is on. */
+  cursorLine: monaco.editor.IModelDecorationOptions
+  /** Marks for the file on screen, painted again whenever its text is replaced. */
+  readonly decorations: monaco.editor.IModelDeltaDecoration[]
+}
+
 // Time between typed chunks: at most TYPING_MAX_STEPS of these, so a replay
 // stays well under a second.
 const TYPING_FRAME_MS = 24
+
+/** Monaco adds this to `lineDecorationsWidth` for its folding arrows. */
+const FOLDING_WIDTH = 16
 
 function prefersReducedMotion() {
   try {
@@ -575,12 +596,18 @@ export function MonacoCodeEditor(props: {
   onInlineEdit?: (selection: InlineEditSelection) => void
   /** Real compiler/language-server features supplied by the active workspace. */
   languageService?: MonacoLanguageService
+  /** Read once, when the editor is created; only its decorations are followed. */
+  look?: MonacoLook
 }) {
   const editorSettings = useSettings().editor
   let host: HTMLDivElement | undefined
   let attributionCollection: ReturnType<monaco.editor.IStandaloneCodeEditor["createDecorationsCollection"]> | undefined
   let cursorCollection: ReturnType<monaco.editor.IStandaloneCodeEditor["createDecorationsCollection"]> | undefined
   let cursorTimer: ReturnType<typeof setTimeout> | undefined
+  let lookCollection: ReturnType<monaco.editor.IStandaloneCodeEditor["createDecorationsCollection"]> | undefined
+  let lookPainted: { model: monaco.editor.ITextModel; decorations: monaco.editor.IModelDeltaDecoration[] } | undefined
+  // With a look, a tab the user comes back to is where they left it.
+  const viewStates = new Map<string, monaco.editor.ICodeEditorViewState | null>()
   let revealedToken: number | undefined
   let editor: monaco.editor.IStandaloneCodeEditor | undefined
   let applyingExternal = false
@@ -649,6 +676,8 @@ export function MonacoCodeEditor(props: {
     ensureMonacoEnvironment()
     ensureInlineProvider()
     ensureLanguageProviders()
+    const look = props.look
+    look?.prepare()
     editor = monaco.editor.create(host, {
       model: modelFor(props.path, props.value),
       theme: "vector-dark",
@@ -686,7 +715,14 @@ export function MonacoCodeEditor(props: {
       autoClosingQuotes: "always",
       autoIndent: "full",
       readOnly: Boolean(props.readOnly),
+      ...(look ? { theme: look.theme, ...look.options } : {}),
     })
+    if (look) {
+      // The width of the line numbers follows the font, so the gutter's last part takes what is left.
+      const layout = editor.getLayoutInfo()
+      editor.updateOptions({ lineDecorationsWidth: look.contentLeft - layout.lineNumbersWidth - FOLDING_WIDTH })
+      editor.onDidChangeModel(paintLook)
+    }
     // The user took the editor: land the rest of a replay at once.
     editor.onDidFocusEditorText(() => animation?.finish())
     editor.onDidChangeModelContent(() => {
@@ -821,7 +857,7 @@ export function MonacoCodeEditor(props: {
   // Honor the app's editor settings live.
   createEffect(() => {
     editor?.updateOptions({
-      wordWrap: editorSettings.wordWrap() ? "on" : "off",
+      wordWrap: props.look?.options.wordWrap ?? (editorSettings.wordWrap() ? "on" : "off"),
       lineNumbers: editorSettings.showLineNumbers() ? "on" : "off",
       renderLineHighlight: editorSettings.highlightActiveLine() ? "all" : "none",
       renderWhitespace: editorSettings.renderWhitespace() ? "all" : "selection",
@@ -839,7 +875,10 @@ export function MonacoCodeEditor(props: {
     if (current?.uri.toString() !== nextUri.toString()) {
       animation?.finish()
       applyingExternal = true
+      if (props.look && current) viewStates.set(current.uri.toString(), editor.saveViewState())
       editor.setModel(modelFor(path, value))
+      const viewState = viewStates.get(nextUri.toString())
+      if (viewState) editor.restoreViewState(viewState)
       applyingExternal = false
       syncCompletion()
       scheduleDiagnostics(0)
@@ -925,6 +964,19 @@ export function MonacoCodeEditor(props: {
     const total = model.getLineCount()
     const line = Math.min(Math.max(1, reveal.line), total)
     const endLine = Math.min(Math.max(line, reveal.endLine ?? line), total)
+    const look = untrack(() => props.look)
+    if (look) {
+      // `visible` counts from the top of the viewport; a line under its edge is not one the user can see.
+      const top = editor.getTopForLineNumber(line) - editor.getScrollTop()
+      if (top >= 0 && top < editor.getLayoutInfo().height - editor.getOption(monaco.editor.EditorOption.lineHeight))
+        return
+      const above = editor.getTopForLineNumber(Math.max(1, line - look.linesAbove)) - editor.getTopForLineNumber(1)
+      editor.setScrollTop(
+        above,
+        prefersReducedMotion() ? monaco.editor.ScrollType.Immediate : monaco.editor.ScrollType.Smooth,
+      )
+      return
+    }
     editor.revealRangeInCenterIfOutsideViewport(new monaco.Range(line, 1, endLine, 1), monaco.editor.ScrollType.Smooth)
   })
 
@@ -972,7 +1024,10 @@ export function MonacoCodeEditor(props: {
         const line = clamp(typingHere && caret ? caret.line : cursor.line)
         const column = model.getLineMaxColumn(line)
         const waiting = cursor.state === "waiting" && !typingHere
-        const label = waiting
+        const look = untrack(() => props.look)
+        const label = look
+          ? look.label(cursor, waiting)
+          : waiting
           ? `${cursor.agentName} · waiting for approval`
           : typingHere || cursor.state === "editing"
             ? `${cursor.agentName} · editing`
@@ -983,6 +1038,8 @@ export function MonacoCodeEditor(props: {
             options: {
               isWholeLine: true,
               className: `vector-agent-cursor-line vector-agent-cursor-${id}`,
+              // The caret stands on an empty range; without this Monaco leaves its label out.
+              ...(look ? { ...look.cursorLine, showIfCollapsed: true } : {}),
               after: {
                 content: label,
                 inlineClassName: `vector-agent-cursor-label vector-agent-cursor-${id}${waiting ? " vector-agent-cursor-waiting" : ""}`,
@@ -994,6 +1051,8 @@ export function MonacoCodeEditor(props: {
         const pending = cursor.pending
         if (pending && !typingHere && (cursor.state === "editing" || cursor.state === "waiting")) {
           const start = clamp(pending.start)
+          // The look already tints the caret's own line.
+          if (look && start === line && pending.end <= start) return decorations
           decorations.push({
             range: new monaco.Range(start, 1, clamp(Math.max(start, pending.end)), 1),
             options: {
@@ -1014,6 +1073,29 @@ export function MonacoCodeEditor(props: {
     )
     if (expires < Infinity) cursorTimer = setTimeout(paintCursors, expires)
   }
+
+  // The look's marks. Replacing the text drags every decoration to its end, so they are set again after that; while
+  // the user types they move with the text instead.
+  const paintLook = () => {
+    const look = untrack(() => props.look)
+    const model = editor?.getModel()
+    if (!editor || !look || !model) return
+    const path = untrack(() => props.path)
+    // The path can change before its text does: the marks wait for the model they belong to.
+    if (model.uri.toString() !== monaco.Uri.file(path || "untitled.txt").toString()) return
+    const decorations = untrack(() => look.decorations)
+    if (lookPainted?.model === model && lookPainted.decorations === decorations && editor.hasTextFocus()) return
+    lookPainted = { model, decorations }
+    lookCollection ??= editor.createDecorationsCollection()
+    lookCollection.set(decorations)
+  }
+
+  createEffect(() => {
+    props.look?.decorations
+    props.path
+    props.value
+    paintLook()
+  })
 
   createEffect(() => {
     cursorList()
