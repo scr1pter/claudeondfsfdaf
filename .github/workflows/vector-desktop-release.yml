@@ -27,7 +27,8 @@ on:
         type: boolean
 
 concurrency:
-  group: vector-desktop-release-publisher
+  # A practice run queues apart, so it never holds up or replaces a release waiting to publish.
+  group: ${{ inputs.dry_run && 'vector-desktop-release-preview' || 'vector-desktop-release-publisher' }}
   cancel-in-progress: false
 
 permissions:

@@ -154,7 +154,10 @@ const isComputerMention = Schema.is(Computer.MentionMarker)
 
 // Sent only with a message that carries the Hands marker while the tool is offered. Without it a model reads the
 // general preference for other tools and may answer with a shell command. It grants nothing.
-const COMPUTER_REQUESTED = `The user asked for this to be done on their computer with ${Hands.NAME}: do it with the computer tool, even where another tool could. Start by looking at the screen. This is not permission: every app, risky action and question asks as before, and a denial stands.`
+// Tagged as computer policy so that a fork, which has no computer tool, leaves it out (session/fork.ts).
+const COMPUTER_REQUESTED = `<computer_policy>
+The user asked for this to be done on their computer with ${Hands.NAME}: do it with the computer tool, even where another tool could. Start by looking at the screen. This is not permission: every app, risky action and question asks as before, and a denial stands.
+</computer_policy>`
 const MAX_MCP_RESOURCE_BLOB_BYTES = 10 * 1024 * 1024
 // Sessions whose instruction files are kept between requests; an evicted session reads its files again.
 const MAX_INSTRUCTION_SNAPSHOTS = 256

@@ -1746,6 +1746,8 @@ computerPrompts.instance(
       Effect.gen(function* () {
         const body = yield* firstRequestBody({ computerMention: true, captureComputer: true })
         expect(body).toContain(asked)
+        // Marked as computer policy, which a fork leaves out along with the tool.
+        expect(body).toContain(`<computer_policy>\\n${asked}`)
         expect(body).toContain("Start by looking at the screen")
         expect(body).toContain("This is not permission")
         expect(body).toContain("asks as before")

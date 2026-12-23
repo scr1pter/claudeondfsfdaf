@@ -5,6 +5,7 @@ import { PermissionV1 } from "@vectordevai/core/v1/permission"
 import { Image } from "@/image/image"
 import { ComputerSession } from "@/computer/session"
 import { ComputerNativeActions } from "@/computer/native-actions"
+import { ComputerKeys } from "@vectordevai/core/computer/keys"
 import { SessionV1 } from "@vectordevai/core/v1/session"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Context, Scope, Schema, Semaphore } from "effect"
 import * as Stream from "effect/Stream"
@@ -61,6 +62,8 @@ const COMPUTER_OBSERVATIONS = new Set([
   "list_apps",
 ])
 
+const MOVES = new Set(["tab", "arrowup", "arrowdown", "arrowleft", "arrowright", "home", "end", "pageup", "pagedown"])
+
 // Screenshot labels, capture IDs and encoded pixels change even when the desktop does not. Both loop guards
 // compare the action's actual target and perceptual frame hash instead. Observations always count as new work.
 function computerSignature(
@@ -88,10 +91,13 @@ function computerSignature(
   const reading = !frame && typeof metadata.reading === "string" ? metadata.reading : ""
   // Every read numbers the controls anew, so the tool also says what each ref named.
   const refs: unknown[] = reading && Array.isArray(metadata.refs) ? metadata.refs : []
-  const observes = (action: Record<string, unknown>) =>
-    COMPUTER_OBSERVATIONS.has(String(action.action)) ||
-    // Page keys are how such a model scrolls, and scrolling is never a repeat.
-    (!!reading && action.action === "key" && /^page_?(up|down)$/i.test(String(action.keys)))
+  const observes = (action: Record<string, unknown>) => {
+    if (COMPUTER_OBSERVATIONS.has(String(action.action))) return true
+    if (!reading || action.action !== "key") return false
+    // Page keys are how such a model scrolls, and moving around a list or canvas can leave its text as it was.
+    const pressed = ComputerKeys.resolve(String(action.keys).split("+"))
+    return !!pressed && MOVES.has(pressed.key) && pressed.modifiers.every((modifier) => modifier === "shift")
+  }
   const seen = frame || reading
   const repeat = actions.length > 0 && !actions.every(observes) && seen.length > 0
   const target = isRecord(metadata.target) ? metadata.target : undefined

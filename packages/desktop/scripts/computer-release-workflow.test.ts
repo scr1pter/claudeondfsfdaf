@@ -183,6 +183,10 @@ test("a practice run from an accepted branch can never publish", () => {
   for (const line of source.split("\n").filter((line) => line.includes("secrets.")))
     expect(line).toContain("!inputs.dry_run && secrets.")
   expect(source).not.toContain("secrets: inherit")
+  // Nor may it hold up, or push out of the queue, a release that is waiting to publish.
+  const group = String(record(release.concurrency).group)
+  expect(expression(group, true)).toBe("vector-desktop-release-preview")
+  expect(expression(group, false)).toBe("vector-desktop-release-publisher")
 })
 
 test("preview jobs cannot consume production secrets or reach the protected publishing job", () => {

@@ -462,6 +462,11 @@ for (const [name, call, asks] of [
   ["a changed text reading", (index: number) => ({ ...unseen, reading: `${index}` }), false],
   // Page keys are how a model without pictures scrolls, and scrolling is never counted as a repeat.
   ["Page Down", () => ({ ...unseen, action: "key", keys: "pagedown", reading: "same" }), false],
+  // Moving around a list or a canvas can leave the text as it was.
+  ["Page Down written short", () => ({ ...unseen, action: "key", keys: "pgdn", reading: "same" }), false],
+  ["Tab", () => ({ ...unseen, action: "key", keys: "shift+tab", reading: "same" }), false],
+  ["an arrow key", () => ({ ...unseen, action: "key", keys: "Down", reading: "same" }), false],
+  ["a shortcut on an arrow", () => ({ ...unseen, action: "key", keys: "cmd+down", reading: "same" }), true],
   ["another key", () => ({ ...unseen, action: "key", keys: "return", reading: "same" }), true],
 ] as const) {
   it.instance(`three calls with ${name} ${asks ? "trip" : "do not trip"} the loop guards without a picture`, () =>

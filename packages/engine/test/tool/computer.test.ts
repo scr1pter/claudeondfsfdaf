@@ -3186,6 +3186,75 @@ toolTests.instance("the text read back stays short, and its digest ignores the n
   ),
 )
 
+toolTests.instance("a batch is read back once, after its last step that uses a ref", () =>
+  toolCase(({ execute, bridge }) =>
+    Effect.gen(function* () {
+      yield* execute({ action: "read_ui", app: "Notes" }, unseeing)
+      const reads = () => bridge.commands().filter((command) => command === "readUi").length
+      const before = reads()
+      const result = yield* execute(
+        {
+          action: "wait",
+          actions: [{ action: "click", ref: "ui_1" }, { action: "screenshot" }, { action: "click", ref: "ui_1" }],
+        },
+        unseeing,
+      )
+      expect(result.metadata.code).toBeUndefined()
+      // A read retires every earlier ref, so none happens while a later step still holds one.
+      expect(reads() - before).toBe(1)
+      expect(result.output).toContain("Earlier refs no longer work")
+    }),
+  ),
+)
+
+toolTests.instance("the reading is of the app that was asked for, not of whatever the user has in front", () =>
+  toolCase(({ desktop, execute }) =>
+    Effect.gen(function* () {
+      yield* execute({ action: "read_ui", app: "Notes" }, unseeing)
+      const read: unknown[] = []
+      desktop.handle = async (call) => {
+        if (call.body.command === "readUi") read.push(call.body)
+        if (call.body.command !== "inspect") return undefined
+        return {
+          ...desktop.inspect,
+          app: { ...desktop.identity, name: "Sheets", bundleId: "com.example.sheets" },
+          category: desktop.category,
+        }
+      }
+      const result = yield* execute({ action: "screenshot", app: "Notes" }, unseeing)
+      expect(result.metadata.code).toBeUndefined()
+      expect(read).toHaveLength(1)
+      expect(read[0]).toMatchObject({ app: { key: appKey } })
+      expect((read[0] as { window?: string }).window).toBeUndefined()
+    }),
+  ),
+)
+
+toolTests.instance("moving the focus counts as a change in the text read back", () =>
+  toolCase(({ desktop, execute }) =>
+    Effect.gen(function* () {
+      yield* execute({ action: "read_ui", app: "Notes" }, unseeing)
+      const first = yield* execute({ action: "key", keys: "tab" }, unseeing)
+      desktop.inspect = { ...desktop.inspect, element: { ...desktop.inspect.element!, label: "The next field" } }
+      const second = yield* execute({ action: "key", keys: "tab" }, unseeing)
+      expect(first.metadata.reading).toBeDefined()
+      expect(second.metadata.reading).not.toBe(first.metadata.reading)
+    }),
+  ),
+)
+
+toolTests.instance("a Stop that arrives while the window is read back is reported as a stop", () =>
+  toolCase(({ desktop, execute }) =>
+    Effect.gen(function* () {
+      yield* execute({ action: "read_ui", app: "Notes" }, unseeing)
+      desktop.handle = async (call) =>
+        call.body.command === "readUi" ? { ok: false, code: "stopped", error: "The user stopped." } : undefined
+      const result = yield* execute({ action: "click", ref: "ui_1" }, unseeing)
+      expect(result.metadata.code).toBe("stopped")
+    }),
+  ),
+)
+
 toolTests.instance("looking never reads an app the user has not allowed, and asks nothing", () =>
   toolCase(({ desktop, execute, bridge }) =>
     Effect.gen(function* () {
