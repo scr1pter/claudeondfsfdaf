@@ -64,19 +64,21 @@ export type Control = Key & {
   layer?: string
   /** Has no role and no pointing hand: it listens for clicks, but nothing says that it is a control. */
   vague: boolean
+  /** What sort of thing it is in the code, to tell the menus of twenty equal rows from two different menus. */
+  kind: string
   /** What around it, short of the page itself, listens for clicks or keys too: those places, or empty. */
   around: string
 }
 
 /** What brings a control up before it can be used. */
-export type Step = { do: "click"; key: Key } | { do: "hover"; key: Key } | { do: "scroll"; path: string; top: number } | { do: "escape"; key: Key }
+export type Step = { do: "click"; key: Key } | { do: "hover"; key: Key } | { do: "scroll"; path: string; top: number } | { do: "rest"; path: string; key: Key } | { do: "escape"; key: Key }
 
 export type Listed = Control & { steps: Step[] }
 
 export type Effect = {
   kind:
     | "dom" | "state" | "look" | "value" | "focus" | "route" | "request" | "bridge" | "copy" | "open" | "file" | "download"
-    | "dialog" | "refetch" | "redraw" | "scroll" | "play" | "layer" | "layer-closed" | "save" | "log" | "self-text" | "self-state" | "self-expanded"
+    | "dialog" | "refetch" | "redraw" | "near" | "native" | "scroll" | "play" | "layer" | "layer-closed" | "save" | "log" | "self-text" | "self-state" | "self-expanded"
   /** The same change has the same signature in every run, so runs can be compared. */
   sig: string
   /** Where on the page it happened, whatever the new text is: a clock changes the same place to other words. */
@@ -86,10 +88,14 @@ export type Effect = {
   alarm?: boolean
 }
 
-/** What a page does by itself (known by its place), and what closing a control's own menu does (known exactly). */
-export type Known = { noise: Effect[]; closing: Effect[] }
+/**
+ * What a page does by itself (known by its place), and what is known exactly: what it does at any click or key
+ * (`closing` holds what closing the control's own menu does). `startup` are the requests it sends while it loads.
+ */
+export type Known = { noise: Effect[]; closing: Effect[]; anywhere?: Effect[]; startup?: string[] }
 const isKnown = (effect: Effect, known: Known) =>
-  known.noise.some((item) => item.place === effect.place) || (effect.kind !== "layer-closed" && known.closing.some((item) => item.sig === effect.sig))
+  known.noise.some((item) => item.place === effect.place) ||
+  (effect.kind !== "layer-closed" && [...known.closing, ...(known.anywhere ?? [])].some((item) => item.sig === effect.sig))
 
 export type Verdict = { verdict: "works" | "dead" | "unsure"; why: string }
 
@@ -111,7 +117,12 @@ type Probe = {
   areas(): string[]
   frames(): number
   open(): boolean
+  hidden(): { path: string; host: string; control: Key; at: { x: number; y: number } }[]
+  restAt(path: string): { x: number; y: number } | null
+  focusAt(path: string): boolean
+  inert(): { x: number; y: number }
   find(key: Key): Found | null
+  there(key: Key): Found | null
   spot(index: number): Spot
   scrollers(): { path: string; top: number; height: number; view: number }[]
   scrollTo(path: string, top: number): boolean
@@ -280,8 +291,10 @@ export function pageProbe() {
     }
     if (element instanceof HTMLElement && element.isContentEditable && !element.parentElement?.isContentEditable) return "textbox"
     if ([document.documentElement, document.body].includes(element as HTMLElement) || element.matches(LAYER)) return ""
-    if (!hears(element, CLICKS)) return ""
-    return resizes() ? "separator" : "clickable"
+    if (hears(element, CLICKS)) return resizes() ? "separator" : "clickable"
+    // No handler of its own, but the pointing hand starts here: a handler further out may be meant for it.
+    const parent = element.parentElement
+    return parent && element.localName !== "label" && getComputedStyle(element).cursor === "pointer" && getComputedStyle(parent).cursor !== "pointer" ? "clickable" : ""
   }
 
   /** A native input is often a hidden box under drawn parts. This is the part a person clicks. */
@@ -324,6 +337,18 @@ export function pageProbe() {
       }
       box = next
     }
+    // A page that scrolls itself: below the window is out of view too. What lies left of or above it never comes.
+    if (!fixed && !cut) {
+      const right = Math.max(document.documentElement.scrollWidth - scrollX, innerWidth)
+      const bottom = Math.max(document.documentElement.scrollHeight - scrollY, innerHeight)
+      if (box.right + scrollX <= 0 || box.bottom + scrollY <= 0 || box.left >= right || box.top >= bottom) gone = true
+      else if (box.top >= innerHeight || box.left >= innerWidth || box.bottom <= 0 || box.right <= 0) {
+        cut = true
+        const x = Math.min(Math.max(box.left, 0), innerWidth - 2)
+        const y = Math.min(Math.max(box.top, 0), innerHeight - 2)
+        box = { left: x, top: y, right: x + 2, bottom: y + 2 }
+      }
+    }
     return { rect: { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top }, cut, gone }
   }
   const layerOf = (element: Element) => [element, ...ancestors(element)].find((item) => item !== element && item.matches(LAYER))
@@ -344,8 +369,13 @@ export function pageProbe() {
       if (item.role !== "clickable") return true
       if (parts.has(item.element) || item.element.localName === "label") return false
       // A handler inside a control (its icon) is that control's.
-      if (ancestors(item.element).some((outer) => real.some((other) => other.element === outer))) return false
       const box = item.element.getBoundingClientRect()
+      const around = real.find((other) => other.element !== item.element && holds(other.element, item.element))
+      if (around) {
+        // Unless it is a small part with words or a name of its own, such as the cross of a tab.
+        const outer = around.surface.getBoundingClientRect()
+        return hears(item.element, CLICKS) && box.width * box.height < 0.4 * outer.width * outer.height && !!nameOf(item.element) && nameOf(item.element) !== nameOf(around.element)
+      }
       const holdsControls = real.some((other) => other.element !== item.element && holds(item.element, other.element))
       const ownText = (node: Node): boolean =>
         Array.from(node.childNodes).some((child) =>
@@ -384,6 +414,7 @@ export function pageProbe() {
           chosen: (checked === "true" && /radio/.test(item.role)) || selected === "true" || pressed === "true" || (!!current && current !== "false"),
           rect: box.rect,
           scrolled: box.cut,
+          kind: attr("data-component") ?? attr("data-vxs-part") ?? element.getAttribute("class") ?? "",
           vague: item.role === "clickable" && getComputedStyle(element).cursor !== "pointer",
           layer: layerOf(element) ? pathOf(layerOf(element)!) : undefined,
           around: ancestors(element).filter((near) => near !== document.body && near !== document.documentElement && !near.matches(LAYER) && hears(near, [...CLICKS, ...KEYS])).map(pathOf).join("|"),
@@ -433,8 +464,10 @@ export function pageProbe() {
     layers: Element[]
     scroll: Map<Element, { top: number; left: number }>
     before: Control[]
+    elements: Element[]
     known: WeakSet<Element>
-    sight: { pieces: Map<string, number>; looks: Map<Element, string> }
+    sight: ReturnType<typeof look>
+    pictures: string
     crashed: boolean
   }
   let log: Effect[] = []
@@ -485,7 +518,21 @@ export function pageProbe() {
   }
   hook(typeof Clipboard === "undefined" ? undefined : Clipboard.prototype, "writeText", "copy", () => "copies text", () => Promise.resolve())
   hook(typeof Clipboard === "undefined" ? undefined : Clipboard.prototype, "write", "copy", () => "copies", () => Promise.resolve())
-  hook(document, "execCommand", "copy", (input) => `runs the ${String(input[0])} command`)
+  const command = typeof document.execCommand === "function" ? document.execCommand.bind(document) : undefined
+  if (command)
+    document.execCommand = (name: string, ...rest: [boolean?, string?]) => {
+      // The clipboard belongs to the whole machine: parallel pages must not share it.
+      if (!/^(copy|cut)$/i.test(name)) return command(name, ...rest)
+      note("copy", "copies text")
+      return true
+    }
+  if (typeof Notification !== "undefined")
+    window.Notification = new Proxy(Notification, {
+      construct: (_, input: unknown[]) => {
+        note("open", `notifies "${String(input[0])}"`)
+        return new EventTarget()
+      },
+    })
   hook(window, "open", "open", (input) => `opens ${String(input[0])}`, () => null)
   hook(window, "print", "open", () => "prints", () => undefined)
   hook(typeof Navigator === "undefined" ? undefined : Navigator.prototype, "share", "open", () => "shares", () => Promise.resolve())
@@ -528,11 +575,13 @@ export function pageProbe() {
     return out
   }
   const textOf = (element: Element) => (roleOf(element) === "textbox" ? "" : clean(element instanceof HTMLElement ? element.innerText : element.textContent))
+  const picturesOf = (element: Element) => all(element).filter((item) => item.localName === "svg" || item.localName === "img").map((item) => item.outerHTML.replace(/ (id|style|class)="[^"]*"/g, "")).join()
   const valuesOf = () => new Map(all().filter((item) => ["input", "textarea", "select"].includes(item.localName)).map((item) => [item, `${(item as HTMLInputElement).value}|${(item as HTMLInputElement).checked}`] as const))
   const scrollsOf = () => new Map(all().filter((item) => item.scrollHeight > item.clientHeight + 1 || item.scrollWidth > item.clientWidth + 1).map((item) => [item, { top: item.scrollTop, left: item.scrollLeft }] as const))
   /** The pieces of an element that a person can tell apart, its text aside. */
   const pieceOf = (element: Element): string[] => {
-    if (["svg", "img", "canvas", "video", "iframe"].includes(element.localName)) return [`picture ${element.outerHTML.replace(/ (id|style|class)="[^"]*"/g, "").slice(0, 400)}`]
+    if (element instanceof HTMLCanvasElement) return ["picture canvas"]
+    if (["svg", "img", "video", "iframe"].includes(element.localName)) return [`picture ${element.outerHTML.replace(/ (id|style|class)="[^"]*"/g, "").slice(0, 400)}`]
     if (element.closest("svg")) return []
     const role = roleOf(element)
     const states = ["role", "aria-label", "aria-pressed", "aria-checked", "aria-expanded", "aria-selected", "aria-current", "disabled"].map((name) => element.getAttribute(name) ?? "").join(",")
@@ -541,20 +590,33 @@ export function pageProbe() {
     const box = element.getBoundingClientRect()
     return [`box ${Math.round(box.width / 4)} ${Math.round(box.height / 4)}`]
   }
+  const drawing = (canvas: HTMLCanvasElement) => {
+    try {
+      return canvas.toDataURL()
+    } catch {
+      return "unreadable"
+    }
+  }
   /** Everything drawn: its pieces, counted, and how each element looks. Tooltips are left out. */
   const look = () => {
     const pieces = new Map<string, number>()
     const looks = new Map<Element, string>()
-    const count = (piece: string) => pieces.set(piece, (pieces.get(piece) ?? 0) + 1)
+    const order: string[] = []
+    const drawings = new Map<Element, string>()
+    const count = (piece: string) => {
+      pieces.set(piece, (pieces.get(piece) ?? 0) + 1)
+      order.push(piece)
+    }
     for (const element of all(document.body)) {
       if (!drawn(element) || element.closest(TOOLTIP)) continue
       for (const piece of pieceOf(element)) count(piece)
+      if (element instanceof HTMLCanvasElement) drawings.set(element, drawing(element))
       for (const node of Array.from(element.childNodes)) if (node.nodeType === Node.TEXT_NODE && clean(node.textContent)) count(`text ${clean(node.textContent)}`)
       const style = getComputedStyle(element)
       const box = element.getBoundingClientRect()
-      looks.set(element, [Math.round(box.width), Math.round(box.height), style.color, style.backgroundColor, style.backgroundImage, style.borderTopColor, style.borderTopWidth, style.opacity, style.boxShadow, style.fontWeight, style.fontSize, style.transform, style.filter, style.textDecorationLine].join(" "))
+      looks.set(element, [element instanceof HTMLElement ? `${element.offsetLeft},${element.offsetTop}` : "", Math.round(box.width), Math.round(box.height), style.color, style.backgroundColor, style.backgroundImage, style.borderTopColor, style.borderTopWidth, style.opacity, style.boxShadow, style.fontWeight, style.fontSize, style.transform, style.filter, style.textDecorationLine].join(" "))
     }
-    return { pieces, looks }
+    return { pieces, looks, order, drawings }
   }
   const crashed = () => !!document.querySelector("vite-error-overlay, [data-tauri-drag-region].h-screen.w-screen h1")
 
@@ -577,8 +639,10 @@ export function pageProbe() {
       layers: layers(),
       scroll: scrollsOf(),
       before,
+      elements: items.map((other) => other.element),
       known,
       sight: look(),
+      pictures: item ? picturesOf(item.element) : "",
       crashed: crashed(),
     }
   }
@@ -588,12 +652,15 @@ export function pageProbe() {
   const read = (last: boolean): ProbeRun => {
     const was = armed!
     const kept = log
+    // Listing again gives new numbers; the caller goes on using those it has.
+    const numbered = items
     log = [...kept]
     records.push(...observer.takeRecords())
     const element = was.element
+    const inOwn = (node: Node) => !!element && (holds(element, node) || (!!was.surface && holds(was.surface, node)))
     const own = (node: Node) => {
       if (!element) return false
-      if (holds(element, node) || (was.surface && holds(was.surface, node))) return true
+      if (inOwn(node)) return true
       // A wrapper that is the control's own size and holds nothing else is part of its look.
       if (!(node instanceof Element) || !holds(node, element)) return false
       const a = node.getBoundingClientRect()
@@ -640,20 +707,20 @@ export function pageProbe() {
     const refusal = (node: Node) => {
       const live = '[role="alert"],[role="status"],[aria-live],[data-component*="toast"],[data-sonner-toaster]'
       const near = node instanceof Element ? node : node.parentElement
-      return !!near && (!!near.closest(live) || !!near.querySelector(live)) && /\b(error|failed|couldn.t|could not|can.t|cannot|unable|went wrong|not available|try again|not found|first)\b/i.test(words(near))
+      return (!!near && (!!near.closest(live) || !!near.querySelector(live)) && /\b(error|failed|couldn.t|could not|can.t|cannot|unable|went wrong|not available|try again|not found|unavailable|no \w+ found|first)\b/i.test(words(near))) || (!!near && words(near).length < 120 && /\b(coming soon|not (yet )?(implemented|supported|available|ready)|nothing happens yet)\b/i.test(words(near)))
     }
     const tag = (node: Node) => (node instanceof Element ? node.localName : "text")
     for (const [node, target] of added) {
-      if (!node.isConnected || skip(node) || inTooltip(target) || own(target) || !visible(node)) continue
+      if (!node.isConnected || skip(node) || inTooltip(target) || inOwn(target) || !visible(node)) continue
       if (Array.from(added.keys()).some((other) => other !== node && other.contains(node))) continue
       if (!seen(node, true)) {
         note("redraw", "draws the same thing again")
         continue
       }
-      note("dom", `shows ${words(node) ? `"${words(node)}"` : `a new ${tag(node)}`}`, `add ${pathOf(target as Element)} ${tag(node)} ${words(node)}`, pathOf(target as Element), refusal(node))
+      note("dom", `shows ${words(node) ? `"${words(node)}"` : `a new ${tag(node)}`}`, `add ${pathOf(target as Element)} ${tag(node)} ${words(node)}`, `${pathOf(target as Element)}${target === document.body && node instanceof Element ? ` ${node.localName} ${words(node)}` : ""}`, refusal(node))
     }
     for (const [node, target] of removed) {
-      if (!target.isConnected || skip(node) || inTooltip(target) || own(target)) continue
+      if (!target.isConnected || skip(node) || inTooltip(target) || inOwn(target)) continue
       if (node instanceof Element && !clean(node.textContent) && !node.querySelector("svg,img,button,input") && !["svg", "img", "button", "input"].includes(node.localName)) continue
       // Closing the menu the control sits in is `layer-closed`, below.
       if (element && was.layers.some((layer) => holds(layer, element) && holds(node, layer))) continue
@@ -661,7 +728,7 @@ export function pageProbe() {
       note("dom", `takes away ${words(node) ? `"${words(node)}"` : `a ${tag(node)}`}`, `remove ${target instanceof Element ? pathOf(target) : ""} ${tag(node)} ${words(node)}`, target instanceof Element ? pathOf(target) : "")
     }
     for (const [node, before] of texts) {
-      if (!node.isConnected || clean(before) === clean(node.textContent) || inTooltip(node) || own(node) || !visible(node)) continue
+      if (!node.isConnected || clean(before) === clean(node.textContent) || inTooltip(node) || inOwn(node) || !visible(node)) continue
       note("dom", `changes "${clean(before).slice(0, 40)}" to "${words(node)}"`, `text ${node.parentElement ? pathOf(node.parentElement) : ""} ${words(node)}`, node.parentElement ? pathOf(node.parentElement) : "")
     }
     for (const item of attributes) {
@@ -674,13 +741,38 @@ export function pageProbe() {
       const looks = item.name === "class" || item.name === "style" || item.name.startsWith("data-")
       // A class or style that makes nothing look different is no change.
       if (looks && ![...restyled, ...hid].some((other) => holds(item.target, other) && !own(other) && !inTooltip(other))) continue
+      // The box around the control looks different and nothing else does: that is still the control's look.
+      if (looks && element && holds(item.target, element) && ![document.documentElement, document.body].includes(item.target as HTMLElement) && ![...restyled, ...hid].some((other) => !holds(other, element) && !own(other))) {
+        note("near", `${describe(item.target)}, around it, looks different`.slice(0, 160), pathOf(item.target))
+        continue
+      }
+      // The other tabs letting go of the choice belongs to choosing this one.
+      const group = element && ["tab", "radio", "option", "menuitemradio"].includes(roleOf(element)) ? (element.closest(COMPOSITE) ?? element.parentElement) : null
+      if (group && holds(group, item.target) && (looks || /^aria-(selected|checked|pressed|current)$/.test(item.name)) && ["tab", "radio", "option", "menuitemradio"].includes(roleOf(item.target))) {
+        note("self-state", "the choice moves to it", "choice")
+        continue
+      }
       note(looks ? "look" : "state", `${describe(item.target)}: ${item.name} ${item.before ?? "none"} to ${now ?? "none"}`.slice(0, 200), `${item.name} ${pathOf(item.target)} ${looks ? "" : now}`, `${item.name} ${pathOf(item.target)}`)
     }
+    // Styles can change with no element touched (a rewritten style sheet), and a picture can be painted over.
+    if (restyled.length && !log.some((item) => ["dom", "look", "state", "layer", "near", "redraw"].includes(item.kind))) {
+      const other = restyled.find((item) => !own(item) && !inTooltip(item) && !(element && holds(item, element)))
+      if (other) note("look", `${describe(other)} looks different`, `restyled ${pathOf(other)}`)
+    }
+    for (const [canvas, before] of was.sight.drawings) if (canvas.isConnected && !inOwn(canvas) && sight.drawings.has(canvas) && sight.drawings.get(canvas) !== before) note("dom", `paints ${describe(canvas)}`, `canvas ${pathOf(canvas)}`)
+    // The same pieces in another order, by moving what was there.
+    const steady = (order: string[]) => order.filter((piece) => !differs.has(piece)).join("\n")
+    const moved = records.some((record) => record.type === "childList" && !inTooltip(record.target) && !inOwn(record.target) && Array.from(record.addedNodes).some((node) => node instanceof Element && was.sight.looks.has(node)))
+    if (moved && !log.some((item) => item.kind === "redraw") && steady(sight.order) !== steady(was.sight.order)) note("dom", "puts things in another order", "order")
     for (const [field, before] of was.values)
       if (field !== element && field.isConnected && `${(field as HTMLInputElement).value}|${(field as HTMLInputElement).checked}` !== before) note("value", `changes ${describe(field)}`, pathOf(field))
     if (element) {
       if (element.isConnected && textOf(element) !== was.text && textOf(element)) note("self-text", `its text "${was.text.slice(0, 60)}" becomes "${textOf(element).slice(0, 60)}"`, "text")
+      if (element.isConnected && picturesOf(element) !== was.pictures) note("near", "its icon changes", "icon")
+      const details = element.localName === "summary" ? (element.parentElement as HTMLDetailsElement) : null
       const now = stateOf(element)
+      const filled = !!details && Array.from(details.childNodes).some((node) => node !== element && !skip(node))
+      if (details && filled && now.get("expanded") !== was.state.get("expanded")) note("native", details.open ? "opens its details" : "closes its details")
       for (const [name, before] of was.state) {
         const after = now.get(name) ?? ""
         if (!element.isConnected || after === before) continue
@@ -702,14 +794,20 @@ export function pageProbe() {
     const now = collect()
     const count = new Map<string, number>()
     const label = (control: Control) => `${control.role}|${control.name}`
-    for (const control of was.before) count.set(label(control), (count.get(label(control)) ?? 0) + 1)
+    // Only what is still there counts as old. When most of the page was drawn again, its names must do.
+    const stays = was.before.filter((_, index) => was.elements[index]!.isConnected && was.sight.looks.has(was.elements[index]!) && drawn(was.elements[index]!))
+    const redrawn = stays.length < was.before.length / 2
+    for (const control of redrawn ? was.before : stays) count.set(label(control), (count.get(label(control)) ?? 0) + 1)
     // New controls: more of a role and name than before. Of equal ones, those in a menu or dialog are the new ones.
     const order = now.map((control, index) => ({ control, index, fresh: !was.known.has(items[index]!.element) })).sort((a, b) => Number(!!a.control.layer) - Number(!!b.control.layer) || Number(a.fresh) - Number(b.fresh) || a.index - b.index)
     const opened = order
       .filter((item) => {
         const left = count.get(label(item.control)) ?? 0
         if (left > 0) count.set(label(item.control), left - 1)
-        return left <= 0 && item.fresh
+        // "Mode: Plan" where "Mode: Manual" was is the same button telling the new choice.
+        const [title, rest] = item.control.name.split(": ")
+        const renamed = !!rest && was.before.some((other) => other.path === item.control.path && other.role === item.control.role && other.name.startsWith(`${title}: `))
+        return left <= 0 && item.fresh && !renamed
       })
       .sort((a, b) => a.index - b.index)
       .map((item) => item.control)
@@ -717,6 +815,7 @@ export function pageProbe() {
     const broke = !was.crashed && crashed()
     if (last) armed = undefined
     else log = kept
+    items = numbered
     return { effects, opened, crashed: broke }
   }
 
@@ -725,6 +824,50 @@ export function pageProbe() {
     areas: () => quietAreas,
     frames: () => all().filter((item) => ["iframe", "webview"].includes(item.localName) && drawn(item)).length,
     open: () => layers().length > 0,
+    hidden: () => {
+      const listed = new Set(collect().map((control) => control.path))
+      return all().flatMap((element) => {
+        const role = roleOf(element)
+        if (!role || role === "separator" || drawn(element) || listed.has(pathOf(element)) || element.closest(TOOLTIP) || (element instanceof HTMLInputElement && element.type !== "text")) return []
+        const host = ancestors(element).find((near) => near !== document.body && near !== document.documentElement && drawn(near))
+        if (!host) return []
+        const box = clip(host)
+        if (box.gone) return []
+        return [{ path: pathOf(element), host: pathOf(host), control: { path: pathOf(element), role, name: nameOf(element) || clean(element.textContent) }, at: { x: box.rect.x + box.rect.width / 2, y: box.rect.y + box.rect.height / 2 } }]
+      })
+    },
+    restAt: (path) => {
+      const host = all().find((item) => pathOf(item) === path)
+      if (!host) return null
+      host.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" })
+      const box = clip(host).rect
+      for (const part of [0.5, 0.2, 0.8, 0.05, 0.95]) {
+        const point = { x: box.x + box.width * part, y: box.y + box.height / 2 }
+        const hit = deepFromPoint(point.x, point.y)
+        if (hit && holds(host, hit)) return point
+      }
+      return null
+    },
+    focusAt: (path) => {
+      const element = all().find((item) => pathOf(item) === path)
+      if (!(element instanceof HTMLElement)) return false
+      element.focus()
+      return active() === element
+    },
+    inert: () => {
+      // Something to click that means nothing. It is put where nothing else is.
+      const element = document.createElement("button")
+      element.type = "button"
+      element.textContent = "-"
+      element.setAttribute("style", "position:fixed;left:0;top:0;width:12px;height:12px;z-index:2147483647")
+      document.body.append(element)
+      element.focus()
+      return { x: 6, y: 6 }
+    },
+    there: (key) => {
+      const index = collect().findIndex((control) => control.path === key.path && control.role === key.role)
+      return index < 0 ? null : { index, control: items[index]!.control }
+    },
     find: (key) => {
       const controls = collect()
       const same = controls.map((control, index) => ({ control, index })).filter((item) => item.control.role === key.role && item.control.name === key.name)
@@ -736,7 +879,9 @@ export function pageProbe() {
         const at = a.findIndex((part, index) => part !== b[index])
         return at < 0 ? a.length : at
       }
-      const best = same.map((item) => ({ ...item, shared: shared(item.control.path) })).sort((a, b) => b.shared - a.shared)
+      // The menus at the end of the page move by a place or two; the kinds of boxes around a control do not change.
+      const shape = (path: string) => path.replace(/:\d+/g, "")
+      const best = same.filter((item) => shape(item.control.path) === shape(key.path)).map((item) => ({ ...item, shared: shared(item.control.path) })).sort((a, b) => b.shared - a.shared)
       return best[0] && (best.length === 1 || best[0].shared > best[1]!.shared) ? { index: best[0].index, control: best[0].control } : null
     },
     spot: (index) => {
@@ -764,7 +909,7 @@ export function pageProbe() {
     },
     scrollers: () =>
       all()
-        .filter((item) => item.scrollHeight > item.clientHeight + 40 && item.clientHeight > 60 && /auto|scroll/.test(getComputedStyle(item).overflowY) && drawn(item))
+        .filter((item) => item.scrollHeight > item.clientHeight + 20 && item.clientHeight > 20 && (/auto|scroll/.test(getComputedStyle(item).overflowY) || item === document.scrollingElement) && drawn(item))
         .map((item) => ({ path: pathOf(item), top: item.scrollTop, height: item.scrollHeight, view: item.clientHeight })),
     scrollTo: (path, top) => {
       const area = all().find((item) => pathOf(item) === path)
@@ -813,6 +958,12 @@ export function pageProbe() {
     enter: (index) => {
       const group = items[index]!.element.parentElement?.closest(COMPOSITE)
       const stop = group && [group, ...Array.from(group.querySelectorAll("*"))].find((item) => item instanceof HTMLElement && item.tabIndex >= 0 && drawn(item))
+      // The list may be led from outside: a search field that points at one row after another.
+      const leader = group?.id ? all().find((item) => [item.getAttribute("aria-controls"), item.getAttribute("aria-owns")].some((ids) => ids?.split(/\s+/).includes(group.id)) && item instanceof HTMLElement && item.tabIndex >= 0 && roleOf(item) !== "button") : undefined
+      if (leader instanceof HTMLElement) {
+        leader.focus()
+        return active() === leader
+      }
       if (!(stop instanceof HTMLElement)) return false
       stop.focus()
       return active() === stop
@@ -823,7 +974,7 @@ export function pageProbe() {
       const swap = (element: Element) => {
         const copy = element.cloneNode(true) as Element
         for (const part of [copy, ...Array.from(copy.querySelectorAll("*"))]) {
-          for (const name of ["href", "popovertarget", "commandfor", "command", "for", "onclick", "onpointerdown", "onmousedown", "onkeydown"]) if (part.hasAttribute(name)) part.removeAttribute(name)
+          for (const name of part.getAttributeNames()) if (/^on|^(href|popovertarget|commandfor|command|for)$/.test(name)) part.removeAttribute(name)
           if (part.localName === "button") part.setAttribute("type", "button")
           if (part.localName === "a" && !part.hasAttribute("tabindex")) part.setAttribute("tabindex", "0")
         }
@@ -915,10 +1066,11 @@ export function pairControls(board: Control[], app: Control[]): Pairing {
 
 // Judging one use.
 
-const CLOSERS = /^(close|cancel|dismiss|done|got it|not now|ok|okay|later|maybe later|no|no,? thanks|skip|back|keep editing|close (this |the )?(menu|dialog|window|drawer|panel|notice))$/i
+const NOTHING = "nothing changed"
+const CLOSERS = /^[×✕✖]$|^(close|cancel|dismiss|done|got it|not now|ok|okay|later|maybe later|no|no,? thanks|skip|back|keep editing|close (this |the )?(menu|dialog|window|drawer|panel|notice))$/i
 /** Changes that nothing but a handler makes, unless something around the control has a handler too. */
 const PLAIN = new Set<Effect["kind"]>(["route", "layer", "request", "bridge", "copy", "open", "file", "download", "dialog", "play"])
-const OUTSIDE = new Set<Effect["kind"]>([...PLAIN, "dom", "state", "look", "value", "focus", "scroll"])
+const OUTSIDE = new Set<Effect["kind"]>([...PLAIN, "native", "dom", "state", "look", "value", "focus", "scroll"])
 
 const changes = (item: Effect) => OUTSIDE.has(item.kind) || item.kind === "self-text"
 
@@ -940,7 +1092,9 @@ export function judge(input: {
   const effects = input.effects.filter((item) => !isKnown(item, input.known ?? { noise: [], closing: [] }))
   const decoy = new Set((input.decoy ?? []).map((item) => item.sig))
   const outside = effects.filter(changes)
-  const own = outside.filter((item) => !decoy.has(item.sig))
+  const closed = effects.some((item) => item.kind === "layer-closed")
+  // What the browser does with the control itself, its copy does too. And a menu that closes has to put the focus somewhere.
+  const own = outside.filter((item) => (item.kind === "native" || !decoy.has(item.sig)) && !(closed && item.kind === "focus"))
   const has = (kind: Effect["kind"]) => effects.some((item) => item.kind === kind)
   const words = (list: Effect[]) => Array.from(new Set([...list.filter((item) => PLAIN.has(item.kind)), ...list].map((item) => item.text))).slice(0, 3).join("; ")
   const error = input.errors?.[0]
@@ -951,17 +1105,19 @@ export function judge(input: {
   if (error) return { verdict: "dead", why: `nothing changed, and the page reports an error: ${error}` }
   if (has("self-state") && has("save")) return { verdict: "works", why: words(effects.filter((item) => item.kind === "self-state" || item.kind === "save")) }
   if (has("self-state")) return { verdict: "unsure", why: `only the control itself changed (${words(effects.filter((item) => item.kind === "self-state"))}); nothing else reacted and nothing was saved` }
-  if (has("self-expanded")) return { verdict: "dead", why: "it says it opened or closed something, but nothing appeared or went away" }
-  if (outside.length) return { verdict: "unsure", why: `what changed (${words(outside)}) also happens with a copy of the control that has no handlers: the area around it does it, or a handler on the whole page` }
+  if (has("self-expanded") && !has("near")) return { verdict: "dead", why: "it says it opened or closed something, but nothing appeared or went away" }
+  if (outside.length && !(closed && outside.every((item) => item.kind === "focus"))) return { verdict: "unsure", why: `what changed (${words(outside)}) also happens with a copy of the control that has no handlers: the area around it does it, or a handler on the whole page` }
   if (has("layer-closed")) {
     if (CLOSERS.test(plainName(input.control.name)) && ["button", "link"].includes(input.control.role)) return { verdict: "works", why: "closes what it is in" }
+    if (/^((close|dismiss|cancel)\b|$)/i.test(plainName(input.control.name)) && input.control.role === "button") return { verdict: "unsure", why: "it only closes the menu or dialog it is in; its name does not say whether that is all it should do" }
     return { verdict: "dead", why: "it only closes the menu or dialog it is in" }
   }
+  if (has("near")) return { verdict: "unsure", why: `only the control's own look changed (${words(effects.filter((item) => item.kind === "near"))})` }
   if (has("redraw")) return { verdict: "unsure", why: "the page drew the same thing again, and nothing on it is different" }
   if (has("refetch")) return { verdict: "unsure", why: `nothing on the screen changed; it only asked again for what the page had already loaded (${words(effects.filter((item) => item.kind === "refetch"))}), which the page also does by itself` }
   if (has("save")) return { verdict: "unsure", why: `nothing on the screen changed; it only ${words(effects.filter((item) => item.kind === "save"))}` }
   if (has("log")) return { verdict: "dead", why: "it only writes a log" }
-  return { verdict: "dead", why: "nothing changed" }
+  return { verdict: "dead", why: NOTHING }
 }
 
 // The pages.
@@ -975,7 +1131,7 @@ export type Stage = { open: (visit: (page: Page, origin: { x: number; y: number 
  */
 function handing(browser: Browser, visit: (page: Page, origin: { x: number; y: number }) => Promise<void>, base?: string): Browser {
   const newContext = async (options?: BrowserContextOptions) => {
-    const context = await browser.newContext(options)
+    const context = await browser.newContext({ ...options, serviceWorkers: "block" })
     await prepare(context, base)
     const open = context.newPage.bind(context)
     context.newPage = async () => {
@@ -997,6 +1153,7 @@ const asked = new WeakMap<Page, Set<string>>()
 /** The probe, and no way out: nothing on this machine but the page's own server can be reached. */
 async function prepare(context: BrowserContext, base?: string) {
   await context.addInitScript(pageProbe)
+  if (!base) await context.routeWebSocket(/.*/, () => {})
   context.on("page", (page) => {
     const sent = new Set<string>()
     asked.set(page, sent)
@@ -1018,7 +1175,7 @@ export function appStage(browser: Browser, state: State, baseURL: string): Stage
 export function fileStage(browser: Browser, file: string, viewport = { width: 800, height: 600 }): Stage {
   return {
     open: async (visit) => {
-      const context = await browser.newContext({ viewport, reducedMotion: "reduce" })
+      const context = await browser.newContext({ viewport, reducedMotion: "reduce", serviceWorkers: "block" })
       try {
         await prepare(context)
         await context.route((url) => url.protocol !== "file:", (route) => route.abort())
@@ -1057,11 +1214,11 @@ async function collect(page: Page, origin: { x: number; y: number }) {
   return controls.map((control) => ({ ...control, rect: { ...control.rect, x: control.rect.x - origin.x, y: control.rect.y - origin.y } }))
 }
 
-export type Listing = { controls: Listed[]; areas: string[]; frames: number; /** A menu or dialog is open. */ covered: boolean }
+export type Listing = { controls: Listed[]; areas: string[]; frames: number; /** A menu or dialog is open. */ covered: boolean; /** In the page, never to be seen. */ hidden: Key[] }
 
 /** Every control of a page: those drawn, those that show while the pointer is on another, those scrolling brings. */
 async function list(stage: Stage, region: Rect): Promise<Listing> {
-  const out: Listing = { controls: [], areas: [], frames: 0, covered: false }
+  const out: Listing = { controls: [], areas: [], frames: 0, covered: false, hidden: [] }
   await stage.open(async (page, origin) => {
     await still(page)
     const base = await collect(page, origin)
@@ -1073,16 +1230,17 @@ async function list(stage: Stage, region: Rect): Promise<Listing> {
     for (const control of base) keep(control, [])
     out.areas = await page.evaluate(() => window.__controls!.areas())
     out.frames = await page.evaluate(() => window.__controls!.frames())
-    const more = async (step: Step, group: Map<string, number>) => {
-      for (const control of await collect(page, origin)) {
-        const id = `${control.path}|${control.role}`
-        const same = `${control.role}|${control.name}`
-        const spare = group.get(same) ?? 0
-        group.set(same, spare - 1)
-        // The same control at another place in the tree (the page drew itself again) is not a new one.
-        if (spare > 0 || seen.has(id)) continue
-        seen.add(id)
-        keep(control, [step])
+    const more = async (step: Step, group: Map<string, number>, scrolling = false) => {
+      const now = (await collect(page, origin)).map((control) => ({ control, same: `${control.role}|${control.name}`, id: `${control.path}|${control.role}${scrolling ? `|${control.name}` : ""}` }))
+      // Those known by their place first; what is left over and has a known name only moved in the tree.
+      const known = now.filter((item) => seen.has(item.id))
+      for (const item of known) group.set(item.same, (group.get(item.same) ?? 0) - 1)
+      for (const item of now.filter((other) => !known.includes(other))) {
+        const spare = group.get(item.same) ?? 0
+        group.set(item.same, spare - 1)
+        if (spare > 0 && !scrolling) continue
+        seen.add(item.id)
+        keep(item.control, [step])
       }
     }
     const tally = (controls: Control[]) => controls.reduce((map, control) => map.set(`${control.role}|${control.name}`, (map.get(`${control.role}|${control.name}`) ?? 0) + 1), new Map<string, number>())
@@ -1094,13 +1252,33 @@ async function list(stage: Stage, region: Rect): Promise<Listing> {
       await page.waitForTimeout(40)
       await more({ do: "hover", key: keyOf(control) }, tally(base))
     }
+    // What is in the page but not to be seen: the pointer rests on the nearest thing around it that is.
+    const latent = (await page.evaluate(() => window.__controls!.hidden())).filter((item) => inRegion({ ...blank("", ""), rect: { x: item.at.x - origin.x, y: item.at.y - origin.y, width: 0, height: 0 } }, region))
+    const shown = new Set<string>()
+    if (!out.covered)
+      for (const host of Array.from(new Set(latent.map((item) => item.host))).slice(0, 80)) {
+        const point = await page.evaluate((path) => window.__controls!.restAt(path), host)
+        if (!point) continue
+        await page.mouse.move(point.x, point.y)
+        await page.waitForTimeout(60)
+        for (const control of await collect(page, origin)) {
+          const item = latent.find((other) => other.host === host && other.path === control.path)
+          if (!item || shown.has(item.path)) continue
+          shown.add(item.path)
+          if (seen.has(`${control.path}|${control.role}`)) continue
+          seen.add(`${control.path}|${control.role}`)
+          keep(control, [{ do: "rest", path: host, key: keyOf(control) }])
+        }
+      }
+    out.hidden = latent.filter((item) => !shown.has(item.path) && !seen.has(`${item.path}|${item.control.role}`)).map((item) => item.control)
     await page.mouse.move(0, 0)
+    for (const control of base) seen.add(`${control.path}|${control.role}|${control.name}`)
     for (const area of await page.evaluate(() => window.__controls!.scrollers())) {
       const known = tally(base)
-      for (let top = area.view * 0.8, turn = 0; top < area.height - area.view * 0.2 && turn < 12; top += area.view * 0.8, turn++) {
+      for (let top = area.view * 0.8, turn = 0; top < area.height - area.view * 0.2 && turn < 40; top += area.view * 0.8, turn++) {
         await page.evaluate((input) => window.__controls!.scrollTo(input.path, input.top), { path: area.path, top })
         await still(page, 100, 400)
-        await more({ do: "scroll", path: area.path, top }, new Map(known))
+        await more({ do: "scroll", path: area.path, top }, new Map(known), true)
       }
       await page.evaluate((input) => window.__controls!.scrollTo(input.path, input.top), { path: area.path, top: area.top })
     }
@@ -1114,7 +1292,9 @@ type Outcome = { effects: Effect[]; opened: Control[]; errors: string[]; crashed
 
 const requestText = (method: string, address: string) => {
   const url = new URL(address)
-  return `${method} ${url.host === "127.0.0.1" || url.host === "localhost" ? "" : url.host}${url.pathname}`
+  // Numbers and ids that differ each time (a time, a random id) are left out, so a poll is the same poll.
+  const path = url.pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{20,}|\d{4,}/gi, "*")
+  return `${method} ${url.hostname === "127.0.0.1" || url.hostname === "localhost" ? "" : url.host}${path}`
 }
 const LOG_PATHS = /(^|\/)(log|logs|telemetry|analytics|track|metrics|beacon|envelope)(\/|$)|(^|\.)(sentry|posthog|segment|amplitude|mixpanel|plausible|google-analytics)\./i
 
@@ -1122,8 +1302,9 @@ const LOG_PATHS = /(^|\/)(log|logs|telemetry|analytics|track|metrics|beacon|enve
 async function record(page: Page, index: number, act: () => Promise<void>, patience: number, known: Known = { noise: [], closing: [] }) {
   const effects: Effect[] = []
   const errors: string[] = []
+  const passing: Effect[] = []
   const state = { left: false }
-  const history = new Set(asked.get(page))
+  const history = new Set([...(asked.get(page) ?? []), ...(known.startup ?? [])])
   const push = (kind: Effect["kind"], text: string) => effects.push({ kind, sig: `${kind}:${text}`, place: `${kind}:${text}`, text })
   const onRequest = (request: import("@playwright/test").Request) => {
     const type = request.resourceType()
@@ -1131,12 +1312,12 @@ async function record(page: Page, index: number, act: () => Promise<void>, patie
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       state.left = true
       // The same page again: a reload button, or the dev server after a file changed. Nobody can tell which.
-      const again = request.url().split("#")[0] === page.url().split("#")[0]
+      const again = request.url().split(/[?#]/)[0] === page.url().split(/[?#]/)[0]
       return push(again ? "refetch" : "route", again ? "loads the whole page again" : `loads ${text}`)
     }
     if (type === "ping" || LOG_PATHS.test(new URL(request.url()).pathname) || LOG_PATHS.test(new URL(request.url()).host)) return push("log", `sends ${text}`)
     if (!["fetch", "xhr", "eventsource"].includes(type)) return
-    push(request.method() === "GET" && history.has(text) ? "refetch" : "request", `sends ${text}`)
+    push(history.has(text) ? "refetch" : "request", `sends ${text}`)
   }
   const onError = (error: Error) => errors.push(String(error.message ?? error).split("\n")[0]!.slice(0, 200))
   const onDialog = (dialog: import("@playwright/test").Dialog) => {
@@ -1154,18 +1335,24 @@ async function record(page: Page, index: number, act: () => Promise<void>, patie
   try {
     await act()
     // Something that answers is quick; before calling a control dead, wait much longer.
-    const news = (list: Effect[]) => list.some((item) => !isKnown(item, known) && !["log", "save", "refetch", "redraw", "layer-closed", "self-state", "self-expanded"].includes(item.kind))
+    const news = (list: Effect[]) => list.some((item) => !isKnown(item, known) && !["log", "save", "refetch", "redraw", "near", "layer-closed", "self-state", "self-expanded"].includes(item.kind))
     await page.waitForTimeout(100)
     let count = -1
     for (let spent = 0; spent < patience && !state.left && !news(effects); spent += 100) {
       const now = await page.evaluate(() => window.__controls!.mutations()).catch(() => count)
-      if (now !== count && news(await page.evaluate(() => window.__controls!.read(false).effects).catch(() => []))) break
+      const interim = now === count ? [] : await page.evaluate(() => window.__controls!.read(false).effects).catch(() => [])
+      if (news(interim)) {
+        // Kept: a notice may be gone again before the page is still.
+        passing.push(...interim.filter((item) => ["dom", "layer", "self-text"].includes(item.kind)))
+        break
+      }
       count = now
       await page.waitForTimeout(100)
     }
     if (!state.left) await still(page, 300, 4000).catch(() => {})
     const inside: ProbeRun = state.left ? { effects: [], opened: [], crashed: false } : await page.evaluate(() => window.__controls!.read(true))
-    return { effects: [...effects, ...inside.effects], opened: inside.opened, crashed: inside.crashed, errors }
+    const last = [...effects, ...inside.effects]
+    return { effects: [...last, ...passing.filter((item) => !last.some((other) => other.sig === item.sig))], opened: inside.opened, crashed: inside.crashed, errors }
   } catch (error) {
     // The page went away under the reading: it loaded another one.
     if (state.left) return { effects, opened: [], crashed: false, errors }
@@ -1198,6 +1385,8 @@ async function closeOthers(page: Page, key: Key) {
   }
 }
 
+const HOVER_ONLY = "it only shows under the pointer, so the keyboard cannot get to it"
+
 async function perform(page: Page, steps: Step[], how: How): Promise<string | undefined> {
   for (const step of steps) {
     if (step.do === "scroll") {
@@ -1205,11 +1394,25 @@ async function perform(page: Page, steps: Step[], how: How): Promise<string | un
       await still(page, 150, 800)
       continue
     }
+    if (step.do === "rest") {
+      if (how === "keyboard") {
+        // Without a pointer it can only show because the focus is on it or in its row.
+        if (!(await page.evaluate((path) => window.__controls!.focusAt(path), step.key.path))) return HOVER_ONLY
+        await still(page, 100, 400)
+        continue
+      }
+      const point = await page.evaluate((path) => window.__controls!.restAt(path), step.path)
+      if (!point) return "what it shows on could not be pointed at"
+      await page.mouse.move(point.x, point.y)
+      await still(page, 150, 800)
+      continue
+    }
     if (step.do === "escape") {
       await closeOthers(page, step.key)
       continue
     }
-    const found = await find(page, step.key)
+    // Some openers take the name of the last choice ("Mode: Plan"): on the way, the same role at the same place will do.
+    const found = (await find(page, step.key)) ?? (await page.evaluate((key) => window.__controls!.there(key), step.key))
     if (!found) return `${label(step.key)}, which leads to it, was not there`
     if (step.do === "hover" && how === "keyboard") {
       await page.evaluate((index) => window.__controls!.focus(index), found.index)
@@ -1272,15 +1475,26 @@ async function reach(page: Page, index: number, role: string): Promise<{ reached
 const FIELDS = new Set(["textbox", "searchbox", "combobox", "spinbutton"])
 const DRAGS = new Set(["slider", "separator"])
 
+/** How long the pointer or the focus rests on a control before it is used: longer than the app's cards wait. */
+const REST = 1000
+const LIMIT = 60_000
+
+/** One use, given up after a minute: a page can hang for good (an endless loop in a handler). */
+function use(stage: Stage, input: Use): Promise<Outcome> {
+  const limit = Promise.withResolvers<Outcome>()
+  const timer = setTimeout(() => limit.resolve({ blocked: "the page hung: no answer for a minute", sure: false }), LIMIT)
+  return Promise.race([useOnce(stage, input), limit.promise]).finally(() => clearTimeout(timer))
+}
+
 /** One use of one control in one fresh page. */
-async function use(stage: Stage, input: Use): Promise<Outcome> {
+async function useOnce(stage: Stage, input: Use): Promise<Outcome> {
   let outcome: Outcome = { blocked: "the page did not open", sure: false }
   const patience = input.patience ?? 1200
   const { control, how } = input
   await stage.open(async (page) => {
     await still(page)
     const lost = await perform(page, control.steps, how)
-    if (lost) return void (outcome = { blocked: lost, sure: false })
+    if (lost) return void (outcome = { blocked: lost, sure: lost === HOVER_ONLY })
     const found = await find(page, control)
     if (!found) return void (outcome = { blocked: "it was not there again in a fresh page", sure: false })
     const index = found.index
@@ -1288,11 +1502,30 @@ async function use(stage: Stage, input: Use): Promise<Outcome> {
     const siblings = found.control.chosen ? await page.evaluate((input) => window.__controls!.siblings(input), index) : []
     const field = await page.evaluate((input) => window.__controls!.type(input), index)
     const typed = FIELDS.has(control.role) && !["button", "checkbox", "radio", "range", "file", "color"].includes(field.kind)
+    const resting: Effect[] = []
     const done = (result: Awaited<ReturnType<typeof record>>) => {
       // A field's job is to take text. It does it when the text stays and something on the page listens.
       const takes = typed && result.effects.some((item) => item.kind === "self-state" && item.sig === "self-state:value")
       const effects = takes && field.listens ? [...result.effects, { kind: "value" as const, sig: "value:takes text", place: "value:takes text", text: "takes text" }] : result.effects
-      outcome = { ...result, effects, layerOutside, siblings }
+      // A card or hint that resting brought up may go again; that is not what the use does.
+      const cards = new Set(resting.filter((item) => item.sig.startsWith("dom:add ")).flatMap((item) => [item.place, item.sig]))
+      const byItself = new Set(resting.filter((item) => item.kind === "self-text" || item.kind === "self-state").map((item) => item.sig))
+      const known = new Set(resting.filter((item) => !["self-text", "self-state", "focus"].includes(item.kind)).map((item) => item.sig))
+      outcome = {
+        ...result,
+        effects: effects.filter((item) => !known.has(item.sig) && !byItself.has(item.sig) && !(item.sig.startsWith("dom:remove ") && (cards.has(item.place) || cards.has(item.sig.replace("dom:remove ", "dom:add "))))),
+        layerOutside,
+        siblings,
+      }
+    }
+    // Resting on a control can open a card, start a hint or do nothing, and some controls change by themselves (a
+    // clock on a stop button). All that happens before the use, and is known when the use is judged.
+    const rest = async (arrive: () => Promise<void>) => {
+      await page.evaluate((at) => window.__controls!.arm(at), index)
+      await arrive()
+      await page.waitForTimeout(REST)
+      await still(page, 200, 1000)
+      resting.push(...(await page.evaluate(() => window.__controls!.read(true))).effects)
     }
     const type = async () => {
       if (field.kind === "select") return void (await page.keyboard.press("ArrowDown"))
@@ -1303,10 +1536,10 @@ async function use(stage: Stage, input: Use): Promise<Outcome> {
       if ("covered" in point) return void (outcome = { blocked: `the mouse cannot get at it: ${point.covered} is in the way`, sure: true })
       if (input.decoy) await page.evaluate((input) => window.__controls!.decoy(input), index)
       // The pointer first, and the page still again: what hovering does is not what the click does. The focus too.
-      await page.mouse.move(point.x, point.y)
-      await still(page, 250, 1200)
-      if (!typed) await page.evaluate((input) => window.__controls!.focus(input), index)
-      await still(page, 100, 600)
+      await rest(async () => {
+        await page.mouse.move(point.x, point.y)
+        if (!typed) await page.evaluate((input) => window.__controls!.focus(input), index)
+      })
       if (field.kind === "select" && field.options.length) {
         const select = page.locator("select")
         const at = await select.evaluateAll((all, input) => all.findIndex((item) => Array.from((item as HTMLSelectElement).options).map((option) => option.value).includes(input.value) && item === document.elementsFromPoint(input.x, input.y).find((hit) => hit.localName === "select")), { value: field.options[0]!, ...point })
@@ -1335,7 +1568,7 @@ async function use(stage: Stage, input: Use): Promise<Outcome> {
       await page.evaluate((input) => window.__controls!.decoy(input), index)
       await page.evaluate((input) => window.__controls!.focus(input), index)
     }
-    await still(page, 150, 800)
+    await rest(async () => {})
     done(await record(page, index, () => (typed ? type() : page.keyboard.press(input.key ?? "Enter")), patience, input.known))
   })
   return outcome
@@ -1399,6 +1632,7 @@ const LONG_LIST = 40
 
 export async function checkControls(input: CheckInput): Promise<Report> {
   const jobs = input.jobs ?? 4
+  const nothing = (text: string) => new Error(`${input.id}: ${text}, so nothing was checked`)
   const [board, app] = await Promise.all([input.board ? list(input.board, input.region) : undefined, list(input.app, input.region)])
   const notes: string[] = []
   /** What the app says beyond the drawing. */
@@ -1407,7 +1641,11 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   const compare = (from: Control[], to: Control[], where: string) => {
     const pairing = pairControls(from, to)
     for (const control of pairing.missing) problems.push({ problem: "missing", control, why: `on the board, not in the app${where}` })
-    for (const control of pairing.extra.filter((item) => !item.vague)) problems.push({ problem: "extra", control, why: `in the app, not on the board${where}` })
+    // A drawing cannot show what comes with the pointer, so an extra one of those says nothing about the design.
+    const pointed = (control: Control) => "steps" in control && (control as Listed).steps.some((step) => step.do === "rest")
+    const only = pairing.extra.filter(pointed)
+    if (only.length) notes.push(`${only.length} controls show only under the pointer and are not on the board${where}: used, not compared. ${only.slice(0, 12).map(label).join(", ")}${only.length > 12 ? ", ..." : ""}`)
+    for (const control of pairing.extra.filter((item) => !item.vague && !pointed(item))) problems.push({ problem: "extra", control, why: `in the app, not on the board${where}` })
     for (const item of pairing.different) {
       if (item.better) better.push(`${label(item.app)}${where}: ${item.fields.join("; ")}`)
       else problems.push({ problem: "different", control: item.app, why: item.fields.join("; ") + where })
@@ -1417,28 +1655,32 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   const pairing = board && !input.names?.length ? compare(board.controls, app.controls, "") : undefined
   for (const area of app.areas) notes.push(`${area} listens for clicks but holds other controls or fills the window: not used by itself.`)
   if (app.covered || board?.covered) notes.push("A menu or dialog is open in this state: what the rest of the window shows only under the pointer is not listed.")
+  if (app.hidden.length && !input.names?.length) notes.push(`${app.hidden.length} controls are in the page but did not show, not even under the pointer: ${Array.from(new Set(app.hidden.map(label))).slice(0, 12).join(", ")}${app.hidden.length > 12 ? ", ..." : ""}. Check them in the state that shows them.`)
   if (app.frames) problems.push({ problem: "unsure", control: blank("frame", `${app.frames} embedded page${app.frames > 1 ? "s" : ""}`), why: "the check does not look into embedded pages" })
 
   const results: Result[] = []
   const chosen = input.names?.length ? app.controls.filter((control) => input.names!.some((name) => control.name.toLowerCase().includes(name.toLowerCase()))) : app.controls
+  if (!app.controls.length && !board?.controls.length) throw nothing("no control in this region, on the board or in the app")
+  if (input.names?.length && !chosen.length) throw nothing(`no control with ${input.names.join(" or ")} in its name`)
   if (!input.listOnly) {
-    const noise = await quietRun(input.app)
+    const [quiet, anywhere] = await Promise.all([quietRun(input.app), inertRun(input.app)])
     const closing = new Map<string, Promise<Effect[]>>()
     const closesOnce = (control: Listed) => {
       if (!control.layer) return Promise.resolve([] as Effect[])
       const id = `${control.layer}${JSON.stringify(control.steps)}`
-      if (!closing.has(id)) closing.set(id, quietRun(input.app, control))
+      if (!closing.has(id)) closing.set(id, closingRun(input.app, control))
       return closing.get(id)!
     }
-    const followed = new Set<string>()
+    const followed = new Map<string, string[]>()
     const surroundings = new Map<string, Promise<boolean>>()
     const progress = { done: 0, all: 0 }
+    const deeper = new Map<string, { control: Control; count: number }[]>()
     let wave = chosen.map((control) => ({ control, from: undefined as string | undefined }))
     for (let depth = 0; wave.length; depth++) {
       const tasks = wave.filter((item) => !item.control.disabled).flatMap((item) => (["mouse", "keyboard"] as const).map((how) => ({ ...item, how })))
       progress.all += tasks.length
       const done = await pool(tasks, jobs, async (task) => {
-        const result = { ...task, ...(await settle(input.app, task.control, task.how, { noise, closing: await closesOnce(task.control) }, surroundings)) }
+        const result = { ...task, ...(await settle(input.app, task.control, task.how, { ...quiet, anywhere, closing: await closesOnce(task.control) }, surroundings)) }
         if (++progress.done % 20 === 0) input.progress?.(`${progress.done} of ${progress.all} uses`)
         return result
       })
@@ -1447,20 +1689,25 @@ export async function checkControls(input: CheckInput): Promise<Report> {
         results.push({ control: item.control, how: item.how, verdict: item.verdict, why: item.why, effects: item.effects, from: item.from })
         if (item.how !== "mouse" || !item.opened.length) continue
         const opener = label(item.control)
-        const names = item.opened.map((control) => `${control.role}|${control.name}`).sort().join("\n")
+        const names = [item.control.kind || item.control.path, ...item.opened.map((control) => `${control.role}|${control.name}`).sort()].join("\n")
         if (depth >= (input.depth ?? 1)) {
-          problems.push({ problem: "unsure", control: item.control, why: `it brings up ${item.opened.length} more controls that were not followed (--depth ${depth + 1} does)` })
+          const place = item.from ?? ""
+          deeper.set(place, [...(deeper.get(place) ?? []), { control: item.control, count: item.opened.length }])
           continue
         }
         if (item.opened.length > LONG_LIST) {
-          problems.push({ problem: "unsure", control: item.control, why: `it brings up ${item.opened.length} controls, a screen of its own: check that screen's own board` })
+          const text = `it brings up ${item.opened.length} controls, a screen of its own: check that screen's own board`
+          if (item.moved) notes.push(`${opener}: ${text}.`)
+          else problems.push({ problem: "unsure", control: item.control, why: text })
           continue
         }
-        if (followed.has(names)) {
-          notes.push(`${opener} brings up the same controls as another one: used there, not again here.`)
+        // Twenty equal rows have twenty equal menus. One is used; a second one too when its button has another name.
+        const alike = followed.get(names) ?? []
+        if (alike.includes(opener) || alike.length >= 2) {
+          notes.push(`${opener} brings up the same controls as ${alike[0]}: used there, not again here.`)
           continue
         }
-        followed.add(names)
+        followed.set(names, [...alike, opener])
         const steps: Step[] = [...item.steps, { do: "click", key: keyOf(item.control) }]
         const fresh = item.opened.map((control): Listed => ({ ...control, steps }))
         next.push(...fresh.map((control) => ({ control, from: item.from ? `${item.from} > ${opener}` : opener })))
@@ -1471,11 +1718,18 @@ export async function checkControls(input: CheckInput): Promise<Report> {
       }
       wave = next
     }
+    for (const [from, list] of deeper)
+      problems.push({
+        problem: "unsure",
+        control: list[0]!.control,
+        why: `what it brings up was not followed (--depth ${(input.depth ?? 1) + 1} does): ${list.map((item) => `"${item.control.name.slice(0, 40)}" ${item.count}`).join(", ")} more controls${from ? ` (in what ${from} opens)` : ""}`,
+      })
   }
   // A box that listens, looks like nothing to click and does nothing is no control: it handles something inside it.
   const matched = new Set(pairing?.pairs.map((pair) => pair.app))
-  const idle = new Set(results.filter((item) => item.how === "mouse" && item.verdict !== "works" && item.control.vague && !matched.has(item.control)).map((item) => item.control))
-  for (const control of idle) notes.push(`${label(control)} listens for clicks, but does not look like a control and a click on it changes nothing: look at it once.`)
+  const idle = new Set(results.filter((item) => item.how === "mouse" && item.verdict === "dead" && item.why === NOTHING && item.control.vague && !matched.has(item.control)).map((item) => item.control))
+  const kinds = Map.groupBy(idle, (control) => control.kind || control.path)
+  for (const [first, ...rest] of kinds.values()) problems.push({ problem: "unsure", control: first!, how: "mouse", why: `it listens for clicks and does not look like a control; a click changes nothing${rest.length ? `. ${rest.length} more of its kind` : ""}` })
   for (const control of chosen) if (control.vague && !matched.has(control) && !idle.has(control) && !input.listOnly && board && !input.names?.length) problems.push({ problem: "extra", control, why: "in the app, not on the board, and it has no role" })
   const byControl = new Map<Listed, Result[]>()
   for (const result of results.filter((item) => !idle.has(item.control))) byControl.set(result.control, [...(byControl.get(result.control) ?? []), result])
@@ -1499,7 +1753,7 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   for (const item of wanted) if (!used.has(item) && !item.state && !input.names?.length && !input.listOnly) notes.push(`The wanted difference "${item.problem} ${item.name}" was not met here.`)
   return {
     id: input.id,
-    board: board?.controls.length,
+    board: input.names?.length ? undefined : board?.controls.length,
     app: app.controls.length,
     same: pairing?.same ?? 0,
     disabled: chosen.filter((control) => control.disabled).length,
@@ -1510,23 +1764,42 @@ export async function checkControls(input: CheckInput): Promise<Report> {
   }
 }
 
-const blank = (role: string, name: string): Control => ({ path: "", role, name, disabled: false, chosen: false, rect: { x: 0, y: 0, width: 0, height: 0 }, scrolled: false, around: "", text: "", vague: false })
+const blank = (role: string, name: string): Control => ({ path: "", role, name, disabled: false, chosen: false, rect: { x: 0, y: 0, width: 0, height: 0 }, scrolled: false, kind: "", around: "", text: "", vague: false })
 
-/** What the page does by itself, or, given a control in a menu or dialog, what closing that with Escape does. */
-async function quietRun(stage: Stage, control?: Listed): Promise<Effect[]> {
-  let effects: Effect[] = []
+/** What the page does by itself while a dead control would be waited for, and what it asks for from its start. */
+async function quietRun(stage: Stage): Promise<{ noise: Effect[]; startup: string[] }> {
+  const out: { noise: Effect[]; startup: string[] } = { noise: [], startup: [] }
   await stage.open(async (page) => {
     await still(page)
-    if (control && (await perform(page, control.steps, "mouse"))) return
-    const found = control ? await find(page, control) : null
-    if (control && !found) return
-    // Only a wait: as long as a dead control is given. What the page asks for by itself from its start counts too.
-    if (!control) {
-      const { effects: seen } = await record(page, -1, () => page.waitForTimeout(3000), 0)
-      const sent = Array.from(asked.get(page) ?? [], (text): Effect => ({ kind: "request", sig: `request:sends ${text}`, place: `request:sends ${text}`, text: `sends ${text}` }))
-      return void (effects = [...seen, ...sent])
-    }
-    effects = (await record(page, found!.index, () => page.keyboard.press("Escape"), 300)).effects
+    out.noise = (await record(page, -1, () => page.waitForTimeout(3000), 0)).effects.map((item) => (item.kind === "refetch" ? { ...item, sig: item.sig.replace("refetch:", "request:"), place: item.place.replace("refetch:", "request:") } : item))
+    out.startup = Array.from(asked.get(page) ?? [])
+  })
+  return out
+}
+
+/** What the page does at any click or key press, wherever it lands: something without a meaning is clicked and pressed. */
+async function inertRun(stage: Stage): Promise<Effect[]> {
+  const effects: Effect[] = []
+  await stage.open(async (page) => {
+    await still(page)
+    await page.keyboard.press("Escape")
+    await still(page, 150, 800)
+    const point = await page.evaluate(() => window.__controls!.inert())
+    await page.mouse.move(point.x, point.y)
+    await still(page, 200, 1000)
+    for (const act of [async () => { await page.mouse.down(); await page.mouse.up() }, () => page.keyboard.press("Enter"), () => page.keyboard.press("Space")]) effects.push(...(await record(page, -1, act, 500)).effects)
+  })
+  return effects.map((item) => (item.kind === "refetch" ? { ...item, sig: item.sig.replace("refetch:", "request:") } : item))
+}
+
+/** What closing the menu or dialog a control sits in does by itself. */
+async function closingRun(stage: Stage, control: Listed): Promise<Effect[]> {
+  const effects: Effect[] = []
+  await stage.open(async (page) => {
+    await still(page)
+    if (await perform(page, control.steps, "mouse")) return
+    const found = await find(page, control)
+    if (found) effects.push(...(await record(page, found.index, () => page.keyboard.press("Escape"), 300)).effects)
   })
   return effects
 }
@@ -1545,7 +1818,7 @@ async function opens(stage: Stage, control: Listed) {
 }
 
 /** Uses a control until its verdict is sure: the second key, the decoy, another choice first, and a second look. */
-async function settle(stage: Stage, control: Listed, how: How, known: Known, surroundings: Map<string, Promise<boolean>>): Promise<Verdict & { effects: string[]; opened: Control[]; steps: Step[] }> {
+async function settle(stage: Stage, control: Listed, how: How, known: Known, surroundings: Map<string, Promise<boolean>>): Promise<Verdict & { effects: string[]; opened: Control[]; moved: boolean; steps: Step[] }> {
   const attempt = async (steps: Step[], key: string | undefined, patience?: number) => {
     const target = { ...control, steps }
     const outcome = await use(stage, { control: target, how, key, patience, known }).catch((error): Outcome => ({ blocked: `the page failed: ${String(error).split("\n")[0]!.slice(0, 200)}`, sure: false }))
@@ -1555,9 +1828,10 @@ async function settle(stage: Stage, control: Listed, how: How, known: Known, sur
     const wanted = needsDecoy(clean, control, outcome.layerOutside) && !(how === "keyboard" && /menuitem|option|tab|radio|treeitem/.test(control.role))
     const copy = () => use(stage, { control: target, how, key, decoy: true, patience: 400, known }).catch((error): Outcome => ({ blocked: String(error).split("\n")[0]!, sure: false }))
     // Many controls sit in the same surroundings. Where a copy of one of them did nothing at all, the surroundings are
-    // quiet, and what another one shows, opens or sends needs no copy of its own. Moved focus and looks always do.
+    // quiet, and a window, an address or a request of another needs no copy of its own. Everything else always does: a click outside
+    // a panel can take it away for one control and not for the other.
     const place = [how, key, steps.length, control.around].join(" ")
-    const clear = !outcome.layerOutside && clean.some((item) => PLAIN.has(item.kind) || item.kind === "dom" || item.kind === "self-text")
+    const clear = !outcome.layerOutside && clean.some((item) => PLAIN.has(item.kind))
     const own = { run: undefined as Outcome | undefined }
     if (wanted && clear && !surroundings.has(place))
       surroundings.set(place, copy().then((run) => {
@@ -1572,6 +1846,7 @@ async function settle(stage: Stage, control: Listed, how: How, known: Known, sur
   const finish = (run: Awaited<ReturnType<typeof attempt>>, steps: Step[]) => ({
     ...run.verdict,
     effects: "blocked" in run.outcome ? [] : run.outcome.effects.map((item) => item.text),
+    moved: !("blocked" in run.outcome) && run.outcome.effects.some((item) => item.kind === "route"),
     opened: "blocked" in run.outcome || run.verdict.verdict !== "works" ? [] : run.outcome.opened,
     steps,
   })
@@ -1591,7 +1866,7 @@ async function settle(stage: Stage, control: Listed, how: How, known: Known, sur
     const away: Step[] = [...steps, { do: "click", key: other }, ...(control.steps.some((step) => step.do === "click") ? control.steps : [])]
     const again = await attempt(away, keys[0])
     if ("blocked" in again.outcome) continue
-    if (again.verdict.verdict === "works") return { ...finish(again, steps), opened: [] }
+    if (again.verdict.verdict === "works") return finish(again, away)
   }
   if (control.chosen && run.verdict.verdict === "dead" && !("blocked" in run.outcome))
     return { ...finish(run, steps), verdict: "unsure", why: `it is the one already chosen, and it could not be tried after choosing another (${run.verdict.why})` }
@@ -1609,7 +1884,7 @@ export const exitCode = (reports: Report[]) => {
 }
 
 export function printReport(report: Report, all = false) {
-  const lines: string[] = [`${report.id}: ${report.board === undefined ? "" : `${report.board} controls on the board, `}${report.app} in the app, ${report.same} the same.`]
+  const lines: string[] = [`${report.id}: ${report.board === undefined ? "" : `${report.board} controls on the board, `}${report.app} in the app${report.board === undefined ? "" : `, ${report.same} the same`}.`]
   const row = (problem: Problem) => {
     const rect = problem.control.rect
     const place = rect.width ? ` at ${Math.round(rect.x)},${Math.round(rect.y)}` : ""
@@ -1631,6 +1906,9 @@ export function printReport(report: Report, all = false) {
 async function main(argv: string[]) {
   const values = (flag: string) => argv.flatMap((item, index) => (item === flag ? [argv[index + 1] ?? ""] : []))
   const flagged = new Set(["--state", "--url", "--out", "--region", "--name", "--depth", "--jobs"])
+  const switches = new Set(["--list", "--all", "--pages"])
+  const strange = argv.find((item) => item.startsWith("--") && !flagged.has(item) && !switches.has(item))
+  if (strange) throw new Error(`unknown option ${strange}`)
   const pagesAt = argv.indexOf("--pages")
   const [name] = argv.filter((item, index) => !item.startsWith("--") && !flagged.has(argv[index - 1] ?? "") && (pagesAt < 0 || (index !== pagesAt + 1 && index !== pagesAt + 2)))
   if (!name && pagesAt < 0) throw new Error("usage: bun e2e/tools/signature-controls.ts <Board> [--state ...] [--region x,y,w,h] [--url ...] [--out dir] [--name text] [--list] [--depth n] [--jobs n] [--all]")
@@ -1680,17 +1958,20 @@ async function main(argv: string[]) {
       }
     }
   } finally {
-    await browser.close()
+    await Promise.race([browser.close(), new Promise((done) => setTimeout(done, 5000))])
   }
   mkdirSync(out, { recursive: true })
   writeFileSync(join(out, "report.json"), JSON.stringify(reports, null, 2))
   const code = exitCode(reports)
   console.log(`${code === 0 ? "PASS" : code === 1 ? "FAIL" : "NOT FULLY JUDGED: nothing is wrong, but look at the lines marked NOT JUDGED by hand"}. Report: ${join(out, "report.json")}`)
-  process.exitCode = code
+  return code
 }
 
+// Ended by hand: a page that hangs would keep the process alive for ever.
 if (import.meta.main)
-  await main(process.argv.slice(2)).catch((error) => {
-    console.error(String(error instanceof Error ? error.message : error))
-    process.exitCode = 2
-  })
+  process.exit(
+    await main(process.argv.slice(2)).catch((error) => {
+      console.error(String(error instanceof Error ? error.message : error))
+      return 2
+    }),
+  )

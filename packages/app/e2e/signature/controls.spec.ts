@@ -71,9 +71,40 @@ const cases: Record<string, Record<string, string>> = {
   },
 }
 
+const traps: Record<string, string[][]> = {
+  "a page that pings at every click, a clock in the control, a card that comes with the pointer": [["Pinged dead"], ["Stop"], ["Hover card dead"], ["Hint goes dead"], ["Hover box dead"]],
+  "a refusal, an empty address, nothing behind an arrow, a request the page repeats": [["Refused dead"], ["Hash only dead"], ["Expands nothing dead"], ["Polls again dead"], ["Reloads dead"], ["Empty dead"]],
+}
+
 for (const [title, expected] of Object.entries(cases))
   test(title, async ({ browser }) => {
     const names = Object.keys(expected).map((key) => key.slice(0, key.lastIndexOf(",")))
     const report = await checkControls({ id: "pages", app: fileStage(browser, file("app")), region, names })
     expect(verdicts(report)).toEqual(expected)
   })
+
+for (const [title, names] of Object.entries(traps))
+  test(title, async ({ browser }) => {
+    const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names: names.flat() })
+    expect(report.results).toHaveLength(names.length * 2)
+    expect(report.results.filter((item) => item.verdict === "works").map((item) => `${item.control.name}, ${item.how}: ${item.why}`)).toEqual([])
+  })
+
+// This page asks its server something every second or so. A dead control used in that moment is "not judged".
+const working = (report: Report) => report.results.filter((item) => item.verdict === "works").map((item) => `${item.from ? `${item.from} > ` : ""}${item.control.name}, ${item.how}`).sort()
+
+test("a row that shows its buttons under the pointer, and something that opens", async ({ browser }) => {
+  const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names: ["In row", "Filled alive"] })
+  expect(report.results).toHaveLength(6)
+  expect(working(report)).toEqual(["Filled alive, keyboard", "Filled alive, mouse", "In row alive, mouse"])
+})
+
+test("two menus with equal items, one of them dead", async ({ browser }) => {
+  const report = await checkControls({ id: "traps", app: fileStage(browser, file("traps")), region, names: ["Menu "] })
+  expect(report.results).toHaveLength(8)
+  expect(working(report)).toEqual(["Menu one, keyboard", "Menu one, mouse", "Menu two, keyboard", "Menu two, mouse", 'button "Menu one" > Rename, keyboard', 'button "Menu one" > Rename, mouse'])
+})
+
+test("a page without controls is an error, not a pass", async ({ browser }) => {
+  await expect(checkControls({ id: "empty", app: fileStage(browser, file("traps")), region: { x: 700, y: 500, width: 50, height: 50 } })).rejects.toThrow("nothing was checked")
+})

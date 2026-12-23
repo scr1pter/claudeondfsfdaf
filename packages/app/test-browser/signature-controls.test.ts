@@ -22,6 +22,7 @@ const control = (role: string, name: string, more: Partial<Control> = {}): Contr
   vague: false,
   rect: { x: 0, y: 0, width: 20, height: 20 },
   scrolled: false,
+  kind: "",
   around: "",
   ...more,
 })
