@@ -7,17 +7,17 @@ import { showToast } from "@/utils/toast"
 
 // A page the Sources tab asked Preview to open, for the browser context it names.
 const [previewRequest, setPreviewRequest] = createSignal<{ contextId: string; url: string }>()
-export { setPreviewRequest }
+export { previewRequest, setPreviewRequest }
 
-const PREVIEW_URL_STORAGE_PREFIX = "vector.preview.url.v1:"
+export const PREVIEW_URL_STORAGE_PREFIX = "vector.preview.url.v1:"
 // Lovable-style app preview: no chrome by default — Vector finds the running
 // dev server on its own and just shows the app. A manual URL lives behind the
 // slim top bar. Publishing lives in Vector Cloud, reached from Home.
 // 5000 deliberately excluded: macOS AirPlay Receiver listens there by default
 // and answers HTTP, so probing it produces a false-positive "dev server found".
-const PREVIEW_PROBE_PORTS = [5173, 3000, 3001, 5174, 4321, 8080, 8000, 4000, 4173, 1420]
+export const PREVIEW_PROBE_PORTS = [5173, 3000, 3001, 5174, 4321, 8080, 8000, 4000, 4173, 1420]
 
-async function probePreviewUrl(candidate: string, timeoutMs = 1200) {
+export async function probePreviewUrl(candidate: string, timeoutMs = 1200) {
   try {
     await fetch(candidate, { mode: "no-cors", cache: "no-store", signal: AbortSignal.timeout(timeoutMs) })
     return true
@@ -29,7 +29,7 @@ async function probePreviewUrl(candidate: string, timeoutMs = 1200) {
 // The panels on screen for each browser context. A panel closed while its attach was in flight detaches again once
 // the attach lands, but not while a newer panel shows that context: the desktop's detach is for the context, not the
 // panel, so it would park the browser that panel has just attached.
-const openPanels = new Map<string, number>()
+export const openPanels = new Map<string, number>()
 
 type PreviewPanelProps = {
   sessionKey: string

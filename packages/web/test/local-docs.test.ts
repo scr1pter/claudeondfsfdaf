@@ -46,7 +46,9 @@ test("the page says Vector Local is a policy, not a firewall, and keeps to the c
   )
   // What is not built yet says so.
   expect(text).toContain("does not read the mirror yet")
-  expect(text).toContain("are read in a later release")
+  expect(text).toContain("local.models_dir , for the memory-search and dictation model files, is not read yet.")
+  // A company's own model catalog is read, and the page says how.
+  expect(text).toContain("local.catalog_path names a model catalog file")
   for (const word of [/project/i, /\bexactly\b/i, /never exceeds/i, /absolute privacy/i, /controlled only by you/i])
     expect(text).not.toMatch(word)
 })

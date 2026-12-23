@@ -86,7 +86,7 @@ afterEach(async () => {
   })
   Config.refreshLocal()
   Config.confirmLocal()
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   await Egress.erase()
   await disposeAllInstances()
   // Add server reloads the listener's own instances, which then hold the provider it wrote; they read the config again

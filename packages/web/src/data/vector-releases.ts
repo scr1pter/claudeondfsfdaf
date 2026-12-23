@@ -100,6 +100,22 @@ export function release113Copy(published: string) {
 
 export const release113 = release113Copy(publishedDesktopVersion)
 
+// What the first desktop release after 1.99.120 brings: Vector Local's sandbox around every shell command, MCP servers and
+// language servers in the sandbox under Web access None, a company's own model catalog, the Permissions page, Stop
+// trusting, and file undo that frees what no session uses. The site deploys before that release has a date or a number,
+// so the docs say "a later desktop release" until the download page offers a version past 1.99.120, and the same pages
+// keep what holds up to the version it offers now. test/release-121-docs.test.ts holds the pages to this.
+export const release121Version = "1.99.121"
+
+export function release121Copy(published: string) {
+  const [major = 0, minor = 0, patch = 0] = published.split(".").map(Number)
+  if (major > 1 || (major === 1 && (minor > 99 || (minor === 99 && patch >= 121))))
+    return { since: "From desktop 1.99.121:", shipped: true }
+  return { since: "Coming in a later desktop release:", shipped: false }
+}
+
+export const release121 = release121Copy(publishedDesktopVersion)
+
 export const releaseSeries: VectorRelease[] = [
   {
     version: "1.0",

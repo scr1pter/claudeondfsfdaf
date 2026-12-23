@@ -49,7 +49,7 @@ afterEach(async () => {
   rmSync(managedDirectory, { recursive: true, force: true })
   managedFixture.restore?.()
   managedFixture.restore = undefined
-  rmSync(Config.localConfirmedFile(), { force: true })
+  Config.localConfirmedFiles().forEach((copy) => rmSync(copy, { force: true }))
   // Removing the company's policy turns Vector Local off again, which waits for the owner; the owner here says yes.
   Config.refreshLocal()
   Config.confirmLocal()
