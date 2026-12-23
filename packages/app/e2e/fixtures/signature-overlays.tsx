@@ -46,8 +46,8 @@ Object.assign(document.body.style, { margin: "0", background: "#161519", minHeig
 const demo = new URLSearchParams(location.search).get("demo") ?? "view"
 
 const subs: Record<string, { label: string; value: string; options: string[] }> = {
-  group: { label: "Group by", value: "Project", options: ["Project", "Status", "Recent"] },
-  sort: { label: "Sort projects", value: "Manual", options: ["Manual", "Recent activity"] },
+  group: { label: "Group by", value: "Repository", options: ["Repository", "Status", "Recent"] },
+  sort: { label: "Sort repositories", value: "Manual", options: ["Manual", "Recent activity"] },
   line2: { label: "Second line", value: "Attention only", options: ["Attention only", "All rows"] },
   density: { label: "Density", value: "Compact", options: ["Compact", "Default", "Comfortable"] },
 }
@@ -55,7 +55,7 @@ const subs: Record<string, { label: string; value: string; options: string[] }> 
 function ViewMenu() {
   const [open, setOpen] = createSignal(true)
   const [archived, setArchived] = createSignal(false)
-  const [picked, setPicked] = createSignal({ group: "Project", sort: "Manual", line2: "Attention only", density: "Default" })
+  const [picked, setPicked] = createSignal({ group: "Repository", sort: "Manual", line2: "Attention only", density: "Default" })
   return (
     <VxsMenu
       open={open()}
