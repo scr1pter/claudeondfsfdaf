@@ -2948,7 +2948,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     <ZdrChip
                       on={zdr.status()?.enabled === true}
                       sticky={zdrSticky()}
-                      onOpen={() => void openZdrSettings()}
+                      onOpen={() => openZdrSettings()}
                     />
                   </Show>
                 </div>
@@ -3380,7 +3380,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                         <ZdrChip
                           on={zdr.status()?.enabled === true}
                           sticky={zdrSticky()}
-                          onOpen={() => void openZdrSettings()}
+                          onOpen={() => openZdrSettings()}
                         />
                       </Show>
                     </Show>
@@ -3400,7 +3400,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 message={message()}
                 ready={readyNow(zdr.status(), selectedKey())}
                 onUse={useZdrModel}
-                onSettings={() => void openZdrSettings()}
+                onSettings={() => openZdrSettings()}
               />
             }
           >
@@ -3411,7 +3411,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                 useZdrModel(model)
                 restoreFocus()
               }}
-              onSettings={() => void openZdrSettings()}
+              onSettings={() => openZdrSettings()}
             />
           </Show>
         )}
