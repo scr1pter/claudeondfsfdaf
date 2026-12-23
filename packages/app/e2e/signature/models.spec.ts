@@ -10,7 +10,7 @@ import { provider, setup } from "../utils/multiagent"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"
 
-type Seed = { on?: boolean; width?: number; height?: number; sidebar?: number }
+type Seed = { on?: boolean; width?: number; height?: number; sidebar?: number; route?: "session" | "new-session" }
 
 async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
   const scenario = models(options)
@@ -20,7 +20,7 @@ async function open(page: Page, options: ModelsOptions = {}, seed: Seed = {}) {
   await installScenario(page, scenario, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   const sidebar = seed.sidebar && { [SIDEBAR_KEY]: JSON.stringify({ ...JSON.parse(scenario.storage[SIDEBAR_KEY] ?? "{}"), width: seed.sidebar }) }
   await seedSignature(page, { on: seed.on, storage: { ...scenario.storage, ...sidebar } })
-  await page.goto(scenario.paths.session)
+  await page.goto(scenario.paths[seed.route ?? "session"])
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
 }
 
@@ -366,11 +366,31 @@ for (const width of [228, 460])
     expect(at.left).toBeGreaterThanOrEqual(0)
     expect(at.right).toBeLessThanOrEqual(900)
     expect(at.top).toBeGreaterThanOrEqual(0)
+    // Nothing lies over it: the sidebar stands higher than a menu does.
+    const covered = await picker.evaluate((el, x) => !el.contains(document.elementFromPoint(x + 2, 200)), at.left)
+    expect(covered).toBe(false)
     // The list scrolls; the search and the two rows under it are always in view.
     await expect(searchOf(picker)).toBeInViewport({ ratio: 1 })
     await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
     expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
+
+test("flag on: on the New session page the picker opens above the box, and below it when there is little room", async ({
+  page,
+}) => {
+  await open(page, {}, { route: "new-session" })
+  const picker = await openPicker(page)
+  const box = page.locator('[data-vxs-composer="box"]')
+  const side = async () => {
+    const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+    const of = await box.evaluate((el) => el.getBoundingClientRect().toJSON())
+    return at.bottom <= of.top ? "above" : at.top >= of.bottom ? "below" : "over"
+  }
+  expect(await side()).toBe("above")
+  await page.setViewportSize({ width: 1000, height: 520 })
+  await expect.poll(side).toBe("below")
+  await expect(picker.getByRole("button", { name: "Manage models…" })).toBeInViewport({ ratio: 1 })
+})
 
 test("flag off: the model button opens today's picker", async ({ page }) => {
   await open(page, {}, { on: false })

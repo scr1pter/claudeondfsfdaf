@@ -14,6 +14,8 @@ import { useLocal } from "@/context/local"
 import { ModelPickerBody } from "./body"
 
 const WIDTH = 360
+/** Under this many pixels above the composer the picker looks for room below it. */
+const ROOM = 320
 
 // In the composer the picker stands above the box, over the chip's left edge: the board leaves 8 px between them.
 const BOX = '[data-vxs-composer="box"]'
@@ -31,6 +33,8 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const [trigger, setTrigger] = createSignal<HTMLElement>()
   // Kobalte places a popover on whole pixels; the chip can start between two, and the picker's edge follows the chip's.
   const [nudge, setNudge] = createSignal(0)
+  // Above the box, as on the board, unless that leaves few rows and there is more room under the chip.
+  const [below, setBelow] = createSignal(false)
   const open = () => props.open ?? own()
   // What to do once the popover has gone from the page: a dialog opened earlier would lose the focus to its closing.
   const after: { run?: () => void } = {}
@@ -49,8 +53,9 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
     <VxsPopover
       open={open()}
       onOpenChange={change}
-      placement={chip() ? "top-start" : (props.placement ?? "top-start")}
+      placement={chip() ? (below() ? "bottom-start" : "top-start") : (props.placement ?? "top-start")}
       gutter={chip() ? 8 : 6}
+      flip={!chip()}
       overflowPadding={8}
       getAnchorRect={(anchor) => {
         const from = anchor?.getBoundingClientRect()
@@ -58,6 +63,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
         const box = chip() ? composerBox(anchor)?.getBoundingClientRect() : undefined
         const top = Math.min(from.top, box?.top ?? from.top)
         setNudge(chip() ? from.left - Math.round(from.left) : 0)
+        setBelow(top < ROOM && window.innerHeight - from.bottom > top)
         return { x: from.left, y: top, width: from.width, height: from.bottom - top }
       }}
     >
