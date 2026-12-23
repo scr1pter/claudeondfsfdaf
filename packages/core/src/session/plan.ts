@@ -100,6 +100,11 @@ export function opOf(parts: readonly Part[]) {
     .at(0)
 }
 
+/** Whether the person wrote this message. Vector's own notes (a finished helper, a compaction) are not them speaking. */
+export function spoken(parts: readonly Part[]) {
+  return !parts.every((part) => part.type === "compaction" || (part.type === "text" && part.synthetic))
+}
+
 /** Whether every step of an approved plan is done or skipped. */
 export function finished(plan: SessionPlan.Plan, status: View["status"]) {
   return plan.steps.every((step) => status[step.id] === "done" || status[step.id] === "skipped")
@@ -183,9 +188,8 @@ function user(state: Run, message: Message): Run {
   const op = opOf(message.parts)
   const at = message.info.time.created
   const messageID = message.info.id
-  // Vector's own notes (a finished helper, a date change) are not the person speaking.
   if (!op) {
-    if (message.parts.every((part) => part.type === "text" && part.synthetic)) return state
+    if (!spoken(message.parts)) return state
     return { ...state, drafting: false, typed: undefined }
   }
   if (op.op === "request") return { ...state, drafting: true, typed: undefined, request: messageID }

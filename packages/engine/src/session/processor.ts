@@ -15,6 +15,7 @@ import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { Snapshot } from "@/snapshot"
 import { Session } from "./session"
+import { PlanSummary } from "./plan-summary"
 import { LLM } from "./llm"
 import { MessageV2 } from "./message-v2"
 import { isOverflow, refusal } from "./overflow"
@@ -448,6 +449,8 @@ const layer = Layer.effect(
             attachments: output.attachments,
           },
         })
+        if (match.part.tool === "plan_write" || match.part.tool === "plan_step")
+          yield* PlanSummary.sync(session, ctx.sessionID)
         if (match.part.tool === "computer")
           yield* computerSessions.markCompleted(ctx.sessionID, ctx.assistantMessage.parentID)
         yield* settleToolCall(toolCallID)

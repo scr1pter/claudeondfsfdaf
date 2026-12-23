@@ -348,6 +348,8 @@ const LOCAL_TOOLS = new Set([
   "escalate",
   "lsp",
   "plan_exit",
+  "plan_write",
+  "plan_step",
   "invalid",
   "StructuredOutput",
 ])

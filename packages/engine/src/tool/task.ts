@@ -25,6 +25,7 @@ import { isNativeSpecialist } from "@vectordevai/core/agent/specialists"
 import { ModelV2 } from "@vectordevai/core/model"
 import { ProviderV2 } from "@vectordevai/core/provider"
 import { SubagentModel } from "../agent/subagent-model"
+import { PlanGuard } from "@/session/plan-guard"
 import { SubagentLifecycle } from "./subagent-lifecycle"
 import { Truncate } from "./truncate"
 import { TaskReport } from "./task-report"
@@ -1263,10 +1264,13 @@ export const TaskTool = Tool.define(
       ]
       // Plan mode promises no edits, so a subagent it launches takes on its edit rules, which come after the
       // subagent's own. Elsewhere a read-only agent may deliberately hand edits to a subagent that can make them.
-      const inheritedEdits =
-        callerName === "plan" && !forking
+      // A helper of a marked planning conversation is held to reading for good, whichever agent or mode continues it.
+      const inheritedEdits = [
+        ...(callerName === "plan" && !forking
           ? ((yield* agent.get(callerName))?.permission ?? []).filter((rule) => rule.permission === "edit")
-          : []
+          : []),
+        ...(ctx.extra?.[PlanGuard.EXTRA] === true ? [PlanGuard.HELD] : []),
+      ]
       const ops = ctx.extra?.promptOps as TaskPromptOps
       if (!ops) return yield* Effect.fail(new Error("TaskTool requires promptOps in ctx.extra"))
 

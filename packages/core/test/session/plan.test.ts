@@ -201,6 +201,11 @@ describe("Plan.fold edits, undo and bad data", () => {
       parts: [{ id: "p", type: "text", text: "a helper finished", synthetic: true }],
     }
     expect(fold([request, note], true).state).toBe("drafting")
+    const compaction: Message = {
+      info: { id: "m2", role: "user", time: { created: 2 } },
+      parts: [{ id: "p", type: "compaction" }],
+    }
+    expect(fold([request, compaction], true).state).toBe("drafting")
   })
 
   test("skips what it cannot read", () => {

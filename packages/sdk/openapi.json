@@ -21802,6 +21802,9 @@
                   "codeReview": {
                     "type": "boolean"
                   },
+                  "plan": {
+                    "type": "boolean"
+                  },
                   "parts": {
                     "type": "array",
                     "items": {

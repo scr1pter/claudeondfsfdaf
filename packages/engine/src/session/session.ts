@@ -60,6 +60,7 @@ import { TaskPlace } from "@/task/place"
 import { TaskJobs } from "@/task/jobs"
 import { InstanceRef } from "@/effect/instance-ref"
 import { SessionCleanup } from "./cleanup"
+import { PlanSummary } from "./plan-summary"
 import { ReviewLifecycle } from "@/review/lifecycle"
 import { Billing } from "@vectordevai/schema/billing"
 
@@ -731,7 +732,8 @@ const layer: Layer.Layer<
         title: input.title ?? (input.parentID ? childTitlePrefix : parentTitlePrefix) + new Date().toISOString(),
         agent: input.agent,
         model: input.model,
-        metadata: input.metadata,
+        // The plan's summary is worked out from the session's own messages, never handed to it.
+        metadata: PlanSummary.without(input.metadata),
         permission: input.permission ? [...input.permission] : undefined,
         cost: 0,
         tokens: EmptyTokens,
@@ -1092,6 +1094,7 @@ const layer: Layer.Layer<
           yield* updatePart(p)
         }
       }
+      yield* PlanSummary.sync({ get, messages, setMetadata }, session.id)
       return yield* get(session.id)
     })
 
