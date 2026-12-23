@@ -95,6 +95,8 @@ const card = (page: Page, title: string) => jobs(page).locator('[data-slot="job"
 const limit = (page: Page) => page.getByRole("region", { name: "Codium used up" })
 const toast = (page: Page) => page.locator('[data-vxs="toast-region"]')
 const link = (page: Page) => page.getByRole("button", { name: "Done by Morning: jobs and reports" })
+/** Settings › Usage, which the ring opens. */
+const usage = (page: Page) => page.locator("[data-vxs-usage]")
 const composer = (page: Page) => page.locator('[data-component="prompt-input"]')
 const calls = (page: Page, kind: string) =>
   page.evaluate((kind) => (window as unknown as CodiumWindow).__cloud.calls.filter((call) => call.kind === kind), kind)
@@ -561,17 +563,16 @@ test("the 80% alert says it once in the app beside the computer's notification",
   await expect(toast(page)).toContainText("You’ve used 80% of this month’s Codium usage")
   await expect(toast(page)).toContainText("Check your plan in Settings › Usage.")
   expect((await codium(page)).notices.map((item) => item.title)).toEqual(["Vector Codium usage"])
-  await page.keyboard.press("Escape")
-  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.goBack()
   // The message box under the toasts stays usable while one shows.
   await composer(page).click()
   await expect(composer(page)).toBeFocused()
   await toast(page).getByRole("button", { name: "Dismiss" }).click()
   await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
   await page.locator('[data-action="prompt-codium-ring"]').click()
-  await expect(page.getByRole("dialog")).toHaveCount(1)
-  await expect(page.locator('[data-component="vector-codium"] dl')).toBeVisible()
+  await expect(usage(page)).toContainText("20%")
   await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
+  expect((await codium(page)).notices).toHaveLength(1)
 })
 
 test("the 80% alert comes after a Codium turn, with Settings closed", async ({ page }) => {
@@ -590,7 +591,7 @@ test("the 80% alert comes after a Codium turn, with Settings closed", async ({ p
 test("no alert before 80%, nor with its switch off", async ({ page }) => {
   await open(page, { chat: true, plan: { left: 0.21 } }, { settings: { codium: { alert80: true } } })
   await page.locator('[data-action="prompt-codium-ring"]').click()
-  await expect(page.locator('[data-component="vector-codium"] dl')).toBeVisible()
+  await expect(usage(page)).toContainText("21%")
   await expect(page.locator('[data-vxs-codium="mark"]')).toHaveCount(0)
   expect((await codium(page)).notices).toEqual([])
 })
