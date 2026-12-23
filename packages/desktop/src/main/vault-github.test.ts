@@ -8,6 +8,7 @@ import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { VaultError } from "@vectordevai/core/vault/error"
 import { VaultBackup } from "@vectordevai/core/vault/vault"
 import { createVaultBackup, localRefusal, type KeyRecord, type VaultSettings } from "./vault-backup"
+import { plantCommondir, plantGit, repository } from "./git.fixture"
 import { desktopGit, githubVaultStore, remoteRefusal, send, sizeWarning, subcommand } from "./vault-github"
 
 // WP A45: Brain Vault's free GitHub backend in the desktop app. The repository is checked to be private before every
@@ -217,6 +218,38 @@ describe("the desktop's GitHub backend", () => {
     expect((blocked as Error).name).toBe("EgressBlocked")
     // A local command still runs.
     expect((await git(["--version"])).exitCode).toBe(0)
+  })
+
+  test.skipIf(process.platform === "win32")("never starts a git from the folder it runs in", async () => {
+    const { dir } = fresh()
+    const marker = join(dir, "ran")
+    const cache = await repository(join(dir, "cache"))
+    const before = process.env.PATH
+    try {
+      process.env.PATH = await plantGit(cache, marker)
+      const answered = await desktopGit({ remote: "/nowhere", cwd: cache })(["--version"])
+      expect(answered.stdout.toString()).toStartWith("git version")
+      expect(await readFile(marker).catch(() => undefined)).toBeUndefined()
+      // With no other git there is none to start.
+      process.env.PATH = join(cache, "node_modules", ".bin")
+      expect(await desktopGit({ remote: "/nowhere", cwd: cache })(["--version"])).toMatchObject({
+        exitCode: 127,
+        stderr: "Git isn't installed on this computer. Install Git, then try again.",
+      })
+    } finally {
+      process.env.PATH = before
+    }
+  })
+
+  test("with Vector Local on, a git that may not start says why", async () => {
+    const { dir } = fresh()
+    const cache = await repository(join(dir, "cache"))
+    await mkdir(join(dir, "elsewhere"))
+    await plantCommondir(cache, join(dir, "elsewhere"))
+    Egress.configure(LocalPolicy.resolve({ global: { enabled: true } }))
+    const answered = await desktopGit({ remote: "/nowhere", cwd: cache })(["rev-parse", "HEAD"])
+    expect(answered.exitCode).toBe(128)
+    expect(answered.stderr).toStartWith("Vector did not run git here.")
   })
 
   test("git gets only the person's own credentials: no token in an argument, the environment, the remote or the copy's config", async () => {
