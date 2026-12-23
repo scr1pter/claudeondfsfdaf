@@ -2157,7 +2157,8 @@ const layer = Layer.effect(
               // Reading this file for a plan starts no language server, as the plan agent's own reading does not.
               const planning =
                 PlanMessage.opOf(input.parts)?.op === "request" ||
-                (yield* planningOf(current, input.agent ?? "")) !== undefined
+                (yield* planningOf(current, input.agent ?? "")) !== undefined ||
+                (input.agent === "quick" && (yield* plans(current)))
               const readContext: Tool.Context = {
                 sessionID: input.sessionID,
                 abort: controller.signal,
@@ -3340,6 +3341,7 @@ const layer = Layer.effect(
             personal,
             screenedRequest,
             habits: research(lastUser),
+            planning: planning !== undefined,
           })
         // A subagent starts with how the owner works, and one a Thorough request launched with a brief besides, saved
         // on its first message as ids. A Vectorscope reviewer starts with how the owner reviews.
@@ -3483,6 +3485,7 @@ const layer = Layer.effect(
             assistantMessage: msg,
             sessionID,
             model,
+            planning: planning !== undefined,
           })
           .pipe(Effect.onInterrupt(() => finalizeInterruptedAssistant))
 
@@ -4545,6 +4548,7 @@ const layer = Layer.effect(
       personal: boolean
       screenedRequest?: ScreenedRequest
       habits?: boolean
+      planning?: boolean
     }) {
       const message = input.msgs.find((item) => item.info.id === input.user.id)
       if (!message || SessionMemory.recalled(message) || recallsTried.has(message.info.id)) return input.msgs
@@ -4554,8 +4558,8 @@ const layer = Layer.effect(
       if (!query) return input.msgs
       const place = yield* instruction.place()
       // What the request touches seeds recall over code links: the files of the last messages and the working tree's
-      // changes, read once for the request.
-      const changed = input.screenedRequest
+      // changes, read once for the request. Not while planning: git runs the filters a repository names for that.
+      const changed = input.screenedRequest || input.planning
         ? []
         : yield* git.status(place.root).pipe(
             Effect.map((items) => items.flatMap((item) => (item.status === "deleted" ? [] : [item.file]))),

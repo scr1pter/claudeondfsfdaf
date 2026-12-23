@@ -48,6 +48,8 @@ export async function make(cwd: string, programs: readonly string[], env: NodeJS
     ["diff.submodule", "short"],
     ["status.submoduleSummary", "false"],
     ["log.diffMerges", "separate"],
+    // A diff would write the index again after a file was touched.
+    ["diff.autoRefreshIndex", "false"],
     ...own.flatMap(off),
   ]
   return {

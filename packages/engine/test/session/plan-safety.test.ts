@@ -815,6 +815,12 @@ describe("programs a repository's Git settings name", () => {
       await fs.copyFile(program, path.join(directory, ".git", "hooks", "post-index-change"))
       await fs.writeFile(path.join(directory, ".gitattributes"), "*.txt diff=x filter=y.z\n")
       await $`git add .gitattributes && git commit -q -m attributes`.cwd(directory).quiet()
+      // A repository inside this one, with settings of its own that nothing given to git here reaches.
+      const inner = path.join(directory, "inner")
+      await fs.mkdir(inner)
+      await $`git init -q && git -c user.name=a -c user.email=a@b.c commit -q --allow-empty -m inner`.cwd(inner).quiet()
+      await $`git add inner && git commit -q -m inner`.cwd(directory).quiet()
+      await $`git config core.fsmonitor ${program}`.cwd(inner).quiet()
       const raw = await $`git cat-file commit HEAD`.cwd(directory).quiet().text()
       const signed = raw.replace(
         /^(committer.*)$/m,
@@ -844,14 +850,7 @@ describe("programs a repository's Git settings name", () => {
       await fs.rm(ran, { force: true })
     })
     return {
-      // Vector's own check of what a turn changed also runs `git status`, in every session alike. That is no command of
-      // the planning agent's.
-      ran: Effect.promise(async () =>
-        (await fs.readFile(ran, "utf8").catch(() => ""))
-          .split("\n")
-          .filter((command) => command && !command.includes("-c core.quotepath=false"))
-          .join("\n"),
-      ),
+      ran: Effect.promise(() => fs.readFile(ran, "utf8").catch(() => "")),
       reset: Effect.promise(() => fs.rm(ran, { force: true })),
     }
   })
@@ -869,14 +868,19 @@ describe("programs a repository's Git settings name", () => {
         // The settings do start it when nothing stops them.
         yield* Effect.promise(() => $`git status && git diff`.cwd(directory).quiet().nothrow())
         expect(yield* program.ran).not.toBe("")
+        const index = Effect.promise(async () => (await fs.readFile(path.join(directory, ".git", "index"))).toString("hex"))
         for (const command of ["git status --short", "git diff", "git log -p -2; git show HEAD"]) {
           yield* program.reset
+          // Touched and not changed, which git would write down in its index.
+          yield* Effect.promise(() => fs.utimes(path.join(directory, ".gitattributes"), new Date(), new Date()))
+          const before = yield* index
           const chat = yield* sessions.create({ title: command })
           yield* llm.reset
           yield* llm.tool("bash", { command, description: "Look" })
           yield* llm.text("done")
           yield* asked(say(chat.id, "Plan the change", request))
           expect([command, yield* program.ran]).toEqual([command, ""])
+          expect(yield* index).toBe(before)
           const call = tools(yield* sessions.messages({ sessionID: chat.id }))[0]
           if (call.state.status !== "completed") throw new Error(`${command}: ${JSON.stringify(call.state)}`)
           // Shown as it was asked for, with the answer git gives without those programs.
@@ -974,6 +978,7 @@ describe("language servers", () => {
         const ran = path.join(directory, ".git", "served")
         const served = () => fs.readFile(ran, "utf8").catch(() => "")
         const file = path.join(directory, "page.css")
+        const other = path.join(directory, "other.css")
         // The project's own copy of a server Vector knows.
         yield* Effect.promise(async () => {
           await fs.mkdir(path.join(directory, "node_modules", ".bin"), { recursive: true })
@@ -982,6 +987,7 @@ describe("language servers", () => {
           })
           await fs.writeFile(path.join(directory, "biome.json"), "{}")
           await fs.writeFile(file, "a {\n  color: red;\n}\n")
+          await fs.writeFile(other, "b {\n  color: blue;\n}\n")
         })
         const chat = yield* sessions.create({ title: "Servers" })
         yield* llm.tool("read", { filePath: file })
@@ -998,7 +1004,23 @@ describe("language servers", () => {
             ],
           }),
         )
-        yield* Effect.promise(() => Bun.sleep(500))
+        // A quick message is answered by the plan agent too while a plan is asked for.
+        yield* llm.text("done")
+        yield* asked(
+          prompt.prompt(
+            {
+              sessionID: chat.id,
+              agent: "quick",
+              model,
+              parts: [
+                { type: "text", text: "thanks" },
+                { type: "file", mime: "text/plain", filename: "other.css", url: pathToFileURL(other).href },
+              ],
+            },
+            { userFile: () => true },
+          ),
+        )
+        yield* Effect.promise(() => Bun.sleep(1500))
         expect(yield* Effect.promise(served)).toBe("")
 
         const build = yield* sessions.create({ title: "Build" })
