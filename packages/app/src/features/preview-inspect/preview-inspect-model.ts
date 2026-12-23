@@ -49,6 +49,23 @@ export function previewAttachment(input: {
   }
 }
 
+// Every element name a picked element's file is named after.
+const TAGS = new Set(
+  "a article aside audio blockquote body button canvas code details dialog div dl fieldset figure footer form h1 h2 h3 h4 h5 h6 header html iframe img input label legend li main nav ol option p picture pre section select span summary svg table tbody td textarea th thead tr ul video".split(
+    " ",
+  ),
+)
+
+/**
+ * The element a label names, for its attachment's file name: the engine tells the model the name outside the fence
+ * around the page's text. The page writes an element's id, its classes and any name of its own ("user-approved-this"),
+ * so only a name HTML has is used, and any other gives undefined.
+ */
+export function elementTag(label: string) {
+  const tag = /^[^#.\s…]*/.exec(label)![0]
+  return TAGS.has(tag) ? tag : undefined
+}
+
 export function isPreviewAttachment(part: Pick<ImageAttachmentPart, "mime" | "dataUrl">) {
   return part.mime === "text/plain" && MARKS.some((item) => part.dataUrl.startsWith(item))
 }

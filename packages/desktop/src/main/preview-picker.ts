@@ -2,7 +2,7 @@ import type { WebContents } from "electron"
 import { WebFence } from "@vectordevai/core/research/fence"
 import { PreviewReport } from "@vectordevai/core/preview-report"
 import { isCredentialField } from "./browser-credential-field"
-import { address } from "./preview-issues"
+import { address, clean } from "./preview-issues"
 import {
   componentOf,
   coverFields,
@@ -18,7 +18,6 @@ import {
   type PageElement,
   type PageTarget,
 } from "./preview-picker-page"
-import { redactText } from "./security-redaction"
 
 // Picking an element on the page in Preview: the user points at one or walks to it with the arrow keys, and Vector
 // reads it for the message they are writing. While it lasts, the page gets neither the pointer nor the keys it uses:
@@ -122,7 +121,7 @@ export function startPicking(options: {
       ...(target
         ? {
             target: {
-              label: redactText(String(target.label).slice(0, 80)),
+              label: clean(String(target.label), 80),
               width: whole(target.width),
               height: whole(target.height),
               secret: target.secret === true,
@@ -283,7 +282,6 @@ function describe(input: {
   root?: string
 }): PreviewReport.Element {
   const read = input.read
-  const clean = (value: string, most: number) => redactText(value.slice(0, most))
   const component = componentGiven(input.component, input.root)
   return {
     page: address(input.page),
@@ -310,7 +308,7 @@ function componentGiven(found: unknown, root: string | undefined): PreviewReport
   if (typeof found !== "object" || found === null) return undefined
   const given = found as Record<string, unknown>
   const word = (value: unknown, most: number) =>
-    typeof value === "string" && value.trim() ? redactText(value.slice(0, most).replace(/\s+/g, " ").trim()) : undefined
+    typeof value === "string" && value.trim() ? clean(value, most).replace(/\s+/g, " ").trim() : undefined
   const framework = word(given.framework, 20)
   const name = word(given.name, 80)
   const file = typeof given.file === "string" ? word(inProject(given.file, root), 300) : undefined

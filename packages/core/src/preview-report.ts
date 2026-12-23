@@ -6,17 +6,17 @@ export * as PreviewReport from "./preview-report"
 // user can look at before sending is exactly what the agent gets. The app bundles this file: nothing in it needs Node.
 
 /** What is on the wire between Preview's panel and the desktop. The page itself never takes part in it. */
-export type Input = { readonly contextId: string } & (
-  | {
-      readonly command: "pick"
-      /** The project's folder, so a source file reads as its path in it. */ readonly root?: string
-    }
+export type Input = { readonly contextId: string } & Command
+type Command =
+  /** `root`: the project's folder, so a source file reads as its path in it. */
+  | { readonly command: "pick"; readonly root?: string }
   | { readonly command: "stopPick" }
+  /** Asks to be told the page's errors now. The desktop tells them as they come too, to a panel that listens by then. */
+  | { readonly command: "issues" }
   | { readonly command: "clearIssues" }
   | { readonly command: "report"; readonly ids: readonly string[] }
   /** The keys that start picking, which the desktop watches for while the page itself has the keyboard. */
   | { readonly command: "shortcut"; readonly keys: readonly Keys[] }
-)
 export type Keys = {
   readonly key: string
   readonly ctrl: boolean

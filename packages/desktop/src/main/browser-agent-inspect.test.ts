@@ -421,6 +421,22 @@ describe("picking an element in Preview", () => {
     expect(view.press("a")).toBe(false)
   })
 
+  test("keeps nothing of a token that a cut goes through", async () => {
+    const view = await preview()
+    const token = `ghp_${"a1B2c3D4".repeat(5)}`
+    view.contents.answers.readPicked = {
+      ...READ,
+      title: `${"t".repeat(180)} ${token}`,
+      attributes: [{ name: "aria-label", value: `${"v".repeat(280)} ${token}` }],
+      path: [{ kind: "element", selector: `${"s ".repeat(490)}[data-x="${token}"]` }],
+    }
+    await view.inspect({ command: "pick" })
+    view.press("Enter")
+    await settle()
+    expect(view.of("picked")).toHaveLength(1)
+    expect(view.of("picked")[0]!.picked.text).not.toContain("ghp_")
+  })
+
   test("a password or card field is refused, and nothing of it is read", async () => {
     const view = await preview()
     view.contents.answers.pointAt = { label: "input#card", width: 200, height: 30, secret: true }
@@ -648,10 +664,17 @@ describe("the page's errors in Preview", () => {
     await settle(300)
     expect(view.of("issues")).toHaveLength(before)
     await view.run({ command: "attach", bounds: BOUNDS })
-    expect(issues(view).map((issue) => issue.kind === "console" && issue.message)).toEqual([
-      "while closed",
-      "second tab",
-    ])
+    const known = ["while closed", "second tab"]
+    expect(issues(view).map((issue) => issue.kind === "console" && issue.message)).toEqual(known)
+    // The panel's tools load after it attaches, the first time, and ask for what they missed.
+    view.window.events.length = 0
+    expect(await view.inspect({ command: "issues" })).toEqual({ ok: true })
+    expect(issues(view).map((issue) => issue.kind === "console" && issue.message)).toEqual(known)
+    // A Preview that is closed is told nothing.
+    await view.run({ command: "detach" })
+    view.window.events.length = 0
+    expect(await view.inspect({ command: "issues" })).toEqual({ ok: false, reason: "closed" })
+    expect(view.window.events).toEqual([])
   })
 
   test("keep at most the hundred newest, each cut", async () => {
@@ -662,5 +685,15 @@ describe("the page's errors in Preview", () => {
     const first = issues(view)[0]!
     expect(first.kind === "console" && first.message.startsWith("error 129 ")).toBe(true)
     expect(first.kind === "console" && first.message.length).toBeLessThanOrEqual(2_000)
+  })
+
+  test("keep nothing of a token the cut goes through", async () => {
+    const view = await preview()
+    const token = `ghp_${"a1B2c3D4".repeat(5)}`
+    logged(view.contents, `${"x ".repeat(990)}${token}`)
+    logged(view.contents, "short", { sourceId: `http://localhost:3000/${"y".repeat(468)}/${token}.js` })
+    await settle(300)
+    expect(issues(view)).toHaveLength(2)
+    expect(JSON.stringify(issues(view))).not.toContain("ghp_")
   })
 })

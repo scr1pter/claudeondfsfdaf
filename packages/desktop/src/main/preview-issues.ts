@@ -48,7 +48,7 @@ function key(issue: New) {
 /** An error in the page's console, or undefined for one the list has as a failed request. */
 export function consoleIssue(input: { message: string; source?: string; line?: number }): New | undefined {
   if (input.message.startsWith("Failed to load resource:")) return undefined
-  const message = redactText(input.message.slice(0, MESSAGE)).trim()
+  const message = clean(input.message, MESSAGE).trim()
   return {
     kind: "console",
     message: message || "An error with no message",
@@ -78,12 +78,13 @@ export function requestIssue(input: {
 /** An address as it is shown and sent: no sign-in, query or fragment, and no data a data: address carries. */
 export function address(raw: string) {
   if (/^(?:data|blob):/i.test(raw)) return `${raw.slice(0, raw.search(/[,;]|$/)).slice(0, 60)}…`
-  return redactText(
-    raw
-      .replace(/[?#].*$/s, "")
-      .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1")
-      .slice(0, 500),
-  )
+  return clean(raw.replace(/[?#].*$/s, "").replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, "$1"), 500)
+}
+
+/** A page's text with secrets masked, then cut: cut first, a token across the cut would keep its start, unmasked. */
+export function clean(value: string, most: number) {
+  // Of a text of any length, enough to mask the part that is kept.
+  return redactText(value.slice(0, most * 4)).slice(0, most)
 }
 
 /** A new document: only its own failed load, seen before the page changed, stays. */

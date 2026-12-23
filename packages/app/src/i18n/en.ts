@@ -1038,7 +1038,7 @@ export const dict = {
   "preview.pick.added": "Added {{label}} to your message",
   "preview.pick.agent": "The agent is using this page. Pick an element when it is done.",
   "preview.pick.failed": "This page did not respond. Reload it and try again.",
-  "preview.element.file": "{{label}} (page element)",
+  "preview.element.file": "{{tag}} (page element)",
   "preview.element.title": "Picked element",
   "preview.element.description": "The agent gets this with your message, as page content to read.",
   "preview.element.descriptionShot":

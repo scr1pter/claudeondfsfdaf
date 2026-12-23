@@ -598,8 +598,8 @@ export async function runPreviewInspect(
     return { ok: true }
   }
   if (!tab || tab.view.webContents.isDestroyed()) return { ok: false, reason: "closed" }
-  if (input.command === "clearIssues") {
-    tab.issues.issues = []
+  if (input.command === "issues" || input.command === "clearIssues") {
+    if (input.command === "clearIssues") tab.issues.issues = []
     tellPreviewIssues(context)
     return { ok: true }
   }

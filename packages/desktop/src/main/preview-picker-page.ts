@@ -66,7 +66,13 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
   const styleOf = (element: Element) => (viewOf(element) ?? win).getComputedStyle(element)
   const isElement = (node: unknown): node is Element =>
     typeof node === "object" && node !== null && get<number>(node as Node, "nodeType") === 1
-  const cut = (value: string, most: number) => (value.length > most ? `${value.slice(0, most)}…` : value)
+  // A cut through a word leaves the whole word out: of a token, the desktop would not know a first part to mask it.
+  const PART = /[\w.~+=-]+$/
+  const cut = (value: string, most: number) => {
+    if (value.length <= most) return value
+    const kept = value.slice(0, most)
+    return `${PART.test(value[most]!) ? kept.replace(PART, "") : kept}…`
+  }
 
   const top = win.document
   const root = get<Element>(top, "documentElement")
@@ -279,7 +285,8 @@ export function installPicker(win: Window, isCredentialField: (field: Field) => 
   const labelOf = (element: Element) => {
     const id = idOf(element)
     const name = classesOf(element).find((item) => !generated(item)) ?? classesOf(element)[0]
-    return cut(`${tagOf(element)}${id ? `#${id}` : name ? `.${name}` : ""}`.replace(/\s+/g, " "), 60)
+    const label = `${tagOf(element)}${id ? `#${id}` : name ? `.${name}` : ""}`.replace(/\s+/g, " ")
+    return label.length > 60 ? `${label.slice(0, 60)}…` : label
   }
 
   const describeField = (element: Element) => ({

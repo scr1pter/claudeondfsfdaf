@@ -394,6 +394,20 @@ test("a page's huge or hostile content is cut, and its own scripts cannot reach 
   expect(await picker.outlines()).toBe(1)
 })
 
+test("a word the cut goes through is left out whole, so half a token never passes for text", async ({ page }) => {
+  const token = `ghp_${"a1B2c3D4".repeat(5)}`
+  const picker = await open(
+    page,
+    `<p id="long" title="${"title ".repeat(30)}${token}">${"word ".repeat(197)}${token} end</p>`,
+  )
+  await picker.at(20, 10)
+  const read = await picker.read()
+  expect(read.label).toBe("p#long")
+  expect(read.text).toMatch(/word …$/)
+  expect(named(read.attributes, "title")).toMatch(/title …$/)
+  expect(JSON.stringify(read)).not.toContain("ghp_")
+})
+
 test("the outline is over the page's own modal dialog", async ({ page }) => {
   const picker = await open(page, `<dialog id="ask"><button id="yes">Yes</button></dialog>`, {
     head: "dialog{width:300px;height:200px;border:0;padding:40px}#yes{display:block;width:120px;height:40px}",

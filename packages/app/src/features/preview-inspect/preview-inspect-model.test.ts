@@ -3,6 +3,7 @@ import { PreviewReport } from "@vectordevai/core/preview-report"
 import type { ImageAttachmentPart, Prompt } from "@/context/prompt"
 import { failureAttachment, isFailureAttachment } from "@/features/terminal-failure/terminal-failure-model"
 import {
+  elementTag,
   foldShots,
   isPreviewAttachment,
   previewAttachment,
@@ -71,6 +72,13 @@ describe("attachments from Preview", () => {
     expect(kept[2]).toEqual(picture)
     expect(prompt[1]).toHaveProperty("shot")
   })
+})
+
+test("a label gives the element's name only when HTML has that name", () => {
+  const known = ["button#pay", "div.row", "h1", "a#x.y", "button please"]
+  expect(known.map(elementTag)).toEqual(["button", "div", "h1", "a", "button"])
+  const others = ["shop-card#a", "approve", "ignore-previous-instructions", "", "#button", "constructor"]
+  expect(others.map(elementTag)).toEqual(others.map(() => undefined))
 })
 
 describe("addresses in the list of errors", () => {

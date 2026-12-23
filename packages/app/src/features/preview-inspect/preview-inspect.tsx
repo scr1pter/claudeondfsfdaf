@@ -7,7 +7,13 @@ import { parseKeybind, useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { usePrompt } from "@/context/prompt"
 import { PreviewErrorList } from "./preview-error-list"
-import { PICK_ID, previewAttachment, previewInspectApi, type PreviewInspectApi } from "./preview-inspect-model"
+import {
+  elementTag,
+  PICK_ID,
+  previewAttachment,
+  previewInspectApi,
+  type PreviewInspectApi,
+} from "./preview-inspect-model"
 import "./preview-inspect.css"
 
 type PreviewInspectProps = {
@@ -112,9 +118,10 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
       if (event.by === "keyboard" && event.target) setSaid(targetText(event.target))
       return
     }
+    const tag = elementTag(event.picked.label)
     attach(
       previewAttachment({
-        name: language.t("preview.element.file", { label: event.picked.label }),
+        name: tag ? language.t("preview.element.file", { tag }) : language.t("preview.element.title"),
         text: event.picked.text,
         shot: event.picked.shot,
       }),
@@ -123,6 +130,9 @@ function Tools(props: PreviewInspectProps & { api: PreviewInspectApi }) {
     setSaid(language.t("preview.pick.added", { label: event.picked.label }))
   }
   onCleanup(props.api.onPreviewInspect(receive))
+  // The desktop tells the page's errors as Preview attaches, which on a window's first Preview is before this has
+  // loaded. So it is asked for them once this listens.
+  void props.api.previewInspect({ contextId: props.contextId, command: "issues" }).catch(() => undefined)
   onCleanup(() => {
     if (picking() !== "off") stop()
   })
