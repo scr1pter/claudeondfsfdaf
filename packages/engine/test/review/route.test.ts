@@ -65,6 +65,13 @@ describe("ReviewRoutes.policyOf", () => {
     expect(ReviewRoutes.policyOf({ privacy: "zdr", zdrAttested: ["anthropic"] })).toEqual({
       privacy: "zdr",
       attested: ["anthropic"],
+      unpinned: true,
+    })
+    // Only an entry that names no project needs the exception for one.
+    const named = { id: "azure", operator: "Microsoft", project: "beta" }
+    expect(ReviewRoutes.policyOf({ privacy: "zdr", zdrAttested: [named] })).toEqual({
+      privacy: "zdr",
+      attested: [named],
     })
   })
 })
@@ -917,6 +924,7 @@ describe("ReviewRoutes.serverPolicy, known and adopt (SF-15)", () => {
     expect(ReviewRoutes.serverPolicy({ privacy: "zdr", zdrAttested: [{ id: "acme", operator: "acme" }] })).toEqual({
       privacy: "zdr",
       attested: [{ id: "acme", operator: "acme" }],
+      unpinned: true,
     })
     // No environment is read: the desktop reads none either.
     const previous = process.env.REVIEW_PRIVACY
@@ -1333,6 +1341,20 @@ describe("ReviewRoutes.sendBody", () => {
     expect(
       send({ ...vertex, kind: "attested-host", url: pinned, hosts: ["us-central1-aiplatform.googleapis.com"] }),
     ).toEqual({ refusal: "account-unpinned" })
+    // A review's own list may name no account, as before one was checked; one that names another is still refused, also
+    // beside an entry that names none.
+    expect(send({ ...vertex, url: pinned, unpinned: true })).toEqual({ body: vertex.body })
+    expect(send({ ...azure, attestations: [{ id: "azure", operator: "Microsoft" }], unpinned: true })).toEqual(stored)
+    expect(
+      send({
+        ...azure,
+        attestations: [
+          { id: "azure", operator: "Microsoft" },
+          { ...resource, project: "gamma" },
+        ],
+        unpinned: true,
+      }),
+    ).toEqual({ refusal: "account-mismatch" })
     // On this computer nothing pins an account, as before.
     expect(
       send({ ...vertex, kind: "loopback", url: "http://127.0.0.1:1234/v1/publishers/google/models/x:generateContent" }),

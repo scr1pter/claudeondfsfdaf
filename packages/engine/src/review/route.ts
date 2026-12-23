@@ -66,6 +66,11 @@ import { ZdrState } from "@/zdr/state"
 export interface Policy {
   readonly privacy: ReviewPrivacy
   readonly attested: readonly ZdrAttestedEntry[]
+  /**
+   * Some of a review's own entries name no project, so a Google Vertex or Azure route they attest is admitted without
+   * one, as it was before projects were checked. Never while zero data retention for this computer is on (policyOf).
+   */
+  readonly unpinned?: true
 }
 
 // While zero data retention is on for this computer (ZdrState), every review runs under "zdr", with the agreements in
@@ -73,7 +78,13 @@ export interface Policy {
 export function policyOf(config: Pick<ReviewConfig, "privacy" | "zdrAttested">): Policy {
   const attested = config.zdrAttested ?? []
   const global = ZdrState.current()
-  if (!global.enabled) return { privacy: config.privacy ?? "standard", attested }
+  if (!global.enabled && config.privacy !== "zdr") return { privacy: "standard", attested }
+  if (!global.enabled)
+    return {
+      privacy: "zdr",
+      attested,
+      ...(attested.some((entry) => typeof entry === "string" || !entry.project) ? { unpinned: true } : {}),
+    }
   return {
     privacy: "zdr",
     attested: [...new Map([...attested, ...global.attested].map((entry) => [JSON.stringify(entry), entry])).values()],
@@ -122,6 +133,8 @@ export type Held =
       readonly kind: RouteKind
       readonly attestations?: readonly ZdrAttestation[]
       readonly hosts?: readonly string[]
+      /** Policy.unpinned: a request nothing names an account for is sent. Never set with `site` "global". */
+      readonly unpinned?: true
       readonly site?: "global"
       /**
        * Whether the owner lets the agent use the web, under zero data retention for this computer (`site` "global"):
@@ -182,7 +195,7 @@ export function modelRefusal(subject: Subject, policy: Policy): RouteRefusal | u
  * route that privacy.ts allows is refused while any attestation it lists sets `verify: "api"` (verified). The result
  * carries what it was decided on (`decidedOn`), which the session registry keeps for the transport (hold). What the
  * transport would refuse on every call is refused here too: a model sent as one that searches the web by design, and a
- * Google Vertex or Azure route that nothing pins to an account ("account-unpinned").
+ * Google Vertex or Azure route that nothing pins to an account ("account-unpinned"), unless `policy.unpinned`.
  */
 export const decide = Effect.fn("ReviewRoutes.decide")(function* (
   provider: Provider.Interface,
@@ -249,6 +262,7 @@ export function decideFound(
   // Whether a request names the right project needs its full URL, which only the transport has; that nothing can name
   // one does not.
   const unpinned =
+    !policy.unpinned &&
     decision.allowed &&
     decidedOn.destinations.some(
       (url) =>
@@ -642,6 +656,7 @@ function reviewHold(input: HoldInput): Held | undefined {
     kind: decision.kind,
     ...(decision.attestations ? { attestations: decision.attestations } : {}),
     ...(hosts.length ? { hosts } : {}),
+    ...(entry.policy.unpinned ? { unpinned: true } : {}),
   }
 }
 
@@ -651,7 +666,8 @@ function reviewHold(input: HoldInput): Held | undefined {
  * - "openrouter-attested": the path (zdrPathRefusal), then zdrRequestBody, whose body is sent (zdrBodyRefusal's reason
  *   when it gives none);
  * - an attested route to Google Vertex or Azure must go to the project one of its agreements names
- *   (ZdrBody.accountRefusal: "account-unpinned" or "account-mismatch");
+ *   (ZdrBody.accountRefusal: "account-unpinned" or "account-mismatch"); `unpinned` (Policy.unpinned) lets one no
+ *   agreement names a project for through, as before projects were checked;
  * - an Anthropic Messages request: zdrFeatureRefusal with its URL, which checks the path too, and with `web`, so that
  *   while zero data retention is on and the owner has not let the agent use the web, a request that asks Anthropic to
  *   search or fetch the web is "web-access-off";
@@ -673,13 +689,14 @@ export function sendBody(input: {
   readonly modelID: string
   readonly attestations?: readonly ZdrAttestation[]
   readonly hosts?: readonly string[]
+  readonly unpinned?: boolean
   readonly web?: boolean
 }): { readonly body: string } | { readonly refusal: RouteRefusal } {
   if (input.request || typeof input.body !== "string") return { refusal: "unreadable-body" }
   // A body that is not JSON reads as undefined, which every check below refuses as "unreadable-body".
   const parsed = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.UnknownFromJsonString)(input.body))
   const account = accountRefusal(input)
-  if (account) return { refusal: account }
+  if (account && !(input.unpinned && account === "account-unpinned")) return { refusal: account }
   if (input.kind === "openrouter-attested") {
     const path = zdrPathRefusal(input.url)
     if (path) return { refusal: path }
@@ -717,7 +734,7 @@ export function sendBody(input: {
 // An attested route to Google Vertex or Azure goes to the project one of its agreements names, or to an Azure
 // resource's own host that a text entry (`hosts`) or an agreement without a project lists as its ID, which names that
 // resource (ZdrBody.hostAgreement). Without either (a text entry for the provider) nothing names one, so
-// ZdrBody.accountRefusal decides on none.
+// ZdrBody.accountRefusal decides on none. Beside an agreement that names a project, one that names none excuses nothing.
 function accountRefusal(input: {
   readonly kind: RouteKind
   readonly npm: string
@@ -735,7 +752,8 @@ function accountRefusal(input: {
   const refusals = (agreements.length ? agreements : [undefined]).map((attestation) =>
     ZdrBody.accountRefusal(input.url, attestation, input.npm),
   )
-  return refusals.includes(undefined) ? undefined : refusals[0]
+  if (refusals.includes(undefined)) return undefined
+  return refusals.find((refusal) => refusal !== "account-unpinned") ?? "account-unpinned"
 }
 
 // The sessions Review.run created and has not yet released, by session ID.

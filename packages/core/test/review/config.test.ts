@@ -728,6 +728,18 @@ describe("mergeReviewConfig", () => {
     expect(useless.warnings).toEqual([
       `${label}: the entry for "anthropic" names a region, which Vector can check only on OpenRouter, so it covers no request to another provider.`,
     ])
+    // An entry for Google Vertex or Azure written before projects were checked is kept as it was, and the note says
+    // exactly what to add. One that names its project needs none.
+    const azure = { id: "azure", operator: "Microsoft" }
+    const vertex = { id: "google-vertex", operator: "Google Cloud", project: "acme-prod" }
+    const old = mergeReviewConfig({
+      surface: "local",
+      global: { zdrAttested: ["google-vertex-anthropic", azure, vertex] },
+    })
+    expect(old.config.zdrAttested).toEqual(["google-vertex-anthropic", azure, vertex])
+    expect(old.warnings).toEqual([
+      `${label}: the entry for "google-vertex-anthropic" names no "project", so Vector can't check that reviews go to the one your agreement covers; write it as {"id": "google-vertex-anthropic", "operator": "<the company that runs it>", "project": "<the Google Cloud project ID>"}; the entry for "azure" names no "project", so Vector can't check that reviews go to the one your agreement covers; add "project" to it, with the Azure resource name.`,
+    ])
     // Text alone keeps today's notes: a repeated name is not one.
     const repeated = mergeReviewConfig({ surface: "local", global: { zdrAttested: ["openai", " openai "] } })
     expect(repeated.config.zdrAttested).toEqual(["openai", "openai"])

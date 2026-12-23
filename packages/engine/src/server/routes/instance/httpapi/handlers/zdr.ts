@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/unstable/httpapi"
 import { omit } from "remeda"
 import { mergeReviewConfig } from "@vectordevai/core/review/config"
-import { readZdrAttestation, regionProblem } from "@vectordevai/core/review/privacy"
+import { projectProblem, readZdrAttestation, regionProblem } from "@vectordevai/core/review/privacy"
 import { ZdrCopy } from "@vectordevai/core/zdr/copy"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
@@ -44,11 +44,13 @@ export const zdrHandlers = HttpApiBuilder.group(InstanceHttpApi, "zdr", (handler
         held: [...state.held],
         problems: [...state.problems],
         unreadable: [...state.unreadable],
-        // One that covers nothing is not offered for copying: recording it is refused (addAttestations).
+        // One that covers nothing, or names no project where one is checked, is not offered for copying: recording it is
+        // refused (addAttestations). The review settings' own warning says what to add.
         legacy: (review.zdrAttested ?? []).flatMap((entry) =>
           typeof entry === "string" ||
           covered.has(JSON.stringify(omit(entry, ["attestedAt"]))) ||
-          regionProblem(entry) !== undefined
+          regionProblem(entry) !== undefined ||
+          projectProblem(entry) !== undefined
             ? []
             : [entry],
         ),

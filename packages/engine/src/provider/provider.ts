@@ -2887,6 +2887,7 @@ const layer = Layer.effect(
               modelID: model.api.id,
               ...(held.attestations ? { attestations: held.attestations } : {}),
               ...(held.hosts ? { hosts: held.hosts } : {}),
+              ...(held.unpinned ? { unpinned: true } : {}),
               ...(held.web === undefined ? {} : { web: held.web }),
             })
             if ("refusal" in checked)

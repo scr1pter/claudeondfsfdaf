@@ -400,7 +400,8 @@ describe("the zero data retention API", () => {
     expect((await status()).legacy).toEqual([ANTHROPIC])
     // One that covers nothing is not offered, since copying it is refused.
     const region = { id: "groq", operator: "Groq", region: "eu" }
-    await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC, region] } })
+    const unpinned = { id: "azure", operator: "Microsoft" }
+    await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC, region, unpinned] } })
     expect((await status()).legacy).toEqual([ANTHROPIC])
     await send("PATCH", "/global/config", { review: { zdrAttested: [ANTHROPIC] } })
     await send("POST", "/zdr/attestations", { attestations: [ANTHROPIC], confirm: true })

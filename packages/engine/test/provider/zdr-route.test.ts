@@ -1127,6 +1127,51 @@ it.instance(
 )
 
 it.instance(
+  "a private review's own Azure or Google Vertex entry works without a project while zero data retention is off",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const cases = [
+        {
+          found: yield* model("azure", "gpt-5.2-chat"),
+          url: "https://beta.openai.azure.com/openai/v1/batches",
+          entries: ["azure", agreement("azure")],
+        },
+        {
+          found: yield* model("google-vertex", "gemini-2.0-flash"),
+          url: "https://aiplatform.googleapis.com/v1/projects/acme-prod/locations/us-central1/batchPredictionJobs",
+          entries: ["google-vertex", agreement("google-vertex")],
+        },
+      ]
+      for (const item of cases) {
+        const fetcher = yield* sdkFetch(item.found)
+        const body = JSON.stringify({ model: item.found.api.id, input: [] })
+        for (const entry of item.entries) {
+          const policy = ReviewRoutes.policyOf({ privacy: "zdr", zdrAttested: [entry] })
+          const review = yield* admitted(item.found, policy)
+          expect(review.decided.decision).toMatchObject({ allowed: true, kind: "attested-provider" })
+          // The account is let through, so the path check runs next and refuses a Batch call.
+          const batch = { method: "POST", headers: header(review.id), body }
+          refusedAs(yield* call(fetcher, item.url, batch), "batch")
+          // Zero data retention for the computer needs the project, for a review already running and for the next.
+          setZdr({ enabled: true })
+          expect(yield* call(fetcher, item.url, batch)).toMatchObject({ refusal: "unattested-provider" })
+          const next = yield* ReviewRoutes.decide(
+            provider,
+            { providerID: item.found.providerID, modelID: item.found.id },
+            ReviewRoutes.policyOf({ privacy: "zdr", zdrAttested: [entry] }),
+          )
+          expect(next.decision).toEqual({ allowed: false, refusal: "unattested-provider" })
+          setZdr()
+        }
+      }
+      expect(hits).toEqual([])
+      untouched()
+    }),
+  cloud,
+)
+
+it.instance(
   "Google Vertex's sign-in fetch is not a forwarding one, and its agreement pins the project on the wire",
   () =>
     Effect.gen(function* () {
