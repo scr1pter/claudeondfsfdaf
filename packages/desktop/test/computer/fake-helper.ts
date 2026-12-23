@@ -13,6 +13,7 @@ import { ComputerKeys } from "@vectordevai/core/computer/keys"
 import { Hands } from "@vectordevai/schema/hands"
 import { optional } from "@vectordevai/schema/schema"
 import identity from "../../native/computer-helper/identity.json" with { type: "json" }
+import { HELPER_FEATURES } from "./helper-features"
 import {
   blocklist,
   createDesktop,
@@ -327,12 +328,11 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
   const range = options.protocol ?? identity.protocol
   const deny = new Set(options.deny ?? [])
   const disabled = new Set(options.disabled ?? [])
-  // No helper supports locked use; Windows has no background mode and no clipboard ops (W2).
-  const unsupported = new Set<Computer.HelperFeature>(
-    platform === "windows" ? ["locked", "background", "clipboard"] : ["locked"],
-  )
+  // Exactly what the real helper of this platform declares. Neither supports locked use; Windows has no background mode
+  // and no clipboard ops (W2).
+  const supported = new Set<Computer.HelperFeature>(HELPER_FEATURES[platform])
   const features: Record<Computer.HelperFeature, boolean> = Object.fromEntries(
-    Computer.HelperFeature.literals.map((feature) => [feature, !unsupported.has(feature) && !disabled.has(feature)]),
+    Computer.HelperFeature.literals.map((feature) => [feature, supported.has(feature) && !disabled.has(feature)]),
   ) as Record<Computer.HelperFeature, boolean>
   const log: LogEntry[] = []
   const held = new Set<string>()

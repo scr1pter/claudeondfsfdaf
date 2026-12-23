@@ -66,6 +66,11 @@ const time: SessionClock = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
+/** What a helper must declare before main lets it control the screen. The live detection event is the proof itself. */
+export const FOREGROUND_FEATURES: Record<"macos" | "windows", readonly Computer.HelperFeature[]> = {
+  macos: ["userInput.detect", "stop.esc"],
+  windows: ["userInput.detect"],
+}
 const LEASE_MS = 10_000
 const WAIT_MS = 60_000
 const RETRY_MS = 10_000
@@ -748,7 +753,8 @@ export function createComputerSession(input: {
       check(run, revision)
       if (
         state.current.mode === "foreground" &&
-        (run.hello.features["userInput.detect"] !== true || run.inputAlive !== true)
+        (FOREGROUND_FEATURES[run.hello.helper.platform].some((feature) => run.hello.features[feature] !== true) ||
+          run.inputAlive !== true)
       ) {
         void pause("detection")
         throw new ComputerError("paused", "Physical input detection is unavailable.")

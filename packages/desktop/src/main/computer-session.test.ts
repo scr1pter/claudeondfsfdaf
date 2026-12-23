@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Computer } from "@vectordevai/schema/computer"
 import { manualClock } from "../../test/computer/fake-helper"
+import { HELPER_FEATURES } from "../../test/computer/helper-features"
 import type { ComputerBridgeKey } from "./computer-bridge"
 import { defaultPolicy } from "./computer-policy"
 import { createComputerSession, type SessionBackend, type SessionScope } from "./computer-session"
@@ -50,6 +51,7 @@ function fixture(
     policy?: Partial<Computer.ComputerPolicy>
     kind?: "local-macos" | "local-windows"
     permissions?: Computer.PermissionsStatus
+    missing?: readonly Computer.HelperFeature[]
   } = {},
 ) {
   const time = manualClock(1000)
@@ -105,7 +107,11 @@ function fixture(
           arch: "arm64",
           os: "virtual test OS",
         },
-        features: Object.fromEntries(Computer.HelperFeature.literals.map((feature) => [feature, true])),
+        features: Object.fromEntries(
+          HELPER_FEATURES[options.kind === "local-windows" ? "windows" : "macos"]
+            .filter((feature) => !options.missing?.includes(feature))
+            .map((feature) => [feature, true]),
+        ),
         permissions: options.permissions ?? { screen: "granted", accessibility: "granted" },
         limits: { maxFrameBytes: Computer.LIMITS.helperFrameBytes },
         responsible: true,
@@ -396,6 +402,15 @@ describe("the visible helper-session barrier", () => {
     expect(result).toMatchObject({ code: "paused" })
     expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
   })
+
+  for (const missing of ["userInput.detect", "stop.esc"] as const)
+    test(`a Mac helper that does not declare ${missing} never gets foreground input`, async () => {
+      const fake = fixture({ missing: [missing] })
+      const scope = await fake.acquire()
+      expect(await fake.session.beforeStep(scope).catch((error) => error)).toMatchObject({ code: "paused" })
+      expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+      expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
+    })
 
   test("grant, mode and phase changes refresh the helper's allowed apps and Esc rule", async () => {
     const fake = fixture()
