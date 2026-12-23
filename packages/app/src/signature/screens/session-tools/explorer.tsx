@@ -67,7 +67,14 @@ export function EditorSidebar(props: { view: CodeEditorView; onJump: (path: stri
               tabIndex={active() === item.id ? 0 : -1}
               aria-label={language.t(item.label)}
               title={language.t(item.label)}
-              onClick={() => pick(item.id)}
+              onClick={() => {
+                pick(item.id)
+                // The arrow keys stay on the tabs; picking Search goes on to its field.
+                if (item.id === "search")
+                  queueMicrotask(() =>
+                    document.querySelector<HTMLElement>('[data-vxs-part="editor-search"] input')?.focus(),
+                  )
+              }}
             >
               <Glyph name={item.glyph} />
               <Show when={item.id === "problems" && props.view.problems.length > 0}>
@@ -267,7 +274,6 @@ function Search(props: {
           aria-label={language.t("vxs.editor.search")}
           placeholder={language.t("vxs.editor.searchPlaceholder")}
           value={props.query}
-          ref={(field) => queueMicrotask(() => field.focus())}
           onInput={(event) => props.setQuery(event.currentTarget.value)}
         />
       </div>

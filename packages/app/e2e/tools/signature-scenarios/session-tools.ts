@@ -407,7 +407,10 @@ export default function scenario(options: Options = {}): Scenario {
       })
       await page.route(/\/find\?/, (route) => {
         const pattern = new URL(route.request().url()).searchParams.get("pattern") ?? ""
-        return json(route, HITS.filter((hit) => new RegExp(pattern, "i").test(hit.lines.text)))
+        return json(
+          route,
+          HITS.filter((hit) => new RegExp(pattern, "i").test(hit.lines.text)),
+        )
       })
       if (options.terminals) await terminals(page)
       if (!busy) return

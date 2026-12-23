@@ -167,7 +167,7 @@ function TerminalTab(props: { pty: LocalPTY; label: string; selected: boolean; o
         type="button"
         data-component="vxs-editor-control"
         data-slot="close"
-        tabIndex={-1}
+        tabIndex={props.selected ? 0 : -1}
         aria-label={language.t("vxs.terminal.close", { label: props.label })}
         title={language.t("vxs.editor.close")}
         onClick={() => props.onClose()}

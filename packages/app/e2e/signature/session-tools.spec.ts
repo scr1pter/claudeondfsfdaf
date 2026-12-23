@@ -200,7 +200,11 @@ test("Search finds text, opens a hit at its line, and says when nothing matches"
   await view(page, "Explorer").focus()
   await page.keyboard.press("ArrowRight")
   await expect(view(page, "Search files in Code Editor")).toHaveAttribute("aria-selected", "true")
+  await page.keyboard.press("ArrowRight")
+  await expect(view(page, "Problems")).toBeFocused()
+  await view(page, "Search files in Code Editor").click()
   const field = editor(page).getByRole("searchbox", { name: "Search files in Code Editor" })
+  await expect(field).toBeFocused()
   await field.fill("evidenceState(")
   const hits = editor(page).locator('[data-vxs-part="editor-hit"]')
   await expect(hits).toHaveCount(4)
@@ -272,6 +276,11 @@ test("typing marks the file unsaved; Edit with Vector opens on its shortcut and 
   await page.keyboard.press("Escape")
   await expect(field).toHaveCount(0)
   await expect.poll(() => codeFocused(page)).toBe(true)
+  // By Tab too: the tab, its Close button, then the code.
+  await files(page).getByRole("tab", { name: "README.md" }).focus()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Tab")
+  await expect.poll(() => codeFocused(page)).toBe(true)
 })
 
 test("an edit saves by itself, and one made just before the editor closes is not lost", async ({ page }) => {
@@ -325,6 +334,9 @@ test("the terminals: tabs by mouse and keyboard, rename, close, new and hide", a
   await expect(terminalTabs(page).nth(1)).toHaveAttribute("aria-selected", "true")
   await expect(terminals(page).locator('[data-component="terminal"] canvas')).toBeVisible()
   await settled(page)
+  await terminalTabs(page).nth(1).focus()
+  await page.keyboard.press("Tab")
+  await expect(terminals(page).getByRole("button", { name: "Close dev server" })).toBeFocused()
   await terminalTabs(page).nth(1).focus()
   await page.keyboard.press("ArrowRight")
   await expect(terminalTabs(page).nth(2)).toBeFocused()
