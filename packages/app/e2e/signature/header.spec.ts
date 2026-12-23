@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test"
 import scenario from "../tools/signature-scenarios/header"
 import { installScenario, type Scenario } from "../tools/signature-scenarios/base"
 import simulator, { SIM_BRANCH, SIM_TITLE } from "../tools/signature-scenarios/simulator"
+import { installSseTransport } from "../utils/sse-transport"
 import { seedSignature } from "./flag"
 
 const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
@@ -281,3 +282,40 @@ test("flag off: today's session header is unchanged", async ({ page }) => {
   await expect(page.locator("[data-vector-session-header]").first()).toBeAttached()
   await expect(page.locator("[data-vector-session-tool]").first()).toBeAttached()
 })
+
+for (const on of [true, false])
+  test(`another person is ${on ? "a person" : "said as today"} with the switch ${on ? "on" : "off"}`, async ({
+    page,
+  }) => {
+    const server = "http://127.0.0.1:4096"
+    const joined = (username: string, clientID: string) => ({
+      type: "client.joined",
+      properties: { username, clientID, at: Date.now() },
+    })
+    const stream = await installSseTransport(page, { server, path: "/event", connected: true })
+    await open(page, { on })
+    const mark = (await stream.waitForConnection()).headers["x-vector-profile"]
+    await stream.send(joined("vector", "cli_1"))
+    const banner = page.locator('[data-component="presence-banner"]')
+    if (!on) {
+      await expect(banner.getByRole("status")).toHaveText("vector joined")
+      await expect(banner.getByText("You + 1 teammate", { exact: true })).toBeVisible()
+      expect(mark).toBeUndefined()
+      return
+    }
+    await expect(banner.getByRole("status")).toHaveText("Someone joined")
+    await expect(banner.getByText("You and 1 other person", { exact: true })).toBeVisible()
+    await stream.send(joined("grace", "cli_2"))
+    await expect(banner.getByRole("status")).toHaveText("grace joined")
+    await expect(banner.getByLabel("You and 2 other people: grace", { exact: true })).toBeVisible()
+    await stream.send({ type: "client.left", properties: { username: "grace", clientID: "cli_2", at: Date.now() } })
+    await expect(banner.getByRole("status")).toHaveText("grace left")
+    await expect(banner.getByText("You and 1 other person", { exact: true })).toBeVisible()
+
+    // A second window sends the same mark, so the server knows whose it is and tells neither about the other.
+    const second = await page.context().newPage()
+    const other = await installSseTransport(second, { server, path: "/event", connected: true })
+    await open(second)
+    expect(mark).toBeTruthy()
+    expect((await other.waitForConnection()).headers["x-vector-profile"]).toBe(mark)
+  })
