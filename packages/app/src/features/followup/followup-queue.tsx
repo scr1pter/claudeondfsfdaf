@@ -567,7 +567,11 @@ function ServerDrain() {
     failed(item, error) {
       if (error instanceof ComputerSendGate.Refusal) {
         const computer = platform.computer
-        showComputerRefusal(error, language.t, computer ? () => void openComputerSetup(dialog, computer) : undefined)
+        showComputerRefusal(
+          error,
+          language.t,
+          computer ? (target) => void openComputerSetup(dialog, computer, { target }) : undefined,
+        )
         return
       }
       showToast({

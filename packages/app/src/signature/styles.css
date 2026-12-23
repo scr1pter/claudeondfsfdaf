@@ -12,8 +12,10 @@
 @import "./composer/docks.css";
 @import "./screens/session-tools/editor.css";
 @import "./screens/session-tools/terminal.css";
+@import "./screens/cloud-computer/cloud.css";
 @import "./settings/settings.css";
 @import "./screens/browser/browser.css";
+@import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";
 @import "./screens/commands/hands-setup.css";
 @import "./settings/pages/u37.css";

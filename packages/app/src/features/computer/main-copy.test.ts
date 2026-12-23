@@ -32,6 +32,11 @@ const samples = [
     () => ComputerMainCopy.notificationFinished({ count: 23, app: "Numbers and Calculator" }),
     `${Hands.NAME} finished. 23 actions in Numbers and Calculator.`,
   ],
+  [
+    "notificationShortcut",
+    () => ComputerMainCopy.notificationShortcut(),
+    `${Hands.NAME} stopped. Another app may be using the Stop shortcut. Click to choose another.`,
+  ],
   ["notificationStopped", () => ComputerMainCopy.notificationStopped(), `${Hands.NAME} stopped.`],
   [
     "notificationFailed",
@@ -313,6 +318,7 @@ describe("desktop main copy", () => {
     expect(ComputerMainCopy.labels).toEqual({
       takeOver: "Take over",
       resume: "Resume",
+      checkInput: "Check mouse and keyboard",
       stop: "Stop",
       allow: "Allow",
       allowOnce: "Allow once",
