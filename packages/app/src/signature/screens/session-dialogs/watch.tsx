@@ -1,4 +1,4 @@
-// Watch (SessionTools board, overlay=watch): the Vector Hands run, live. The holder's card with its controls, then every
+// Watch (SessionTools board, overlay=watch): the live run of Hands.NAME. The holder's card with its controls, then every
 // step of the run with its screenshot and click marker. State, controls and labels are today's (computer-holder.ts,
 // computer-card-model.ts, session-ui's computer-labels.ts): each step's words are Vector-built, and the model's own
 // only ever stand under a step, quieter, with "The agent: …" as their tooltip and their name for a screen reader.

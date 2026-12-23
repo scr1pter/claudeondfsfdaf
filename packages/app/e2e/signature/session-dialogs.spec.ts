@@ -516,8 +516,9 @@ test("push: both hosts are in the palette, and GitLab gets the choice made", asy
   const palette = async (words: string) => {
     // The scenario is a Mac.
     await page.keyboard.press("Meta+k")
-    await page.getByRole("dialog").getByRole("textbox").fill(words)
-    await page.getByRole("dialog").getByText(words, { exact: true }).first().click()
+    const search = page.getByRole("dialog", { name: "Search" })
+    await search.getByRole("combobox").fill(words)
+    await search.getByRole("option", { name: words }).click()
   }
   await palette("Push to GitHub…")
   await expect(dialog(page, "push").getByRole("heading", { name: "Push to GitHub" })).toBeVisible()
