@@ -305,6 +305,17 @@ test("flag on: a toast of either kind shows once, in the redesign's one region, 
   await expect(today).toHaveCount(0)
 })
 
+// The model is connected and the repository open, but no answer has come yet: the card counts both as done.
+test("flag on: More counts the first steps as the card does", async ({ page }) => {
+  await open(page, {}, { storage: { "vector.onboarding.v1": JSON.stringify({ tour: true }) } })
+  await verb(page, "More").click()
+  const row = page.getByRole("menuitem", { name: /^Getting started/ })
+  await expect(row).toContainText("2/3")
+  await expect(row).toHaveAttribute("title", "Getting started · 2 of 3 first steps done")
+  await row.click()
+  await expect(page.locator(".vprogress-title")).toHaveText("2 of 3 first steps")
+})
+
 for (const on of [true, false])
   test(`flag ${on ? "on" : "off"}: a first launch ${on ? "leaves today's checklist closed" : "opens the checklist"}`, async ({
     page,
