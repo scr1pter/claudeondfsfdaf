@@ -18,12 +18,13 @@ async function open(page: Page) {
 const verbs = (page: Page) => page.locator('[data-vxs-part="sidebar-verbs"]')
 const footer = (page: Page) => page.locator("[data-vector-nav-footer]")
 
-test("five verbs; On-call waits for its place", async ({ page }) => {
+test("six verbs; Artifacts is the fourth, where the boards draw On-call", async ({ page }) => {
   await open(page)
   await expect(verbs(page).locator('[data-component="vxs-row"] [data-slot="label"]')).toHaveText([
     "New session",
     "Search",
     "Automations",
+    "Artifacts",
     "Vectorscope",
     "More",
   ])
@@ -224,7 +225,6 @@ test("a row's menu and a repository's menu work by keyboard", async ({ page }) =
     "Rename",
     "Pin",
     "Mark as unread",
-    "Move to Cloud computer…",
     "Copy session link",
     "Archive",
   ])
@@ -333,7 +333,6 @@ test("the open session is highlighted in Live, and its menu opens from there", a
     "Rename",
     "Pin",
     "Mark as unread",
-    "Move to Cloud computer…",
     "Copy session link",
     "Archive",
   ])

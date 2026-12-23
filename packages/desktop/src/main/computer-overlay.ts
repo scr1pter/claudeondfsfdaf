@@ -210,7 +210,8 @@ export function createComputerOverlay(options: {
     if (record.kind === "banner") {
       const view = ComputerOverlayPage.bannerView(current, state.skin)
       if (view) {
-        record.window.webContents.send("computer-overlay-state", view)
+        const up = state.aside.aside && record.bounds.height > ComputerOverlayLayout.BANNER.height
+        record.window.webContents.send("computer-overlay-state", up ? { ...view, up } : view)
         const requestID = current.ask?.requestID
         if (!requestID || !view.buttons.some((button) => button.requestID === requestID)) state.armed = undefined
         else if (
@@ -371,9 +372,19 @@ export function createComputerOverlay(options: {
       place,
     )
     if (state.skin !== "signature") return bounds
+    const height = Math.min(
+      ComputerOverlayPage.bannerHeight(state.current, bounds.width, state.skin),
+      Math.max(bounds.height, Math.round(state.display.workArea.height) - 2 * ComputerOverlayLayout.BANNER.gap),
+    )
     // A wider banner grows to the left only, so Stop stays under the pointer when an ask opens.
     const drawn = ComputerOverlayLayout.bannerBounds(state.display, ComputerOverlayLayout.BANNER.signature, place)
-    return { ...bounds, x: Math.max(Math.round(state.display.workArea.x), drawn.x + drawn.width - bounds.width) }
+    return {
+      ...bounds,
+      x: Math.max(Math.round(state.display.workArea.x), drawn.x + drawn.width - bounds.width),
+      // A longer question grows down from the top, and up from the bottom, so Stop keeps its place there too.
+      y: place === "top" ? bounds.y : bounds.y + bounds.height - height,
+      height,
+    }
   }
 
   async function render() {
@@ -510,7 +521,12 @@ export function createComputerOverlay(options: {
     state.aside = ComputerOverlayLayout.stepAside(state.aside, home, point, time.now())
     const bounds = bannerBounds()
     const banner = windows.get("banner")
-    if (bounds && banner && !banner.window.isDestroyed()) setBounds(banner, bounds)
+    if (bounds && banner && !banner.window.isDestroyed()) {
+      const moved = banner.bounds.y !== bounds.y
+      setBounds(banner, bounds)
+      // A tall banner keeps its buttons in the row nearest the screen's edge, so the page hears where it stands.
+      if (moved && bounds.height > ComputerOverlayLayout.BANNER.height) void paint(banner).catch(() => report(banner))
+    }
     if (state.asideTimer !== undefined) time.clearTimeout(state.asideTimer)
     state.asideTimer = state.aside.aside
       ? time.setTimeout(() => step(), Math.max(0, state.aside.at + ComputerOverlayLayout.ASIDE.ms - time.now()))

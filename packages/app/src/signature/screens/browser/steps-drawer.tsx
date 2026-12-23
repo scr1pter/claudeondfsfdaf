@@ -1,7 +1,8 @@
 // The Steps drawer under the page: what Vector did, in order, with the picture of each step that took one.
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import type { BrowserController } from "./controller"
-import { OrbitGlyph, PausedGlyph, UpGlyph } from "./glyphs"
+import { PausedGlyph, UpGlyph } from "./glyphs"
+import { StepRow } from "./steps-row"
 
 const KEY = "vector.signature.browser.steps.v1"
 const LIMITS = { min: 120, max: 360, start: 220 }
@@ -109,66 +110,7 @@ export function StepsDrawer(props: { browser: BrowserController }) {
       <Show when={drawer().open}>
         <ol id="vxs-browser-steps" aria-label={t("vxs.browser.steps")} ref={setList}>
           <For each={steps()}>
-            {(step, index) => {
-              const label = () => props.browser.stepLabel(step)
-              const named = () => ({ n: index() + 1, label: label(), time: props.browser.stepTime(step) })
-              const row = () => (
-                <>
-                  <span data-slot="number">
-                    <Show when={step.running} fallback={<span>{index() + 1}</span>}>
-                      <OrbitGlyph />
-                    </Show>
-                  </span>
-                  <span data-slot="thumb">
-                    <Show when={step.shot}>{(shot) => <img src={shot()} alt="" draggable={false} />}</Show>
-                  </span>
-                  <span data-slot="label">
-                    <span>
-                      {t(step.verb)}
-                      {step.target ? " " : ""}
-                    </span>
-                    <span data-slot="target">{step.target}</span>
-                  </span>
-                  <span data-slot="time">{props.browser.stepTime(step)}</span>
-                </>
-              )
-              return (
-                <li data-running={step.running ? "" : undefined} data-shot={step.shot ? "" : undefined}>
-                  <Show
-                    when={step.shot}
-                    fallback={
-                      <div data-slot="row" aria-current={step.running ? "step" : undefined}>
-                        {row()}
-                      </div>
-                    }
-                  >
-                    {(shot) => (
-                      <>
-                        <button
-                          type="button"
-                          data-slot="row"
-                          data-hover={step.running ? undefined : ""}
-                          aria-label={t("vxs.browser.steps.ariaOpen", named())}
-                          aria-current={step.running ? "step" : undefined}
-                          onClick={() => props.browser.openFilm(index())}
-                        >
-                          {row()}
-                        </button>
-                        <button
-                          type="button"
-                          data-slot="send"
-                          data-hover
-                          title={t("vxs.browser.steps.sendTitle")}
-                          onClick={() => props.browser.attach(shot())}
-                        >
-                          {t("vxs.browser.steps.send")}
-                        </button>
-                      </>
-                    )}
-                  </Show>
-                </li>
-              )
-            }}
+            {(step, index) => <StepRow browser={props.browser} step={step} index={index()} />}
           </For>
           <Show when={paused()}>
             <li>
