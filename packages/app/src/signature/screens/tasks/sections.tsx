@@ -1,15 +1,21 @@
 import { createSignal, For, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { Task } from "@vectordevai/schema/task"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useLanguage } from "@/context/language"
 import { signatureSample } from "@/signature/data/sample"
+import { cardDomID } from "@/features/background-tasks/background-tasks-pane"
 import type { BackgroundTasks } from "@/features/background-tasks/background-tasks"
 import type { TaskAgent, TaskStatus } from "@/features/background-tasks/subagent-model"
+import { HeldTable } from "./cards"
 import { Dot, Marks, StatusGlyph } from "./glyphs"
 import { duration, kindOf, size } from "./model"
 
-const SHELL: Record<string, { status: TaskStatus; word: "running" | "completed" | "failed" | "stopped" | "interrupted" }> = {
+const SHELL: Record<
+  string,
+  { status: TaskStatus; word: "running" | "completed" | "failed" | "stopped" | "interrupted" }
+> = {
   running: { status: "running", word: "running" },
   completed: { status: "done", word: "completed" },
   failed: { status: "failed", word: "failed" },
@@ -84,7 +90,13 @@ export function Commands(props: { tasks: BackgroundTasks }) {
 }
 
 /** Helpers a restart interrupted. Nothing resumes on its own: Resume continues one, Resume all every one offered. */
-export function Interrupted(props: { tasks: BackgroundTasks }) {
+export const interruptedKey = (agent: TaskAgent) => `interrupted:${agent.key}`
+
+export function Interrupted(props: {
+  tasks: BackgroundTasks
+  open: (key: string) => boolean
+  onToggle: (key: string) => void
+}) {
   const language = useLanguage()
   const t = language.t
   const [busy, setBusy] = createSignal<string>()
@@ -130,9 +142,10 @@ export function Interrupted(props: { tasks: BackgroundTasks }) {
       <ul class="vxs-tasks-cards">
         <For each={props.tasks.interrupted()}>
           {(agent) => {
+            const row = () => cardDomID(interruptedKey(agent))
             const key = () => agent.task?.id ?? agent.sessionID ?? agent.key
             return (
-              <li class="vxs-tasks-card" data-interrupted="">
+              <li id={row()} tabIndex={-1} class="vxs-tasks-card" data-interrupted="">
                 <h4 title={agent.title}>
                   <button
                     type="button"
@@ -150,7 +163,19 @@ export function Interrupted(props: { tasks: BackgroundTasks }) {
                   <span data-part="small">{t("vxs.tasks.interruptedLine")}</span>
                 </p>
                 <div class="vxs-tasks-interrupted-row">
-                  <Marks agents={[agent]} />
+                  {/* As on a card with one agent, the mark opens its row: the result, Talk and its kept work. */}
+                  <button
+                    type="button"
+                    class="vxs-tasks-single"
+                    data-component="vxs-tasks-button"
+                    aria-expanded={props.open(interruptedKey(agent))}
+                    aria-controls={`${row()}-body`}
+                    aria-label={t("vxs.tasks.showAgent", { title: agent.title })}
+                    onClick={() => props.onToggle(interruptedKey(agent))}
+                  >
+                    <Marks agents={[agent]} />
+                    <VxsIcon name="chevron-down" size={12} />
+                  </button>
                   <Show when={resumable().includes(agent)}>
                     <VxsButton
                       kind="secondary"
@@ -163,6 +188,11 @@ export function Interrupted(props: { tasks: BackgroundTasks }) {
                         ? t("backgroundTasks.interrupted.resuming")
                         : t("backgroundTasks.interrupted.resume")}
                     </VxsButton>
+                  </Show>
+                </div>
+                <div id={`${row()}-body`} hidden={!props.open(interruptedKey(agent))}>
+                  <Show when={props.open(interruptedKey(agent))}>
+                    <HeldTable name={agent.title} agents={[agent]} tasks={props.tasks} lone />
                   </Show>
                 </div>
               </li>

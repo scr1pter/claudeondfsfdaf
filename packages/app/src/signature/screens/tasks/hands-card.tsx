@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
@@ -8,6 +8,7 @@ import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
 import { useSync } from "@/context/sync"
+import { safeLabel } from "@/context/permission-policy"
 import { computerAsk } from "@/features/computer/ask-model"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { latestShot, type HolderCard, type QueuedCard } from "@/features/background-tasks/computer-card-model"
@@ -16,7 +17,10 @@ import { AppGlyph, StatusGlyph } from "./glyphs"
 import { duration, type handsCard } from "./model"
 
 type Holder = { sessionID: string; directory: string }
-type Translate = (key: Parameters<ReturnType<typeof useLanguage>["t"]>[0], params?: Record<string, string | number>) => string
+type Translate = (
+  key: Parameters<ReturnType<typeof useLanguage>["t"]>[0],
+  params?: Record<string, string | number>,
+) => string
 
 export type HandsCardProps = {
   view: NonNullable<ReturnType<typeof handsCard>>
@@ -181,7 +185,7 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
               </>
             }
           >
-            {(id) => <AppAsk {...props} request={request()!} requestID={id} apps={apps()} />}
+            {(id) => <AppAsk {...props} request={request()!} requestID={id} />}
           </Show>
         }
       >
@@ -190,18 +194,14 @@ function HolderView(props: HandsCardProps & { card: HolderCard; t: Translate }) 
             {(latest) => (
               <Show
                 when={latest().image}
-                fallback={
-                  <p class="vxs-tasks-computer-detail">{props.t("computer.timeline.screenshotRemoved")}</p>
-                }
+                fallback={<p class="vxs-tasks-computer-detail">{props.t("computer.timeline.screenshotRemoved")}</p>}
               >
                 {(image) => (
                   <button
                     type="button"
                     class="vxs-tasks-computer-shot"
                     aria-label={
-                      app()
-                        ? props.t("vxs.tasks.hands.watch", { app: app()!.name })
-                        : props.t("computer.action.watch")
+                      app() ? props.t("vxs.tasks.hands.watch", { app: app()!.name }) : props.t("computer.action.watch")
                     }
                     title={props.t("computer.action.watch")}
                     onClick={() => props.onWatch()}
@@ -323,7 +323,6 @@ function AppAsk(
     t: Translate
     request: PermissionRequest
     requestID: string
-    apps: JSX.Element
   },
 ) {
   const language = useLanguage()
@@ -331,12 +330,17 @@ function AppAsk(
   const model = createMemo(() => computerAsk(props.request, { t: language.t }))
   const [state, setState] = createStore({ armed: false, decided: false })
   let timer: ReturnType<typeof setTimeout> | undefined
+  let frame = 0
   let disposed = false
   onMount(() => {
-    timer = setTimeout(() => setState("armed", true), Computer.LIMITS.askArmMs)
+    // Counted from the first frame that shows the ask: a busy page can build the card long before it paints it.
+    frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => setState("armed", true), Computer.LIMITS.askArmMs)
+    })
   })
   onCleanup(() => {
     disposed = true
+    cancelAnimationFrame(frame)
     clearTimeout(timer)
   })
   const decide = (reply: "once" | "reject", event: MouseEvent) => {
@@ -352,7 +356,13 @@ function AppAsk(
         showToast({ variant: "error", title: language.t("common.requestFailed") })
       })
   }
+  // The app asked for, not the ones the run already uses.
+  const target = () => {
+    const value = props.request.metadata?.target
+    return value && typeof value === "object" && "appName" in value ? safeLabel(value.appName, 256) : ""
+  }
   // The board's shorter sentence for full control; an app that may only be watched keeps its own words.
+  // The full one, which says how long the permission lasts, stays on the sentence and describes the Allow button.
   const body = () => {
     if (props.request.metadata?.level === "interact") return props.t("vxs.tasks.hands.askBody")
     return model()?.body
@@ -374,9 +384,25 @@ function AppAsk(
           </p>
         )}
       </For>
-      <Show when={props.card.apps.length > 0}>{props.apps}</Show>
+      <Show when={target()}>
+        {(name) => (
+          <ul class="vxs-tasks-apps">
+            <li class="vxs-tasks-app">
+              <Show when={model()?.icon} fallback={<AppGlyph />}>
+                {(icon) => <img src={icon()} alt="" width="12" height="12" />}
+              </Show>
+              <span>{name()}</span>
+            </li>
+          </ul>
+        )}
+      </Show>
       <div class="vxs-tasks-computer-actions">
-        <VxsButton kind="ghost" size={24} disabled={state.decided} onClick={(event: MouseEvent) => decide("reject", event)}>
+        <VxsButton
+          kind="ghost"
+          size={24}
+          disabled={state.decided}
+          onClick={(event: MouseEvent) => decide("reject", event)}
+        >
           {props.t("computer.action.deny")}
         </VxsButton>
         <Show when={model()?.kind === "app"}>
@@ -384,6 +410,7 @@ function AppAsk(
             kind="primary"
             size={24}
             data-arm=""
+            title={model()?.body}
             data-computer-arming={!state.armed ? "true" : undefined}
             disabled={state.decided || !state.armed}
             onClick={(event: MouseEvent) => decide("once", event)}

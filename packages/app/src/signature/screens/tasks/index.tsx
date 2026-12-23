@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, Suspense } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Portal } from "solid-js/web"
 import { createMediaQuery } from "@solid-primitives/media"
@@ -20,7 +20,7 @@ import type { TaskCard, TaskStatus } from "@/features/background-tasks/subagent-
 import { taskCost } from "@/features/background-tasks/task-board-model"
 import { limitsLine } from "@/features/background-tasks/task-limits"
 import { useBackgroundTasks } from "@/features/background-tasks/use-background-tasks"
-import { useHostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { useHostedComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
 import { useComputerState } from "@/features/computer/use-computer-state"
 import { ConnectTaskRows } from "@/features/connect/task-rows-section"
 import { signatureSample } from "@/signature/data/sample"
@@ -30,7 +30,7 @@ import { CloudCards, CloudPlatform } from "./cloud-cards"
 import { CloseGlyph, DockGlyph, PopOutGlyph, StopAllGlyph, TrashGlyph } from "./glyphs"
 import { HandsCard } from "./hands-card"
 import { handsCard, withSample, type Phase } from "./model"
-import { Commands, Interrupted } from "./sections"
+import { Commands, Interrupted, interruptedKey } from "./sections"
 
 /**
  * The Tasks pane (Tasks board): today's Background tasks pane, same state and same actions, drawn the Signature way.
@@ -46,6 +46,15 @@ export function TasksPane() {
       </CloudPlatform>
     </Show>
   )
+}
+
+/**
+ * Reads the account's cloud computer behind a boundary of its own: the answer comes over the network, and without the
+ * boundary the wait would suspend the page's Suspense, which takes the whole conversation off the screen.
+ */
+function CloudReader(props: { sessionID: () => string | undefined; onReady: (computer: HostedComputer) => void }) {
+  props.onReady(useHostedComputer(props.sessionID))
+  return null
 }
 
 /** The gap the board leaves under the header, and to the right of the floating pane. */
@@ -64,7 +73,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
   const navigate = useNavigate()
   const params = useParams<{ serverKey?: string; id?: string }>()
   const computer = useComputerState()
-  const cloud = useHostedComputer(tasks.rootID)
+  const [cloud, setCloud] = createSignal<HostedComputer>()
   const [finishedOpen, setFinishedOpen] = createSignal(false)
   const [announcement, setAnnouncement] = createSignal("")
   const [cardOpen, setCardOpen] = createStore<Record<string, boolean>>({})
@@ -142,11 +151,10 @@ function Pane(props: { tasks: BackgroundTasks }) {
   }
 
   // A helper a restart stopped is listed once, under Interrupted, where it can be resumed.
-  const finished = createMemo(() =>
-    tasks.finished().filter((card) => !card.agents.every((agent) => tasks.interrupted().includes(agent))),
-  )
+  const lost = (card: TaskCard) => card.agents.every((agent) => tasks.interrupted().includes(agent))
+  const finished = createMemo(() => tasks.finished().filter((card) => !lost(card)))
   const total = () => tasks.live().length + finished().length
-  const computers = () => !!hands() || cloud.live().length > 0
+  const computers = () => !!hands() || (cloud()?.live().length ?? 0) > 0
   const listed = () => total() > 0 || tasks.shells().length > 0 || tasks.interrupted().length > 0
 
   // Cards already listed when the pane opens are simply there; one that arrives later eases in, once.
@@ -239,7 +247,9 @@ function Pane(props: { tasks: BackgroundTasks }) {
       pane.clearReveal()
       const card = tasks.cards().find((item) => item.key === target.cardKey)
       if (!card) return
-      if (!card.live) {
+      const row = !card.live && card.agents[0] && lost(card) ? interruptedKey(card.agents[0]) : undefined
+      if (row) setCardOpen(row, true)
+      if (!card.live && !row) {
         // The Finished list leaves out cards the trash hid; bring this one back.
         tasks.undismiss(card.key)
         setFinishedOpen(true)
@@ -247,7 +257,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
       }
       if (target.phaseKey) setPhaseOpen(`${card.key}\n${target.phaseKey}`, true)
       requestAnimationFrame(() => {
-        const element = document.getElementById(cardDomID(card.key))
+        const element = document.getElementById(cardDomID(row ?? card.key))
         element?.scrollIntoView({ block: "nearest" })
         const toggle = target.phaseKey ? document.getElementById(phaseDomID(card.key, target.phaseKey)) : undefined
         ;(toggle ?? element)?.focus({ preventScroll: true })
@@ -373,9 +383,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
       <Show when={listed()}>
         {/* The conversation's limits and this request's delegated spend; only the owner's engine sends them. */}
         <div class="vxs-tasks-limits">
-          <Show when={tasks.limits()}>
-            {(limits) => <p data-component="task-limits">{limitsLine(limits(), t)}</p>}
-          </Show>
+          <Show when={tasks.limits()}>{(limits) => <p data-component="task-limits">{limitsLine(limits(), t)}</p>}</Show>
           <Show when={total() > 0}>
             <p>{t("vxs.tasks.spend", { spend: taskCost(tasks.cards().flatMap((item) => item.agents)) })}</p>
           </Show>
@@ -399,7 +407,7 @@ function Pane(props: { tasks: BackgroundTasks }) {
                     />
                   )}
                 </Show>
-                <CloudCards computer={cloud} onOpen={openSession} />
+                <Show when={cloud()}>{(computer) => <CloudCards computer={computer()} onOpen={openSession} />}</Show>
               </div>
             </Show>
             <Show when={tasks.live().length > 0}>
@@ -427,7 +435,11 @@ function Pane(props: { tasks: BackgroundTasks }) {
               <Commands tasks={tasks} />
             </Show>
             <Show when={tasks.interrupted().length > 0}>
-              <Interrupted tasks={tasks} />
+              <Interrupted
+                tasks={tasks}
+                open={(key) => !!cardOpen[key]}
+                onToggle={(key) => setCardOpen(key, !cardOpen[key])}
+              />
             </Show>
             <Show when={finished().length > 0}>
               <section aria-labelledby="vector-bg-tasks-finished-label">
@@ -480,8 +492,13 @@ function Pane(props: { tasks: BackgroundTasks }) {
   )
 
   return (
-    <Show when={portaled()} fallback={view}>
-      <Portal>{view}</Portal>
-    </Show>
+    <>
+      <Suspense>
+        <CloudReader sessionID={tasks.rootID} onReady={(value) => setCloud(() => value)} />
+      </Suspense>
+      <Show when={portaled()} fallback={view}>
+        <Portal>{view}</Portal>
+      </Show>
+    </>
   )
 }

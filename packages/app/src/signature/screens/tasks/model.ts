@@ -22,9 +22,9 @@ export function size(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, "")} MB`
 }
 
-/** What a card is: a run, a team or an outside agent keeps today's label; the rest are subagents or specialists. */
+/** What a card is: a run, a swarm or an outside agent keeps today's label; the rest are subagents or specialists. */
 export function kindOf(card: Pick<TaskCard, "runID" | "kindLabel" | "agents">) {
-  if (card.runID || /^(Team|Swarm|External agent)$/.test(card.kindLabel)) return card.kindLabel
+  if (card.runID || /^(Swarm|External agent)$/.test(card.kindLabel)) return card.kindLabel
   return card.agents.length > 0 && card.agents.every((agent) => agent.kind === "specialist")
     ? tasks["vxs.tasks.specialist"]
     : tasks["vxs.tasks.subagent"]

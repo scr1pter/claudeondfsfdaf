@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -8,6 +8,7 @@ import { DialogHostedJobs, type HostedComputer } from "@/features/cloud/hosted/h
 import {
   decodeJobs,
   handoffLine,
+  linkLine,
   hostedErrorText,
   sessionControls,
   sessionLine,
@@ -31,16 +32,20 @@ export function CloudPlatform(props: { children: JSX.Element }) {
   const platform = usePlatform()
   const sample = signatureSample().tasks?.hosted
   if (!sample) return <>{props.children}</>
+  const answer = <T,>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), sample.delay ?? 0))
   const hosted: HostedPlatform = {
-    request: async (input) => ({ ok: true, body: input.kind === "jobs" ? sample.jobs : sample.status }),
+    request: (input) => answer({ ok: true, body: input.kind === "jobs" ? sample.jobs : sample.status }),
     liveView: async () => ({ ok: true }),
     files: async () => ({ ok: true, ready: false }),
     open: async () => ({ ok: true }),
   }
   const plan = { signedIn: true, listed: ["computer", "overnight"], entitlements: { hosted: {}, overnight: {} } }
-  const value = { ...platform, hosted, vectorAccount: { codium: async () => plan } } as unknown as Platform
+  const value = { ...platform, hosted, vectorAccount: { codium: () => answer(plan) } } as unknown as Platform
   return <PlatformProvider value={value}>{props.children}</PlatformProvider>
 }
+
+const when = (at: number) =>
+  new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 
 /** One card per live cloud computer: today's bar above the composer (HostedBar) with its rules, as the board draws it. */
 export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID: string) => void }) {
@@ -55,23 +60,30 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
   const timer = setInterval(() => setNow(Date.now()), 1000)
   onCleanup(() => clearInterval(timer))
 
-  const [jobs, { refetch }] = createResource(
-    () => props.computer.overnight() && props.computer.live().length > 0,
-    async () => {
-      const answer = await props.computer.request({ kind: "jobs" })
-      return answer.ok ? decodeJobs(answer.body)?.jobs.filter((job) => job.state === "queued") : undefined
-    },
+  // A plain signal, not a resource: a resource still loading would suspend the page's Suspense with the conversation.
+  const [jobs, setJobs] = createSignal<NonNullable<ReturnType<typeof decodeJobs>>["jobs"]>([])
+  const sessions = createMemo(() =>
+    props.computer.overnight()
+      ? props.computer
+          .live()
+          .map((session) => session.id + session.state)
+          .join()
+      : "",
   )
   // The status is read again every few seconds while a computer runs; the queue follows it when a job starts or ends.
   createEffect(
-    on(
-      () => props.computer.live().map((session) => session.id + session.state).join(),
-      () => void refetch(),
-      { defer: true },
-    ),
+    on(sessions, (running) => {
+      if (!running) return setJobs([])
+      const read = { stale: false }
+      onCleanup(() => (read.stale = true))
+      void props.computer.request({ kind: "jobs" }).then((answer) => {
+        if (read.stale) return
+        setJobs((answer.ok && decodeJobs(answer.body)?.jobs.filter((job) => job.state === "queued")) || [])
+      })
+    }),
   )
   const queued = createMemo(() => {
-    const list = (jobs.latest ?? []).toSorted((a, b) => a.deliverBy - b.deliverBy)
+    const list = jobs().toSorted((a, b) => a.deliverBy - b.deliverBy)
     const first = list[0]
     if (!first) return
     const at = new Date(first.deliverBy)
@@ -106,7 +118,10 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
       if (answer.ok)
         setNotice({
           id: session.id,
-          text: t(answer.ready === false ? "vxs.tasks.cloud.packing" : "vxs.tasks.cloud.downloading"),
+          text:
+            answer.ready === false
+              ? t("vxs.tasks.cloud.packing")
+              : [t("vxs.tasks.cloud.downloading"), linkLine(answer.expiresAt, when)].filter(Boolean).join(" "),
         })
       return answer
     })
@@ -157,9 +172,7 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                 </div>
                 {/* A cloud session does not say which conversation started it yet, so the way there shows only when known. */}
                 <Show when={session().title}>
-                  {(from) => (
-                    <From title={from()} onOpen={link() ? () => props.onOpen(link()!) : undefined} />
-                  )}
+                  {(from) => <From title={from()} onOpen={link() ? () => props.onOpen(link()!) : undefined} />}
                 </Show>
                 <p class="vxs-tasks-computer-line">{sessionLine(session())}</p>
                 <Show
@@ -178,12 +191,22 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                 </Show>
                 <div class="vxs-tasks-computer-actions">
                   <Show when={controls().watch}>
-                    <VxsButton kind="ghost" size={24} disabled={busy() === id} onClick={() => void view(session(), "view")}>
+                    <VxsButton
+                      kind="ghost"
+                      size={24}
+                      disabled={busy() === id}
+                      onClick={() => void view(session(), "view")}
+                    >
                       {t("vxs.tasks.cloud.watch")}
                     </VxsButton>
                   </Show>
                   <Show when={controls().takeover}>
-                    <VxsButton kind="primary" size={24} disabled={busy() === id} onClick={() => void takeover(session())}>
+                    <VxsButton
+                      kind="primary"
+                      size={24}
+                      disabled={busy() === id}
+                      onClick={() => void takeover(session())}
+                    >
                       {t("vxs.tasks.cloud.takeOver")}
                     </VxsButton>
                   </Show>
@@ -203,7 +226,9 @@ export function CloudCards(props: { computer: HostedComputer; onOpen: (sessionID
                       size={24}
                       disabled={busy() === id}
                       onClick={() =>
-                        void act(id, t("vxs.tasks.cloud.gaveBack"), () => props.computer.request({ kind: "release", id }))
+                        void act(id, t("vxs.tasks.cloud.gaveBack"), () =>
+                          props.computer.request({ kind: "release", id }),
+                        )
                       }
                     >
                       {t("vxs.tasks.cloud.giveBack")}

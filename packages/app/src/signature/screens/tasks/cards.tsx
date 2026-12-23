@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Index, on, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
@@ -156,7 +156,7 @@ export function TaskCardView(props: {
           )}
         </Show>
       </p>
-      <Show when={!props.card.runID && !props.finished && counts()}>
+      <Show when={!props.card.runID && (!props.finished || props.open) && counts()}>
         {(line) => (
           <p class="vxs-tasks-counts">
             {[t("vxs.tasks.helpers", { count: line().count }), line().spend].filter(Boolean).join(" · ")}
@@ -197,12 +197,7 @@ export function TaskCardView(props: {
           <Show
             when={!single()}
             fallback={
-              <Single
-                card={props.card}
-                agent={single()!}
-                tasks={props.tasks}
-                {...props.phase(props.card.phases[0]!)}
-              />
+              <Single card={props.card} agent={single()!} tasks={props.tasks} {...props.phase(props.card.phases[0]!)} />
             }
           >
             <h5 id={`${id()}-phases`} class="vxs-tasks-phases-label">
@@ -226,7 +221,13 @@ export function TaskCardView(props: {
  * A card with one agent has no phases to show: its question, if it waits, then its mark. The mark opens the agent's
  * row and actions, which today's pane keeps in the one phase.
  */
-function Single(props: { card: TaskCard; agent: TaskAgent; tasks: BackgroundTasks; open: boolean; toggle: () => void }) {
+function Single(props: {
+  card: TaskCard
+  agent: TaskAgent
+  tasks: BackgroundTasks
+  open: boolean
+  toggle: () => void
+}) {
   const language = useLanguage()
   const id = () => phaseDomID(props.card.key, props.card.phases[0]!.key)
   return (
@@ -247,7 +248,7 @@ function Single(props: { card: TaskCard; agent: TaskAgent; tasks: BackgroundTask
       </button>
       <div id={`${id()}-body`} hidden={!props.open}>
         <Show when={props.open}>
-          <HeldTable name={props.card.title} agents={[props.agent]} tasks={props.tasks} />
+          <HeldTable name={props.card.title} agents={[props.agent]} tasks={props.tasks} lone />
         </Show>
       </div>
     </>
@@ -260,7 +261,8 @@ export function Answer(props: { agent: TaskAgent; tasks: BackgroundTasks }) {
   const t = language.t
   const sdk = useSDK()
   const sync = useSync()
-  const [state, setState] = createStore<{ open: boolean; sending: boolean; answer?: string }>({
+  let box: HTMLDivElement | undefined
+  const [state, setState] = createStore<{ open: boolean; sending: boolean; answer?: string; since?: number }>({
     open: false,
     sending: false,
   })
@@ -268,66 +270,88 @@ export function Answer(props: { agent: TaskAgent; tasks: BackgroundTasks }) {
     props.agent.sessionID ? inlineQuestion(props.agent, sync().data.question[props.agent.sessionID]) : undefined,
   )
   // A new question starts closed.
-  createEffect(on(() => question()?.id, () => setState({ open: false, sending: false }), { defer: true }))
+  createEffect(
+    on(
+      () => question()?.id,
+      () => setState({ open: false, sending: false }),
+      { defer: true },
+    ),
+  )
   const waiting = () => (props.agent.status === "waiting" ? props.agent.waiting : undefined)
+  // The line about the last answer goes when the subagent asks again.
+  createEffect(() => {
+    const since = waiting()?.since
+    if (since !== undefined && since !== state.since) setState("answer", undefined)
+  })
   const reply = async (requestID: string, label: string) => {
     if (state.sending) return
+    const since = waiting()?.since
     setState("sending", true)
     await sdk()
       .client.question.reply({ requestID, answers: [[label]] }, { throwOnError: true })
-      .then(() => setState({ open: false, answer: label }))
+      .then(() => {
+        // The pressed option goes away; its row keeps the focus instead of the page.
+        const held =
+          !document.activeElement || document.activeElement === document.body || !!box?.contains(document.activeElement)
+        setState({ open: false, answer: label, since })
+        if (held) box?.focus({ preventScroll: true })
+      })
       .catch(() => {
         setState("sending", false)
         showToast({ variant: "error", title: t("vxs.tasks.answerFailed") })
       })
   }
   return (
-    <Show
-      when={waiting()}
-      fallback={
-        <Show when={state.answer}>
-          {(answer) => <p class="vxs-tasks-answered">{t("vxs.tasks.answered", { answer: answer() })}</p>}
-        </Show>
-      }
-    >
-      <div class="vxs-tasks-answer">
-        <span>{waitingLabel(waiting()!, props.tasks.now(), t)}</span>
-        <VxsButton
-          kind="secondary"
-          size={24}
-          aria-expanded={question() ? state.open : undefined}
-          disabled={!question() && !props.tasks.canOpenAgent(props.agent)}
-          onClick={() => (question() ? setState("open", !state.open) : props.tasks.openAgent(props.agent))}
-        >
-          {t("backgroundTasks.waiting.answer")}
-        </VxsButton>
-      </div>
-      <Show when={!question() && waiting()?.summary}>
-        {(summary) => <p class="vxs-tasks-desc">{summary()}</p>}
-      </Show>
-      <Show when={state.open && question()}>
-        {(asked) => (
-          <div class="vxs-tasks-question" role="group" aria-label={asked().text}>
-            <p>{asked().text}</p>
-            <div>
-              <For each={asked().options}>
-                {(option) => (
-                  <VxsButton
-                    kind="secondary"
-                    size={24}
-                    title={option.description}
-                    disabled={state.sending}
-                    onClick={() => void reply(asked().id, option.label)}
-                  >
-                    {option.label}
-                  </VxsButton>
-                )}
-              </For>
+    <div ref={(element) => (box = element)} class="vxs-tasks-answer-box" tabIndex={-1}>
+      <Show
+        when={waiting()}
+        fallback={
+          <Show when={state.answer}>
+            {(answer) => (
+              <p class="vxs-tasks-answered" role="status">
+                {t("vxs.tasks.answered", { answer: answer() })}
+              </p>
+            )}
+          </Show>
+        }
+      >
+        <div class="vxs-tasks-answer">
+          <span>{waitingLabel(waiting()!, props.tasks.now(), t)}</span>
+          <VxsButton
+            kind="secondary"
+            size={24}
+            aria-expanded={question() ? state.open : undefined}
+            disabled={!question() && !props.tasks.canOpenAgent(props.agent)}
+            onClick={() => (question() ? setState("open", !state.open) : props.tasks.openAgent(props.agent))}
+          >
+            {t("backgroundTasks.waiting.answer")}
+          </VxsButton>
+        </div>
+        <Show when={!question() && waiting()?.summary}>{(summary) => <p class="vxs-tasks-desc">{summary()}</p>}</Show>
+        <Show when={state.open && question()}>
+          {(asked) => (
+            <div class="vxs-tasks-question" role="group" aria-label={asked().text}>
+              <p>{asked().text}</p>
+              <div>
+                <For each={asked().options}>
+                  {(option) => (
+                    <VxsButton
+                      kind="secondary"
+                      size={24}
+                      title={option.description}
+                      disabled={state.sending}
+                      onClick={() => void reply(asked().id, option.label)}
+                    >
+                      {option.label}
+                    </VxsButton>
+                  )}
+                </For>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </Show>
       </Show>
-    </Show>
+    </div>
   )
 }
 
@@ -369,7 +393,14 @@ function PhaseBlock(props: {
           <VxsIcon name="chevron-down" size={12} />
         </button>
         <Marks agents={props.phase.agents} />
-        <Index each={props.phase.agents}>{(agent) => <Answer agent={agent()} tasks={props.tasks} />}</Index>
+        {/* By key: an answer stays with its subagent when the order changes. */}
+        <For each={props.phase.agents.map((agent) => agent.key)}>
+          {(key) => (
+            <Show when={props.phase.agents.find((agent) => agent.key === key)}>
+              {(agent) => <Answer agent={agent()} tasks={props.tasks} />}
+            </Show>
+          )}
+        </For>
         <div id={`${id()}-body`} hidden={!props.open}>
           <Show when={props.open}>
             <HeldTable name={props.phase.name} agents={props.phase.agents} tasks={props.tasks} />
@@ -381,7 +412,12 @@ function PhaseBlock(props: {
 }
 
 /** Keeps the shown agents' sessions loaded while their rows are on screen. */
-function HeldTable(props: { name: string; agents: readonly TaskAgent[]; tasks: BackgroundTasks }) {
+export function HeldTable(props: {
+  name: string
+  agents: readonly TaskAgent[]
+  tasks: BackgroundTasks
+  lone?: boolean
+}) {
   props.tasks.hold(() => props.agents)
   return <AgentTable {...props} asked />
 }
@@ -392,6 +428,8 @@ function AgentTable(props: {
   tasks: BackgroundTasks
   /** The questions of these agents already have their row above the table. */
   asked?: boolean
+  /** The card's only agent: nothing above the table gives its spend, so its line stays. */
+  lone?: boolean
 }) {
   const language = useLanguage()
   const [all, setAll] = createSignal(false)
@@ -399,7 +437,7 @@ function AgentTable(props: {
   return (
     <div class="vxs-tasks-agents">
       <table>
-        <caption class="vxs-tasks-sr">Agents in {props.name}</caption>
+        <caption class="vxs-tasks-sr">{language.t("vxs.tasks.agentsIn", { name: props.name })}</caption>
         <colgroup>
           <col />
           <col data-col="model" />
@@ -408,10 +446,10 @@ function AgentTable(props: {
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">Agent</th>
-            <th scope="col">Model</th>
-            <th scope="col">Tokens</th>
-            <th scope="col">Time</th>
+            <th scope="col">{language.t("vxs.tasks.agent")}</th>
+            <th scope="col">{language.t("vxs.tasks.model")}</th>
+            <th scope="col">{language.t("vxs.tasks.tokens")}</th>
+            <th scope="col">{language.t("vxs.tasks.time")}</th>
           </tr>
         </thead>
         <tbody>
@@ -433,7 +471,9 @@ function AgentTable(props: {
                       <span>{agent.title}</span>
                     </button>
                   </td>
-                  <td title={modelTooltip(agent)}>{modelEffortLabel(agent, language.t)?.replace(/^Codium (?=\S)/, "") ?? "—"}</td>
+                  <td title={modelTooltip(agent)}>
+                    {modelEffortLabel(agent, language.t)?.replace(/^Codium (?=\S)/, "") ?? "—"}
+                  </td>
                   <td>
                     {CodiumUsage.withCodium(
                       agent.tokens || !agent.codiumSteps ? formatTokens(agent.tokens) : undefined,
@@ -449,7 +489,7 @@ function AgentTable(props: {
                   <td
                     colSpan={4}
                     data-details=""
-                    data-quiet={agent.currentStep ? undefined : ""}
+                    data-quiet={agent.currentStep || props.lone ? undefined : ""}
                     data-asked={props.asked ? "" : undefined}
                   >
                     <AgentDetails agent={agent} tasks={props.tasks} />
@@ -462,7 +502,7 @@ function AgentTable(props: {
       </table>
       <Show when={!all() && props.agents.length > MAX_ROWS}>
         <button type="button" data-component="vxs-tasks-button" class="vxs-tasks-more" onClick={() => setAll(true)}>
-          Show {props.agents.length - MAX_ROWS} more
+          {language.t("vxs.tasks.showMore", { count: props.agents.length - MAX_ROWS })}
         </button>
       </Show>
     </div>

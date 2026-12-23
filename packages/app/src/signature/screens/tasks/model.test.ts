@@ -56,6 +56,8 @@ describe("kindOf", () => {
   test("a workflow and an outside agent keep their label", () => {
     expect(kindOf(card([agent()], { runID: "wfr", kindLabel: "Workflow" }))).toBe("Workflow")
     expect(kindOf(card([agent()], { kindLabel: "External agent" }))).toBe("External agent")
+    // The app never says "Team".
+    expect(kindOf(card([agent()], { kindLabel: "Team" }))).toBe("Subagent")
   })
 })
 
@@ -82,7 +84,10 @@ describe("segments", () => {
 })
 
 describe("handsCard", () => {
-  const state = (phase: Computer.ComputerPhase, queue: Computer.ComputerState["queue"] = []): Computer.ComputerState => ({
+  const state = (
+    phase: Computer.ComputerPhase,
+    queue: Computer.ComputerState["queue"] = [],
+  ): Computer.ComputerState => ({
     phase,
     backend: "local-macos",
     mode: "foreground",
@@ -104,7 +109,9 @@ describe("handsCard", () => {
     expect(handsCard(state("done"), "ses_other")?.card.kind).toBe("holder")
   })
   test("a conversation that waits for the computer sees that it waits", () => {
-    expect(handsCard(state("working", [{ sessionID: "ses_mine", title: "Mine" }]), "ses_mine")?.card.kind).toBe("queued")
+    expect(handsCard(state("working", [{ sessionID: "ses_mine", title: "Mine" }]), "ses_mine")?.card.kind).toBe(
+      "queued",
+    )
   })
   test("nothing holds the computer", () => {
     expect(handsCard(undefined, "ses_mine")).toBeUndefined()

@@ -18,9 +18,12 @@ async function open(
     width?: number
     sidebar?: number
     cloud?: Parameters<typeof tasksSample>[0]
+    /** Milliseconds before the account and the cloud service answer. */
+    delay?: number
   } = {},
 ) {
   const setup = scenario(input)
+  const sample = tasksSample(input.cloud ?? "off", input.empty)
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
   await seedSignature(page, {
@@ -28,14 +31,24 @@ async function open(
     storage: {
       ...setup.storage,
       "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
-      "vector.signature.sample.v1": JSON.stringify({ tasks: tasksSample(input.cloud ?? "off", input.empty) }),
-      "vector.backgroundTasks.pane.v2": JSON.stringify({ open: true, floating: false, expanded: false, ...input.layout }),
+      "vector.signature.sample.v1": JSON.stringify({
+        tasks: {
+          ...sample,
+          ...(input.delay && sample.hosted ? { hosted: { ...sample.hosted, delay: input.delay } } : {}),
+        },
+      }),
+      "vector.backgroundTasks.pane.v2": JSON.stringify({
+        open: true,
+        floating: false,
+        expanded: false,
+        ...input.layout,
+      }),
     },
   })
   await page.goto(setup.paths.session)
   await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
   const pane = page.locator("#vector-bg-tasks")
-  await expect(pane).toBeVisible()
+  if (input.layout?.open !== false) await expect(pane).toBeVisible()
   return pane
 }
 
@@ -44,12 +57,9 @@ const card = (page: Page, title: string) => page.locator(".vxs-tasks-card", { ha
 test("flag on: sections in the board's order, and a restart's helper is listed once", async ({ page }) => {
   const pane = await open(page)
   await expect(card(page, "Release checklist")).toBeVisible()
-  expect((await pane.locator(".vxs-tasks-section-head h3").allInnerTexts()).map((text) => text.replace(/\s+/g, " "))).toEqual([
-    "Running",
-    "Background commands",
-    "Interrupted when Vector restarted",
-    "Finished 3",
-  ])
+  expect(
+    (await pane.locator(".vxs-tasks-section-head h3").allInnerTexts()).map((text) => text.replace(/\s+/g, " ")),
+  ).toEqual(["Running", "Background commands", "Interrupted when Vector restarted", "Finished 3"])
   await pane.getByRole("button", { name: "Finished 3" }).click()
   await expect(pane.locator("#vector-bg-tasks-finished .vxs-tasks-card")).toHaveCount(3)
   await expect(card(page, "Swarm worker 3")).toHaveCount(1)
@@ -104,9 +114,13 @@ test("flag on: a plain question is answered on the card", async ({ page }) => {
   await pane.getByRole("button", { name: "Desktop app only" }).click()
   await expect.poll(() => sent).toEqual([{ answers: [["Desktop app only"]] }])
   await expect(pane.locator(".vxs-tasks-question")).toHaveCount(0)
+  // The pressed option is gone; the keyboard stays on its row, not on the page.
+  await expect(pane.locator(".vxs-tasks-answer-box").filter({ has: page.locator(".vxs-tasks-answer") })).toBeFocused()
 })
 
-test("flag on: Hands in another conversation is named, and its card's controls reach the computer", async ({ page }) => {
+test("flag on: Hands in another conversation is named, and its card's controls reach the computer", async ({
+  page,
+}) => {
   const pane = await open(page)
   const hands = pane.locator('[data-computer-card="holder"]')
   await expect(hands).toContainText("From Recheck keyboard focus across menu reads")
@@ -123,11 +137,14 @@ test("flag on: Hands in another conversation is named, and its card's controls r
 test("flag on: Allow once waits, then answers this app ask once", async ({ page }) => {
   const sent: unknown[] = []
   await page.addInitScript(() => {
-    // Notes the button's first state: it must arrive disabled.
+    // Notes when the button first shows and when it can first be pressed.
     new MutationObserver(() => {
       const button = document.querySelector<HTMLButtonElement>("[data-arm]")
-      if (button && !document.documentElement.dataset.firstArm) document.documentElement.dataset.firstArm = String(button.disabled)
-    }).observe(document, { childList: true, subtree: true })
+      if (!button) return
+      const notes = document.documentElement.dataset
+      notes.shown ??= String(performance.now())
+      if (!button.disabled) notes.armed ??= String(performance.now())
+    }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] })
   })
   const pane = await open(page, { hands: "needs" })
   await page.route(/\/permission\/per_hands\/reply/, (route) => {
@@ -135,8 +152,14 @@ test("flag on: Allow once waits, then answers this app ask once", async ({ page 
     return route.fulfill({ status: 200, contentType: "application/json", body: "true" })
   })
   const allow = pane.getByRole("button", { name: "Allow once" })
+  // How long the permission lasts is on the button too.
+  await expect(allow).toHaveAttribute("title", /until this task is done/)
   await expect(allow).toBeEnabled()
-  expect(await page.evaluate(() => document.documentElement.dataset.firstArm)).toBe("true")
+  const waited = await page.evaluate(() => {
+    const notes = document.documentElement.dataset
+    return Number(notes.armed) - Number(notes.shown)
+  })
+  expect(waited).toBeGreaterThan(600)
   await allow.click()
   await expect(allow).toBeDisabled()
   await expect.poll(() => sent).toEqual([{ reply: "once" }])
@@ -154,6 +177,56 @@ test("flag on: a cloud computer stops only on the second press", async ({ page }
   await cloud.getByRole("button", { name: "Stop", exact: true }).click()
   await sure.click()
   await expect(cloud).toContainText("saving the computer's disk")
+})
+
+test("flag on: a slow account answer never takes the conversation off the screen", async ({ page }) => {
+  const pane = await open(page, { cloud: "working", delay: 1500, layout: { open: false } })
+  await page.evaluate(() => {
+    const conversation = document.querySelector("[data-vector-session-conversation]")!
+    const watch = () => {
+      if (!conversation.isConnected) document.documentElement.dataset.blanked = ""
+      requestAnimationFrame(watch)
+    }
+    watch()
+  })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await expect(pane).toBeVisible({ timeout: 1000 })
+  await expect(pane.locator(".vxs-tasks-computer-jobs")).toBeVisible()
+  expect(await page.evaluate(() => "blanked" in document.documentElement.dataset)).toBe(false)
+})
+
+test("flag on: an interrupted helper keeps its details and actions", async ({ page }) => {
+  const pane = await open(page)
+  const mark = pane.getByRole("button", { name: "Show details of Swarm worker 3" })
+  await mark.focus()
+  await page.keyboard.press("Enter")
+  await expect(mark).toHaveAttribute("aria-expanded", "true")
+  await expect(card(page, "Swarm worker 3").locator(".vector-bg-tasks-detail")).toContainText("Talk to this subagent")
+  await expect(card(page, "Swarm worker 3").getByRole("button", { name: "Resume" })).toBeVisible()
+})
+
+test("flag on: every control takes presses from at least 24 px", async ({ page }) => {
+  const pane = await open(page, { cloud: "working" })
+  await pane.getByRole("button", { name: "Finished 3" }).click()
+  await expect(pane.locator(".vxs-tasks-computer-jobs")).toBeVisible()
+  const small = await pane.locator("button:enabled:visible").evaluateAll((buttons) =>
+    buttons.flatMap((button) => {
+      button.scrollIntoView({ block: "center" })
+      const box = button.getBoundingClientRect()
+      const hit = (y: number) => button.contains(document.elementFromPoint(box.left + box.width / 2, y))
+      const middle = box.top + box.height / 2
+      const reach = (step: number) =>
+        Array.from({ length: 30 }, (_, i) => i + 1).findIndex((i) => !hit(middle + i * step))
+      // Nothing found within 30 px either way: a tall button.
+      const height = [reach(1), reach(-1)].reduce((sum, value) => sum + (value < 0 ? 30 : value), 1)
+      return height < 24
+        ? [
+            `${button.getAttribute("aria-label") ?? button.textContent}: ${height}, at its middle ${document.elementFromPoint(box.left + box.width / 2, middle)?.outerHTML.slice(0, 120)}`,
+          ]
+        : []
+    }),
+  )
+  expect(small).toEqual([])
 })
 
 test("flag on: nothing running says so", async ({ page }) => {
