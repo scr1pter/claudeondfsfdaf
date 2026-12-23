@@ -400,7 +400,11 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
             const text = part.state.time.compacted
               ? "[Old tool result content cleared]"
               : truncateToolOutput(part.state.output, options?.toolOutputMaxChars)
-            const outputText = removed ? `${text}\n[Earlier screenshot removed]` : text
+            const outputText = !removed
+              ? text
+              : ComputerScreens.reading(part) && !part.state.time.compacted
+                ? ComputerScreens.withoutReading(text)
+                : `${text}\n[Earlier screenshot removed]`
             const attachments =
               part.state.time.compacted || options?.stripMedia || removed ? [] : (part.state.attachments ?? [])
 
