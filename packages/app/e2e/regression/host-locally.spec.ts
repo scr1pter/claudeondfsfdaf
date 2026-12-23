@@ -88,6 +88,7 @@ async function setup(page: Page, options: SetupOptions = {}) {
         }),
       )
       const recorded: Recorded = { calls: [] }
+      const desktop: { refused?: string } = {}
       const installed = new Set(["claude-code", "cursor", "kimi"])
       const detect = async (options?: { refresh?: boolean }) => {
         recorded.calls.push({ method: "detect", input: options })
@@ -174,7 +175,9 @@ async function setup(page: Page, options: SetupOptions = {}) {
                 signIn: {
                   display: "agent login",
                   interactive: false,
-                  launch: launch("Sign in to Cursor CLI", "agent login"),
+                  ...(desktop.refused
+                    ? { refused: desktop.refused }
+                    : { launch: launch("Sign in to Cursor CLI", "agent login") }),
                 },
               }
             return { id, platform: "darwin", docsUrl: "https://example.invalid", install: [] }
@@ -196,6 +199,7 @@ async function setup(page: Page, options: SetupOptions = {}) {
         },
         recorded: () => recorded,
         install: (id: string) => installed.add(id),
+        refuseSignIn: (reason?: string) => void (desktop.refused = reason),
       }
       Object.defineProperty(window, "api", { configurable: true, value: api })
     },
@@ -402,6 +406,30 @@ test("a signed-out agent signs in with its own command in Vector's terminal", as
   await expect(host.getByRole("list", { name: "Billing and terms" })).toContainText(
     "In Vector's chat, Cursor CLI runs with --force and --trust, which let it change files and run commands without asking.",
   )
+})
+
+test("desktop answers for each sign-in at the press, and one it refuses opens nothing", async ({ page }) => {
+  const fixture = await setup(page)
+  const refuse = (reason?: string) =>
+    page.evaluate(
+      (reason) => (window as unknown as { api: { refuseSignIn: (reason?: string) => void } }).api.refuseSignIn(reason),
+      reason,
+    )
+  const host = await openHost(page)
+  await host.getByRole("button", { name: /^Cursor CLI,/ }).click()
+  const signIn = host.getByRole("button", { name: "Sign in", exact: true })
+  await expect(signIn).toBeEnabled()
+  // Zero data retention was turned on after this view read the command, and the window has not heard of it.
+  const reason = "Cursor CLI does not start while zero data retention is on."
+  await refuse(reason)
+  await signIn.click()
+  await expect(host.locator('[data-slot="host-hint"][data-tone="error"]')).toHaveText(reason)
+  expect(fixture.ptys.filter((call) => call.method === "POST /pty")).toEqual([])
+
+  await refuse()
+  await signIn.click()
+  await expect.poll(() => fixture.ptys.filter((call) => call.method === "POST /pty").length).toBe(1)
+  await expect(host.locator('[data-slot="host-hint"][data-tone="error"]')).toHaveCount(0)
 })
 
 test("an agent's notes carry its vendor's trademark notice and the terms the user needs before the first run", async ({

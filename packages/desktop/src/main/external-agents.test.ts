@@ -156,6 +156,43 @@ printf '%s\n' '{"type":"result","is_error":false,"result":"OK","session_id":"s"}
     expect((await launch(async () => false)).launch.title).toBe("Gemini CLI")
     expect(prepared).toEqual(["/repo"])
   })
+
+  // Many of these agents sign in only on their own screen, where a prompt can be typed, so the ready-to-run command
+  // would be a way past the gates above.
+  test("no agent opens to sign in while it is on or cannot be read, nor under Vector Local", async () => {
+    const interactive = ExternalAgent.catalog.filter((agent) => agent.signIn.interactive)
+    expect(interactive.map((agent) => agent.id)).toContain("gemini")
+    for (const agent of [...interactive, ExternalAgent.find("claude-code")!]) {
+      const directory = join(root, "zdr-sign-in", agent.id)
+      const path = await installFakeCli(directory, agent.binaries[0]!.name)
+      const commands = (zeroDataRetention: () => Promise<boolean>) =>
+        agentCommands(agent.id, {
+          zeroDataRetention,
+          env: { HOME: root, PATH: `${directory}:/usr/bin:/bin` },
+          platform: "linux",
+          directory,
+        })
+      for (const { read, reason } of refusals) {
+        const held = await commands(read)
+        expect(held.signIn).toMatchObject({ refused: reason(agent.name), interactive: agent.signIn.interactive })
+        expect(held.signIn?.launch).toBeUndefined()
+        expect(JSON.stringify(held)).not.toContain(path)
+        // Installing opens no agent, so its commands stay.
+        expect(held.install.every((option) => option.launch.command === "/bin/sh")).toBe(true)
+      }
+      Egress.configure({ ...LocalPolicy.OFF, enabled: true })
+      try {
+        const held = await commands(async () => false)
+        expect(held.signIn?.refused).toBe(externalAgentOffInLocal(agent.name))
+        expect(held.signIn?.launch).toBeUndefined()
+      } finally {
+        Egress.configure(LocalPolicy.OFF)
+      }
+      const allowed = await commands(async () => false)
+      expect(allowed.signIn?.refused).toBeUndefined()
+      expect(allowed.signIn?.launch?.args[1]).toContain(`'${path}'`)
+    }
+  })
 })
 
 describe("structured external chat", () => {
@@ -1646,6 +1683,8 @@ printf 'Tip: use --model <id> to switch.\\n'`,
 })
 
 describe("commands for the built-in terminal", () => {
+  const off = { zeroDataRetention: async () => false }
+
   async function fakeCli(name: string, cli: string) {
     const directory = join(root, "terminal", name)
     await mkdir(directory, { recursive: true })
@@ -1656,7 +1695,12 @@ describe("commands for the built-in terminal", () => {
 
   test("install shows this platform's official commands, ready to run in an empty setup folder", async () => {
     const { env } = await fakeCli("none", "unrelated")
-    const commands = await agentCommands("claude-code", { env, platform: "darwin", directory: join(root, "setup") })
+    const commands = await agentCommands("claude-code", {
+      ...off,
+      env,
+      platform: "darwin",
+      directory: join(root, "setup"),
+    })
     expect(commands.install.map((option) => option.id)).toEqual(["script", "homebrew"])
     const script = commands.install[0]!
     expect(script.command).toBe("curl -fsSL https://claude.ai/install.sh | bash")
@@ -1672,13 +1716,18 @@ describe("commands for the built-in terminal", () => {
     // Not installed yet, so there is nothing to sign in with.
     expect(commands.signIn).toBeUndefined()
 
-    const windows = await agentCommands("claude-code", { env, platform: "win32", directory: join(root, "setup") })
+    const windows = await agentCommands("claude-code", {
+      ...off,
+      env,
+      platform: "win32",
+      directory: join(root, "setup"),
+    })
     expect(windows.install.map((option) => option.id)).toEqual(["powershell", "winget"])
     expect(windows.install[0]!.launch).toMatchObject({ command: "powershell.exe", env: {} })
     expect(windows.install[0]!.launch.args.slice(0, 2)).toEqual(["-NoProfile", "-EncodedCommand"])
     // Base64 carries no quote for the Windows command line to rewrite, so a vendor line with its own nested double
     // quotes reaches PowerShell as written.
-    const codex = await agentCommands("codex", { env, platform: "win32", directory: join(root, "setup") })
+    const codex = await agentCommands("codex", { ...off, env, platform: "win32", directory: join(root, "setup") })
     const powershell = codex.install.find((option) => option.id === "powershell")!
     expect(powershell.launch.args[2]).toMatch(/^[A-Za-z0-9+/]+=*$/)
     const encoded = Buffer.from(powershell.launch.args[2]!, "base64").toString("utf16le").split("\n")
@@ -1688,13 +1737,15 @@ describe("commands for the built-in terminal", () => {
 
   test("sign-in runs the installed command it found, and an interactive one carries its hint", async () => {
     const claude = await fakeCli("claude", "claude")
-    const signIn = (await agentCommands("claude-code", { env: claude.env, platform: "linux", directory: root })).signIn!
+    const signIn = (await agentCommands("claude-code", { ...off, env: claude.env, platform: "linux", directory: root }))
+      .signIn!
     expect(signIn).toMatchObject({ display: "claude auth login", interactive: false })
-    expect(signIn.launch.args[1]!.split("\n")[0]).toBe(`'${join(claude.directory, "claude")}' 'auth' 'login'`)
+    expect(signIn.launch!.args[1]!.split("\n")[0]).toBe(`'${join(claude.directory, "claude")}' 'auth' 'login'`)
 
     const copilot = await fakeCli("copilot", "copilot")
-    const interactive = (await agentCommands("copilot", { env: copilot.env, platform: "linux", directory: root }))
-      .signIn!
+    const interactive = (
+      await agentCommands("copilot", { ...off, env: copilot.env, platform: "linux", directory: root })
+    ).signIn!
     expect(interactive).toMatchObject({
       display: "copilot",
       interactive: true,

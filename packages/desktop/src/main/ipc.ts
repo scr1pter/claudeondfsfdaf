@@ -825,12 +825,10 @@ export function registerIpcHandlers(deps: Deps) {
   handle("external-agents-models", (_event, id: string, options?: { refresh?: boolean }) =>
     listAgentModels(id, { refresh: options?.refresh === true }),
   )
-  handle("external-agents-commands", (_event, id: string) => agentCommands(id))
+  const zeroDataRetention = async () => engineZeroDataRetention(await deps.awaitInitialization())
+  handle("external-agents-commands", (_event, id: string) => agentCommands(id, { zeroDataRetention }))
   handle("external-agents-launch-terminal", (_event, input: TerminalAgentInput) =>
-    launchAgentTerminal(input, {
-      chatRunning: runningChatAgents,
-      zeroDataRetention: async () => engineZeroDataRetention(await deps.awaitInitialization()),
-    }),
+    launchAgentTerminal(input, { chatRunning: runningChatAgents, zeroDataRetention }),
   )
   handle("external-agents-open-editor", (_event: IpcMainInvokeEvent, input: OpenInEditorInput) => openInEditor(input))
   handle("external-agents-prepare-workspace", (_event: IpcMainInvokeEvent, projectPath: string) =>
