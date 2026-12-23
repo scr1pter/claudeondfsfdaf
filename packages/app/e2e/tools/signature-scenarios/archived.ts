@@ -82,6 +82,9 @@ export function archiveServer() {
       const info = sessions.get(id)!
       send("session.updated", info.directory, { sessionID: id, info: { ...info } })
     },
+    /** What an agent of the vector repository says: its status, an approval or a question. Helpers are told of only here. */
+    tell: (type: string, properties: { sessionID: string } & Record<string, unknown>) =>
+      send(type, projects[0]!.directory, properties),
     forget: (id: string) => sessions.delete(id),
     reconnected: () => send("server.connected", "global", {}),
     async install(page: Page, baseURL: string) {

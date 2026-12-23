@@ -312,6 +312,63 @@ test("the open archived session's menu in the header offers Unarchive", async ({
   await expect(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeVisible()
 })
 
+const dock = (page: Page, kind: "permission" | "question") =>
+  kind === "permission"
+    ? page.getByRole("button", { name: "Allow once" })
+    : page.locator('[data-component="dock-prompt"][data-kind="question"]')
+
+test("the open session keeps its chat, its approval and Stop while it is archived and works on", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const answer = page.getByText("Findings now carry an evidence state").first()
+  await expect(answer).toBeVisible()
+  server.tell("session.status", { sessionID: WARN_ID, status: { type: "busy" } })
+  const stop = page.getByRole("button", { name: "Stop", exact: true })
+  await expect(stop).toBeVisible()
+  // Another window archives it, then its agent works on.
+  server.archive(WARN_ID)
+  await expect.poll(() => archivedNames(page)).toHaveLength(SHOWN.length + 1)
+  server.update(WARN_ID)
+  await page.waitForTimeout(600)
+  await expect(answer).toBeVisible()
+  await expect(stop).toBeVisible()
+  const ask = { id: "per_warn", sessionID: WARN_ID, permission: "bash", patterns: ["pnpm lint"], always: [], metadata: {} }
+  server.tell("permission.asked", ask)
+  await expect(dock(page, "permission")).toBeVisible()
+  server.update(WARN_ID)
+  await page.waitForTimeout(600)
+  await expect(dock(page, "permission")).toBeVisible()
+  server.unarchive(WARN_ID)
+  await expect.poll(() => archivedNames(page)).toEqual(SHOWN)
+  await expect(dock(page, "permission")).toBeVisible()
+  await expect(answer).toBeVisible()
+})
+
+test("a helper's open question is there again after Archive and Unarchive", async ({ page }) => {
+  const server = archiveServer()
+  await open(page, server)
+  const parent = page.locator('[data-vxs-key="ses_recheck"]')
+  await parent.locator('[data-component="vxs-tree-row"]').first().click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  server.tell("question.asked", {
+    id: "que_swarm2",
+    sessionID: "ses_swarm2",
+    questions: [{ question: "Which menu first?", header: "Menu", options: [{ label: "File", description: "The file menu" }] }],
+  })
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+  await page.locator('[data-vxs-part="session-menu-trigger"]').click()
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click()
+  await expect.poll(() => server.writes).toEqual(["archive ses_recheck"])
+  await expect(page).not.toHaveURL(/ses_recheck/)
+  await expect(dock(page, "question")).toHaveCount(0)
+  await row(page, "ses_recheck").hover()
+  await button(page, "ses_recheck", "Unarchive Recheck keyboard focus across menu reads").click()
+  await expect.poll(() => server.writes).toEqual(["archive ses_recheck", "unarchive ses_recheck"])
+  await parent.locator('[data-component="vxs-tree-row"]').first().click()
+  await expect(page).toHaveURL(/ses_recheck/)
+  await expect(dock(page, "question")).toContainText("Which menu first?")
+})
+
 test("a session archived again before Unarchive's answer arrives stays archived", async ({ page }) => {
   const server = archiveServer()
   server.state.hold = true
