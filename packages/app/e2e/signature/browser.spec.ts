@@ -34,7 +34,10 @@ async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?
     requests.filter((request) => request.method() === "POST" && path.test(new URL(request.url()).pathname))
   if (input.on === false) return { posts }
   await page.locator('[data-vxs-tool="panels"]').click()
-  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: input.pane ?? "Browser" }).click()
+  await page
+    .locator("[data-vxs-panels-menu]")
+    .getByRole("menuitemradio", { name: input.pane ?? "Browser" })
+    .click()
   await expect(input.pane ? page.locator('#review-panel [data-vxs-part="panel-strip"]') : browser(page)).toBeVisible()
   return { posts }
 }
@@ -59,16 +62,25 @@ for (const sidebar of [228, 383, 460]) {
     await expect
       .poll(async () => {
         const [native, box] = [await view(page), await place.boundingBox()]
-        return box && [native.x - box.x, native.y - box.y, native.width - box.width, native.height - box.height].map(Math.round)
+        return (
+          box &&
+          [native.x - box.x, native.y - box.y, native.width - box.width, native.height - box.height].map(Math.round)
+        )
       })
       .toEqual([0, 0, 0, 0])
     // Both pages are open and the front one can be read, also in the narrowest panel.
-    await browser(page).getByRole("tab", { name: /vectordev.ai/ }).click()
+    await browser(page)
+      .getByRole("tab", { name: /vectordev.ai/ })
+      .click()
     const list = (await browser(page).getByRole("tablist").boundingBox())!
     await expect
       .poll(async () => {
-        const tab = (await browser(page).getByRole("tab", { name: /vectordev.ai/ }).boundingBox())!
-        return (Math.min(tab.x + tab.width, list.x + list.width) - Math.max(tab.x, list.x)) / Math.min(tab.width, list.width)
+        const tab = (await browser(page)
+          .getByRole("tab", { name: /vectordev.ai/ })
+          .boundingBox())!
+        return (
+          (Math.min(tab.x + tab.width, list.x + list.width) - Math.max(tab.x, list.x)) / Math.min(tab.width, list.width)
+        )
       })
       .toBeGreaterThanOrEqual(0.5)
     // Every control of the two rows is inside the panel.
@@ -103,7 +115,9 @@ test("taking over stops the run once and keeps the page; giving back sends Vecto
 test("picking another tab while Vector drives takes the page over first", async ({ page }) => {
   const { posts } = await open(page, { browser: "driving" })
   expect(posts(/\/abort$/)).toHaveLength(0)
-  await browser(page).getByRole("tab", { name: /Codium/ }).click()
+  await browser(page)
+    .getByRole("tab", { name: /Codium/ })
+    .click()
   await expect(browser(page)).toHaveAttribute("data-phase", "control")
   await expect.poll(() => posts(/\/abort$/).length).toBe(1)
   await expect.poll(() => sent(page, "switchTab")).toMatchObject([{ tabId: "tab_1" }])
@@ -131,7 +145,9 @@ test("Esc stops the run from the panel, but not from a field or over the screens
   const { posts } = await open(page, { browser: "driving" })
   await browser(page).getByLabel("Browser address").focus()
   await page.keyboard.press("Escape")
-  await steps(page).getByRole("button", { name: /^Step 1/ }).click()
+  await steps(page)
+    .getByRole("button", { name: /^Step 1/ })
+    .click()
   await page.keyboard.press("Escape")
   await expect(page.getByRole("dialog", { name: "Screenshots" })).toHaveCount(0)
   expect(posts(/\/abort$/)).toHaveLength(0)
@@ -160,6 +176,37 @@ test("Esc in the composer stops the run and leaves the panel open", async ({ pag
   await expect(browser(page)).toBeVisible()
 })
 
+test("a browser call in the chat says what was done, and opens to its picture", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  const row = page
+    .locator('[data-vector-session-conversation] [data-slot="collapsible-trigger"]')
+    .filter({ hasText: "Clicked “Max” · localhost:4321/codium" })
+  await expect(row).toHaveAttribute("aria-expanded", "false")
+  expect(
+    await row.locator('[data-slot="basic-tool-tool-subtitle"]').evaluate((node) => getComputedStyle(node).font),
+  ).toBe(
+    await row
+      .locator('[data-slot="basic-tool-tool-title"]')
+      .evaluate((node) => getComputedStyle(node).font.replace("500 ", "")),
+  )
+  // By its words, not its role: the timeline hides a reply from screen readers while its turn is still running.
+  await row.click()
+  await expect(page.getByAltText("The page after this step")).toBeVisible()
+  await row.click()
+  await expect(page.getByAltText("The page after this step")).toHaveCount(0)
+})
+
+test("the usage pill opens Context, in the header as in the chat card", async ({ page }) => {
+  await open(page, { browser: "driving" })
+  await browser(page).getByRole("button", { name: "Expand to full view" }).click()
+  await page.getByRole("button", { name: /^Session usage/ }).click()
+  // Another pane ends the full view.
+  await expect(browser(page)).toHaveCount(0)
+  await expect(
+    page.locator('#review-panel [data-vxs-part="panel-strip"]').getByRole("tab", { name: "Context" }),
+  ).toHaveAttribute("aria-selected", "true")
+})
+
 test("a new tab leaves Vector's page alone and says where it is", async ({ page }) => {
   const { posts } = await open(page, { browser: "driving" })
   await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
@@ -169,7 +216,10 @@ test("a new tab leaves Vector's page alone and says where it is", async ({ page 
   expect(posts(/\/abort$/)).toHaveLength(0)
   await run(page).getByRole("button", { name: /Show/ }).click()
   await expect.poll(async () => (await view(page)).shown).toBe(true)
-  await expect(browser(page).getByRole("tab", { name: /Browser · vectordev.ai/ })).toHaveAttribute("aria-selected", "true")
+  await expect(browser(page).getByRole("tab", { name: /Browser · vectordev.ai/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
 })
 
 test("an address typed into a new tab opens beside the page that was there", async ({ page }) => {
@@ -194,7 +244,9 @@ test("the page steps aside for a menu and for the screenshots, and comes back", 
   await page.keyboard.press("Escape")
   await expect.poll(async () => (await view(page)).shown).toBe(true)
 
-  await steps(page).getByRole("button", { name: /^Step 1:/ }).click()
+  await steps(page)
+    .getByRole("button", { name: /^Step 1:/ })
+    .click()
   const film = page.locator("[data-vxs-browser-film]")
   await expect(film).toContainText("Step 1 of 7")
   // Over the chat and the panel only: the sidebar stays in view.
@@ -222,7 +274,9 @@ test("the header's Panels menu is not left under the page", async ({ page }) => 
 
 test("the palette closed over the screenshots does not bring the page back over them", async ({ page }) => {
   await open(page, { browser: "idle" })
-  await steps(page).getByRole("button", { name: /^Step 1:/ }).click()
+  await steps(page)
+    .getByRole("button", { name: /^Step 1:/ })
+    .click()
   await expect.poll(async () => (await view(page)).shown).toBe(false)
   // By attribute: the one below is hidden from the accessibility tree while another is open.
   const dialogs = page.locator('[role="dialog"]')
@@ -302,11 +356,15 @@ test("the drawer keeps its height and stays closed", async ({ page }) => {
   await open(page, { browser: "idle" })
   await steps(page).getByRole("separator").press("ArrowUp")
   await expect.poll(async () => (await steps(page).boundingBox())?.height).toBe(236)
-  await steps(page).getByRole("button", { name: /^Steps/ }).click()
+  await steps(page)
+    .getByRole("button", { name: /^Steps/ })
+    .click()
   await expect.poll(async () => (await steps(page).boundingBox())?.height).toBe(28)
   await page.reload()
   await expect(steps(page).getByRole("button", { name: /^Steps/ })).toHaveAttribute("aria-expanded", "false")
-  await steps(page).getByRole("button", { name: /^Steps/ }).click()
+  await steps(page)
+    .getByRole("button", { name: /^Steps/ })
+    .click()
   await expect.poll(async () => (await steps(page).boundingBox())?.height).toBe(236)
 })
 
@@ -353,7 +411,11 @@ test("a waiting ask names the site and leads to its prompt", async ({ page }) =>
   await expect(steps(page).getByRole("listitem")).toHaveCount(5)
   await run(page).getByRole("button", { name: "Review" }).click()
   await expect
-    .poll(() => page.evaluate(() => !!document.activeElement?.matches('[data-component="dock-prompt"][data-kind="permission"] button')))
+    .poll(() =>
+      page.evaluate(
+        () => !!document.activeElement?.matches('[data-component="dock-prompt"][data-kind="permission"] button'),
+      ),
+    )
     .toBe(true)
 })
 
@@ -400,7 +462,10 @@ test("the chat card moves by drag and by the arrow keys, shows the steps and shr
   await open(page, { browser: "driving", tabs: false, stage: true })
   await browser(page).getByRole("button", { name: "Expand to full view" }).click()
   const at = async () => {
-    const [box, stage] = [(await card(page).boundingBox())!, (await browser(page).locator('[data-vxs-part="browser-page"]').boundingBox())!]
+    const [box, stage] = [
+      (await card(page).boundingBox())!,
+      (await browser(page).locator('[data-vxs-part="browser-page"]').boundingBox())!,
+    ]
     return [box.x < stage.x + stage.width / 2 - 200 ? "left" : "right", box.y - stage.y < 40 ? "top" : "bottom"]
   }
   await expect.poll(at).toEqual(["right", "bottom"])
@@ -415,7 +480,9 @@ test("the chat card moves by drag and by the arrow keys, shows the steps and shr
   await page.mouse.up()
   await expect.poll(at).toEqual(["right", "bottom"])
 
-  await header(page).getByRole("button", { name: /^Steps/ }).click()
+  await header(page)
+    .getByRole("button", { name: /^Steps/ })
+    .click()
   await expect(card(page).getByRole("list", { name: "Steps" }).getByRole("listitem")).toHaveCount(7)
   await header(page).getByRole("button", { name: "Minimize chat" }).click()
   await expect(card(page).getByRole("status").filter({ hasText: "Chat · Vector is typing…" })).toBeVisible()
@@ -461,7 +528,11 @@ test("a question brings the shrunk chat back to be answered in", async ({ page }
   await run(page).getByRole("button", { name: "Review" }).click()
   await expect(header(page)).toBeVisible()
   await expect
-    .poll(() => page.evaluate(() => !!document.activeElement?.matches('[data-component="dock-prompt"][data-kind="permission"] button')))
+    .poll(() =>
+      page.evaluate(
+        () => !!document.activeElement?.matches('[data-component="dock-prompt"][data-kind="permission"] button'),
+      ),
+    )
     .toBe(true)
 })
 
