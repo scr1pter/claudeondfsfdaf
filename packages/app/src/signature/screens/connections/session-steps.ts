@@ -27,20 +27,25 @@ export function until(ready: () => boolean, limit = WAIT) {
   })
 }
 
+const unopened = () => new Error("The session did not open. Try again.")
+
 export async function openBrowser(ctx: FrameContext) {
-  // Without a session under this screen the opener itself says what is missing. It says so too when the window is too
-  // narrow for the browser, which is when its command never comes.
-  if (ctx.bridge.sessionDirectory()) {
-    ctx.bridge.open.mainAgent()
-    await until(() => !!sessionOf(ctx.pathname()) && ctx.has("vector.preview.open"), 5_000)
-  }
-  ctx.bridge.open.browser()
+  // Without a session under this screen the opener itself says what is missing.
+  if (!ctx.bridge.sessionDirectory()) return ctx.bridge.open.browser()
+  ctx.bridge.open.mainAgent()
+  await until(() => !!sessionOf(ctx.pathname()) && ctx.has("vector.preview.open"), 5_000)
+  // It says so too when the window is too narrow for the browser, which is when its command never comes. Whoever has
+  // gone somewhere else by now is left alone.
+  if (sessionOf(ctx.pathname())) ctx.bridge.open.browser()
 }
 
 /** `rootOf` gives the session a subagent's session belongs to: workflows run in that one. */
 export async function runWorkflow(ctx: FrameContext, name: string, rootOf: (sessionID: string) => string) {
+  // Without a session under this screen it says what is missing, and nothing must wait for one that opens later.
+  const covered = ctx.bridge.sessionDirectory()
   ctx.bridge.open.mainAgent()
-  if (!(await until(() => !!sessionOf(ctx.pathname()) && ctx.has(WORKFLOW_COMMAND)))) return
+  if (!covered) return
+  if (!(await until(() => !!sessionOf(ctx.pathname()) && ctx.has(WORKFLOW_COMMAND)))) throw unopened()
   const sessionID = rootOf(sessionOf(ctx.pathname())!)
   window.dispatchEvent(new CustomEvent<WorkflowOpenDetail>(WORKFLOW_EVENT, { detail: { sessionID, name } }))
 }
@@ -87,8 +92,12 @@ export async function fixInSession(input: {
   )
   if (!checked || !input.current()) return
   input.ctx.navigate(input.href(sessionID))
-  const taken = await until(
-    () => sessionOf(input.ctx.pathname()) === sessionID && requestComposerPrompt({ text: prompt.text, send: true }),
-  )
-  if (!taken) throw new Error("Keep or send your current draft, then try the review action again.")
+  const there = () => sessionOf(input.ctx.pathname()) === sessionID
+  if (!(await until(there))) throw unopened()
+  // The message box comes once the session's saved draft is in it. It is asked once: a draft it holds is the person's,
+  // and nothing may be sent after they have dealt with it. A session that waits for an answer shows no box.
+  await until(() => !there() || !!document.querySelector('[data-component="prompt-input"]'), 3_000)
+  if (!there()) return
+  if (requestComposerPrompt({ text: prompt.text, send: true })) return
+  throw new Error("Keep or send your current draft, then try the review action again.")
 }

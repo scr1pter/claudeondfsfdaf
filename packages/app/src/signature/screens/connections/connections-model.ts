@@ -66,8 +66,11 @@ export type ToolRow = {
   name: string
   glyph: ToolGlyph
   summary: string
-  place: ToolPlace
-  placeTip: string
+  /** Undefined while nothing says where it runs. */
+  place?: ToolPlace
+  /** The computer's own name, when the engine runs on another one. */
+  placeName?: string
+  placeTip?: string
   sends: { kind: "chip" | "text" | "none"; text: string; tip?: string; sub?: string }
   state: ToolState
   reason?: string
@@ -116,6 +119,8 @@ export type McpSource = {
   status: "connected" | "failed" | "needs_auth" | "needs_client_registration" | "disabled"
   error?: string
   type?: "local" | "remote"
+  /** Its sign-in was started and is not finished. */
+  signingIn?: boolean
   plugin?: { name: string; token: boolean }
 }
 
@@ -135,10 +140,16 @@ export type Sources = {
   desktop: boolean
   /** Vector Local's restricted sources by id while it is on; undefined while it is off. */
   local?: Readonly<Record<string, { off: boolean; allowable: boolean }>>
+  /** The name of the computer the engine runs on, when it is not this one. */
+  engine?: string
   agentModel?: ModelChoice
   reviewModel?: ReviewModel
+  /** False until the models are known, so no model yet is not the same as none. */
+  modelsRead?: boolean
   /** The engine lists its connected members. */
   connected: boolean
+  /** It should list them, but they could not be read. */
+  unread?: boolean
   members: ReturnType<typeof memberRows>
   runs: readonly Connect.Run[]
   /** A last review the engine's runs do not know (the dev sample's). */
@@ -157,6 +168,14 @@ export type Sources = {
 
 /** Where code leaves the computer and the servers a person hosts. */
 export const isCloud = (to: Connect.SendsTo | undefined) => to === "vector-codium" || to?.startsWith("provider:") === true
+
+/**
+ * The engine decides about a remote server by its host, before it connects: this is how it says no
+ * (packages/engine/src/mcp/index.ts). Its own word is the only true one: a server on this computer or on the list runs.
+ */
+const REFUSED = "Off in Vector Local: "
+export const refusedServer = (server: Pick<McpSource, "status" | "error">) =>
+  server.status === "failed" && server.error?.startsWith(REFUSED) ? server.error.slice(REFUSED.length) : undefined
 
 export function toolRows(input: Sources, t: Translate): ToolRow[] {
   const taken = new Set<string>()
@@ -186,7 +205,7 @@ export function visibleRows(rows: readonly ToolRow[], filter: { place: "all" | T
         [
           row.name,
           row.summary,
-          t(`vxs.connections.place.${row.place}`),
+          placeText(row, t),
           row.sends.text,
           row.sends.sub ?? "",
           t(`vxs.connections.state.${row.state}`),
@@ -196,6 +215,10 @@ export function visibleRows(rows: readonly ToolRow[], filter: { place: "all" | T
           .toLowerCase()
           .includes(query)),
   )
+}
+
+export function placeText(row: Pick<ToolRow, "place" | "placeName">, t: Translate) {
+  return row.placeName ?? (row.place ? t(`vxs.connections.place.${row.place}`) : "")
 }
 
 export function placeCounts(rows: readonly ToolRow[]) {
@@ -234,9 +257,9 @@ function vectorscope(input: Sources, t: Translate, taken: Set<string>): ToolRow 
     name: t("vxs.connections.vectorscope"),
     glyph: "lens",
     summary: t("vxs.connections.vectorscope.text"),
-    ...place(member, "computer", t),
-    sends: sends(to, t, { tip: t("vxs.connections.sends.review") }),
-    ...memberState(member, t),
+    ...place(input, t, "computer", member),
+    sends: sends(input, to, t, { tip: t("vxs.connections.sends.review") }),
+    ...memberState(member, input, t),
     actions: [open],
     facts: [
       ...(model
@@ -266,7 +289,7 @@ function vectorscope(input: Sources, t: Translate, taken: Set<string>): ToolRow 
     notes: [],
   }
   if (row.state === "ready") row.reason = model?.name ?? row.reason
-  if (!model && !member) {
+  if (!model && !member && input.modelsRead !== false && !input.unread) {
     row.state = "needs"
     row.reason = t("vxs.connections.vectorscope.noModel")
   }
@@ -340,8 +363,8 @@ function specialists(input: Sources, t: Translate, taken: Set<string>): ToolRow 
       name: t("vxs.connections.specialists"),
       glyph: "task",
       summary: (on.length ? on : all.map((item) => item.name)).join(", "),
-      ...place(undefined, "computer", t),
-      sends: sends(input.agentModel?.to, t, { tip: t("vxs.connections.sends.agent") }),
+      ...place(input, t, "computer"),
+      sends: sends(input, input.agentModel?.to, t, { tip: t("vxs.connections.sends.agent") }),
       state: on.length ? "ready" : "off",
       reason: on.length
         ? t("vxs.connections.specialists.on", { count: on.length })
@@ -387,10 +410,11 @@ function browser(input: Sources, t: Translate, taken: Set<string>): ToolRow {
     name: t("vxs.connections.browser"),
     glyph: "window",
     summary: t("vxs.connections.browser.text"),
-    ...place(member, "computer", t),
+    // The browser is the desktop app's own, wherever the engine runs.
+    ...place({}, t, "computer", member),
     sends: { kind: "none", text: t("vxs.connections.sends.none") },
     ...(member
-      ? memberState(member, t)
+      ? memberState(member, input, t)
       : input.desktop
         ? { state: "ready" as const }
         : { state: "unavailable" as const, reason: t("vxs.connections.browser.desktop") }),
@@ -439,8 +463,8 @@ function hands(input: Sources, t: Translate, taken: Set<string>): ToolRow | unde
       name: t("vxs.connections.hands"),
       glyph: "hands",
       summary: t("vxs.connections.hands.text"),
-      ...place(undefined, "computer", t),
-      sends: sends(input.agentModel?.to, t, {
+      ...place({}, t, "computer"),
+      sends: sends(input, input.agentModel?.to, t, {
         tip: t("vxs.connections.sends.agent"),
         sub: t("vxs.connections.sends.screenshots"),
       }),
@@ -488,12 +512,12 @@ function research(input: Sources, t: Translate, taken: Set<string>): ToolRow | u
     name: t("vxs.connections.research"),
     glyph: "globe",
     summary: t("vxs.connections.research.text"),
-    ...place(member, "computer", t),
-    sends: sends(to, t, {
+    ...place(input, t, "computer", member),
+    sends: sends(input, to, t, {
       tip: model ? t("vxs.connections.sends.research", { model: model.name }) : undefined,
       sub: t("vxs.connections.sends.reads"),
     }),
-    ...memberState(member, t),
+    ...memberState(member, input, t),
     actions: [],
     facts: [
       ...(model
@@ -538,7 +562,7 @@ function cloud(input: Sources, t: Translate): ToolRow | undefined {
     name: t("vxs.connections.cloud"),
     glyph: "monitor",
     summary: t("vxs.connections.cloud.text"),
-    ...place(undefined, "vectorcloud", t),
+    ...place(input, t, "vectorcloud"),
     sends: { kind: "text", text: t("vxs.connections.sends.cloud"), sub: t("vxs.connections.sends.cloud.asks") },
     state: source.running.length ? "busy" : "ready",
     reason: counts.join(" · ") || undefined,
@@ -609,7 +633,7 @@ function autoReview(input: Sources, t: Translate): ToolRow | undefined {
     name: t("vxs.connections.autoreview"),
     glyph: "pull",
     summary: t("vxs.connections.autoreview.text"),
-    ...place(undefined, "actions", t),
+    ...place(input, t, "actions"),
     sends: { kind: "text", text: t("vxs.connections.sends.workflow", { path: source.path }) },
     ...(
       {
@@ -644,7 +668,6 @@ function autoReview(input: Sources, t: Translate): ToolRow | undefined {
 function mcp(server: McpSource, input: Sources, t: Translate, taken: Set<string>): ToolRow {
   taken.add(`mcp:${server.name}`)
   const name = server.plugin?.name ?? server.name
-  const remote = server.type === "remote"
   const kind = server.type ? t(`vxs.connections.mcp.${server.type}`) : t("vxs.connections.mcp.configured")
   const asks = server.status === "needs_auth" || server.status === "needs_client_registration"
   const row: ToolRow = {
@@ -653,14 +676,17 @@ function mcp(server: McpSource, input: Sources, t: Translate, taken: Set<string>
     name,
     glyph: server.plugin ? "plugin" : "mcp",
     summary: server.plugin ? t("vxs.connections.plugin.text") : kind,
-    ...place(undefined, remote ? "remote" : "computer", t),
+    ...place(input, t, server.type === "remote" ? "remote" : server.type && "computer"),
     sends: { kind: "text", text: t("vxs.connections.sends.passes") },
     ...(
       {
         connected: { state: "ready", reason: t("vxs.connections.state.connected") },
         disabled: { state: "off", reason: t("vxs.connections.state.turnedOff") },
         failed: { state: "unavailable", reason: t("vxs.connections.state.failed") },
-        needs_auth: { state: "needs", reason: t("vxs.connections.state.needsAuth") },
+        needs_auth: {
+          state: "needs",
+          reason: t(server.signingIn ? "vxs.connections.state.signingIn" : "vxs.connections.state.needsAuth"),
+        },
         needs_client_registration: { state: "needs", reason: t("vxs.connections.state.needsRegistration") },
       } as const
     )[server.status],
@@ -696,7 +722,7 @@ function mcp(server: McpSource, input: Sources, t: Translate, taken: Set<string>
     buttons: [],
     notes: [],
   }
-  const blocked = remote && server.status !== "connected" ? blockedBy(input, "mcp-remote") : undefined
+  const blocked = refusedServer(server) === undefined ? undefined : blockedBy(input, "mcp-remote")
   if (!blocked) return row
   return {
     ...row,
@@ -717,8 +743,8 @@ function workflow(item: WorkflowSource, input: Sources, t: Translate, taken: Set
       name: item.title,
       glyph: "task",
       summary: t(`vxs.connections.workflow.${item.source}`),
-      ...place(undefined, "computer", t),
-      sends: sends(input.agentModel?.to, t, { tip: t("vxs.connections.sends.agent") }),
+      ...place(input, t, "computer"),
+      sends: sends(input, input.agentModel?.to, t, { tip: t("vxs.connections.sends.agent") }),
       ...(item.running
         ? { state: "busy" as const, reason: t("vxs.connections.workflow.running", { title: item.running }) }
         : item.issue
@@ -762,7 +788,7 @@ function skills(input: Sources, t: Translate): ToolRow | undefined {
     name: t("vxs.connections.skills"),
     glyph: "brain",
     summary: one ? t("vxs.connections.skills.text.one") : t("vxs.connections.skills.text", { count }),
-    ...place(undefined, "computer", t),
+    ...place(input, t, "computer"),
     sends: { kind: "none", text: t("vxs.connections.sends.none") },
     state: "ready",
     actions: [
@@ -817,9 +843,9 @@ function memberRow(member: Sources["members"][number], input: Sources, t: Transl
     name: member.title,
     glyph: member.id === "github-agent" ? "pull" : member.id === "computer" ? "hands" : MEMBER_GLYPH[member.kind],
     summary: member.summary,
-    ...place(member, "computer", t),
-    sends: external ? { kind: "text", text: t("vxs.connections.sends.external") } : sends(to, t, {}),
-    ...memberState(member, t),
+    ...place(input, t, "computer", member),
+    sends: external ? { kind: "text", text: t("vxs.connections.sends.external") } : sends(input, to, t, {}),
+    ...memberState(member, input, t),
     actions: [],
     facts: [
       ...(member.summary ? [{ label: t("vxs.connections.fact.about"), value: member.summary }] : []),
@@ -850,30 +876,45 @@ function memberRow(member: Sources["members"][number], input: Sources, t: Transl
   }
 }
 
-function place(member: Pick<Connect.Member, "id" | "place"> | undefined, fallback: ToolPlace, t: Translate) {
-  if (!member) return { place: fallback, placeTip: t(`vxs.connections.place.${fallback}.tip`) }
-  if (member.id === "github-agent") return { place: "actions" as const, placeTip: t("vxs.connections.place.actions.tip") }
-  if (member.place === "vector-cloud")
-    return { place: "vectorcloud" as const, placeTip: t("vxs.connections.place.vectorcloud.tip") }
-  if (member.place === "your-cloud")
-    return { place: "remote" as const, placeTip: t("vxs.connections.place.accounts.tip") }
-  return { place: "computer" as const, placeTip: t("vxs.connections.place.computer.tip") }
+function place(
+  input: Pick<Sources, "engine">,
+  t: Translate,
+  fallback: ToolPlace | undefined,
+  member?: Pick<Connect.Member, "id" | "place">,
+): Pick<ToolRow, "place" | "placeName" | "placeTip"> {
+  if (member?.id === "github-agent") return { place: "actions", placeTip: t("vxs.connections.place.actions.tip") }
+  if (member?.place === "vector-cloud")
+    return { place: "vectorcloud", placeTip: t("vxs.connections.place.vectorcloud.tip") }
+  if (member?.place === "your-cloud") return { place: "remote", placeTip: t("vxs.connections.place.accounts.tip") }
+  const at = member ? "computer" : fallback
+  if (!at) return {}
+  // What the engine runs is on the engine's computer. What the desktop found runs here.
+  if (at === "computer" && input.engine && !member?.id.startsWith("external:"))
+    return {
+      place: "remote",
+      placeName: input.engine,
+      placeTip: t("vxs.connections.place.engine.tip", { name: input.engine }),
+    }
+  return { place: at, placeTip: t(`vxs.connections.place.${at}.tip`) }
 }
 
-function memberState(member: Sources["members"][number] | undefined, t: Translate) {
-  if (!member) return { state: "ready" as ToolState }
+function memberState(member: Sources["members"][number] | undefined, input: Sources, t: Translate) {
+  if (!member) return { state: (input.unread ? "cantcheck" : "ready") as ToolState }
   if (member.state === "not-installed")
     return { state: "unavailable" as ToolState, reason: member.reason ?? t("vxs.connections.state.notInstalled") }
   return { state: member.state as ToolState, reason: member.reason }
 }
 
 function sends(
+  input: Pick<Sources, "engine">,
   to: Connect.SendsTo | undefined,
   t: Translate,
   rest: { tip?: string; sub?: string },
 ): ToolRow["sends"] {
   if (to === "vector-codium") return { kind: "chip", text: t("vxs.connections.sends.codium"), ...rest }
-  return { kind: "text", text: destinationLabel(to), sub: rest.sub }
+  // The engine's own computer, which is not this one when it has a name.
+  const text = to === "this-computer" && input.engine ? input.engine : destinationLabel(to)
+  return { kind: "text", text, sub: rest.sub }
 }
 
 function agentModelText(input: Sources, t: Translate) {

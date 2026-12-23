@@ -77,6 +77,11 @@ const skill = (index: number) => ({
   skill: { name: `skill-${index}`, description: "A learned skill." },
 })
 
+const refusal = LocalPolicy.decide(
+  { ...LocalPolicy.OFF, enabled: true },
+  { purpose: "mcp", source: "mcp-remote", url: "https://docs.example.com/mcp" },
+).reason
+
 const local = (enabled: boolean) => ({
   policy: { ...LocalPolicy.OFF, enabled },
   locked: [],
@@ -111,7 +116,8 @@ export default function scenario(options: Options = {}): Scenario {
       directoryConfig: { ...config, mcp },
       mcpStatus: {
         filesystem: { status: "connected" },
-        docs: { status: "needs_auth" },
+        // The engine asks Vector Local about a remote server's host before it connects.
+        docs: options.local ? { status: "failed", error: `Off in Vector Local: ${refusal}` } : { status: "needs_auth" },
         tickets: { status: "disabled" },
         issues: { status: "connected" },
         errors: { status: "needs_auth" },

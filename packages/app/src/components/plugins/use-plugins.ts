@@ -127,6 +127,11 @@ export function usePlugins() {
     fields,
     setFields,
     startConnect,
+    /** Closes the token form and forgets what was typed in it. */
+    closeForm: () => {
+      setOpenForm(undefined)
+      setFields(reconcile({}))
+    },
     submitToken,
     formReady: (plugin: PluginDef) => Boolean(pluginAuthValues(plugin, fields)),
     installing: (plugin: PluginDef) => add.isPending && add.variables?.name === pluginServerName(plugin),

@@ -6,7 +6,7 @@ import { useDialog } from "@vectordevai/ui/context/dialog"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { createScrolledHairline } from "@vectordevai/ui/signature/recipes/route-header"
 import { getFilename } from "@vectordevai/core/util/path"
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { useRunningWork } from "@/components/settings-v2/use-running-work"
 import { usePlatform } from "@/context/platform"
 import { SDKProvider } from "@/context/sdk"
@@ -21,10 +21,12 @@ import { showToast } from "@/utils/toast"
 import { openDoor } from "../../frame/doors"
 import { useFrameContext } from "../../frame/frame-context"
 import type { PlaceProps } from "../../registry/places"
+import { canBack, historyBack } from "../../sidebar/top/history"
 import { createPlaceClose } from "./close-place"
 import {
   PLACES,
   placeCounts,
+  refusedServer,
   toolRows,
   visibleRows,
   type ToolAction,
@@ -78,20 +80,32 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
   const work = useRunningWork()
   const stopWork = createStopWork(work.currentWork)
   const hairline = createScrolledHairline()
-  const place = createPlaceClose(ctx, "connections")
   const [connected, setConnected] = createSignal<ConnectedReader>()
   const [segment, setSegment] = createSignal<"all" | ToolPlace>("all")
   const [query, setQuery] = createSignal("")
   const [selected, setSelected] = createSignal<string | undefined>("vectorscope")
   const [content, setContent] = createSignal<HTMLElement>()
+  // The first Escape clears the filter, wherever the focus is; the next one leaves the screen.
+  const place = createPlaceClose(ctx, "connections", () => {
+    if (!query()) return false
+    setQuery("")
+    return true
+  })
 
   const directory = () => props.repository?.directory()
+  // The engine should answer for this repository and has not: still on its way, or it could not be read.
+  const missing = () => {
+    const reader = connected()
+    return serverSync().capabilities().connections && !!directory() && !!reader && !reader.loaded() ? reader : undefined
+  }
+  const unread = () => missing()?.loading() === false
   const tools = useToolSources({
     repository: props.repository,
     directory,
     connected: () => ({
       members: connected()?.loaded()?.members ?? [],
       runs: connected()?.loaded()?.runs ?? [],
+      unread: unread(),
     }),
   })
   const rows = createMemo(() => toolRows(tools.sources(), ctx.t))
@@ -112,13 +126,26 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
 
   // The dialogs have addresses, so More › MCP opens one also while this screen is already there, and Back closes it.
   const open = createMemo(() => (props.rest === "mcp" || props.rest === "plugins" ? props.rest : undefined))
-  const opener: { element?: HTMLElement } = {}
+  const opener: { element?: HTMLElement; here?: boolean } = {}
+  const focused = () => (document.activeElement instanceof HTMLElement ? document.activeElement : undefined)
   const manage = (id: ManageDialog) => {
-    opener.element = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
+    opener.element = focused()
+    opener.here = true
     ctx.openPlace("connections", id)
   }
-  const closeDialog = () => open() && ctx.openPlace("connections")
+  // Opened from this screen, closing is a step back, so Back does not bring the closed dialog up again.
+  const closeDialog = () => {
+    if (!open()) return
+    if (!opener.here || !canBack()) return ctx.openPlace("connections")
+    opener.here = false
+    historyBack(ctx.trigger)
+  }
   const restore = () => (opener.element?.isConnected ? opener.element : content())
+  /** Today's dialogs over this screen: the focus goes back to the button that opened one. */
+  const showDialog = (element: () => JSX.Element) => {
+    const from = focused()
+    dialog.show(element, () => setTimeout(() => (from?.isConnected ? from : content())?.focus({ preventScroll: true })))
+  }
   createEffect(
     on(open, (id) => {
       if (!id || props.repository) return
@@ -146,14 +173,41 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
     const client = reader?.client()
     const item = status && offInLocal(status).find((entry) => entry.source.id === id)
     if (!reader || !client || !item) return
-    dialog.show(() => (
-      <DialogAllowSource source={item.source} status={status} client={client} onDone={() => reader.refresh()} />
+    showDialog(() => (
+      <DialogAllowSource
+        source={item.source}
+        status={status}
+        client={client}
+        onDone={() => {
+          reader.refresh()
+          // The engine does not try a server again by itself, so the ones it refused are started now.
+          if (id !== "mcp-remote") return
+          const refused = props.repository?.mcp().filter((server) => refusedServer(server) !== undefined) ?? []
+          refused.forEach((server) => props.repository?.turn(server.name, true))
+        }}
+      />
     ))
   }
   const watchCloud = async (id: string) => {
     const answer = await platform.hosted?.liveView({ id, mode: "view" }).catch(() => undefined)
     if (!answer?.ok) fail(new Error(hostedErrorText(answer)))
   }
+
+  // What became of the server the person turned on, off or signed in to is said aloud too: its row changes silently.
+  const [turned, setTurned] = createSignal<string>()
+  const [said, setSaid] = createSignal("")
+  const turn = (name: string, on: boolean) => {
+    setTurned(`mcp:${name}`)
+    props.repository?.turn(name, on)
+  }
+  createEffect(
+    on(
+      () => rows().find((row) => row.id === turned()),
+      (row, before) => {
+        if (row && before?.id === row.id && before.reason !== row.reason) setSaid(`${row.name}: ${row.reason ?? ""}`)
+      },
+    ),
+  )
 
   const act = (action: ToolAction, row: ToolRow) => {
     const target = action.target
@@ -168,12 +222,12 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       "cloud-watch": () => target && void watchCloud(target),
       "cloud-morning": () => {
         const computer = props.repository?.hosted()
-        if (computer) dialog.show(() => <DialogHostedJobs computer={computer} />)
+        if (computer) showDialog(() => <DialogHostedJobs computer={computer} />)
       },
       link: () => target && platform.openLink(target),
       "github-agents": () => ctx.bridge.open.settings("github"),
-      authorize: () => target && props.repository?.turn(target, true),
-      workflow: () => target && void runWorkflow(ctx, target, rootOf),
+      authorize: () => target && turn(target, true),
+      workflow: () => target && void runWorkflow(ctx, target, rootOf).catch(fail),
       memory: () => ctx.bridge.open.settings("memory"),
       why: () => setSelected(row.id),
       allow: () => target && allow(target),
@@ -202,25 +256,61 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
       .finally(() => current() && reader.setState("acting", ""))
   }
 
-  const again = () => {
+  const refresh = () => {
+    if (connected()?.loading()) return
     tools.again()
     connected()?.refresh()
   }
+  // What other programs changed (a workflow on GitHub) is read again when the person comes back. The members are not,
+  // unless they are missing: one failed answer would take them and the review settings off the screen.
+  const returned = () => {
+    tools.again()
+    if (unread()) connected()?.refresh()
+  }
   onMount(() => {
-    // Opened with nothing focused (a menu row that is gone, a link): the content takes it, so Tab goes on from here.
-    if (document.activeElement === document.body) content()?.focus({ preventScroll: true })
-    // What other programs changed (a workflow on GitHub, an agent's sign-in) is read again when the person comes back.
-    window.addEventListener("focus", again)
-    onCleanup(() => window.removeEventListener("focus", again))
+    // Opened with nothing focused (a link) or from a menu, which hands the focus back to its button a moment later:
+    // the content takes it, so Tab goes on from here.
+    const take = () => {
+      const at = document.activeElement
+      if (!at || at === document.body || at.matches('[data-vxs-sidebar] [aria-haspopup="menu"]'))
+        content()?.focus({ preventScroll: true })
+    }
+    take()
+    document.addEventListener("focusin", take)
+    const settled = setTimeout(() => document.removeEventListener("focusin", take), 600)
+    window.addEventListener("focus", returned)
+    onCleanup(() => {
+      clearTimeout(settled)
+      document.removeEventListener("focusin", take)
+      window.removeEventListener("focus", returned)
+    })
   })
 
-  // What today's card says above its list, and its Refresh: only when something could not be read.
-  const problem = () => {
+  // What today's card says above its list, and its Refresh: only when something could not be read. It stays while that
+  // is read again, so the button keeps the focus.
+  const problem = createMemo((before: string | undefined) => {
     const reader = connected()
-    if (!reader || !directory() || reader.loading()) return
+    if (!reader || !directory()) return
+    if (reader.loading()) return before
     if (reader.loaded()?.externalFailed) return ctx.t("vxs.connections.externalFailed")
-    if (serverSync().capabilities().connections && !reader.loaded()) return ctx.t("vxs.connections.error")
-  }
+    if (unread()) return ctx.t("vxs.connections.error")
+  })
+  createEffect(
+    on(problem, (text, before) => {
+      if (before && !text && document.activeElement === document.body) content()?.focus({ preventScroll: true })
+    }),
+  )
+  // A quick answer needs no word; a slow one does, or the list would look complete.
+  const [slow, setSlow] = createSignal(false)
+  createEffect(() => {
+    setSlow(false)
+    if (!missing() || unread() || problem()) return
+    const timer = setTimeout(() => setSlow(true), 600)
+    onCleanup(() => clearTimeout(timer))
+  })
+
+  /** The review settings can be read and changed. */
+  const settings = () => (connected()?.loaded() && connected()?.editable() ? connected() : undefined)
 
   return (
     <section
@@ -258,12 +348,6 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
             placeholder={ctx.t("vxs.connections.filter")}
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              // The first Escape clears the filter, the next one leaves the screen.
-              if (event.key !== "Escape" || event.isComposing || !query()) return
-              event.preventDefault()
-              setQuery("")
-            }}
           />
         </div>
         <button
@@ -317,11 +401,23 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
             {(text) => (
               <div data-vxs-connections="line" role="status">
                 <span data-part="text">{text()}</span>
-                <button type="button" data-ct="button" data-kind="ghost" data-h="" onClick={again}>
+                <button
+                  type="button"
+                  data-ct="button"
+                  data-kind="ghost"
+                  data-h=""
+                  aria-disabled={connected()?.loading() ? "true" : undefined}
+                  onClick={refresh}
+                >
                   {ctx.t("vxs.connections.refresh")}
                 </button>
               </div>
             )}
+          </Show>
+          <Show when={slow()}>
+            <div data-vxs-connections="line" role="status">
+              <span data-part="text">{ctx.t("vxs.connections.loading")}</span>
+            </div>
           </Show>
 
           <Segments value={segment()} counts={counts()} onPick={setSegment} t={ctx.t} />
@@ -330,13 +426,13 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
             rows={shown()}
             keepHeads={segment() === "all" && !query().trim()}
             selected={selected()}
-            switching={props.repository?.switching()}
+            switching={(name) => props.repository?.switching(name) === true}
             onSelect={(id) => setSelected((current) => (current === id ? undefined : id))}
             onAct={act}
-            onSwitch={(name) => props.repository?.turn(name, props.repository.servers.status(name)?.status !== "connected")}
+            onSwitch={(name) => turn(name, props.repository?.servers.status(name)?.status !== "connected")}
             onManage={manage}
             loops={() => (
-              <Show when={connected()?.loaded() && connected()?.editable() ? connected() : undefined}>
+              <Show when={settings()}>
                 {(reader) => (
                   <ReviewLoops
                     tools={reader()}
@@ -349,7 +445,13 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
             runs={() => (
               <Show when={connected()}>
                 {(reader) => (
-                  <ReviewRuns tools={reader()} runs={reader().loaded()?.runs ?? []} onFix={fix} t={ctx.t} />
+                  <ReviewRuns
+                    tools={reader()}
+                    runs={reader().loaded()?.runs ?? []}
+                    alone={!settings()}
+                    onFix={fix}
+                    t={ctx.t}
+                  />
                 )}
               </Show>
             )}
@@ -380,6 +482,9 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
         )}
       </Show>
       <StopWorkDialog state={stopWork} t={ctx.t} />
+      <div data-sr="" role="status">
+        {said()}
+      </div>
     </section>
   )
 }

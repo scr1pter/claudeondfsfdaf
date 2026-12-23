@@ -1,6 +1,7 @@
 /*
- * Connected tools (SCREENS 6, board Connections). The table folds to one column of facts under a 1380 px window and
- * the dialogs' cards to one column under 720 px, at the board's own breakpoints.
+ * Connected tools (SCREENS 6, board Connections). The table folds to one column of facts when the stage is narrower
+ * than 1040 px. The board folds it under a 1380 px window, but the names need the room whatever width the sidebar has.
+ * The dialogs' cards fold to one column under a 720 px window, as on the board.
  */
 html[data-shell="signature"] [data-vxs-connections] {
   --ct-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -272,7 +273,7 @@ html[data-shell="signature"] [data-vxs-connections] [data-ct="button"]:is([data-
   color: var(--vxs-text);
 }
 
-html[data-shell="signature"] [data-vxs-connections] [data-ct="button"]:disabled:not([data-kind="primary"]) {
+html[data-shell="signature"] [data-vxs-connections] [data-ct="button"]:is(:disabled, [aria-disabled="true"]):not([data-kind="primary"]) {
   opacity: 0.4;
 }
 
@@ -312,6 +313,7 @@ html[data-shell="signature"] [data-vxs-connections="scroll"] {
   min-height: 0;
   overflow: hidden auto;
   outline: none;
+  container: vxs-connections / inline-size;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
 }
@@ -398,6 +400,17 @@ html[data-shell="signature"] [data-vxs-connections="places"] button {
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
   transition: background-color 140ms;
+}
+
+/* 22 px as drawn, 24 px to press. */
+html[data-shell="signature"] [data-vxs-connections="places"] button {
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-connections="places"] button::after {
+  content: "";
+  position: absolute;
+  inset: -1px 0;
 }
 
 html[data-shell="signature"] [data-vxs-connections="places"] button > span {
@@ -551,12 +564,20 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="label"] 
 }
 
 html[data-shell="signature"] [data-vxs-connections="table"] [data-row="tool"] [data-cell="run"] {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-2);
+}
+
+/* Over the row's own button, so the pointer finds their tooltips. A press on them still opens the row. */
+html[data-shell="signature"] [data-vxs-connections="table"] [data-row="tool"] :is([data-part="name"], [data-part="summary"]) {
+  position: relative;
+  z-index: 1;
 }
 
 html[data-shell="signature"] [data-vxs-connections="table"] [data-cell="run"] [data-part="mark"] {
@@ -930,9 +951,17 @@ html[data-shell="signature"] [data-vxs-connections="table"] [data-part="select"]
   background: var(--vxs-row-pressed);
 }
 
-html[data-shell="signature"] [data-vxs-connections="table"] [data-part="select"]:disabled {
+html[data-shell="signature"] [data-vxs-connections="table"] [data-part="select"]:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.4;
+}
+
+html[data-shell="signature"] [data-vxs-connections="table"] [data-part="select"]:disabled {
   pointer-events: none;
+}
+
+/* Being turned on or off: it takes no second press until it is, and keeps the focus. */
+html[data-shell="signature"] [data-vxs-connections] [data-component="vxs-switch"][data-readonly] {
+  opacity: 0.5;
 }
 
 html[data-shell="signature"] [data-vxs-connections="table"] [data-part="cap"] {
@@ -1098,6 +1127,14 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="reason"
   color: var(--vxs-diff-del);
 }
 
+html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="reason"][data-quiet] {
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-connections="dialog"] [data-component="local-off"] {
+  margin-bottom: 12px;
+}
+
 html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="empty"] {
   padding: 14px;
   border-top: 1px solid var(--vxs-hairline);
@@ -1260,6 +1297,11 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="form-en
   gap: 8px;
 }
 
+html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="docs"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
 html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="foot"] {
   flex: none;
   padding: 12px 16px;
@@ -1269,7 +1311,7 @@ html[data-shell="signature"] [data-vxs-connections="dialog"] [data-part="foot"] 
 }
 
 /* ---- Narrow windows ---- */
-@media (max-width: 1380px) {
+@container vxs-connections (max-width: 1040px) {
   html[data-shell="signature"] [data-vxs-connections="table"] [data-ct="grid"] {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 6px;

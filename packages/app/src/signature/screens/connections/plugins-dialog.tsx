@@ -2,11 +2,12 @@
 // from its field into the encrypted vault (use-plugins.ts); this file never shows or keeps one.
 import { VxsDialog, VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signature/recipes/dialog"
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import type { PluginDef } from "@/components/plugins/catalog"
 import { pluginServerName } from "@/components/plugins/use-plugins"
 import type { Translate } from "./connections-model"
 import { PluginMark, type PluginMarkKind } from "./glyphs"
+import { keepFocus } from "./keep-focus"
 import { FocusAfter, RemoveButton, Status, statusWord } from "./mcp-dialog"
 import type { RepositoryTools } from "./tool-sources"
 
@@ -47,8 +48,10 @@ export function PluginsDialog(props: DialogProps) {
 function PluginsBody(props: DialogProps) {
   const categories = createMemo(() => [...new Set(props.repository.catalog().map((plugin) => plugin.category))])
   const [removing, setRemoving] = createSignal<string>()
+  // A key that was typed and not installed is forgotten with the dialog.
+  onCleanup(props.repository.plugins.closeForm)
   return (
-    <div data-vxs-connections="dialog" data-dialog="plugins">
+    <div data-vxs-connections="dialog" data-dialog="plugins" ref={keepFocus}>
       <FocusAfter target={props.restore} />
       <VxsDialogHeader
         title={props.t("vxs.connections.plugins")}
@@ -97,6 +100,9 @@ function Card(props: {
   const token = () => (props.plugin.auth.kind === "token" ? props.plugin.auth : undefined)
   const form = () => plugins.openForm() === props.plugin.id && (!status() || status() === "failed") ? token() : undefined
   const formID = `ct-plugin-${props.plugin.id}`
+  const start = () => {
+    if (!plugins.add.isPending) plugins.startConnect(props.plugin)
+  }
   const asks = () => status() === "needs_auth" || status() === "needs_client_registration"
   const Remove = () => (
     <RemoveButton
@@ -142,8 +148,8 @@ function Card(props: {
                   aria-label={props.t("vxs.connections.plugins.connect.label", { name: props.plugin.name })}
                   aria-expanded={token() ? !!form() : undefined}
                   aria-controls={form() ? formID : undefined}
-                  disabled={plugins.add.isPending}
-                  onClick={() => plugins.startConnect(props.plugin)}
+                  aria-disabled={plugins.add.isPending ? "true" : undefined}
+                  onClick={start}
                 >
                   {props.t(
                     plugins.installing(props.plugin)
@@ -164,8 +170,8 @@ function Card(props: {
                   aria-label={props.t("vxs.connections.plugins.fix.label", { name: props.plugin.name })}
                   aria-expanded={!!form()}
                   aria-controls={form() ? formID : undefined}
-                  disabled={plugins.add.isPending}
-                  onClick={() => plugins.startConnect(props.plugin)}
+                  aria-disabled={plugins.add.isPending ? "true" : undefined}
+                  onClick={start}
                 >
                   {props.t("vxs.connections.plugins.fix")}
                 </button>
@@ -176,8 +182,7 @@ function Card(props: {
                   data-ct="button"
                   data-kind="tint"
                   aria-label={props.t("vxs.connections.action.authorize.label", { name: props.plugin.name })}
-                  disabled={plugins.switching(props.plugin)}
-                  onClick={() => plugins.flip(props.plugin)}
+                  onClick={() => props.repository.turn(server(), true)}
                 >
                   {props.t("vxs.connections.action.authorize")}
                 </button>
@@ -187,8 +192,8 @@ function Card(props: {
                 <VxsSwitch
                   ariaLabel={props.t("vxs.connections.switch", { name: props.plugin.name })}
                   checked={status() === "connected"}
-                  disabled={plugins.switching(props.plugin)}
-                  onChange={() => plugins.flip(props.plugin)}
+                  readOnly={props.repository.switching(server())}
+                  onChange={(on: boolean) => props.repository.turn(server(), on)}
                 />
               </Show>
             </Show>
@@ -210,7 +215,7 @@ function Card(props: {
           <Status
             tone={value() === "connected" ? "ready" : value() === "failed" ? "failed" : value() === "disabled" ? "quiet" : "needs"}
           >
-            {value() === "disabled" ? props.t("vxs.connections.state.off") : statusWord(value(), props.t)}
+            {value() === "disabled" ? props.t("vxs.connections.state.turnedOff") : statusWord(value(), props.t)}
           </Status>
         )}
       </Show>
@@ -247,7 +252,8 @@ function Card(props: {
                 type="submit"
                 data-ct="button"
                 data-kind="primary"
-                disabled={!plugins.formReady(props.plugin) || plugins.add.isPending}
+                disabled={!plugins.formReady(props.plugin)}
+                aria-disabled={plugins.add.isPending ? "true" : undefined}
               >
                 {props.t(
                   plugins.installing(props.plugin)
@@ -255,7 +261,7 @@ function Card(props: {
                     : "vxs.connections.plugins.install",
                 )}
               </button>
-              <a href={auth().docsUrl} target="_blank" rel="noopener noreferrer" class="external-link">
+              <a data-part="docs" href={auth().docsUrl} target="_blank" rel="noopener noreferrer" class="external-link">
                 {auth().docsLabel} ↗
               </a>
             </div>

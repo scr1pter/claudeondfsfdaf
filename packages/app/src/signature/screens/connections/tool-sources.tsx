@@ -18,6 +18,7 @@ import {
   type Accessor,
   type ParentProps,
 } from "solid-js"
+import { createStore } from "solid-js/store"
 import { ComputerSettings } from "@/components/settings-v2/computer-model"
 import { createComputerSettings } from "@/components/settings-v2/computer-controller"
 import { sections, type SkillEntryView } from "@/components/settings-v2/memory-skills-model"
@@ -26,6 +27,7 @@ import { useLanguage } from "@/context/language"
 import { useModels, type ModelKey } from "@/context/models"
 import { usePlatform } from "@/context/platform"
 import { useSDK } from "@/context/sdk"
+import { useServer } from "@/context/server"
 import { useServerSDK } from "@/context/server-sdk"
 import { useServerSync } from "@/context/server-sync"
 import { useSync } from "@/context/sync"
@@ -54,15 +56,24 @@ import type {
 } from "./connections-model"
 import { connectionsSample } from "./sample"
 
-/** What `read` answered last for the current key, and a way to ask again. A failure reads as nothing; never suspends. */
-export function createReading<K, T>(key: Accessor<K | undefined>, read: (key: K) => Promise<T | undefined>) {
+/**
+ * What `read` answered last about `subject` (what is asked, and whom), and a way to ask again. It is asked again when
+ * `when` changes too. The last answer stays until the next one is there, unless the subject is a different one. A
+ * failure reads as nothing; never suspends.
+ */
+export function createReading<K extends object, T>(
+  subject: Accessor<K | undefined>,
+  read: (subject: K) => Promise<T | undefined>,
+  when: Accessor<unknown> = () => undefined,
+) {
   const [value, setValue] = createSignal<T>()
   const [version, setVersion] = createSignal(0)
+  const key = createMemo(subject, undefined, { equals: sameSubject })
   createEffect(
     on(key, () => setValue(undefined), { defer: true }),
   )
   createEffect(
-    on([key, version], ([current]) => {
+    on([key, version, when], ([current]) => {
       if (current === undefined) return
       let live = true
       onCleanup(() => (live = false))
@@ -72,6 +83,14 @@ export function createReading<K, T>(key: Accessor<K | undefined>, read: (key: K)
     }),
   )
   return { value, again: () => setVersion((count) => count + 1) }
+}
+
+/** The same things are named, also when the object around them is a new one. */
+function sameSubject<K extends object>(a: K | undefined, b: K | undefined) {
+  if (a === b) return true
+  if (!a || !b) return false
+  const names = Object.keys(a) as (keyof K)[]
+  return names.length === Object.keys(b).length && names.every((name) => a[name] === b[name])
 }
 
 export function Feed<T>(props: { use: () => T; ready: (value: T) => void }) {
@@ -107,13 +126,12 @@ export function useRepositoryTools() {
       .size,
     available: sample.available ?? plugins.availableCount(),
   })
+  // When each server that is being turned on or off, or signed in to, was asked to. Each waits for itself alone.
+  const [asked, setAsked] = createStore<Record<string, number | undefined>>({})
+  const waitsForSignIn = (name: string) => servers.status(name)?.status === "needs_auth"
   // Turning a server that waits for a sign-in off has no toggle of its own: today's would open the sign-in instead.
-  const [stopping, setStopping] = createSignal<string>()
-  const turn = (name: string, on: boolean) => {
-    if (stopping() || servers.toggle.isPending) return
-    if (on || servers.status(name)?.status !== "needs_auth") return servers.toggle.mutate(name)
-    setStopping(name)
-    void sdk()
+  const disconnect = (name: string) =>
+    sdk()
       .client.mcp.disconnect({ name }, { throwOnError: true })
       .then(() => sync().mcp.refresh())
       .catch((error: unknown) =>
@@ -123,30 +141,50 @@ export function useRepositoryTools() {
           description: error instanceof Error ? error.message : String(error),
         }),
       )
-      .finally(() => setStopping(undefined))
+  const turn = (name: string, on: boolean) => {
+    const now = performance.now()
+    const since = asked[name]
+    // A sign-in waits up to five minutes, also when its page was closed long ago: a later press starts it again.
+    if (since !== undefined && !(waitsForSignIn(name) && now - since > 2_000)) return
+    setAsked(name, now)
+    // What went wrong is said by useMcpToggle.
+    const done = on || !waitsForSignIn(name) ? servers.toggle.mutateAsync(name).catch(() => undefined) : disconnect(name)
+    void done.finally(() => asked[name] === now && setAsked(name, undefined))
   }
+  // The engine's config is not read again after an add, so what was added here says itself what kind it is.
+  const [added, setAdded] = createStore<Record<string, McpSource["type"]>>({})
+  createEffect(() => {
+    for (const input of [servers.add.variables, plugins.add.variables]) if (input) setAdded(input.name, input.config.type)
+  })
   // In the order the repository's config lists them, which is the order they were added in.
   const mcp = createMemo(() =>
     Object.keys(sync().data.mcp ?? {}).flatMap((name): McpSource[] => {
       const item = servers.items().find((entry) => entry.name === name)
       if (!item) return []
-      const plugin = catalog().find((entry) => pluginServerName(entry) === item.name)
+      // A card that is still to come has no controls: a server with its name is the person's own, and stays one.
+      const cards = catalog().filter((entry) => !entry.soon && pluginServerName(entry) === item.name)
+      const plugin = cards[0]
       const config = sync().data.config.mcp?.[item.name]
       return [
         {
           name: item.name,
           status: item.status,
           error: servers.error(item.name),
-          type: config && "type" in config ? config.type : undefined,
-          plugin: plugin && { name: plugin.name, token: plugin.auth.kind === "token" },
+          type: added[item.name] ?? (config && "type" in config ? config.type : undefined),
+          signingIn: item.status === "needs_auth" && asked[item.name] !== undefined,
+          // Cards that share one server (Microsoft 365) are one tool here, by the name of their group.
+          plugin: plugin && {
+            name: cards.length > 1 ? plugin.category : plugin.name,
+            token: plugin.auth.kind === "token",
+          },
         },
       ]
     }),
   )
 
   const workflows = createReading(
-    () => (serverSync().capabilities().workflows ? sdk().client : undefined),
-    (client) => savedRequest(client).then(savedEntries),
+    () => (serverSync().capabilities().workflows ? { client: sdk().client } : undefined),
+    (input) => savedRequest(input.client).then(savedEntries),
   )
   // Which saved workflow runs now, and where. A run belongs to a session that is working, so only those are asked.
   const working = createMemo(
@@ -160,10 +198,10 @@ export function useRepositoryTools() {
         .join(" "),
   )
   const runs = createReading(
-    () => (workflows.value()?.length && working() ? { client: sdk().client, ids: working().split(" ") } : undefined),
+    () => (workflows.value()?.length ? { client: sdk().client } : undefined),
     (input) =>
       Promise.all(
-        input.ids.map((sessionID) =>
+        working().split(" ").filter(Boolean).map((sessionID) =>
           input.client.experimental.task
             .list({ sessionID, active: "true" }, { throwOnError: true, signal: AbortSignal.timeout(10_000) })
             .then((answer) =>
@@ -174,6 +212,7 @@ export function useRepositoryTools() {
             .catch(() => []),
         ),
       ).then((lists) => lists.flat()),
+    working,
   )
   const workflowSources = createMemo(() =>
     (workflows.value() ?? []).map((item): WorkflowSource => {
@@ -190,26 +229,31 @@ export function useRepositoryTools() {
   )
 
   const skills = createReading(
-    () => sdk().client,
-    (client) =>
-      client.memory.skills
+    () => ({ client: sdk().client }),
+    (input) =>
+      input.client.memory.skills
         .list({ filter: "all" })
         .then((answer) => sections((answer.data?.skills ?? []) as readonly SkillEntryView[]).inUse.length),
   )
 
   const jobs = createReading(
-    // Asked again whenever the shared status changes: a job starts and ends with a session.
-    () => (hosted()?.shown() ? { computer: hosted()!, status: hosted()!.status() } : undefined),
+    () => {
+      const computer = hosted()
+      return computer?.shown() ? { computer } : undefined
+    },
     (input) =>
       input.computer
         .request({ kind: "jobs" })
         .then((answer) => (answer.ok ? decodeJobs(answer.body)?.jobs : undefined)),
+    // Asked again whenever the shared status changes: a job starts and ends with a session.
+    () => hosted()?.status(),
   )
+  const now = useNow()
   const cloud = createMemo((): CloudSource | undefined => {
     const computer = hosted()
     if (sample.cloud) return sample.cloud
     if (!computer?.shown()) return
-    return cloudSource(computer, jobs.value() ?? [], Date.now())
+    return cloudSource(computer, jobs.value() ?? [], now())
   })
 
   return {
@@ -219,8 +263,8 @@ export function useRepositoryTools() {
     catalog,
     pluginCounts,
     turn,
-    /** The server that is being turned on or off, or signed in to. */
-    switching: () => stopping() ?? (servers.toggle.isPending ? servers.toggle.variables : undefined),
+    /** The server is being turned on or off. One that waits for a sign-in can still be turned off, or asked again. */
+    switching: (name: string) => asked[name] !== undefined && !waitsForSignIn(name),
     hosted,
     mcp,
     /** The engine has answered, so an empty list means that there is no server. */
@@ -237,6 +281,14 @@ export function useRepositoryTools() {
     },
     feeds: () => <Feed use={() => useHostedComputer(() => undefined)} ready={setHosted} />,
   }
+}
+
+/** The time, read again every half minute, so "4m ago" stays true. */
+function useNow() {
+  const [now, setNow] = createSignal(Date.now())
+  const timer = setInterval(() => setNow(Date.now()), 30_000)
+  onCleanup(() => clearInterval(timer))
+  return now
 }
 
 function cloudSource(computer: HostedComputer, jobs: readonly HostedJob[], now: number): CloudSource {
@@ -289,7 +341,16 @@ export function useConnectedReader(input: {
     get config() {
       return serverSync().globalConfig()
     },
-    confirm: (title, apply) => input.confirm(title, apply, reset),
+    confirm: (title, apply) =>
+      input.confirm(
+        title,
+        () => {
+          apply()
+          // The engine came back while the question was open: nothing is saved then.
+          if (!tools.state.saving) reset()
+        },
+        reset,
+      ),
     // A pick is saved at once, so one that could not be saved goes back to what is.
     save: (patch) =>
       serverSync()
@@ -306,7 +367,11 @@ export function useConnectedReader(input: {
     state: tools.state,
     setState: tools.setState,
     saved: tools.saved,
-    save: tools.save,
+    /** A value that cannot be saved, such as a cap of "abc", goes back at once; the hook's `error` says why. */
+    save: () => {
+      tools.save()
+      if (tools.state.error) reset()
+    },
     cancel: tools.cancel,
     refresh: tools.refresh,
     loaded: createMemo(() => tools.loaded()),
@@ -320,12 +385,14 @@ export function useConnectedReader(input: {
 export function useToolSources(input: {
   repository?: RepositoryTools
   directory: Accessor<string | undefined>
-  connected: Accessor<Pick<Sources, "members" | "runs">>
+  connected: Accessor<Pick<Sources, "members" | "runs" | "unread">>
 }) {
   const platform = usePlatform()
   const language = useLanguage()
   const serverSync = useServerSync()
   const serverSDK = useServerSDK()
+  const server = useServer()
+  const now = useNow()
   const models = useModels()
   const providers = useProviders()
   const sample = connectionsSample()
@@ -412,11 +479,14 @@ export function useToolSources(input: {
 
   const sources = createMemo(
     (): Sources => ({
-      now: Date.now(),
+      now: now(),
+      // A WSL engine runs on this computer too.
+      engine: server.isLocal() || server.current?.type === "sidecar" ? undefined : server.name,
       desktop: platform.platform === "desktop" || import.meta.env.DEV,
       local: restricted(),
       agentModel: agentModel(),
       reviewModel: reviewModel(),
+      modelsRead: serverSync().data.ready,
       connected: serverSync().capabilities().connections,
       ...input.connected(),
       lastReview: sample.lastReview,

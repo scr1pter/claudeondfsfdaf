@@ -121,7 +121,7 @@ describe("what is listed", () => {
       "specialists",
       "vectorscope",
     ])
-    expect(listed.find((item) => item.id === "external:codex")?.sends.text).toBe("Uses this agent's own settings")
+    expect(listed.find((item) => item.id === "external:codex")?.sends.text).toBe("Uses this agent’s own settings")
   })
 })
 
@@ -263,8 +263,19 @@ describe("MCP servers and plugins", () => {
     expect(item?.facts.at(-1)).toEqual({ label: "Last error", value: "exit 1" })
   })
 
-  test("a server whose kind the config does not say claims neither kind", () => {
-    expect(row("mcp:x", { mcp: [{ name: "x", status: "connected" }] })?.summary).toBe("MCP server")
+  test("a server whose kind the config does not say claims neither kind, nor a place", () => {
+    const listed = rows({ mcp: [{ name: "x", status: "connected" }] })
+    const item = listed.find((entry) => entry.id === "mcp:x")
+    expect(item?.summary).toBe("MCP server")
+    expect(item?.place).toBeUndefined()
+    expect(visibleRows(listed, { place: "all", query: "" }, t).map((entry) => entry.id)).toContain("mcp:x")
+    expect(visibleRows(listed, { place: "computer", query: "" }, t).map((entry) => entry.id)).not.toContain("mcp:x")
+  })
+
+  test("a started sign-in says where to finish it, and can be started again", () => {
+    const item = row("mcp:docs", { mcp: [{ name: "docs", status: "needs_auth", type: "remote", signingIn: true }] })
+    expect(item?.reason).toBe("Finish signing in in your browser")
+    expect(item?.actions).toMatchObject([{ id: "authorize" }])
   })
 
   test("a plugin reads as a plugin, and only one with a token mentions the vault", () => {
@@ -288,7 +299,12 @@ describe("Vector Local", () => {
     autoReview: { state: "on" as const, path: ".github/workflows/vector.yml", url: "https://github.com/a/b" },
     mcp: [
       { name: "filesystem", status: "connected" as const, type: "local" as const },
-      { name: "docs", status: "needs_auth" as const, type: "remote" as const },
+      {
+        name: "docs",
+        status: "failed" as const,
+        error: "Off in Vector Local: Vector Local blocks this service unless you list its host or allow it.",
+        type: "remote" as const,
+      },
     ],
     workflows: [{ name: "release", title: "Release checklist", source: "repository" as const, running: "Warn" }],
     skills: 4,
@@ -321,6 +337,14 @@ describe("Vector Local", () => {
     ])
   })
 
+  test("a remote server the engine let through keeps its sign-in and its switch", () => {
+    const remote = (status: "needs_auth" | "disabled" | "failed", error?: string) =>
+      rows({ ...on, mcp: [{ name: "wiki", status, error, type: "remote" }] }).find((item) => item.id === "mcp:wiki")
+    expect(remote("needs_auth")).toMatchObject({ state: "needs", actions: [{ id: "authorize", target: "wiki" }] })
+    expect(remote("disabled")?.toggle).toEqual({ server: "wiki", on: false })
+    expect(remote("failed", "connect ECONNREFUSED")).toMatchObject({ state: "unavailable", toggle: { on: false } })
+  })
+
   test("a source nobody may allow offers only Why, and an allowed source is not off", () => {
     expect(actions("cloud", { ...on, local: { "cloud-computer": { off: true, allowable: false } } })).toEqual(["why"])
     expect(row("cloud", { ...on, local: { "cloud-computer": { off: false, allowable: true } } })?.state).toBe("busy")
@@ -330,6 +354,35 @@ describe("Vector Local", () => {
     const own = { name: "Qwen", to: "model-server:gpu-box" as const }
     const listed = rows({ ...on, agentModel: own, reviewModel: { ...own, why: "configured" }, research: { model: own } })
     expect(listed.filter((item) => item.state === "off").map((item) => item.id)).toEqual(["cloud", "mcp:docs"])
+  })
+})
+
+describe("where a tool runs and what is not known yet", () => {
+  test("with the engine on another computer, its tools name that computer and this one's do not", () => {
+    const listed = rows({
+      engine: "studio",
+      hands,
+      agentModel: codium,
+      mcp: [{ name: "files", status: "connected", type: "local" }],
+      skills: 2,
+    })
+    const place = (id: string) => listed.find((item) => item.id === id)
+    expect(place("mcp:files")).toMatchObject({ place: "remote", placeName: "studio" })
+    expect(place("skills")).toMatchObject({ place: "remote", placeName: "studio" })
+    expect(place("hands")).toMatchObject({ place: "computer" })
+    expect(place("hands")?.placeName).toBeUndefined()
+    expect(visibleRows(listed, { place: "all", query: "studio" }, t).map((item) => item.id)).toContain("mcp:files")
+  })
+
+  test("Vectorscope does not claim to be ready while the engine's list could not be read", () => {
+    expect(row("vectorscope", { connected: true, unread: true, reviewModel: { ...codium, why: "role" } })?.state).toBe(
+      "cantcheck",
+    )
+  })
+
+  test("no review model is said only once the models are known", () => {
+    expect(row("vectorscope", { modelsRead: false })?.state).not.toBe("needs")
+    expect(row("vectorscope", { modelsRead: true })?.state).toBe("needs")
   })
 })
 

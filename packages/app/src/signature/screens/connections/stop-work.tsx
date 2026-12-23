@@ -31,18 +31,16 @@ export function createStopWork(currentWork: () => Promise<RunningWork>) {
 
 export function StopWorkDialog(props: { state: ReturnType<typeof createStopWork>; t: Translate }) {
   return (
-    <VxsDialog width={480} open={props.state.open()} onOpenChange={(open) => !open && props.state.answer(false)}>
+    <VxsDialog alert width={480} open={props.state.open()} onOpenChange={(open) => !open && props.state.answer(false)}>
       <Show when={props.state.question()}>
         {(question) => (
           <div data-vxs-connections="dialog">
             <VxsDialogHeader
               title={question().title}
               description={stopWorkDescription(question().work)}
-              closeLabel={props.t("vxs.connections.confirm.close")}
-              closeTitle={props.t("vxs.connections.closeTip")}
             />
             <VxsDialogFooter>
-              <button type="button" data-ct="button" data-h="" data-wide="" onClick={() => props.state.answer(false)}>
+              <button type="button" data-vxs-safe data-ct="button" data-h="" data-wide="" onClick={() => props.state.answer(false)}>
                 {props.t("vxs.connections.confirm.cancel")}
               </button>
               <button type="button" data-ct="button" data-kind="primary" onClick={() => props.state.answer(true)}>

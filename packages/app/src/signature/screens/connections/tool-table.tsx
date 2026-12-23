@@ -2,8 +2,9 @@
 // connections-model.ts built and hands every press back to the screen.
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { createMemo, createUniqueId, For, Index, Show, type JSX } from "solid-js"
-import { GROUPS, type ToolAction, type ToolGroup, type ToolRow, type Translate } from "./connections-model"
+import { GROUPS, placeText, type ToolAction, type ToolGroup, type ToolRow, type Translate } from "./connections-model"
 import { ChevronRight, CloudMark, PlaceMark, StateMark, ToolMark } from "./glyphs"
+import { keepFocus } from "./keep-focus"
 
 export type ManageDialog = "mcp" | "plugins"
 
@@ -12,8 +13,8 @@ type TableProps = {
   /** The MCP and Plugins heads stay without rows, because their button is how the first one is added. */
   keepHeads: boolean
   selected?: string
-  /** The server whose switch or sign-in is on its way. */
-  switching?: string
+  /** The server is being turned on or off. */
+  switching: (server: string) => boolean
   onSelect: (id: string) => void
   onAct: (action: ToolAction, row: ToolRow) => void
   onSwitch: (server: string) => void
@@ -35,7 +36,7 @@ export function ToolTable(props: TableProps) {
   )
   const heads = new Map<string, ToolGroup>(GROUPS.map((group) => [`group:${group}`, group]))
   return (
-    <div data-vxs-connections="table">
+    <div data-vxs-connections="table" ref={keepFocus}>
       <div data-ct="grid" data-row="head" aria-hidden="true">
         <span data-cell="tool">{props.t("vxs.connections.head.tool")}</span>
         <span data-cell="run">{props.t("vxs.connections.head.runs")}</span>
@@ -52,9 +53,12 @@ export function ToolTable(props: TableProps) {
           )
         }}
       </For>
-      <Show when={!items().length}>
-        <div data-row="none">{props.t("vxs.connections.none")}</div>
-      </Show>
+      {/* Always there, so a screen reader hears it when the words come. */}
+      <div role="status">
+        <Show when={!items().length}>
+          <div data-row="none">{props.t("vxs.connections.none")}</div>
+        </Show>
+      </div>
     </div>
   )
 }
@@ -87,29 +91,49 @@ function Tool(props: TableProps & { row: ToolRow }) {
   const open = () => props.selected === props.row.id
   return (
     <>
-      <div data-ct="grid" data-row="tool" data-tool={props.row.id} data-selected={open() ? "" : undefined} data-h={open() ? undefined : ""}>
+      <div
+        data-ct="grid"
+        data-row="tool"
+        data-tool={props.row.id}
+        data-selected={open() ? "" : undefined}
+        data-h={open() ? undefined : ""}
+        // The whole row opens its details; its button does it for the keyboard, and its other controls do their own work.
+        onClick={(event) => {
+          if (!event.target.closest('[data-cell="act"] :is(button, [data-component="vxs-switch"])'))
+            props.onSelect(props.row.id)
+        }}
+      >
         <button
           type="button"
           data-cell="tool"
           aria-expanded={open()}
           aria-controls={open() ? detail : undefined}
-          onClick={() => props.onSelect(props.row.id)}
         >
           <span data-part="glyph" aria-hidden="true">
             <ToolMark glyph={props.row.glyph} />
           </span>
           <span data-part="words">
-            <span data-part="name">{props.row.name}</span>
-            <span data-part="summary">{props.row.summary}</span>
+            <span data-part="name" onPointerEnter={wholeText}>
+              {props.row.name}
+            </span>
+            <span data-part="summary" onPointerEnter={wholeText}>
+              {props.row.summary}
+            </span>
           </span>
         </button>
 
         <span data-cell="run" title={props.row.placeTip}>
-          <span data-part="label">{props.t("vxs.connections.head.runs")}</span>
-          <span data-part="mark" aria-hidden="true">
-            <PlaceMark place={props.row.place} />
-          </span>
-          <span data-part="place">{props.t(`vxs.connections.place.${props.row.place}`)}</span>
+          <Show when={props.row.place}>
+            {(place) => (
+              <>
+                <span data-part="label">{props.t("vxs.connections.head.runs")}</span>
+                <span data-part="mark" aria-hidden="true">
+                  <PlaceMark place={place()} />
+                </span>
+                <span data-part="place">{placeText(props.row, props.t)}</span>
+              </>
+            )}
+          </Show>
         </span>
 
         <span data-cell="send">
@@ -149,7 +173,6 @@ function Tool(props: TableProps & { row: ToolRow }) {
               <ActionButton
                 action={action()}
                 kind={action().tint ? "tint" : action().small ? "small" : "ghost"}
-                busy={action().id === "authorize" && props.switching === action().target}
                 onAct={() => props.onAct(action(), props.row)}
               />
             )}
@@ -159,7 +182,7 @@ function Tool(props: TableProps & { row: ToolRow }) {
               <VxsSwitch
                 ariaLabel={props.t("vxs.connections.switch", { name: props.row.name })}
                 checked={toggle().on}
-                disabled={props.switching === toggle().server}
+                readOnly={props.switching(toggle().server)}
                 onChange={() => props.onSwitch(toggle().server)}
               />
             )}
@@ -242,6 +265,12 @@ function Detail(props: TableProps & { row: ToolRow; id: string }) {
   )
 }
 
+/** A name or a line that is cut off is shown whole under the pointer. */
+function wholeText(event: PointerEvent & { currentTarget: HTMLElement }) {
+  const element = event.currentTarget
+  element.title = element.scrollWidth > element.clientWidth ? (element.textContent ?? "") : ""
+}
+
 function DetailButtons(props: TableProps & { row: ToolRow }) {
   // The first one is what the tool is for; a settings button alone stays quiet.
   const kind = (action: ToolAction, index: number) => {
@@ -271,7 +300,6 @@ function ActionButton(props: {
   action: ToolAction
   kind: "ghost" | "small" | "tint" | "secondary" | "primary"
   wide?: boolean
-  busy?: boolean
   onAct: () => void
 }) {
   return (
@@ -286,7 +314,6 @@ function ActionButton(props: {
       aria-label={props.action.name}
       aria-disabled={props.action.disabled ? "true" : undefined}
       aria-haspopup={props.action.id === "allow" ? "dialog" : undefined}
-      disabled={props.busy}
       title={props.action.tip}
       onClick={() => !props.action.disabled && props.onAct()}
     >

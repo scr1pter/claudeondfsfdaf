@@ -4,8 +4,9 @@ import { VxsDialog, VxsDialogBody, VxsDialogHeader } from "@vectordevai/ui/signa
 import { VxsSwitch } from "@vectordevai/ui/signature/recipes/switch"
 import { createEffect, createSignal, For, onCleanup, Show, Suspense, type JSX } from "solid-js"
 import { OffInLocal } from "@/features/local/off-in-local"
-import type { McpSource, Translate } from "./connections-model"
+import { refusedServer, type McpSource, type Translate } from "./connections-model"
 import { ChevronDown, Drawing } from "./glyphs"
+import { keepFocus } from "./keep-focus"
 import type { RepositoryTools } from "./tool-sources"
 
 const TONE: Record<McpSource["status"], "ready" | "needs" | "failed" | "quiet"> = {
@@ -53,6 +54,9 @@ function McpBody(props: DialogProps) {
     if (startsEmpty() === undefined && props.repository.mcpReady()) setStartsEmpty(list().length === 0)
   })
   const adding = () => chosen() ?? startsEmpty() === true
+  // What was typed and not added is forgotten with the dialog.
+  onCleanup(() => servers.setForm({ localName: "", localCommand: "", remoteName: "", remoteUrl: "", remoteAuth: "" }))
+  const sending = (type: "local" | "remote") => servers.add.isPending && servers.add.variables?.config.type === type
   const [query, setQuery] = createSignal("")
   const [removing, setRemoving] = createSignal<string>()
   const shown = () => {
@@ -62,7 +66,7 @@ function McpBody(props: DialogProps) {
       .map((server) => server.name)
   }
   return (
-    <div data-vxs-connections="dialog" data-dialog="mcp">
+    <div data-vxs-connections="dialog" data-dialog="mcp" ref={keepFocus}>
       <FocusAfter target={props.restore} />
       <VxsDialogHeader
         title={props.t("vxs.connections.mcps")}
@@ -109,8 +113,8 @@ function McpBody(props: DialogProps) {
                 value={servers.form.localCommand}
                 onInput={(value) => servers.setForm("localCommand", value)}
               />
-              <Submit disabled={servers.add.isPending}>
-                {props.t("vxs.connections.mcps.addLocal")}
+              <Submit busy={servers.add.isPending}>
+                {props.t(sending("local") ? "vxs.connections.mcps.adding" : "vxs.connections.mcps.addLocal")}
               </Submit>
             </form>
             <form aria-label={props.t("vxs.connections.mcps.remote")} onSubmit={servers.addRemote}>
@@ -139,8 +143,8 @@ function McpBody(props: DialogProps) {
                 value={servers.form.remoteAuth}
                 onInput={(value) => servers.setForm("remoteAuth", value)}
               />
-              <Submit disabled={servers.add.isPending}>
-                {props.t("vxs.connections.mcps.addRemote")}
+              <Submit busy={servers.add.isPending}>
+                {props.t(sending("remote") ? "vxs.connections.mcps.adding" : "vxs.connections.mcps.addRemote")}
               </Submit>
             </form>
           </div>
@@ -161,6 +165,13 @@ function McpBody(props: DialogProps) {
               placeholder={props.t("vxs.connections.mcps.search")}
               value={query()}
               onInput={(event) => setQuery(event.currentTarget.value)}
+              // Before the dialog hears it: the first Escape clears the search, the next one closes the dialog.
+              on:keydown={(event: KeyboardEvent) => {
+                if (event.key !== "Escape" || event.isComposing || !query()) return
+                event.preventDefault()
+                event.stopPropagation()
+                setQuery("")
+              }}
             />
           </div>
           <For each={shown()}>
@@ -170,8 +181,24 @@ function McpBody(props: DialogProps) {
                   <div data-part="server" data-server={name}>
                     <div>
                       <div data-part="name">{name}</div>
-                      <Status tone={TONE[server().status]}>{statusWord(server().status, props.t)}</Status>
-                      <Show when={server().error}>{(text) => <div data-part="reason">{text()}</div>}</Show>
+                      <Show
+                        when={refusedServer(server())}
+                        fallback={
+                          <>
+                            <Status tone={TONE[server().status]}>{statusWord(server().status, props.t)}</Status>
+                            <Show when={server().error}>{(text) => <div data-part="reason">{text()}</div>}</Show>
+                          </>
+                        }
+                      >
+                        {(why) => (
+                          <>
+                            <Status tone="quiet">{props.t("vxs.connections.local.source")}</Status>
+                            <div data-part="reason" data-quiet="">
+                              {why()}
+                            </div>
+                          </>
+                        )}
+                      </Show>
                     </div>
                     <RemoveButton
                       name={name}
@@ -187,7 +214,7 @@ function McpBody(props: DialogProps) {
                       // A server that waits for a sign-in is on: turning it off stops it, and signing in is its row's
                       // Authorize button.
                       checked={server().status === "connected" || server().status === "needs_auth"}
-                      disabled={props.repository.switching() === name}
+                      readOnly={props.repository.switching(name)}
                       onChange={(on: boolean) => props.repository.turn(name, on)}
                     />
                   </div>
@@ -236,8 +263,9 @@ function Field(props: {
   )
 }
 
-const Submit = (props: { disabled: boolean; children: JSX.Element }) => (
-  <button type="submit" data-ct="button" data-kind="primary" data-tall="" disabled={props.disabled}>
+/** While something is being added the hook takes no second one; the button keeps the focus and says so. */
+const Submit = (props: { busy: boolean; children: JSX.Element }) => (
+  <button type="submit" data-ct="button" data-kind="primary" data-tall="" aria-disabled={props.busy ? "true" : undefined}>
     {props.children}
   </button>
 )
@@ -265,10 +293,14 @@ export function RemoveButton(props: {
       data-ct="button"
       data-kind={props.confirming ? "danger" : "ghost"}
       data-h={props.confirming ? undefined : ""}
-      disabled={props.pending}
+      aria-disabled={props.pending ? "true" : undefined}
       aria-label={props.confirming ? undefined : props.t("vxs.connections.remove.label", { name: props.name })}
       title={props.confirming ? props.t("vxs.connections.remove.tip", { name: props.name }) : undefined}
-      onClick={() => (props.confirming ? props.onRemove() : props.onAsk())}
+      onClick={() => {
+        if (props.pending) return
+        if (props.confirming) return props.onRemove()
+        props.onAsk()
+      }}
     >
       {props.confirming ? props.question : props.t("vxs.connections.remove")}
     </button>

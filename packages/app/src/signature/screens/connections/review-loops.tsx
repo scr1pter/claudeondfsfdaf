@@ -8,7 +8,7 @@ import {
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
 import type { Connect } from "@vectordevai/schema/connect"
-import { For, Show } from "solid-js"
+import { createSignal, For, Show } from "solid-js"
 import { actionableFindings, taskReviewFixGuidance, verdictLabel } from "@/features/connect/connect-model"
 import type { Translate } from "./connections-model"
 import { ChevronDown } from "./glyphs"
@@ -36,7 +36,7 @@ export function ReviewLoops(props: {
         title={props.t("vxs.connections.loops.before")}
         text={props.t("vxs.connections.loops.before.text")}
         value={state().before_commit}
-        disabled={state().saving}
+        saving={state().saving}
         options={[
           { id: "off", label: props.t("vxs.connections.loops.off") },
           { id: "offer", label: props.t("vxs.connections.loops.offer") },
@@ -49,7 +49,7 @@ export function ReviewLoops(props: {
         title={props.t("vxs.connections.loops.after")}
         text={props.t("vxs.connections.loops.after.text")}
         value={state().after_run}
-        disabled={state().saving}
+        saving={state().saving}
         options={[
           { id: "off", label: props.t("vxs.connections.loops.off") },
           { id: "report", label: props.t("vxs.connections.loops.report") },
@@ -64,9 +64,13 @@ export function ReviewLoops(props: {
       <Loop
         t={props.t}
         title={props.t("vxs.connections.loops.rounds")}
-        text={props.t("vxs.connections.loops.rounds.text")}
+        // The engine counts the same number in both ways of working after a run.
+        text={props.t(
+          state().after_run === "report" ? "vxs.connections.loops.rounds.report" : "vxs.connections.loops.rounds.text",
+        )}
         value={state().max_rounds}
-        disabled={state().saving || state().after_run === "off"}
+        saving={state().saving}
+        disabled={state().after_run === "off"}
         tip={state().after_run === "off" ? props.t("vxs.connections.loops.rounds.off") : undefined}
         options={["1", "2", "3"].map((value) => ({ id: value, label: value }))}
         onPick={(value) => pick("max_rounds", value)}
@@ -85,31 +89,38 @@ export function ReviewLoops(props: {
               autocomplete="off"
               aria-label={props.t("vxs.connections.loops.cap.label")}
               value={state().max_cost_usd}
-              disabled={state().saving}
+              readOnly={state().saving}
               onChange={(event) => pick("max_cost_usd", event.currentTarget.value.trim())}
             />
           </span>
         </div>
       </Show>
-      <Show when={state().error}>
-        <p role="alert" data-part="problem">
-          {state().error}
-        </p>
-      </Show>
+      <Problem tools={props.tools} />
     </div>
   )
 }
+
+const Problem = (props: { tools: ConnectedReader }) => (
+  <Show when={props.tools.state.error}>
+    <p role="alert" data-part="problem">
+      {props.tools.state.error}
+    </p>
+  </Show>
+)
 
 function Loop(props: {
   title: string
   text: string
   value: string
   options: Option[]
-  disabled: boolean
+  /** A change is being saved: the menu stays shut until it is, and its button keeps the focus. */
+  saving: boolean
+  disabled?: boolean
   tip?: string
   onPick: (value: string) => void
   t: Translate
 }) {
+  const [open, setOpen] = createSignal(false)
   const label = () => props.options.find((option) => option.id === props.value)?.label ?? props.value
   return (
     <div data-part="loop">
@@ -119,12 +130,19 @@ function Loop(props: {
       </div>
       {/* The reason a control waits sits on the wrapper: a disabled button shows no tooltip of its own. */}
       <span title={props.tip}>
-        <VxsMenu placement="bottom-end" gutter={4} modal={false}>
+        <VxsMenu
+          placement="bottom-end"
+          gutter={4}
+          modal={false}
+          open={open()}
+          onOpenChange={(next) => setOpen(next && !props.saving)}
+        >
           <VxsMenuTrigger
             type="button"
             data-part="select"
             data-h=""
             disabled={props.disabled}
+            aria-disabled={props.saving ? "true" : undefined}
             aria-label={props.t("vxs.connections.loops.value", { title: props.title, value: label() })}
           >
             <span>{label()}</span>
@@ -151,6 +169,8 @@ function Loop(props: {
 export function ReviewRuns(props: {
   tools: ConnectedReader
   runs: readonly Connect.Run[]
+  /** The review settings are not shown, so what went wrong is said here. */
+  alone: boolean
   onFix: (run: Connect.Run, action: "fix" | "worktree") => void
   t: Translate
 }) {
@@ -158,6 +178,9 @@ export function ReviewRuns(props: {
     <Show when={props.runs.length > 0}>
       <div data-part="runs">
         <h4 data-part="heading">{props.t("vxs.connections.runs")}</h4>
+        <Show when={props.alone}>
+          <Problem tools={props.tools} />
+        </Show>
         <For each={props.runs}>
           {(run) => {
             const guidance = () => taskReviewFixGuidance(run)
@@ -179,7 +202,8 @@ export function ReviewRuns(props: {
                           data-ct="button"
                           data-kind="secondary"
                           data-h=""
-                          disabled={!!props.tools.state.acting || !!guidance()}
+                          disabled={!!guidance()}
+                          aria-disabled={props.tools.state.acting ? "true" : undefined}
                           title={guidance()}
                           onClick={() => props.onFix(run, action)}
                         >

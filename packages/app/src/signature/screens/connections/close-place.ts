@@ -10,7 +10,8 @@ import { canBack, historyBack } from "../../sidebar/top/history"
 /** Anything open over the place takes Escape first. */
 const OVER = '[role="dialog"], [role="alertdialog"], [role="menu"], [data-vxs="menu"], [data-vxs="popover"]'
 
-export function createPlaceClose(ctx: FrameContext, id: string) {
+/** `escape` may use the key for something of its own first (a filter with text in it); it says true then. */
+export function createPlaceClose(ctx: FrameContext, id: string, escape: () => boolean = () => false) {
   const opener = document.activeElement
   const [closing, setClosing] = createSignal(false)
   const stuck: { timer?: ReturnType<typeof setTimeout> } = {}
@@ -39,7 +40,7 @@ export function createPlaceClose(ctx: FrameContext, id: string) {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return
       if (document.querySelector(OVER)) return
       event.preventDefault()
-      close()
+      if (!escape()) close()
     }
     window.addEventListener("keydown", onKeyDown)
     onCleanup(() => window.removeEventListener("keydown", onKeyDown))
