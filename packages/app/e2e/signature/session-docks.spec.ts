@@ -8,6 +8,7 @@
 // Run: bunx playwright test e2e/signature/session-docks.spec.ts
 import { expect, test, type Page } from "@playwright/test"
 import { Hands } from "@vectordevai/schema/hands"
+import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
 import { installScenario, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
 import docks, { QUESTION_ID, questions, TRIED } from "../tools/signature-scenarios/session-docks"
 import { seedSignature } from "./flag"
@@ -30,8 +31,13 @@ const commandAsk: Ask = {
 }
 
 /** The app on a session, with what it was asked to do and a way to tell it that something happened. */
-async function open(page: Page, options: Options, input: { on?: boolean; width?: number; sidebar?: number } = {}) {
+async function open(
+  page: Page,
+  options: Options,
+  input: { on?: boolean; width?: number; sidebar?: number; zdr?: ZdrStatus } = {},
+) {
   const setup: Scenario = docks(options)
+  if (input.zdr) setup.mock.capabilities = { ...setup.mock.capabilities, zeroDataRetention: true }
   const directory = setup.mock.directory
   const pending: unknown[] = []
   const posts: { path: string; body: unknown }[] = []
@@ -43,6 +49,8 @@ async function open(page: Page, options: Options, input: { on?: boolean; width?:
   }
   setup.mock.permissions = () => state.permissions
   setup.mock.questions = () => state.questions
+  const status = { ...(setup.mock.sessionStatus as Record<string, unknown>) }
+  setup.mock.sessionStatus = () => status
   setup.mock.events = () => pending.splice(0)
   setup.mock.eventRetry = 50
   page.on("request", (request) => {
@@ -54,6 +62,10 @@ async function open(page: Page, options: Options, input: { on?: boolean; width?:
   await page.setViewportSize({ width: input.width ?? 1520, height: 900 })
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" })
   await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  if (input.zdr)
+    await page.route(/\/zdr(?:\?|$)/, (route) =>
+      route.fulfill({ json: input.zdr, headers: { "access-control-allow-origin": "*" } }),
+    )
   await seedSignature(page, {
     on: input.on,
     storage: {
@@ -86,6 +98,11 @@ async function open(page: Page, options: Options, input: { on?: boolean; width?:
     replied: (id: string) => {
       state.questions = state.questions.filter((item) => item.id !== id)
       push("question.replied", { sessionID: WARN_ID, requestID: id })
+    },
+    /** The turn ends. */
+    idle: () => {
+      status[WARN_ID] = { type: "idle" }
+      push("session.status", { sessionID: WARN_ID, status: { type: "idle" } })
     },
     // Todos that were there before the app knew that the turn still runs are an old turn's, which it puts away: they
     // come once the work line is up, as the agent sends them.
@@ -251,6 +268,83 @@ test("a question that has just come up takes no answer, and someone who is typin
   await armed(page, "1 of 2")
   await expect(dock).toContainText("1 of 2 questions")
   expect(app.answers()).toEqual([])
+})
+
+test("a message sent under a question waits in sight until every ask is answered and the turn ends", async ({ page }) => {
+  const app = await open(page, { ...busy, question: true })
+  const question = page.getByRole("region", { name: "Question from Vector" })
+  const queue = page.getByRole("region", { name: "Follow-up queue" })
+  const sent = () => app.posts.filter((item) => item.path.endsWith("/prompt_async"))
+  await app.editor.click()
+  await page.keyboard.type("Then update the changelog")
+  await page.keyboard.press("Enter")
+  await expect(queue).toContainText("Then update the changelog")
+  await expect(app.editor).toHaveText("")
+
+  // Vector closed and opened again: the message is still there, and still waits.
+  await page.reload()
+  await expect(question).toBeVisible()
+  await expect(queue).toContainText("Then update the changelog")
+
+  // The question is answered, but a permission ask came in behind it, and then the turn still runs.
+  app.ask("per_live", fetchAsk)
+  await expect(page.getByRole("region", { name: "Permission required" })).toBeVisible()
+  app.replied(QUESTION_ID)
+  await expect(question).toHaveCount(0)
+  app.idle()
+  await expect(page.locator('[data-vxs-composer="work"]')).toHaveCount(0)
+  await expect(queue).toContainText("Then update the changelog")
+  expect(sent()).toEqual([])
+  expect(app.answers()).toEqual([])
+
+  // The last answer lets it go, once.
+  app.answered("per_live")
+  await expect(queue).toHaveCount(0)
+  await expect.poll(() => sent().length).toBe(1)
+  expect(JSON.stringify(sent()[0]!.body)).toContain("Then update the changelog")
+})
+
+test("under a question, a model that zero data retention refuses gets no message, and none waits for it", async ({
+  page,
+}) => {
+  const app = await open(
+    page,
+    { ...busy, question: true },
+    {
+      zdr: {
+        enabled: true,
+        web: false,
+        attested: [],
+        forced: false,
+        locked: false,
+        held: [],
+        problems: [],
+        unreadable: [],
+        legacy: [],
+        review: { privacy: "standard", attested: [] },
+        models: [
+          {
+            providerID: "vector-plan",
+            modelID: "vector/codium-auto",
+            name: "Codium Auto",
+            status: "needs-agreement",
+            refusal: "codium-unaccepted",
+            why: "Codium has no agreement yet.",
+            fix: "Pick a model marked Ready.",
+          },
+        ],
+      },
+    },
+  )
+  await expect(page.locator('[data-component="zdr-banner"]')).toContainText("Not sent: zero data retention is on")
+  await app.editor.click()
+  await page.keyboard.type("Then update the changelog")
+  await expect(page.locator('[data-action="prompt-submit"]')).toBeDisabled()
+  await page.keyboard.press("Enter")
+  await expect(page.getByText("Zero data retention is on", { exact: true })).toBeVisible()
+  await expect(app.editor).toHaveText("Then update the changelog")
+  await expect(page.getByRole("region", { name: "Follow-up queue" })).toHaveCount(0)
+  expect(app.posts).toEqual([])
 })
 
 for (const item of [

@@ -658,7 +658,7 @@ html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="row"] {
 /* What a rewind could not take back. */
 html[data-shell="signature"] [data-vxs-composer="revert"] [data-slot="note"] {
   margin: 0;
-  padding: 0 12px 10px;
+  padding: 0 12px 8px;
   font: 400 12px/16px var(--vxs-font-ui);
   color: var(--vxs-text-3);
 }
