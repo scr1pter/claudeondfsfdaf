@@ -4,13 +4,13 @@
 // when there is somewhere to go. Go through historyBack() and historyForward(): a step taken behind this module's back
 // reads as a fresh page.
 import { createStore } from "solid-js/store"
-import { applyPath, backPath, forwardPath, type TitlebarHistory } from "@/components/titlebar-history"
+import { backPath, followPath, forwardPath, type TitlebarHistory } from "@/components/titlebar-history"
 
 const [history, setHistory] = createStore<TitlebarHistory>({ stack: [], index: 0, action: undefined })
 
-/** Call with the current path (pathname, search and hash) whenever it changes. */
-export function followHistory(current: string) {
-  const next = applyPath(history, current)
+/** Call with the current path (pathname, search and hash) and the drafts there are (useTabs) whenever they change. */
+export function followHistory(current: string, drafts?: readonly string[]) {
+  const next = followPath(history, current, drafts)
   if (next !== history) setHistory(next)
 }
 

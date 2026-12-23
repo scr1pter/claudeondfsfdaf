@@ -166,8 +166,17 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
         if (!tab || tab.type !== "draft") throw new Error(`Draft not found: ${draftID}`)
         return tab
       },
-      /** `send` submits the prompt as soon as the draft can, starting the agent. */
-      newDraft(draft: Omit<DraftTab, "type" | "draftID">, prompt?: string, options?: { send?: boolean }) {
+      /** The drafts that still exist, or undefined until they have been read. */
+      drafts: () => (ready() ? store.flatMap((tab) => (tab.type === "draft" ? [tab.draftID] : [])) : undefined),
+      /**
+       * `send` submits the prompt as soon as the draft can, starting the agent. `replace` puts the draft in the place
+       * of the page that opened it, so Back does not land on a page that only leads here.
+       */
+      newDraft(
+        draft: Omit<DraftTab, "type" | "draftID">,
+        prompt?: string,
+        options?: { send?: boolean; replace?: boolean },
+      ) {
         const draftID = uuid()
         void startTransition(() => {
           setStore(
@@ -179,6 +188,7 @@ export const { use: useTabs, provider: TabsProvider } = createSimpleContext({
             prompt
               ? `${draftHref(draftID)}&prompt=${encodeURIComponent(prompt)}${options?.send ? "&send=1" : ""}`
               : draftHref(draftID),
+            { replace: options?.replace },
           )
         })
         return draftID

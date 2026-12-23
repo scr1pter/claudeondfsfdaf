@@ -3634,8 +3634,9 @@ export default function NewLayout(props: ParentProps) {
     if (flags.tour || flags.dismissed || flags.taskCompleted) return
     // Activation is short and dismissible. The exhaustive spotlight tour is
     // still available from Getting started, but never takes over first launch.
-    // The redesign's first-run card belongs to its new Home (U14); it keeps the checklist under More. Settings can load later than
-    // the timer (desktop); until then the mirror of the last start answers.
+    // The redesign's first-run card belongs to its new Home (U14, signature/session/setup-card.tsx); it keeps the
+    // checklist under More. Settings can load later than the timer (desktop); until then the mirror of the last start
+    // answers.
     setTimeout(() => {
       if (settings.ready() ? signature() : readSignatureMirror()) return
       surfaces.gettingStarted.show()
