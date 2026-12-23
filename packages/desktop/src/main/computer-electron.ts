@@ -11,6 +11,7 @@ import {
   shell,
   systemPreferences,
 } from "electron"
+import { getChatCards } from "./browser-window"
 import { base64Encode } from "@vectordevai/core/util/encode"
 import { CHANNEL } from "./constants"
 import { decodeComputerHelperPins } from "../shared/computer-helper-pins"
@@ -86,7 +87,7 @@ export function electronComputerDeps(input: {
         .filter((window) => !window.isDestroyed() && !isComputerOverlay(window))
         .map((window) => nativeId(window, process.platform)),
     }),
-    windows: () => BrowserWindow.getAllWindows(),
+    windows: () => [...BrowserWindow.getAllWindows(), ...getChatCards()],
     trustedUrl: isTrustedRendererUrl,
     notification: (message, onClick) => {
       if (!Notification.isSupported()) return
@@ -120,6 +121,17 @@ export function electronComputerDeps(input: {
         "computer-open-session",
         `/${base64Encode(target.directory)}/session/${encodeURIComponent(target.sessionID)}`,
       )
+    },
+    setup: () => {
+      const win = getMainWindow() ?? restoreMainWindows()[0]
+      if (!win) return false
+      if (process.platform === "darwin") app.focus({ steal: true })
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+      // A window that is still opening takes the waiting request itself once the app is up.
+      win.webContents.send("computer-setup-request")
+      return true
     },
     front: () => {
       const win = getMainWindow()

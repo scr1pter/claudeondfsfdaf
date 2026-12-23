@@ -52,10 +52,10 @@ export function openArtifact(ctx: Pick<FrameContext, "has" | "trigger">, id: str
   return true
 }
 
-/** Goes to the artifact's session, opens it in the pane there, and finishes what was asked for. */
+/** Goes to the artifact's session, opens it in the pane there, and finishes what was asked for, if anything was. */
 export function openInSession(
   ctx: Pick<FrameContext, "has" | "trigger" | "navigate" | "pathname">,
-  input: { href: string; sessionID: string; id: string; then: SessionStep; cited?: Cited },
+  input: { href: string; sessionID: string; id: string; then?: SessionStep; cited?: Cited },
 ) {
   waiting.stop?.()
   ctx.navigate(input.href)

@@ -55,6 +55,7 @@ function fixture() {
     setPrefs: record("setPrefs", settings) as never,
     permissions: record("permissions") as never,
     recheck: record("recheck") as never,
+    takeSetup: record("takeSetup") as never,
     inputSetup: record("inputSetup", { state: "needs-calibration", mouse: false, keyboard: false }) as never,
     openPane: record("openPane") as never,
     reset: record("reset") as never,
@@ -99,6 +100,7 @@ function fixture() {
 const ARGS: Record<string, unknown[]> = {
   "computer-command": ["stop"],
   "computer-input-setup": ["status"],
+  "computer-setup-take": [],
   "computer-set-prefs": [{ notify: false }],
   "computer-open-pane": ["screen"],
   "computer-reset": ["screen"],
@@ -141,6 +143,7 @@ describe("computer renderer IPC", () => {
       "permissions",
       "recheck",
       "inputSetup",
+      "takeSetup",
       "openPane",
       "reset",
       "apps",

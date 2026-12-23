@@ -209,10 +209,52 @@ html[data-shell="signature"] [data-u37="name"] > span:first-child {
   font-weight: 500;
 }
 
-html[data-shell="signature"] [data-u37="card"] [data-vxs-settings="card-row"]:has([data-u37="popular"]) > [data-part="glyph"] {
+html[data-shell="signature"]
+  [data-u37="card"]
+  [data-vxs-settings="card-row"]:has([data-u37="popular"])
+  > [data-part="glyph"] {
   opacity: 0.7;
 }
 
-html[data-shell="signature"] [data-u37="card"] [data-component="vxs-button"] {
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-u37="card"][data-u37] [data-component="vxs-button"] {
   border-radius: 7px;
+}
+
+/* Browser › Local servers: a card of its own under the section's line. */
+html[data-shell="signature"] [data-u37="servers"] {
+  padding: 12px 0 0;
+}
+
+html[data-shell="signature"] [data-u37="server"] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html[data-shell="signature"] [data-u37="server"] [data-part="address"] {
+  font-family: var(--vxs-font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-u37="state"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-u37="state"] [data-part="dot"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-u37="state"][data-up] [data-part="dot"] {
+  background: var(--vxs-ready);
 }

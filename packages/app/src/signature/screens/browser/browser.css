@@ -40,7 +40,9 @@ html[data-shell="signature"] [data-vector-review-panel]:has([data-vxs-browser]) 
  * This board draws no line under header row 1 at rest, as the Chat board does; the other panes' boards always do
  * (panel-host.css). Once the transcript has scrolled the header draws its own.
  */
-html[data-shell="signature"] [data-vxs-session-route]:has([data-vector-review-panel]:not([inert]) [data-vxs-browser]) [data-vxs-header]:not([data-scrolled]) {
+html[data-shell="signature"]
+  [data-vxs-session-route]:has([data-vector-review-panel]:not([inert]) [data-vxs-browser])
+  [data-vxs-header]:not([data-scrolled]) {
   box-shadow: none;
 }
 
@@ -51,7 +53,8 @@ html[data-shell="signature"] [data-vxs-browser] {
   min-width: 0;
   min-height: 0;
   background: var(--vxs-browser-panel);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--vxs-text);
   container: vxsbrowser / inline-size;
 }
@@ -193,7 +196,10 @@ html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="page"] >
   opacity: 0;
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="page"]:is(:hover, :focus-within, [data-selected]) > [data-slot="close"] {
+html[data-shell="signature"]
+  [data-vxs-part="browser-tabs"]
+  [data-slot="page"]:is(:hover, :focus-within, [data-selected])
+  > [data-slot="close"] {
   opacity: 1;
 }
 
@@ -209,11 +215,11 @@ html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="send"]:
   transform: translate(-50%, -50%);
 }
 
-/* The 12 the board leaves here, and the place of its "Open in a window" (28 and a 4 gap), which nothing backs yet. */
+/* The 12 the board leaves here. */
 html[data-shell="signature"] [data-vxs-part="browser-tabs"] > [data-slot="gap"] {
   flex: 1;
   align-self: stretch;
-  min-width: 44px;
+  min-width: 12px;
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="tools"] {
@@ -223,7 +229,16 @@ html[data-shell="signature"] [data-vxs-part="browser-tabs"] [data-slot="tools"] 
   gap: 4px;
 }
 
-html[data-shell="signature"] [data-vxs-browser] :is([data-slot="tool"], [data-slot="add"], [data-slot="back"], [data-slot="loading"]) {
+html[data-shell="signature"]
+  [data-vxs-browser]
+  :is(
+    [data-slot="tool"],
+    [data-slot="add"],
+    [data-slot="back"],
+    [data-slot="loading"],
+    [data-slot="window"],
+    [data-slot="mode"]
+  ) {
   display: grid;
   place-items: center;
   width: 28px;
@@ -261,7 +276,9 @@ html[data-shell="signature"] [data-vxs-part="browser-controls"][data-line="contr
   box-shadow: inset 0 -2px 0 var(--vxs-control-line);
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-controls"] > :is([data-slot="tool"], [data-slot="back"], [data-slot="loading"]) {
+html[data-shell="signature"]
+  [data-vxs-part="browser-controls"]
+  > :is([data-slot="tool"], [data-slot="back"], [data-slot="loading"]) {
   color: var(--vxs-text-row);
 }
 
@@ -401,13 +418,33 @@ html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="share
   font-weight: 500;
   line-height: 14px;
   color: var(--vxs-text-2);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"]:hover:not(:disabled) {
+  background: var(--vxs-row-hover);
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"][aria-pressed="false"] {
+  color: var(--vxs-text);
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-address"] [data-slot="shared"] > [aria-hidden] {
+  box-sizing: border-box;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--vxs-running);
+}
+
+html[data-shell="signature"]
+  [data-vxs-part="browser-address"]
+  [data-slot="shared"][aria-pressed="false"]
+  > [aria-hidden] {
+  border: 1.25px solid var(--vxs-needs);
+  background: transparent;
 }
 
 html[data-shell="signature"] [data-vxs-part="browser-run"] {
@@ -428,7 +465,9 @@ html[data-shell="signature"] [data-vxs-part="browser-run"] [data-slot="said"] {
   white-space: nowrap;
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-run"] :is([data-slot="bordered"], [data-slot="plain"], [data-slot="primary"]) {
+html[data-shell="signature"]
+  [data-vxs-part="browser-run"]
+  :is([data-slot="bordered"], [data-slot="plain"], [data-slot="primary"]) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -611,7 +650,9 @@ html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers])
   transition: background-color var(--vxs-dur-select);
 }
 
-html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers]) [data-slot="play"]:not(:disabled):hover {
+html[data-shell="signature"]
+  :is([data-vxs-browser], [data-vxs-browser-servers])
+  [data-slot="play"]:not(:disabled):hover {
   background: #474747;
 }
 
@@ -692,7 +733,10 @@ html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="chevron
   transition: transform var(--vxs-dur-segment) var(--vxs-ease);
 }
 
-html[data-shell="signature"] [data-vxs-part="browser-steps"] [data-slot="toggle"][aria-expanded="true"] [data-slot="chevron"] {
+html[data-shell="signature"]
+  [data-vxs-part="browser-steps"]
+  [data-slot="toggle"][aria-expanded="true"]
+  [data-slot="chevron"] {
   transform: rotate(180deg);
 }
 
@@ -862,7 +906,8 @@ html[data-shell="signature"] [data-vxs-browser-film] {
   display: flex;
   flex-direction: column;
   background: rgba(22, 21, 25, 0.96);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--vxs-text);
   outline: none;
   animation: vxs-browser-in var(--vxs-dur-pop-in) var(--vxs-ease);
@@ -1007,13 +1052,17 @@ html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers])
   animation: vxs-browser-turn 900ms linear infinite;
 }
 
-html[data-shell="signature"][data-vector-animation-speed="off"] :is([data-vxs-browser], [data-vxs-browser-servers]) :is([data-slot="orbit"], [data-slot="spin"], [data-slot="loading"] svg),
+html[data-shell="signature"][data-vector-animation-speed="off"]
+  :is([data-vxs-browser], [data-vxs-browser-servers])
+  :is([data-slot="orbit"], [data-slot="spin"], [data-slot="loading"] svg),
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-browser-film] {
   animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-shell="signature"] :is([data-vxs-browser], [data-vxs-browser-servers]) :is([data-slot="orbit"], [data-slot="spin"], [data-slot="loading"] svg),
+  html[data-shell="signature"]
+    :is([data-vxs-browser], [data-vxs-browser-servers])
+    :is([data-slot="orbit"], [data-slot="spin"], [data-slot="loading"] svg),
   html[data-shell="signature"] [data-vxs-browser-film] {
     animation: none;
   }
@@ -1034,4 +1083,36 @@ html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-browse
     opacity: 0;
     transform: translateY(4px) scale(0.98);
   }
+}
+
+/* The globe's rows are addresses in mono elsewhere; here it is a sentence. */
+html[data-shell="signature"]
+  [data-vxs-transcript]
+  [data-component="tool-trigger"]
+  [data-slot="basic-tool-tool-info"]
+  .vxs-browser-said.vxs-browser-said {
+  font: var(--vxs-type-tool-detail);
+}
+
+/* A browser call opened in the chat: its picture, then what the page answered. */
+html[data-shell="signature"] [data-vxs-part="browser-call"] {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-call"] img {
+  width: min(320px, 100%);
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+}
+
+html[data-shell="signature"] [data-vxs-part="browser-call"] pre {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  font: 400 12px/18px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

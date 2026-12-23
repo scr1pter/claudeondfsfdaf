@@ -13,6 +13,7 @@ import { ComputerKeys } from "@vectordevai/core/computer/keys"
 import { Hands } from "@vectordevai/schema/hands"
 import { optional } from "@vectordevai/schema/schema"
 import identity from "../../native/computer-helper/identity.json" with { type: "json" }
+import { HELPER_FEATURES } from "./helper-features"
 import {
   blocklist,
   createDesktop,
@@ -223,6 +224,10 @@ const Control = Schema.Union([
     dx: optional(Schema.Finite),
     dy: optional(Schema.Finite),
   }),
+  /** The passed check is lost, as the Windows helper reports it after a lock, an administrator prompt or a new mouse. */
+  Schema.Struct({ type: Schema.Literal("input_setup_lost"), lost: optional(Schema.String) }),
+  /** The process can no longer vouch for its input: it refuses input for good and says that it needs a restart. */
+  Schema.Struct({ type: Schema.Literal("broken") }),
   Schema.Struct({ type: Schema.Literal("display_change") }),
   Schema.Struct({ type: Schema.Literal("focus"), windowId: Schema.String, node: optional(Schema.String) }),
   Schema.Struct({ type: Schema.Literal("lock"), locked: Schema.Boolean }),
@@ -327,12 +332,11 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
   const range = options.protocol ?? identity.protocol
   const deny = new Set(options.deny ?? [])
   const disabled = new Set(options.disabled ?? [])
-  // No helper supports locked use; Windows has no background mode and no clipboard ops (W2).
-  const unsupported = new Set<Computer.HelperFeature>(
-    platform === "windows" ? ["locked", "background", "clipboard"] : ["locked"],
-  )
+  // Exactly what the real helper of this platform declares. Neither supports locked use; Windows has no background mode
+  // and no clipboard ops (W2).
+  const supported = new Set<Computer.HelperFeature>(HELPER_FEATURES[platform])
   const features: Record<Computer.HelperFeature, boolean> = Object.fromEntries(
-    Computer.HelperFeature.literals.map((feature) => [feature, !unsupported.has(feature) && !disabled.has(feature)]),
+    Computer.HelperFeature.literals.map((feature) => [feature, supported.has(feature) && !disabled.has(feature)]),
   ) as Record<Computer.HelperFeature, boolean>
   const log: LogEntry[] = []
   const held = new Set<string>()
@@ -435,6 +439,8 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
     captures: number
     sessions: number
     closed: boolean
+    broken?: boolean
+    inputLost?: string
   } = { locked: false, secureInput: false, received: 0, captures: 0, sessions: 0, closed: false }
 
   // Details never overwrite the entry's own time and kind.
@@ -467,6 +473,8 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
     const request = { id, args: decoded.value as unknown as Args }
     record("request", { id, op })
     if (op === "hello" && options.hangHello) return
+    if (state.broken && (op === "session.begin" || (op.startsWith("input.") && op !== "input.releaseAll")))
+      return fail(id, "unavailable", "This helper cannot recover.", true)
     if (IMMEDIATE.has(op as Computer.HelperOpName)) {
       answer(request, run(request))
       if (op === "shutdown") return exit(0, "shutdown")
@@ -531,8 +539,8 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
     if (outcome.image) write(outcome.image)
   }
 
-  function fail(id: number, code: Computer.ComputerErrorCode, error: string) {
-    const failure = { id, ok: false, code, error }
+  function fail(id: number, code: Computer.ComputerErrorCode, error: string, restart = false) {
+    const failure = { id, ok: false, code, error, ...(restart ? { restart: true } : {}) }
     if (!Schema.is(Computer.HelperFailure)(failure))
       throw new Error(`The fake helper built an invalid failure: ${code}`)
     record("response", { id, ok: false, code })
@@ -1280,7 +1288,8 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
         return ok(permissions())
       case "input.setup":
         if (platform !== "windows") return refuse("unsupported_action", "Input setup is Windows only")
-        if (args.action !== "status") {
+        if (args.action !== "status" && state.inputLost !== "listener_lost") {
+          state.inputLost = undefined
           if (state.session) state.session = { ...state.session, paused: true }
           releaseAll("input_setup")
           abortCurrent("paused", "Paused for synthetic input setup", "input_setup", true)
@@ -1290,7 +1299,11 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
             keyboard: false,
           }
         }
-        return ok(inputSetup)
+        // Named only when asked, as the Windows helper does; a broken listener stays broken until a fresh process.
+        return ok({
+          ...inputSetup,
+          ...("detail" in args && args.detail && state.inputLost ? { lost: state.inputLost } : {}),
+        })
       case "permissions.request":
       case "permissions.reset":
         // Windows has no grant to prompt for or reset (W2).
@@ -1997,11 +2010,19 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
         record("synthetic_input_setup", { mouse: value.mouse, keyboard: value.keyboard, healthy: value.healthy })
         return true
       }
+      if (value.type === "input_setup_lost") {
+        if (platform !== "windows") return false
+        inputSetup = { state: "unavailable", mouse: false, keyboard: false }
+        state.inputLost = value.lost ?? "locked_or_prompt"
+        record("input_setup_lost", {})
+        return true
+      }
       if (value.type === "user_input" && value.tagged) return true
       // The user's own key stays out of the log, as it stays out of `user_input` events (2.10).
       record("control", {
         message: value.type === "user_input" && value.key !== undefined ? { ...value, key: "redacted" } : value,
       })
+      if (value.type === "broken") state.broken = true
       if (value.type === "display_change") {
         desktop.displayChange()
         emit({ event: "display_change" })

@@ -92,8 +92,8 @@ const states: BoardStates = {
     // The strip lists panes in the order they were opened, and the board has a Browser chip before Artifacts.
     actions: [
       ...openPane("Browser"),
-      // The Browser pane has tabs of its own and hides the strip.
-      { do: "wait", selector: '#review-panel:not([inert]) [data-vxs-part="panel-body"][data-pane="preview"]' },
+      // The Browser pane draws its own rows in the strip's place, so the strip is back only with Artifacts.
+      { do: "wait", selector: "#review-panel:not([inert]) [data-vxs-browser]" },
       ...openPane("Artifacts"),
       { do: "wait", selector: PANE },
     ],

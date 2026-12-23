@@ -330,7 +330,12 @@ html[data-shell="signature"] [data-vxs-part="chat-resize"]::after {
   transition: background-color 120ms;
 }
 
+html[data-shell="signature"] [data-vxs-part="chat-resize"]:focus-visible {
+  outline: none;
+}
+
 html[data-shell="signature"] [data-vxs-part="chat-resize"]:hover::after,
+html[data-shell="signature"] [data-vxs-part="chat-resize"]:focus-visible::after,
 html[data-shell="signature"] [data-vxs-part="chat-resize"]:active::after {
   background-color: rgba(182, 159, 247, 0.6);
 }

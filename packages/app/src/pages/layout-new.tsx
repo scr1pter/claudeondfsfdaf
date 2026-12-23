@@ -1049,17 +1049,38 @@ export default function NewLayout(props: ParentProps) {
     if (!sessionID) return ""
     return serverSync().session.get(sessionID)?.directory ?? ""
   }
+  // An isolated agent's own session, opened by a link without its scope (the Signature sidebar's rows): the desktop
+  // wrote the task and the repository it works for into the session.
+  const routeAgentScope = () => {
+    if (!signature() || new URLSearchParams(location.search).has("parentSession")) return
+    const sessionID = sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(location.pathname)?.[1]))
+    const scope = sessionID ? serverSync().session.get(sessionID)?.metadata?.vector : undefined
+    if (!scope || typeof scope !== "object" || !("kind" in scope) || scope.kind !== "parallel-agent") return
+    if (!("sourcePath" in scope) || !("parentSessionId" in scope)) return
+    if (typeof scope.sourcePath !== "string" || typeof scope.parentSessionId !== "string") return
+    return { project: scope.sourcePath, parentSession: scope.parentSessionId }
+  }
+  // Its task may not be loaded yet, and the scope counts only once it is.
+  createEffect(() => {
+    const parent = routeAgentScope()?.parentSession
+    if (!parent || serverSync().session.get(parent)) return
+    void serverSync()
+      .session.lineage.resolve(parent)
+      .catch(() => undefined)
+  })
   const routeContextSessionID = () => {
-    const id = sessionIDFromRouteValue(new URLSearchParams(location.search).get("parentSession"))
+    const id = sessionIDFromRouteValue(
+      new URLSearchParams(location.search).get("parentSession") ?? routeAgentScope()?.parentSession,
+    )
     if (!id || !serverSync().session.get(id)) return ""
     return id
   }
   const routeContextProjectPath = () => {
-    const path = new URLSearchParams(location.search).get("project") ?? ""
+    const path = new URLSearchParams(location.search).get("project") ?? routeAgentScope()?.project ?? ""
     const sessionID = routeContextSessionID()
     return validatedRouteProjectPath(
       path,
-      new URLSearchParams(location.search).has("parentSession"),
+      new URLSearchParams(location.search).has("parentSession") || routeAgentScope() !== undefined,
       sessionID ? serverSync().session.get(sessionID)?.directory : undefined,
       layout.projects.list().map((project) => project.worktree),
     )
@@ -1081,7 +1102,8 @@ export default function NewLayout(props: ParentProps) {
     if (!draftID) return ""
     const draft = tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
     if (!draft || draft.type !== "draft") return ""
-    return draft.worktree || draft.directory
+    // The worktree can be "create" (one that is made with the first message) or "main": no folder, so the draft's own.
+    return draft.worktree && isUsableProjectPath(draft.worktree) ? draft.worktree : draft.directory
   }
   const activeTaskSessionID = () => routeContextSessionID() || currentSessionID() || undefined
   const coveredSessionID = () =>
@@ -1089,6 +1111,31 @@ export default function NewLayout(props: ParentProps) {
       ? sessionIDFromRouteValue(decodeRouteSegment(/\/session\/([^/?#]+)/.exec(fullscreenReturnPath())?.[1])) || undefined
       : undefined
   const coveredDirectory = () => (coveredSessionID() && serverSync().session.get(coveredSessionID()!)?.directory) || ""
+  // The repository of the task that is open or covered, and nothing else: unlike activeProjectPath it never takes the
+  // recent one instead, because Settings binds and changes what it names. Undefined when it is not known.
+  const taskRepository = () => {
+    const draftID = activeDraftID()
+    const draft = draftID && tabs.store.find((tab) => tab.type === "draft" && tab.draftID === draftID)
+    const directory = [
+      routeContextProjectPath(),
+      parallelRecords().find((record) => record.id === parallelWorkspaceIDFromPath(location.pathname))?.sourcePath,
+      routeProjectPath(),
+      routeSessionDirectory(),
+      // Not its worktree: that can be "create", for one that is made with the first message.
+      draft && draft.type === "draft" ? draft.directory : undefined,
+      coveredDirectory(),
+    ].find((path): path is string => isUsableProjectPath(path))
+    if (!directory) return undefined
+    const record = parallelRecords().find((record) => record.isolatedPath === directory)
+    if (record) return record.sourcePath
+    const project = layout.projects.list().find((project) => project.sandboxes?.includes(directory))
+    if (project) return project.worktree
+    return isInternalProjectPath(directory) ? undefined : directory
+  }
+  const taskOpen = () =>
+    Boolean(
+      activeTaskSessionID() || activeDraftID() || coveredSessionID() || parallelWorkspaceIDFromPath(location.pathname),
+    )
   const recentProjectPath = () => layout.projects.list().find((project) => project.worktree)?.worktree ?? ""
   const projectPathCandidates = () => [
     ...new Set(
@@ -1363,10 +1410,20 @@ export default function NewLayout(props: ParentProps) {
     if (surfaces.review.open()) return parallelSelectedID()
     return undefined
   })
+  let openAgentWorkspace = ""
   createEffect(() => {
     const record = activeAgentWorkspace()
-    if (!record) return
-    if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) return
+    if (!record) {
+      openAgentWorkspace = ""
+      return
+    }
+    if (record.mergeState === "none" && !["merged", "discarded"].includes(record.status)) {
+      openAgentWorkspace = record.id
+      return
+    }
+    // Opened from the sidebar or Search after its work was merged, its conversation is there to read.
+    if (routeAgentScope() && openAgentWorkspace !== record.id) return
+    openAgentWorkspace = ""
     // Over a place the sheet closes and the place stays.
     if (onPlace()) return surfaces.review.hide()
     void openMainAgent()
@@ -2071,6 +2128,7 @@ export default function NewLayout(props: ParentProps) {
     void loadParallelWorkspaces(scope)
   })
 
+  let launcherAfterNavigation = false
   const openParallelWorkspaces = () => {
     const target = fullscreenReturnPath()
     const targetIsTask = /\/session\/[^/?#]+/.test(target)
@@ -2094,11 +2152,14 @@ export default function NewLayout(props: ParentProps) {
     setParallelOpen(false)
     setParallelLaunchMode("agent")
     setParallelCompareRuntimes(false)
-    surfaces.launcher.show()
+    const leaves = !taskConversationRoute() && !onPlace() && targetIsTask
+    // A change of page closes the launcher, so from an agent's own view it opens once the task is there.
+    launcherAfterNavigation = signature() && leaves
+    if (!launcherAfterNavigation) surfaces.launcher.show()
     surfaces.runs.hide()
     surfaces.review.hide()
     const scope = activeWorkspaceScope()
-    if (!taskConversationRoute() && !onPlace() && targetIsTask) navigate(target)
+    if (leaves) navigate(target)
     void loadParallelWorkspaces(scope)
   }
 
@@ -3637,8 +3698,13 @@ export default function NewLayout(props: ParentProps) {
         dialog.show(() => (
           <x.DialogSettings
             section={isSettingsTab(tab) ? tab : undefined}
-            repositoryPath={activeWorkspaceScope().sourcePath}
-            sessionDirectory={options?.sessionDirectory === false ? undefined : activeSessionDirectory()}
+            // Over the Settings place the address names no session; the one it covers is still the one these pages act on.
+            repositoryPath={onPlace() ? taskRepository() : activeWorkspaceScope().sourcePath}
+            sessionDirectory={
+              options?.sessionDirectory === false
+                ? undefined
+                : activeSessionDirectory() || coveredDirectory() || undefined
+            }
           />
         ))
       })
@@ -3701,6 +3767,7 @@ export default function NewLayout(props: ParentProps) {
       return
     }
     if (cloudRoute()) {
+      launcherAfterNavigation = false
       setBrowserAgentOpen(false)
       setParallelOpen(false)
       surfaces.launcher.hide()
@@ -3709,6 +3776,10 @@ export default function NewLayout(props: ParentProps) {
     setBrowserAgentOpen(false)
     setParallelOpen(false)
     surfaces.launcher.hide()
+    if (launcherAfterNavigation) {
+      launcherAfterNavigation = false
+      if (taskRoute()) setTimeout(() => surfaces.launcher.show())
+    }
     if (taskRoute()) return
     setToolsOpen(false)
     setSidePanelOpen(false)
@@ -3764,7 +3835,7 @@ export default function NewLayout(props: ParentProps) {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
       // Chat search only exists on task routes; elsewhere pages own mod+f. So does
       // a find scope (the Changes reader), whose diff has its own find bar, and an open file.
-      if (!taskRoute() || findCovered() || fileFindShown()) return
+      if (!taskRoute() || findCovered(event) || fileFindShown()) return
       if (
         [document.activeElement, event.target].some(
           (node) => node instanceof Element && node.closest("[data-find-scope]"),
@@ -4381,7 +4452,8 @@ export default function NewLayout(props: ParentProps) {
     },
     conversations: { list: teamConversations, refresh: refreshTeamConversations },
     review: reviewCallbacks,
-    repository: () => activeWorkspaceScope().sourcePath || undefined,
+    repository: taskRepository,
+    taskOpen,
     lastRepository: () => server.projects.last(),
     sessionDirectory: () => activeSessionDirectory() || coveredDirectory() || undefined,
     gettingStarted: { steps: onboardingSteps, done: onboardingDoneCount, dismiss: closeOnboarding },

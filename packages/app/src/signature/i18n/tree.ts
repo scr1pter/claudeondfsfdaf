@@ -29,6 +29,7 @@ export const tree = {
   "vxs.tree.state.archived": "Archived",
   "vxs.tree.row.unread": "unread",
   "vxs.tree.row.archive": "Archive {{title}}",
+  "vxs.tree.row.unarchive": "Unarchive {{title}}",
   "vxs.tree.row.wants": "Wants to run {{command}}",
   "vxs.tree.row.permission": "Waits for your permission",
   "vxs.tree.row.question": "Has a question for you",
@@ -38,6 +39,7 @@ export const tree = {
   "vxs.tree.bucket.week": "This week",
   "vxs.tree.bucket.older": "Older",
 
+  "vxs.tree.add.workspace": "New workspace…",
   "vxs.tree.add.open": "Open a folder…",
   "vxs.tree.add.clone": "Clone from GitHub…",
   "vxs.tree.add.cloneUnavailable": "Cloning runs on this computer, so it needs the Vector desktop app.",
@@ -64,6 +66,7 @@ export const tree = {
   "vxs.tree.view.density.default": "Default",
   "vxs.tree.view.density.comfortable": "Comfortable",
   "vxs.tree.view.archived": "Show archived",
+  "vxs.tree.view.archivedFailed": "Could not read the archived sessions. Try again.",
   "vxs.tree.view.read": "Mark all read",
   "vxs.tree.view.legend": "Status legend",
   "vxs.tree.view.legend.heading": "What the marks mean",
@@ -91,6 +94,8 @@ export const tree = {
   "vxs.tree.row.markRead": "Mark as read",
   "vxs.tree.row.copy": "Copy session link",
   "vxs.tree.row.archiveItem": "Archive",
+  "vxs.tree.row.unarchiveItem": "Unarchive session",
+  "vxs.tree.row.unarchiveFailed": "Could not unarchive this session. Try again.",
 
   "vxs.tree.edit.title": "Edit repository",
   "vxs.tree.edit.close": "Close Edit repository",

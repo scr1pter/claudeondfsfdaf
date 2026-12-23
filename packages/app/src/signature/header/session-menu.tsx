@@ -1,5 +1,6 @@
 // The session "…" menu on header row 2 (BLEND 4.2 item 3): today's Share, Rename and Delete plus Pin, Copy link,
-// Open in, Transcript view and Archive. Every row calls the shared actions (components/session/session-actions.ts).
+// Open in, Transcript view and Archive, or Unarchive while it is archived, and Review & merge in an isolated agent's
+// own session. Every row calls the shared actions (components/session/session-actions.ts).
 import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
 import {
   VxsMenu,
@@ -13,20 +14,34 @@ import {
   VxsMenuSubTrigger,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { For, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { useOpenIn } from "@/components/session/session-header"
 import type { useSessionActions } from "@/components/session/session-actions"
 import { useLanguage } from "@/context/language"
 import { useSDK } from "@/context/sdk"
+import { useSync } from "@/context/sync"
+import { useFrameContext } from "../frame/frame-context"
 
 export function SessionMenu(props: { sessionID: string; actions: ReturnType<typeof useSessionActions> }) {
   const language = useLanguage()
   const sdk = useSDK()
+  const sync = useSync()
+  const [open, setOpen] = createSignal(false)
+  // Kept while the menu is open, as in the sidebar's row menu: another window can change it meanwhile.
+  const archived = createMemo<boolean>((last) =>
+    open() && last !== undefined ? last : !!sync().session.get(props.sessionID)?.time.archived,
+  )
   const openIn = useOpenIn(() => sdk().directory)
+  const frame = useFrameContext()
+  // The isolated agent this session belongs to, until its work is merged or discarded.
+  const workspace = () =>
+    frame.bridge
+      .parallelRecords()
+      .find((record) => record.agentSessionId === props.sessionID && record.mergeState === "none")
   const view = () => props.actions.transcriptView()
 
   return (
-    <VxsMenu placement="bottom-end" gutter={4}>
+    <VxsMenu placement="bottom-end" gutter={4} open={open()} onOpenChange={setOpen}>
       <VxsMenuTrigger
         as={VxsIconButton}
         name="outline-dots"
@@ -35,6 +50,16 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
         data-vxs-part="session-menu-trigger"
       />
       <VxsMenuContent width={220} label={language.t("vxs.header.menu.label")} data-vxs-header-surface>
+        <Show when={workspace()}>
+          {(record) => (
+            <>
+              <VxsMenuItem aria-haspopup="dialog" onSelect={() => frame.bridge.open.review(record().id)}>
+                {language.t("vxs.header.menu.review")}
+              </VxsMenuItem>
+              <VxsMenuSeparator />
+            </>
+          )}
+        </Show>
         <VxsMenuItem onSelect={() => void props.actions.share(props.sessionID)}>
           {language.t("vxs.header.menu.share")}
         </VxsMenuItem>
@@ -90,8 +115,10 @@ export function SessionMenu(props: { sessionID: string; actions: ReturnType<type
           </VxsMenuSubContent>
         </VxsMenuSub>
         <VxsMenuSeparator />
-        <VxsMenuItem onSelect={() => void props.actions.archive(props.sessionID)}>
-          {language.t("vxs.header.menu.archive")}
+        <VxsMenuItem
+          onSelect={() => void (archived() ? props.actions.unarchive(props.sessionID) : props.actions.archive(props.sessionID))}
+        >
+          {language.t(archived() ? "vxs.tree.row.unarchiveItem" : "vxs.header.menu.archive")}
         </VxsMenuItem>
         <VxsMenuItem danger onSelect={() => props.actions.remove(props.sessionID)}>
           {language.t("vxs.header.menu.delete")}

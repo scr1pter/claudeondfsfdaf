@@ -307,8 +307,9 @@ export const SortableProject = (props: {
     dirs().some((directory) => {
       return Object.keys(serverSync().session.data.session_status).some((id) => {
         const session = serverSync().session.get(id)
-        // A helper (a Vectorscope review, autocomplete) is in no list here, so it would spin with nothing to open.
-        if (session?.directory !== directory || isInternalSession(session)) return false
+        // A helper (a Vectorscope review, autocomplete) and an archived session are in no list here, so they would spin
+        // with nothing to open.
+        if (session?.directory !== directory || isInternalSession(session) || session.time.archived) return false
         return serverSync().session.data.session_working(id)
       })
     }),

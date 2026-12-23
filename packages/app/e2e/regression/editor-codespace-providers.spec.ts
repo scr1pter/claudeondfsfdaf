@@ -10,6 +10,8 @@ test("Editor opens a project file beside the active Vector Agent", async ({ page
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.stack ?? error.message))
 
+  // The disk: what the editor saves is what it reads back.
+  const files = new Map([["README.md", "# Vector Editor\n"]])
   await mockVectorServer(page, {
     directory,
     project: { id: "project-editor-provider", worktree: directory, vcs: "git", name: "Editor Provider" },
@@ -52,7 +54,13 @@ test("Editor opens a project file beside the active Vector Agent", async ({ page
               ignored: false,
             },
           ],
-    fileContent: (path) => ({ type: "text", content: path === "README.md" ? "# Vector Editor\n" : "" }),
+    fileContent: (path) => ({ type: "text", content: files.get(path) ?? "" }),
+  })
+  await page.route(/\/file\/write(?:\?|$)/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const saved: { path: string; content: string } = route.request().postDataJSON()
+    files.set(saved.path, saved.content)
+    await route.fulfill({ json: true, headers: { "access-control-allow-origin": "*" } })
   })
   await page.route("**/lsp/**", (route) =>
     route.fulfill({
@@ -118,6 +126,7 @@ test("Editor opens a project file beside the active Vector Agent", async ({ page
   expect(helper.created).toMatchObject({ internal: "codespace.edit", parentID: sessionID })
   expect(helper.prompted?.tools).toEqual({ "*": false })
   await expect(editor.locator(".monaco-editor .view-lines")).toContainText("Updated Vector Editor")
+  await expect.poll(() => files.get("README.md")).toBe("# Updated Vector Editor\n")
 
   expect(errors).toEqual([])
 })
