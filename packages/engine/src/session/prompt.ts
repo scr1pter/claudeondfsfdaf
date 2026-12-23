@@ -88,6 +88,7 @@ import { eq } from "drizzle-orm"
 import { SessionTable } from "@vectordevai/core/session/sql"
 import { SessionReminders } from "./reminders"
 import { Plan } from "@vectordevai/core/session/plan"
+import { PlanHold } from "@vectordevai/core/session/plan-hold"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import { PlanFile } from "./plan-file"
 import { PlanGuard } from "./plan-guard"
@@ -866,6 +867,13 @@ const layer = Layer.effect(
         return undefined
       const stored = yield* sessions.messages({ sessionID: session.id }).pipe(Effect.orDie)
       return PlanSummary.marked(stored) ? ("plan" as const) : undefined
+    })
+
+    // Whether the person is planning in this conversation, whatever agent Vector's own message after theirs names.
+    const plans = Effect.fnUntraced(function* (session: Session.Info, visible?: readonly SessionV1.WithParts[]) {
+      if ((yield* planningOf(session, "plan", visible)) !== "plan") return false
+      // A compaction can fold the person's words out of view.
+      return Plan.planning(yield* sessions.messages({ sessionID: session.id }).pipe(Effect.orDie))
     })
 
     const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* (input: {
@@ -1928,7 +1936,9 @@ const layer = Layer.effect(
           ),
         )
         const refused = decided.find((result) => !result.decision.allowed)
-        if (refused && !refused.decision.allowed) {
+        // A change to a plan and its discard call no model, so no route has to be allowed for them.
+        const records = PlanMessage.records(PlanMessage.opOf(input.parts), input.noReply)
+        if (refused && !refused.decision.allowed && !records) {
           const message = ZdrCopy.message(refused.decision.refusal, yield* zdrContext(provider, refused.item))
           yield* events.publish(Session.Event.Error, {
             sessionID: input.sessionID,
@@ -1936,7 +1946,7 @@ const layer = Layer.effect(
           })
           return yield* new ZdrState.Refused({ code: refused.decision.refusal, message })
         }
-        yield* stick(input.sessionID)
+        if (!refused) yield* stick(input.sessionID)
       }
       // Past every refusal; reading the parts may still wait, on a file part's permission request.
       if (options?.accepted) yield* options.accepted
@@ -2498,6 +2508,12 @@ const layer = Layer.effect(
       InstanceType<typeof NamedError.Unknown>
     > {
       const root = !session.parentID && !session.internal
+      // The plan agent without its marker would be the unguarded one, so what cannot be read is not guessed at.
+      if (root && input.agent === "plan" && PlanMessage.unreadable(input.parts))
+        return yield* refusePlan(
+          session.id,
+          "Vector could not read what this message does to the plan. Update the app you sent it from. Nothing was sent.",
+        )
       const sent = root ? PlanMessage.opOf(input.parts) : undefined
       // The owner's own words to the build agent may be the go-ahead for a plan that waits for one.
       const mayStart =
@@ -2524,6 +2540,17 @@ const layer = Layer.effect(
           return yield* refusePlan(session.id, "This message would replace part of the plan. Nothing was sent.")
       }
       if (!sent && !mayStart) {
+        // Vector's own notes remember the agent that started their work. While the person plans, they go to the plan
+        // agent instead, which cannot change anything, and so does one that would start a turn while a plan waits to be
+        // approved. One that joins a turn the person themselves started on another agent leaves that turn as it is.
+        if (
+          root &&
+          input.agent !== "plan" &&
+          !Plan.spoken(input.parts) &&
+          ((yield* plans(session)) ||
+            (PlanHold.waits(session.metadata) && (yield* status.get(session.id)).type === "idle"))
+        )
+          return { input: { ...input, agent: "plan", parts: PlanMessage.mark(input.parts, undefined) } }
         if (!PlanMessage.carries(input.parts)) return { input }
         return { input: { ...input, parts: PlanMessage.mark(input.parts, undefined) } }
       }
@@ -2855,6 +2882,8 @@ const layer = Layer.effect(
       // closing step with thinking off and the call required.
       let closing: "due" | "done" | undefined
       let step = 0
+      // The latest user message whose agent was checked against what the person is doing.
+      let followed: MessageID | undefined
       // Every message this run writes sorts after this ID, which is how the judge finds the requests the run answered.
       const since = MessageID.ascending()
       // The user messages this run answered and the size of the request each was in, for the learner once it is over.
@@ -2900,6 +2929,23 @@ const layer = Layer.effect(
         const { user: lastUser, assistant: lastAssistant, finished: lastFinished, tasks } = MessageV2.latest(msgs)
 
         if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
+        // A message Vector saved itself (a judge's findings, a summary's follow-up) names the agent whose work it is
+        // about. When the person asked for a plan in the meantime, it is answered by the plan agent, and stays so.
+        if (followed !== lastUser.id) {
+          followed = lastUser.id
+          const written = msgs.find((message) => message.info.id === lastUser.id)
+          if (
+            lastUser.agent !== "plan" &&
+            !session.parentID &&
+            !session.internal &&
+            written &&
+            !Plan.spoken(written.parts) &&
+            (yield* plans(yield* sessions.get(sessionID).pipe(Effect.orDie), msgs))
+          ) {
+            lastUser.agent = "plan"
+            yield* sessions.updateMessage(lastUser)
+          }
+        }
         // The durable internal identity remains restrictive when a compaction
         // window loses the original metadata. No summary or provider request may
         // replace the exact base instructions supplied by the owning service.
@@ -3078,12 +3124,7 @@ const layer = Layer.effect(
         const live = yield* sessions.get(sessionID).pipe(Effect.orDie)
         // An app's own quick-lane message is sized as a build request, so it runs on the build agent once it is work.
         // One sent while planning ("thanks") stays with the plan agent, which cannot change anything.
-        const planner =
-          lastUser.agent === "quick" &&
-          msgs.findLast(
-            (message) => message.info.role === "user" && message.info.agent !== "quick" && Plan.spoken(message.parts),
-          )?.info.agent === "plan" &&
-          (yield* planningOf(live, "plan", msgs)) !== undefined
+        const planner = lastUser.agent === "quick" && (yield* plans(live, msgs))
         const agentName = onBuild(lastUser) ? (planner ? "plan" : "build") : lastUser.agent
         const planning = yield* planningOf(live, agentName, msgs)
         const task = tasks.pop()
@@ -4945,6 +4986,12 @@ const layer = Layer.effect(
         return yield* Effect.fail(error)
       }
       const messageID = input.messageID ?? MessageID.ascending()
+      const isSubtask = (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
+      const userAgent = isSubtask ? (input.agent ?? (yield* agents.defaultInfo()).name) : agent.name
+      const requested = input.plan === true && !currentSession.parentID && !currentSession.internal
+      // Before any snippet runs: a command sent in Plan mode must not leave it by running on another agent.
+      if (requested && (agent.name !== "plan" || userAgent !== "plan"))
+        return yield* refusePlan(input.sessionID, "This command runs on another agent. Leave Plan mode to use it.")
 
       const prepared = prepareCommandTemplate(
         yield* Effect.promise(async () => cmd.template),
@@ -4954,10 +5001,6 @@ const layer = Layer.effect(
       // A command from the user's own config (global, or a project they trusted) runs its snippets when they invoke
       // it, without a prompt; only an explicit deny stops one. Snippets from an MCP prompt or a skill came from
       // elsewhere and are asked for like any other shell command.
-      const isSubtask = (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
-      const userAgent = isSubtask ? (input.agent ?? (yield* agents.defaultInfo()).name) : agent.name
-      const requested =
-        input.plan === true && userAgent === "plan" && !currentSession.parentID && !currentSession.internal
       const planning = requested ? "plan" : yield* planningOf(currentSession, userAgent)
       const instance = yield* InstanceState.context
       const changes = planning
@@ -4993,6 +5036,7 @@ const layer = Layer.effect(
                   agent: agent.name,
                   abort: controller.signal,
                   messages: [],
+                  ...(planning ? { extra: { [PlanGuard.EXTRA]: true } } : {}),
                   metadata: () => Effect.void,
                   ask: (request) =>
                     permission
@@ -5795,7 +5839,7 @@ export const CommandInput = Schema.Struct({
   codeReview: Schema.optional(Schema.Boolean),
   plan: Schema.optional(Schema.Boolean).annotate({
     description:
-      "Sent in Plan mode of the Plan pane: the command asks for a plan. Ignored unless it runs on the plan agent.",
+      "Sent in Plan mode of the Plan pane: the command asks for a plan. Refused when it runs on another agent.",
   }),
   // Inlined (no identifier annotation) to keep the original SDK output — the
   // PromptInput call site below references FilePartInput by ref via the

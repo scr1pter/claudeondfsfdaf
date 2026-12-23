@@ -26,7 +26,7 @@ const OWNER_ONLY = {
 
 /** The agent a marked message runs on, whichever its sender named: planning never runs on an agent that can edit. */
 export function agentOf(op: SessionPlan.Op | undefined) {
-  if (op?.op === "request") return "plan"
+  if (op?.op === "request" || op?.op === "edit" || op?.op === "discard") return "plan"
   if (op?.op === "approve" || op?.op === "continue" || op?.op === "typed") return "build"
   return undefined
 }
@@ -46,6 +46,20 @@ export function opOf(parts: readonly Input[]) {
     )
     .at(0)
   return op?.op === "typed" ? undefined : op
+}
+
+/** Whether a sender's marker says nothing it could mean: one that cannot be read, or one only Vector itself sets. */
+export function unreadable(parts: readonly Input[]) {
+  return parts.some((part) => {
+    if (part.type !== "text" || !has(part.metadata)) return false
+    const op = SessionPlan.decodeOp(part.metadata[SessionPlan.KEY])
+    return Option.isNone(op) || op.value.op === "typed"
+  })
+}
+
+/** Whether a message only records something about the plan. It starts no turn, so it reaches no model. */
+export function records(op: SessionPlan.Op | undefined, noReply: boolean | undefined) {
+  return noReply === true && (op?.op === "edit" || op?.op === "discard")
 }
 
 /** Why this marked message may not be saved, or undefined when it may. */
