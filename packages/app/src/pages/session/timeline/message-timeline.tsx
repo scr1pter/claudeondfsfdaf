@@ -199,6 +199,8 @@ export function MessageTimeline(props: {
   shouldAnchorBottom: () => boolean
   centered: boolean
   setContentRef: (el: HTMLDivElement) => void
+  /** The session has messages before the ones that are loaded. */
+  older: boolean
   userMessages: UserMessage[]
   anchor: (id: string) => string
   setRevealMessage?: (fn: (id: string) => void) => void
@@ -284,8 +286,14 @@ export function MessageTimeline(props: {
     settings.general.newLayoutDesigns() ? !!sessionID() : !!(titleValue() || parentID()),
   )
   // The sticky title row's height plus the gap under it; the virtual rows start below it. Signature draws a
-  // 32 px row with no gap (SESSION 8.2), so the row, the scroll margin and the sticky stop change together.
-  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT : 64) : 0)
+  // 32 px row, and its list starts 7 px higher (signature.css), so the row, the scroll margin and the sticky stop
+  // change together.
+  const headerOffset = () => (showHeader() ? (vxs() ? SIGNATURE_ROW2_HEIGHT - 7 : 64) : 0)
+  // The room under the last row: 28 px on the boards.
+  const endSpace = () => (vxs() ? 28 : 64)
+  // The session opened with older messages still to load. It stays true once they are there, or could not be read, so a
+  // short conversation never moves (signature.css, data-vxs-older).
+  const startedShort = createMemo<boolean>((before) => before || props.older, false)
   const reviews = createSessionReviews({
     sessionID,
     enabled: vxs,
@@ -416,7 +424,9 @@ export function MessageTimeline(props: {
       return headerOffset()
     },
     overscan: 50,
-    paddingEnd: 64,
+    get paddingEnd() {
+      return endSpace()
+    },
     rangeExtractor: (range) => {
       const id = activeMessageID()
       const active = id ? (messageLastRowIndex().get(id) ?? -1) : -1
@@ -1218,6 +1228,7 @@ export function MessageTimeline(props: {
       <div
         class="relative w-full h-full min-w-0"
         data-vxs-transcript={vxs() ? "" : undefined}
+        data-vxs-older={vxs() && startedShort() ? "" : undefined}
         style={vxs() ? { "--vxs-column": vxsColumn, "--vector-chat-width-px": vxsColumn } : undefined}
       >
         <div
@@ -1519,8 +1530,11 @@ export function MessageTimeline(props: {
               <div
                 data-timeline-row="bottom-spacer"
                 aria-hidden="true"
-                class="h-[64px] absolute top-0 left-0 w-full"
-                style={{ transform: `translateY(${virtualizer.getTotalSize() - 64}px)` }}
+                class="absolute top-0 left-0 w-full"
+                style={{
+                  height: `${endSpace()}px`,
+                  transform: `translateY(${virtualizer.getTotalSize() - endSpace()}px)`,
+                }}
               />
             </Show>
           </div>

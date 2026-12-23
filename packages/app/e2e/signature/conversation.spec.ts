@@ -1,5 +1,6 @@
 // The conversation's parts (FRAME 6.3 to 6.7; the Chat and SessionTools boards): a running call, the edited-files
-// cards, the Vectorscope review and its re-check, and the searches' children. With the flag off none of it is drawn.
+// cards, the Vectorscope review and its re-check, the searches' children, and a short last answer that stands still
+// while older messages load. With the flag off none of it is drawn.
 // Run: bunx playwright test e2e/signature/conversation.spec.ts (CI only).
 import { expect, test, type Page } from "@playwright/test"
 import { installScenario, minutes, WARN_ID, type Scenario } from "../tools/signature-scenarios/base"
@@ -176,4 +177,124 @@ test("the flag off draws none of it and never asks for reviews", async ({ page }
   await expect(page.getByText("Findings now carry an evidence state")).toBeVisible()
   await expect(page.locator('[data-component^="vxs-review"], [data-component="vxs-edited-card"]')).toHaveCount(0)
   expect(asked).toEqual([])
+})
+
+test.describe("a short last answer", () => {
+  const user = (index: number) => `msg_1${String(index).padStart(3, "0")}_user`
+  const turn = (index: number, answer: string): Item[] => [
+    {
+      info: { id: user(index), sessionID: WARN_ID, role: "user", time: { created: minutes(200 - index) } },
+      parts: [
+        { id: `prt_${index}_u`, sessionID: WARN_ID, messageID: user(index), type: "text", text: `Question ${index}` },
+      ],
+    },
+    {
+      info: {
+        id: `msg_1${String(index).padStart(3, "0")}_v`,
+        sessionID: WARN_ID,
+        role: "assistant",
+        parentID: user(index),
+        time: { created: minutes(200 - index) + 1, completed: minutes(200 - index) + 2 },
+      },
+      parts: [
+        {
+          id: `prt_${index}_v`,
+          sessionID: WARN_ID,
+          messageID: `msg_1${String(index).padStart(3, "0")}_v`,
+          type: "text",
+          text: answer,
+        },
+      ],
+    },
+  ]
+  /** The last turn first, 40 more behind it. `hold` keeps the older page back; `fail` refuses it. */
+  function paged(input: { older: boolean; hold?: Promise<void>; fail?: boolean }) {
+    const setup = conversation({ header: true })
+    const base = setup.mock.pageMessages(WARN_ID, 100) as { items: Item[] }
+    const agent = base.items.find((item) => item.info.role === "assistant")!.info
+    const asker = base.items.find((item) => item.info.role === "user")!.info
+    const fill = (items: Item[]) =>
+      items.map((item) => ({
+        ...item,
+        info: { ...(item.info.role === "user" ? { ...asker, summary: undefined } : agent), ...item.info },
+      }))
+    return {
+      ...setup,
+      mock: {
+        ...setup.mock,
+        capabilities: { vectorscopeRuns: false },
+        pageMessages: ((id: string, _limit: number, before?: string) => {
+          if (id !== WARN_ID) return { items: [] }
+          if (before)
+            return { items: fill(Array.from({ length: 40 }, (_, index) => turn(index, `Answer ${index}`)).flat()) }
+          return { items: fill(turn(99, "The last answer.")), ...(input.older ? { cursor: user(99) } : {}) }
+        }) as Scenario["mock"]["pageMessages"],
+      },
+      setup: async (page: Page, baseURL: string) => {
+        await setup.setup?.(page, baseURL)
+        await page.route(/\/message\?.*before=/, async (route) => {
+          if (!["fetch", "xhr"].includes(route.request().resourceType())) return route.fallback()
+          await input.hold
+          if (input.fail)
+            return route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, body: "{}" })
+          return route.fallback()
+        })
+      },
+    } satisfies Scenario
+  }
+  const last = (page: Page) => transcript(page).getByText("Question 99", { exact: true })
+  /** Every place the last question is painted at, from its first frame on. */
+  const watch = (page: Page) =>
+    page.addInitScript(() => {
+      const seen: number[] = []
+      Object.assign(window, { seen })
+      const look = () => {
+        const node = [...document.querySelectorAll('[data-vxs-transcript] [data-slot="user-message-text"]')].find(
+          (item) => item.textContent === "Question 99",
+        )
+        const y = node?.getBoundingClientRect().y
+        if (y !== undefined && !document.getElementById("vector-launch") && seen.at(-1) !== y) seen.push(y)
+        next()
+      }
+      // A row is measured inside the frame, after its callbacks; the task after it reads what was painted.
+      const next = () => requestAnimationFrame(() => setTimeout(look))
+      next()
+    })
+  const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: number[] }).seen)
+
+  for (const height of [407, 557, 600, 707, 900, 1300])
+    test(`does not move when older messages load above it, ${height} px tall`, async ({ page }) => {
+      const gate = Promise.withResolvers<void>()
+      await page.setViewportSize({ width: 1360, height })
+      await watch(page)
+      await open(page, paged({ older: true, hold: gate.promise }))
+      await expect(last(page)).toBeVisible()
+      await page.waitForTimeout(500)
+      const before = (await last(page).boundingBox())!.y
+      gate.resolve()
+      await expect(transcript(page).getByText("Question 39", { exact: true })).toBeAttached()
+      await page.waitForTimeout(500)
+      expect((await last(page).boundingBox())!.y).toBe(before)
+      expect(await seen(page)).toHaveLength(1)
+    })
+
+  test("stays where it is when the older messages cannot be read", async ({ page }) => {
+    const gate = Promise.withResolvers<void>()
+    await watch(page)
+    await open(page, paged({ older: true, hold: gate.promise, fail: true }))
+    await expect(last(page)).toBeVisible()
+    gate.resolve()
+    await page.waitForTimeout(1500)
+    expect(await seen(page)).toHaveLength(1)
+    expect((await last(page).boundingBox())!.y).toBeGreaterThan(300)
+  })
+
+  test("starts at the top when there is nothing older", async ({ page }) => {
+    await watch(page)
+    await open(page, paged({ older: false }))
+    await expect(last(page)).toBeVisible()
+    await page.waitForTimeout(500)
+    expect((await last(page).boundingBox())!.y).toBeLessThan(120)
+    expect(await seen(page)).toHaveLength(1)
+  })
 })

@@ -18,15 +18,37 @@ html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row]:not([data
   padding: 16px 32px 0;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-index="0"] > [data-timeline-row] {
-  padding-top: 8px;
+/*
+ * The list starts 8 px under the header's hairline (Chat), not 16. The header gives the space, not the first row,
+ * so no row changes its height when older messages load above it.
+ */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row2] {
+  margin-bottom: -7px;
+}
+
+/*
+ * A session with older messages still to load stands at the end from the first paint: loading them above a short last
+ * answer then moves nothing on the screen. A session that is all there starts at the top.
+ */
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] .scroll-view__viewport {
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] .scroll-view__viewport > * {
+  flex: none;
+}
+
+html[data-shell="signature"] [data-vxs-transcript][data-vxs-older] [data-timeline-virtual-content] {
+  margin-top: auto;
 }
 
 html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row][data-vxs-tight] {
   padding-top: 4px;
 }
 
-html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row="TurnGap"] {
+/* Turns stand 16 apart like every other block: the gap row itself takes no room. */
+html[data-shell="signature"] [data-vxs-transcript] [data-timeline-row][data-timeline-row="TurnGap"] {
   height: 0;
   padding: 0;
 }
