@@ -1,0 +1,445 @@
+// Reads what connections-model.ts needs from the app: the open repository's MCP servers, plugins, workflows and
+// skills, the engine's connected members, the models, Vector Local, and the desktop's Hands, cloud computer and GitHub
+// readers. Nothing here changes anything; the screen's buttons do.
+//
+// Some of these hooks read a resource, which would hide the whole screen behind the place's Suspense until it answers.
+// Each of them runs in a feed component under a Suspense of its own, and the table is drawn from what has arrived.
+import type { Computer } from "@vectordevai/schema/computer"
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { GithubAgents } from "@vectordevai/core/github-agents"
+import { SUBAGENT_IDENTITIES } from "@vectordevai/session-ui/subagent-identity"
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  Suspense,
+  type Accessor,
+  type ParentProps,
+} from "solid-js"
+import { ComputerSettings } from "@/components/settings-v2/computer-model"
+import { createComputerSettings } from "@/components/settings-v2/computer-controller"
+import { sections, type SkillEntryView } from "@/components/settings-v2/memory-skills-model"
+import { agentEnabled, SPECIALIST_IDS } from "@/components/settings-v2/subagent-switches"
+import { useLanguage } from "@/context/language"
+import { useModels, type ModelKey } from "@/context/models"
+import { usePlatform } from "@/context/platform"
+import { useSDK } from "@/context/sdk"
+import { useServerSDK } from "@/context/server-sdk"
+import { useServerSync } from "@/context/server-sync"
+import { useSync } from "@/context/sync"
+import { savedEntries, savedRequest } from "@/features/background-tasks/workflow-model"
+import { useHostedComputer, type HostedComputer } from "@/features/cloud/hosted/hosted-composer"
+import { decodeJobs, isLive, type HostedJob } from "@/features/cloud/hosted/hosted-model"
+import { agentsApi } from "@/features/github-agents/agents-model"
+import { hostedServer, offInLocal } from "@/features/local/local-model"
+import { useLocalStatus, type LocalStatusReader } from "@/features/local/use-local"
+import { hasResearch } from "@/features/research/research-model"
+import { useProviders } from "@/hooks/use-providers"
+import { useMcpServers } from "@/components/use-mcp-servers"
+import { pluginServerName, usePlugins } from "@/components/plugins/use-plugins"
+import { desktopOwns } from "@/pages/layout-computer-notify"
+import type {
+  AutoReviewSource,
+  CloudSource,
+  HandsSource,
+  McpSource,
+  ModelChoice,
+  ReviewModel,
+  Sources,
+  WorkflowSource,
+} from "./connections-model"
+import { connectionsSample } from "./sample"
+
+/** What `read` answered last for the current key, and a way to ask again. A failure reads as nothing; never suspends. */
+export function createReading<K, T>(key: Accessor<K | undefined>, read: (key: K) => Promise<T | undefined>) {
+  const [value, setValue] = createSignal<T>()
+  const [version, setVersion] = createSignal(0)
+  createEffect(
+    on(key, () => setValue(undefined), { defer: true }),
+  )
+  createEffect(
+    on([key, version], ([current]) => {
+      if (current === undefined) return
+      let live = true
+      onCleanup(() => (live = false))
+      void read(current)
+        .catch(() => undefined)
+        .then((next) => live && setValue(() => next))
+    }),
+  )
+  return { value, again: () => setVersion((count) => count + 1) }
+}
+
+function Feed<T>(props: { use: () => T; ready: (value: T) => void }) {
+  return (
+    <Suspense>
+      <Run use={props.use} ready={props.ready} />
+    </Suspense>
+  )
+}
+
+function Run<T>(props: { use: () => T; ready: (value: T) => void }) {
+  props.ready(props.use())
+  return null
+}
+
+export type RepositoryTools = ReturnType<typeof useRepositoryTools>
+
+/** The parts that belong to a repository. Call under an SDKProvider for it. */
+export function useRepositoryTools() {
+  const sdk = useSDK()
+  const sync = useSync()
+  const serverSync = useServerSync()
+  const servers = useMcpServers()
+  const plugins = usePlugins()
+  const [hosted, setHosted] = createSignal<HostedComputer>()
+  const sample = connectionsSample()
+  const directory = () => sdk().directory
+
+  const catalog = () => sample.plugins ?? plugins.list()
+  const mcp = createMemo(() =>
+    servers.items().map((item): McpSource => {
+      const plugin = catalog().find((entry) => pluginServerName(entry) === item.name)
+      const config = sync().data.config.mcp?.[item.name]
+      return {
+        name: item.name,
+        status: item.status,
+        error: servers.error(item.name),
+        type: config && "type" in config ? config.type : undefined,
+        plugin: plugin && { name: plugin.name, token: plugin.auth.kind === "token" },
+      }
+    }),
+  )
+
+  const workflows = createReading(
+    () => (serverSync().capabilities().workflows ? sdk().client : undefined),
+    (client) => savedRequest(client).then(savedEntries),
+  )
+  // Which saved workflow runs now, and where. A run belongs to a session that is working, so only those are asked.
+  const working = createMemo(
+    () =>
+      Object.keys(serverSync().session.data.session_status)
+        .filter((id) => serverSync().session.data.session_working(id))
+        .flatMap((id) => serverSync().session.get(id) ?? [])
+        .filter((session) => session.directory === directory() && !session.parentID)
+        .map((session) => session.id)
+        .toSorted()
+        .join(" "),
+  )
+  const runs = createReading(
+    () => (workflows.value()?.length && working() ? { client: sdk().client, ids: working().split(" ") } : undefined),
+    (input) =>
+      Promise.all(
+        input.ids.map((sessionID) =>
+          input.client.experimental.task
+            .list({ sessionID, active: "true" }, { throwOnError: true, signal: AbortSignal.timeout(10_000) })
+            .then((answer) =>
+              answer.data.tasks.flatMap((task) =>
+                task.workflow?.role === "run" ? [{ title: task.workflow.title ?? task.title, sessionID }] : [],
+              ),
+            )
+            .catch(() => []),
+        ),
+      ).then((lists) => lists.flat()),
+  )
+  const workflowSources = createMemo(() =>
+    (workflows.value() ?? []).map((item): WorkflowSource => {
+      const run = runs.value()?.find((entry) => entry.title === item.title || entry.title === item.name)
+      return {
+        name: item.name,
+        title: item.title,
+        description: item.description,
+        source: item.source,
+        issue: item.issues?.[0]?.message,
+        running: run && serverSync().session.get(run.sessionID)?.title,
+      }
+    }),
+  )
+
+  const skills = createReading(
+    () => sdk().client,
+    (client) =>
+      client.memory.skills
+        .list({ filter: "all" })
+        .then((answer) => sections((answer.data?.skills ?? []) as readonly SkillEntryView[]).inUse.length),
+  )
+
+  const jobs = createReading(
+    // Asked again whenever the shared status changes: a job starts and ends with a session.
+    () => (hosted()?.shown() ? { computer: hosted()!, status: hosted()!.status() } : undefined),
+    (input) =>
+      input.computer
+        .request({ kind: "jobs" })
+        .then((answer) => (answer.ok ? decodeJobs(answer.body)?.jobs : undefined)),
+  )
+  const cloud = createMemo((): CloudSource | undefined => {
+    const computer = hosted()
+    if (sample.cloud) return sample.cloud
+    if (!computer?.shown()) return
+    return cloudSource(computer, jobs.value() ?? [], Date.now())
+  })
+
+  return {
+    directory,
+    servers,
+    plugins,
+    catalog,
+    hosted,
+    mcp,
+    workflows: workflowSources,
+    skills: skills.value,
+    cloud,
+    research: createMemo(() => hasResearch(sync().data.agent)),
+    again: () => {
+      workflows.again()
+      runs.again()
+      skills.again()
+      jobs.again()
+    },
+    feeds: () => <Feed use={() => useHostedComputer(() => undefined)} ready={setHosted} />,
+  }
+}
+
+function cloudSource(computer: HostedComputer, jobs: readonly HostedJob[], now: number): CloudSource {
+  const title = (item: { title?: string; prompt?: string }) => item.title ?? item.prompt?.split("\n")[0]
+  return {
+    running: computer
+      .live()
+      .filter(isLive)
+      .map((session) => ({
+        id: session.id,
+        title: session.title ?? title(jobs.find((job) => job.session === session.id) ?? {}),
+        minutes: Math.max(0, (now - (session.runningAt ?? session.createdAt)) / 60_000),
+      })),
+    queued: jobs
+      .filter((job) => job.state === "queued")
+      .map((job) => ({
+        title: title(job),
+        at: new Date(job.deliverBy).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+      })),
+    used: computer.status()?.hoursUsed,
+    overnight: computer.overnight(),
+  }
+}
+
+/** The whole input of the table. `repository` is undefined until one is open. */
+export function useToolSources(input: {
+  repository?: RepositoryTools
+  directory: Accessor<string | undefined>
+  connected: Accessor<Pick<Sources, "members" | "runs">>
+}) {
+  const platform = usePlatform()
+  const language = useLanguage()
+  const serverSync = useServerSync()
+  const serverSDK = useServerSDK()
+  const models = useModels()
+  const providers = useProviders()
+  const sample = connectionsSample()
+  const [local, setLocal] = createSignal<{ reader: LocalStatusReader; status: Accessor<LocalStatusValue> }>()
+
+  const config = () => serverSync().data.config
+  const choice = (ref: string | ModelKey | undefined): ModelChoice | undefined => {
+    const key = typeof ref === "string" ? modelKey(ref) : ref
+    if (!key) return
+    const model = models.list().find((item) => item.provider.id === key.providerID && item.id === key.modelID)
+    if (!model) return
+    const server = hostedServer(providers.hosted(), key)
+    return {
+      name: model.name,
+      to:
+        key.providerID === ModelPlanStatus.PROVIDER_ID
+          ? "vector-codium"
+          : server
+            ? `model-server:${hostOf(server.origin)}`
+            : `provider:${key.providerID}`,
+    }
+  }
+  const recent = () => models.recent.list().map(choice).find((item) => item !== undefined)
+  // The provider's own default, never Codium's: it spends the account's credits, so only a person puts work on it.
+  const automatic = () =>
+    ModelPlanStatus.automaticProviders(providers.connected())
+      .map((provider) => {
+        const model = providers.default()[provider.id]
+        return model ? choice({ providerID: provider.id, modelID: model }) : undefined
+      })
+      .find((item) => item !== undefined)
+  // The orders the composer (context/local.tsx) and Vectorscope (pages/layout-new.tsx) choose in.
+  const agentModel = createMemo(() => choice(config().model) ?? recent() ?? automatic())
+  const reviewModel = createMemo((): ReviewModel | undefined => {
+    const role = choice(config().agent?.review?.model)
+    if (role) return { ...role, why: "role" }
+    const last = recent()
+    if (last) return { ...last, why: "recent" }
+    const configured = choice(config().model)
+    if (configured) return { ...configured, why: "configured" }
+    const provider = automatic()
+    return provider && { ...provider, why: "provider" }
+  })
+
+  const hands = useHands((key) => language.t(key))
+  const status = () => local()?.status()
+  const restricted = createMemo(() => {
+    const value = status()
+    if (!value?.policy.enabled) return
+    return Object.fromEntries(
+      offInLocal(value).map((item) => [item.source.id, { off: item.state !== "allowed", allowable: item.allowable }]),
+    )
+  })
+
+  const github = createReading(
+    () => {
+      const api = agentsApi()
+      const directory = input.directory()
+      // While Vector Local keeps GitHub off nothing is asked of it: the row says it cannot check.
+      if (!api || !directory || restricted()?.github?.off) return
+      return { api, directory }
+    },
+    (request) => request.api.status(request.directory),
+  )
+  const autoReview = createMemo((): AutoReviewSource | undefined => {
+    if (sample.autoReview) return sample.autoReview
+    const path = GithubAgents.WORKFLOW_FILE
+    if (agentsApi() && input.directory() && restricted()?.github?.off) return { state: "on", path }
+    const value = github.value()
+    if (!value?.repo) return
+    return {
+      path,
+      url: value.url,
+      state:
+        value.workflow === "missing"
+          ? "missing"
+          : value.workflow === "old"
+            ? "old"
+            : value.options?.autoReview === false
+              ? "asked"
+              : "on",
+    }
+  })
+
+  const sources = createMemo(
+    (): Sources => ({
+      now: Date.now(),
+      desktop: platform.platform === "desktop" || import.meta.env.DEV,
+      local: restricted(),
+      agentModel: agentModel(),
+      reviewModel: reviewModel(),
+      connected: serverSync().capabilities().connections,
+      ...input.connected(),
+      lastReview: sample.lastReview,
+      specialists: specialists(config()),
+      research: input.repository?.research() ? { model: choice(config().agent?.research?.model) } : undefined,
+      hands: sample.hands ?? (desktopOwns(platform.computer, serverSDK().scope) ? hands() : undefined),
+      cloud: input.repository?.cloud(),
+      autoReview: autoReview(),
+      mcp: input.repository?.mcp() ?? [],
+      workflows: input.repository?.workflows() ?? [],
+      skills: input.repository?.skills(),
+    }),
+  )
+
+  return {
+    sources,
+    local: () => local()?.reader,
+    status,
+    again: () => {
+      github.again()
+      input.repository?.again()
+      local()?.reader.refresh()
+    },
+    feeds: () => (
+      <>
+        <Feed
+          use={() => {
+            const reader = useLocalStatus()
+            return { reader, status: createMemo(() => reader.status()) }
+          }}
+          ready={setLocal}
+        />
+        {input.repository?.feeds()}
+      </>
+    ),
+  }
+}
+
+type LocalStatusValue = ReturnType<LocalStatusReader["status"]>
+
+// The board's order; a specialist it does not name comes after these.
+const ORDER = ["explore", "review", "test", "debug", "security", "performance"]
+
+function specialists(config: Parameters<typeof agentEnabled>[0]) {
+  const rank = (id: string) => (ORDER.indexOf(id) + 1 || ORDER.length + 1)
+  return SPECIALIST_IDS.toSorted((a, b) => rank(a) - rank(b)).map((id) => ({
+    id,
+    name: SUBAGENT_IDENTITIES[id]?.name ?? id,
+    on: agentEnabled(config, id),
+  }))
+}
+
+function modelKey(ref: string): ModelKey | undefined {
+  const at = ref.indexOf("/")
+  return at > 0 ? { providerID: ref.slice(0, at), modelID: ref.slice(at + 1) } : undefined
+}
+
+const hostOf = (origin: string) => (URL.canParse(origin) ? new URL(origin).host : origin)
+
+const PERMISSION = {
+  granted: "computer.status.granted",
+  denied: "computer.status.denied",
+  unknown: "computer.status.unknown",
+  "reset-after-update": "computer.status.resetAfterUpdate",
+} as const satisfies Record<Computer.PermissionsView["rows"][number]["status"], string>
+const WORKING = new Set<Computer.ComputerPhase>(["working", "waiting"])
+const ASKING = new Set<Computer.ComputerPhase>(["asking", "handoff", "paused"])
+
+/** Hands as Settings reads it (one check on open, again on focus), with the app it works in now. */
+function useHands(t: (key: Parameters<ReturnType<typeof useLanguage>["t"]>[0]) => string) {
+  const computer = usePlatform().computer
+  if (!computer) return () => undefined
+  const controller = createComputerSettings(computer)
+  const [view, setView] = createSignal(controller.state, { equals: false })
+  const [live, setLive] = createSignal<Computer.ComputerState>()
+  onCleanup(controller.subscribe(setView))
+  onCleanup(controller.dispose)
+  onCleanup(computer.onState(setLive))
+  void computer.state().then((state) => setLive((current) => current ?? state)).catch(() => undefined)
+  void controller.start()
+
+  return createMemo((): HandsSource | undefined => {
+    const current = view()
+    const pill = ComputerSettings.status(current, computer.supported)
+    if (!pill || !current.settings) return
+    const permission = (id: "screen" | "accessibility") =>
+      t(PERMISSION[current.permissions?.rows.find((row) => row.id === id)?.status ?? "unknown"])
+    const applied = ComputerSettings.effective(current.settings)
+    const state = live()
+    const usable = pill.kind === "ready" || pill.kind === "preview"
+    const busy = usable && !!state && WORKING.has(state.phase)
+    const asks = usable && !!state && ASKING.has(state.phase)
+    return {
+      state: busy
+        ? "busy"
+        : asks || pill.kind === "setup"
+          ? "needs"
+          : ({ ready: "ready", preview: "ready", off: "off", failed: "cantcheck" } as const)[pill.kind],
+      reason: asks
+        ? t("computer.status.needsYou")
+        : pill.kind === "ready"
+          ? undefined
+          : pill.kind === "off" && pill.key === "computer.status.off"
+            ? t("vxs.connections.state.turnedOff")
+            : t(pill.key),
+      app: busy ? state.apps[0]?.name : undefined,
+      session: busy || asks ? state.holder?.sessionID : undefined,
+      permissions: { screen: permission("screen"), accessibility: permission("accessibility") },
+      mode: t(`computer.mode.${applied.mode}`),
+      screenshots: t(ComputerSettings.RETENTION_LABEL[applied.retention]),
+      always: current.settings.always.map((app) => app.name),
+    }
+  })
+}
+
+export function Feeds(props: ParentProps) {
+  return <div hidden>{props.children}</div>
+}

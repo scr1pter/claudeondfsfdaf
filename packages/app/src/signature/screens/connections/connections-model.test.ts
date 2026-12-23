@@ -1,0 +1,355 @@
+import { describe, expect, test } from "bun:test"
+import type { Connect } from "@vectordevai/schema/connect"
+import { memberRows } from "@/features/connect/connect-model"
+import { signature, type VxsKey } from "../../i18n"
+import { placeCounts, toolRows, visibleRows, type Sources, type Translate } from "./connections-model"
+
+const t: Translate = (key: VxsKey, params = {}) =>
+  signature[key].replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(params[name] ?? `{{${name}}}`))
+
+const codium = { name: "Codium Auto", to: "vector-codium" as const }
+const now = Date.UTC(2026, 11, 9, 10)
+
+const base: Sources = {
+  now,
+  desktop: true,
+  connected: false,
+  members: [],
+  runs: [],
+  mcp: [],
+  workflows: [],
+}
+const rows = (patch: Partial<Sources> = {}) => toolRows({ ...base, ...patch }, t)
+const row = (id: string, patch: Partial<Sources> = {}) => rows(patch).find((item) => item.id === id)
+const actions = (id: string, patch: Partial<Sources> = {}) => row(id, patch)?.actions.map((item) => item.id)
+
+const member = (patch: Partial<Connect.Member> & Pick<Connect.Member, "id" | "kind">): Connect.Member => ({
+  title: patch.id,
+  summary: "What it does",
+  owner: "main",
+  place: "local",
+  state: "ready",
+  reach: "connect",
+  ...patch,
+})
+const run = (patch: Partial<Connect.Run> = {}) =>
+  ({
+    id: "con_1",
+    request: { action: "review", to: "vectorscope", target: { kind: "uncommitted" }, background: true },
+    status: "done",
+    time: { created: now - 600_000, ended: now - 240_000 },
+    result: { state: "completed", summary: "", findings: [], verdict: "blocking" },
+    ...patch,
+  }) as unknown as Connect.Run
+
+const explore = { id: "explore", name: "Explore", on: true }
+const hands: NonNullable<Sources["hands"]> = {
+  state: "busy",
+  app: "Vector Dev",
+  session: "ses_hands",
+  permissions: { screen: "granted", accessibility: "granted" },
+  mode: "Alongside me",
+  screenshots: "7 days",
+  always: ["Vector Dev", "Finder"],
+}
+const cloud: NonNullable<Sources["cloud"]> = {
+  running: [{ id: "job_1", title: "Reproduce Windows packaging limit", minutes: 40 }],
+  queued: [{ title: "Upgrade the site’s framework on vectordev.ai", at: "6:00" }],
+  used: 0.22,
+  overnight: true,
+}
+const local = {
+  "cloud-computer": { off: true, allowable: true },
+  github: { off: true, allowable: true },
+  "mcp-remote": { off: true, allowable: true },
+}
+
+describe("what is listed", () => {
+  test("only what is really there gets a row", () => {
+    expect(rows().map((item) => item.id)).toEqual(["vectorscope", "browser"])
+  })
+
+  test("rows come group by group, in the board's order", () => {
+    const listed = rows({
+      specialists: [explore],
+      hands,
+      cloud,
+      research: { model: codium },
+      autoReview: { state: "on", path: ".github/workflows/vector.yml", url: "https://github.com/a/b" },
+      mcp: [
+        { name: "tracker", status: "connected", type: "local", plugin: { name: "Issue tracker", token: true } },
+        { name: "filesystem", status: "connected", type: "local" },
+      ],
+      workflows: [{ name: "release", title: "Release checklist", source: "repository" }],
+      skills: 4,
+    })
+    expect(listed.map((item) => item.id)).toEqual([
+      "vectorscope",
+      "specialists",
+      "browser",
+      "hands",
+      "research",
+      "cloud",
+      "autoreview",
+      "mcp:filesystem",
+      "mcp:tracker",
+      "workflow:release",
+      "skills",
+    ])
+    expect(placeCounts(listed)).toEqual({ all: 11, computer: 9, actions: 1, vectorcloud: 1, remote: 0 })
+  })
+
+  test("a member with no row of its own is added to its group; one that has a row is not listed twice", () => {
+    const members = memberRows([
+      member({ id: "vectorscope", kind: "agent" }),
+      member({ id: "agent:explore", kind: "agent" }),
+      member({ id: "agent:docs-writer", kind: "agent", title: "docs-writer" }),
+      member({ id: "mcp:files", kind: "mcp" }),
+      member({ id: "external:codex", kind: "service", place: "local" }),
+    ])
+    const listed = rows({
+      connected: true,
+      members,
+      specialists: [explore],
+      mcp: [{ name: "files", status: "connected", type: "local" }],
+    })
+    expect(listed.map((item) => item.id).toSorted()).toEqual([
+      "agent:docs-writer",
+      "browser",
+      "external:codex",
+      "mcp:files",
+      "specialists",
+      "vectorscope",
+    ])
+    expect(listed.find((item) => item.id === "external:codex")?.sends.text).toBe("Uses this agent's own settings")
+  })
+})
+
+describe("where code goes", () => {
+  test("Vector Codium is a chip; a provider and a model server are named", () => {
+    expect(row("vectorscope", { reviewModel: { ...codium, why: "role" } })?.sends).toEqual({
+      kind: "chip",
+      text: "Vector Codium",
+      tip: "Vector Codium · follows the review model",
+    })
+    expect(row("vectorscope", { reviewModel: { name: "M", to: "provider:acme", why: "recent" } })?.sends.text).toBe(
+      "Your provider: acme",
+    )
+    expect(
+      row("vectorscope", { reviewModel: { name: "M", to: "model-server:gpu-box", why: "recent" } })?.sends.text,
+    ).toContain("gpu-box")
+  })
+
+  test("the engine's own destination wins over the model the app would pick", () => {
+    const members = memberRows([member({ id: "vectorscope", kind: "agent", sendsTo: "provider:acme" })])
+    expect(row("vectorscope", { members, reviewModel: { ...codium, why: "role" } })?.sends.text).toBe(
+      "Your provider: acme",
+    )
+  })
+
+  test("a member that names no destination says so and is never called safe", () => {
+    const members = memberRows([member({ id: "tool:lint", kind: "tool" })])
+    expect(row("tool:lint", { members })?.sends.text).toBe("No destination reported")
+  })
+})
+
+describe("Vectorscope", () => {
+  test("says which model reviews and why it was chosen", () => {
+    const facts = row("vectorscope", { reviewModel: { ...codium, why: "role" } })?.facts
+    expect(facts?.slice(0, 2)).toEqual([
+      { label: "Review model", value: "Codium Auto" },
+      { label: "Chosen because", value: "Vectorscope role model" },
+    ])
+  })
+
+  test("the last run comes from the newest review, with today's count", () => {
+    const runs = [
+      run(),
+      run({ time: { created: now - 3 * 86_400_000, ended: now - 3 * 86_400_000 } }),
+      run({ request: { action: "review", to: "github-agent", target: { kind: "branch" } } as Connect.Run["request"] }),
+    ]
+    expect(row("vectorscope", { runs })?.facts.slice(0, 2)).toEqual([
+      { label: "Last run", verdict: "blocking", value: "4m ago · your changes" },
+      { label: "Runs today", value: "1" },
+    ])
+  })
+
+  test("a review still running says so, and a failed one claims no verdict", () => {
+    expect(row("vectorscope", { runs: [run({ status: "running", result: undefined })] })?.facts[0]?.verdict).toBe(
+      "running",
+    )
+    const failed = run({ result: { state: "failed", summary: "", findings: [] } as unknown as Connect.Run["result"] })
+    expect(row("vectorscope", { runs: [failed] })?.facts[0]?.verdict).toBeUndefined()
+  })
+
+  test("without a model it needs you", () => {
+    expect(row("vectorscope")).toMatchObject({ state: "needs", reason: "No review model yet" })
+  })
+
+  test("the /vectorscope command is named only where the engine has it", () => {
+    expect(row("vectorscope")?.facts.at(-1)?.mono).toBeUndefined()
+    expect(row("vectorscope", { connected: true })?.facts.at(-1)?.mono).toBe("/vectorscope")
+  })
+})
+
+describe("Subagent specialists", () => {
+  const review = { id: "review", name: "Review", on: true }
+
+  test("names the ones that are on and counts them", () => {
+    const some = row("specialists", { specialists: [explore, review, { id: "test", name: "Test", on: false }] })
+    expect(some).toMatchObject({ summary: "Explore, Review", state: "ready", reason: "2 on" })
+    expect(some?.facts[0]?.value).toBe("Explore, Review")
+    expect(row("specialists", { specialists: [explore, review] })?.facts[0]?.value).toBe("All 2 specialists")
+  })
+
+  test("with every one off the row is off and still says what they are", () => {
+    expect(row("specialists", { specialists: [{ ...explore, on: false }] })).toMatchObject({
+      summary: "Explore",
+      state: "off",
+      reason: "Turned off",
+    })
+  })
+})
+
+describe("Hands, the cloud computer and reviews on GitHub", () => {
+  test("Hands offers Watch only while it works", () => {
+    expect(row("hands", { hands })).toMatchObject({ state: "busy", reason: "Working in Vector Dev" })
+    expect(actions("hands", { hands })).toEqual(["hands-watch"])
+    expect(actions("hands", { hands: { ...hands, state: "ready", app: undefined } })).toEqual([])
+    expect(actions("hands", { hands: { ...hands, state: "needs" } })).toEqual(["hands-settings"])
+  })
+
+  test("the cloud computer counts its work and offers Watch for the first running job", () => {
+    const item = row("cloud", { cloud })
+    expect(item).toMatchObject({ state: "busy", reason: "1 running · 1 queued" })
+    expect(item?.actions[0]).toMatchObject({ target: "job_1", tip: "Watch Reproduce Windows packaging limit" })
+    expect(item?.facts.map((fact) => fact.value)).toEqual([
+      "Reproduce Windows packaging limit · 40m",
+      "Upgrade the site’s framework on vectordev.ai · 6:00",
+      "22% of cloud computer hours used",
+      "Every hand-off asks, because code goes to Vector’s cloud",
+    ])
+  })
+
+  test("an idle cloud computer is ready, and Done by Morning shows only in a plan that has it", () => {
+    const idle = { running: [], queued: [] }
+    expect(row("cloud", { cloud: idle })).toMatchObject({ state: "ready", actions: [], buttons: [] })
+    expect(row("cloud", { cloud: { ...idle, overnight: true } })?.buttons.map((item) => item.id)).toEqual([
+      "cloud-morning",
+    ])
+  })
+
+  test("a missing workflow offers to set it up, a present one opens it", () => {
+    const path = ".github/workflows/vector.yml"
+    expect(actions("autoreview", { autoReview: { state: "missing", path } })).toEqual(["github-agents"])
+    expect(actions("autoreview", { autoReview: { state: "on", path, url: "https://github.com/a/b" } })).toEqual([
+      "link",
+    ])
+    expect(actions("autoreview", { autoReview: { state: "on", path } })).toEqual([])
+  })
+})
+
+describe("MCP servers and plugins", () => {
+  test("a server that wants a sign-in has Authorize in place of its switch", () => {
+    const item = row("mcp:docs", { mcp: [{ name: "docs", status: "needs_auth", type: "remote" }] })
+    expect(item).toMatchObject({ place: "remote", state: "needs", reason: "Needs authorization" })
+    expect(item?.toggle).toBeUndefined()
+    expect(item?.actions).toMatchObject([{ id: "authorize", target: "docs", tint: true }])
+  })
+
+  test("a failed server keeps its switch and says why", () => {
+    const item = row("mcp:x", { mcp: [{ name: "x", status: "failed", error: "exit 1", type: "local" }] })
+    expect(item).toMatchObject({ state: "unavailable", toggle: { server: "x", on: false } })
+    expect(item?.facts.at(-1)).toEqual({ label: "Last error", value: "exit 1" })
+  })
+
+  test("a server whose kind the config does not say claims neither kind", () => {
+    expect(row("mcp:x", { mcp: [{ name: "x", status: "connected" }] })?.summary).toBe("MCP server")
+  })
+
+  test("a plugin reads as a plugin, and only one with a token mentions the vault", () => {
+    const plugin = (token: boolean) =>
+      row("mcp:p", { mcp: [{ name: "p", status: "connected", type: "local", plugin: { name: "P", token } }] })
+    expect(plugin(true)).toMatchObject({ group: "plugins", name: "P" })
+    expect(plugin(true)?.facts.map((fact) => fact.label)).toContain("Token")
+    expect(plugin(false)?.facts.map((fact) => fact.label)).not.toContain("Token")
+  })
+})
+
+describe("Vector Local", () => {
+  const on = {
+    local,
+    agentModel: codium,
+    reviewModel: { ...codium, why: "role" as const },
+    specialists: [explore],
+    hands,
+    cloud,
+    research: { model: codium },
+    autoReview: { state: "on" as const, path: ".github/workflows/vector.yml", url: "https://github.com/a/b" },
+    mcp: [
+      { name: "filesystem", status: "connected" as const, type: "local" as const },
+      { name: "docs", status: "needs_auth" as const, type: "remote" as const },
+    ],
+    workflows: [{ name: "release", title: "Release checklist", source: "repository" as const, running: "Warn" }],
+    skills: 4,
+  }
+
+  test("turns off what would send code to a cloud model and leaves the rest alone", () => {
+    expect(Object.fromEntries(rows(on).map((item) => [item.id, item.state]))).toEqual({
+      vectorscope: "off",
+      specialists: "off",
+      browser: "ready",
+      hands: "off",
+      research: "off",
+      cloud: "off",
+      autoreview: "cantcheck",
+      "mcp:filesystem": "ready",
+      "mcp:docs": "off",
+      "workflow:release": "off",
+      skills: "ready",
+    })
+  })
+
+  test("a refused tool offers no way to start it, and a blocked one offers Why and Allow…", () => {
+    expect(actions("hands", on)).toEqual([])
+    expect(actions("workflow:release", on)).toEqual([])
+    expect(row("vectorscope", on)?.buttons[0]).toMatchObject({ id: "review", disabled: true })
+    expect(["cloud", "autoreview", "mcp:docs"].map((id) => actions(id, on))).toEqual([
+      ["why", "allow"],
+      ["why", "allow"],
+      ["why", "allow"],
+    ])
+  })
+
+  test("a source nobody may allow offers only Why, and an allowed source is not off", () => {
+    expect(actions("cloud", { ...on, local: { "cloud-computer": { off: true, allowable: false } } })).toEqual(["why"])
+    expect(row("cloud", { ...on, local: { "cloud-computer": { off: false, allowable: true } } })?.state).toBe("busy")
+  })
+
+  test("a model on a server of the person's own keeps every tool on", () => {
+    const own = { name: "Qwen", to: "model-server:gpu-box" as const }
+    const listed = rows({ ...on, agentModel: own, reviewModel: { ...own, why: "configured" }, research: { model: own } })
+    expect(listed.filter((item) => item.state === "off").map((item) => item.id)).toEqual(["cloud", "mcp:docs"])
+  })
+})
+
+describe("the filter", () => {
+  const listed = rows({
+    cloud,
+    mcp: [{ name: "docs", status: "needs_auth", type: "remote" }],
+  })
+  const ids = (place: Parameters<typeof visibleRows>[1]["place"], query = "") =>
+    visibleRows(listed, { place, query }, t).map((item) => item.id)
+
+  test("keeps one place, or every place", () => {
+    expect(ids("all")).toHaveLength(4)
+    expect(ids("remote")).toEqual(["mcp:docs"])
+    expect(ids("actions")).toEqual([])
+  })
+
+  test("looks in every word a row shows, whatever the case", () => {
+    expect(ids("all", "  AUTHORIZATION ")).toEqual(["mcp:docs"])
+    expect(ids("all", "vector cloud")).toEqual(["cloud"])
+    expect(ids("computer", "docs")).toEqual([])
+  })
+})
