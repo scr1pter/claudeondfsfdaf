@@ -157,6 +157,7 @@ describe("measuredContext", () => {
       tokens: 40_499,
       usage: 40,
       codium: false,
+      message: undefined,
     })
     expect(measuredContext(info({ tokens: 40_500, last }), providers)?.usage).toBe(41)
   })
