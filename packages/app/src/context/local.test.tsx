@@ -1,0 +1,134 @@
+import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test"
+import { createRequire } from "node:module"
+import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
+import type { LocalProvider, useLocal } from "./local"
+
+// The model a conversation keeps, on the real provider over the browser's storage. While zero data retention is on the
+// engine lists only the models it allows, so a saved one can be missing for that reason, which only GET /zdr says.
+const compiler = createRequire(createRequire(import.meta.url).resolve("vite-plugin-solid"))
+const babel = compiler("@babel/core") as {
+  transformSync(source: string, options: object): { code?: string | null } | null
+}
+const browserSolid = "solid-js/dist/solid.js"
+const solid: typeof import("solid-js") = await import(browserSolid)
+mock.module("solid-js", () => solid)
+const browserWeb = "solid-js/web/dist/web.js"
+const web: typeof import("solid-js/web") = await import(browserWeb)
+mock.module("solid-js/web", () => web)
+const browserStore = "solid-js/store/dist/store.js"
+const store: typeof import("solid-js/store") = await import(browserStore)
+mock.module("solid-js/store", () => store)
+
+const listed = { id: "test-model", name: "Test Model", variants: {}, provider: { id: "scripted" } }
+const scripted = { id: "scripted", models: { [listed.id]: listed } }
+const saved = { providerID: "archive", modelID: "mythos-preview" }
+const refused = (enabled: boolean) => ({ enabled, models: [{ ...saved, status: "not-available" }] })
+const [zdr, setZdr] = solid.createSignal<{ settled: boolean; status?: unknown }>({ settled: false })
+const toasts: { description?: string }[] = []
+const cleanups: (() => void)[] = []
+let Local: { LocalProvider: typeof LocalProvider; useLocal: typeof useLocal }
+
+beforeAll(async () => {
+  Bun.plugin({
+    name: "local provider Solid DOM fixture",
+    setup(build) {
+      build.onLoad(
+        { filter: /[\\/](app[\\/]src[\\/]context[\\/]local|ui[\\/]src[\\/]context[\\/]helper)\.tsx$/ },
+        async (args) => ({
+          contents:
+            babel.transformSync(await Bun.file(args.path).text(), {
+              filename: args.path,
+              babelrc: false,
+              configFile: false,
+              parserOpts: { plugins: ["typescript", "jsx"] },
+              presets: [[compiler.resolve("babel-preset-solid"), { generate: "dom", hydratable: false }]],
+            })?.code ?? "",
+          loader: "ts",
+        }),
+      )
+    },
+  })
+  const sync = { data: { agent: [{ name: "build", mode: "primary" }], config: {}, provider_ready: true } }
+  mock.module("@solidjs/router", () => ({ useParams: () => ({ id: "ses_saved" }) }))
+  mock.module("@/context/platform", () => ({ usePlatform: () => ({ platform: "web" }) }))
+  mock.module("@/utils/toast", () => ({ showToast: (toast: { description?: string }) => void toasts.push(toast) }))
+  mock.module("@/features/zdr/use-zdr", () => ({
+    useZdrStatus: () => ({ settled: () => zdr().settled, status: () => zdr().status as ZdrStatus | undefined }),
+  }))
+  mock.module("@/hooks/use-providers", () => ({
+    useProviders: () => ({
+      all: () => new Map([[scripted.id, scripted]]),
+      connected: () => [scripted],
+      default: () => ({ scripted: listed.id }),
+      hosted: () => [],
+    }),
+  }))
+  mock.module("@/context/models", () => ({
+    useModels: () => ({
+      ready: () => true,
+      list: () => [listed],
+      find: (key: { modelID: string }) => (key.modelID === listed.id ? listed : undefined),
+      recent: { list: () => [], push: () => undefined },
+      variant: { get: () => undefined, set: () => undefined },
+      setVisibility: () => undefined,
+    }),
+  }))
+  mock.module("./language", () => ({ useLanguage: () => ({ t: (key: string) => key }) }))
+  mock.module("./sdk", () => ({ useSDK: () => () => ({ directory: "/repo" }) }))
+  mock.module("./sync", () => ({ useSync: () => () => sync }))
+  mock.module("./server-sdk", () => ({ useServerSDK: () => () => ({ scope: "local" }) }))
+  Local = await import("./local")
+})
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup()
+  localStorage.clear()
+  toasts.length = 0
+})
+afterAll(() => {
+  Bun.plugin.clearAll()
+  mock.restore()
+})
+
+/** The open conversation's model choice, saved as one the engine's list does not have now. */
+function open() {
+  const seen: { local?: ReturnType<typeof useLocal> } = {}
+  setZdr({ settled: false })
+  cleanups.push(
+    web.render(
+      () =>
+        solid.createComponent(Local.LocalProvider, {
+          get children() {
+            seen.local = Local.useLocal()
+            return null
+          },
+        }),
+      document.createElement("div"),
+    ),
+  )
+  seen.local!.model.set(saved)
+  return seen.local!.model
+}
+
+test("a saved model the list doesn't have stays the choice until the engine has said why", async () => {
+  const model = open()
+  await Bun.sleep(0)
+  expect(model.selected()).toEqual(saved)
+  // No other model stands in for it: a message sent now would go to a model nobody chose.
+  expect(model.current()).toBeUndefined()
+
+  setZdr({ settled: true, status: refused(true) })
+  await Bun.sleep(0)
+  expect(model.selected()).toEqual(saved)
+  expect(model.current()).toBeUndefined()
+  expect(toasts).toEqual([])
+})
+
+test("a saved model that is gone for another reason gives way once the engine has said so", async () => {
+  const model = open()
+  await Bun.sleep(0)
+  expect(toasts).toEqual([])
+  setZdr({ settled: true, status: refused(false) })
+  await Bun.sleep(0)
+  expect(model.selected()).toEqual({ providerID: "scripted", modelID: "test-model" })
+  expect(model.current()?.id).toBe("test-model")
+})

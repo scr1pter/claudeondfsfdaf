@@ -727,6 +727,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (!key && !sync().data.provider_loaded) return undefined
     return refusalOf(zdr.status(), zdrSticky(), key)
   })
+  // The message whose send waits for the engine to say what zero data retention allows: the composer says so until then,
+  // unless the draft changed, which keeps it here.
+  const [zdrWaiting, setZdrWaiting] = createSignal<Prompt>()
+  const zdrWaits = () => zdr.answer() === "reading" && zdrWaiting() === prompt.current()
   const openZdrSettings = async () => {
     const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
     void dialog.show(() => <DialogSettings section="zdr" />)
@@ -1771,6 +1775,13 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           use: useZdrModel,
           settings: () => void openZdrSettings(),
         }
+      },
+      zdrGate: {
+        open: () => zdr.answer() === "known",
+        wait: (message) => {
+          setZdrWaiting(message)
+          return zdr.known()
+        },
       },
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
@@ -2919,6 +2930,11 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
           </Show>
         </Match>
       </Switch>
+      <Show when={zdrWaits()}>
+        <div data-component="zdr-waiting" class="px-3 pt-2 text-12-regular" role="status">
+          {language.t("prompt.zdr.waiting")}
+        </div>
+      </Show>
       <Show when={zdrHeld()}>
         {(message) => (
           <ZdrBanner

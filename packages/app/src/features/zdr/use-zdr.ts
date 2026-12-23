@@ -9,7 +9,8 @@ import { guestPolicy, holdOf, isGuest, isStatus, readPolicy, type ZdrPolicy } fr
 // Zero data retention as the app reads it: GET /zdr, only from an engine that reports zeroDataRetention, read again when
 // the engine reloads its settings (a change through these routes or by hand reloads it) or the app reconnects. The
 // routes are the owner's, so an invited guest gets 401 or 403. The policy is the engine process's, so the server's own
-// client reads it; `directory` only says whose providers the models are read for.
+// client reads it; `directory` only says whose providers the models are read for. The engine asks each model server on
+// this computer before it answers, so an answer can take seconds: until then everything here reads as not known.
 
 export function useZdrStatus(options: { directory?: () => string | undefined } = {}) {
   const global = useGlobal()
@@ -37,6 +38,10 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
         .catch((cause: unknown) => ({ data: undefined, status: undefined, error: cause, guest: undefined })),
   )
 
+  // `latest` before the first answer holds the nearest Suspense, which is the whole page: a conversation would open only
+  // once every model server on this computer had answered or run out of time.
+  const latest = () => (read.state === "unresolved" || read.state === "pending" ? undefined : read.latest)
+
   createEffect(() => {
     const current = sdk()
     if (!current) return
@@ -49,16 +54,41 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
 
   /** Whether the app knows what zero data retention says: read, refused or failed, or the engine has none. */
   const settled = () =>
-    serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || read.latest !== undefined)
+    serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || latest() !== undefined)
   const shown = (): ZdrPolicy => {
-    if (read.latest?.data) return read.latest.data.enabled ? "on" : "off"
-    if (read.latest?.guest) return read.latest.guest
+    const answer = latest()
+    if (answer?.data) return answer.data.enabled ? "on" : "off"
+    if (answer?.guest) return answer.guest
     return settled() && !serverSync().capabilities().zeroDataRetention ? "off" : "unknown"
   }
 
+  /**
+   * Whether a message may be checked now: "known" once the engine said on or off, or has no zero data retention;
+   * "reading" while an answer that could say so is on its way; "failed" when the last one did not say.
+   */
+  const answer = () => {
+    if (shown() !== "unknown") return "known"
+    return !settled() || read.loading ? "reading" : "failed"
+  }
+  // The effect ends with its composer, so a message waiting in one that closes is not sent.
+  const waiting: ((known: boolean) => void)[] = []
+  createEffect(() => {
+    const now = answer()
+    if (now === "reading") return
+    for (const resolve of waiting.splice(0)) resolve(now === "known")
+  })
+
   return {
     /** Zero data retention as the engine holds it, or undefined while unread, unsupported or refused. */
-    status: () => read.latest?.data,
+    status: () => latest()?.data,
+    answer,
+    /** Waits for `answer`, asking again after a failure: true once it is known, false when asking failed. */
+    known: () =>
+      new Promise<boolean>((resolve) => {
+        if (answer() === "known") return resolve(true)
+        waiting.push(resolve)
+        if (answer() === "failed") refresh()
+      }),
     loading: () => read.loading,
     settled,
     /**
@@ -69,12 +99,12 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     /** The same, asked of the engine now: what decides at the moment something would be sent. */
     holdNow: async (started: () => boolean | undefined = () => false) =>
       holdOf(await readPolicy(sdk()?.client), started()),
-    guest: () => isGuest(read.latest?.status),
+    guest: () => isGuest(latest()?.status),
     /** What went wrong reading it, when the engine answered something other than a status or a guest's refusal. */
     failure: () => {
-      const latest = read.latest
-      if (!latest || latest.data || isGuest(latest.status)) return undefined
-      const outcome = outcomeOf({ error: latest.error })
+      const answer = latest()
+      if (!answer || answer.data || isGuest(answer.status)) return undefined
+      const outcome = outcomeOf({ error: answer.error })
       return "error" in outcome ? outcome.error : undefined
     },
     refresh,
