@@ -130,7 +130,10 @@ const park: { window?: BrowserWindow } = {}
 // What only Inspect reads of a log entry, kept beside it so the agent's own reports stay as they are.
 const logIds = new WeakMap<object, string>()
 const logIdCount = { value: 0 }
-const requestBytes = new WeakMap<BrowserAgentRequest, number>()
+const requestFacts = new WeakMap<BrowserAgentRequest, { order: number; started: number; ended: number; bytes?: number }>()
+// When each unfinished request started, by webRequest id. A tab's own list forgets the old page's at a navigation.
+const requestStarts = new Map<number, { order: number; started: number }>()
+const requestCount = { value: 0 }
 
 const PARTITION = "persist:vector-browser"
 // The park window's own page loads nothing, in a partition of its own that keeps nothing on disk.
@@ -329,6 +332,7 @@ function hardenSession(partition: Electron.Session) {
   partition.webRequest.onSendHeaders((details) => {
     const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
     if (!tab) return
+    requestStarts.set(details.id, { order: ++requestCount.value, started: Date.now() })
     const entry = {
       request: { method: details.method, url: redactText(details.url), type: details.resourceType, at: now() },
       started: Date.now(),
@@ -349,6 +353,8 @@ function finishRequest(
   details: { id: number; url: string; method: string; webContentsId?: number; resourceType: string },
   outcome: { status?: number; error?: string; bytes?: number },
 ) {
+  const start = requestStarts.get(details.id) ?? { order: ++requestCount.value, started: Date.now() }
+  requestStarts.delete(details.id)
   const tab = details.webContentsId === undefined ? undefined : tabsByContents.get(details.webContentsId)?.tab
   if (!tab) return
   const started = tab.inflight.get(details.id)
@@ -364,7 +370,7 @@ function finishRequest(
     ...(outcome.error === undefined ? {} : { error: redactText(outcome.error) }),
     ...(started ? { durationMs: Date.now() - started.started } : {}),
   }
-  if (outcome.bytes !== undefined) requestBytes.set(request, outcome.bytes)
+  requestFacts.set(request, { ...start, ended: Date.now(), bytes: outcome.bytes })
   tab.requests = [...tab.requests, request].slice(-REQUESTS_KEPT)
   const frame = details.resourceType === "mainFrame" || details.resourceType === "subFrame"
   const failed =
@@ -1507,7 +1513,7 @@ export function clearLogs() {
 /**
  * A tab's console and requests for Inspect, which reads them again and again while it is open. It is no command: it
  * opens no browser, waits behind nothing, clears nothing, adds no action to the agent's timeline and does not count as
- * use, so an open drawer never keeps an idle browser alive. The entries were masked when they were logged.
+ * use, so an open drawer never keeps an idle browser alive. redactText masked the entries when they were logged.
  */
 export function readBrowserAgentLogs(contextId: string, tabId?: string): BrowserAgentLogs {
   const id = contextId.trim()
@@ -1524,15 +1530,23 @@ export function readBrowserAgentLogs(contextId: string, tabId?: string): Browser
       message: cutLogText(entry.message),
       ...(entry.location === undefined ? {} : { location: cutLogText(entry.location) }),
     })),
-    // The log holds requests as they ended, and a page's document can end after the files it loads.
+    // The log holds requests as they ended: a page's document can end after the files it loads, and the old page's
+    // requests are cancelled after the new page's document started.
     requests: tab.requests
-      .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
-      .map((request) => ({
+      .flatMap((request) => {
+        const facts = requestFacts.get(request)
+        return facts ? [{ request, facts }] : []
+      })
+      .toSorted((a, b) => a.facts.order - b.facts.order)
+      .map(({ request, facts }) => ({
         ...request,
         id: logId(request),
+        method: cutLogText(redactText(request.method)),
         url: cutLogText(request.url),
+        at: new Date(facts.started).toISOString(),
+        durationMs: facts.ended - facts.started,
         ...(request.error === undefined ? {} : { error: cutLogText(request.error) }),
-        ...(requestBytes.has(request) ? { bytes: requestBytes.get(request) } : {}),
+        ...(facts.bytes === undefined ? {} : { bytes: facts.bytes }),
       })),
   }
 }

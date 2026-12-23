@@ -660,6 +660,37 @@ describe("the logs Inspect reads", () => {
     await run({ contextId: "ses_inspect", command: "closeBrowser" })
   })
 
+  test("the page a navigation leaves keeps its requests before the new page's, and a tie keeps the order", async () => {
+    await run({ contextId: "ses_leave", command: "openUrl", url: "http://localhost:3000/" })
+    const page = latest().webContents
+    const poll = request(page, "http://localhost:3000/poll", "xhr")
+    await Bun.sleep(20)
+    const next = request(page, "http://localhost:3000/next", "mainFrame")
+    poll({ error: "net::ERR_ABORTED" })
+    const first = request(page, "http://localhost:3000/first.js", "script")
+    const second = request(page, "http://localhost:3000/second.js", "script")
+    second({ statusCode: 200 })
+    first({ statusCode: 200 })
+    next({ statusCode: 200 })
+    const requests = agent.readBrowserAgentLogs("ses_leave").requests
+    expect(requests.map((entry) => new URL(entry.url).pathname)).toEqual(["/poll", "/next", "/first.js", "/second.js"])
+    expect(requests[0]!.durationMs).toBeGreaterThanOrEqual(15)
+    expect(Date.parse(requests[0]!.at)).toBeLessThan(Date.parse(requests[1]!.at))
+    expect(agent.readBrowserAgentLogs("ses_leave").requests.map((entry) => entry.id)).toEqual(
+      requests.map((entry) => entry.id),
+    )
+    // A page that is gone has nothing to read.
+    page.destroyed = true
+    expect(agent.readBrowserAgentLogs("ses_leave")).toEqual({
+      contextId: "ses_leave",
+      url: "",
+      console: [],
+      requests: [],
+    })
+    page.destroyed = false
+    await run({ contextId: "ses_leave", command: "closeBrowser" })
+  })
+
   test("reading leaves the agent's reports, its timeline and the idle clock as they were", async () => {
     await run({ contextId: "ses_quiet", command: "openUrl", url: "http://localhost:3000/" })
     const page = latest().webContents
@@ -728,13 +759,20 @@ describe("the logs Inspect reads", () => {
     page.emit("console-message", { level: "info", message: "x".repeat(50_000), sourceId: "", lineNumber: 0 })
     request(page, "http://localhost:3000/api?access_token=urlsecret", "xhr")({ statusCode: 200 })
     request(page, `data:image/png;base64,${"A".repeat(50_000)}`, "image")({ statusCode: 200 })
+    const long = "y".repeat(50_000)
+    page.emit("console-message", { level: "info", message: "far", sourceId: `file:///${long}`, lineNumber: 1 })
+    request(page, "http://localhost:3000/b", "xhr")({ error: `token=errorsecret ${long}` })
     const logs = agent.readBrowserAgentLogs("ses_masked")
-    expect(JSON.stringify(logs)).not.toMatch(/pagesecret|consolesecret|sourcesecret|urlsecret/)
+    expect(JSON.stringify(logs)).not.toMatch(/pagesecret|consolesecret|sourcesecret|urlsecret|errorsecret/)
     expect(logs.url).toContain("http://localhost:3000/")
     expect(logs.console[0]!.message).toContain("[REDACTED]")
     expect(logs.console[1]!.message).toHaveLength(2_000)
     expect(logs.console[1]!.message.endsWith("…")).toBe(true)
-    expect(logs.requests.map((entry) => entry.url.length > 2_000)).toEqual([false, false])
+    expect(logs.console[2]!.location).toHaveLength(2_000)
+    expect(logs.requests[2]!.error).toHaveLength(2_000)
+    page.url = `http://localhost:3000/${long}`
+    expect(agent.readBrowserAgentLogs("ses_masked").url).toHaveLength(2_000)
+    expect(logs.requests[1]!.url).toHaveLength(2_000)
     expect(logs.requests[1]!.url.startsWith("data:image/png")).toBe(true)
     await run({ contextId: "ses_masked", command: "closeBrowser" })
   })
