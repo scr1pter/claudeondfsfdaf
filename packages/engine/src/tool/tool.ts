@@ -77,11 +77,6 @@ export type Context<M extends Metadata = Metadata> = {
   metadata(input: { title?: string; metadata?: M }): Effect.Effect<void>
   deniedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
   /**
-   * What the rules that name this permission itself say for a pattern, the last one winning; wildcard permissions such
-   * as "*" do not count. For a grant that must have been given on purpose. Never prompts.
-   */
-  namedRule?(permission: string, pattern: string): Effect.Effect<PermissionV1.Action | undefined>
-  /**
    * Resolves with the person's answer, "once" or "always", so a tool can tell them apart; nothing when a rule allowed
    * the request without a prompt. A context that only checks rules may still return `Effect.void`.
    * A caller may choose the request ID when another process must verify this exact ask and reply.

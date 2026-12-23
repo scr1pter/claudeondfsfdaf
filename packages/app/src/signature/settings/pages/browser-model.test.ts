@@ -52,7 +52,7 @@ describe("browser permission rules", () => {
     expect(newSitesPatch({ browser_external: "ask", browser_interact: { "*": "ask" } }, "read")).toEqual({
       browser_external: "allow",
       browser_interact: { "*": "deny" },
-      browser_read: { "*": "allow" },
+      "browser:read": { "*": "allow" },
     })
     expect(sitesWritable({ browser_external: "ask" })).toBe(false)
     expect(newSites({ browser_external: "allow", browser_interact: "deny" })).toBe("read")
@@ -90,15 +90,20 @@ describe("browser permission rules", () => {
     expect(removable(rules)).toBe(false)
   })
 
-  test("only Read only writes browser_read, and the other choices take it back", () => {
-    expect(newSitesPatch({}, "block")).not.toHaveProperty("browser_read")
-    expect(sitePatch({}, "https://a.example", "blocked")).not.toHaveProperty("browser_read")
-    expect(sitePatch({}, "https://a.example", "read").browser_read).toEqual({
+  test("only Read only writes browser:read, and the other choices take it back", () => {
+    expect(newSitesPatch({}, "block")).not.toHaveProperty(["browser:read"])
+    expect(sitePatch({}, "https://a.example", "blocked")).not.toHaveProperty(["browser:read"])
+    expect(sitePatch({}, "https://a.example", "read")["browser:read"]).toEqual({
       "*": "deny",
       "https://a.example": "allow",
     })
-    const read = { browser_read: { "*": "allow" } }
-    expect(newSitesPatch(read, "ask").browser_read).toEqual({ "*": "deny" })
-    expect(sitePatch(read, "https://a.example", "use").browser_read).toEqual({ "https://a.example": "deny" })
+    const read = { "browser:read": { "*": "allow" } }
+    expect(newSitesPatch(read, "ask")["browser:read"]).toEqual({ "*": "deny" })
+    expect(sitePatch(read, "https://a.example", "use")["browser:read"]).toEqual({ "https://a.example": "deny" })
+  })
+
+  test("Read only for new sites lets no listed site be read that could not be before", () => {
+    const rules = { browser_external: { "*": "ask", "https://a.example": "ask" }, browser_interact: { "*": "deny" } }
+    expect(newSitesPatch(rules, "read")["browser:read"]).toEqual({ "*": "allow", "https://a.example": "deny" })
   })
 })

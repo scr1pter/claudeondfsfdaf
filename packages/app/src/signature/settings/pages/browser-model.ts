@@ -8,7 +8,7 @@ export type SiteAccess = "use" | "read" | "blocked"
 export type NewSites = "ask" | "allow" | "read" | "block"
 
 type Action = "ask" | "allow" | "deny"
-type Permission = "browser" | "browser_external" | "browser_interact"
+type Permission = "browser" | "browser_external" | "browser_interact" | "browser:read"
 /** The config's `permission`, in the file's order. */
 export type BrowserRules = Record<string, unknown>
 
@@ -85,13 +85,18 @@ export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
   return {
     browser_external: patch("browser_external", NEW_SITES[choice][0]),
     browser_interact: patch("browser_interact", NEW_SITES[choice][1]),
-    ...(choice === "read" || rules.browser_read !== undefined ? { browser_read: readRules(choice === "read") } : {}),
+    ...(choice === "read" || rules["browser:read"] !== undefined ? { "browser:read": readRules(rules, choice) } : {}),
   }
 }
 
-// "Read only" refuses acting on a site, which covers reading it too; `browser_read` is what lets the engine read it
-// anyway (tool/browser.ts). Written only by that choice, so a config without it stays as strict as it was.
-const readRules = (on: boolean): Record<string, Action> => ({ "*": on ? "allow" : "deny" })
+// "Read only" refuses acting on a site, which covers reading it too; `browser:read` is what lets the engine read it
+// anyway (tool/browser.ts). Written only by that choice, so a config without it stays as strict as it was. The choice
+// is for sites not in the list: a listed site that nothing lets be read keeps it that way.
+function readRules(rules: BrowserRules, choice: NewSites): Record<string, Action> {
+  if (choice !== "read") return { "*": "deny" }
+  const listed = sites(rules).filter((site) => action(rules, "browser:read", site.key) !== "allow")
+  return { "*": "allow", ...Object.fromEntries(listed.map((site) => [site.key, "deny" as const])) }
+}
 
 const isLocal = (url: URL) =>
   ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.hostname.endsWith(".localhost")
@@ -167,8 +172,10 @@ export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess |
   return {
     browser_external: patch("browser_external", SITE[access][0]),
     browser_interact: patch("browser_interact", SITE[access][1]),
-    ...(access === "read" || rules.browser_read !== undefined
-      ? { browser_read: rules.browser_read === undefined ? { "*": "deny" as const, [key]: read } : { [key]: read } }
+    ...(access === "read" || rules["browser:read"] !== undefined
+      ? {
+          "browser:read": rules["browser:read"] === undefined ? { "*": "deny" as const, [key]: read } : { [key]: read },
+        }
       : {}),
   }
 }

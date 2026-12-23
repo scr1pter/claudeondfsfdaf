@@ -10,7 +10,10 @@ import { ResearchStore } from "@vectordevai/core/research/store"
 import { WebFetchRequest } from "@vectordevai/core/util/webfetch-request"
 import type { SessionV1 } from "@vectordevai/core/v1/session"
 
+import { Config } from "@/config/config"
+import { Permission } from "@/permission"
 import { SessionCleanup } from "@/session/cleanup"
+import { Wildcard } from "@vectordevai/core/util/wildcard"
 import { BrowserBridge } from "./browser-bridge"
 import { Tool } from "./tool"
 import { PermissionPolicy } from "@vectordevai/schema/permission-policy"
@@ -625,6 +628,7 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
     const store = Option.getOrUndefined(yield* Effect.serviceOption(ResearchStore.Service))
     // Present wherever the registry builds the tools (the terminal tool requires it there).
     const guests = Option.getOrUndefined(yield* Effect.serviceOption(FreeModelGuests.Service))
+    const config = Option.getOrUndefined(yield* Effect.serviceOption(Config.Service))
     return {
       description: DESCRIPTION,
       parameters: Parameters,
@@ -803,13 +807,19 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         : Effect.succeed(false)
     }
 
-    // "Read only" (Settings › Browser): acting on the site is refused, and a `browser_read` rule, which only that
-    // choice writes, still lets the page be read and captured. Without the rule a refusal covers reading, as it always
-    // has; a blocked site stays blocked.
+    // "Read only" (Settings › Browser) refuses acting on a site and still lets the page be read and captured. It is
+    // honoured only as the person's own global config says it: `browser:read` allow (a name no tool of a server can
+    // take) beside their own refusal to act and their own leave to open. A repository, an agent or a session cannot
+    // grant it, and without it a refusal covers reading, as it always has.
     function readOnly(origin: string, ctx: Tool.Context) {
       return Effect.gen(function* () {
-        if (!ctx.namedRule || (yield* ctx.namedRule("browser_read", origin)) !== "allow") return false
-        if (!(yield* denied("browser_interact", origin, ctx))) return false
+        if (!config) return false
+        if (Config.lockedKeys().includes("permission")) return false
+        const own = Permission.fromConfig((yield* config.getGlobal()).permission ?? {})
+        const read = own.findLast((rule) => rule.permission === "browser:read" && Wildcard.match(origin, rule.pattern))
+        if (read?.action !== "allow") return false
+        if (Permission.evaluate("browser_interact", origin, own).action !== "deny") return false
+        if (Permission.evaluate("browser_external", origin, own).action !== "allow") return false
         return !(yield* denied("browser_external", origin, ctx))
       })
     }
