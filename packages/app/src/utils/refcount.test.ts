@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { createRoot } from "solid-js"
+import { createRoot, onCleanup } from "solid-js"
 import { createRefCountMap } from "./refcount"
 import { pathKey } from "./path-key"
 
@@ -45,5 +45,26 @@ describe("createRefCountMap", () => {
     expect(removed).toEqual([])
     second()
     expect(removed).toEqual(["C:/repo"])
+  })
+
+  test("keeps an item's own subscriptions while a later owner still uses it", () => {
+    const ended: string[] = []
+    const map = createRefCountMap((key) => {
+      onCleanup(() => ended.push(key))
+      return key
+    })
+    const first = createRoot((dispose) => {
+      map("/project")
+      return dispose
+    })
+    const second = createRoot((dispose) => {
+      map("/project")
+      return dispose
+    })
+
+    first()
+    expect(ended).toEqual([])
+    second()
+    expect(ended).toEqual(["/project"])
   })
 })

@@ -155,6 +155,14 @@ export function upsertCommandRegistration(registrations: CommandRegistration[], 
   return [entry, ...registrations.filter((x) => x.key !== entry.key)]
 }
 
+/**
+ * The registrations that count: the newest of each key, newest first. One that was replaced stays in the store under
+ * the newer one, so a page that only passes through gives the lasting one its commands back when it goes.
+ */
+export function activeCommandRegistrations(registrations: readonly CommandRegistration[]) {
+  return registrations.reduceRight<CommandRegistration[]>(upsertCommandRegistration, [])
+}
+
 type CommandCatalog = Record<string, CommandCatalogItem>
 
 /**
@@ -404,7 +412,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
       const seen = new Set<string>()
       const all: CommandOption[] = []
 
-      for (const reg of store.registrations) {
+      for (const reg of activeCommandRegistrations(store.registrations)) {
         for (const opt of reg.options()) {
           if (seen.has(opt.id)) {
             if (import.meta.env.DEV && !warnedDuplicates.has(opt.id)) {
@@ -509,7 +517,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
         key: id,
         options,
       }
-      setStore("registrations", (arr) => upsertCommandRegistration(arr, entry))
+      setStore("registrations", (arr) => [entry, ...arr])
       onCleanup(() => {
         setStore("registrations", (arr) => arr.filter((x) => x !== entry))
       })
