@@ -107,7 +107,12 @@ export function createComputerState(input: ComputerStateInput): ComputerStateVal
         },
       )
     read(1)
-    return { state, desktop, resumeReady: () => state()?.backend !== "local-windows" || setup.ready }
+    return {
+      state,
+      desktop,
+      // A helper that cannot recover has no check to offer: Resume is what starts a fresh one.
+      resumeReady: () => state()?.backend !== "local-windows" || state()?.problem === "helper_restart" || setup.ready,
+    }
   }
 
   const silence = input.silenceMs ?? Computer.LIMITS.engineSilenceMs

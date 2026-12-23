@@ -868,6 +868,8 @@ export async function startComputer(deps: ComputerStartupDeps): Promise<Computer
     return () => deps.power.removeListener(name, callback)
   })
   async function trustedControl(action: Computer.OverlayAction, requestID?: string) {
+    // A fresh Windows helper has verified no mouse and keyboard yet, so it starts first and the check below decides.
+    if (action === "resume" && platform === "win32") await controller.recover()
     if (
       (action === "resume" || action === "hand-over" || action === "not-now") &&
       platform === "win32" &&

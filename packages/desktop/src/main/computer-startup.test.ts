@@ -358,42 +358,46 @@ describe("startup and the bridge pair (section 2.8)", () => {
 describe("trusted Windows input setup integration (synthetic helper, not native proof)", () => {
   function setup(overrides: Parameters<typeof fixture>[0] = {}) {
     const probe: { slow: boolean; elevated: boolean | undefined } = { slow: false, elevated: false }
-    const data = new Set<(bytes: Uint8Array) => void>()
-    const exits = new Set<(event: { code?: number; signal?: string }) => void>()
     const requests: { op: string; action?: string }[] = []
-    const fake = createFakeHelper(
-      { platform: "windows", scenario: "notes" },
-      {
-        write: (bytes) => {
-          for (const cb of data) cb(bytes)
+    const fakes: ReturnType<typeof createFakeHelper>[] = []
+    const spawn = (): HelperChannel => {
+      const data = new Set<(bytes: Uint8Array) => void>()
+      const exits = new Set<(event: { code?: number; signal?: string }) => void>()
+      const fake = createFakeHelper(
+        { platform: "windows", scenario: "notes" },
+        {
+          write: (bytes) => {
+            for (const cb of data) cb(bytes)
+          },
+          exit: (code) => {
+            for (const cb of exits) cb({ code })
+          },
         },
-        exit: (code) => {
-          for (const cb of exits) cb({ code })
+      )
+      fakes.push(fake)
+      return {
+        write(bytes) {
+          requests.push(JSON.parse(Buffer.from(bytes).subarray(4).toString("utf8")))
+          fake.receive(bytes)
         },
-      },
-    )
-    const channel: HelperChannel = {
-      write(bytes) {
-        requests.push(JSON.parse(Buffer.from(bytes).subarray(4).toString("utf8")))
-        fake.receive(bytes)
-      },
-      end: () => fake.endOfInput(),
-      kill: () => fake.endOfInput(),
-      onData(cb) {
-        data.add(cb)
-        return () => void data.delete(cb)
-      },
-      onExit(cb) {
-        exits.add(cb)
-        return () => void exits.delete(cb)
-      },
+        end: () => fake.endOfInput(),
+        kill: () => fake.endOfInput(),
+        onData(cb) {
+          data.add(cb)
+          return () => void data.delete(cb)
+        },
+        onExit(cb) {
+          exits.add(cb)
+          return () => void exits.delete(cb)
+        },
+      }
     }
     const helper = new ComputerHelper({
       platform: "win32",
       channel: "dev",
       packaged: false,
       check: async () => {},
-      spawn: () => channel,
+      spawn,
       probeCommand: async () => {
         if (probe.slow) throw new Error("The helper check timed out.")
         return {
@@ -414,7 +418,15 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
       helper,
       ...overrides,
     })
-    return { ...f, fake, requests, probe }
+    return {
+      ...f,
+      requests,
+      probe,
+      fakes,
+      get fake() {
+        return fakes.at(-1)!
+      },
+    }
   }
   async function flush() {
     for (let i = 0; i < 60; i++) await Promise.resolve()
@@ -477,6 +489,72 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     expect(before()).toBeGreaterThan(tray)
     expect(runtime.service.state().holder).toBeUndefined()
     expect(f.requests.some((item) => item.op === "session.begin")).toBe(false)
+  })
+
+  /** A verified Windows run that holds the computer, as an engine with an open event stream would have it. */
+  async function holding(
+    overrides: Parameters<typeof fixture>[0],
+    body: (f: ReturnType<typeof setup> & { runtime: Runtime; observe(): Promise<unknown> }) => Promise<void>,
+  ) {
+    const f = setup(overrides)
+    const runtime = await f.start()
+    await runtime.service.inputSetup!("start")
+    f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+    await runtime.service.setPrefs({ enabled: true })
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async () => Response.json({ paths: [], directories: [] })) as typeof fetch
+    const scope = { rootSessionID: "ses_setup", sessionID: "ses_setup", directory: "/virtual/a" }
+    const call = (id: number, command: "acquire" | "listApps", extra: Record<string, unknown>) =>
+      f.captured.start!.executor.run(
+        { v: 1, command, ...scope, ...extra } as never,
+        Object.freeze({ id, command, ...scope }) as never,
+      )
+    try {
+      runtime.attach({
+        url: "http://127.0.0.1:4096",
+        password: "synthetic",
+        source: {
+          async *events(signal: AbortSignal) {
+            yield { directory: scope.directory, payload: { type: "server.connected" } }
+            await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))
+          },
+          statuses: async () => ({}),
+          requests: async () => [],
+          drains: async () => [],
+          prompts: async () => [],
+        },
+      })
+      await flush()
+      const acquired = (await call(1, "acquire", { title: "Synthetic holder" })) as { lease: number }
+      await body(Object.assign(f, { runtime, observe: () => call(2, "listApps", { lease: acquired.lease }) }) as never)
+    } finally {
+      globalThis.fetch = realFetch
+    }
+  }
+
+  test("Resume replaces a helper that cannot recover, and never carries the old check over", async () => {
+    await holding({}, async (f) => {
+      const old = f.fake
+      old.control({ type: "broken" })
+      await f.runtime.service.command("takeover")
+      expect(await f.runtime.service.inputSetup!("status").catch(() => "refused")).toBe("refused")
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+      await flush()
+      expect(f.fakes).toHaveLength(1)
+      await f.runtime.service.command("resume").catch(() => {})
+      expect(f.fakes).toHaveLength(2)
+      // The fresh process has no mouse and keyboard check yet, so the run stays paused for the person.
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", holder: { sessionID: "ses_setup" } })
+      expect(f.runtime.service.state().problem).not.toBe("helper_restart")
+      expect(f.requests.filter((item) => item.op === "session.begin")).toHaveLength(0)
+      await f.runtime.service.inputSetup!("start")
+      f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+      // Past the check, Resume reaches the run itself; this fixture has no overlay windows, so it stops there.
+      const resumed = await f.runtime.service.command("resume").catch((error) => String(error))
+      expect(resumed).not.toContain("Calibrate")
+      expect(f.runtime.service.state().pause).toBe("overlay")
+      expect(f.fakes).toHaveLength(2)
+    })
   })
 
   test("start and reset pause an existing holder; status and becoming ready never Resume it", async () => {

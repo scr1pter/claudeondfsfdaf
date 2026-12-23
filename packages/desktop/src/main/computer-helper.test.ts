@@ -384,7 +384,10 @@ describe("helper supervisor", () => {
   test("a failed active heartbeat revokes once before a listener clears active and awaits retirement", async () => {
     const fixture = supervisor()
     const events: Computer.HelperEvent[] = []
-    fixture.helper.onEvent((event) => { events.push(event); fixture.helper.setRunActive(false) })
+    fixture.helper.onEvent((event) => {
+      events.push(event)
+      fixture.helper.setRunActive(false)
+    })
     await fixture.helper.start()
     fixture.helper.setRunActive(true)
     const old = fixture.connections[0]!
@@ -416,7 +419,10 @@ describe("helper supervisor", () => {
     const fixture = supervisor()
     const events: Computer.HelperEvent[] = []
     const intentional: boolean[] = []
-    fixture.helper.onEvent((event) => { events.push(event); intentional.push(fixture.helper.isRefreshing()) })
+    fixture.helper.onEvent((event) => {
+      events.push(event)
+      intentional.push(fixture.helper.isRefreshing())
+    })
     await fixture.helper.start()
     fixture.helper.setRunActive(true)
     fixture.connections[0]!.ignore.add("heartbeat")
@@ -477,6 +483,60 @@ describe("helper supervisor", () => {
     await expect(fixture.helper.start()).rejects.toMatchObject({ code: "unavailable", reason: "helper_missing" })
     await fixture.helper.resume()
     expect(fixture.spawns).toHaveLength(2)
+  })
+
+  test("a helper that cannot recover is reported once, refuses input and stays until an explicit Resume", async () => {
+    const fixture = supervisor()
+    const events: Computer.HelperEvent[] = []
+    const broken: string[] = []
+    fixture.helper.onEvent((event) => events.push(event))
+    fixture.helper.onBroken(() => broken.push("broken"))
+    await fixture.helper.start()
+    fixture.helper.setRunActive(true)
+    fixture.connections[0]!.fake.control({ type: "broken" })
+    await expect(fixture.helper.request("input.setup", { action: "status" })).rejects.toMatchObject({
+      code: "unavailable",
+    })
+    expect(broken).toEqual(["broken"])
+    const sent = fixture.connections[0]!.requests.length
+    // Nothing that acts or starts work reaches it again, while release and cleanup still do.
+    for (const op of ["input.key", "input.type", "session.begin", "app.activate", "capture"] as const)
+      await expect(fixture.helper.request(op)).rejects.toMatchObject({ reason: "helper_missing" })
+    expect(fixture.connections[0]!.requests).toHaveLength(sent)
+    await fixture.helper.request("input.releaseAll")
+    await fixture.helper.request("cancel")
+    fixture.time.advance(1_999)
+    await flush()
+    expect(fixture.spawns).toHaveLength(1)
+    expect(events).toEqual([])
+    const old = fixture.connections[0]!
+    await fixture.helper.resume()
+    expect(fixture.spawns).toHaveLength(2)
+    expect(old.state).toMatchObject({ ends: 1, kills: 1 })
+    expect(events).toEqual([{ event: "exit" }])
+    expect(fixture.connections[1]!.requests.map((request) => request.op)).toEqual(["hello"])
+    await expect(fixture.helper.start()).resolves.toMatchObject({ responsible: true })
+    // A healthy helper is never replaced by Resume.
+    await fixture.helper.resume()
+    expect(fixture.spawns).toHaveLength(2)
+    expect(broken).toEqual(["broken"])
+  })
+
+  test("a fresh helper after a broken one uses the same launch budget", async () => {
+    const fixture = supervisor()
+    await fixture.helper.start()
+    for (let round = 0; round < Computer.LIMITS.helperRestartsPerMinute; round++) {
+      fixture.connections.at(-1)!.fake.control({ type: "broken" })
+      await fixture.helper.request("input.setup", { action: "status" }).catch(() => {})
+      await fixture.helper.resume()
+    }
+    fixture.connections.at(-1)!.fake.control({ type: "broken" })
+    await fixture.helper.request("input.setup", { action: "status" }).catch(() => {})
+    await expect(fixture.helper.resume()).rejects.toMatchObject({ reason: "helper_missing" })
+    fixture.time.advance(60_000)
+    await flush()
+    await fixture.helper.resume()
+    expect(fixture.spawns).toHaveLength(Computer.LIMITS.helperRestartsPerMinute + 2)
   })
 
   test("permission refresh shares one restart and one exit, reruns preflight and leaves a sessionless helper", async () => {

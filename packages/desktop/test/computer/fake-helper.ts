@@ -224,6 +224,8 @@ const Control = Schema.Union([
     dx: optional(Schema.Finite),
     dy: optional(Schema.Finite),
   }),
+  /** The process can no longer vouch for its input: it refuses input for good and says that it needs a restart. */
+  Schema.Struct({ type: Schema.Literal("broken") }),
   Schema.Struct({ type: Schema.Literal("display_change") }),
   Schema.Struct({ type: Schema.Literal("focus"), windowId: Schema.String, node: optional(Schema.String) }),
   Schema.Struct({ type: Schema.Literal("lock"), locked: Schema.Boolean }),
@@ -435,6 +437,7 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
     captures: number
     sessions: number
     closed: boolean
+    broken?: boolean
   } = { locked: false, secureInput: false, received: 0, captures: 0, sessions: 0, closed: false }
 
   // Details never overwrite the entry's own time and kind.
@@ -467,6 +470,8 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
     const request = { id, args: decoded.value as unknown as Args }
     record("request", { id, op })
     if (op === "hello" && options.hangHello) return
+    if (state.broken && (op === "session.begin" || (op.startsWith("input.") && op !== "input.releaseAll")))
+      return fail(id, "unavailable", "This helper cannot recover.", true)
     if (IMMEDIATE.has(op as Computer.HelperOpName)) {
       answer(request, run(request))
       if (op === "shutdown") return exit(0, "shutdown")
@@ -531,8 +536,8 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
     if (outcome.image) write(outcome.image)
   }
 
-  function fail(id: number, code: Computer.ComputerErrorCode, error: string) {
-    const failure = { id, ok: false, code, error }
+  function fail(id: number, code: Computer.ComputerErrorCode, error: string, restart = false) {
+    const failure = { id, ok: false, code, error, ...(restart ? { restart: true } : {}) }
     if (!Schema.is(Computer.HelperFailure)(failure))
       throw new Error(`The fake helper built an invalid failure: ${code}`)
     record("response", { id, ok: false, code })
@@ -2002,6 +2007,7 @@ export function createFakeHelper(options: FakeOptions, io: FakeIo) {
       record("control", {
         message: value.type === "user_input" && value.key !== undefined ? { ...value, key: "redacted" } : value,
       })
+      if (value.type === "broken") state.broken = true
       if (value.type === "display_change") {
         desktop.displayChange()
         emit({ event: "display_change" })

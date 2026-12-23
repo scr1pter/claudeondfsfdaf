@@ -112,7 +112,12 @@ export function createComputerSession(input: {
     disconnect(): void
     observe?(event: KeepAwakeEvent): void | Promise<void>
   }
-  helper: { setRunActive(active: boolean): void; resume(): Promise<unknown>; isRefreshing?(): boolean }
+  helper: {
+    setRunActive(active: boolean): void
+    resume(): Promise<unknown>
+    isRefreshing?(): boolean
+    onBroken?(callback: () => void): () => void
+  }
   exclusions():
     | { vectorPids: readonly number[]; vectorWindowIds: readonly string[] }
     | Promise<{ vectorPids: readonly number[]; vectorWindowIds: readonly string[] }>
@@ -145,6 +150,8 @@ export function createComputerSession(input: {
     candidate?: Entry
     locked: boolean
     needsResume: boolean
+    /** True only while Resume retires a helper that cannot recover. */
+    replacing: boolean
     helperEpoch: number
     endTimer?: unknown
     closeTimer?: unknown
@@ -157,6 +164,7 @@ export function createComputerSession(input: {
     pumping: false,
     locked: false,
     needsResume: false,
+    replacing: false,
     helperEpoch: 0,
   }
   let nativeWork: Promise<void> = Promise.resolve()
@@ -260,14 +268,18 @@ export function createComputerSession(input: {
   }
 
   function recoverHelper() {
-    const epoch = state.helperEpoch
     return new Promise<void>((resolve, reject) => {
       const status = { settled: false }
       const timer = clock.setTimeout(() => {
         status.settled = true
         reject(new ComputerError("unavailable", "The computer helper could not resume."))
       }, 5000)
-      void input.helper.resume().then(
+      // Resume may replace a helper that cannot recover. That exit is the old process's, not the end of this task.
+      state.replacing = true
+      const resuming = input.helper.resume()
+      state.replacing = false
+      const epoch = state.helperEpoch
+      void resuming.then(
         () => {
           if (status.settled) return
           status.settled = true
@@ -457,6 +469,7 @@ export function createComputerSession(input: {
       pause: undefined,
       ask: undefined,
       secureInputHolder: undefined,
+      problem: undefined,
       step: undefined,
       escStops: false,
     }
@@ -783,10 +796,7 @@ export function createComputerSession(input: {
           : new ComputerError("paused", "The screen indicator is unavailable.")
       }
       check(run, revision)
-      if (
-        state.current.mode === "foreground" &&
-        (!declared(run) || run.inputAlive !== true)
-      ) {
+      if (state.current.mode === "foreground" && (!declared(run) || run.inputAlive !== true)) {
         void pause("detection")
         throw new ComputerError("paused", "Physical input detection is unavailable.")
       }
@@ -832,17 +842,33 @@ export function createComputerSession(input: {
     return Promise.allSettled([stopped, inhibited]).then(() => {})
   }
 
+  async function refreshHelper(run: Run, revision: number) {
+    await recoverHelper()
+    if (state.run !== run || run.revision !== revision)
+      throw new ComputerError("stopped", "This computer lease has ended.")
+    const hello = await input.backend.hello()
+    if (state.run !== run || run.revision !== revision)
+      throw new ComputerError("stopped", "This computer lease has ended.")
+    run.hello = hello
+    if (state.current.problem !== "helper_restart") return
+    state.current = { ...state.current, problem: undefined }
+    show(run)
+  }
+
+  /** The person pressed Resume, but something else has to pass first: only the fresh helper starts, still paused. */
+  async function recover() {
+    const run = state.run
+    if (!run || state.current.phase !== "paused" || state.current.problem !== "helper_restart") return
+    if (state.locked) throw new ComputerError("locked", "The computer is locked.")
+    await refreshHelper(run, advance(run))
+  }
+
   async function resume() {
     const run = state.run
     if (!run || state.current.phase !== "paused") return
     if (state.locked) throw new ComputerError("locked", "The computer is locked.")
     const revision = advance(run)
-    if (state.needsResume || state.current.pause === "helper") {
-      await recoverHelper()
-      if (state.run !== run || run.revision !== revision)
-        throw new ComputerError("stopped", "This computer lease has ended.")
-      run.hello = await input.backend.hello()
-    }
+    if (state.needsResume || state.current.pause === "helper") await refreshHelper(run, revision)
     if (state.run !== run || run.revision !== revision)
       throw new ComputerError("stopped", "This computer lease has ended.")
     await endNative(run)
@@ -862,6 +888,7 @@ export function createComputerSession(input: {
       pause: undefined,
       ask: undefined,
       secureInputHolder: undefined,
+      problem: undefined,
     }
     show(run)
     await beforeStep(run.scope)
@@ -889,6 +916,7 @@ export function createComputerSession(input: {
       pause: undefined,
       ask: undefined,
       secureInputHolder: undefined,
+      problem: undefined,
       step: undefined,
       escStops: false,
     }
@@ -941,6 +969,16 @@ export function createComputerSession(input: {
 
   const unlisten = input.overlay.onLost(() => {
     if (state.run) void pause("overlay")
+  })
+  const unbroken = input.helper.onBroken?.(() => {
+    state.needsResume = true
+    const run = state.run
+    if (!run) return
+    run.inputAlive = false
+    // Paused in this same turn, so the uncertain action ends as "paused" and its screenshot and references go.
+    state.current = { ...state.current, problem: "helper_restart" }
+    if (state.current.phase === "paused") show(run)
+    else void pause("helper")
   })
 
   return {
@@ -1111,6 +1149,7 @@ export function createComputerSession(input: {
     },
     pause,
     resume,
+    recover,
     stop,
     stopSession(sessionID: string) {
       for (const entry of [...queue.values()])
@@ -1272,6 +1311,12 @@ export function createComputerSession(input: {
       if (event.event === "locked") state.locked = event.locked
       if (event.event === "exit") state.helperEpoch++
       const run = state.run
+      if (event.event === "exit" && state.replacing) {
+        state.needsResume = true
+        state.native = undefined
+        if (run) run.inputAlive = undefined
+        return
+      }
       if (!run) {
         if (event.event === "exit" && !input.helper.isRefreshing?.()) {
           state.needsResume = true
@@ -1303,7 +1348,9 @@ export function createComputerSession(input: {
         // Intentional asks, handoffs and permission replacement keep their ordinary paused UX.
         rejectQueue(false)
         retire(run, "stopped", false)
-        try { void input.abort(run.scope, "stopped").catch(() => {}) } catch {}
+        try {
+          void input.abort(run.scope, "stopped").catch(() => {})
+        } catch {}
         return
       }
       if (event.event === "locked") {
@@ -1352,6 +1399,7 @@ export function createComputerSession(input: {
       state.closed = true
       disconnect()
       unlisten()
+      unbroken?.()
       subscribers.clear()
       input.keepAwake.close()
     },

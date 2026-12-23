@@ -809,6 +809,11 @@ export const ComputerState = Schema.Struct({
   step: optional(Safe(256)),
   pause: optional(PauseReason),
   secureInputHolder: optional(Safe(256)),
+  /**
+   * What the person has to do first. `helper_restart`: Resume starts a fresh helper. `input_check` (Windows): the
+   * mouse and keyboard check has to pass before Resume.
+   */
+  problem: optional(Schema.Literals(["helper_restart", "input_check"])),
   ask: optional(
     Schema.Struct({
       requestID: RequestID,
@@ -1868,6 +1873,8 @@ export const HelperFailure = Schema.Struct({
   ok: Schema.Literal(false),
   code: ComputerErrorCode,
   error: Bounded(2000),
+  /** This helper process cannot recover and refuses input. The person's next Resume starts a fresh one. */
+  restart: optional(Schema.Literal(true)),
 }).annotate({ identifier: "Computer.HelperFailure" })
 
 /**

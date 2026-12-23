@@ -118,6 +118,7 @@ function fixture(options: FakeOptions & { mode?: Computer.Mode; pointer?: "ask" 
     visible: false,
     request: 0,
     permission: 0,
+    breakHelper: undefined as (() => void) | undefined,
   }
   const settings = {
     get: () => resolve(prefs, policy, state.always),
@@ -170,7 +171,14 @@ function fixture(options: FakeOptions & { mode?: Computer.Mode; pointer?: "ask" 
       await state.approvedWait
       return identities
     },
-    helper: { setRunActive() {}, async resume() {} },
+    helper: {
+      setRunActive() {},
+      async resume() {},
+      onBroken(callback) {
+        state.breakHelper = callback
+        return () => {}
+      },
+    },
     exclusions: () => ({ vectorPids: [helper.desktop.app("vector")!.pid], vectorWindowIds: ["vector-1"] }),
     async abort(scope) {
       state.aborts.push(scope.rootSessionID)
@@ -743,6 +751,41 @@ test("cancelling exact queued or completed acquire keys never stops the holder",
   )
   expect(fake.controller.state().holder?.sessionID).toBe(ROOT.rootSessionID)
   expect(fake.state.aborts).toEqual([])
+})
+
+test("an action a helper could not vouch for ends as paused, is never sent again and needs a new look", async () => {
+  const fake = fixture()
+  await fake.acquire()
+  const notes = await fake.grant("notes")
+  const shot = await fake.run("screenshot", { scope: { app: { key: notes.key } }, budget: BUDGET })
+  fake.blockOps.add("input.key")
+  const act = fake.call("act", {
+    frame: shot.frame.id,
+    steps: [{ kind: "key", combo: ["ArrowLeft"], repeat: 1 }],
+    allowedApps: [notes.key],
+    settleMs: 0,
+  })
+  const result = act.promise.catch((error) => error)
+  await until(() => fake.blocked.length === 1)
+  fake.state.breakHelper!()
+  expect(await result).toMatchObject({ code: "paused" })
+  fake.blockOps.delete("input.key")
+  fake.deliverBlocked()
+  await flush()
+  expect(await fake.executor.control("resume")).toBe(true)
+  await flush()
+  expect(fake.controller.state().phase).toBe("working")
+  expect(fake.sent.filter((request) => request.op === "input.key")).toHaveLength(1)
+  // The earlier screenshot is gone: acting on it needs a new one.
+  const stale = await fake
+    .run("act", {
+      frame: shot.frame.id,
+      steps: [{ kind: "move", at: { x: 40, y: 80 } }],
+      allowedApps: [notes.key],
+      settleMs: 0,
+    })
+    .catch((error) => error)
+  expect(stale).toMatchObject({ code: "stale_frame" })
 })
 
 test("late input from an old task cannot enter a successor's native session", async () => {

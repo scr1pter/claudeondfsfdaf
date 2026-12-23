@@ -71,6 +71,8 @@ function fixture(
     autoDetect: true,
     helperLatched: false,
     refreshing: false,
+    replaces: false,
+    breakHelper: undefined as (() => void) | undefined,
     displays: [] as Promise<void>[],
     helloWait: undefined as Promise<void> | undefined,
     beginWait: undefined as Promise<void> | undefined,
@@ -218,9 +220,16 @@ function fixture(
       setRunActive(active) {
         record("helper-active", active)
       },
+      onBroken(callback) {
+        state.breakHelper = callback
+        return () => {}
+      },
       async resume() {
         record("helper-resume")
         state.helperLatched = false
+        // The real supervisor retires the old process first, and says so while the call is still running.
+        if (state.replaces) session.helperEvent({ event: "exit" })
+        state.replaces = false
       },
     },
     async exclusions() {
@@ -437,7 +446,10 @@ describe("the visible helper-session barrier", () => {
     test(`${name} waits for the first detection answer and then goes on`, async () => {
       const { fake, step } = await begin()
       const before = fake.state.updates.length
-      const settled = step.then(() => "done", (error) => error)
+      const settled = step.then(
+        () => "done",
+        (error) => error,
+      )
       await flush()
       fake.time.advance(480)
       await flush()
@@ -917,6 +929,59 @@ describe("pause, physical presence and power", () => {
     expect(fake.state.visible).toBe(true)
     await expect(fake.session.beforeStep(scope)).rejects.toMatchObject({ code: "paused" })
     expect(fake.kinds()).not.toContain("helper-resume")
+  })
+
+  test("a helper that cannot recover pauses at once, and only Resume starts a fresh one", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const first = fake.session.nativePhase(scope)
+    fake.state.replaces = true
+    fake.state.breakHelper!()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "helper", problem: "helper_restart" })
+    await flush()
+    expect(await fake.session.beforeStep(scope).catch((error) => error)).toMatchObject({ code: "paused" })
+    expect(fake.kinds()).not.toContain("helper-resume")
+    expect(fake.state.begins).toHaveLength(1)
+    const ends = fake.kinds().filter((kind) => kind === "end").length
+    await fake.session.resume()
+    expect(fake.session.state().phase).toBe("working")
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.session.state().holder?.sessionID).toBe(scope.rootSessionID)
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
+    // The old process's session is gone with it; a new one begins, with a phase no earlier frame belongs to.
+    expect(fake.kinds().filter((kind) => kind === "end")).toHaveLength(ends)
+    expect(fake.state.begins).toHaveLength(2)
+    expect(fake.session.nativePhase(scope).phaseRevision).toBeGreaterThan(first.phaseRevision)
+  })
+
+  test("a broken helper found while already paused still needs a fresh one, also for the next task", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    await fake.session.pause("button")
+    fake.state.breakHelper!()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    await fake.session.stop()
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.kinds()).not.toContain("helper-resume")
+    fake.state.replaces = true
+    await fake.acquire(NEXT)
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
+  })
+
+  test("recover replaces the broken helper and stays paused", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    fake.state.replaces = true
+    fake.state.breakHelper!()
+    await fake.session.recover()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "helper" })
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.state.begins).toHaveLength(1)
+    await fake.session.recover()
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
   })
 
   test("lost detection and secure input pause foreground input immediately", async () => {
