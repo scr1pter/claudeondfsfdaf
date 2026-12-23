@@ -1,8 +1,9 @@
-import { createMemo, createResource, type Accessor } from "solid-js"
+import { createMemo, type Accessor } from "solid-js"
 import type { Session, Message } from "@vectordevai/sdk/v2/client"
 import { useSDK } from "@/context/sdk"
 import { delegatedSpend, sessionSpend, sessionTokens } from "@/utils/session-cost"
 import { isInternalSession } from "@/utils/internal-sessions"
+import { createObservedQuery } from "@/utils/observed-query"
 
 // What a session delegated, named per Vector helper. Helper sessions are in no list, so they are read as the session's
 // children, again whenever its rolled-up spend moves while the breakdown is shown. Autocomplete moves it on nearly
@@ -34,17 +35,23 @@ export function createDelegatedSpend(
       }),
     ].join(" ")
   })
-  const [children] = createResource(revision, (key) => {
-    const sessionID = key.split(" ")[0] ?? ""
-    return sdk()
-      .client.session.children({ sessionID })
-      .then(
-        (result) => ({ sessionID, sessions: result.data ?? [] }),
-        () => undefined,
-      )
+  const children = createObservedQuery(() => {
+    const key = revision()
+    const sessionID = key?.split(" ")[0] ?? ""
+    const client = sdk().client
+    return {
+      queryKey: ["session-delegated-spend", sdk().directory, key ?? ""] as const,
+      enabled: key !== undefined,
+      retry: false,
+      queryFn: () =>
+        client.session.children({ sessionID }).then((result) => ({ sessionID, sessions: result.data ?? [] })),
+      // What was read last stays while it is read again.
+      placeholderData: (previous: { sessionID: string; sessions: Session[] } | undefined) => previous,
+    }
   })
   return createMemo(() => {
-    const loaded = children.latest?.sessionID === info()?.id ? children.latest?.sessions : undefined
+    const read = children().data
+    const loaded = read?.sessionID === info()?.id ? read?.sessions : undefined
     // Until the children are read, what was delegated cannot be split between helpers and subagents.
     return {
       ...delegatedSpend(info(), loaded ?? [], messages()),
