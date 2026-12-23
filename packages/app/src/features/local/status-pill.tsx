@@ -5,6 +5,7 @@ import { MenuV2 } from "@vectordevai/ui/v2/menu-v2"
 import { DialogEgressLog } from "./egress-log"
 import { DialogLocalCovers, EgressPopover } from "./egress-popover"
 import { blockedNotice, pillText, pillTitle } from "./local-model"
+import { openDoor } from "@/signature/frame/doors"
 import { showToast } from "@/utils/toast"
 import type { LocalStatusReader } from "./use-local"
 import "./local.css"
@@ -58,8 +59,10 @@ export function LocalStatusPill(props: {
         />
       ))
     if (view === "covers") return void dialog.show(() => <DialogLocalCovers reader={props.reader} />)
-    const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
-    void dialog.show(() => <DialogSettings section="local" />)
+    openDoor("settings", { rest: "local" }, async () => {
+      const { DialogSettings } = await import("@/components/settings-v2/dialog-settings-v2")
+      void dialog.show(() => <DialogSettings section="local" />)
+    })
   }
   return (
     <Show when={props.reader.status()?.policy.enabled ? props.reader.status() : undefined}>
