@@ -1,31 +1,59 @@
 // Small pieces the coordinated runs drawer and the agent launcher share: radio rows and segments the board draws, the
 // switch, the state glyphs and the model chip.
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { createSignal, For, Match, Show, Switch, type JSX } from "solid-js"
+import { createSignal, For, Match, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js"
 import { ModelSelectorPopoverV2, type ModelSelectorModelState } from "@/components/dialog-select-model"
 import { useModels } from "@/context/models"
 import { useFrameContext } from "../../../frame/frame-context"
 import type { Tone } from "./model"
 
-const [kept, setKept] = createSignal("")
+const MORE = '[data-vxs-part="sidebar-verbs"] [aria-haspopup]'
+
+/** Failures by what they are about: a run's id, or "launcher". */
+const [kept, setKept] = createSignal<Record<string, string>>({})
+
+export const forgetErrors = () => setKept({})
 
 /**
- * What went wrong, for the drawer and the launcher. NewLayout reloads the workspaces every 1.5 s and empties its error
- * first, so what the person's own action answered is kept here until they act again.
+ * What went wrong with `about`, for the drawer and the launcher. NewLayout has one error for everything and empties it
+ * at each reload, every 1.5 s. So what the person's own action answered is taken over here, kept with its run, and shown
+ * there only, until they act on it again.
  */
-export function useWorkspaceError() {
+export function useWorkspaceError(about: () => string | undefined) {
   const workspaces = useFrameContext().bridge.workspaces
-  const clear = () => {
-    setKept("")
+  const forget = (id: string | undefined) => {
+    if (id) setKept((all) => ({ ...all, [id]: "" }))
     workspaces.clearError()
   }
   return {
-    text: () => workspaces.error() || kept(),
-    clear,
+    text: () => workspaces.error() || kept()[about() ?? ""],
+    clear: () => forget(about()),
     during: async (action: () => Promise<void>) => {
-      clear()
+      const id = about()
+      forget(id)
       await action()
-      setKept(workspaces.error())
+      const text = workspaces.error()
+      forget(id)
+      if (id && text) setKept((all) => ({ ...all, [id]: text }))
+    },
+  }
+}
+
+export type RunAction = "resume" | "discard" | "merge" | "part"
+
+const [acting, setActing] = createSignal<Record<string, RunAction | undefined>>({})
+
+/** What the desktop is still doing to a run. Kept by run, so neither another run nor a closed drawer forgets it. */
+export function useRunAction(id: () => string) {
+  const error = useWorkspaceError(id)
+  return {
+    now: () => acting()[id()],
+    act: async (name: RunAction | "stop", action: (id: string) => Promise<void>) => {
+      const run = id()
+      if (acting()[run]) return
+      if (name === "stop") return error.during(() => action(run))
+      setActing((all) => ({ ...all, [run]: name }))
+      await error.during(() => action(run)).finally(() => setActing((all) => ({ ...all, [run]: undefined })))
     },
   }
 }
@@ -37,10 +65,29 @@ export function useWorkspaceError() {
 export const focusMore = () =>
   setTimeout(() => {
     if (document.activeElement !== document.body) return
-    document
-      .querySelector<HTMLElement>('[data-vxs-part="sidebar-verbs"] [aria-haspopup]')
-      ?.focus({ preventScroll: true })
+    document.querySelector<HTMLElement>(MORE)?.focus({ preventScroll: true })
   })
+
+/**
+ * The More menu gives the keyboard back to its button when its closing animation ends, which can be after the overlay
+ * opened from it took the focus. The overlay's modal page would then have its focus behind it, so it is taken back.
+ */
+export function useKeepFocus(panel: () => HTMLElement | undefined) {
+  let last: HTMLElement | undefined
+  const listen = (event: FocusEvent) => {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) return
+    if (panel()?.contains(target)) {
+      last = target
+      return
+    }
+    if (!target.matches(MORE)) return
+    const back = last?.isConnected ? last : panel()
+    back?.focus({ preventScroll: true })
+  }
+  document.addEventListener("focusin", listen)
+  onCleanup(() => document.removeEventListener("focusin", listen))
+}
 
 const STEP: Record<string, number | undefined> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }
 
@@ -64,6 +111,24 @@ export const radioKeys = (select: boolean) => (event: KeyboardEvent & { currentT
 
 export type Choice<T extends string> = { id: T; label: string; title?: string; off?: boolean }
 
+/**
+ * A list whose rows live as long as their id. The reload every 1.5 s hands over new records, and a row drawn again for
+ * each of them would drop the keyboard.
+ */
+export function Keyed<T extends { id: string }>(props: {
+  each: readonly T[]
+  fallback?: JSX.Element
+  children: (item: Accessor<T>, index: Accessor<number>) => JSX.Element
+}) {
+  return (
+    <For each={props.each.map((item) => item.id)} fallback={props.fallback}>
+      {(id, index) => (
+        <Show when={props.each.find((item) => item.id === id)}>{(item) => props.children(item, index)}</Show>
+      )}
+    </For>
+  )
+}
+
 /** A radio group drawn as segments or as chips. An `off` choice can be pressed (the caller says why it is off). */
 export function Choices<T extends string>(props: {
   look: "segments" | "chips"
@@ -74,8 +139,8 @@ export function Choices<T extends string>(props: {
   strong?: boolean
   fill?: boolean
 }) {
-  const stop = (item: Choice<T>) =>
-    props.items.some((entry) => entry.id === props.value) ? item.id === props.value : item === props.items[0]
+  const stop = (id: T, index: number) =>
+    props.items.some((entry) => entry.id === props.value) ? id === props.value : index === 0
   return (
     <div
       role="radiogroup"
@@ -85,21 +150,21 @@ export function Choices<T extends string>(props: {
       data-fill={props.fill ? "" : undefined}
       onKeyDown={radioKeys(true)}
     >
-      <For each={props.items}>
-        {(item) => (
+      <Keyed each={props.items}>
+        {(item, index) => (
           <button
             type="button"
             role="radio"
-            aria-checked={item.id === props.value}
-            aria-disabled={item.off || undefined}
-            tabIndex={stop(item) ? 0 : -1}
-            title={item.title}
-            onClick={() => props.onChange(item.id)}
+            aria-checked={item().id === props.value}
+            aria-disabled={item().off || undefined}
+            tabIndex={stop(item().id, index()) ? 0 : -1}
+            title={item().title}
+            onClick={() => props.onChange(item().id)}
           >
-            {item.label}
+            {item().label}
           </button>
         )}
-      </For>
+      </Keyed>
     </div>
   )
 }

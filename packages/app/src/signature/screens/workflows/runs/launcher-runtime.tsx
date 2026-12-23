@@ -2,8 +2,9 @@
 // that are ready, and the list of installed agents (the launcher's second page).
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
-import { createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
+import { createSignal, createUniqueId, Show, Suspense } from "solid-js"
 import { EXTERNAL_RUNTIME_IDS, isExternalRuntime } from "@/features/agents/external-runtimes"
+import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { AgentRuntime } from "@/features/agents/agent-runtime-copy"
 import { canStart, filterHostRows, hostLocallyZdr, type HostRow } from "@/features/agents/host-locally-model"
 import { OffInLocal } from "@/features/local/off-in-local"
@@ -12,14 +13,14 @@ import { OffInZdr } from "@/features/zdr/off-in-zdr"
 import { useZdrStatus } from "@/features/zdr/use-zdr"
 import { useFrameContext } from "../../../frame/frame-context"
 import { hostStatus } from "./model"
-import { LauncherModel, RadioMark, radioKeys, RunSwitch, useLauncherModel, useWorkspaceError } from "./parts"
+import { Keyed, LauncherModel, RadioMark, radioKeys, RunSwitch, useLauncherModel, useWorkspaceError } from "./parts"
 
 const desktop = () => Boolean(globalThis.window?.api)
 
 function useRuntime() {
   const ctx = useFrameContext()
   const form = () => ctx.bridge.launcher
-  const error = useWorkspaceError()
+  const error = useWorkspaceError(() => "launcher")
   return {
     ctx,
     error,
@@ -66,7 +67,7 @@ const RuntimeLimits = () => (
   </Suspense>
 )
 
-export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInstalled: () => void }) {
+export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInstalled: (looking: boolean) => void }) {
   const runtime = useRuntime()
   const t = runtime.ctx.t
   const id = createUniqueId()
@@ -129,7 +130,7 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
             aria-checked={host()}
             tabIndex={host() ? 0 : -1}
             title={hostTip()}
-            onClick={() => props.onInstalled()}
+            onClick={() => props.onInstalled(false)}
           >
             <RadioMark on={host()} />
             <span data-part="lines">
@@ -141,7 +142,7 @@ export function LauncherRuntime(props: { mount: HTMLElement | undefined; onInsta
             type="button"
             data-part="change"
             aria-label={t("vxs.launcher.runtime.changeAria")}
-            onClick={() => props.onInstalled()}
+            onClick={() => props.onInstalled(true)}
           >
             {t("vxs.launcher.runtime.change")}
           </button>
@@ -208,7 +209,7 @@ export function LauncherCompare() {
 }
 
 /** The coding agents of this computer. A chat agent that can start is chosen here; the others open their own setup. */
-export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBack: () => void }) {
+export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBack: () => void; onPick: () => void }) {
   const runtime = useRuntime()
   const t = runtime.ctx.t
   const [query, setQuery] = createSignal("")
@@ -216,12 +217,26 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
   const rows = () => filterHostRows(runtime.form().hosts(), query())
   const picked = (row: HostRow) => !runtime.form().compare.get() && runtime.form().runtime.get() === row.agent.id
   const model = () => runtime.form().hostModel.current()?.name ?? t("vxs.launcher.model.default")
-  const pick = (row: HostRow) => {
-    const id = row.agent.id
-    if (row.agent.tier === "chat" && canStart(row) && isExternalRuntime(id)) return runtime.choose(id)
+  const hostModel: ModelSelectorModelState = {
+    ...runtime.form().hostModel,
+    set: (key, options) => {
+      props.onPick()
+      runtime.form().hostModel.set(key, options)
+    },
+  }
+  // Today's setup can choose an agent too, without telling this list, so opening it counts as choosing.
+  const setup = () => {
+    props.onPick()
     void runtime.form().openHosts()
   }
+  const pick = (row: HostRow) => {
+    props.onPick()
+    const id = row.agent.id
+    if (row.agent.tier === "chat" && canStart(row) && isExternalRuntime(id)) return runtime.choose(id)
+    setup()
+  }
   const check = async () => {
+    if (checking()) return
     setChecking(true)
     await runtime.form().checkHosts()
     setChecking(false)
@@ -255,7 +270,8 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
           type="button"
           data-part="check"
           aria-busy={checking()}
-          disabled={checking() || !desktop()}
+          aria-disabled={checking()}
+          disabled={!desktop()}
           onClick={() => void check()}
         >
           <VxsIcon name="refresh" size={12} />
@@ -275,27 +291,30 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
       />
       <div data-part="hosts">
         <div role="radiogroup" aria-label={t("vxs.launcher.hosts")} onKeyDown={radioKeys(false)}>
-          <For each={rows()} fallback={<div data-part="hosts-none">{t("vxs.launcher.hosts.none")}</div>}>
-            {(row, index) => (
-              <div data-part="host" data-on={picked(row) ? "" : undefined} data-vxs-host={row.agent.id}>
+          <Keyed
+            each={rows().map((row) => ({ id: row.agent.id, row }))}
+            fallback={<div data-part="hosts-none">{t("vxs.launcher.hosts.none")}</div>}
+          >
+            {(item, index) => (
+              <div data-part="host" data-on={picked(item().row) ? "" : undefined} data-vxs-host={item().row.agent.id}>
                 <button
                   type="button"
                   role="radio"
                   data-component="vxs-run-row"
                   data-focus-ring="inset"
                   data-part="host-pick"
-                  aria-checked={picked(row)}
-                  aria-label={`${row.agent.name}, ${t(hostStatus(row))}`}
-                  tabIndex={(rows().some(picked) ? picked(row) : index() === 0) ? 0 : -1}
-                  onClick={() => pick(row)}
+                  aria-checked={picked(item().row)}
+                  aria-label={`${item().row.agent.name}, ${t(hostStatus(item().row))}`}
+                  tabIndex={(rows().some(picked) ? picked(item().row) : index() === 0) ? 0 : -1}
+                  onClick={() => pick(item().row)}
                 >
-                  <RadioMark on={picked(row)} />
+                  <RadioMark on={picked(item().row)} />
                   <span data-part="host-glyph" aria-hidden="true">
                     <VxsIcon name="terminal" size={14} />
                   </span>
                   <span data-part="host-lines">
-                    <span data-part="host-name">{row.agent.name}</span>
-                    <span data-part="about">{t(hostStatus(row))}</span>
+                    <span data-part="host-name">{item().row.agent.name}</span>
+                    <span data-part="about">{t(hostStatus(item().row))}</span>
                   </span>
                 </button>
                 <button
@@ -304,16 +323,16 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
                   data-focus-ring="inset"
                   data-part="options"
                   aria-haspopup="dialog"
-                  aria-label={t("vxs.launcher.hosts.optionsAria", { name: row.agent.name })}
-                  onClick={() => void runtime.form().openHosts()}
+                  aria-label={t("vxs.launcher.hosts.optionsAria", { name: item().row.agent.name })}
+                  onClick={setup}
                 >
                   {t("vxs.launcher.hosts.options")}
                 </button>
-                <Show when={picked(row) && canStart(row)}>
+                <Show when={picked(item().row) && canStart(item().row)}>
                   <LauncherModel
-                    model={runtime.form().hostModel}
+                    model={hostModel}
                     name={model()}
-                    label={t("vxs.launcher.model.hostAria", { agent: row.agent.name, name: model() })}
+                    label={t("vxs.launcher.model.hostAria", { agent: item().row.agent.name, name: model() })}
                     title={t("vxs.launcher.model.hostTip")}
                     mount={props.mount}
                     host={t("vxs.launcher.model.label")}
@@ -321,7 +340,7 @@ export function LauncherInstalled(props: { mount: HTMLElement | undefined; onBac
                 </Show>
               </div>
             )}
-          </For>
+          </Keyed>
         </div>
       </div>
       <Show when={!desktop()}>
