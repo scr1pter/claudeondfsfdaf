@@ -139,6 +139,7 @@ import { WorkspaceNavigation, type WorkspaceNavigationItem } from "@/components/
 import { useSignature } from "@/signature/flag"
 import { SignatureFrame } from "@/signature/frame/frame-root"
 import { provideShellBridge } from "@/signature/frame/shell-bridge"
+import { provideInstalledAgentHost } from "@/signature/screens/agents/session/host"
 import { useShellSidebar } from "@/signature/frame/stores"
 import { ExternalAgentTranscript, type ExternalAgentTurn } from "@/features/agents/external-agent-transcript"
 import { ExternalAgentComposer } from "@/features/agents/external-agent-composer"
@@ -189,6 +190,9 @@ const ReviewMemoryConnectedPanel = lazy(() =>
   })),
 )
 
+const InstalledAgentSession = lazy(() =>
+  import("@/signature/screens/agents/session").then((module) => ({ default: module.InstalledAgentSession })),
+)
 const ExternalAgentWorkspace = lazy(() =>
   import("@/features/agents/external-agent-workspace").then((module) => ({ default: module.ExternalAgentWorkspace })),
 )
@@ -4115,6 +4119,60 @@ export default function NewLayout(props: ParentProps) {
     )
   }
 
+  // Signature: what an installed agent's session reads and calls (signature/screens/agents/session). The records, the
+  // polling and the desktop calls stay here, so both shells act the same way.
+  provideInstalledAgentHost({
+    record: (id) => parallelRecords().find((record) => record.id === id),
+    running: isParallelWorkspaceRunning,
+    error: parallelError,
+    refresh: (id) => {
+      setParallelError("")
+      return refreshParallelWorkspace(id)
+    },
+    server: () => server.key,
+    directory: parallelWorkspaceToolDirectory,
+    view: parallelWorkspaceViewFromRoute,
+    openView: (record, view) => {
+      const destination = parallelWorkspaceNavigation({
+        workspaceID: record.id,
+        runtime: record.runtime,
+        agentSessionID: record.agentSessionId,
+        server: server.key,
+        scope: scopeForParallelRecord(record),
+        view,
+      })
+      if (destination.mode === "external-workspace") navigate(destination.href, { replace: true })
+    },
+    draft: (id) => externalAgentFollowUpDraft(followUpDrafts(), id),
+    setDraft: (id, value) => setFollowUpDrafts((drafts) => withExternalAgentFollowUpDraft(drafts, id, value)),
+    sending: followUpBusy,
+    send: (id) => void sendWorkspaceFollowUp(id),
+    stop: (id) => void stopParallelWorkspace(id),
+    tryFix: (id) => void tryWorkspaceFix(id),
+    recentModels: (runtime) => runtimeModels.picks[runtime],
+    setModel: (id, value) => void setWorkspaceRuntimeModel(id, value),
+    unavailable: (record) => {
+      if (!externalOffInLocal() && !externalOffInZdr()) return undefined
+      return (
+        <>
+          <OffInLocal source="external-agents" status={localReader.status()} client={localReader.client()} named />
+          <Show when={externalOffInZdr()}>
+            {(why) => <OffInZdr why={why()} name={parallelRuntimeLabel(record.runtime)} />}
+          </Show>
+        </>
+      )
+    },
+    review: renderDiffReview,
+    finish: {
+      openPullRequest: (record) => void openWorkspacePullRequest(record),
+      discard: (record) => void discardParallelWorkspace(record),
+      merge: (record) => void mergeParallelWorkspace(record),
+      busy: parallelBusy,
+    },
+    confirm: confirmTwice,
+    armed: (key) => armedAction() === key,
+  })
+
   provideShellBridge({
     parallelRecords,
     swarmRuns,
@@ -4196,11 +4254,22 @@ export default function NewLayout(props: ParentProps) {
       >
         <div class="min-h-0 w-full flex-1">
           <Show
-            when={parallelWorkspaceIDFromRoute()}
+            when={!signature() && parallelWorkspaceIDFromRoute()}
             fallback={
-              <UpdateActionContext.Provider value={updateAction}>
-                <Suspense>{props.children}</Suspense>
-              </UpdateActionContext.Provider>
+              <Show
+                when={parallelWorkspaceIDFromRoute()}
+                fallback={
+                  <UpdateActionContext.Provider value={updateAction}>
+                    <Suspense>{props.children}</Suspense>
+                  </UpdateActionContext.Provider>
+                }
+              >
+                {(workspaceID) => (
+                  <Suspense>
+                    <InstalledAgentSession id={workspaceID()} onBack={closeFullscreenWorkspace} />
+                  </Suspense>
+                )}
+              </Show>
             }
           >
             {(workspaceID) => (

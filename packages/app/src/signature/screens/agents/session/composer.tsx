@@ -1,0 +1,314 @@
+// The message box of an installed agent's session (AgentDashboard view=agent): the chat's box and chips, with only what
+// such an agent has. No mode, effort or speed, and no Codium ring: it runs on the user's own account with its maker.
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
+import { VxsIconButton } from "@vectordevai/ui/signature/recipes/icon-button"
+import {
+  VxsMenu,
+  VxsMenuContent,
+  VxsMenuItem,
+  VxsMenuSeparator,
+  VxsMenuTrigger,
+} from "@vectordevai/ui/signature/recipes/menu"
+import { VxsTooltip } from "@vectordevai/ui/signature/recipes/tooltip"
+import { getFilename } from "@vectordevai/core/util/path"
+import { createSignal, onCleanup, Show } from "solid-js"
+import { ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
+import { registerModelPickerOpener } from "@/components/model-picker-state"
+import { pickAttachmentFiles } from "@/components/prompt-input/files"
+import { useCommand } from "@/context/command"
+import { useLanguage } from "@/context/language"
+import { usePlatform } from "@/context/platform"
+import { useServerSync } from "@/context/server-sync"
+import { externalRuntimeModelName, externalRuntimeModelState } from "@/features/agents/external-runtime-models"
+import type { ExternalRuntime } from "@/features/agents/external-runtimes"
+import { dictationAvailable, startDictation, type DictationHandle } from "@/services/dictation"
+import { showToast } from "@/utils/toast"
+import { homePath, HostChip } from "../../../composer/where-chips"
+import type { AgentRecord, InstalledAgentHost } from "./host"
+
+export function AgentComposer(props: { record: AgentRecord; host: InstalledAgentHost; name: string }) {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const command = useCommand()
+  const [field, setField] = createSignal<HTMLTextAreaElement>()
+  const value = () => props.host.draft(props.record.id)
+  const running = () => props.host.running(props.record)
+  const canSend = () => Boolean(value().trim()) && !running() && !props.host.sending()
+  const send = () => {
+    if (canSend()) props.host.send(props.record.id)
+  }
+  // Read at the moment it is needed: a file or a transcript can arrive after more was typed.
+  const append = (text: string, joint: string) => {
+    const draft = value().trimEnd()
+    props.host.setDraft(props.record.id, draft ? `${draft}${joint}${text}` : text)
+    requestAnimationFrame(() => {
+      const box = field()
+      box?.focus()
+      box?.setSelectionRange(box.value.length, box.value.length)
+    })
+  }
+
+  // The agent reads files by path. One from the open repository is named as the agent's own copy of it.
+  const attach = () => {
+    const pathOf = platform.getPathForFile
+    if (!platform.openAttachmentPickerDialog || !pathOf)
+      return void showToast({
+        title: language.t("vxs.agentSession.attach.unavailable"),
+        description: language.t("vxs.agentSession.attach.unavailable.detail", { name: props.name }),
+      })
+    pickAttachmentFiles({
+      picker: platform.openAttachmentPickerDialog,
+      directory: () => props.record.sourcePath,
+      fallback: () => {},
+      onFile: async (file) => {
+        const path = pathOf(file)
+        if (path) append(relativeTo(props.record.sourcePath, path), "\n")
+      },
+      onError: (error) =>
+        showToast({
+          variant: "error",
+          title: language.t("common.requestFailed"),
+          description: error instanceof Error ? error.message : String(error),
+        }),
+    })
+  }
+
+  command.register("vector-signature-agent-composer", () => [
+    {
+      id: "file.attach",
+      title: language.t("vxs.agentSession.attach"),
+      category: language.t("command.category.file"),
+      keybind: "mod+u",
+      onSelect: attach,
+    },
+  ])
+
+  return (
+    <form
+      data-vxs-agent="composer"
+      data-agent-chat-composer
+      onSubmit={(event) => {
+        event.preventDefault()
+        send()
+      }}
+    >
+      <div data-vxs-composer="box" data-layout="inline">
+        <VxsTooltip label={language.t("vxs.agentSession.attach")} keys={command.keybind("file.attach")} placement="top">
+          <VxsIconButton
+            data-action="prompt-attach"
+            label={language.t("vxs.agentSession.attach")}
+            name="paperclip"
+            size={28}
+            onClick={attach}
+          />
+        </VxsTooltip>
+        <textarea
+          ref={setField}
+          data-slot="editor"
+          rows={1}
+          aria-label={language.t("vxs.agentSession.input", { name: props.name })}
+          placeholder={language.t("vxs.agentSession.input.placeholder")}
+          value={value()}
+          onInput={(event) => props.host.setDraft(props.record.id, event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
+            event.preventDefault()
+            send()
+          }}
+        />
+        <div data-slot="end">
+          <Show when={dictationAvailable()}>
+            <Mic onText={(text) => append(text, " ")} />
+          </Show>
+          <Show
+            when={running()}
+            fallback={
+              <VxsTooltip label={language.t("vxs.agentSession.send")} keys="↵" placement="top">
+                <button
+                  type="submit"
+                  data-component="vxs-send"
+                  data-kind="send"
+                  disabled={!canSend()}
+                  aria-label={language.t("vxs.agentSession.send.aria", { name: props.name })}
+                >
+                  <VxsIcon name="arrow-up" size={14} />
+                </button>
+              </VxsTooltip>
+            }
+          >
+            <VxsTooltip label={language.t("vxs.agentSession.stop", { name: props.name })} placement="top">
+              <button
+                type="button"
+                data-component="vxs-send"
+                data-kind="stop"
+                aria-label={language.t("vxs.agentSession.stop", { name: props.name })}
+                onClick={() => props.host.stop(props.record.id)}
+              >
+                <span data-slot="square" aria-hidden="true" />
+              </button>
+            </VxsTooltip>
+          </Show>
+        </div>
+      </div>
+      <div data-component="vxs-chip-row">
+        <div data-part="where">
+          <HostChip />
+          <RepositoryChip path={props.record.sourcePath} />
+        </div>
+        <div data-part="how">
+          <div data-part="how-inner">
+            <AgentModelChip record={props.record} host={props.host} name={props.name} />
+          </div>
+        </div>
+      </div>
+      <Show when={!running() && !props.record.externalSessionId && props.record.turns?.some((turn) => turn.role === "agent")}>
+        <p data-slot="notice">{language.t("vxs.agentSession.summaryNext")}</p>
+      </Show>
+    </form>
+  )
+}
+
+function relativeTo(root: string, path: string) {
+  const base = root.replace(/[\\/]+$/, "")
+  if (!path.startsWith(base) || !/^[\\/]/.test(path.slice(base.length))) return path
+  return path.slice(base.length + 1)
+}
+
+/** One dictation at a time; the button stops the one that is on. */
+function Mic(props: { onText: (text: string) => void }) {
+  const language = useLanguage()
+  const [on, setOn] = createSignal(false)
+  let handle: DictationHandle | undefined
+  let starting = false
+  let gone = false
+  onCleanup(() => {
+    gone = true
+    handle?.cancel()
+  })
+  const toggle = async () => {
+    if (handle) return handle.stop()
+    if (starting) return
+    starting = true
+    const next = await startDictation({
+      onState: (state) => !gone && setOn(state !== "idle"),
+      onFinal: (text) => {
+        handle = undefined
+        if (!gone && text.trim()) props.onText(text.trim())
+      },
+      onError: (message) => {
+        handle = undefined
+        if (!gone) showToast({ title: "Dictation", description: message })
+      },
+    }).finally(() => {
+      starting = false
+    })
+    if (gone) return next?.cancel()
+    handle = next
+  }
+  const label = () => language.t(on() ? "vxs.composer.dictation.stop" : "vxs.composer.dictation.start")
+  return (
+    <VxsTooltip label={label()} placement="top">
+      <VxsIconButton
+        data-action="prompt-mic"
+        aria-pressed={on()}
+        open={on()}
+        label={label()}
+        name="mic"
+        size={28}
+        onClick={() => void toggle()}
+      />
+    </VxsTooltip>
+  )
+}
+
+/** The repository this agent's workspace was made from. The composer's own chip reads the folder of a chat instead. */
+function RepositoryChip(props: { path: string }) {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const serverSync = useServerSync()
+  const name = () => getFilename(props.path) || props.path
+  const path = () => homePath(props.path, serverSync().data.path.home)
+  return (
+    <VxsMenu placement="top-start" modal={false}>
+      <VxsTooltip label={language.t("vxs.agentSession.repository.tip", { path: path() })} placement="top">
+        <VxsMenuTrigger
+          type="button"
+          data-component="vxs-chip"
+          data-kind="blend"
+          data-chip="project"
+          aria-label={language.t("vxs.agentSession.repository", { name: name() })}
+        >
+          <span data-slot="label">{name()}</span>
+          <span data-slot="chevron" aria-hidden="true">
+            <VxsIcon name="chevron-down" size={12} />
+          </span>
+        </VxsMenuTrigger>
+      </VxsTooltip>
+      <VxsMenuContent data-vxs-chips="project" width={240} label={language.t("vxs.agentSession.repository.menu")}>
+        <div data-vxs-chips="project-head">
+          <span data-slot="name">{name()}</span>
+          <span data-slot="path">{path()}</span>
+        </div>
+        <VxsMenuSeparator />
+        <Show when={platform.openPath}>
+          {(open) => (
+            <VxsMenuItem onSelect={() => void open()(props.path)}>
+              {language.t(`vxs.composer.project.reveal.${platform.os ?? "macos"}`)}
+            </VxsMenuItem>
+          )}
+        </Show>
+        <VxsMenuItem onSelect={() => void navigator.clipboard.writeText(props.path)}>
+          {language.t("vxs.composer.project.copy")}
+        </VxsMenuItem>
+      </VxsMenuContent>
+    </VxsMenu>
+  )
+}
+
+/** Opens the app's model picker on the agent's own models. It stays usable while a turn runs, which keeps its model. */
+function AgentModelChip(props: { record: AgentRecord; host: InstalledAgentHost; name: string }) {
+  const language = useLanguage()
+  const [open, setOpen] = createSignal(false)
+  onCleanup(registerModelPickerOpener(() => setOpen(true)))
+  const runtime = () => props.record.runtime as ExternalRuntime
+  const model = () => externalRuntimeModelName(runtime(), props.record.runtimeModel)
+  const state = externalRuntimeModelState({
+    runtime,
+    current: () => props.record.runtimeModel,
+    recent: () => props.host.recentModels(runtime()),
+    set: (value) => props.host.setModel(props.record.id, value),
+  })
+  return (
+    <VxsTooltip
+      label={language.t(props.host.running(props.record) ? "vxs.agentSession.model.next" : "vxs.agentSession.model", {
+        model: model(),
+      })}
+      placement="top"
+    >
+      <ModelSelectorPopoverV2
+        model={state}
+        fixedCatalog
+        open={open()}
+        onOpenChange={setOpen}
+        placement="top-end"
+        triggerAs="button"
+        triggerProps={{
+          type: "button",
+          "data-component": "vxs-chip",
+          "data-kind": "blend",
+          "data-chip": "model",
+          "data-action": "external-agent-model",
+          "aria-label": language.t("vxs.agentSession.model.aria", { name: props.name, model: model() }),
+        }}
+      >
+        <span data-slot="glyph" aria-hidden="true">
+          <VxsIcon name="generic-provider" size={14} />
+        </span>
+        <span data-slot="label">{model()}</span>
+        <span data-slot="chevron" aria-hidden="true">
+          <VxsIcon name="chevron-down" size={12} />
+        </span>
+      </ModelSelectorPopoverV2>
+    </VxsTooltip>
+  )
+}
