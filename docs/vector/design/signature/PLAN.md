@@ -6,7 +6,7 @@ This is the only plan. If another file disagrees with it, this one wins. Updated
 
 Vector gets a new look and six new features, and **ships by January 1, 2027**. Every screen is a 1:1 copy of its design board: at most 0.5% of pixels differ, and the words match exactly. The new design stays behind the switch `shell.signature` until the end. With the switch off, today's app must not change.
 
-**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 62 units before the release; On-call and the iOS Simulator come after it.
+**Done so far:** the frame (sidebar, header, message box, session view, side-panel host), the shared parts, and the tools that compare the app with a board. **Left:** 65 units before the release; On-call and the iOS Simulator come after it.
 
 ## 2. See the designs
 
@@ -76,6 +76,9 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U24A** | Model picker | Models view=picker, search; account=codium, free, keys; local, limit=true | now | M |
 | **U57** | Button check: a tool that compares every control on a board with the app, then clicks each one and reports those that do nothing | no board: unit tests on two small test pages | now | M |
 | **U59** | Make the sidebar smaller (branch `redesign-u58`): drag its edge from 460 down to 228 px, on to the 52 px icon rail, and on to hidden; also by keyboard | no board changes at rest; Chat sidebar=expanded, rail, hidden stay as they are | now | M |
+| **U60A** | Computer use made real: desktop app and Mac helper (branch from `redesign-m2a`) | no board: tests with the fake helper; a practice build on a real Mac | now | L |
+| **U60B** | Computer use made real: Windows helper | no board: C++ tests with fakes; a practice build on a real Windows computer | now | L |
+| **U60C** | Computer use made real: what the engine tells the model, and the practice build | no board: engine and workflow tests | now | M |
 
 **Settings: every page**
 
