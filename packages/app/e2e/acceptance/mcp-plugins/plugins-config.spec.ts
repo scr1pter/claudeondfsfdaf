@@ -87,17 +87,14 @@ test("a plugin from config adds a tool the model runs in the project, and the en
   )
 })
 
-// Suspected bug: the session header's Status popover (MCP, LSP and Plugins tabs) shows only when
-// settings.visibility.status is on (context/settings.tsx: `visible(showStatus)` with newLayoutDesigns always true), and
-// the only switch for showStatus is in the old Settings dialog (components/settings-general.tsx
-// data-action="settings-show-status"). The app opens Settings v2 (settings-v2/general.tsx), which has no such switch, so
-// a user can never see the popover.
-// Repro: open a session, open Settings > General: no "Server status" switch; the session header has no Status button.
-test("the session header's Status popover lists the configured plugins", async ({ page }) => {
-  test.fail(true, "bug: Settings has no Server status switch, so the Status popover never shows")
+test("the session header's Status popover lists the configured plugins", async ({ page, model }) => {
   const project = await newProject("plugin-status")
   await openProject(page, project)
   await enterSession(page)
+  // The header shows once the session has its first message.
+  await model.text("Ready.")
+  await sendPrompt(page, "Get ready")
+  await waitForReply(page, "Ready.")
   const panel = await openStatus(page, /Plugins/)
   await expect(panel).toContainText("acceptance-stamp.js")
   await expect(panel).toContainText("acceptance-broken.js")

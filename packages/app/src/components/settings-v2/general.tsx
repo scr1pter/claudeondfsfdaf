@@ -290,6 +290,16 @@ export const SettingsGeneralV2: Component<{
           </Show>
         </Card>
         <TerminalCard />
+        <Card icon="server" title="Session header" description="What the bar above a session shows.">
+          <div data-action="settings-show-status">
+            <ToggleRow
+              title={language.t("settings.general.row.showStatus.title")}
+              description={language.t("settings.general.row.showStatus.description")}
+              checked={settings.general.showStatus()}
+              onChange={settings.general.setShowStatus}
+            />
+          </div>
+        </Card>
         <Show when={platform.platform === "desktop" && platform.getBackgroundMode && platform.setBackgroundMode}>
           <BackgroundModeCard announce={announce} />
         </Show>

@@ -22,6 +22,7 @@ const store: typeof import("solid-js/store") = await import(browserStore)
 mock.module("solid-js/store", () => store)
 
 const contexts: { platform: object } = { platform: { platform: "web" } }
+const [showStatus, setShowStatus] = solid.createSignal(false)
 let General: typeof SettingsGeneralV2
 const cleanups: (() => void)[] = []
 
@@ -67,6 +68,8 @@ beforeAll(async () => {
         setSecondOpinion: set,
         codeReview: off,
         setCodeReview: set,
+        showStatus,
+        setShowStatus,
       },
       accessibility: {
         uiScale: () => 1,
@@ -224,6 +227,20 @@ describe("Settings → General: restoring the defaults", () => {
     expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("false")
     expect(telemetryEnabled()).toBe(false)
     expect(page.host.textContent).toContain("Vector preferences restored.")
+  })
+})
+
+describe("Settings → General: the session header", () => {
+  // The header hides its Status button until this is on, and no other page offers the switch.
+  test("Server status shows the header's Status button, off until the user turns it on", () => {
+    const title = "settings.general.row.showStatus.title"
+    cleanups.push(() => setShowStatus(false))
+    const page = mount({ platform: "web" }, "general")
+    expect(page.row(title)?.textContent).toContain("settings.general.row.showStatus.description")
+    expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("false")
+    page.toggle(title)!.click()
+    expect(showStatus()).toBe(true)
+    expect(page.toggle(title)?.getAttribute("aria-checked")).toBe("true")
   })
 })
 
