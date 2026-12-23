@@ -6,7 +6,8 @@ import { useNavigate } from "@solidjs/router"
 import { useMutation } from "@tanstack/solid-query"
 import { publicShareError } from "@vectordevai/schema/public-share"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createComponent } from "solid-js"
+import type { Session } from "@vectordevai/sdk/v2/client"
+import { batch, createComponent } from "solid-js"
 import { produce } from "solid-js/store"
 import { notifySessionTabsRemoved } from "@/components/titlebar-session-events"
 import { useLanguage } from "@/context/language"
@@ -155,6 +156,30 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
     return true
   }
 
+  /**
+   * Takes a session out of the archive. `restored` runs together with its return to the session list, so a list that
+   * shows it does not draw a moment without it.
+   */
+  const unarchive = async (sessionID: string, restored?: (session: Session) => void) => {
+    const before = sync().session.get(sessionID)?.time.archived
+    // null clears the archive time.
+    const result = await sdk()
+      .client.session.update({ sessionID, time: { archived: null } }, { throwOnError: false })
+      .catch(() => undefined)
+    if (!result?.data?.id) {
+      showToast({ variant: "error", title: language.t("vxs.tree.row.unarchiveFailed") })
+      return
+    }
+    // Another window can archive it again before this answer arrives; its event has been applied by then.
+    const now = sync().session.get(sessionID)?.time.archived
+    if (now && now !== before) return
+    const session = result.data
+    batch(() => {
+      restored?.(session)
+      sync().session.remember(session)
+    })
+  }
+
   const pinServer = () => params.serverKey ?? "local"
 
   return {
@@ -172,6 +197,7 @@ export function useSessionActions(options: { onTitleSaved?: () => void } = {}) {
       dialog.show(() => createComponent(DialogDeleteSession, { sessionID, onDelete: deleteSession })),
     deleteSession,
     archive,
+    unarchive,
     /** The route of another session in this checkout (the subagent breadcrumb's parent). */
     href,
     open: (sessionID: string) => navigate(href(sessionID)),
