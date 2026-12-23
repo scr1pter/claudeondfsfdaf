@@ -99,6 +99,11 @@ export function subagentLimitsPatch(limits: SubagentLimits): Config {
   return { budget: { subagents: { running: limits.running, per_request: limits.perRequest, usd: limits.usd } } }
 }
 
+/** The same update for one limit. A deep-merged update leaves the other two as they are. */
+export function subagentLimitPatch(key: SubagentLimitKey, value: number): Config {
+  return { budget: { subagents: { [key === "perRequest" ? "per_request" : key]: value } } }
+}
+
 /** Reset: the explicit defaults (8, 32, 25), since a deep-merged update cannot remove a key. */
 export function subagentLimitsResetPatch(): Config {
   return subagentLimitsPatch({ ...SUBAGENT_LIMIT_DEFAULTS })

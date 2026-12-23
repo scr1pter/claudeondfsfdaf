@@ -1,0 +1,281 @@
+// Settings, Usage, Agents and Vectorscope (U42A, U42B): every control reads and writes what today's page does, and what
+// it saved is there after a reload. The account, the engine and its answers are fakes (signature-scenarios/
+// settings-usage.ts); nothing here reaches an account, a provider or a review. F9 opens Settings.
+// Needs a development server. Run: bunx playwright test e2e/signature/settings-agents.spec.ts (CI only).
+import { expect, test, type Page } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, { usageConfig } from "../tools/signature-scenarios/settings-usage"
+import { seedSignature } from "./flag"
+
+type Options = NonNullable<Parameters<typeof scenario>[0]> & { width?: number; sidebar?: number }
+
+const root = (page: Page) => page.locator('[data-vxs-settings="root"]')
+const button = (page: Page, name: string) => root(page).getByRole("button", { name, exact: true })
+const toggle = (page: Page, name: string) => root(page).getByRole("switch", { name, exact: true })
+
+async function show(page: Page, path: string) {
+  await page.goto(path)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  await page.locator("[data-vxs-sidebar]").waitFor()
+  await page.keyboard.press("F9")
+  await expect(root(page).getByRole("heading", { level: 1 })).toBeVisible()
+}
+
+/** Opens the page; `saves` fills with the body of every save the engine is sent. */
+async function open(page: Page, options: Options) {
+  const setup = scenario({ idle: true, ...options })
+  const saves: unknown[] = []
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && new URL(request.url()).pathname === "/global/config")
+      saves.push(request.postDataJSON())
+  })
+  await page.setViewportSize({ width: options.width ?? 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: true,
+    storage: {
+      ...setup.storage,
+      "vector.global.dat:shell.sidebar": JSON.stringify({ mode: "expanded", width: options.sidebar ?? 383 }),
+    },
+  })
+  await show(page, setup.paths.session)
+  return { saves, reload: () => show(page, setup.paths.session) }
+}
+
+const reviewable = {
+  settings: "review",
+  capabilities: { vectorscopeSettings: true },
+  config: { experimental: { vectorscope: true }, agent: { vectorscope: { model: "missing/old", variant: "old" } } },
+}
+
+test("usage shows Codium in percent only, and the own tokens beside it", async ({ page }) => {
+  await open(page, { settings: "usage", usage: "mixed" })
+  await expect(root(page).getByText("36% used · 64% left")).toBeVisible()
+  await expect(root(page).getByText("12% · resets 4:00 PM")).toBeVisible()
+  await expect(root(page).getByText("1.5M + Codium")).toBeVisible()
+  await expect(root(page).getByText("Coder Large")).toBeVisible()
+  // The plan's own section has no amount of any kind.
+  const codium = root(page).getByRole("region", { name: "Vector Codium" })
+  expect(await codium.innerText()).not.toMatch(/\$\s?\d|\d[\d.,]*\s*[KMB]?\s*(tokens|credits)/i)
+})
+
+test("the usage alert is saved and asks nothing of the engine", async ({ page }) => {
+  const app = await open(page, { settings: "usage" })
+  const alert = root(page).getByRole("checkbox", { name: /Notify me when 80%/ })
+  await expect(alert).not.toBeChecked()
+  await alert.press("Space")
+  await expect(alert).toBeChecked()
+  // `seedSignature` writes the starting settings before every load, so the reload reads what was saved here.
+  const saved = await page.evaluate(() => localStorage.getItem("settings.v3"))
+  expect(JSON.parse(saved!)).toMatchObject({ codium: { alert80: true } })
+  await page.addInitScript((value) => localStorage.setItem("settings.v3", value), saved!)
+  await app.reload()
+  await expect(alert).toBeChecked()
+  expect(app.saves).toEqual([])
+})
+
+test("each square counts its day, its week or all so far", async ({ page }) => {
+  await open(page, { settings: "usage" })
+  const group = root(page)
+    .getByRole("radiogroup", { name: "Each square counts" })
+    .or(root(page).getByRole("group", { name: "Each square counts" }))
+  await group.getByText("All so far").click()
+  await expect(root(page).locator("[data-vxs-usage]")).toContainText("Hold the pointer over a square")
+  await expect(
+    group.locator('[aria-checked="true"], [aria-pressed="true"], [data-checked], :checked').first(),
+  ).toBeAttached()
+})
+
+for (const usage of ["none", "failed"] as const)
+  test(`usage says so when the engine's counts are ${usage}`, async ({ page }) => {
+    await open(page, { settings: "usage", usage })
+    await expect(root(page).getByText("36% used · 64% left")).toBeVisible()
+    await expect(root(page).getByText("NaN")).toHaveCount(0)
+    await expect(root(page).getByText("undefined")).toHaveCount(0)
+  })
+
+test("switches save the same patch as today and are there after a reload", async ({ page }) => {
+  const app = await open(page, { settings: "subagents" })
+  await expect(toggle(page, "Performance specialist")).not.toBeChecked()
+  await toggle(page, "General subagents").press("Space")
+  await expect.poll(() => app.saves).toEqual([{ agent: { general: { disable: true } } }])
+  await toggle(page, "Performance specialist").press("Space")
+  await expect.poll(() => app.saves.length).toBe(2)
+  expect(app.saves[1]).toEqual({ agent: { performance: { disable: false } } })
+  await app.reload()
+  await expect(toggle(page, "General subagents")).not.toBeChecked()
+  await expect(toggle(page, "Performance specialist")).toBeChecked()
+})
+
+test("turning every specialist off says who does the work", async ({ page }) => {
+  await open(page, { settings: "subagents" })
+  await toggle(page, "Subagent specialists").press("Space")
+  await expect(root(page).getByText("Specialists are off, so the agent does this work itself.")).toBeVisible()
+  await expect(toggle(page, "Explore specialist")).not.toBeChecked()
+})
+
+test("limits save as they are picked, a typed one is checked, and defaults come back", async ({ page }) => {
+  const app = await open(page, { settings: "subagents" })
+  const control = (name: string) => root(page).getByRole("button", { name: new RegExp(`^${name} `) })
+  await control("At once").click()
+  await page.getByRole("menuitemradio", { name: /^4/ }).click()
+  await expect.poll(() => app.saves.length).toBe(1)
+  expect(app.saves[0]).toEqual({ budget: { subagents: { running: 4 } } })
+
+  await control("Per request").click()
+  await page.getByRole("menuitemradio", { name: /^Other/ }).click()
+  const field = root(page).getByRole("textbox", { name: "Per request" })
+  await expect(field).toBeFocused()
+  await field.fill("0")
+  await field.press("Enter")
+  await expect(root(page).getByRole("alert")).toBeVisible()
+  expect(app.saves).toHaveLength(1)
+  await field.fill("20")
+  await field.press("Enter")
+  await expect.poll(() => app.saves.length).toBe(2)
+  expect(app.saves[1]).toEqual({ budget: { subagents: { per_request: 20 } } })
+  await expect(control("Per request")).toBeFocused()
+
+  await app.reload()
+  await expect(control("At once")).toContainText("4")
+  await expect(control("Per request")).toContainText("20")
+  await button(page, "Reset to defaults").click()
+  await expect(control("Per request")).toContainText("32")
+  await expect(button(page, "Reset to defaults")).toHaveCount(0)
+})
+
+test("Escape leaves the typed limit and not Settings", async ({ page }) => {
+  await open(page, { settings: "subagents" })
+  await root(page)
+    .getByRole("button", { name: /^At once / })
+    .click()
+  await page.getByRole("menuitemradio", { name: /^Other/ }).click()
+  await root(page).getByRole("textbox", { name: "At once" }).press("Escape")
+  await expect(root(page).getByRole("button", { name: /^At once / })).toBeFocused()
+})
+
+test("with work running a switch asks first", async ({ page }) => {
+  const app = await open(page, { settings: "subagents", idle: false })
+  await toggle(page, "General subagents").press("Space")
+  const dialog = page.getByRole("alertdialog")
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(app.saves).toEqual([])
+  await expect(toggle(page, "General subagents")).toBeChecked()
+})
+
+test("two changes at once with work running ask one after the other", async ({ page }) => {
+  const app = await open(page, { settings: "subagents", idle: false })
+  // Both in one tick: the second comes before the first question is on screen.
+  await expect(toggle(page, "Test specialist")).toBeChecked()
+  await root(page).evaluate((node) =>
+    ["Review specialist", "Test specialist"].forEach((name) => {
+      const item = node.querySelector<HTMLElement>(`[role="switch"][aria-label="${name}"]`)!
+      item.focus()
+      item.click()
+    }),
+  )
+  const dialog = page.getByRole("alertdialog")
+  await expect(dialog).toContainText("Review")
+  await dialog.getByRole("button", { name: "Turn off anyway" }).click()
+  await expect(dialog).toContainText("Test")
+  await dialog.getByRole("button", { name: "Cancel" }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => app.saves).toEqual([{ agent: { review: { disable: true } } }])
+  await expect(toggle(page, "Test specialist")).toBeFocused()
+  await expect(toggle(page, "Review specialist")).not.toBeChecked()
+  await expect(toggle(page, "Test specialist")).toBeChecked()
+})
+
+test("a guest sees no limits, and an account without a plan no Codium ceiling", async ({ page }) => {
+  await open(page, { settings: "subagents", guest: true })
+  await expect(root(page).getByRole("heading", { name: "How subagents work" })).toBeVisible()
+  await expect(root(page).getByRole("heading", { name: "Limits" })).toHaveCount(0)
+  await page.unrouteAll({ behavior: "ignoreErrors" })
+  await open(page, { settings: "subagents", codium: "none" })
+  await expect(root(page).getByRole("heading", { name: "Limits" })).toBeVisible()
+  await expect(root(page).getByText("Spend ceiling", { exact: true })).toHaveCount(0)
+})
+
+test("the link rows open Playbooks and Connected tools", async ({ page }) => {
+  const app = await open(page, { settings: "subagents" })
+  await expect(root(page).getByText("14 tools")).toBeVisible()
+  await button(page, "Open").first().click()
+  await expect(page).toHaveURL(/\/place\/settings\/playbooks$/)
+  await app.reload()
+  // Until Connected tools has its place, the row opens today's list and its review settings here.
+  await button(page, "Open").nth(1).click()
+  await root(page).getByLabel("Review rounds").fill("2")
+  await button(page, "Save review settings").click()
+  await expect.poll(() => app.saves).toMatchObject([{ connect: { review: { max_rounds: 2 } } }])
+  await button(page, "Close").click()
+  await expect(root(page).getByLabel("Review rounds")).toHaveCount(0)
+})
+
+test("Vectorscope saves the model, the variant and the switch together", async ({ page }) => {
+  const app = await open(page, reviewable)
+  await expect(root(page).getByRole("button", { name: "Model, Unavailable: missing/old" })).toBeVisible()
+  await toggle(page, "Vectorscope reviews").press("Space")
+  await button(page, "Discard").click()
+  await expect(toggle(page, "Vectorscope reviews")).toBeChecked()
+  await button(page, "Use default model").click()
+  await toggle(page, "Vectorscope reviews").press("Space")
+  expect(app.saves).toEqual([])
+  await button(page, "Save").click()
+  await expect(root(page).getByText("Vectorscope settings saved.")).toBeVisible()
+  expect(app.saves).toEqual([{ agent: { vectorscope: { model: "", variant: "", disable: true } } }])
+  await app.reload()
+  await expect(toggle(page, "Vectorscope reviews")).not.toBeChecked()
+  await expect(root(page).getByRole("button", { name: "Model, Default model" })).toBeVisible()
+})
+
+test("Vectorscope's model comes from the same picker as the composer's", async ({ page }) => {
+  const app = await open(page, reviewable)
+  await root(page)
+    .getByRole("button", { name: /^Model, / })
+    .click()
+  await page.getByPlaceholder("Search models").fill("Haiku")
+  await page.getByRole("menuitemradio", { name: /Haiku/ }).click()
+  await expect(root(page).getByText("Your changes are not saved yet.")).toBeVisible()
+  await expect(root(page).getByRole("button", { name: /^Model, .*Haiku/ })).toBeVisible()
+  await root(page).getByRole("button", { name: "Variant Default", exact: true }).click()
+  await page.getByRole("menuitemradio", { name: "high", exact: true }).click()
+  await button(page, "Save").click()
+  await expect
+    .poll(() => app.saves)
+    .toEqual([{ agent: { vectorscope: { model: "vector-plan/claude-haiku-5-5", variant: "high", disable: false } } }])
+})
+
+test("Vectorscope settings a company locked cannot be changed", async ({ page }) => {
+  await open(page, { ...reviewable, config: { ...reviewable.config, locked: ["agent.vectorscope.model"] } })
+  await expect(root(page).getByText("Your organization manages these settings.")).toBeVisible()
+  await expect(toggle(page, "Vectorscope reviews")).toBeDisabled()
+})
+
+test("without them on this server, Vectorscope says who has these settings", async ({ page }) => {
+  await open(page, { settings: "review", config: usageConfig })
+  await expect(root(page).getByText("This server does not offer these settings.")).toBeVisible()
+  await expect(root(page).getByRole("switch")).toHaveCount(0)
+})
+
+for (const sidebar of [228, 460])
+  test(`the pages fit with the sidebar at ${sidebar} px`, async ({ page }) => {
+    for (const options of [{ settings: "usage", usage: "mixed" as const }, { settings: "subagents" }, reviewable]) {
+      await page.unrouteAll({ behavior: "ignoreErrors" })
+      await open(page, { ...options, sidebar, width: 1280 })
+      // Nothing reaches past the page's column, whether or not anything would scroll to show it.
+      const overflow = await root(page).evaluate((node) => {
+        const column = node.querySelector('[data-part="column"]')!.getBoundingClientRect()
+        return (
+          [...node.querySelectorAll('[data-part="column"] *')]
+            // The 40 weeks scroll inside their own box.
+            .filter((item) => !item.parentElement?.closest('[data-part="map"]'))
+            .filter((item) => item.getBoundingClientRect().right > column.right + 1)
+            .map((item) => item.getAttribute("data-part") ?? item.tagName)
+        )
+      })
+      expect(overflow).toEqual([])
+      await page.screenshot({ path: test.info().outputPath(`${options.settings}-${sidebar}.png`) })
+    }
+  })

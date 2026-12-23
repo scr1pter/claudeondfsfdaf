@@ -140,7 +140,7 @@ function live() {
         ...setup.mock,
         events: () =>
           [...((setup.mock.events?.() ?? []) as Event[]), ...sent].filter(
-            (event) => !gone.has(event.payload.properties.info?.id ?? ""),
+            (event) => event.payload.type === "session.deleted" || !gone.has(event.payload.properties.info?.id ?? ""),
           ),
       },
     }),
@@ -174,6 +174,11 @@ function live() {
       ),
     /** The server no longer sends this session (the sample repeats the helpers with every connection). */
     archived: (id: string) => gone.add(id),
+    /** Another window deletes this session. */
+    deleted: (id: string) => {
+      gone.add(id)
+      send("session.deleted", { info: { id, directory: projects[0]!.directory, title: id, parentID: "ses_recheck" } })
+    },
   }
 }
 
@@ -488,18 +493,55 @@ async function archive(page: Page, feed: ReturnType<typeof live>, id: string, fr
     await expect(page.getByRole("menuitem", { name: "Archive", exact: true })).toBeFocused()
   }
   feed.archived(id)
+  // The sample repeats this session as new with every connection. One that was answered before now would bring the row
+  // back after the reply, which a server does not do. The next connection starts once that answer has been read.
+  await page.waitForRequest((request) => new URL(request.url()).pathname === "/global/event")
   await page.keyboard.press("Enter")
   await expect(row).toHaveCount(0)
 }
 const focused = (page: Page) =>
   page.evaluate(() => document.activeElement?.closest("[data-vxs-key]")?.getAttribute("data-vxs-key"))
 
-test("archiving the focused row moves the focus to its parent, or to its repository", async ({ page }) => {
+test("a focused row that goes moves the focus to its parent, or to its repository", async ({ page }) => {
   const feed = live()
   await openTree(page, "expanded", feed.change)
   await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
-  await archive(page, feed, "ses_swarm2")
+  // A helper's row has no Archive; it goes when its session is deleted.
+  await page.locator('[data-vxs-key="ses_swarm2"] [data-component="vxs-tree-row"]').focus()
+  feed.deleted("ses_swarm2")
+  await expect(page.locator('[data-vxs-key="ses_swarm2"]')).toHaveCount(0)
   await expect.poll(() => focused(page)).toBe("ses_recheck")
+  await archive(page, feed, "ses_packaging", "menu")
+  await expect.poll(() => focused(page)).toBe(projects[0]!.directory)
+})
+
+test("the focus moves on when the reply comes before the closing menu has handed the focus back", async ({ page }) => {
+  // For a moment after a pick neither the menu nor its row has the focus. The reply is held until then, and the
+  // hand-back until the reply has taken the row away, so the two always meet.
+  await page.addInitScript((id) => {
+    const until = (done: () => boolean) =>
+      new Promise<void>((resolve) => {
+        const check = () => (done() ? resolve() : requestAnimationFrame(check))
+        check()
+      })
+    const fetch = window.fetch
+    window.fetch = Object.assign(async (...input: Parameters<typeof fetch>) => {
+      const request = new Request(...input)
+      const reply = await fetch(request)
+      if (request.method === "PATCH" && request.url.includes(id))
+        await until(() => !document.querySelector('[data-vxs-sidebar-menu="row"]') && document.activeElement === document.body)
+      return reply
+    }, fetch)
+    const focus = HTMLElement.prototype.focus
+    HTMLElement.prototype.focus = function (options) {
+      const row = this.matches('[aria-haspopup="true"], [aria-haspopup="menu"]') && this.closest(`[data-vxs-key="${id}"]`)
+      if (!row || document.activeElement !== document.body) return focus.call(this, options)
+      void until(() => !row.isConnected).then(() => focus.call(this, options))
+    }
+  }, "ses_packaging")
+  const feed = live()
+  await openTree(page, "expanded", feed.change)
+  await expect.poll(() => names(page, LIVE_ROWS)).toEqual([P8, ...RECHECK])
   await archive(page, feed, "ses_packaging", "menu")
   await expect.poll(() => focused(page)).toBe(projects[0]!.directory)
 })
