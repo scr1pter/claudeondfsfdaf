@@ -4,6 +4,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { Computer } from "@vectordevai/schema/computer"
 import { Hands } from "@vectordevai/schema/hands"
+import type { ComputerTestWindow } from "../utils/fake-computer"
 import scenario, { hostedCalls } from "../tools/signature-scenarios/commands"
 import { installScenario } from "../tools/signature-scenarios/base"
 import { seedSignature } from "./flag"
@@ -193,6 +194,38 @@ test("/computer with words sends them behind one pill once Hands is ready; alone
   await expect.poll(() => sends.length).toBe(1)
   expect(words(sends[0])).toBe(`@${Hands.MENTION} open Xcode`)
   await expect(editor(page)).toHaveText("")
+})
+
+test("opening another session during the Hands check sends nothing and opens no setup there", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  const sends = watchSends(page)
+  // The permission check waits until the test lets it answer.
+  await page.waitForFunction(() => !!(window as ComputerTestWindow).__vectorE2E?.computerControl)
+  await page.evaluate(() => {
+    const control = (window as ComputerTestWindow).__vectorE2E!.computerControl!
+    const answer = control.permissions
+    const gate = Promise.withResolvers<void>()
+    const held = Object.assign(window, { __letHandsAnswer: gate.resolve, __handsAsked: false })
+    control.permissions = async (...input) => {
+      held.__handsAsked = true
+      await gate.promise
+      return answer(...input)
+    }
+  })
+  await type(page, "/computeragent open Notes")
+  await page.keyboard.press("Enter")
+  await page.waitForFunction(() => (window as Window & { __handsAsked?: boolean }).__handsAsked)
+  const before = page.url()
+  await page.locator('[data-component="vxs-tree-row"]:not([aria-current])').first().click()
+  await expect.poll(() => page.url()).not.toBe(before)
+  await page.evaluate(() => (window as Window & { __letHandsAnswer?: () => void }).__letHandsAnswer?.())
+  await page.waitForTimeout(1000)
+  expect(sends).toEqual([])
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(editor(page)).toHaveText("")
+  // The words wait where they were written.
+  await page.goBack()
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
 })
 
 test("in Quick mode the message with the pill goes out in Normal and says so; the next one is Quick again", async ({
@@ -413,6 +446,46 @@ test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ pag
     ),
   )
   await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
+})
+
+test("Settings › Shortcuts sees a clash by the key pressed, and a free one works at once", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "MacIntel" }))
+  await open(page)
+  const settings = page.locator(".settings-v2-workspace")
+  await expect(async () => {
+    await page.keyboard.press("Meta+Comma")
+    await expect(settings).toBeVisible({ timeout: 1_000 })
+  }).toPass()
+  await settings.getByRole("tab", { name: "Keyboard shortcuts", exact: true }).click()
+  const record = page.locator('[data-keybind-id="sidebar.toggle"]')
+  const before = await record.innerText()
+  await record.click()
+  // Option makes this key a "™"; Browser holds it as the 2.
+  await page.evaluate(() =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "™", code: "Digit2", metaKey: true, altKey: true, bubbles: true }),
+    ),
+  )
+  await expect(page.getByText("Shortcut already in use")).toBeVisible()
+  await expect(page.getByText(/is already assigned to .*Browser/)).toBeVisible()
+  await page.keyboard.press("Control+Shift+Digit7")
+  await expect(record).not.toHaveText(before)
+  await expect(record).toContainText("7")
+  await expect(record).not.toContainText("&")
+
+  // The same key for another command is a clash with the one just saved.
+  await page.locator('[data-keybind-id="terminal.toggle"]').click()
+  await page.keyboard.press("Control+Shift+Digit7")
+  await expect(page.getByText(/is already assigned to Toggle sidebar/)).toBeVisible()
+  await page.locator('[data-keybind-id="terminal.toggle"]').click()
+  await settings.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(settings).toHaveCount(0)
+  await expect(page.locator("[data-vxs-sidebar]").first()).toBeVisible()
+  // Shortcuts wait while Settings is still closing.
+  await expect(async () => {
+    await page.keyboard.press("Control+Shift+Digit7")
+    await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible({ timeout: 1_000 })
+  }).toPass()
 })
 
 test("with the switch off, a typed command is sent as it was", async ({ page }) => {

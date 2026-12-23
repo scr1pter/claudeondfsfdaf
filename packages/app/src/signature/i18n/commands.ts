@@ -24,7 +24,7 @@ export const commands = {
   "vxs.commands.codespace.words": "Open the synced editor with files, review, and repository context.",
   "vxs.commands.open.words": "Search files, commands, and sessions",
   "vxs.commands.model.words": "Select a different model",
-  "vxs.commands.init.words": "Set up AGENTS.md for this project",
+  "vxs.commands.init.words": "Set up AGENTS.md for this repository",
   // ⌘K names, and what a typed command that sends nothing says.
   "vxs.commands.palette": "Composer",
   "vxs.commands.computer.title": "Let Vector use your computer",

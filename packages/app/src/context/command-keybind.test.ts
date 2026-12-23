@@ -18,6 +18,8 @@ import {
 function keydown(init: KeyboardEventInit & { altGraph?: boolean }) {
   const { altGraph = false, ...rest } = init
   const event = new KeyboardEvent("keydown", rest)
+  // The layout's own code for the key; happy-dom leaves it out.
+  Object.defineProperty(event, "keyCode", { value: init.keyCode ?? 0 })
   const state = event.getModifierState.bind(event)
   Object.defineProperty(event, "getModifierState", {
     value: (key: string) => (key === "AltGraph" ? altGraph : state(key)),
@@ -138,7 +140,7 @@ describe("shortcuts by the place of the key, in the Signature shell", () => {
     localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
     const bound = (keybind: string): CommandOption => ({ id: keybind, title: keybind, keybind })
     expect(run(bound("ctrl+shift+2"), { key: "@", code: "Digit2", ctrlKey: true, shiftKey: true })).toBeDefined()
-    expect(run(bound("meta+alt+b"), { key: "∫", code: "KeyB", metaKey: true, altKey: true })).toBeDefined()
+    expect(run(bound("meta+alt+b"), { key: "∫", code: "KeyB", keyCode: 66, metaKey: true, altKey: true })).toBeDefined()
     expect(run(bound("meta+alt+["), { key: "“", code: "BracketLeft", metaKey: true, altKey: true })).toBeDefined()
     expect(run(bound("meta+alt+]"), { key: "‘", code: "BracketRight", metaKey: true, altKey: true })).toBeDefined()
   })
@@ -173,6 +175,42 @@ describe("shortcuts by the place of the key, in the Signature shell", () => {
     expect(recordedKeys(keydown({ key: "Dead", code: "KeyE", metaKey: true, altKey: true }))).toEqual(["e"])
     expect(recordedKeys(keydown({ key: "?", code: "Slash", shiftKey: true }))).toEqual(["?"])
     expect(recordedKeys(keydown({ key: ",", code: "Comma", metaKey: true }))).toEqual(["comma"])
+  })
+
+  test("a shortcut the user saved goes before another command's default", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    const own: CommandOption = { id: "own", title: "own", keybind: "meta+alt+2" }
+    const options = [browser, own]
+    const run = (keymap: ReturnType<typeof commandKeymap>) =>
+      keydownCommand(keydown(pressed), { palette: new Set(), keymap })
+    expect(run(commandKeymap(options))).toBe(browser)
+    expect(run(commandKeymap(options, (option) => option.id === "own"))).toBe(own)
+  })
+
+  test("other layouts: a letter is the one on the key, and a key that is no bracket never becomes one", () => {
+    const alt = { metaKey: true, altKey: true }
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    // ⌥⌘A on a French Mac, where A stands at Q's place.
+    expect(recordedKeys(keydown({ key: "æ", code: "KeyQ", keyCode: 65, ...alt }))).toEqual(["a", "æ"])
+    // German Ü and Dvorak / stand where a US keyboard has "[".
+    expect(recordedKeys(keydown({ key: "Ü", code: "BracketLeft", ctrlKey: true, shiftKey: true }))).toEqual(["ü"])
+    const previous: CommandOption = { id: "previous", title: "previous", keybind: "ctrl+alt+[, meta+alt+[" }
+    const run = (init: KeyboardEventInit) =>
+      keydownCommand(keydown(init), { palette: new Set(), keymap: commandKeymap([previous]) })
+    expect(run({ key: "/", code: "BracketLeft", ctrlKey: true, altKey: true })).toBeUndefined()
+    expect(run({ key: "“", code: "BracketLeft", ...alt })).toBe(previous)
+  })
+
+  test("AltGr and an input method run nothing and record nothing", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    const eight: CommandOption = { id: "eight", title: "eight", keybind: "ctrl+alt+8, ctrl+shift+2" }
+    const keymap = commandKeymap([eight])
+    const bracket = keydown({ key: "[", code: "Digit8", ctrlKey: true, altKey: true, altGraph: true })
+    const writing = keydown({ key: "Process", code: "Digit2", ctrlKey: true, shiftKey: true, isComposing: true })
+    for (const event of [bracket, writing]) {
+      expect(keydownCommand(event, { palette: new Set(), keymap })).toBeUndefined()
+      expect(recordedKeys(event)).toEqual([])
+    }
   })
 
   test("a shortcut saved earlier as the character Option made still runs", () => {

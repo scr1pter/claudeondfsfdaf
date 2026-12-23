@@ -54,29 +54,42 @@ function signature(key: string, ctrl: boolean, meta: boolean, shift: boolean, al
   return `${key}:${mask}`
 }
 
+// What the two bracket keys type with Shift or a Mac's Option, on the layouts that have brackets there.
+const BRACKETS: Record<string, string> = { "{": "[", "“": "[", "”": "[", "}": "]", "‘": "]", "’": "]" }
+
+// An input method is still writing: the key belongs to it.
+const composing = (event: KeyboardEvent) =>
+  event.isComposing || event.key === "Process" || event.key === "Unidentified"
+
 /**
  * What a keydown may be bound as: the character it types, then the key itself. Option changes the character on a Mac
- * (⌥⌘2 arrives as "™") and Shift does everywhere ("@"), so with them held a digit, a letter or a bracket is also known
- * by its place on the keyboard. A letter or digit that did arrive is the user's own layout and stands. A
- * digit that types a bracket goes first: that is ⌥5 on a German Mac, and ⌥⌘5 is still the 5. Only the Signature shell
- * looks at the place, so today's shortcuts do not change.
+ * (⌥⌘2 arrives as "™") and Shift does everywhere ("@"). A digit is then known by its place, a letter by the layout's
+ * own code (`keyCode`, so ⌥⌘A is the A on a French keyboard too) and a bracket by what its key types. A letter or digit
+ * that did arrive stands. A digit that types a bracket goes first: that is ⌥5 on a German Mac, and ⌥⌘5 is still the 5.
+ * Only the Signature shell looks further than the character, so today's shortcuts do not change.
  */
 function eventKeys(event: KeyboardEvent) {
   const typed = normalizeKey(event.key)
-  if (!(event.altKey || event.shiftKey) || /^[a-z0-9]$/.test(typed) || !readSignatureMirror()) return [typed]
+  if (!(event.altKey || event.shiftKey) || /^[a-z0-9]$/.test(typed) || composing(event) || !readSignatureMirror())
+    return [typed]
   const digit = event.code?.match(/^Digit(\d)$/)?.[1]
   if (digit) return typed === "[" || typed === "]" ? [digit, typed] : [typed, digit]
-  if (event.code === "BracketLeft") return [typed, "["]
-  if (event.code === "BracketRight") return [typed, "]"]
-  const letter = event.altKey ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined
+  const bracket = event.code?.startsWith("Bracket") ? BRACKETS[typed] : undefined
+  if (bracket) return [typed, bracket]
+  if (!event.altKey) return [typed]
+  if (event.keyCode >= 65 && event.keyCode <= 90) return [typed, String.fromCharCode(event.keyCode).toLowerCase()]
+  // A dead key (⌥E) may come without its letter's code.
+  const letter = typed === "dead" ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined
   return letter ? [typed, letter.toLowerCase()] : [typed]
 }
 
 /**
  * The keys to save when a user records a shortcut: the digit, letter or bracket pressed, then the character it typed,
- * which is all today's shell looks at. A digit that types a bracket is saved as the digit alone.
+ * which is all today's shell looks at. A digit that types a bracket is saved as the digit alone, and a dead key as its
+ * letter alone. Nothing is saved for AltGr or an input method: such a shortcut could never run.
  */
 export function recordedKeys(event: KeyboardEvent) {
+  if (readSignatureMirror() && (composing(event) || altGraphHeld(event))) return []
   const keys = eventKeys(event)
   const pressed = keys.find((key) => /^[a-z0-9[\]]$/.test(key))
   if (keys.length === 1 || !pressed) return keys.slice(0, 1)
@@ -281,10 +294,14 @@ function isEditableTarget(target: EventTarget | null) {
   return false
 }
 
-/** Each key signature to the first enabled command bound to it; suggested copies are left out. */
-export function commandKeymap(options: readonly CommandOption[]) {
+/**
+ * Each key signature to the first enabled command bound to it, those `first` names before the rest; suggested copies
+ * are left out.
+ */
+export function commandKeymap(options: readonly CommandOption[], first?: (option: CommandOption) => boolean) {
   const map = new Map<string, CommandOption>()
-  for (const option of options) {
+  const ordered = first ? [...options.filter(first), ...options.filter((option) => !first(option))] : options
+  for (const option of ordered) {
     if (option.id.startsWith(SUGGESTED_PREFIX)) continue
     if (option.disabled) continue
     if (!option.keybind) continue
@@ -416,7 +433,9 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
       return new Set(keybinds.map((kb) => signature(kb.key, kb.ctrl, kb.meta, kb.shift, kb.alt)))
     })
 
-    const keymap = createMemo(() => commandKeymap(options()))
+    // In the Signature shell a shortcut the user saved goes before another command's default on the same key.
+    const saved = (option: CommandOption) => typeof settings.keybinds.get(actionId(option.id)) === "string"
+    const keymap = createMemo(() => commandKeymap(options(), settings.shell.signature() ? saved : undefined))
 
     const optionMap = createMemo(() => {
       const map = new Map<string, CommandOption>()

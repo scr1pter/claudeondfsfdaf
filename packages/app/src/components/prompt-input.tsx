@@ -79,6 +79,7 @@ import {
   queues,
   rememberPaste,
   restorePastes,
+  showZdrRefusal,
   type FollowupDraft,
   type ForegroundHold,
 } from "./prompt-input/submit"
@@ -751,6 +752,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
   const useZdrModel = (model: { providerID: string; modelID: string }) =>
     props.controls.model.selection.set({ providerID: model.providerID, modelID: model.modelID })
+  const zdrSend = () => {
+    const status = zdr.status()
+    if (!status) return undefined
+    return {
+      refusal: (model?: { providerID: string; modelID: string }) => refusalOf(status, zdrSticky(), model ?? selectedKey()),
+      ready: (model?: { providerID: string; modelID: string }) => readyNow(status, model ?? selectedKey()),
+      use: useZdrModel,
+      settings: () => void openZdrSettings(),
+    }
+  }
   // Where the engine says the selected model's requests go: on a server someone hosts (this computer, the user's network
   // or the Vector Local list) Fast is hidden, and a research cap is a step count only when the engine counts the
   // model's steps as having no per-token price.
@@ -1415,6 +1426,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     if (sent.kind === "pass") return sendDraft(event, options)
     event.preventDefault()
     closePopover()
+    // Words are a message, whatever stands before them: while zero data retention holds Send, none leave, not even as a
+    // cloud job.
+    const held = sent.kind === "run" && sent.text ? zdrHeld() : undefined
+    if (held) return void showZdrRefusal(held, zdrSend())
     if (sent.kind === "run")
       return runSlash(sent.row, sent.text, sent.text ? () => void sendDraft(event, options) : undefined)
     if (sent.why === "absent" && sent.trigger === "computeragent")
@@ -1925,16 +1940,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       localMode: () => localMode.status()?.policy.enabled === true,
       openComputerSetup: setupComputer,
       switchModel: () => command.trigger("model.choose"),
-      zdr: () => {
-        const status = zdr.status()
-        if (!status) return undefined
-        return {
-          refusal: (model) => refusalOf(status, zdrSticky(), model ?? selectedKey()),
-          ready: (model) => readyNow(status, model ?? selectedKey()),
-          use: useZdrModel,
-          settings: () => void openZdrSettings(),
-        }
-      },
+      zdr: zdrSend,
       confirmFreeModelTraining: (model) => {
         const client = sdk().client
         return freeModelTrainingGate({
