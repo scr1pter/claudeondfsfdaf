@@ -287,7 +287,13 @@ function ArtifactBody(props: {
           <div data-part="source">
             <Show when={body().reason}>
               {(reason) => (
-                <p>{props.t(reason() === "desktop" ? "vxs.artifacts.body.desktop" : "vxs.artifacts.body.failed")}</p>
+                <p>
+                  {props.t(
+                    props.item.kind === "diagram"
+                      ? `vxs.artifacts.body.${reason()}.diagram`
+                      : `vxs.artifacts.body.${reason()}`,
+                  )}
+                </p>
               )}
             </Show>
             <pre tabIndex={0} aria-label={props.title}>

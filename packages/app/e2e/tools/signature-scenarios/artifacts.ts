@@ -546,6 +546,12 @@ export function withArtifacts(inner: Scenario, options: Options = {}): Scenario 
         data(route) ? json(route, { branches: [{ name: "main", current: true }] }) : route.fallback(),
       )
       await page.route(/\/artifact(?:\?|$)/, (route) => {
+        // Each project has its own list, as in the engine; only this one made anything.
+        const asked =
+          new URL(route.request().url()).searchParams.get("directory") ??
+          decodeURIComponent(route.request().headers()["x-vector-directory"] ?? ARTIFACTS_DIRECTORY)
+        if (asked !== ARTIFACTS_DIRECTORY && options.route !== "missing")
+          return route.fulfill({ json: { items: [], sessions: [], more: false } })
         if (!data(route)) return route.fallback()
         if (options.route === "missing") return json(route, { name: "NotFoundError", data: { message: "Not found" } }, 404)
         const wanted = new URL(route.request().url()).searchParams.get("sessionID")

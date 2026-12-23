@@ -18,7 +18,7 @@ async function open(page: Page) {
 const verbs = (page: Page) => page.locator('[data-vxs-part="sidebar-verbs"]')
 const footer = (page: Page) => page.locator("[data-vector-nav-footer]")
 
-test("six verbs; Artifacts has the row of On-call, which waits for its place", async ({ page }) => {
+test("six verbs; Artifacts is the fourth, where the boards draw On-call", async ({ page }) => {
   await open(page)
   await expect(verbs(page).locator('[data-component="vxs-row"] [data-slot="label"]')).toHaveText([
     "New session",

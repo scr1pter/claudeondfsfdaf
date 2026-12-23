@@ -13,17 +13,13 @@ import { VxsTextField } from "@vectordevai/ui/signature/recipes/text-field"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useLanguage } from "@/context/language"
-import { useSDK } from "@/context/sdk"
-import { useSync } from "@/context/sync"
 import type { PanelContext } from "../../registry/context"
-import { createBodyLoader } from "./artifact-body"
 import { ArtifactGlyph, Chevron } from "./artifact-glyph"
 import { ArtifactPreview } from "./artifact-preview"
 import { ArtifactRow } from "./artifact-row"
-import { groupItems, KINDS, matches, step, timeLabel, titleOf, type Scope, type TypeFilter } from "./artifacts-model"
+import { groupItems, KINDS, matches, step, timeLabel, type Scope, type TypeFilter } from "./artifacts-model"
 import { clearRequestedArtifact, requestedArtifact } from "./open"
-import { useArtifactActions, useSessionTarget } from "./use-artifact-actions"
-import { useArtifacts } from "./use-artifacts"
+import { useArtifactSource, type ArtifactSource } from "./use-artifact-source"
 
 const TYPES = ["all", ...KINDS] as const
 /** From this width the full screen draws the list and the preview side by side. */
@@ -55,35 +51,10 @@ globalThis.window?.addEventListener(
   { capture: true },
 )
 
-/**
- * `place` is the full screen (places/artifacts.place.tsx): no session around it, `project` in the toolbar where the
- * pane has its scope, and the preview beside the list when there is room.
- */
-export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string; project: JSX.Element } }) {
-  const t = props.ctx.t
-  const sdk = useSDK()
-  const sync = useSync()
-  const language = useLanguage()
-  const artifacts = useArtifacts(props.ctx)
-  let root: HTMLDivElement | undefined
+type Toast = { text: string; failed?: boolean }
 
-  const sessionID = () => props.ctx.session?.id ?? ""
-  const viewID = () => props.place?.key ?? sessionID()
-  const view = (): View => views[viewID()] ?? { open: false }
-
-  // Titles found in the files themselves. A name the person gave wins.
-  const [headings, setHeadings] = createStore<Record<string, string>>({})
-  const title = (item: Artifact.Info) => artifacts.title(item) ?? headings[item.id] ?? item.title
-  const loader = createBodyLoader({
-    client: () => sdk().client,
-    part: (messageID, partID) => sync().data.part[messageID]?.find((part) => part.id === partID),
-    text: (item, text) => {
-      const found = titleOf(item.kind, text)
-      if (found) setHeadings(item.id, found)
-    },
-  })
-
-  const [toast, setToast] = createSignal<{ text: string; failed?: boolean }>()
+export function createToast() {
+  const [toast, setToast] = createSignal<Toast>()
   createEffect(
     on(toast, (value) => {
       if (!value) return
@@ -91,36 +62,95 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
       onCleanup(() => clearTimeout(timer))
     }),
   )
-  const actions = useArtifactActions({
-    ctx: props.ctx,
-    loader,
-    title,
-    notify: (text, failed) => setToast({ text, failed }),
-    target: props.place ? undefined : useSessionTarget(),
-  })
+  return { current: toast, notify: (text: string, failed?: boolean) => void setToast({ text, failed }) }
+}
+
+/** The pane beside the chat. */
+export function ArtifactsPane(props: { ctx: PanelContext }) {
+  const toast = createToast()
+  const source = useArtifactSource({ ctx: props.ctx, notify: toast.notify })
+  return <ArtifactsView ctx={props.ctx} sources={[source]} toast={toast} />
+}
+
+/**
+ * The list and the preview. `place` is the full screen (artifacts-place.tsx): no session around it, the project chip
+ * in the toolbar where the pane has its scope, and the preview beside the list when there is room.
+ */
+export function ArtifactsView(props: {
+  ctx: PanelContext
+  sources: readonly ArtifactSource[]
+  toast: ReturnType<typeof createToast>
+  place?: { chip: JSX.Element }
+}) {
+  const t = props.ctx.t
+  const language = useLanguage()
+  let root: HTMLDivElement | undefined
+
+  const sessionID = () => props.ctx.session?.id ?? ""
+  const viewID = () => (props.place ? "place" : sessionID())
+  const view = (): View => views[viewID()] ?? { open: false }
+
+  // The pane has one source. An id holds its session, part or run, so ids do not meet between projects.
+  const items = (scope: Scope) => props.sources.flatMap((source) => source.artifacts.items(scope))
+  const owners = createMemo(
+    () =>
+      new Map(
+        props.sources.flatMap((source) => source.artifacts.items("project").map((item) => [item.id, source] as const)),
+      ),
+  )
+  const owner = (item: Artifact.Info) => owners().get(item.id)
+  const title = (item: Artifact.Info) => owner(item)?.title(item) ?? item.title
+  const sessionTitle = (item: Artifact.Info) => owner(item)?.artifacts.sessionTitle(item.sessionID) ?? ""
+  const [placeType, setPlaceType] = createSignal<TypeFilter>("all")
+  const scope = (): Scope => (props.place ? "project" : (props.sources[0]?.artifacts.scope() ?? "session"))
+  const type = () => (props.place ? placeType() : (props.sources[0]?.artifacts.type() ?? "all"))
+  const setType = (value: TypeFilter) => {
+    if (props.place) setPlaceType(value)
+    if (!props.place) props.sources[0]?.artifacts.setType(value)
+  }
+  const access = () => {
+    const all = props.sources.map((source) => source.artifacts.access())
+    return all.every((item) => item === all[0]) ? all[0] : "owner"
+  }
+  const state = () => {
+    const all = props.sources.map((source) => source.artifacts.state())
+    return all.includes("loading") ? "loading" : all.includes("partial") ? "partial" : "ready"
+  }
+  const failed = () => props.sources.filter((source) => source.artifacts.state() === "partial")
 
   const [text, setText] = createSignal("")
   const [searching, setSearching] = createSignal(false)
   const [closed, setClosed] = createStore<Record<string, boolean>>({})
-  const [asking, setAsking] = createSignal<{ type: "rename" | "delete" | "forget"; item: Artifact.Info }>()
+  const [asking, setAsking] = createSignal<{
+    type: "rename" | "delete" | "forget"
+    item: Artifact.Info
+    source: ArtifactSource
+  }>()
 
   const time = (at: number) => timeLabel(at, Date.now(), language.intl(), t("vxs.artifacts.time.yesterday"))
-  const inScope = createMemo(() => artifacts.items(artifacts.scope()))
+  const inScope = createMemo(() => items(scope()))
   const shown = createMemo(() =>
-    inScope().filter((item) =>
-      matches(item, title(item), artifacts.sessionTitle(item.sessionID), { type: artifacts.type(), text: text() }),
-    ),
+    inScope().filter((item) => matches(item, title(item), sessionTitle(item), { type: type(), text: text() })),
   )
-  const groups = createMemo(() => groupItems(shown(), artifacts.sessionTitle))
-  const nothing = () => artifacts.items("project").length === 0
-  const guest = () => artifacts.access() === "guest"
+  // Each project's sessions, the project with the newest work first.
+  const arrange = (list: readonly Artifact.Info[]) =>
+    [...Map.groupBy(list, owner)]
+      .flatMap(([source, own]) =>
+        source ? [{ source, groups: groupItems(own, (id) => source.artifacts.sessionTitle(id)) }] : [],
+      )
+      .toSorted((a, b) => (b.groups[0]?.updated ?? 0) - (a.groups[0]?.updated ?? 0))
+  const sections = createMemo(() => arrange(shown()))
+  const flat = (list: ReturnType<typeof arrange>) =>
+    list.flatMap((section) => section.groups.flatMap((group) => group.items))
+  const nothing = () => items("project").length === 0
+  const guest = () => access() === "guest"
 
   // The pager walks the list as it is filtered; an artifact outside it (opened from the chat) walks everything.
   const walk = createMemo(() => {
     const id = view().id
-    const filtered = groups().flatMap((group) => group.items)
+    const filtered = flat(sections())
     if (filtered.some((item) => item.id === id)) return filtered
-    return groupItems(artifacts.items("project"), artifacts.sessionTitle).flatMap((group) => group.items)
+    return flat(arrange(items("project")))
   })
   // Side by side there is always something to look at: the first row until one is picked.
   const [split, setSplit] = createSignal(false)
@@ -160,15 +190,18 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
   // Something in the chat asked for one artifact. It may still be on its way in the engine's list.
   createEffect(() => {
     const request = requestedArtifact()
-    if (props.place || !request || !artifacts.ready()) return
-    if (request.then && !actions.ready()) return
-    artifacts.show(request.id)
-    const found = artifacts.items("project").find((item) => item.id === request.id)
-    if (!found && artifacts.state() === "loading") return
+    const source = props.sources[0]
+    if (props.place || !source || !request || !source.artifacts.ready()) return
+    if (request.then && !source.actions.ready()) return
+    source.artifacts.show(request.id)
+    const found = source.artifacts.items("project").find((item) => item.id === request.id)
+    if (!found && source.artifacts.state() === "loading") return
     if (found) setViews(viewID(), { id: request.id, open: true, from: request.from })
     clearRequestedArtifact()
     if (!found || !request.then) return
-    const then = { open: actions.open, chat: actions.addToChat, sources: actions.sources }[request.then]
+    const then = { open: source.actions.open, chat: source.actions.addToChat, sources: source.actions.sources }[
+      request.then
+    ]
     untrack(() => then(found))
   })
 
@@ -180,7 +213,7 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
   }
 
   // By id, so a row keeps its picture and its focus while the session streams and the items are made anew.
-  const rows = (items: () => readonly Artifact.Info[]) => {
+  const rows = (source: ArtifactSource, items: () => readonly Artifact.Info[]) => {
     const known = createMemo(() => new Map(items().map((item) => [item.id, item])))
     return (
       <div data-part="rows">
@@ -194,10 +227,10 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
                   title={title(item())}
                   time={time(item().updated)}
                   selected={(split() ? current()?.id : view().id) === id}
-                  loader={loader}
+                  loader={source.loader}
                   onOpen={() => open(id)}
-                  onCopy={guest() ? undefined : () => actions.copy(item())}
-                  onDownload={() => actions.download(item())}
+                  onCopy={guest() ? undefined : () => source.actions.copy(item())}
+                  onDownload={() => source.actions.download(item())}
                 />
               )}
             </Show>
@@ -231,7 +264,7 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
   const closedTo = () => {
     if (!props.place) return undefined
     if (guest()) return t("vxs.artifacts.place.guest")
-    return artifacts.access() === "missing" ? t("vxs.artifacts.place.missing") : undefined
+    return access() === "missing" ? t("vxs.artifacts.place.missing") : undefined
   }
 
   const list = () => (
@@ -243,19 +276,19 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
         </div>
       }
     >
-      <Show when={!nothing() || artifacts.state() !== "ready"} fallback={empty()}>
+      <Show when={!nothing() || state() !== "ready"} fallback={empty()}>
         <div data-part="toolbar">
-          {props.place?.project}
-          <Show when={!props.place && artifacts.access() !== "guest" && artifacts.access() !== "missing"}>
+          {props.place?.chip}
+          <Show when={!props.place && access() !== "guest" && access() !== "missing"}>
             <div role="group" aria-label={t("vxs.artifacts.scope")} data-part="scope">
               <For each={SCOPES}>
-                {(scope) => (
+                {(value) => (
                   <button
                     type="button"
-                    aria-pressed={artifacts.scope() === scope}
-                    onClick={() => artifacts.setScope(scope)}
+                    aria-pressed={scope() === value}
+                    onClick={() => props.sources[0]?.artifacts.setScope(value)}
                   >
-                    {t(`vxs.artifacts.scope.${scope}`)}
+                    {t(`vxs.artifacts.scope.${value}`)}
                   </button>
                 )}
               </For>
@@ -266,17 +299,17 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
               as="button"
               type="button"
               data-part="type"
-              aria-label={t("vxs.artifacts.type.label", { type: t(`vxs.artifacts.type.${artifacts.type()}`) })}
+              aria-label={t("vxs.artifacts.type.label", { type: t(`vxs.artifacts.type.${type()}`) })}
             >
-              {t(`vxs.artifacts.type.${artifacts.type()}`)}
+              {t(`vxs.artifacts.type.${type()}`)}
               <span aria-hidden="true">
                 <Chevron />
               </span>
             </VxsMenuTrigger>
             <VxsMenuContent width={200} label={t("vxs.artifacts.type.menu")}>
               <VxsMenuRadioGroup
-                value={artifacts.type()}
-                onChange={(value) => artifacts.setType(TYPES.find((type) => type === value) ?? "all")}
+                value={type()}
+                onChange={(value) => setType(TYPES.find((type) => type === value) ?? "all")}
               >
                 <For each={TYPES}>
                   {(type: TypeFilter) => (
@@ -323,43 +356,56 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
           </VxsIconButton>
         </div>
         <div data-part="list">
-          <Show when={artifacts.state() === "partial"}>
+          <Show when={state() === "partial"}>
             <div data-part="partial" role="status">
               <span>{t(props.place ? "vxs.artifacts.place.failed" : "vxs.artifacts.partial")}</span>
-              <VxsButton kind="ghost" size={24} onClick={artifacts.retry}>
+              <VxsButton kind="ghost" size={24} onClick={() => failed().forEach((source) => source.artifacts.retry())}>
                 {t("vxs.artifacts.retry")}
               </VxsButton>
             </div>
           </Show>
-          <Show when={artifacts.scope() === "project"} fallback={rows(() => groups().flatMap((group) => group.items))}>
-            <For each={groups().map((group) => group.session.id)}>
-              {(id) => {
-                const group = () => groups().find((item) => item.session.id === id)
-                return (
-                  <>
-                    <button
-                      type="button"
-                      data-part="group"
-                      aria-expanded={!closed[id]}
-                      onClick={() => setClosed(id, (value) => !value)}
-                    >
-                      <span data-part="turn" aria-hidden="true">
-                        <Chevron />
-                      </span>
-                      <span data-part="name">{group()?.session.title}</span>
-                      <Show when={id === sessionID()}>
-                        <span data-part="tag">{t("vxs.artifacts.scope.session")}</span>
-                      </Show>
-                      <span data-part="space" />
-                      <span data-part="time">{time(group()?.updated ?? 0)}</span>
-                    </button>
-                    <Show when={!closed[id]}>{rows(() => group()?.items ?? [])}</Show>
-                  </>
-                )
-              }}
-            </For>
-          </Show>
-          <Show when={artifacts.state() === "loading"}>
+          <For each={sections().map((section) => section.source)}>
+            {(source) => {
+              const groups = () => sections().find((section) => section.source === source)?.groups ?? []
+              return (
+                <Show
+                  when={scope() === "project"}
+                  fallback={rows(source, () => groups().flatMap((group) => group.items))}
+                >
+                  <Show when={props.sources.length > 1}>
+                    <h2 data-part="project">{source.project}</h2>
+                  </Show>
+                  <For each={groups().map((group) => group.session.id)}>
+                    {(id) => {
+                      const group = () => groups().find((item) => item.session.id === id)
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            data-part="group"
+                            aria-expanded={!closed[id]}
+                            onClick={() => setClosed(id, (value) => !value)}
+                          >
+                            <span data-part="turn" aria-hidden="true">
+                              <Chevron />
+                            </span>
+                            <span data-part="name">{group()?.session.title}</span>
+                            <Show when={id === sessionID()}>
+                              <span data-part="tag">{t("vxs.artifacts.scope.session")}</span>
+                            </Show>
+                            <span data-part="space" />
+                            <span data-part="time">{time(group()?.updated ?? 0)}</span>
+                          </button>
+                          <Show when={!closed[id]}>{rows(source, () => group()?.items ?? [])}</Show>
+                        </>
+                      )
+                    }}
+                  </For>
+                </Show>
+              )
+            }}
+          </For>
+          <Show when={state() === "loading"}>
             <div data-part="skeleton" role="status" aria-label={t("vxs.artifacts.loading")}>
               <For each={[0, 1, 2]}>
                 {() => (
@@ -371,7 +417,7 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
               </For>
             </div>
           </Show>
-          <Show when={shown().length === 0 && artifacts.state() !== "loading"}>
+          <Show when={shown().length === 0 && state() !== "loading"}>
             <Show when={inScope().length > 0} fallback={<Show when={!nothing()}>{empty()}</Show>}>
               <div data-part="none">
                 <div>{t("vxs.artifacts.filter.none")}</div>
@@ -379,7 +425,7 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
                   kind="ghost"
                   size={24}
                   onClick={() => {
-                    artifacts.setType("all")
+                    setType("all")
                     setText("")
                     setSearching(false)
                   }}
@@ -393,30 +439,38 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
       </Show>
     </Show>
   )
+  const shownIn = () => {
+    const item = current()
+    return item && owner(item)
+  }
   const preview = () => (
-    <Show when={current()}>
-      {(item) => (
-        <ArtifactPreview
-          t={t}
-          item={item()}
-          title={title(item())}
-          session={artifacts.sessionTitle(item().sessionID)}
-          time={time(item().updated)}
-          position={{ at: at() + 1, of: walk().length }}
-          card={view().from === "card"}
-          beside={split()}
-          guest={guest()}
-          loader={loader}
-          actions={actions}
-          onBack={back}
-          onStep={(by) => {
-            const next = walk()[step(at(), walk().length, by)]
-            if (next) setViews(viewID(), { id: next.id, open: true })
-          }}
-          onRename={() => setAsking({ type: "rename", item: item() })}
-          onDelete={() => setAsking({ type: "delete", item: item() })}
-          onForget={() => setAsking({ type: "forget", item: item() })}
-        />
+    <Show when={shownIn()} keyed>
+      {(source) => (
+        <Show when={current()}>
+          {(item) => (
+            <ArtifactPreview
+              t={t}
+              item={item()}
+              title={title(item())}
+              session={sessionTitle(item())}
+              time={time(item().updated)}
+              position={{ at: at() + 1, of: walk().length }}
+              card={view().from === "card"}
+              beside={split()}
+              guest={guest()}
+              loader={source.loader}
+              actions={source.actions}
+              onBack={back}
+              onStep={(by) => {
+                const next = walk()[step(at(), walk().length, by)]
+                if (next) setViews(viewID(), { id: next.id, open: true })
+              }}
+              onRename={() => setAsking({ type: "rename", item: item(), source })}
+              onDelete={() => setAsking({ type: "delete", item: item(), source })}
+              onForget={() => setAsking({ type: "forget", item: item(), source })}
+            />
+          )}
+        </Show>
       )}
     </Show>
   )
@@ -424,7 +478,7 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
   return (
     <div data-vxs-screen="artifacts" data-place={props.place ? "" : undefined} ref={root}>
       <Show
-        when={split() && (!nothing() || artifacts.state() !== "ready") && !closedTo()}
+        when={split() && (!nothing() || state() !== "ready") && !closedTo()}
         fallback={
           <Show when={current()} fallback={list()}>
             {preview()}
@@ -434,7 +488,7 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
         <div data-part="side">{list()}</div>
         <div data-part="stage">{preview()}</div>
       </Show>
-      <Show when={toast()}>
+      <Show when={props.toast.current()}>
         {(value) => (
           <div data-part="toast" role="status">
             <Show when={!value().failed}>
@@ -455,20 +509,21 @@ export function ArtifactsPane(props: { ctx: PanelContext; place?: { key: string;
             onClose={() => setAsking(undefined)}
             onDone={(name) => {
               const item = ask().item
+              const source = ask().source
               setAsking(undefined)
               if (name !== undefined) {
-                artifacts.rename(item.id, name)
+                source.artifacts.rename(item.id, name)
                 return
               }
               const gone = () => {
-                artifacts.hide(item.id)
+                source.artifacts.hide(item.id)
                 setViews(viewID(), { id: undefined, open: false, from: undefined })
               }
               if (item.source.type !== "report") {
                 gone()
                 return
               }
-              void actions.forget(item.source.runID).then((done) => {
+              void source.actions.forget(item.source.runID).then((done) => {
                 if (done) gone()
               })
             }}

@@ -139,6 +139,23 @@ export function titleOf(kind: Artifact.Kind, text: string) {
     return title || undefined
   }
   if (kind !== "document") return undefined
-  const heading = /^#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/m.exec(text)?.[1]
-  return heading?.replace(/[*_`]/g, "").trim() || undefined
+  // The file may be hostile, so no pattern here can go back over its text: the line is found and cut first.
+  const line = /^#{1,6}[ \t][^\r\n]{0,300}/m.exec(text)?.[0].replace(/^#+/, "").trim() ?? ""
+  const closing = line.lastIndexOf(" ")
+  const heading = closing > 0 && /^#+$/.test(line.slice(closing + 1)) ? line.slice(0, closing) : line
+  return heading.replace(/[*_`]/g, "").trim() || undefined
+}
+
+// Shapes, text and plain gradients: a picture of these costs what its size says. Anything that can draw another part
+// again (`use`, patterns, masks, markers, filters) can nest until a 2 KB file fills the memory of whatever draws it.
+const PLAIN_SVG = new Set(
+  "svg g defs title desc path rect circle ellipse line polyline polygon text tspan linearGradient radialGradient stop style".split(
+    " ",
+  ),
+)
+
+/** Whether this window may draw the diagram itself. The rest go to the desktop's drawing window, which has a limit. */
+export function isPlainSvg(text: string) {
+  if (text.length > 512 * 1024 || /<!(?!--)/.test(text)) return false
+  return [...text.matchAll(/<\/?([^\s/>!?]+)/g)].every((match) => PLAIN_SVG.has(match[1] ?? ""))
 }

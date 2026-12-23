@@ -13,6 +13,8 @@ import { mergeSession, partRows, sortItems, undone, type Scope, type TypeFilter 
 export type Access = "owner" | "guest" | "missing"
 type Listed = { items: Artifact.Info[]; sessions: Record<string, string> }
 
+const line = { last: Promise.resolve() as Promise<void> }
+
 export function useArtifacts(ctx: PanelContext) {
   const sdk = useSDK()
   const sync = useSync()
@@ -38,7 +40,14 @@ export function useArtifacts(ctx: PanelContext) {
   const scope = (): Scope =>
     access() === "guest" || access() === "missing" ? "session" : sessionID() ? store.scope : "project"
 
-  const run = { id: 0, abort: undefined as AbortController | undefined }
+  // The full screen asks for every open project, and the engine reads a project's sessions on its one thread, so those
+  // questions wait for each other.
+  const start = () => {
+    if (sessionID()) return void refresh()
+    setLoading(true)
+    line.last = line.last.then(() => (run.over ? undefined : refresh()))
+  }
+  const run = { over: false, id: 0, abort: undefined as AbortController | undefined }
   const refresh = async () => {
     const id = sessionID()
     run.abort?.abort()
@@ -79,9 +88,12 @@ export function useArtifacts(ctx: PanelContext) {
       if (id && one && isList(one.data)) setOwn({ sessionID: id, items: [...one.data.items] })
     })
   }
-  onCleanup(() => run.abort?.abort())
+  onCleanup(() => {
+    run.over = true
+    run.abort?.abort()
+  })
 
-  createEffect(on([sessionID, () => sdk().client], () => void refresh()))
+  createEffect(on([sessionID, () => sdk().client], () => start()))
   // A session that has just stopped may have made something.
   const busy = createMemo(() =>
     Object.entries(sync().data.session_status)
@@ -92,7 +104,7 @@ export function useArtifacts(ctx: PanelContext) {
   )
   createEffect(
     on(busy, (now, before) => {
-      if (before?.split(" ").some((id) => id && !now.split(" ").includes(id))) void refresh()
+      if (before?.split(" ").some((id) => id && !now.split(" ").includes(id))) start()
     }),
   )
 
@@ -168,7 +180,7 @@ export function useArtifacts(ctx: PanelContext) {
     /** `loading` only until the first answer: a later refresh keeps the rows on show. */
     state: (): "loading" | "ready" | "partial" =>
       failed() ? "partial" : access() === undefined && loading() ? "loading" : "ready",
-    retry: () => void refresh(),
+    retry: start,
     title: (item: Artifact.Info) => store.titles[item.id],
     rename: (id: string, title: string) => setStore("titles", id, title),
     /** Something in the chat asked for it, so it comes back to the list. */

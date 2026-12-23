@@ -11,6 +11,7 @@ import {
   sortItems,
   step,
   timeLabel,
+  isPlainSvg,
   titleOf,
   undone,
 } from "./artifacts-model"
@@ -156,6 +157,22 @@ test("titles come from a document's first heading or a page's title element", ()
   expect(titleOf("page", "<title> Plan cards </title><h1>x</h1>")).toBe("Plan cards")
   expect(titleOf("page", "<h1>x</h1>")).toBeUndefined()
   expect(titleOf("diagram", "# x")).toBeUndefined()
+  expect(titleOf("document", "# C#")).toBe("C#")
+})
+
+test("a hostile heading takes no time", () => {
+  const started = performance.now()
+  expect(titleOf("document", `# a${" ".repeat(200_000)}b`)).toBe("a")
+  expect(performance.now() - started).toBeLessThan(200)
+})
+
+test("only a diagram that cannot repeat its parts is drawn in the app's own window", () => {
+  expect(isPlainSvg('<?xml version="1.0"?><svg><!-- a --><g><path d="M0 0"/></g><text>a</text></svg>')).toBe(true)
+  expect(isPlainSvg('<svg><g id="a"/><use href="#a"/></svg>')).toBe(false)
+  expect(isPlainSvg('<svg:svg xmlns:svg="x"><svg:use/></svg:svg>')).toBe(false)
+  expect(isPlainSvg('<!DOCTYPE svg [<!ENTITY a "b">]><svg>&a;</svg>')).toBe(false)
+  expect(isPlainSvg("<svg><marker/></svg>")).toBe(false)
+  expect(isPlainSvg("<svg><foreignObject/></svg>")).toBe(false)
 })
 
 test("an undo takes its message and everything after it, or part of the message", () => {

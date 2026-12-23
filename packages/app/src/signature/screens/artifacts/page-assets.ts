@@ -88,8 +88,13 @@ function pageFiles(html: string) {
   ]
 }
 
+// Bounded everywhere: a long hostile sheet must not make the pattern start over from each of its characters.
+const STYLE_FILE =
+  /url\(\s{0,20}(?:"([^"\n]{0,1024})"|'([^'\n]{0,1024})'|([^()"'\s]{1,1024}))\s{0,20}\)|@import\s{1,20}(?:"([^"\n]{0,1024})"|'([^'\n]{0,1024})')/gi
+const MAX_CSS = 1024 * 1024
+
 function styleFiles(css: string) {
-  return [...css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)|@import\s+(?:"([^"]*)"|'([^']*)')/gi)].map(
+  return [...css.slice(0, MAX_CSS).matchAll(STYLE_FILE)].map(
     (match) => match.slice(1).find((value) => value !== undefined) ?? "",
   )
 }

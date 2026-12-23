@@ -303,6 +303,25 @@ test("flag off: no pane, no button in the chat, no request", async ({ page }) =>
   expect(asked).toEqual([])
 })
 
+const OTHER = {
+  sessions: [{ id: "ses_other", title: "Another", updated: 1 }],
+  more: false,
+  items: [
+    {
+      id: "file:ses_other:other.md",
+      kind: "document",
+      title: "other.md",
+      detail: "other.md",
+      sessionID: "ses_other",
+      messageID: "msg_1",
+      partID: "prt_1",
+      created: 1,
+      updated: 1,
+      source: { type: "file", path: "other.md", exists: true, size: 6_000_000 },
+    },
+  ],
+}
+
 const toPlace = async (page: Page) => {
   await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "Artifacts" }).click()
   await expect(pane(page).locator('[data-part="stage"] [data-part="preview-head"]')).toBeVisible()
@@ -323,10 +342,32 @@ test("the sidebar row opens the full screen: list and preview side by side", asy
   await expect(pane(page).getByRole("heading", { name: "Findings" })).toBeVisible()
   await head.getByRole("button", { name: "Next artifact" }).click()
   await expect(head).toContainText("What people ask about Codium")
-  await side.getByRole("button", { name: /^Project: / }).click()
-  await expect(page.getByRole("menuitemradio", { checked: true })).toHaveCount(1)
-  await page.getByRole("menuitemradio", { checked: false }).first().click()
+  await head.getByRole("button", { name: "Copy share link" }).click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+})
+
+test("the full screen lists every open project, and one can be picked", async ({ page }) => {
+  // The scenario answers for its own project; a second one answers with a file of its own.
+  await open(page, {}, () =>
+    page.route(/\/artifact(?:\?|$)/, async (route) => {
+      const request = route.request()
+      const asked = `${request.url()} ${request.headers()["x-vector-directory"] ?? ""}`
+      if (decodeURIComponent(asked).includes("/vector-codium")) return route.fulfill({ json: OTHER })
+      if (decodeURIComponent(asked).includes("vectordev.ai")) return route.fallback()
+      return route.fulfill({ json: { items: [], sessions: [], more: false } })
+    }),
+  )
+  await toPlace(page)
+  const heads = pane(page).locator('[data-part="project"]')
+  await expect(heads).toHaveText(["vectordev.ai", "vector-codium"])
+  await expect(row(page, /^Document: other\.md/)).toBeVisible()
+  await pane(page).getByRole("button", { name: "Project: All projects" }).click()
+  await page.getByRole("menuitemradio", { name: "vector-codium" }).click()
   await expect(page).toHaveURL(/\/place\/artifacts\/.+/)
+  await expect(rows(page)).toHaveCount(1)
+  await expect(pane(page).locator('[data-part="preview-head"]')).toContainText("1/1")
+  await page.goBack()
+  await expect(rows(page)).toHaveCount(8)
 })
 
 test("on the full screen, Open and Add to chat finish in the artifact's own session", async ({ page }) => {

@@ -807,3 +807,10 @@ html[data-shell="signature"] [data-vxs-screen="artifacts"] > [data-part="side"] 
 html[data-shell="signature"] [data-vxs-screen="artifacts"] > [data-part="stage"] {
   flex: 1;
 }
+
+html[data-shell="signature"] [data-vxs-screen="artifacts"] [data-part="project"] {
+  margin: 0;
+  padding: 10px 8px 4px;
+  font: 500 11px/14px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}

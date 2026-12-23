@@ -6,83 +6,99 @@ import {
   VxsMenuRadioItem,
   VxsMenuTrigger,
 } from "@vectordevai/ui/signature/recipes/menu"
-import { For, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup } from "solid-js"
 import { useLayout } from "@/context/layout"
 import { SDKProvider } from "@/context/sdk"
-import { useServer } from "@/context/server"
 import { displayName } from "@/pages/layout/helpers"
 import { decode64 } from "@/utils/base64"
 import { useFrameContext } from "../../frame/frame-context"
+import type { FrameContext } from "../../registry/context"
 import type { PlaceProps } from "../../registry/places"
 import { Chevron } from "./artifact-glyph"
-import { ArtifactsPane } from "./artifacts-pane"
+import { ArtifactsView, createToast } from "./artifacts-pane"
+import type { Notify } from "./use-artifact-actions"
+import { useArtifactSource, type ArtifactSource } from "./use-artifact-source"
 
-/** The project is in the address (`/place/artifacts/<directory>`), so Back and Forward keep it. */
+const ALL = "all"
+
+/**
+ * What Vector made in every open project. One project can be picked, and is then in the address
+ * (`/place/artifacts/<directory>`), so Back and Forward keep it.
+ */
 export function ArtifactsPlace(props: PlaceProps) {
   const ctx = useFrameContext()
   const layout = useLayout()
-  const server = useServer()
-  const project = () => {
-    const known = layout.projects.list()
-    return (
-      known.find((item) => item.worktree === decode64(props.rest)) ??
-      known.find((item) => item.worktree === server.projects.last()) ??
-      known[0]
-    )
+  const toast = createToast()
+  const [sources, setSources] = createSignal<readonly ArtifactSource[]>([])
+
+  const projects = createMemo(() => layout.projects.list())
+  const picked = () => projects().find((item) => item.worktree === decode64(props.rest))
+  const shown = createMemo(() => sources().filter((source) => !picked() || source.directory === picked()?.worktree))
+  const label = () => {
+    const item = picked()
+    return item ? displayName(item) : ctx.t("vxs.artifacts.place.all")
   }
-  const name = () => {
-    const item = project()
-    return item ? displayName(item) : ""
-  }
+  // By directory: the project objects are made anew whenever one of them changes.
+  const directories = createMemo(() => projects().map((item) => item.worktree), undefined, {
+    equals: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]),
+  })
 
   return (
-    <Show
-      when={project()?.worktree}
-      keyed
-      fallback={
-        <div data-vxs-screen="artifacts" data-place="">
-          <div data-part="empty">
-            <div data-part="title">{ctx.t("vxs.artifacts.empty")}</div>
-            <div data-part="line">{ctx.t("vxs.artifacts.empty.detail")}</div>
-          </div>
-        </div>
-      }
-    >
-      {(directory) => (
-        <SDKProvider directory={directory}>
-          <ArtifactsPane
-            ctx={ctx}
-            place={{
-              key: `place:${directory}`,
-              project: (
-                <VxsMenu placement="bottom-start">
-                  <VxsMenuTrigger
-                    as="button"
-                    type="button"
-                    data-part="type"
-                    aria-label={ctx.t("vxs.artifacts.place.project", { name: name() })}
-                  >
-                    {name()}
-                    <span aria-hidden="true">
-                      <Chevron />
-                    </span>
-                  </VxsMenuTrigger>
-                  <VxsMenuContent width={220} label={ctx.t("vxs.artifacts.place.projects")}>
-                    <VxsMenuRadioGroup
-                      value={directory}
-                      onChange={(value) => ctx.openPlace(props.id, base64Encode(value))}
-                    >
-                      <For each={layout.projects.list()}>
-                        {(item) => <VxsMenuRadioItem value={item.worktree}>{displayName(item)}</VxsMenuRadioItem>}
-                      </For>
-                    </VxsMenuRadioGroup>
-                  </VxsMenuContent>
-                </VxsMenu>
-              ),
-            }}
-          />
-        </SDKProvider>
-      )}
-    </Show>
+    <>
+      <For each={directories()}>
+        {(directory) => (
+          <SDKProvider directory={directory}>
+            <Feed
+              ctx={ctx}
+              notify={toast.notify}
+              project={displayName(projects().find((item) => item.worktree === directory) ?? { worktree: directory })}
+              onSource={(source) => {
+                setSources((list) => [...list, source])
+                onCleanup(() => setSources((list) => list.filter((item) => item !== source)))
+              }}
+            />
+          </SDKProvider>
+        )}
+      </For>
+      <ArtifactsView
+        ctx={ctx}
+        sources={shown()}
+        toast={toast}
+        place={{
+          chip: (
+            <VxsMenu placement="bottom-start">
+              <VxsMenuTrigger
+                as="button"
+                type="button"
+                data-part="type"
+                aria-label={ctx.t("vxs.artifacts.place.project", { name: label() })}
+              >
+                {label()}
+                <span aria-hidden="true">
+                  <Chevron />
+                </span>
+              </VxsMenuTrigger>
+              <VxsMenuContent width={220} label={ctx.t("vxs.artifacts.place.projects")}>
+                <VxsMenuRadioGroup
+                  value={picked()?.worktree ?? ALL}
+                  onChange={(value) => ctx.openPlace(props.id, value === ALL ? "" : base64Encode(value))}
+                >
+                  <VxsMenuRadioItem value={ALL}>{ctx.t("vxs.artifacts.place.all")}</VxsMenuRadioItem>
+                  <For each={projects()}>
+                    {(item) => <VxsMenuRadioItem value={item.worktree}>{displayName(item)}</VxsMenuRadioItem>}
+                  </For>
+                </VxsMenuRadioGroup>
+              </VxsMenuContent>
+            </VxsMenu>
+          ),
+        }}
+      />
+    </>
   )
+}
+
+/** Holds one project's artifacts under that project's SDK. It draws nothing. */
+function Feed(props: { ctx: FrameContext; notify: Notify; project: string; onSource(source: ArtifactSource): void }) {
+  props.onSource(useArtifactSource({ ctx: props.ctx, notify: props.notify, project: props.project }))
+  return null
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import type { Artifact } from "@vectordevai/schema/artifact"
 import { createVectorClient, type Part } from "@vectordevai/sdk/v2/client"
-import { createBodyLoader, MAX_PREVIEW } from "./artifact-body"
+import { createBodyLoader, MAX_MARKDOWN, MAX_PREVIEW } from "./artifact-body"
 import type { CaptureInput, CaptureResult } from "./page-assets"
 
 const PNG = "data:image/png;base64,AAAA"
@@ -89,10 +89,23 @@ describe("files", () => {
     expect(it.asked.filter((path) => path.startsWith("/file/content"))).toEqual(["/file/content?docs/empty.txt"])
   })
 
-  test("an SVG is only ever an image", async () => {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`
-    const it = setup(() => ({ type: "text", content: svg }))
-    expect(await it.load(doc("a.svg"))).toEqual({ type: "image", url: `data:image/svg+xml;base64,${btoa(svg)}` })
+  test("a plain SVG is an image; one that could repeat itself is not drawn here", async () => {
+    const plain = `<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h9"/></svg>`
+    const it = setup(() => ({ type: "text", content: plain }))
+    expect(await it.load(doc("a.svg"))).toEqual({ type: "image", url: `data:image/svg+xml;base64,${btoa(plain)}` })
+    const nested = `<svg xmlns="http://www.w3.org/2000/svg"><g id="a"/><use href="#a"/></svg>`
+    const text = { type: "source", text: nested, reason: "desktop" } as const
+    expect(await setup(() => ({ type: "text", content: nested })).load(doc("b.svg"))).toEqual(text)
+    const packed = { type: "binary", content: btoa(nested), encoding: "base64" }
+    expect(await setup(() => packed).load(doc("c.svg"))).toEqual(text)
+  })
+
+  test("very long Markdown shows as text", async () => {
+    const long = "a".repeat(MAX_MARKDOWN + 1)
+    expect(await setup(() => ({ type: "text", content: long })).load(doc("a.md"))).toEqual({
+      type: "source",
+      text: long,
+    })
   })
 })
 

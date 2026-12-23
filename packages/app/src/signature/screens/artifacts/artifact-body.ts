@@ -2,8 +2,8 @@
 // source views, or a data URL for an <img>, where an SVG's scripts and outside files cannot run.
 import type { Artifact } from "@vectordevai/schema/artifact"
 import type { MemoryResearchDetail, Part, VectorClient } from "@vectordevai/sdk/v2/client"
-import { captureApi, capturePageInput, toBase64, type FileContent } from "./page-assets"
-import { extension, titleOf } from "./artifacts-model"
+import { captureApi, capturePageInput, toBase64, type CaptureInput, type FileContent } from "./page-assets"
+import { extension, isPlainSvg, titleOf } from "./artifacts-model"
 
 export type Body =
   | { type: "image"; url: string }
@@ -14,6 +14,8 @@ export type Body =
   | { type: "none"; reason: "missing" | "large" | "pdf" | "offline" | "unavailable" }
 
 export const MAX_PREVIEW = 5 * 1024 * 1024
+/** Longer Markdown shows as text: cleaning it for display takes time that grows with its square. */
+export const MAX_MARKDOWN = 256 * 1024
 const KEEP = 30
 const AT_ONCE = 4
 
@@ -100,18 +102,27 @@ export function createBodyLoader(source: BodySource) {
     if (!content) return { type: "none", reason: "missing" }
     const bytes = content.encoding === "base64" ? (content.content.length * 3) / 4 : content.content.length
     if (bytes > MAX_PREVIEW) return { type: "none", reason: "large" }
+    const svg = type === "svg" ? textOf(content) : undefined
+    if (svg !== undefined && !isPlainSvg(svg))
+      return drawnPage(
+        {
+          html: '<!doctype html><style>body{margin:0;background:#161519}img{display:block;max-width:100%}</style><img src="diagram.svg">',
+          width: 1024,
+          assets: { "diagram.svg": { mime: "image/svg+xml", base64: toBase64(content) } },
+        },
+        svg,
+      )
     const mime = IMAGES[type]
     if (mime) return { type: "image", url: `data:${mime};base64,${toBase64(content)}` }
     if (content.type === "binary") return { type: "none", reason: "unavailable" }
     source.text(item, content.content)
     if (item.kind === "page") return page(path, content.content, signal)
-    if (type === "md") return { type: "markdown", text: content.content }
+    if (type === "md" && content.content.length <= MAX_MARKDOWN) return { type: "markdown", text: content.content }
     return { type: "source", text: content.content }
   }
 
   const page = async (path: string, html: string, signal: AbortSignal): Promise<Body> => {
-    const capture = captureApi()
-    if (!capture) return { type: "source", text: html, reason: "desktop" }
+    if (!captureApi()) return { type: "source", text: html, reason: "desktop" }
     const input = await capturePageInput({
       path,
       html,
@@ -121,12 +132,19 @@ export function createBodyLoader(source: BodySource) {
       read: (name) => read(name, signal).catch(() => undefined),
     })
     signal.throwIfAborted()
+    return drawnPage(input, html)
+  }
+
+  /** The desktop's picture of a page or a diagram, or its text where there is none. */
+  const drawnPage = async (input: CaptureInput, text: string): Promise<Body> => {
+    const capture = captureApi()
+    if (!capture) return { type: "source", text, reason: "desktop" }
     const key = await digest(JSON.stringify(input))
     const before = drawn.get(key)
     if (before) return before
     const result = await capture(input).catch(() => ({ ok: false as const }))
     if (!result.ok || !result.png.startsWith("data:image/png;base64,"))
-      return { type: "source", text: html, reason: "failed" }
+      return { type: "source", text, reason: "failed" }
     const body: Body = { type: "image", url: result.png }
     drawn.set(key, body)
     const oldest = drawn.keys().next().value
@@ -165,7 +183,8 @@ export function createBodyLoader(source: BodySource) {
         const abort = new AbortController()
         const promise = slot(abort.signal, () => fetchBody(item, abort.signal))
           .then((body) => {
-            remember(key, body)
+            // A drawing can fail because the computer was busy, so the next look tries again.
+            if (body.type !== "source" || body.reason !== "failed") remember(key, body)
             return body
           })
           .catch((error: unknown): Body => {
@@ -203,6 +222,11 @@ export function createBodyLoader(source: BodySource) {
       return new Blob([bytes], { type: "application/octet-stream" })
     },
   }
+}
+
+function textOf(content: FileContent) {
+  if (content.encoding !== "base64") return content.content
+  return new TextDecoder().decode(Uint8Array.from(atob(content.content), (char) => char.charCodeAt(0)))
 }
 
 export function imageBlob(url: string) {
