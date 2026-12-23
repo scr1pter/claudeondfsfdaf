@@ -76,6 +76,8 @@ export type Context<M extends Metadata = Metadata> = {
   history?: () => Effect.Effect<SessionV1.WithParts[]>
   metadata(input: { title?: string; metadata?: M }): Effect.Effect<void>
   deniedResources?(input: Pick<PermissionV1.Request, "permission" | "patterns">): Effect.Effect<ReadonlyArray<string>>
+  /** Every deny rule that matches, from the agent, its configuration and the session. Never prompts. */
+  denyRules?(permission: string, pattern: string): Effect.Effect<ReadonlyArray<PermissionV1.Rule>>
   /**
    * Resolves with the person's answer, "once" or "always", so a tool can tell them apart; nothing when a rule allowed
    * the request without a prompt. A context that only checks rules may still return `Effect.void`.

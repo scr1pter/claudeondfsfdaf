@@ -26,6 +26,10 @@ export function BranchChip(props: { branch: string }) {
   const sync = useSync()
   const language = useLanguage()
   const search = createUniqueId()
+  const rowId = (key: string) => {
+    const at = keys().indexOf(key)
+    return at < 0 ? undefined : `${search}-row-${at}`
+  }
   const [store, setStore] = createStore({
     open: false,
     search: "",
@@ -169,6 +173,7 @@ export function BranchChip(props: { branch: string }) {
             autocorrect="off"
             autocomplete="off"
             autocapitalize="off"
+            aria-activedescendant={active() ? rowId(active()) : undefined}
             onInput={(event) => setStore({ search: event.currentTarget.value, active: "" })}
             onKeyDown={(event) => {
               if (event.altKey || event.metaKey) return
@@ -199,6 +204,7 @@ export function BranchChip(props: { branch: string }) {
                 type="button"
                 data-component="vxs-header-control"
                 data-vxs-part="branch-row"
+                id={rowId(branch.name)}
                 data-option-key={branch.name}
                 data-active={active() === branch.name ? "" : undefined}
                 aria-current={branch.current ? "true" : "false"}
@@ -243,6 +249,7 @@ export function BranchChip(props: { branch: string }) {
           type="button"
           data-component="vxs-header-control"
           data-vxs-part="branch-create"
+          id={rowId(createRowKey)}
           data-option-key={createRowKey}
           data-active={active() === createRowKey ? "" : undefined}
           disabled={busy() || !!store.switching}

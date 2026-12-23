@@ -50,13 +50,13 @@ export function activityWeeks(summary: DisplayUsageSummary, view: ActivityView, 
       { chats: day.tasks, tokens: day.tokens, codium: day.codium ?? 0, known: !summary.legacyCodium },
     ]),
   )
-  const before = [...counts].filter((entry) => entry[0] < localDateKey(monday)).reduce((sum, entry) => add(sum, entry[1]), none)
+  const before = [...counts]
+    .filter((entry) => entry[0] < localDateKey(monday))
+    .reduce((sum, entry) => add(sum, entry[1]), none)
   const weeks = Array.from({ length: ACTIVITY_WEEKS }, (_, week) =>
     Array.from({ length: 7 }, (_, day) => addDays(monday, week * 7 + day)),
   )
-  const totals = weeks.map((days) =>
-    days.reduce((sum, time) => add(sum, counts.get(localDateKey(time)) ?? none), none),
-  )
+  const totals = weeks.map((days) => days.reduce((sum, time) => add(sum, counts.get(localDateKey(time)) ?? none), none))
   const count = (time: Date, week: number) => {
     if (view === "daily") return counts.get(localDateKey(time)) ?? none
     if (view === "weekly") return totals[week]!

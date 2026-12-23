@@ -1,5 +1,5 @@
 import type { VectorClient, ZdrStatus } from "@vectordevai/sdk/v2/client"
-import { createEffect, createMemo, createResource, createSignal, onCleanup } from "solid-js"
+import { createEffect, createMemo, createResource, createRoot, createSignal, onCleanup } from "solid-js"
 import { useGlobal } from "@/context/global"
 import { useServer } from "@/context/server"
 import { useServerSync } from "@/context/server-sync"
@@ -45,19 +45,56 @@ export function useZdrStatus(options: { directory?: () => string | undefined } =
     )
   })
 
+  // `latest` holds the whole page back (Suspense) until the first answer, so it is not asked before there is one.
+  const latest = () => (read.state === "ready" || read.state === "refreshing" ? read.latest : undefined)
+  /** "read" also for an engine that has none. While it is anything else, zero data retention counts as on. */
+  const known = () => {
+    const state = serverSync().capabilitiesState()
+    if (state !== "read") return state
+    if (!serverSync().capabilities().zeroDataRetention) return "read"
+    if (read.state !== "ready") return "unread"
+    return latest()?.data ? "read" : "failed"
+  }
+  // The last wait ran out, so the next one asks the engine again instead of waiting for the same answer.
+  let late = false
+
   return {
+    known,
+    /** Waits up to `ms` for what the engine says, reading again what failed. False when it is still not known. */
+    ensure: async (ms: number) => {
+      const reread = async () => {
+        if (serverSync().capabilitiesState() !== "read") await serverSync().rereadCapabilities()
+        refresh()
+      }
+      const settled = () =>
+        new Promise<void>((resolve) =>
+          createRoot((dispose) => {
+            onCleanup(resolve)
+            void limit.then(dispose)
+            createEffect(() => {
+              if (known() !== "unread") dispose()
+            })
+          }),
+        )
+      if (known() === "read") return true
+      const limit = new Promise<void>((resolve) => setTimeout(resolve, ms))
+      if (late || known() === "failed") await Promise.race([reread(), limit])
+      await settled()
+      late = known() === "unread"
+      return known() === "read"
+    },
     /** Zero data retention as the engine holds it, or undefined while unread, unsupported or refused. */
-    status: () => read.latest?.data,
+    status: () => latest()?.data,
     loading: () => read.loading,
     /** Whether the app knows what zero data retention says: read, refused or failed, or the engine has none. */
     settled: () =>
-      serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || read.latest !== undefined),
-    guest: () => read.latest?.status === 401 || read.latest?.status === 403,
+      serverSync().capabilitiesRead() && (!serverSync().capabilities().zeroDataRetention || latest() !== undefined),
+    guest: () => latest()?.status === 401 || latest()?.status === 403,
     /** What went wrong reading it, when the engine answered something other than a status or a guest's refusal. */
     failure: () => {
-      const latest = read.latest
-      if (!latest || latest.data || latest.status === 401 || latest.status === 403) return undefined
-      const outcome = outcomeOf({ error: latest.error })
+      const answer = latest()
+      if (!answer || answer.data || answer.status === 401 || answer.status === 403) return undefined
+      const outcome = outcomeOf({ error: answer.error })
       return "error" in outcome ? outcome.error : undefined
     },
     refresh,
