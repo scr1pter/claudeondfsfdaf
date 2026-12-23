@@ -26,6 +26,8 @@ import {
   COMPUTER_SMOKE_DRIVER_UIA_EXPIRIES,
   COMPUTER_SMOKE_DRIVER_UIA_HRESULTS,
   COMPUTER_SMOKE_DRIVER_UIA_LOOKUPS,
+  COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS,
+  COMPUTER_SMOKE_DRIVER_UIA_ROOT_WAITS,
   COMPUTER_SMOKE_NATIVE_REASONS,
   computerSmokeDriverFailure,
   computerSmokeMoveProbe,
@@ -631,6 +633,8 @@ test("Windows driver diagnostic enums match the native allowlists exactly", asyn
     [driver, "overlay_driver_lookups", COMPUTER_SMOKE_DRIVER_UIA_LOOKUPS],
     [driver, "overlay_driver_uia_calls", COMPUTER_SMOKE_DRIVER_UIA_CALLS],
     [driver, "overlay_driver_uia_actors", COMPUTER_SMOKE_DRIVER_UIA_ACTORS],
+    [driver, "overlay_driver_uia_root_attempts", COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS],
+    [driver, "overlay_driver_uia_root_waits", COMPUTER_SMOKE_DRIVER_UIA_ROOT_WAITS],
     [privileged, "windows_privileged_native_codes", COMPUTER_SMOKE_DRIVER_NATIVE_CODES],
   ] as const) {
     const declaration = source.match(new RegExp(`${name}\\s*\\{([^}]+)\\};`))?.[1]
@@ -694,6 +698,12 @@ test("Windows driver diagnostic enums match the native allowlists exactly", asyn
       ?.split(",")
       .map((name) => name.trim()),
   ).toEqual([...COMPUTER_SMOKE_DRIVER_UIA_CALLS])
+  expect(
+    driver
+      .match(/enum class OverlayDriverUiaRootAttempt : uint8_t \{([^}]+)\};/)?.[1]
+      ?.split(",")
+      .map((name) => name.trim().replaceAll("_", "-")),
+  ).toEqual([...COMPUTER_SMOKE_DRIVER_UIA_ROOT_ATTEMPTS])
   expect(COMPUTER_SMOKE_DRIVER_UIA_HRESULTS).toEqual(["unobserved", ...COMPUTER_SMOKE_DRIVER_HRESULT_CLASSES])
   expect(await readFile(path.join(native, "overlay_driver.cpp"), "utf8")).toContain(
     'overlay_driver_hresult_class(static_cast<HRESULT>(*value.status)) : std::wstring_view{L"unobserved"}',

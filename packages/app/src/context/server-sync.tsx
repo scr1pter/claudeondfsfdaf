@@ -48,7 +48,7 @@ import { ServerConnection, useServer } from "./server"
 import { retry } from "@vectordevai/core/util/retry"
 import type { ServerScope } from "@/utils/server-scope"
 import { persisted } from "@/utils/persist"
-import { addMcp, toggleMcp } from "./global-sync/mcp"
+import { addMcp, signInMcp, toggleMcp } from "./global-sync/mcp"
 import { createServerSession } from "./server-session"
 import {
   NO_CAPABILITIES,
@@ -551,6 +551,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     reconnects,
     /** What this server's engine supports; every flag is off until it answers, and for an engine without the route. */
     capabilities: () => capabilitiesQuery.data ?? NO_CAPABILITIES,
+    /** Whether the engine has answered for its flags, or failed to for good; until then they all read off. */
+    capabilitiesRead: () => !capabilitiesQuery.isPending,
     mcp: {
       add: async (
         directory: string,
@@ -597,6 +599,23 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           authenticate: async () => {
             await sdk.mcp.auth.authenticate({ name })
           },
+          refresh: async () => {
+            await queryClient.refetchQueries(queryOptionsApi.mcp(key))
+            await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))
+          },
+        })
+      },
+      signIn: async (
+        directory: string,
+        name: string,
+        prompt: { open: (url: string) => void; ask: (url: string, state: string) => Promise<string | undefined> },
+      ) => {
+        const key = directoryKey(directory)
+        await signInMcp({
+          mcp: sdkFor(key).mcp,
+          name,
+          open: prompt.open,
+          ask: prompt.ask,
           refresh: async () => {
             await queryClient.refetchQueries(queryOptionsApi.mcp(key))
             await queryClient.refetchQueries(queryOptionsApi.mcpResources(key))

@@ -69,8 +69,8 @@ export const CHECKS_NOT_RUN = Object.freeze([
   "surface-unsupported",
   // Uncommitted working-tree changes, which the executor cannot check out at a SHA yet.
   "uncommitted",
-  // An environment that cannot keep I-6: the shell sandbox's offline() is unfiltered (Windows) or leaves loopback
-  // reachable (seatbelt on macOS), or no isolated worktree can be made.
+  // An environment that cannot keep I-6: the shell sandbox's offline() refuses (Windows, Linux without bubblewrap) or
+  // leaves loopback reachable (seatbelt on macOS), or no isolated worktree can be made.
   "network-unfiltered",
   "isolation-unavailable",
   // The base commit is not in the checkout, or there is no merge base (a shallow clone).

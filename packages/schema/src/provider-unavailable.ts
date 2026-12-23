@@ -3,7 +3,14 @@ import { providerAllowed, renamedModel } from "./provider-policy"
 
 export const ProviderUnavailable = Schema.Struct({
   id: Schema.String,
-  reason: Schema.Literals(["sign-in-paused", "provider-not-configured", "disabled", "no-models", "off-in-local"]),
+  reason: Schema.Literals([
+    "sign-in-paused",
+    "provider-not-configured",
+    "disabled",
+    "no-models",
+    "off-in-local",
+    "not-zdr",
+  ]),
   message: Schema.String,
 })
 export type ProviderUnavailable = typeof ProviderUnavailable.Type
@@ -25,6 +32,12 @@ export const OFF_IN_LOCAL = {
     `${origin} is a cloud AI service, not a server you host. Your company's policy can list it, or turn Vector Local off to use it.`,
 }
 
+/**
+ * What follows "<provider>: " when zero data retention keeps a model off ("not-zdr"). The engine names the reason for
+ * each model it keeps off (ZdrCopy.withheld); this is the words for a provider when no one reason is known.
+ */
+export const NOT_ZDR = "not offered while zero data retention is on. Pick a model marked Ready."
+
 export function providerUnavailable(id: string, reason: ProviderUnavailable["reason"]): ProviderUnavailable {
   // A saved ChatGPT sign-in: Vector's built-in one is off, and OpenAI's own routes are an API key or the Codex CLI.
   if (id === "openai" && reason === "sign-in-paused")
@@ -37,6 +50,8 @@ export function providerUnavailable(id: string, reason: ProviderUnavailable["rea
   // Vector Local keeps the credential: removing it would not make the provider usable, so the logout advice that ends
   // the other messages does not apply.
   if (reason === "off-in-local") return { id, reason, message: `${id}: off in Vector Local. ${OFF_IN_LOCAL.listed}` }
+  // As with Vector Local, the credential stays: removing it would not make the provider usable.
+  if (reason === "not-zdr") return { id, reason, message: `${id}: ${NOT_ZDR}` }
   const action = {
     "sign-in-paused": "sign-in is paused in Vector; connect a supported provider with an API key",
     "provider-not-configured": "provider is not configured; add its endpoint and models to vector.json",

@@ -2,6 +2,8 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
+    "composite": false,
+    "emitDeclarationOnly": false,
     "rootDir": "..",
     "types": ["node", "bun"]
   },
@@ -72,6 +74,7 @@
     "./regression/vectorscope-fix.spec.ts",
     "./regression/workflow-permission.spec.ts",
     "./regression/workflow-progress.spec.ts",
-    "./utils/**/*.ts"
+    "./utils/**/*.ts",
+    "./acceptance/**/*.ts"
   ]
 }
