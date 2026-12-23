@@ -27,6 +27,13 @@ const turnOn = () => {
   expect(ZdrState.refresh()).toEqual(ON)
 }
 
+// The config file in the home folder that the desktop app and the terminal both read.
+const sharedFile = () => path.join(Global.Path.home, ".vector", "vector.json")
+const share = (value: unknown) => {
+  fs.mkdirSync(path.dirname(sharedFile()), { recursive: true })
+  fs.writeFileSync(sharedFile(), typeof value === "string" ? value : JSON.stringify(value))
+}
+
 const saved = new Map<string, string | undefined>()
 beforeEach(() => {
   ENVIRONMENT.forEach((key) => {
@@ -37,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   ENVIRONMENT.forEach((key) => delete process.env[key])
   // Back to off, as the owner confirms it, so the next test and this process's other calls start from nothing.
+  fs.rmSync(sharedFile(), { force: true })
   write({})
   ZdrState.refresh()
   expect(ZdrState.confirm()).toEqual({ policy: OFF })
@@ -212,6 +220,79 @@ describe("ZdrState in a running Vector", () => {
     } finally {
       stopPolicy()
       stopHeld()
+    }
+  })
+})
+
+describe("a zdr block in the home's .vector folder, which the desktop app and the terminal both read", () => {
+  test("turns it on, and taking it out again waits for the owner", () => {
+    share({ zdr: { enabled: true } })
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(ZdrState.status()).toMatchObject({ held: [], problems: [], unreadable: [] })
+    expect(JSON.parse(fs.readFileSync(ZdrState.confirmedFile(), "utf8"))).toEqual({ zdr: ON })
+    // Anything the agent runs could take it out.
+    share({})
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(ZdrState.status().held).toEqual(["Turn off zero data retention"])
+  })
+
+  test("loosens nothing, and the status says what it does not use", () => {
+    turnOn()
+    share({ zdr: { enabled: false, web: true, attested: [AGREEMENT] } })
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(ZdrState.status().held).toEqual([])
+    expect(ZdrState.status().problems).toEqual([
+      `${sharedFile()} can only make zero data retention stricter, so Vector doesn't use this from its "zdr" block: turning it off, letting the agent use the web, its agreements. Set it in Settings → Zero data retention, or with vector zdr.`,
+    ])
+    share("{ oops")
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(ZdrState.status()).toMatchObject({
+      problems: [`Vector can't read ${sharedFile()}, so it doesn't use a "zdr" block in it.`],
+      unreadable: [],
+    })
+  })
+
+  test("turns it on while the user's own config file cannot be read", () => {
+    write("{ oops")
+    share({ zdr: { enabled: true } })
+    expect(ZdrState.refresh()).toEqual(ON)
+    expect(ZdrState.status().unreadable).toEqual([configFile()])
+  })
+
+  test("the owner's own change applies, and takes out what in that file would undo it", () => {
+    share({ theme: "dark", zdr: { enabled: true, web: false } })
+    ZdrState.refresh()
+    expect(ZdrState.change(() => ({ enabled: false }))).toEqual({ confirm: ["Turn off zero data retention"] })
+    expect(ZdrState.current()).toEqual(ON)
+    expect(ZdrState.change(() => ({ enabled: false }), true)).toEqual({ policy: OFF })
+    expect(JSON.parse(fs.readFileSync(sharedFile(), "utf8"))).toEqual({
+      theme: "dark",
+      zdr: { enabled: false, web: false },
+    })
+    expect(ZdrState.change(() => ({ enabled: true, web: true }), true)).toEqual({ policy: { ...ON, web: true } })
+    expect(JSON.parse(fs.readFileSync(sharedFile(), "utf8"))).toEqual({ theme: "dark", zdr: { enabled: false } })
+    expect(ZdrState.status().problems).toHaveLength(1)
+  })
+
+  test("dropping a waiting change keeps it on when that file turned it on a moment ago", () => {
+    write({ zdr: { enabled: false, attested: [AGREEMENT] } })
+    ZdrState.refresh()
+    expect(ZdrState.status().held).toEqual(["Add agreement with Anthropic"])
+    share({ zdr: { enabled: true } })
+    expect(ZdrState.discard()).toEqual({ policy: ON })
+    expect(JSON.parse(fs.readFileSync(sharedFile(), "utf8"))).toEqual({ zdr: { enabled: true } })
+  })
+
+  test("the config watcher reads it", async () => {
+    share({})
+    ZdrState.refresh()
+    const stop = Config.watchLocal()
+    try {
+      share({ zdr: { enabled: true } })
+      while (!ZdrState.current().enabled) await Bun.sleep(20)
+      expect(ZdrState.current()).toEqual(ON)
+    } finally {
+      stop()
     }
   })
 })

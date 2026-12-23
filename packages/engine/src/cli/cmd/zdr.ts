@@ -22,6 +22,22 @@ export const HELD =
   "A change to zero data retention in your config file is waiting for you to confirm. Until then, the stricter setting stays on."
 export const NOT_COVERED =
   "Commands the agent runs in the terminal aren't covered. Use permissions or Vector Local to limit them."
+/**
+ * Which Vector these settings are for. A terminal's Vector and the desktop app read different config folders and keep
+ * separate confirmed copies (ConfigUserFiles.key), so `vector zdr on` never turns it on in the app. The config file
+ * both read can turn it on in both (ZdrState).
+ */
+export const SURFACE =
+  'This is zero data retention for Vector in a terminal. The desktop app keeps its own setting, in its Settings → Zero data retention. A "zdr" block in ~/.vector/vector.json turns it on in both.'
+
+/**
+ * The SURFACE line for this process, or none in a Vector the desktop app started (VECTOR_CLIENT=desktop: its built-in
+ * terminal and its agents' commands), which reads and changes the app's own setting.
+ */
+export function surface(client = Flag.VECTOR_CLIENT) {
+  return client === "desktop" ? undefined : SURFACE
+}
+
 const CHANGED = "The change your config holds is different now. Look at it again before you confirm it."
 
 export const ZdrCommand = cmd({
@@ -292,11 +308,10 @@ const unlocked = Effect.fn("Cli.zdr.unlocked")(function* () {
 })
 
 // What a loosening this process applied does elsewhere: another Vector keeps its own copy of what the owner confirmed,
-// read when it starts, so it holds the change until then. The desktop app's copy is its own, unless this Vector is the
-// desktop app's (its built-in terminal), which shares it.
+// read when it starts, so it holds the change until then.
 function elsewhere() {
   UI.println(
-    `${UI.Style.TEXT_DIM}A Vector that is already running keeps the stricter setting until it next starts.${Flag.VECTOR_CLIENT === "desktop" ? "" : " The desktop app keeps a record of its own, so it still holds the change."}${UI.Style.TEXT_NORMAL}`,
+    `${UI.Style.TEXT_DIM}A Vector that is already running keeps the stricter setting until it next starts.${UI.Style.TEXT_NORMAL}`,
   )
 }
 
@@ -342,4 +357,6 @@ function describe(status: {
     providerLines(status.models).forEach((line) => UI.println(`  ${line}`))
   }
   if (policy.enabled) UI.println(`${UI.Style.TEXT_DIM}${NOT_COVERED}${UI.Style.TEXT_NORMAL}`)
+  const note = surface()
+  if (note) UI.println(`${UI.Style.TEXT_DIM}${note}${UI.Style.TEXT_NORMAL}`)
 }

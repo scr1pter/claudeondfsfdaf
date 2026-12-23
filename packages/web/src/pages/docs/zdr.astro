@@ -38,6 +38,12 @@ export const prerender = true
             <code>VECTOR_ZDR=1</code> (see <a href="#environment">VECTOR_ZDR</a>).
           </p>
           <p>
+            The desktop app and Vector in a terminal keep separate settings, each with its own agreements. Turning it on
+            in one does not turn it on in the other, so set it in both if you use both. The app's built-in terminal uses
+            the app's settings. To turn it on in both at once, put <code>"zdr": &#123; "enabled": true &#125;</code> in
+            <code>~/.vector/vector.json</code> (see <a href="#config">The zdr key</a>).
+          </p>
+          <p>
             Each model call is checked against the settings in effect when it is made, so a change applies from the next
             call.
           </p>
@@ -165,8 +171,9 @@ export const prerender = true
 
           <h2 id="cli">The vector zdr command</h2>
           <p>
-            <code>vector zdr</code> changes the same settings as Settings → Zero data retention, in your own config
-            file. What would loosen zero data retention asks you first at the terminal, and is refused in a Vector an
+            <code>vector zdr</code> shows and changes the settings of Vector in a terminal, in your own config file. In
+            the desktop app's built-in terminal it changes the app's, the same as Settings → Zero data retention. What
+            would loosen zero data retention asks you first at the terminal, and is refused in a Vector an
             agent started.
           </p>
           <dl class="doc-rows">
@@ -182,9 +189,19 @@ export const prerender = true
           <h2 id="config">The zdr key</h2>
           <p>
             Vector reads <code>zdr</code> only from your own config files (see <a href="/docs/configuration#files">Where
-            Vector reads them</a>). A repository's config, <code>VECTOR_CONFIG_CONTENT</code> and a company's remote
-            config cannot set it. With no <code>zdr</code> key, and none before, zero data retention is off. Removing
-            the key after turning it on is a change that turns it off, so it waits for you.
+            Vector reads them</a>): the desktop app from its own config folders, and Vector in a terminal from
+            <code>~/.config/vector</code>. A repository's config, <code>VECTOR_CONFIG_CONTENT</code> and a company's
+            remote config cannot set it. With no <code>zdr</code> key, and none before, zero data retention is off.
+            Removing the key after turning it on is a change that turns it off, so it waits for you.
+          </p>
+          <p>
+            The desktop app and the terminal also read a <code>zdr</code> block in <code>~/.vector/vector.json</code>,
+            but only for what makes zero data retention stricter: <code>enabled</code> turns it on in both, and
+            <code>"web": false</code> keeps the web off in both. Any program the agent runs could write that file, so
+            its agreements, <code>"web": true</code> and <code>"enabled": false</code> are not used. Settings → Zero
+            data retention and <code>vector zdr status</code> say so. If you then turn zero data retention off in one,
+            Vector also sets <code>enabled</code> to <code>false</code> in that file; the other stays on until you
+            confirm the change there.
           </p>
           <dl class="doc-rows">
             <div><dt>enabled</dt><dd>On unless it is <code>false</code>. A <code>zdr</code> block without it is on.</dd></div>

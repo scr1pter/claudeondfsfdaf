@@ -1715,7 +1715,8 @@ function startLocalWatchers() {
     }, 50)
     timer.current.unref?.()
   }
-  const user = ConfigUserFiles.files().user
+  const files = ConfigUserFiles.files()
+  const user = [...files.user, ...files.shared]
   // The copies of the confirmed block too, so one deleted or garbled while Vector runs is written again at once.
   const copies = localConfirmedFiles()
   const targets = [

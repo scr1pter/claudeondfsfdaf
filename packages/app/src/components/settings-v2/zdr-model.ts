@@ -20,6 +20,12 @@ export const NOT_COVERED =
   "Commands the agent runs in the terminal aren't covered. Use permissions or Vector Local to limit them."
 export const HELD =
   "A change to zero data retention in your config file is waiting for you to confirm. Until then, the stricter setting stays on."
+/**
+ * Which Vector the switch is for, shown only where Vector Local's own note is (surfaceNote): the desktop app and Vector
+ * in a terminal outside it read different config folders and keep separate confirmed copies.
+ */
+export const SURFACE =
+  'This switch is for the desktop app. Vector in a terminal outside the app keeps its own setting: vector zdr on turns it on there. A "zdr" block in ~/.vector/vector.json turns it on in both.'
 export const LOCKED = "Your organization manages these settings."
 export const TURN_OFF = {
   title: "Turn off zero data retention?",

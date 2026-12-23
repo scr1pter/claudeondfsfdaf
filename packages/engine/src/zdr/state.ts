@@ -19,6 +19,10 @@ import { isRecord } from "@/util/record"
 // files, keeps the confirmed state and answers `current()` synchronously, so the transport (review/route.ts hold) can
 // ask it on every model call.
 //
+// The desktop app and Vector in a terminal read different config folders and keep separate confirmed copies, so each has
+// its own setting. A `zdr` block in the `.vector` folder of the user's home, which both read, turns it on in both but
+// loosens it in neither (ZdrPolicy.raise): any program the agent runs could have written it.
+//
 // The confirmed state is the policy the owner last let apply, kept in Vector's state folder
 // (zdr-confirmed-<key>.json, one per user config location, as Vector Local's copy is). It is read once, when this
 // module loads; after that the copy in memory is the baseline, so an edit to the copy while Vector runs changes
@@ -71,7 +75,7 @@ const state: {
   saved: string | undefined
   /** The policy in effect as listeners last heard it, as JSON. */
   heard: string | undefined
-  /** What waits for the owner and the files Vector could not read, as held listeners last heard them, as JSON. */
+  /** What waits for the owner and what Vector could not read or use, as held listeners last heard them, as JSON. */
   heardHeld: string | undefined
   readonly listeners: Set<(policy: ZdrPolicy.Info) => void>
   readonly heldListeners: Set<() => void>
@@ -153,6 +157,7 @@ export function refresh() {
   const heardHeld = JSON.stringify({
     held: ZdrPolicy.loosening(state.confirmed, state.file),
     unreadable: read.unreadable,
+    problems: read.problems,
   })
   const heldChanged = state.heardHeld !== undefined && heardHeld !== state.heardHeld
   state.heardHeld = heardHeld
@@ -236,7 +241,8 @@ export function discard(): { readonly refused: string } | { readonly policy: Zdr
   if (read.unreadable.length > 0) return { refused: unreadableMessage(read.unreadable) }
   // Nothing is held: the files already state the policy in effect, or a stricter one, so they stay as they are.
   if (ZdrPolicy.loosening(state.confirmed, read.file).length === 0) return { policy: refresh() }
-  writeBlock(state.confirmed ?? ZdrPolicy.OFF)
+  // As the files are now: one just made stricter, which nothing has applied yet, stays so.
+  writeBlock(ZdrPolicy.effective(state.confirmed, read.file, {}))
   return { policy: refresh() }
 }
 
@@ -249,7 +255,7 @@ export function subscribe(listener: (policy: ZdrPolicy.Info) => void) {
 }
 
 /**
- * Hears each change to what waits for the owner (`status().held`) or to the files Vector could not read, when the
+ * Hears each change to what waits for the owner (`status().held`) or to what Vector could not read or use, when the
  * policy in effect stays as it was: nothing applies, but the app's settings and the terminal UI's badge show it.
  */
 export function subscribeHeld(listener: () => void) {
@@ -264,10 +270,38 @@ export function confirmedFile() {
   return path.join(Global.Path.state, `zdr-confirmed-${ConfigUserFiles.key()}.json`)
 }
 
-// What the user's own config files state, merged in the order the config loader merges them. A file Vector cannot
-// read or parse makes the whole of it unreadable: it might say anything.
+// What the user's own config files state, made stricter by what their home's `.vector` folder adds. An own file Vector
+// cannot read or parse makes the whole of them unreadable: it might say anything.
 function readFiles(): { file: ZdrPolicy.File; problems: readonly string[]; unreadable: readonly string[] } {
-  const read = ConfigUserFiles.files().user.map((file) => ({ file, value: readFile(file) }))
+  const files = ConfigUserFiles.files()
+  const own = readOwn(files.user)
+  // While the user's own files cannot be read, the confirmed state stands in for them.
+  const start = own.file === ZdrPolicy.UNREADABLE ? (state.confirmed ?? ZdrPolicy.OFF) : own.file
+  const raised = files.shared.reduce(
+    (so, file) => {
+      const value = readFile(file)
+      if (!isRecord(value))
+        return {
+          ...so,
+          problems: [...so.problems, `Vector can't read ${file}, so it doesn't use a "zdr" block in it.`],
+        }
+      const next = ZdrPolicy.raise(so.policy, value.zdr, file)
+      return { policy: next.policy, problems: [...so.problems, ...next.problems] }
+    },
+    { policy: start, problems: own.problems },
+  )
+  return {
+    file:
+      own.file === ZdrPolicy.UNREADABLE && ZdrPolicy.tighten(start, raised.policy) === undefined
+        ? own.file
+        : raised.policy,
+    problems: raised.problems,
+    unreadable: own.unreadable,
+  }
+}
+
+function readOwn(files: readonly string[]): ReturnType<typeof readFiles> {
+  const read = files.map((file) => ({ file, value: readFile(file) }))
   const unreadable = read.filter((item) => !isRecord(item.value)).map((item) => item.file)
   if (unreadable.length > 0) return { file: ZdrPolicy.UNREADABLE, problems: [], unreadable }
   const raw = read
@@ -309,21 +343,33 @@ function save(policy: ZdrPolicy.Info) {
 }
 
 // Writes `block` as the `zdr` block of each user config file that has one, or of the global config file when none
-// has, so the merged files state it.
+// has, so the merged files state it. A block in the home's `.vector` folder would undo the owner's own change where it
+// is stricter, so that part of it goes.
 function writeBlock(block: ZdrPolicy.Info) {
-  const holding = ConfigUserFiles.files().user.filter((file) => {
+  const files = ConfigUserFiles.files()
+  const holding = files.user.filter((file) => {
     const value = readFile(file)
     return isRecord(value) && Object.hasOwn(value, "zdr")
   })
   const targets = holding.length > 0 ? holding : [globalFile()]
-  targets.forEach((file) => {
-    const text = readText(file) || "{}"
-    mkdirSync(path.dirname(file), { recursive: true })
-    writeFileSync(
-      file,
-      applyEdits(text, modify(text, ["zdr"], block, { formattingOptions: { insertSpaces: true, tabSize: 2 } })),
-    )
+  targets.forEach((file) => edit(file, ["zdr"], block))
+  files.shared.forEach((file) => {
+    const value = readFile(file)
+    if (!isRecord(value)) return
+    if (!block.enabled && ZdrPolicy.read(value.zdr).policy.enabled)
+      edit(file, isRecord(value.zdr) ? ["zdr", "enabled"] : ["zdr"], isRecord(value.zdr) ? false : { enabled: false })
+    if (block.web && ZdrPolicy.keepsWebOff(value.zdr)) edit(file, ["zdr", "web"], undefined)
   })
+}
+
+// Sets a key of a config file, or takes it out when `value` is undefined, leaving the rest of the file as written.
+function edit(file: string, key: string[], value: unknown) {
+  const text = readText(file) || "{}"
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(
+    file,
+    applyEdits(text, modify(text, key, value, { formattingOptions: { insertSpaces: true, tabSize: 2 } })),
+  )
 }
 
 function unreadableMessage(files: readonly string[]) {

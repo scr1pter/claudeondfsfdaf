@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect } from "bun:test"
+import { beforeEach, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
 import { parse } from "jsonc-parser"
 import { ChildEnvironment } from "@vectordevai/core/child-environment"
-import { HELD, NEEDS_TERMINAL, NOT_COVERED } from "../../src/cli/cmd/zdr"
+import { HELD, NEEDS_TERMINAL, NOT_COVERED, SURFACE, surface } from "../../src/cli/cmd/zdr"
 import { AGENT_REFUSAL } from "../../src/zdr/state"
 import { cliIt } from "../lib/cli-process"
 import { testProviderConfig } from "../lib/test-provider"
@@ -41,6 +41,37 @@ const confirmed = (home: string) => {
 }
 
 describe("vector zdr", () => {
+  // A Vector the desktop app starts (its built-in terminal, its agents' commands) reads and changes the app's own
+  // setting, so the terminal's note would be wrong there.
+  test("says the settings are the terminal's own only outside the desktop app", () => {
+    expect(surface("cli")).toBe(SURFACE)
+    expect(surface("desktop")).toBeUndefined()
+  })
+
+  cliIt.live(
+    "a zdr block in ~/.vector/vector.json turns it on, and its agreements are reported as not used",
+    ({ vector, home }) =>
+      Effect.gen(function* () {
+        const shared = path.join(home, ".vector", "vector.json")
+        mkdirSync(path.dirname(shared), { recursive: true })
+        writeFileSync(
+          shared,
+          JSON.stringify({
+            zdr: { enabled: true, attested: [{ id: "anthropic", operator: "Anthropic", attestedAt: "2026-12-01" }] },
+          }),
+        )
+        const json = yield* vector.spawn(["zdr", "status", "--json"])
+        vector.expectExit(json, 0)
+        expect(JSON.parse(json.stdout)).toMatchObject({ policy: { enabled: true, attested: [] }, held: [] })
+        const text = yield* vector.spawn(["zdr", "status"])
+        vector.expectExit(text, 0)
+        expect(text.stderr).toContain("Zero data retention is on.")
+        expect(text.stderr).toContain(`${shared} can only make zero data retention stricter`)
+        expect(text.stderr).toContain(SURFACE)
+      }),
+    60_000,
+  )
+
   cliIt.live(
     "status counts the models it keeps and gives each provider a row, as the settings tab does",
     ({ vector, home }) =>

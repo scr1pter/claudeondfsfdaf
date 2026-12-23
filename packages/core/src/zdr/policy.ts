@@ -14,6 +14,7 @@ import type { ZdrAttestation } from "../review/types"
 //   VECTOR_ZDR raises it), only the agreements both list, entry for entry, and web only if both allow it. A file Vector
 //   cannot read or parse keeps the confirmed state; with none confirmed, zero data retention was never on here, so it
 //   is off.
+// - raise: what a block that may only make it stricter adds to the user's own settings.
 // - tighten: what applies at once and is recorded as the new confirmed state.
 // - loosening: what waits for the owner (turning it off, adding or widening an agreement, turning web on), in the
 //   words the held-change banner and `vector zdr status` list.
@@ -68,6 +69,44 @@ export function read(raw: unknown): { readonly policy: Info; readonly problems: 
       ...attested.problems,
     ],
   }
+}
+
+/**
+ * `own`, the user's own settings, made stricter by the `zdr` value of a config file that may do nothing else, since
+ * a program could write it: on when the block is on, and web off when it says so. What the block would loosen, and
+ * what in it Vector could not read, comes back as sentences naming `file`, without the agreements' details.
+ */
+export function raise(own: Info, raw: unknown, file: string): { readonly policy: Info; readonly problems: string[] } {
+  if (raw === undefined) return { policy: own, problems: [] }
+  const block = read(raw)
+  const policy = {
+    enabled: own.enabled || block.policy.enabled,
+    web: own.web && !keepsWebOff(raw),
+    attested: own.attested,
+  }
+  const kept = new Set(own.attested.map(entryKey))
+  const unused = [
+    ...(policy.enabled && !block.policy.enabled ? ["turning it off"] : []),
+    ...(block.policy.web && !policy.web ? ["letting the agent use the web"] : []),
+    ...(block.policy.attested.some((entry) => !kept.has(entryKey(entry))) ? ["its agreements"] : []),
+  ]
+  return {
+    policy,
+    problems: [
+      ...block.problems.map((problem) => `${file}: ${problem}`),
+      ...(unused.length > 0
+        ? [
+            `${file} can only make zero data retention stricter, so Vector doesn't use this from its "zdr" block: ${unused.join(", ")}. Set it in Settings → Zero data retention, or with vector zdr.`,
+          ]
+        : []),
+    ],
+  }
+}
+
+/** Whether a `zdr` value says the agent may not use the web, rather than leaving it out. */
+export function keepsWebOff(raw: unknown) {
+  if (typeof raw !== "object" || raw === null) return false
+  return "web" in raw && raw.web !== undefined && raw.web !== true
 }
 
 /**

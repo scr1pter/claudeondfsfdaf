@@ -212,6 +212,40 @@ describe("ZdrPolicy.read", () => {
   })
 })
 
+describe("ZdrPolicy.raise", () => {
+  const own = (raw: unknown) => stated(raw)
+  const raise = (policy: ZdrPolicy.Info, raw: unknown) => ZdrPolicy.raise(policy, raw, "~/.vector/vector.json")
+
+  test("a file without a zdr block changes nothing", () => {
+    for (const policy of [ZdrPolicy.OFF, own({ enabled: true, web: true, attested: [VERTEX] })])
+      expect(raise(policy, undefined)).toStrictEqual({ policy, problems: [] })
+  })
+
+  test("it turns zero data retention on, and web off when it says so", () => {
+    expect(raise(ZdrPolicy.OFF, { enabled: true })).toStrictEqual({ policy: ON, problems: [] })
+    const open = own({ enabled: false, web: true, attested: [VERTEX] })
+    expect(raise(open, { enabled: true })).toStrictEqual({ policy: { ...open, enabled: true }, problems: [] })
+    expect(raise(open, { enabled: false, web: false })).toStrictEqual({ policy: { ...open, web: false }, problems: [] })
+    // Read fail-closed, as the user's own block is, naming the file.
+    expect(raise(ZdrPolicy.OFF, "yes")).toStrictEqual({
+      policy: ON,
+      problems: ['~/.vector/vector.json: "zdr" isn\'t an object, so zero data retention is on, with no agreements.'],
+    })
+  })
+
+  test("what would loosen it is not used, and reported without the agreement's project", () => {
+    const raised = raise(ON, { enabled: false, web: true, attested: [VERTEX] })
+    expect(raised.policy).toStrictEqual(ON)
+    expect(raised.problems).toStrictEqual([
+      '~/.vector/vector.json can only make zero data retention stricter, so Vector doesn\'t use this from its "zdr" block: turning it off, letting the agent use the web, its agreements. Set it in Settings → Zero data retention, or with vector zdr.',
+    ])
+    // What the user's own files already say is nothing to report.
+    const same = { enabled: true, web: true, attested: [VERTEX] }
+    expect(raise(own(same), same)).toStrictEqual({ policy: own(same), problems: [] })
+    expect(raise(ZdrPolicy.OFF, { enabled: false })).toStrictEqual({ policy: ZdrPolicy.OFF, problems: [] })
+  })
+})
+
 describe("ZdrPolicy.effective", () => {
   test("with no zdr key and nothing confirmed, nothing changes: zero data retention is off", () => {
     expect(ZdrPolicy.effective(undefined, stated(undefined), {})).toStrictEqual(ZdrPolicy.OFF)

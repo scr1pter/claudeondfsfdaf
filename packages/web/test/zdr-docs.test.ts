@@ -35,6 +35,10 @@ test("the zero data retention page says what Vector checks, cannot verify and do
   expect(page).toContain(
     "A conversation that started under zero data retention keeps the web and remote MCP servers off after you turn it off",
   )
+  expect(page).toContain(
+    "The desktop app and Vector in a terminal keep separate settings, each with its own agreements.",
+  )
+  expect(page).toContain("are not used. Settings → Zero data retention and vector zdr status say so.")
   expect(page).toContain("sees whether zero data retention is on, but not your agreements.")
   expect(page).toContain("so it is off while zero data retention is on, and until Vector can tell whether it is.")
   expect(page).toContain(
