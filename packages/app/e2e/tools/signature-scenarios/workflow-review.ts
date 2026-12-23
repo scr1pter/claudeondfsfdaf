@@ -1,0 +1,379 @@
+// The agents the Workflows board reviews (surface=review and merge, U26C): two finished ones with their diffs, checks
+// and logs, and one coordinated run waiting for review. `window.api` is a stand-in for the desktop kept in this file:
+// it notes every call and changes only its own records, so nothing is ever merged, pushed or started.
+//
+// The board gives each file counts (+96 −12) far above the few lines it draws. The fake diffs carry the missing ones
+// before the first hunk, where the app counts them and draws nothing.
+
+import baseScenario, { NOW, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
+
+type Row = [kind: "ctx" | "chg" | "add", text: string, next?: string]
+type File = { path: string; hunk: string; added: number; removed: number; rows: Row[] }
+
+const COMPONENTS = "packages/app/src/components/"
+const swarmFiles: File[] = [
+  {
+    path: `${COMPONENTS}menu.tsx`,
+    hunk: "@@ -40,24 +40,108 @@ export function Menu(props: MenuProps) {",
+    added: 96,
+    removed: 12,
+    rows: [
+      ["ctx", "export function Menu(props: MenuProps) {"],
+      ["ctx", "  const items = () => props.items.filter((i) => !i.hidden)"],
+      ["chg", "  const [active, setActive] = createSignal(0)", "  const [active, setActive] = createSignal(firstEnabled(items()))"],
+      ["ctx", "  const onKeyDown = (event: KeyboardEvent) => {"],
+      ["chg", '    if (event.key === "ArrowDown") setActive((i) => i + 1)', '    if (event.key === "ArrowDown") setActive((i) => nextEnabled(items(), i, 1))'],
+      ["chg", '    if (event.key === "ArrowUp") setActive((i) => i - 1)', '    if (event.key === "ArrowUp") setActive((i) => nextEnabled(items(), i, -1))'],
+      ["add", '    if (event.key === "Home") setActive(firstEnabled(items()))'],
+      ["add", '    if (event.key === "End") setActive(lastEnabled(items()))'],
+      ["ctx", "  }"],
+    ],
+  },
+  {
+    path: `${COMPONENTS}popover.tsx`,
+    hunk: "@@ -18,10 +18,36 @@ export function Popover(props: PopoverProps) {",
+    added: 30,
+    removed: 4,
+    rows: [
+      ["ctx", "  let trigger: HTMLButtonElement | undefined"],
+      ["chg", "  const close = () => setOpen(false)", "  const close = () => {"],
+      ["add", "    setOpen(false)"],
+      ["add", "    trigger?.focus()"],
+      ["add", "  }"],
+      ["ctx", "  createEffect(() => {"],
+    ],
+  },
+  {
+    path: `${COMPONENTS}menu.test.ts`,
+    hunk: '@@ -84,6 +84,20 @@ describe("Menu", () => {',
+    added: 16,
+    removed: 2,
+    rows: [
+      ["ctx", '  test("arrow keys skip disabled items", () => {'],
+      ["chg", '    const menu = renderMenu(["Copy", "Paste"])', '    const menu = renderMenu(["Copy", "Paste", "Delete"], { disabled: ["Delete"] })'],
+      ["chg", '    menu.press("ArrowDown")', '    menu.press("End")'],
+      ["ctx", '    expect(menu.active()).toBe("Paste")'],
+      ["ctx", "  })"],
+      ["add", '  test("Home moves to the first enabled item", () => {'],
+      ["add", '    const menu = renderMenu(["Copy", "Paste"], { disabled: ["Copy"] })'],
+      ["add", '    menu.press("Home")'],
+      ["add", '    expect(menu.active()).toBe("Paste")'],
+      ["add", "  })"],
+    ],
+  },
+]
+const recheckFiles: File[] = [
+  {
+    path: `${COMPONENTS}menu.tsx`,
+    hunk: "@@ -88,12 +88,28 @@ function MenuItem(props: MenuItemProps) {",
+    added: 22,
+    removed: 6,
+    rows: [
+      ["ctx", "function MenuItem(props: MenuItemProps) {"],
+      ["chg", '  return <button class="menu-item" onClick={props.onSelect}>', '  return <button class="menu-item" tabIndex={props.active ? 0 : -1}'],
+      ["add", "    onClick={props.onSelect} onFocus={props.onFocus}>"],
+      ["ctx", "    {props.label}"],
+      ["ctx", "  </button>"],
+    ],
+  },
+  {
+    path: "packages/app/src/styles/focus-ring.css",
+    hunk: "@@ -9,7 +9,18 @@ .menu-item {",
+    added: 14,
+    removed: 3,
+    rows: [
+      ["ctx", ".menu-item {"],
+      ["chg", "  outline: none;", "  outline: 2px solid transparent;"],
+      ["add", "  outline-offset: 2px;"],
+      ["ctx", "}"],
+      ["add", ".menu-item:focus-visible {"],
+      ["add", "  outline-color: var(--focus-ring);"],
+      ["add", "}"],
+    ],
+  },
+]
+
+/** Runs of changed lines, each as Git writes them: what goes first, then what comes. */
+function body(rows: Row[]) {
+  const runs = rows.reduce<Row[][]>((all, row) => {
+    const last = all.at(-1)
+    if (last && (last[0]![0] === "ctx") === (row[0] === "ctx")) last.push(row)
+    else all.push([row])
+    return all
+  }, [])
+  return runs.flatMap((run) =>
+    run[0]![0] === "ctx"
+      ? run.map((row) => ` ${row[1]}`)
+      : [
+          ...run.filter((row) => row[0] === "chg").map((row) => `-${row[1]}`),
+          ...run.map((row) => `+${row[0] === "chg" ? row[2] : row[1]}`),
+        ],
+  )
+}
+
+export const fileDiff = (file: File) => {
+  const lines = body(file.rows)
+  const missing = (sign: string, total: number) =>
+    Array.from({ length: total - lines.filter((line) => line.startsWith(sign)).length }, () => `${sign} `)
+  return [
+    `diff --git a/${file.path} b/${file.path}`,
+    ...missing("+", file.added),
+    ...missing("-", file.removed),
+    `--- a/${file.path}`,
+    `+++ b/${file.path}`,
+    file.hunk,
+    ...lines,
+  ].join("\n")
+}
+export const swarmDiffs = swarmFiles.map(fileDiff)
+const recheckDiffs = recheckFiles.map(fileDiff)
+
+const checks = ["Typecheck", "Test", "Lint"].map((label) => ({
+  id: label.toLowerCase(),
+  label,
+  command: "pnpm",
+  args: [label.toLowerCase()],
+  reason: "",
+  status: "passed",
+  durationMs: 1000,
+  output: "",
+}))
+
+export const SWARM_AGENT = "agent-swarm-2"
+export const RECHECK_AGENT = "agent-recheck"
+export const RUN = "run-menu"
+
+const agent = (input: Record<string, unknown> & { files: File[]; seconds: number; ago: number }) => {
+  const { files, seconds, ago, ...rest } = input
+  return {
+    revision: 1,
+    taskPrompt: "",
+    runtime: "vector",
+    provider: "vector-plan",
+    model: "vector/codium-auto",
+    sourcePath: projects[0]!.directory,
+    parentSessionId: WARN_ID,
+    isolatedPath: `${projects[0]!.directory}-${input.id}`,
+    isolation: "git-worktree",
+    status: "needs review",
+    progress: 100,
+    lastAction: "Ready for review",
+    createdAt: new Date(NOW - ago * 1000 - seconds * 1000).toISOString(),
+    lastActivityAt: new Date(NOW - ago * 1000).toISOString(),
+    changedFilesCount: files.length,
+    estimatedCost: "",
+    mergeState: "none",
+    terminalOutput: [],
+    browserResults: [],
+    changedFiles: files.map((file) => file.path),
+    diff: files.map(fileDiff).join("\n"),
+    validationPassed: true,
+    validationReport: { startedAt: "", completedAt: "", passed: true, hadChecks: true, checks, failureSummary: "" },
+    ...rest,
+  }
+}
+
+const agents = [
+  agent({
+    id: SWARM_AGENT,
+    name: "Swarm worker 2",
+    files: swarmFiles,
+    seconds: 842,
+    ago: 60,
+    gitBranch: "vector-parallel/swarm-worker-2-4b1e9c07",
+    riskLevel: "medium",
+    previewUrl: "http://localhost:5174/",
+    finalSummary:
+      "Arrow keys in menu.tsx now skip disabled items, Home and End jump to the first and last enabled item, and closing a popover returns focus to its trigger. Added a test for Home. Guardrails: 3 deterministic checks passed.",
+    logs: [
+      "Agent completed with 3 changed files. 3 deterministic checks passed.",
+      "Guardrails: 3 deterministic checks passed.",
+      "Published a preview: http://localhost:5174/",
+      "Engine status changed to busy.",
+    ],
+  }),
+  agent({
+    id: RECHECK_AGENT,
+    name: "Recheck keyboard focus across menu reads",
+    files: recheckFiles,
+    seconds: 518,
+    ago: 120,
+    gitBranch: "vector-parallel/recheck-keyboard-focus-across-menu-reads-9d2f61a3",
+    riskLevel: "low",
+    finalSummary:
+      "Menu items now take focus in order, and every item shows a visible focus ring when reached by keyboard. Guardrails: 3 deterministic checks passed.",
+    logs: [
+      "Agent completed with 2 changed files. 3 deterministic checks passed.",
+      "Guardrails: 3 deterministic checks passed.",
+      "Engine status changed to busy.",
+    ],
+  }),
+]
+
+const run = {
+  id: RUN,
+  name: "Menu keyboard pass",
+  objective: "Make every menu reachable and usable with the keyboard alone.",
+  sourcePath: projects[0]!.directory,
+  parentSessionId: WARN_ID,
+  strategy: "balanced",
+  maxAgents: 4,
+  maxConcurrency: 2,
+  modelPool: [],
+  plannerProvider: "vector-plan",
+  plannerModel: "vector/codium-auto",
+  status: "needs review",
+  currentStep: "Ready to merge",
+  progress: 100,
+  planSummary: "",
+  tasks: [],
+  createdAt: new Date(NOW - 900_000).toISOString(),
+  updatedAt: new Date(NOW - 60_000).toISOString(),
+  changedFiles: swarmFiles.map((file) => file.path),
+  diff: swarmDiffs.join("\n"),
+  riskLevel: "medium",
+  summary: "",
+  logs: [],
+}
+
+export type WorkflowReviewOptions = ScenarioOptions & {
+  /** Changes to the first agent's record. */
+  agent?: Record<string, unknown>
+  /** The main working tree's own diff. */
+  main?: string
+  /**
+   * Opens the selective review once the app has its records. The new coordinated runs drawer (U26A) is what opens it
+   * for a person; until then the dev server's own module does.
+   */
+  open?: { workspace?: string; run?: string }
+}
+
+/** What a test can read and set in the page: `window.reviewDesk`. */
+export type ReviewDesk = {
+  calls: string[]
+  agents: Record<string, unknown>[]
+  runs: Record<string, unknown>[]
+  main: string
+  /** The next call of this name fails with these words. */
+  fail: Record<string, string>
+  /** A call of this name waits until `release(name)`. */
+  hold: Record<string, boolean>
+  release(name: string): void
+}
+
+function installDesk(input: { agents: Record<string, unknown>[]; runs: Record<string, unknown>[]; main: string }) {
+  const waiting: Record<string, (() => void)[]> = {}
+  const desk: ReviewDesk = {
+    calls: [],
+    agents: input.agents,
+    runs: input.runs,
+    main: input.main,
+    fail: {},
+    hold: {},
+    release: (name) => {
+      desk.hold[name] = false
+      waiting[name]?.splice(0).forEach((go) => go())
+    },
+  }
+  const copy = <T>(value: T): T => structuredClone(value)
+  const enter = async (name: string, ...rest: unknown[]) => {
+    if (name !== "refresh") desk.calls.push([name, ...rest.map((item) => (typeof item === "string" ? item : JSON.stringify(item)))].join(" "))
+    if (desk.hold[name]) await new Promise<void>((resolve) => (waiting[name] ??= []).push(resolve))
+    const words = desk.fail[name]
+    delete desk.fail[name]
+    if (words) throw new Error(words)
+  }
+  const change = (list: Record<string, unknown>[], id: string, patch: Record<string, unknown>) =>
+    copy(Object.assign(list.find((item) => item.id === id)!, patch))
+  // As the desktop does: approved parts leave the diff, and the last one closes the workspace.
+  const without = (diff: string, selection: { hunkIds: string[]; files: string[] }) => {
+    const blocks = diff.split(/\n(?=diff --git )/)
+    const taken = selection.hunkIds.length + selection.files.length
+    return blocks.length > taken ? blocks.slice(taken) : []
+  }
+  const parallelWorkspaces = {
+    list: async () => copy(desk.agents),
+    refresh: async (id: string) => {
+      await enter("refresh")
+      return change(desk.agents, id, {})
+    },
+    stop: async (id: string) => {
+      await enter("stop", id)
+      return change(desk.agents, id, { status: "stopped", lastAction: "Stopped" })
+    },
+    followUp: async (id: string, text: string) => {
+      await enter("followUp", id, text)
+      return change(desk.agents, id, { status: "editing" })
+    },
+    mainDiff: async () => {
+      await enter("mainDiff")
+      return desk.main
+    },
+    merge: async (id: string) => {
+      await enter("merge", id)
+      return change(desk.agents, id, {
+        status: "merged",
+        mergeState: "merged",
+        diff: "",
+        finalSummary: "Merged 3 changed files into swarm staging.",
+      })
+    },
+    mergeSelection: async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
+      await enter("mergeSelection", id, selection)
+      const left = without(String(desk.agents.find((item) => item.id === id)!.diff), selection)
+      return change(desk.agents, id, {
+        diff: left.join("\n"),
+        changedFilesCount: left.length,
+        finalSummary: `${left.length} changed file${left.length === 1 ? "" : "s"} remain in isolated review.`,
+        ...(left.length ? {} : { status: "merged", mergeState: "merged" }),
+      })
+    },
+    pullRequest: async (id: string) => {
+      await enter("pullRequest", id)
+      return change(desk.agents, id, { pullRequestUrl: "https://example.com/pull/2191" })
+    },
+    discard: async (id: string) => {
+      await enter("discard", id)
+      return change(desk.agents, id, { status: "discarded", mergeState: "discarded", diff: "" })
+    },
+    remove: async () => copy(desk.agents),
+  }
+  const swarmOrchestrator = {
+    list: async () => copy(desk.runs),
+    mergeSelection: async (id: string, selection: { hunkIds: string[]; files: string[] }) => {
+      await enter("run.mergeSelection", id, selection)
+      return change(desk.runs, id, { status: "merged", currentStep: "All approved changes merged" })
+    },
+  }
+  Object.defineProperty(window, "api", { configurable: true, value: { parallelWorkspaces, swarmOrchestrator } })
+  Object.defineProperty(window, "reviewDesk", { configurable: true, value: desk })
+}
+
+function openWhenReady(open: { workspace?: string; run?: string }) {
+  const load = (path: string) => import(path)
+  const look = async () => {
+    if (!document.querySelector("[data-vxs-sidebar]") || document.querySelector("#vector-launch")) return setTimeout(look, 50)
+    const bridge = (await load("/src/signature/frame/shell-bridge.tsx")).useShellBridge()
+    if (!(open.run ? bridge.swarmRuns() : bridge.parallelRecords()).length) return setTimeout(look, 50)
+    const overlays = await load("/src/signature/frame/overlays.tsx")
+    overlays.openSignatureOverlay("selective-review", open)
+  }
+  // The top page only: Vector's own frames load no app.
+  if (window === window.top) setTimeout(look, 50)
+}
+
+export default function scenario(options: WorkflowReviewOptions = {}): Scenario {
+  const base = baseScenario(options)
+  return {
+    ...base,
+    setup: async (page, baseURL) => {
+      await base.setup?.(page, baseURL)
+      await page.addInitScript(installDesk, {
+        agents: [{ ...agents[0], ...options.agent }, agents[1]!],
+        runs: [run],
+        main: options.main ?? "",
+      })
+      if (options.open) await page.addInitScript(openWhenReady, options.open)
+    },
+  }
+}

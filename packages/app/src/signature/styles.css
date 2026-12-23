@@ -11,3 +11,4 @@
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
 @import "./screens/tasks/tasks.css";
+@import "./screens/workflows/review/review.css";
