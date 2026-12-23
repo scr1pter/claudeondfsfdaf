@@ -7,7 +7,9 @@ import type { Tree } from "./use-tree"
 export function focusRow(sidebar: Element, keys: readonly string[], part?: Element | null, options?: FocusOptions) {
   for (const key of keys) {
     const button = `[data-vxs-key="${CSS.escape(key)}"] button`
-    const row = part?.querySelector<HTMLElement>(button) ?? sidebar.querySelector<HTMLElement>(button)
+    // A part that has gone, as Pinned with its last row, still holds the rows it had.
+    const near = part?.isConnected ? part.querySelector<HTMLElement>(button) : undefined
+    const row = near ?? sidebar.querySelector<HTMLElement>(button)
     if (row) return row.focus(options)
   }
 }

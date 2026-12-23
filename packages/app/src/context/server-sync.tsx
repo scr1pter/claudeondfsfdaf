@@ -47,7 +47,7 @@ import { trimSessions } from "./global-sync/session-trim"
 import { isInternalSession } from "@/utils/internal-sessions"
 import type { ProjectMeta } from "./global-sync/types"
 import { SESSION_RECENT_LIMIT } from "./global-sync/types"
-import { formatServerError } from "@/utils/server-errors"
+import { formatServerError, isNotFoundAnswer } from "@/utils/server-errors"
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/solid-query"
 import { createRefreshQueue } from "./global-sync/queue"
 import { directoryKey } from "./global-sync/utils"
@@ -270,6 +270,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
       queue.clear(key)
       sessionMeta.delete(key)
       sdkCache.delete(key)
+      counted.delete(key)
       clearProviderRev(serverSDK.scope, key)
     },
     translate: language.t,
@@ -281,26 +282,59 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
 
   // Sessions read as archived that the session store has never held.
   const archivedElsewhere = new Set<string>()
-  const knownArchived = (id: string) => {
-    const known = session.get(id)
-    return known ? !!known.time.archived : archivedElsewhere.has(id)
+  // When each directory's root sessions were counted, and whether that was exact or the list's estimate.
+  const counted = new Map<string, { at: number; exact: boolean }>()
+  /** Whether a session was archived before this event of it, which decides if the count still has it. */
+  const wasArchivedBefore = (key: string, info: Session, deleted: boolean) => {
+    const known = session.get(info.id)
+    if (known) return !!known.time.archived
+    if (archivedElsewhere.has(info.id)) return true
+    // This window never read it. One archived since the count was taken is still in there, and this event says it left.
+    return !!info.time.archived && (deleted || info.time.archived < (counted.get(key)?.at ?? 0))
   }
+
+  // For each read of a directory's root sessions on its way, the sessions an event spoke of since it began.
+  const reading = new Set<Set<string>>()
+  const rootReads = new Map<string, Promise<{ rows: Session[]; changed: ReadonlySet<string> }>>()
   /**
-   * Every root session of a directory has just been read, archived ones too: counts them, and brings what the app holds
-   * up to date where it missed that one was archived or unarchived. `changed`: the sessions an event spoke of since the
-   * read began; the event knows better.
+   * `load` reads every root session of a directory, archived ones too. Counts them, and brings what the app holds up to
+   * date where it missed that one was archived or unarchived. `changed` in the answer: what an event said of these
+   * sessions meanwhile is newer than their rows. Views that ask at the same time share one read.
    */
-  function readRoots(directory: string, rows: readonly Session[], changed: ReadonlySet<string>) {
-    const child = children.children[directoryKey(directory)]
+  function readRoots(directory: string, load: () => Promise<Session[]>) {
+    const connection = untrack(reconnects)
+    // Not one from before the connection was down: nothing tells what it missed.
+    const id = `${connection}:${directoryKey(directory)}`
+    const pending = rootReads.get(id)
+    if (pending) return pending
+    const changed = new Set<string>()
+    const at = Date.now()
+    reading.add(changed)
+    const read = load()
+      .then((rows) => {
+        if (connection === untrack(reconnects)) applyRoots(directory, rows, changed, at)
+        return { rows, changed }
+      })
+      .finally(() => {
+        reading.delete(changed)
+        rootReads.delete(id)
+      })
+    rootReads.set(id, read)
+    return read
+  }
+
+  function applyRoots(directory: string, rows: readonly Session[], changed: ReadonlySet<string>, at: number) {
+    const key = directoryKey(directory)
+    const child = children.children[key]
     if (!child) return
+    counted.set(key, { at, exact: true })
     const roots = rows.filter((row) => !row.parentID && !isInternalSession(row) && !changed.has(row.id))
     const spoken = [...changed].flatMap((id) => session.get(id) ?? [])
     batch(() => {
       roots.forEach((row) => {
         const known = session.get(row.id)
         if (!known && row.time.archived) archivedElsewhere.add(row.id)
-        if (known && !!known.time.archived !== !!row.time.archived)
-          session.remember({ ...row, time: { ...row.time } })
+        if (known && !!known.time.archived !== !!row.time.archived) session.remember({ ...row, time: { ...row.time } })
       })
       child[1](
         "sessionCount",
@@ -312,13 +346,34 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     })
   }
 
+  /** The session store's read of one session, tried twice more when the server is busy or away. */
+  const resolveAgain: typeof session.resolve = (id, options) =>
+    retry(() => session.resolve(id, options), { retryIf: (error) => !isNotFoundAnswer(error) })
+
+  // Sessions that this window only knows by their id, as the one above a helper.
+  const lookedUp = new Set<string>()
+  /**
+   * Reads the sessions the session store does not have, each once per connection: the server may no longer have it.
+   * Called in an effect, so that it runs again after a reconnect.
+   */
+  function lookUp(ids: readonly string[]) {
+    reconnects()
+    ids
+      .filter((id) => !untrack(() => session.get(id)) && !lookedUp.has(id))
+      .forEach((id) => {
+        lookedUp.add(id)
+        void resolveAgain(id)
+          .then(() => lookedUp.delete(id))
+          .catch(() => {})
+      })
+  }
+
   // Lists a helper that waits for an answer, also when this window opened after it was started.
-  const looked = new Set<string>()
   createEffect(() => {
     const found = askingHelpers(session.data)
+    lookUp(found.unknown)
     untrack(() => {
       found.helpers.forEach((helper) => {
-        looked.add(helper.id)
         const child = children.children[directoryKey(helper.directory)]
         if (!child) return
         const at = Binary.search(child[0].session, helper.id, (item) => item.id)
@@ -328,13 +383,6 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
           produce((draft) => void draft.splice(at.index, 0, helper)),
         )
       })
-      // Once each: the server may no longer have it.
-      found.unknown
-        .filter((id) => !looked.has(id))
-        .forEach((id) => {
-          looked.add(id)
-          void session.resolve(id).catch(() => {})
-        })
     })
   })
 
@@ -364,6 +412,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     }
 
     const limit = Math.max(retainedLimit + SESSION_RECENT_LIMIT, SESSION_RECENT_LIMIT)
+    const at = Date.now()
     const promise = queryClient
       .fetchQuery({
         ...queryOptionsApi.sessions(key),
@@ -379,7 +428,12 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                 .filter((s) => !s.time?.archived && !isInternalSession(s))
                 .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
               const limit = Math.max(store.limit, options?.limit ?? 0, sessionMeta.get(key)?.limit ?? 0)
-              const childSessions = store.session.filter((s) => !!s.parentID)
+              // A helper may have asked before this directory had a list.
+              const asking = askingHelpers(session.data).helpers.filter(
+                (helper) =>
+                  directoryKey(helper.directory) === key && !store.session.some((item) => item.id === helper.id),
+              )
+              const childSessions = [...store.session.filter((s) => !!s.parentID), ...asking]
               const next = trimSessions([...nonArchived, ...childSessions], {
                 limit,
                 permission: session.data.permission,
@@ -395,7 +449,11 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
                     limited: x.limited,
                   }),
                 )
-                setStore("sessionCount", store.sessionTotal)
+                // The estimate stands until every session was counted; from then on events keep the count.
+                if (!counted.get(key)?.exact) {
+                  counted.set(key, { at, exact: false })
+                  setStore("sessionCount", store.sessionTotal)
+                }
                 setStore("session", reconcile(next, { key: "id" }))
               })
               sessionMeta.set(key, { limit })
@@ -455,7 +513,8 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         loadSessions,
         translate: language.t,
         queryClient,
-        session,
+        // One session that cannot be read must not cost the directory its open questions.
+        session: { ...session, resolve: resolveAgain },
       })
     })
 
@@ -473,9 +532,14 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     const event = e.details
     const recent = bootingRoot || Date.now() - bootedAt < 1500
     const wasArchived =
-      (event.type === "session.updated" || event.type === "session.deleted") && knownArchived(event.properties.info.id)
+      (event.type === "session.updated" || event.type === "session.deleted") &&
+      wasArchivedBefore(key, event.properties.info, event.type === "session.deleted")
 
     session.apply(event)
+    if (event.type === "session.created" || event.type === "session.updated" || event.type === "session.deleted") {
+      const id = event.properties.info.id
+      reading.forEach((changed) => changed.add(id))
+    }
 
     // Saving settings reloads the engine, which can turn workflows on or off (I30), and a reconnect may reach another
     // engine: the flags are read again after either.
@@ -492,7 +556,10 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
         setGlobalProject: setProjects,
       })
       if (event.type === "server.connected") {
-        if (connected) setReconnects((count) => count + 1)
+        if (connected) {
+          lookedUp.clear()
+          setReconnects((count) => count + 1)
+        }
         connected = true
       }
       if (event.type === "server.connected" || event.type === "global.disposed") {
@@ -629,6 +696,7 @@ export function createServerSyncContextInner(serverSDK: ServerSDK) {
     session,
     /** How many times the event stream has reconnected; nothing that happened while it was down was delivered. */
     reconnects,
+    lookUp,
     /** What this server's engine supports; every flag is off until it answers, and for an engine without the route. */
     capabilities: () => capabilitiesQuery.data ?? NO_CAPABILITIES,
     /** Whether the engine has answered for its flags, or failed to for good; until then they all read off. */

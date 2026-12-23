@@ -10,12 +10,14 @@ import { SidebarRail } from "./rail"
 import { SidebarResizeHandle } from "./resize-handle"
 import { SidebarTop } from "./top"
 import { SidebarTree } from "./tree"
+import { useCatchUp } from "./tree/catch-up"
 import { followFocus } from "./tree/focus"
 import { useTree } from "./tree/use-tree"
 
 export function SignatureSidebar() {
   const sidebar = useShellSidebar()
   const language = useLanguage()
+  useCatchUp()
 
   // One element that stays, with the handle always in place inside it: a node the DOM moves loses its pointer
   // capture, which would end a drag as the sidebar snaps.

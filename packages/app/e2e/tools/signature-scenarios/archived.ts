@@ -50,7 +50,18 @@ export function archiveServer() {
   const held: (() => void)[] = []
   // The open questions of vector's sessions, for a window that is opened or reloaded.
   const questions: { sessionID: string }[] = []
-  const state = { fail: false, hold: false, holdList: false, failList: false, quiet: false, missing: "" }
+  const state = {
+    fail: false,
+    hold: false,
+    holdList: false,
+    /** Keeps the app's own list back: the recent sessions, without the archived ones. */
+    holdRecent: false,
+    failList: false,
+    quiet: false,
+    missing: "",
+    /** How often reading a helper is refused. */
+    refuse: 0,
+  }
   /** The folders whose archived sessions were asked for. */
   const reads: string[] = []
   /** The vector repository's extra worktree folders. */
@@ -93,7 +104,8 @@ export function archiveServer() {
     /** What an agent of the vector repository says: its status, an approval or a question. Helpers are told of only here. */
     tell: (type: string, properties: { sessionID: string } & Record<string, unknown>) => {
       if (type === "question.asked") questions.push(properties)
-      if (type === "session.status") Object.assign(setup.mock.sessionStatus ?? {}, { [properties.sessionID]: properties.status })
+      if (type === "session.status")
+        Object.assign(setup.mock.sessionStatus ?? {}, { [properties.sessionID]: properties.status })
       send(type, projects[0]!.directory, properties)
     },
     /** A helper says something of itself, which puts it in the app's list. */
@@ -102,21 +114,51 @@ export function archiveServer() {
       send("session.updated", info.directory, { sessionID: id, info: { ...info, time: { ...info.time } } })
     },
     forget: (id: string) => sessions.delete(id),
+    /** Another client starts a session. */
+    create: (id: string, title: string) => {
+      const info = Object.assign(archivedSession(id, title, 0), { time: { created: minutes(0), updated: minutes(0) } })
+      sessions.set(id, info)
+      send("session.created", info.directory, { sessionID: id, info })
+    },
+    /** Another client deletes one. */
+    remove: (id: string) => {
+      const info = sessions.get(id)!
+      sessions.delete(id)
+      send("session.deleted", info.directory, { sessionID: id, info })
+    },
+    /** More sessions than the app's own list asks for, started long ago. */
+    fill: (count: number) =>
+      Array.from({ length: count }, (_, index) => `ses_fill_${index}`).forEach((id, index) => {
+        const at = minutes((60 + index) * 24 * 60)
+        sessions.set(
+          id,
+          Object.assign(archivedSession(id, `Old work ${index}`, 0), { time: { created: at, updated: at } }),
+        )
+      }),
     reconnected: () => send("server.connected", "global", {}),
     async install(page: Page, baseURL: string) {
       let told = 0
-      await installScenario(
-        page,
-        { ...setup, mock: { ...setup.mock, events: () => log.slice(told, (told = log.length)) } },
-        baseURL,
-      )
+      // The engine greets each window that connects; only a second greeting is a reconnect.
+      let greet = true
+      page.on("load", () => (greet = true))
+      const events = () => {
+        const greeting = greet ? [{ directory: "global", payload: { type: "server.connected", properties: {} } }] : []
+        greet = false
+        return [...greeting, ...log.slice(told, (told = log.length))]
+      }
+      await installScenario(page, { ...setup, mock: { ...setup.mock, events } }, baseURL)
       await page.route(/\/session(?:\?|$)/, (route) => {
         const url = new URL(route.request().url())
         if (!request(route) || route.request().method() !== "GET") return route.fallback()
         const directory = url.searchParams.get("directory")
         // The session list sends archived sessions too; the app leaves them out.
         const rows = [...sessions.values()].filter((row) => !directory || row.directory === directory)
-        if (!url.pathname.endsWith("/experimental/session")) return json(route, rows)
+        if (!url.pathname.endsWith("/experimental/session")) {
+          const recent = rows
+            .toSorted((a, b) => b.time.updated - a.time.updated)
+            .slice(0, Number(url.searchParams.get("limit") ?? rows.length))
+          return state.holdRecent ? wait().then(() => json(route, recent)) : json(route, recent)
+        }
         if (directory && url.searchParams.get("archived") === "true") reads.push(directory)
         if (state.failList || (directory && directory === state.missing)) return json(route, { message: "No" }, 500)
         const cursor = Number(url.searchParams.get("cursor") ?? Infinity)
@@ -153,8 +195,13 @@ export function archiveServer() {
         if (!request(route)) return route.fallback()
         const id = new URL(route.request().url()).pathname.split("/").pop()!
         const helper = (setup.mock.sessions as unknown as Info[]).find((row) => row.id === id && row.parentID)
+        if (helper && route.request().method() === "GET" && state.refuse > 0) {
+          state.refuse--
+          return json(route, { message: "Busy" }, 503)
+        }
         if (helper && route.request().method() === "GET") return json(route, helper)
-        if (!sessions.has(id)) return json(route, { name: "NotFoundError", data: { message: "Session not found" } }, 404)
+        if (!sessions.has(id))
+          return json(route, { name: "NotFoundError", data: { message: "Session not found" } }, 404)
         if (route.request().method() !== "PATCH") return json(route, sessions.get(id))
         const { time } = route.request().postDataJSON() as { time: { archived: number | null } }
         writes.push(`${time.archived === null ? "unarchive" : "archive"} ${id}`)

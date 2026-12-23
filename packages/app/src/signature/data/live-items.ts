@@ -110,19 +110,11 @@ export function useLiveItems() {
       .filter((session) => directories.includes(session.directory) && !listed.has(session.id))
       .map((session) => ({ session, state: needs.has(session.id) ? ("needs" as const) : ("running" as const) }))
   })
-  // A window that opened after it was archived knows that it works, not what it is. Each is asked for once.
-  const looked = new Set<string>()
+  // A window that opened after it was archived knows that it works, not what it is.
   createEffect(() => {
-    const { session } = serverSync()
-    Object.keys(session.data.session_status)
-      .filter((id) => session.data.session_working(id) && !session.data.info[id] && !looked.has(id))
-      .forEach((id) => {
-        looked.add(id)
-        void session
-          .resolve(id)
-          .then(() => looked.delete(id))
-          .catch(() => {})
-      })
+    const sync = serverSync()
+    const data = sync.session.data
+    sync.lookUp(Object.keys(data.session_status).filter((id) => data.session_working(id) && !data.info[id]))
   })
   const sample = (signatureSample().live ?? []).map(
     (item, index): LiveSource => ({

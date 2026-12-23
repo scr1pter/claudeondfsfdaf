@@ -14,6 +14,7 @@ import {
   createMemo,
   createResource,
   createSignal,
+  on,
   onCleanup,
   untrack,
 } from "solid-js"
@@ -55,13 +56,15 @@ import { createPointed } from "./pointed"
 import {
   copySession,
   dropActive,
+  dropArchived,
+  foldersOf,
   mergeFolder,
   mergeOlder,
   mergeUpdate,
-  READ_PAGE,
-  readPages,
+  readRootSessions,
   type ReadPatch,
 } from "./read-sessions"
+import { RETRY_MS } from "./catch-up"
 
 export type TreeGroup = {
   key: string
@@ -97,8 +100,6 @@ const [stripOpen, setStripOpen] = createSignal(true)
 // they are, also once the sidebar was closed and opened.
 const [restored, setRestored] = createSignal<ReadonlyMap<string, string>>(new Map())
 
-/** How long after an archived list could not be read it is asked for once more. */
-const RETRY_MS = 5_000
 // The repositories of which that was said without anybody asking for it, each with its server: once per window.
 const told = new Set<string>()
 
@@ -204,6 +205,10 @@ export function useTree(options: { archived?: boolean } = {}) {
   // Reads can pass each other: the number of the last one merged, by what it read.
   const merged = new Map<string, number>()
   let turns = 0
+  let gone = false
+  onCleanup(() => {
+    gone = true
+  })
   /** Reads one folder's root sessions; `merge` gets what changed meanwhile. False when it failed. */
   const readFolder = async (
     directory: string,
@@ -215,21 +220,17 @@ export function useTree(options: { archived?: boolean } = {}) {
     const turn = ++turns
     const changed = new Set<string>()
     reading.add(changed)
-    const rows = await readPages((cursor) =>
-      sdk.client.experimental.session
-        .list({ directory, roots: true, archived, limit: READ_PAGE, cursor })
-        .then((result) => {
-          if (!Array.isArray(result.data)) throw new Error("No session list")
-          return result.data
-        }),
+    const load = () => readRootSessions(sdk.client, directory, archived)
+    const answer = await (
+      archived ? serverSync().project.readRoots(directory, load) : load().then((rows) => ({ rows, changed }))
     ).catch(() => undefined)
     reading.delete(changed)
-    // Another server is selected now: these are not its sessions.
-    if (sdk !== serverSDK()) return true
-    if (!rows) return false
+    // The sidebar was closed and hears no events any more, or another server is selected: these are not its sessions.
+    if (gone || sdk !== serverSDK()) return true
+    if (!answer) return false
     if (turn < (merged.get(key) ?? 0)) return true
     merged.set(key, turn)
-    batch(() => merge(rows, changed))
+    batch(() => merge(answer.rows, new Set([...changed, ...answer.changed])))
     return true
   }
   const restore = (session: Session) =>
@@ -239,10 +240,6 @@ export function useTree(options: { archived?: boolean } = {}) {
       setRestored((ids) => new Map([...ids, [session.id, server.key]]))
     })
 
-  const foldersOf = (project: { worktree: string; sandboxes?: string[] }) => [
-    project.worktree,
-    ...(project.sandboxes ?? []),
-  ]
   const folders = () => layout.projects.list().flatMap(foldersOf)
   // The folders read since "Show archived" came on, and those whose read failed. A failed one is read once more after a
   // pause, and again when its repository is opened.
@@ -251,35 +248,26 @@ export function useTree(options: { archived?: boolean } = {}) {
   let retry: ReturnType<typeof setTimeout> | undefined
   // "Show archived" was just pressed.
   let pressed = false
+  // Goes up when "Show archived" goes off or the server changes: what was asked for before that no longer counts.
+  let round = 0
   const forget = () => {
+    round++
     asked.clear()
     missed.clear()
     clearTimeout(retry)
   }
-  let gone = false
-  onCleanup(() => {
-    gone = true
-    forget()
-  })
   /** `by`: who wants to know. A person hears at once that it failed, else it is said when the second try failed too. */
   const readArchived = async (directories: string[], by: "person" | "app" | "retry") => {
-    const sdk = serverSDK()
+    const mine = round
+    directories.forEach((directory) => asked.add(directory))
     const done = await Promise.all(
       directories.map((directory) =>
-        readFolder(directory, true, (rows, changed) => {
-          patch(mergeFolder(read, directory, rows, changed))
-          serverSync().project.readRoots(directory, rows, changed)
-        }),
+        readFolder(directory, true, (rows, changed) => patch(mergeFolder(read, directory, rows, changed))),
       ),
     )
-    if (gone || sdk !== serverSDK()) return
+    if (mine !== round) return
     const left = directories.filter((_, index) => !done[index])
-    directories
-      .filter((directory) => !left.includes(directory))
-      .forEach((directory) => {
-        missed.delete(directory)
-        if (view().archived) asked.add(directory)
-      })
+    directories.forEach((directory) => missed.delete(directory))
     left.forEach((directory) => {
       asked.delete(directory)
       missed.add(directory)
@@ -290,7 +278,7 @@ export function useTree(options: { archived?: boolean } = {}) {
       .map((project) => project.worktree)
       .filter((directory) => left.includes(directory))
       .filter((directory) => by === "person" || (by === "retry" && !told.has(`${server.key}\n${directory}`)))
-    if (view().archived && failed.length) {
+    if (failed.length) {
       failed.forEach((directory) => told.add(`${server.key}\n${directory}`))
       showToast({ variant: "error", title: language.t("vxs.tree.view.archivedFailed") })
     }
@@ -321,18 +309,23 @@ export function useTree(options: { archived?: boolean } = {}) {
     })
   }
 
+  const showsArchived = () => options.archived !== false && !!view().archived
   const reconnected = () => {
     // Whatever happened while the connection was down is not told again. An unfolded repository keeps its rows until
-    // they are read again; the others offer theirs under "Show N more".
+    // they are read again; the others offer theirs under "Show N more". The archived ones are kept while they are shown.
     batch(() => {
       const open = unfolded()
       patch(dropActive(read, (directory) => !open.includes(directory)))
+      if (!showsArchived()) patch(dropArchived(read))
       setComplete([])
     })
     unfolded().forEach((directory) => void readOlder(directory))
-    // Also with "Show archived" off: a session archived meanwhile would stay in the list.
-    if (options.archived !== false) void readArchived(folders(), "app")
+    // With the switch off catch-up.ts reads them all the same; the two share one read.
+    if (showsArchived()) void readArchived(folders(), "app")
   }
+  createEffect(() => {
+    createEffect(on(serverSync().reconnects, reconnected, { defer: true }))
+  })
 
   createEffect(() => {
     const sdk = serverSDK()
@@ -351,7 +344,6 @@ export function useTree(options: { archived?: boolean } = {}) {
     onCleanup(
       sdk.event.listen((event) => {
         const { type, properties } = event.details
-        if (type === "server.connected") return reconnected()
         if (type === "session.deleted") {
           reading.forEach((changed) => changed.add(properties.info.id))
           return patch({ [properties.info.id]: undefined })
@@ -378,7 +370,7 @@ export function useTree(options: { archived?: boolean } = {}) {
     const list = layout.projects.list()
     const before = opened
     opened = list.filter((project) => project.expanded).map((project) => project.worktree)
-    if (options.archived === false || !view().archived) return forget()
+    if (!showsArchived()) return forget()
     // Which folders still need a read, or had one that failed and were opened since.
     const fresh = list.flatMap(foldersOf).filter((directory) => !asked.has(directory) && !missed.has(directory))
     const again = list
@@ -388,7 +380,6 @@ export function useTree(options: { archived?: boolean } = {}) {
     const person = pressed || again.length > 0
     pressed = false
     const next = [...fresh, ...again]
-    next.forEach((directory) => asked.add(directory))
     if (next.length) untrack(() => void readArchived(next, person ? "person" : "app"))
   })
 
@@ -538,17 +529,11 @@ export function useTree(options: { archived?: boolean } = {}) {
   const everySession = createMemo(() => projects().flatMap((group) => group.sessions))
   const byID = createMemo(() => new Map(everySession().map((item) => [item.id, item])))
   // A helper can be listed before the session above it was ever read, as after a reload when that one is archived.
-  const looked = new Set<string>()
-  createEffect(() => {
-    const { session } = serverSync()
-    everySession()
-      .flatMap((item) => (item.parentID && !byID().has(item.parentID) ? [item.parentID] : []))
-      .filter((id) => !session.get(id) && !looked.has(id))
-      .forEach((id) => {
-        looked.add(id)
-        void session.resolve(id).catch(() => {})
-      })
-  })
+  createEffect(() =>
+    serverSync().lookUp(
+      everySession().flatMap((item) => (item.parentID && !byID().has(item.parentID) ? [item.parentID] : [])),
+    ),
+  )
   const isArchived = (id: string) => byID().get(id)?.archived === true
   const [running, setRunning] = createSignal<ReadonlySet<string>>(new Set())
   const pointed = createPointed(isArchived)
