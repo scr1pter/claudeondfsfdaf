@@ -39,8 +39,8 @@ const SPOT = { mouse: 8, finger: 40 }
 
 /** The buttons that answer an ask. "Deny" for an ask to use the computer works at once, as it has all along. */
 const ANSWERS = {
-  // The second is for the redesigned card of a research plan (U33).
-  question: '[data-slot="question-footer"] button, [data-slot="actions"] button',
+  // The second is a research plan's Start. The button beside it only opens the reply.
+  question: '[data-slot="question-footer"] button, [data-slot="actions"] button:not([aria-expanded])',
   permission: '[data-slot="actions"] button, [data-slot="permission-footer-actions"] button',
   computer: '[data-slot="permission-footer-actions"] button:not(:first-child)',
 }
