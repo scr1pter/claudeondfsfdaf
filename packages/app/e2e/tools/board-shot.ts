@@ -2,9 +2,18 @@
 //
 //   bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window] [--wall wall.png]
 //   bun e2e/tools/board-shot.ts Chat /tmp/chat-new.png view=new --clip window
+//   bun e2e/tools/board-shot.ts Chat /tmp/chat-help.png --clip window --click '[title="Help"]'
 //   bun e2e/tools/board-shot.ts --batch requests.json     (one browser for many shots)
 //
-// A batch file is a JSON array of { board, out, props?, clip?, wall? }; the same shape the exported shootBoards takes.
+// A batch file is a JSON array of { board, out, props?, clip?, wall?, actions? }; the shape shootBoards takes.
+// `--click <selector>`, `--type <selector> <text>` and `--press <key>` open the menus and popovers a board only draws
+// after input. They run in the order given, then the pointer is moved off the page before the shot.
+// `--tall` (with `--clip window`) makes the window as much taller as its longest scrolling area needs, so content
+// below the fold is in the picture too.
+// `--dock` (with `--clip window`) puts right a fault some Chat states have (build/status/u04c.md): their stage row
+// wraps, so the conversation takes its content height and the composer falls below the window. Docked, the row does
+// not wrap, the transcript scrolls and the composer sits at the foot, which is the layout to build.
+// board-export.ts renders every state of every board with this.
 //
 // Boards live in docs/vector/design/signature/canvas/<Board>.dc.html. Each one loads ./support.js,
 // the canvas runtime. The runtime is the canvas maker's code, so it is not committed here: fetch
@@ -22,12 +31,12 @@
 // shows that wallpaper through its fill; signature-shot.ts draws the picture behind the app so the app's sidebar has
 // the same thing behind it. Fakes only: every request that is not this machine is aborted.
 
-import { chromium, type Browser } from "@playwright/test"
+import { chromium, type Browser, type Page } from "@playwright/test"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { pageVisibleText } from "./signature-compare"
-import type { Mask } from "./signature-states/types"
+import type { Action, Mask } from "./signature-states/types"
 
 export type BoardRequest = {
   board: string
@@ -40,6 +49,12 @@ export type BoardRequest = {
   masks?: Mask[]
   /** Where to write the wallpaper behind the window: the same rectangle as `out`, window hidden. Clip "window" only. */
   wall?: string
+  /** Steps run after the board has drawn and before the shot, for menus and popovers. */
+  actions?: Action[]
+  /** Grow the window until its scrolling areas show all they hold. Only used with clip "window". */
+  tall?: boolean
+  /** Keep the composer in the window where the board's stage row lets the conversation run past it. Clip "window". */
+  dock?: boolean
 }
 
 export type BoardShot = {
@@ -51,6 +66,10 @@ export type BoardShot = {
   text?: string
   /** The sidebar's width in the shot, in whole pixels (clip "window" only; undefined when the board draws none). */
   sidebar?: number
+  /** How far the longest scrolling area outside the sidebar still runs past its fold, in pixels (clip "window"). */
+  overflow?: number
+  /** `dock` was asked for and this board state needed it. */
+  docked?: boolean
   /** The wallpaper picture, when the request asked for one. Its top left is the window's top left. */
   wall?: string
 }
@@ -62,7 +81,8 @@ const runtimePath = () => {
   return existsSync(real) ? real : join(import.meta.dir, "board-runtime.js")
 }
 
-const unescapeAttr = (value: string) => value.replaceAll("&#39;", "'").replaceAll("&quot;", '"').replaceAll("&amp;", "&")
+const unescapeAttr = (value: string) =>
+  value.replaceAll("&#39;", "'").replaceAll("&quot;", '"').replaceAll("&amp;", "&")
 const escapeAttr = (value: string) => value.replaceAll("&", "&amp;").replaceAll("'", "&#39;")
 const parseValue = (raw: string): unknown => {
   try {
@@ -127,6 +147,59 @@ function pinSidebar(selector: string) {
   return whole
 }
 
+async function act(tab: Page, action: Action) {
+  if (action.do === "press") return tab.keyboard.press(action.key)
+  const target = tab.locator(action.selector).first()
+  if (action.do === "wait") return target.waitFor({ timeout: 5000 })
+  if (action.do === "hover") await target.hover({ timeout: 5000 })
+  if (action.do === "click") await target.click({ timeout: 5000 })
+  if (action.do === "type") {
+    await target.click({ timeout: 5000 })
+    await tab.keyboard.type(action.text)
+  }
+  await tab.waitForTimeout(150)
+}
+
+/** The most any scrolling area of the window, the sidebar aside, holds beyond what it shows. */
+function belowTheFold(selector: string) {
+  const window = document.querySelector(selector)
+  if (!window) return 0
+  return Math.max(
+    0,
+    ...Array.from(window.querySelectorAll<HTMLElement>("*"))
+      .filter((item) => !item.closest("nav") && item.clientWidth > 200 && item.clientHeight > 80)
+      .filter((item) => /auto|scroll/.test(getComputedStyle(item).overflowY))
+      .map((item) => item.scrollHeight - item.clientHeight),
+  )
+}
+
+/** Boards give their window and its columns fixed heights (900, 856, ...): every one of them gets taller. */
+function grow(input: { selector: string; by: number }) {
+  const window = document.querySelector<HTMLElement>(input.selector)
+  if (!window) return
+  for (const item of [window, ...Array.from(window.querySelectorAll<HTMLElement>("*"))]) {
+    for (const key of ["height", "minHeight", "maxHeight"] as const) {
+      const value = item.style[key]
+      if (value.endsWith("px") && parseFloat(value) >= 600) item.style[key] = `${parseFloat(value) + input.by}px`
+    }
+  }
+}
+
+/** Stops any full-height wrapping row whose child has outgrown it from wrapping; says how many there were. */
+function dockStage(selector: string) {
+  const window = document.querySelector<HTMLElement>(selector)
+  if (!window) return 0
+  const overrun = Array.from(window.querySelectorAll<HTMLElement>("*")).filter(
+    (row) =>
+      row.clientHeight >= 500 &&
+      getComputedStyle(row).display === "flex" &&
+      getComputedStyle(row).flexWrap === "wrap" &&
+      Array.from(row.children).some((child) => (child as HTMLElement).offsetHeight > row.clientHeight + 4),
+  )
+  for (const row of overrun) row.style.flexWrap = "nowrap"
+  return overrun.length
+}
+
 /** Renders every request in one browser. Requests run one after another so the pixels stay deterministic. */
 export async function shootBoards(requests: BoardRequest[], existing?: Browser): Promise<BoardShot[]> {
   const runtime = runtimePath()
@@ -142,7 +215,8 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
     port: 0,
     fetch(request) {
       const path = new URL(request.url).pathname
-      if (path.endsWith("/support.js")) return new Response(Bun.file(runtime), { headers: { "content-type": "text/javascript" } })
+      if (path.endsWith("/support.js"))
+        return new Response(Bun.file(runtime), { headers: { "content-type": "text/javascript" } })
       const page = pages.get(path)
       if (page) return new Response(page, { headers: { "content-type": "text/html; charset=utf-8" } })
       return new Response("not found", { status: 404 })
@@ -158,7 +232,10 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
       reducedMotion: "reduce",
       locale: "en-US",
     })
-    await context.route((url) => url.hostname !== "127.0.0.1", (route) => route.abort())
+    await context.route(
+      (url) => url.hostname !== "127.0.0.1",
+      (route) => route.abort(),
+    )
     for (const [index, request] of requests.entries()) {
       const item = prepared[index]!
       const tab = await context.newPage()
@@ -179,28 +256,68 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
         if (width > item.width) await tab.setViewportSize({ width, height: item.height })
         const box = await window.boundingBox()
         if (!box) throw new Error(`${request.board} has no window box`)
-        rect = { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }
+        rect = {
+          x: Math.round(box.x),
+          y: Math.round(box.y),
+          width: Math.round(box.width),
+          height: Math.round(box.height),
+        }
       }
       await tab.waitForTimeout(500)
+      // Before the steps: a click on something below the window would scroll the whole layout to reach it.
+      const dock = request.clip === "window" && request.dock
+      let docked = dock ? (await tab.evaluate(dockStage, WINDOW)) > 0 : undefined
+      for (const action of request.actions ?? []) await act(tab, action)
+      if (dock && request.actions?.length) docked = (await tab.evaluate(dockStage, WINDOW)) > 0 || docked
+      if (request.actions?.length) {
+        await tab.mouse.move(0, 0)
+        await tab.waitForTimeout(400)
+      }
+      let overflow: number | undefined
+      if (request.clip === "window") {
+        overflow = await tab.evaluate(belowTheFold, WINDOW)
+        // A few rounds: an area can share the new height with its neighbours and still run over.
+        for (let round = 0; request.tall && overflow > 16 && round < 3; round++) {
+          await tab.evaluate(grow, { selector: WINDOW, by: overflow })
+          const view = tab.viewportSize()!
+          await tab.setViewportSize({ width: view.width, height: view.height + overflow })
+          await tab.waitForTimeout(200)
+          const box = (await tab.locator(WINDOW).first().boundingBox())!
+          rect = {
+            x: Math.round(box.x),
+            y: Math.round(box.y),
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+          }
+          overflow = await tab.evaluate(belowTheFold, WINDOW)
+        }
+      }
       let text: string | undefined
       let sidebar: number | undefined
       if (request.clip === "window") {
         sidebar = await tab.evaluate(pinSidebar, WINDOW)
-        text = await tab.evaluate(pageVisibleText, { root: WINDOW, masks: request.masks ?? [], origin: { x: rect.x, y: rect.y } })
+        text = await tab.evaluate(pageVisibleText, {
+          root: WINDOW,
+          masks: request.masks ?? [],
+          origin: { x: rect.x, y: rect.y },
+        })
       }
       await tab.screenshot({
         path: request.out,
         animations: "disabled",
-        ...(request.clip === "window" ? { clip: rect } : {}),
+        ...(request.clip === "window" ? { clip: rect, fullPage: !!request.tall } : {}),
       })
       // The wallpaper alone. `visibility` keeps the window's box, so the artboard (and with it the wallpaper's
       // gradients and shapes, which are sized from it) stays exactly as it was in the shot above.
       const wall = request.clip === "window" ? request.wall : undefined
       if (wall) {
-        await tab.locator(WINDOW).first().evaluate((node) => ((node as HTMLElement).style.visibility = "hidden"))
+        await tab
+          .locator(WINDOW)
+          .first()
+          .evaluate((node) => ((node as HTMLElement).style.visibility = "hidden"))
         await tab.screenshot({ path: wall, animations: "disabled", clip: rect })
       }
-      shots.push({ out: request.out, rect, errors, text, sidebar, wall })
+      shots.push({ out: request.out, rect, errors, text, sidebar, wall, overflow, docked })
       await tab.close()
     }
     await context.close()
@@ -223,12 +340,28 @@ async function main(argv: string[]) {
     }
     return
   }
-  const clip = argv.includes("--clip") ? (argv[argv.indexOf("--clip") + 1] as "window") : undefined
-  const wall = argv.includes("--wall") ? argv[argv.indexOf("--wall") + 1] : undefined
-  const rest = argv.filter((item, index, all) => !["--clip", "--wall"].includes(item) && !["--clip", "--wall"].includes(all[index - 1] ?? ""))
+  let clip: "window" | undefined
+  let wall: string | undefined
+  let tall = false
+  let dock = false
+  const actions: Action[] = []
+  const rest: string[] = []
+  for (let index = 0; index < argv.length; index++) {
+    const item = argv[index]!
+    if (item === "--clip") clip = argv[++index] as "window"
+    else if (item === "--wall") wall = argv[++index]
+    else if (item === "--tall") tall = true
+    else if (item === "--dock") dock = true
+    else if (item === "--click") actions.push({ do: "click", selector: argv[++index]! })
+    else if (item === "--press") actions.push({ do: "press", key: argv[++index]! })
+    else if (item === "--type") actions.push({ do: "type", selector: argv[++index]!, text: argv[++index]! })
+    else rest.push(item)
+  }
   const [board, out, ...pairs] = rest
   if (!board || !out) {
-    console.error("usage: bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window] [--wall wall.png]")
+    console.error(
+      "usage: bun e2e/tools/board-shot.ts <Board> <out.png> [prop=value ...] [--clip window] [--wall wall.png] [--click selector] [--tall] [--dock]",
+    )
     process.exit(2)
   }
   const props: Record<string, string> = {}
@@ -237,7 +370,7 @@ async function main(argv: string[]) {
     if (at < 1) throw new Error(`bad tweak "${pair}", expected prop=value`)
     props[pair.slice(0, at)] = pair.slice(at + 1)
   }
-  const [shot] = await shootBoards([{ board, out, props, clip, wall }])
+  const [shot] = await shootBoards([{ board, out, props, clip, wall, actions, tall, dock }])
   console.log(shot!.out)
   if (shot!.wall) console.log(shot!.wall)
   if (shot!.errors.length) console.error(`page errors:\n${shot!.errors.join("\n")}`)
