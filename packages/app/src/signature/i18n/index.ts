@@ -5,6 +5,8 @@ import { header } from "./header"
 import { panels } from "./panels"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
+import { simulator } from "./simulator"
+import { simulatorChat } from "./simulator-chat"
 
 export const signature = {
   ...frame,
@@ -13,6 +15,8 @@ export const signature = {
   ...composer,
   ...panels,
   ...tree,
+  ...simulator,
+  ...simulatorChat,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

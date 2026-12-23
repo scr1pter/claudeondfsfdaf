@@ -74,9 +74,11 @@ import {
   groupParts,
   isContextGroupTool,
   isPendingQuestion,
+  isSimulatorStep,
   runOpen,
   runPartIDs,
   sameGroups,
+  SIMULATOR_TOOL,
   type PartGroup,
 } from "./message-part-group"
 import { memoryLearned } from "./memory-learned"
@@ -88,6 +90,7 @@ import { Hands } from "@vectordevai/core/computer/hands"
 import { computerLabel } from "./computer-labels"
 import { ComputerRunCard } from "./computer-tool"
 import { WorkflowPart, worktreeChip } from "./workflow-part"
+import { SimulatorRow, SimulatorSteps } from "./simulator-tool"
 
 async function writeClipboard(text: string): Promise<boolean> {
   const body = typeof document === "undefined" ? undefined : document.body
@@ -795,6 +798,27 @@ export function AssistantParts(props: {
                 )
               })()}
             </Match>
+            <Match when={entryType() === "simulator"}>
+              {(() => {
+                const parts = createMemo(
+                  () => {
+                    const entry = entryAccessor()
+                    if (entry.type !== "simulator") return emptyTools
+                    return entry.refs
+                      .map((ref) => part().get(ref.messageID)?.get(ref.partID))
+                      .filter((part): part is ToolPart => !!part && isSimulatorStep(part))
+                  },
+                  emptyTools,
+                  { equals: same },
+                )
+
+                return (
+                  <Show when={parts().length > 0}>
+                    <SimulatorSteps parts={parts()} />
+                  </Show>
+                )
+              })()}
+            </Match>
             <Match when={entryType() === "part"}>
               {(() => {
                 const message = createMemo(() => {
@@ -1026,6 +1050,27 @@ export function AssistantMessageDisplay(props: {
                 return (
                   <Show when={parts().length > 0}>
                     <ComputerRunCard parts={parts()} />
+                  </Show>
+                )
+              })()}
+            </Match>
+            <Match when={entryType() === "simulator"}>
+              {(() => {
+                const parts = createMemo(
+                  () => {
+                    const entry = entryAccessor()
+                    if (entry.type !== "simulator") return emptyTools
+                    return entry.refs
+                      .map((ref) => part().get(ref.partID))
+                      .filter((part): part is ToolPart => !!part && isSimulatorStep(part))
+                  },
+                  emptyTools,
+                  { equals: same },
+                )
+
+                return (
+                  <Show when={parts().length > 0}>
+                    <SimulatorSteps parts={parts()} />
                   </Show>
                 )
               })()}
@@ -1577,6 +1622,10 @@ PART_MAPPING["tool"] = function ToolPartDisplay(props) {
     <Show when={!hideQuestion()}>
       <div data-component="tool-part-wrapper" data-timeline-part-id={part().id}>
         <Switch>
+          {/* Signature draws every state of a simulator call, a failed and a stopped one too. */}
+          <Match when={part().tool === SIMULATOR_TOOL && (vxs() || part().state.status !== "error")}>
+            <SimulatorRow part={part()} />
+          </Match>
           {/* A computer call's raw error is never shown; its renderer labels the step instead (INV-T5). */}
           <Match
             when={

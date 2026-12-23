@@ -8,6 +8,7 @@ import { parseCommentNote, readCommentMetadata } from "@/utils/comment-note"
 import { budgetStopNotice, type BudgetStopNotice } from "@/components/budget-stop-copy"
 import { AssistantMessage, Part, SessionStatus, SnapshotFileDiff, UserMessage } from "@vectordevai/sdk/v2"
 import { groupParts, renderable, runOpen, type PartGroup } from "@vectordevai/session-ui/message-part"
+import { isSimulatorAtWork } from "@vectordevai/session-ui/message-part-group"
 import { recallOf } from "@vectordevai/session-ui/knowledge-citations"
 import { TimelineRow, type SummaryDiff } from "./timeline-row"
 
@@ -142,7 +143,13 @@ export namespace Timeline {
       assistantGroupIndex += 1
     })
 
-    if (isActive && status === "busy" && !error && (showReasoning ? assistantPartRefs.length === 0 : true)) {
+    if (
+      isActive &&
+      status === "busy" &&
+      !error &&
+      !isSimulatorAtWork(assistantPartRefs.at(-1)?.part) &&
+      (showReasoning ? assistantPartRefs.length === 0 : true)
+    ) {
       const heading = assistantMessages
         .flatMap((message) => getMessageParts(message.id))
         .map((part) => (part.type === "reasoning" && part.text ? reasoningHeading(part.text) : undefined))

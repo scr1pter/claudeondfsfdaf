@@ -24,6 +24,11 @@ export type PartGroup =
       type: "computer"
       refs: PartRef[]
     }
+  | {
+      key: string
+      type: "simulator"
+      refs: PartRef[]
+    }
 
 type Item = { messageID: string; part: PartType }
 
@@ -33,6 +38,33 @@ export function isContextGroupTool(part: PartType): part is ToolPart {
 
 export function isComputerTool(part: PartType): part is ToolPart {
   return part.type === "tool" && part.tool === Hands.ID
+}
+
+/** The engine tool that drives the iOS Simulator. */
+export const SIMULATOR_TOOL = "simulator"
+
+/** What a simulator call does (a Verb of the schema): from its metadata, or its input before there is any. */
+export function simulatorAction(part: ToolPart) {
+  const metadata = "metadata" in part.state ? part.state.metadata : undefined
+  return [metadata?.action, part.state.input?.action].find((value) => typeof value === "string")
+}
+
+/** A finished step on the device. A build, a step still running and one that failed each keep a row of their own. */
+export function isSimulatorStep(part: PartType): part is ToolPart {
+  return (
+    part.type === "tool" &&
+    part.tool === SIMULATOR_TOOL &&
+    part.state.status === "completed" &&
+    simulatorAction(part) !== "run"
+  )
+}
+
+/**
+ * A simulator call at work, or waiting while the person has the simulator. Its row already says what is happening, so
+ * a turn that ends in one draws no Thinking row.
+ */
+export function isSimulatorAtWork(part: PartType | undefined) {
+  return part?.type === "tool" && part.tool === SIMULATOR_TOOL && part.state.status === "running"
 }
 
 /** A question the turn is waiting on. It renders nothing until it is answered (see `renderable`). */
@@ -86,11 +118,13 @@ export function sameGroups(a: readonly PartGroup[] | undefined, b: readonly Part
  * own row. While the turn is still working (`open`), notes after the run's latest computer part stay in the run:
  * a provider turn writes its narration before its tool call, so splitting them out until the next call would mount
  * and then remove a row at every step. They leave the run once, when another part follows, the turn ends or it waits
- * on a question (see `runOpen`).
+ * on a question (see `runOpen`). Consecutive finished simulator steps form one group, keyed by its first; anything
+ * between them starts another.
  */
 export function groupParts(parts: Item[], open = false) {
   const result: PartGroup[] = []
   const context: PartRef[] = []
+  const steps: PartRef[] = []
   const run: PartRef[] = []
   const notes: Item[] = []
 
@@ -98,12 +132,23 @@ export function groupParts(parts: Item[], open = false) {
     if (context.length === 0) return
     result.push({ key: `context:${context[0]!.partID}`, type: "context", refs: context.splice(0) })
   }
+  const flushSteps = () => {
+    if (steps.length === 0) return
+    result.push({ key: `simulator:${steps[0]!.partID}`, type: "simulator", refs: steps.splice(0) })
+  }
   const closeRun = () => {
     if (run.length > 0) result.push({ key: `computer:${run[0]!.partID}`, type: "computer", refs: run.splice(0) })
     notes.splice(0).forEach((item) => result.push(single(item)))
   }
 
   parts.forEach((item) => {
+    if (isSimulatorStep(item.part)) {
+      flushContext()
+      closeRun()
+      steps.push(ref(item))
+      return
+    }
+    flushSteps()
     if (isContextGroupTool(item.part)) {
       closeRun()
       context.push(ref(item))
@@ -122,6 +167,7 @@ export function groupParts(parts: Item[], open = false) {
     result.push(single(item))
   })
 
+  flushSteps()
   flushContext()
   if (open) run.push(...notes.splice(0).map(ref))
   closeRun()

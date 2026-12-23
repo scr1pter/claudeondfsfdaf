@@ -5,6 +5,7 @@ import {
   copyPartID,
   groupParts,
   isPendingQuestion,
+  isSimulatorAtWork,
   runOpen,
   runPartIDs,
   sameGroups,
@@ -305,5 +306,78 @@ describe("copyPartID", () => {
     ).toBe("t1")
     // Without a run every text part has its own row, as before runs existed.
     expect(copyPartID([[text("t1"), tool("r1", "read"), text("t2")]], runPartIDs([]))).toBe("t2")
+  })
+})
+
+describe("groupParts simulator steps", () => {
+  const sim = (id: string, action: string, status: "completed" | "running" | "error" = "completed", messageID = "m1") => {
+    const time = { start: 0, end: 1 }
+    const metadata = { action }
+    return {
+      ...tool(id, "simulator", messageID),
+      state:
+        status === "completed"
+          ? { status, input: {}, output: "", title: "", metadata, time }
+          : status === "error"
+            ? { status, input: {}, error: "failed", metadata, time }
+            : { status, input: {}, metadata, time },
+    } as Part
+  }
+  const steps = (...ids: string[]): PartGroup => ({
+    key: `simulator:${refs(ids[0]!)[0]!.partID}`,
+    type: "simulator",
+    refs: refs(...ids),
+  })
+
+  test("a build and a running step stay single around the finished steps", () => {
+    expect(
+      groupParts(
+        items(sim("s1", "run"), sim("s2", "tap"), sim("s3", "observe"), sim("s4", "tap"), sim("s5", "tap", "running")),
+      ),
+    ).toEqual([part("s1"), steps("s2", "s3", "s4"), part("s5")])
+  })
+
+  test("a group spans messages, and text, another tool or a failed step ends it", () => {
+    expect(
+      groupParts(
+        items(
+          sim("s1", "tap"),
+          sim("s2", "tap", "completed", "m2"),
+          text("t1", "m2"),
+          sim("s3", "tap", "completed", "m2"),
+          tool("r1", "read", "m2"),
+          sim("s4", "tap", "completed", "m2"),
+          sim("s5", "tap", "error", "m2"),
+          tool("c1", "computer", "m2"),
+          sim("s6", "tap", "completed", "m2"),
+        ),
+        true,
+      ),
+    ).toEqual([
+      steps("s1", "m2/s2"),
+      part("t1", "m2"),
+      steps("m2/s3"),
+      context("m2/r1"),
+      steps("m2/s4"),
+      part("s5", "m2"),
+      run("m2/c1"),
+      steps("m2/s6"),
+    ])
+  })
+
+  test("only a running call is at work", () => {
+    expect(isSimulatorAtWork(sim("s1", "tap", "running"))).toBe(true)
+    expect([sim("s1", "tap"), sim("s1", "tap", "error"), tool("b1", "bash"), undefined].some(isSimulatorAtWork)).toBe(
+      false,
+    )
+  })
+
+  test("the key stays while the group grows, and the groups compare by their members", () => {
+    const one = groupParts(items(sim("s1", "tap"), sim("s2", "tap", "running")))
+    const two = groupParts(items(sim("s1", "tap"), sim("s2", "tap")))
+    expect(keys(one)).toEqual(["simulator:s1", "part:m1:s2"])
+    expect(keys(two)).toEqual(["simulator:s1"])
+    expect(sameGroups(one, two)).toBe(false)
+    expect(sameGroups(two, groupParts(items(sim("s1", "tap"), sim("s2", "tap"))))).toBe(true)
   })
 })

@@ -22,6 +22,7 @@ import { useNavigate } from "@solidjs/router"
 import { createVirtualizer, defaultRangeExtractor, elementScroll, type VirtualItem } from "@tanstack/solid-virtual"
 import { Card } from "@vectordevai/ui/card"
 import { ComputerRunCard } from "@vectordevai/session-ui/computer-tool"
+import { SimulatorSteps } from "@vectordevai/session-ui/simulator-tool"
 import {
   ContextToolGroup,
   copyPartID,
@@ -292,7 +293,7 @@ export function MessageTimeline(props: {
     if (!row) return false
     if (row._tag === "Thinking") return true
     if (row._tag !== "AssistantPart") return false
-    if (row.group.type === "context") return true
+    if (row.group.type === "context" || row.group.type === "simulator") return true
     if (row.group.type !== "part") return false
     return getMsgPart(row.group.ref.messageID, row.group.ref.partID)?.type === "tool"
   }
@@ -703,6 +704,17 @@ export function MessageTimeline(props: {
           onSizeChange={onSizeChange}
         />
       )
+    }
+
+    if (type === "simulator") {
+      const parts = createMemo(() => {
+        const group = row().group
+        if (group.type !== "simulator") return emptyTools
+        return group.refs
+          .map((ref) => getMsgPart(ref.messageID, ref.partID))
+          .filter((part): part is ToolPart => part?.type === "tool")
+      })
+      return <SimulatorSteps parts={parts()} />
     }
 
     if (type === "computer") {

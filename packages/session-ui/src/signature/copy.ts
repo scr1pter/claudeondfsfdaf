@@ -5,6 +5,46 @@
 export const vxsCopy = {
   shellPassed: "passed",
   shellFailed: "failed",
+  simulator: "Simulator",
+  simulatorPaused: "Vector is paused",
+  simulatorStopped: "Stopped by you",
+  simulatorBuildFailed: "Build failed",
+  simulatorFailed: "That didn't work",
+}
+
+/** "1 step", "3 steps": how many simulator steps a row stands for. */
+export function vxsSteps(count: number) {
+  return count === 1 ? "1 step" : `${count} steps`
+}
+
+/** "Step 2 · Tapped “Done”": the name of a step's picture. */
+export function vxsStepLabel(step: number, text: string) {
+  return text ? `Step ${step} · ${text}` : `Step ${step}`
+}
+
+/** "1 error", "2 errors". */
+export function vxsErrors(count: number) {
+  return count === 1 ? "1 error" : `${count} errors`
+}
+
+/** What a simulator step says when the engine gave it no title: while it runs, then once it is done. */
+export const vxsSimulatorSteps: Record<string, readonly [running: string, done: string]> = {
+  list: ["Looking for simulators", "Looked for simulators"],
+  run: ["Building", "Built and opened"],
+  open_url: ["Opening a page", "Opened a page"],
+  observe: ["Looking at the screen", "Looked at the screen"],
+  tap: ["Tapping", "Tapped"],
+  double_tap: ["Tapping", "Tapped"],
+  long_press: ["Pressing the screen", "Pressed the screen"],
+  swipe: ["Swiping", "Swiped"],
+  type: ["Typing", "Typed"],
+  key: ["Pressing a key", "Pressed a key"],
+  home: ["Going Home", "Went Home"],
+  rotate: ["Rotating", "Rotated"],
+  appearance: ["Changing the appearance", "Changed the appearance"],
+  logs: ["Reading the logs", "Read the logs"],
+  wait: ["Waiting", "Waited"],
+  close: ["Closing the simulator", "Closed the simulator"],
 }
 
 /** "41s", "1m 12s": the elapsed or total time of a call. */

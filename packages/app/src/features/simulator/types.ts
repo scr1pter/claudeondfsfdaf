@@ -51,6 +51,9 @@ export type SimulatorApi = {
   watch(udid: string, sink: (frame: Frame) => void): () => void
   /** Something in a snapshot changed: read it again. */
   onChange(cb: () => void): () => void
-  /** First the lines kept for each device, oldest first, then each new one. A build's lines have the source "Xcode". */
+  /**
+   * First the lines kept for each device, oldest first, then each new one. A build's lines have the source "build", and
+   * a build starts the device's log again: its first line has a `seq` no higher than the last one sent.
+   */
   onLog(cb: (udid: string, line: LogLine) => void): () => void
 }

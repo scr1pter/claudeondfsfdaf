@@ -1062,3 +1062,21 @@ html[data-shell="signature"] [data-vxs-composer="popover"] [data-slot="empty"] {
 html[data-shell="signature"][data-vector-animation-speed="off"] [data-vxs-composer="box"] [data-slot="wave"] > span {
   animation: none;
 }
+
+/* ---- The iOS Simulator's docks (Simulator board 477-491) ---- */
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="what"] {
+  margin: 6px 0 0;
+  font: 400 13px/18px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="what"] strong {
+  font-weight: 600;
+}
+
+html[data-shell="signature"] [data-vxs-composer="permission"] [data-slot="note"] {
+  margin: 8px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}

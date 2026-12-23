@@ -1,0 +1,785 @@
+/*
+ * The iOS Simulator pane (Simulator board; build/features/simulator.md 3). Sizes are the board's. The device's own
+ * colours are literal: they are the same on every theme, as the phone they draw is.
+ */
+@keyframes vxs-simulator-glow {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes vxs-simulator-ripple {
+  0% {
+    width: 8px;
+    height: 8px;
+    opacity: 1;
+  }
+  9%,
+  100% {
+    width: 32px;
+    height: 32px;
+    opacity: 0;
+  }
+}
+
+@keyframes vxs-simulator-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] {
+  container: vxs-simulator / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--vxs-main);
+  color: var(--vxs-text);
+  font: 400 13px/18px var(--vxs-font-ui);
+}
+
+/* The legacy component sheets draw text with geometricPrecision, up to 1 px off the board's. */
+html[data-shell="signature"] [data-vxs-screen="simulator"],
+html[data-shell="signature"] [data-vxs-screen="simulator"] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] button {
+  cursor: default;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="space"] {
+  flex: 1;
+  min-width: 8px;
+}
+
+/* Toolbar */
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="toolbar"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0 8px 0 10px;
+  box-shadow: inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="toolbar"] [data-chip] {
+  flex: 0 1 auto;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="toolbar"] [data-chip="app"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="no-app"] {
+  padding: 0 6px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-component="vxs-button"][data-slot="run"] {
+  margin-left: 4px;
+  padding: 0 10px 0 8px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-component="vxs-button"][data-slot="run"][data-bare] {
+  padding: 0 6px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="building"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  margin-left: 4px;
+  box-sizing: border-box;
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--vxs-hairline-strong);
+  border-radius: 6px;
+  font: 500 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="building"] > svg {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="building"] button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="building"] button:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+/* The board's: when the row is short, this text gives way before the chips do. */
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="failed"] {
+  flex: 0 1000 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="failed"] span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="failed"] svg {
+  flex: none;
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-component="vxs-button"][data-slot="send"] {
+  margin: 0 4px 0 2px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="progress"] {
+  flex: none;
+  height: 3px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="progress"] span {
+  display: block;
+  width: 38%;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(165, 140, 242, 0), var(--vxs-running), rgba(165, 140, 242, 0));
+  animation: vxs-simulator-slide 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Menus (portals). The board's rows here keep the check in front, and Manage lines up with the names. */
+html[data-shell="signature"] [data-vxs-simulator-menu] [data-vxs="menu-heading"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-simulator-menu] [data-row="manage"] {
+  padding-left: 32px;
+}
+
+html[data-shell="signature"] [data-vxs-simulator-erase] {
+  margin: 0;
+  color: var(--vxs-text-2);
+}
+
+/* The bar: who has the device */
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="bar"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 4px 0 10px;
+  background: var(--vxs-raised);
+  box-shadow:
+    inset 0 1px 0 var(--vxs-control-line),
+    inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="bar"][data-kind="driving"] {
+  box-shadow:
+    inset 0 1px 0 var(--vxs-drive-line),
+    inset 0 -1px 0 var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="bar"] [data-slot="glyph"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="bar"][data-kind="driving"] [data-slot="glyph"] {
+  color: var(--vxs-running);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="bar"][data-kind="waiting"] [data-slot="glyph"] {
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="bar"] [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="bar"] [data-slot="step"] {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="bar"] [data-component="vxs-button"][data-slot="give"] {
+  padding: 0 10px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="stop"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-icon);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="stop"]:hover {
+  background: var(--vxs-row-hover);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="stop"] span {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+/* Stage */
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="stage"] {
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  padding-top: 24px;
+  box-sizing: border-box;
+  overflow: auto;
+  background: var(--vxs-terminal);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="message"] {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 28px;
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="message"] [data-slot="title"],
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="off"] [data-slot="title"] {
+  font: 500 13px/18px var(--vxs-font-ui);
+  color: #ecebef;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="message"] [data-slot="sub"] {
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: #95929c;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="message"] [data-component="vxs-button"] {
+  margin-top: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="device"] {
+  flex: none;
+  position: relative;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="frame"] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="bezel"] {
+  position: absolute;
+  inset: 0;
+  border-radius: 27px;
+  background: #0b0a0e;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.1),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-round] [data-slot="bezel"] {
+  border-radius: 49px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-off] [data-slot="bezel"] {
+  opacity: 0.4;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="glow"] {
+  position: absolute;
+  inset: 0;
+  border-radius: 27px;
+  box-shadow:
+    0 0 0 2px rgba(184, 146, 255, 0.9),
+    0 0 14px rgba(139, 92, 246, 0.55),
+    0 0 40px rgba(102, 51, 204, 0.28);
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-round] [data-slot="glow"] {
+  border-radius: 49px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"][data-view="driving"] [data-slot="glow"] {
+  animation: vxs-simulator-glow 2.8s ease-in-out infinite;
+}
+
+/* Kept, but quiet, while the person has it. */
+html[data-shell="signature"] [data-vxs-screen="simulator"][data-view="control"] [data-slot="glow"] {
+  opacity: 0.38;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="screen"] {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  overflow: hidden;
+  border-radius: 18px;
+  background: #08070a;
+  touch-action: none;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-round] [data-slot="screen"] {
+  border-radius: 40px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="screen"][data-live] {
+  background: #161519;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="screen"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: 2px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="picture"] {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="island"] {
+  position: absolute;
+  z-index: 8;
+  top: 10px;
+  left: calc(50% - 44px);
+  width: 88px;
+  height: 26px;
+  border-radius: 13px;
+  background: #000000;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="island"][data-landscape] {
+  top: calc(50% - 44px);
+  left: 10px;
+  width: 26px;
+  height: 88px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="touch"] {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="point"] {
+  position: absolute;
+  top: -11px;
+  left: -11px;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border: 1.5px solid #a58cf2;
+  border-radius: 50%;
+  background: rgba(165, 140, 242, 0.3);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="ripple"] {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  box-sizing: border-box;
+  border: 1.5px solid #a58cf2;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  animation: vxs-simulator-ripple 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="tag"] {
+  position: absolute;
+  top: 16px;
+  left: 14px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #7c5ce6;
+  font: 600 10px/12px var(--vxs-font-ui);
+  color: #ffffff;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="off"] {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="caption"] {
+  flex: none;
+  max-width: 100%;
+  margin-top: 12px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--vxs-text-3);
+}
+
+/* Logs */
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="logs"] {
+  flex: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 28px;
+  max-height: 60%;
+  box-sizing: border-box;
+  border-top: 1px solid var(--vxs-hairline);
+  background: var(--vxs-main);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="resize"] {
+  position: absolute;
+  z-index: 2;
+  top: -4px;
+  right: 0;
+  left: 0;
+  height: 6px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="resize"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="toggle"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 27px;
+  box-sizing: border-box;
+  padding: 0 8px 0 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  transition: background-color var(--vxs-dur-hover-out) var(--vxs-ease-exit);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="toggle"]:hover {
+  background: var(--vxs-row-hover);
+  transition-duration: var(--vxs-dur-hover-in);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="arrow"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--vxs-text-3);
+  transition: transform 140ms var(--vxs-ease);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="logs"][data-open] [data-slot="arrow"] {
+  transform: rotate(180deg);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="name"] {
+  flex: none;
+  font: 600 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="count"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 400 11px/14px var(--vxs-font-ui);
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="count"] svg {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="toggle"] [data-slot="space"] {
+  min-width: 12px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="latest"] {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 11px/14px var(--vxs-font-mono);
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="filters"] {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 8px 0 12px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-component="vxs-segmented"] {
+  height: 22px;
+  border-radius: 7px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-component="vxs-segmented"] [data-slot="thumb"],
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-component="vxs-segmented"] [data-slot="item"] {
+  height: 18px;
+  border-radius: 5px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-component="vxs-segmented"] [data-slot="item"] {
+  font: 400 11px/14px var(--vxs-font-ui);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="filter"] {
+  flex: 0 1 180px;
+  min-width: 60px;
+  height: 24px;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+  outline: none;
+  background: var(--vxs-row-hover);
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="filter"]::placeholder {
+  color: var(--vxs-text-3);
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="filter"]:focus {
+  border-color: rgba(182, 159, 247, 0.45);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-component="vxs-button"][data-slot="send-errors"]:disabled {
+  opacity: 1;
+  color: var(--vxs-text-disabled);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="lines"] {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 0 6px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="lines"]:focus-visible {
+  outline: 2px solid var(--vxs-focus);
+  outline-offset: -2px;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="line"] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  box-sizing: border-box;
+  padding: 2px 12px;
+  font: 400 11px/16px var(--vxs-font-mono);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="line"]:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="time"] {
+  flex: none;
+  width: 56px;
+  font-size: 10px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="level"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 10px;
+  height: 10px;
+  color: var(--vxs-needs);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="level"][data-level="error"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="level-name"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="source"] {
+  flex: none;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="line"] [data-slot="text"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="line"] [data-component="vxs-button"] {
+  padding: 0 6px;
+  border-radius: 5px;
+  opacity: 0;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="line"]:hover [data-component="vxs-button"],
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="line"]:focus-within [data-component="vxs-button"] {
+  opacity: 1;
+}
+
+html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="none"] {
+  padding: 10px 12px;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-text-3);
+}
+
+/* A narrow pane keeps every button and drops words: the app's name first, then the device's. */
+@container vxs-simulator (max-width: 460px) {
+  html[data-shell="signature"] [data-vxs-screen="simulator"] [data-chip="app"] {
+    display: none;
+  }
+}
+
+@container vxs-simulator (max-width: 380px) {
+  html[data-shell="signature"] [data-vxs-screen="simulator"] [data-chip="device"] [data-slot="label"] {
+    display: none;
+  }
+
+  html[data-shell="signature"] [data-vxs-screen="simulator"][data-view="failed"] [data-slot="failed"] span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] [data-vxs-screen="simulator"][data-view="driving"] [data-slot="glow"] {
+    animation: none;
+    opacity: 0.9;
+  }
+
+  html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="ripple"] {
+    display: none;
+  }
+
+  html[data-shell="signature"] [data-vxs-screen="simulator"] [data-part="progress"] span {
+    animation: none;
+  }
+
+  html[data-shell="signature"] [data-vxs-screen="simulator"] [data-slot="arrow"] {
+    transition: none;
+  }
+}
+
+html[data-shell="signature"] :is([data-vxs-screen="simulator"], [data-vxs-simulator-glyph]) [data-slot="orbit"] {
+  transform-origin: 6px 6px;
+  animation: vxs-orbit 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-shell="signature"] :is([data-vxs-screen="simulator"], [data-vxs-simulator-glyph]) [data-slot="orbit"] {
+    animation: none;
+  }
+}
+
+html[data-shell="signature"][data-vector-animation-speed="off"]
+  :is([data-vxs-screen="simulator"], [data-vxs-simulator-glyph])
+  :is([data-slot="orbit"], [data-slot="glow"], [data-slot="ripple"], [data-part="progress"] span) {
+  animation: none;
+}
+
+/* The pane's glyph: the phone, or the orbit on its chip in the strip while Vector uses the simulator. */
+html[data-shell="signature"] [data-vxs-simulator-glyph] {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+}
+
+html[data-shell="signature"] [data-vxs-simulator-glyph] [data-slot="using"],
+html[data-shell="signature"] [data-vxs-part="panel-strip"] [data-vxs-simulator-glyph][data-using] > svg {
+  display: none;
+}
+
+html[data-shell="signature"] [data-vxs-part="panel-strip"] [data-vxs-simulator-glyph][data-using] [data-slot="using"] {
+  display: grid;
+  color: var(--vxs-running);
+}

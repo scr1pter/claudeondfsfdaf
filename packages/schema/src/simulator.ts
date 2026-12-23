@@ -30,11 +30,11 @@ export const Target = Schema.Struct({
 export type Target = typeof Target.Type
 
 export const LogLine = Schema.Struct({
-  /** Rises by one per device; a line never changes once it is sent. */
+  /** Rises by one per device and starts again with a build; a line never changes once it is sent. */
   seq: NonNegativeInt,
   at: Schema.Finite,
   level: Schema.Literals(["info", "warn", "error"]),
-  /** The app, or "Xcode" for a line of a build. */
+  /** The app's name, or "build" for a line of a build. */
   source: Schema.String,
   text: Schema.String,
 })
@@ -101,6 +101,10 @@ export const Snapshot = Schema.Struct({
       step: optional(LeaseStep),
     }),
   ),
+  /**
+   * `none`: this version cannot touch the screen, so the pane hides Rotate and Home and takes no input. A device that is
+   * off keeps the value it will have once it is on.
+   */
   touch: Schema.Literals(["none", "preparing", "ready", "failed"]),
   orientation: Orientation,
   appearance: Appearance,

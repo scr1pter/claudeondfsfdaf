@@ -29,18 +29,19 @@ export function SignatureWorkLine(props: { children: JSX.Element }) {
   )
 }
 
-/** The dock that asks before a command runs: what and where, the command itself, then Deny, Allow always, Allow once. */
-export function SignatureCommandDock(props: {
-  request: PermissionRequest
-  /** The project the command would run in. */
-  project: string
+type Decide = (response: "once" | "always" | "reject") => void
+
+/** The frame of a permission dock: its title, what is asked, then Deny, Allow always and Allow once. */
+function PermissionDock(props: {
   responding: boolean
-  /** Allow always is offered: the rule in `request.always` can be saved. */
+  /** Allow always is offered. */
   always: boolean
-  onDecide: (response: "once" | "always" | "reject") => void
+  /** What Allow always would save. */
+  alwaysTitle: string
+  onDecide: Decide
+  children: JSX.Element
 }) {
   const language = useLanguage()
-  const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
   let root: HTMLElement | undefined
   const editor = () =>
     root
@@ -58,7 +59,7 @@ export function SignatureCommandDock(props: {
   // Answered, the dock goes and the focus with it (a pressed button that turns disabled drops it at once): the editor
   // under the dock takes the focus back.
   let held = false
-  const decide = (response: "once" | "always" | "reject") => {
+  const decide: Decide = (response) => {
     held = !!root?.contains(document.activeElement)
     props.onDecide(response)
   }
@@ -76,12 +77,7 @@ export function SignatureCommandDock(props: {
         <VxsIcon name="warning" size={16} />
         <span data-slot="title">{language.t("notification.permission.title")}</span>
       </div>
-      <p data-slot="hint">
-        {hint()[0]}
-        <span data-slot="project">{props.project}</span>
-        {hint()[1]}
-      </p>
-      <For each={props.request.patterns}>{(command) => <div data-slot="command">{command}</div>}</For>
+      {props.children}
       <div data-slot="actions">
         <VxsButton kind="ghost" disabled={props.responding} onClick={() => decide("reject")}>
           {language.t("ui.permission.deny")}
@@ -90,7 +86,7 @@ export function SignatureCommandDock(props: {
           <VxsButton
             kind="secondary"
             disabled={props.responding}
-            title={language.t("vxs.composer.permission.always", { rule: props.request.always.join(", ") })}
+            title={props.alwaysTitle}
             onClick={() => decide("always")}
           >
             {language.t("ui.permission.allowAlways")}
@@ -101,6 +97,67 @@ export function SignatureCommandDock(props: {
         </VxsButton>
       </div>
     </section>
+  )
+}
+
+/** The dock that asks before a command runs: what and where, then the command itself. */
+export function SignatureCommandDock(props: {
+  request: PermissionRequest
+  /** The project the command would run in. */
+  project: string
+  responding: boolean
+  /** Allow always is offered: the rule in `request.always` can be saved. */
+  always: boolean
+  /** What else to know before saying yes, under the command. */
+  note?: string
+  onDecide: Decide
+}) {
+  const language = useLanguage()
+  const hint = () => language.t("vxs.composer.permission.command", { project: NAME }).split(NAME)
+  return (
+    <PermissionDock
+      responding={props.responding}
+      always={props.always}
+      alwaysTitle={language.t("vxs.composer.permission.always", { rule: props.request.always.join(", ") })}
+      onDecide={props.onDecide}
+    >
+      <p data-slot="hint">
+        {hint()[0]}
+        <span data-slot="project">{props.project}</span>
+        {hint()[1]}
+      </p>
+      <For each={props.request.patterns}>{(command) => <div data-slot="command">{command}</div>}</For>
+      <Show when={props.note}>{(note) => <p data-slot="note">{note()}</p>}</Show>
+    </PermissionDock>
+  )
+}
+
+/** The dock that asks before the agent uses the iOS Simulator. */
+export function SignatureSimulatorDock(props: {
+  /** This version can touch the simulator's screen; without it the dock does not say so. */
+  touch: boolean
+  responding: boolean
+  always: boolean
+  onDecide: Decide
+}) {
+  const language = useLanguage()
+  const use = () => language.t("vxs.simulator.chat.ask", { name: NAME }).split(NAME)
+  return (
+    <PermissionDock
+      responding={props.responding}
+      always={props.always}
+      alwaysTitle={language.t("vxs.simulator.chat.ask.always")}
+      onDecide={props.onDecide}
+    >
+      <p data-slot="what">
+        {use()[0]}
+        <strong>{language.t("vxs.simulator.title")}</strong>
+        {use()[1]}
+      </p>
+      <p data-slot="hint">
+        {language.t(props.touch ? "vxs.simulator.chat.ask.hint" : "vxs.simulator.chat.ask.hintLook")}
+      </p>
+    </PermissionDock>
   )
 }
 
