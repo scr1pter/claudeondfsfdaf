@@ -192,6 +192,27 @@ test("Escape closes the form and gives the message box its focus back", async ({
   await expect(composer(page)).toBeFocused()
 })
 
+test("a list that cannot be read says so, tries again and leaves the app alone", async ({ page }) => {
+  await open(page, { saved: "error" })
+  const answers: (() => void)[] = []
+  await page.route(/\/workflow\/saved/, async (route) => {
+    await new Promise<void>((resolve) => answers.push(resolve))
+    await route.fallback()
+  })
+  await slash(page, "/workflow")
+  await expect(workflow(page).getByRole("status")).toHaveText("Loading saved workflows…")
+  await expect.poll(() => answers.length).toBe(1)
+  answers[0]!()
+  await expect(workflow(page).getByRole("alert")).toHaveText("Cannot list saved workflows: the folder is not readable.")
+  await workflow(page).getByRole("button", { name: "Try again" }).click()
+  await expect.poll(() => answers.length).toBe(2)
+  answers[1]!()
+  await expect(workflow(page).getByRole("alert")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(workflow(page)).toHaveCount(0)
+  await expect(composer(page)).toBeVisible()
+})
+
 test("race: models come from the picker, and only a previewed race can run", async ({ page }) => {
   const requests = await open(page)
   await openRace(page)

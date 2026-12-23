@@ -260,6 +260,7 @@ html[data-shell="signature"] [data-vxs="toast-region"]:has([data-vxs-workflow-st
 }
 html[data-shell="signature"] [data-vxs-workflow-started] {
   width: 440px;
+  max-width: calc(100vw - var(--vxs-toast-left, 0px) - 32px);
   padding: 10px 10px 10px 14px;
   text-rendering: auto;
 }
@@ -283,4 +284,13 @@ html[data-shell="signature"] [data-vxs-workflow-started] [data-part="description
 html[data-shell="signature"] [data-vxs-workflow-started] [data-vxs="toast-action"] {
   flex: none;
   border-radius: 7px;
+}
+/* Beside an open sidebar a narrow window has no room left for it: it takes the whole width. */
+@media (max-width: 800px) {
+  html[data-shell="signature"] [data-vxs="toast-region"]:has([data-vxs-workflow-started]) {
+    left: 0;
+  }
+  html[data-shell="signature"] [data-vxs-workflow-started] {
+    max-width: calc(100vw - 32px);
+  }
 }
