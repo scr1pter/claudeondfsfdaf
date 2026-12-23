@@ -67,13 +67,16 @@ const saved: WorkflowSaved[] = [
 const LONG = "Reproduce every packaging failure on macOS, Windows and Linux and write down what each one needs"
 const lists = {
   empty: [],
-  many: Array.from({ length: 24 }, (_, index): WorkflowSaved => ({
-    name: `sweep-${index + 1}`,
-    title: `Sweep ${String(index + 1).padStart(2, "0")}`,
-    description: "Checks one folder and drafts what it finds.",
-    source: "user",
-    inputs: [],
-  })),
+  many: Array.from(
+    { length: 24 },
+    (_, index): WorkflowSaved => ({
+      name: `sweep-${index + 1}`,
+      title: `Sweep ${String(index + 1).padStart(2, "0")}`,
+      description: "Checks one folder and drafts what it finds.",
+      source: "user",
+      inputs: [],
+    }),
+  ),
   long: [
     {
       name: "a-very-long-workflow-name-that-fills-the-whole-row-of-the-dialog",
@@ -122,8 +125,20 @@ const enginePlan = (version: string): Plan => {
     tokens: 2_000_000,
     usd: 5,
     stages: [
-      { ...bump!, model: `${CODIUM}/claude-sonnet-5-5`, effort: "default", writes: "in this checkout, one at a time", asks: [] },
-      { ...dryRun!, model: `${CODIUM}/gpt-6-1-sol-high`, effort: "high", writes: "each in its own worktree", asks: ["bash"] },
+      {
+        ...bump!,
+        model: `${CODIUM}/claude-sonnet-5-5`,
+        effort: "default",
+        writes: "in this checkout, one at a time",
+        asks: [],
+      },
+      {
+        ...dryRun!,
+        model: `${CODIUM}/gpt-6-1-sol-high`,
+        effort: "high",
+        writes: "each in its own worktree",
+        asks: ["bash"],
+      },
       {
         ...notes!,
         agent: "explore",
@@ -150,7 +165,9 @@ function validate(options: Options, body: { name?: string; spec?: string; inputs
   if (options.check === "invalid")
     return {
       ok: false,
-      issues: [{ path: "/stages/1/agent", message: 'Agent "release" is unavailable. Permitted agents: general, explore.' }],
+      issues: [
+        { path: "/stages/1/agent", message: 'Agent "release" is unavailable. Permitted agents: general, explore.' },
+      ],
       warnings: [],
     }
   if (body.spec) {
@@ -190,15 +207,23 @@ export default function scenario(options: Options = {}): Scenario & { workflowRe
       provider: {
         ...provider,
         all: [
-          { ...codium!, models: { ...codium!.models, ...Object.fromEntries(RACE_MODELS.map((model) => [model.id, { ...like, ...model }])) } },
+          {
+            ...codium!,
+            models: {
+              ...codium!.models,
+              ...Object.fromEntries(RACE_MODELS.map((model) => [model.id, { ...like, ...model }])),
+            },
+          },
         ],
       },
       capabilities: { backgroundSubagents: true, workflows: true },
       workflow: (request) => {
         const body = (request.body ?? {}) as { name?: string; spec?: string; inputs?: Record<string, unknown> }
-        if (request.method !== "GET") workflowRequests.push({ action: request.action, sessionID: request.sessionID, body })
+        if (request.method !== "GET")
+          workflowRequests.push({ action: request.action, sessionID: request.sessionID, body })
         if (request.action === "saved") {
-          if (options.saved === "error") return failure(500, "other", "Cannot list saved workflows: the folder is not readable.")
+          if (options.saved === "error")
+            return failure(500, "other", "Cannot list saved workflows: the folder is not readable.")
           return { workflows: options.saved ? lists[options.saved] : saved }
         }
         if (request.action === "validate") return validate(options, body)

@@ -26,6 +26,12 @@ export type SavedWorkflowProps = {
   compose: (text: string) => void
 }
 
+/**
+ * The dialog these requests were made from. With it, an answer that comes after the person closed the dialog leaves
+ * the next dialog and the message box alone. Today's dialogs pass none: they close whichever dialog is on top.
+ */
+export type OwnPanel = { isOpen: () => boolean; close: () => void }
+
 export function createSavedWorkflow(
   props: SavedWorkflowProps,
   tell: {
@@ -33,8 +39,10 @@ export function createSavedWorkflow(
     /** The session works, so the request went to the composer. */
     composed: () => void
   },
+  panel?: OwnPanel,
 ) {
   const dialog = useDialog()
+  const close = () => (panel ?? dialog).close()
   const [list, { refetch }] = createResource(async () => savedEntries(await savedRequest(props.client)))
   const [picked, setPicked] = createSignal<string | undefined>(props.name)
   // Throws while the list has failed: a view reads it only once `list.error` is ruled out.
@@ -92,8 +100,9 @@ export function createSavedWorkflow(
   }
 
   const compose = (name: string, values: Record<string, unknown>) => {
+    if (panel && !panel.isOpen()) return
     props.compose(busyMessage(name, values))
-    dialog.close()
+    close()
     tell.composed()
   }
 
@@ -109,9 +118,10 @@ export function createSavedWorkflow(
       name: item.name,
       inputs: parsed.inputs,
     })
-    setState("starting", false)
+    // A panel that closes on this answer stays at "Starting…" while it fades out.
+    if (!panel || !(result.ok || result.kind === "busy")) setState("starting", false)
     if (result.ok) {
-      dialog.close()
+      close()
       tell.started(result.title)
       return
     }

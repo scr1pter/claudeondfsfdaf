@@ -59,9 +59,9 @@ describe("the plan", () => {
     expect(ceilings({ ...plan, tokens: 2_000_000, usd: 5 }, t)).toBe(
       "Up to 4 agents, 2 at once · 1,600 steps, 40 per agent · 30 minutes · 2,000,000 tokens · $5.00 for this run",
     )
-    expect(ceilings({ ...plan, maxAgents: 1, concurrency: 1, steps: 1, perAgentSteps: 1, minutes: 1, tokens: 1 }, t)).toBe(
-      "Up to 1 agent, 1 at once · 1 step · 1 minute · 1 token",
-    )
+    expect(
+      ceilings({ ...plan, maxAgents: 1, concurrency: 1, steps: 1, perAgentSteps: 1, minutes: 1, tokens: 1 }, t),
+    ).toBe("Up to 1 agent, 1 at once · 1 step · 1 minute · 1 token")
   })
 
   test("says how many agents a stage starts", () => {

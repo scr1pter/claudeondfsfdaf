@@ -1,5 +1,7 @@
 // The Workflows board's words. U26B: the saved-workflow dialog and the Race dialog (screens/workflows/dialogs).
 export const workflows = {
+  "vxs.workflows.close.title": "Close  esc",
+  "vxs.workflows.saved.close": "Close saved workflows",
   "vxs.workflows.saved.title": "Run a saved workflow",
   "vxs.workflows.saved.description":
     "A workflow runs many subagents in stages. Check its plan and ceilings, then run it.",
@@ -49,6 +51,7 @@ export const workflows = {
   "vxs.workflows.plan.verify.other": "checked by {{agent}}, up to {{count}} rounds",
   "vxs.workflows.plan.asks": "asks: {{tools}}",
 
+  "vxs.workflows.race.close": "Close Race models",
   "vxs.workflows.race.title": "Race models",
   "vxs.workflows.race.description":
     "Two labs implement the same request in separate worktrees. A third lab compares their reports. Review each lane’s changes in Tasks before merging.",

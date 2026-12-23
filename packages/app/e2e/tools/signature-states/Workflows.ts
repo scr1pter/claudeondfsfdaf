@@ -42,6 +42,8 @@ const states: BoardStates = {
           { do: "type", selector: `${WORKFLOW} input`, text: "2.0.1" },
           { do: "click", selector: `${WORKFLOW} button[type="submit"]` },
           { do: "wait", selector: `${WORKFLOW} [data-component="workflow-plan"]` },
+          // Run waits a moment after the plan has come.
+          { do: "wait", selector: `${WORKFLOW} button[type="submit"]:enabled` },
           settle(WORKFLOW),
         ],
       },
