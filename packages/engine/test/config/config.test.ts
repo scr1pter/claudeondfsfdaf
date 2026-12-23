@@ -3705,6 +3705,19 @@ it.instance("Vector config files do not import unrelated files", () =>
   }),
 )
 
+// Root reads every file, and Windows has no mode bits to take away.
+const unreadable = process.platform === "win32" || process.getuid?.() === 0 ? it.instance.skip : it.instance
+unreadable("a project whose vector.json cannot be read does not open without its permission rules", () =>
+  Effect.gen(function* () {
+    const test = yield* TestInstance
+    yield* writeConfigEffect(test.directory, { permission: { bash: "deny" } }, "vector.json")
+    yield* trustWorkspaceEffect(test.directory)
+    yield* Effect.promise(() => fs.chmod(path.join(test.directory, "vector.json"), 0o000))
+    const exit = yield* Config.use.get().pipe(Effect.exit)
+    expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "opened").toContain("PermissionDenied")
+  }),
+)
+
 it.instance(".vector configuration does not import unrelated directories", () =>
   Effect.gen(function* () {
     const test = yield* TestInstance

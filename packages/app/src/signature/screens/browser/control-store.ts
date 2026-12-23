@@ -28,6 +28,9 @@ export type BrowserAct =
   | { do: "drop"; dx: number; dy: number }
   | { do: "film"; index: number }
   | { do: "review" }
+  /** Asked again until it is answered with `linked`. After `until` the asker has opened it elsewhere. */
+  | { do: "link"; id: string; url: string; until: number }
+  | { do: "linked"; id: string }
 
 type Start = { at: number; open: boolean }
 type Snapshot = {
@@ -55,7 +58,9 @@ const actors = new Set<(key: string, act: BrowserAct) => void>()
 
 /** The copy of the app this is: undefined in a main window. */
 export const surface = () =>
-  typeof document === "undefined" ? undefined : (document.documentElement.dataset.vxsSurface as "browser" | "chat" | undefined)
+  typeof document === "undefined"
+    ? undefined
+    : (document.documentElement.dataset.vxsSurface as "browser" | "chat" | undefined)
 
 const shared = (control: Control): Shared => ({
   takenOver: control.takenOver,

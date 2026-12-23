@@ -342,11 +342,14 @@ test("Browser: the profile rows ask before clearing, and links open where chosen
   // open in the desktop app, goes to the default browser.
   expect(await clickTranscriptLink(page, false)).toEqual([])
   expect(await clickTranscriptLink(page, false, "web-results-link")).toEqual(["default browser"])
-  expect(await clickTranscriptLink(page, true)).toEqual(["https://docs.example.com/page"])
+  // Ctrl picks Vector for one click, so the click is taken. Settings covers the session here and there is no side panel
+  // to show the page in, so it opens elsewhere and never behind the user's back (browser.spec.ts has it with a panel).
+  expect(await clickTranscriptLink(page, true)).toEqual(["default browser"])
   await mousePick(page, "Open external links in", "Vector")
   await app.reload()
   await expect(select(page, "Open external links in")).toContainText("Vector")
-  expect(await clickTranscriptLink(page, false)).toEqual(["https://docs.example.com/page"])
+  // Now a plain click is taken too, which was left alone above.
+  expect(await clickTranscriptLink(page, false)).toEqual(["default browser"])
   await keyboardPick(page, "Open external links in", "Your default browser")
 
   const check = toggle(page, "Check changes in the browser after each edit")

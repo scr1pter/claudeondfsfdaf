@@ -21,6 +21,9 @@ export type AccountOptions = {
   stuck?: boolean
   /** Also the bug reports this computer sent. */
   reports?: boolean
+  /** Fields over the Codium status, and over its plan: a page's own case (Usage's "Today", its history). */
+  codiumStatus?: Record<string, unknown>
+  codiumPlan?: Record<string, unknown>
 }
 
 type Options = Parameters<typeof settingsScenario>[0] & AccountOptions
@@ -56,6 +59,7 @@ export default function scenario(options: Options = {}): Scenario {
   const inner = settingsScenario(options)
   const kind = options.codium ?? "plan"
   const who = options.who ?? "signed-in"
+  const status = { ...codiumStatus(kind), ...options.codiumStatus }
   return {
     ...inner,
     setup: async (page, baseURL) => {
@@ -142,7 +146,7 @@ export default function scenario(options: Options = {}): Scenario {
           stuck: options.stuck,
           email: options.email,
           billing: options.billing ?? "website",
-          status: codiumStatus(kind),
+          status: "plan" in status ? { ...status, plan: { ...(status.plan as object), ...options.codiumPlan } } : status,
           offers: {
             enabled: kind !== "soon",
             plans: PLANS.map((plan) => ({ id: plan.id, name: plan.name, price: plan.price, available: kind !== "soon" })),

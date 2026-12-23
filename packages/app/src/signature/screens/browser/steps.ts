@@ -147,6 +147,24 @@ function whereOf(part: ToolPart) {
   return shortAddress(field(part.state.input, "url"))
 }
 
+const shotOf = (part: ToolPart) =>
+  part.state.status === "completed"
+    ? part.state.attachments?.find((file) => file.mime.startsWith("image/") && file.url.startsWith("data:"))?.url
+    : undefined
+
+/** One call by itself, for its row in the chat. `before` are the browser calls ahead of it, which name its elements. */
+export function browserCall(part: ToolPart, before: readonly ToolPart[]) {
+  const target = targetOf(part, before)
+  const where = whereOf(part)
+  return {
+    verb: undone(part) ? undefined : PAST[actionOf(part)],
+    target,
+    where: where === target ? "" : where,
+    shot: shotOf(part),
+    output: part.state.status === "completed" ? part.state.output : "",
+  }
+}
+
 /** The drawer's rows. `asking` is the call that waits for the user's answer: it has not happened. */
 export function browserSteps(turn: BrowserTurn, asking?: string): BrowserStep[] {
   return turn.tools
@@ -165,10 +183,7 @@ export function browserSteps(turn: BrowserTurn, asking?: string): BrowserStep[] 
           target: targetOf(part, all.slice(0, index)),
           running,
           at: Math.max(0, end - turn.start),
-          shot:
-            part.state.status === "completed"
-              ? part.state.attachments?.find((file) => file.mime.startsWith("image/") && file.url.startsWith("data:"))?.url
-              : undefined,
+          shot: shotOf(part),
           where: whereOf(part) || all.slice(0, index).map(whereOf).findLast(Boolean) || "",
         },
       ]
