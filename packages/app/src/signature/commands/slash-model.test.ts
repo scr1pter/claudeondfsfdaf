@@ -36,14 +36,13 @@ describe("slashRows", () => {
   test("lists the board's rows in its groups and order", () => {
     const list = rows()
     expect(triggers(list.filter((row) => row.group === "computer"))).toEqual([
-      "computer",
+      "computeragent",
       "cloud",
       "browser",
-      "simulator",
     ])
     expect(triggers(list.filter((row) => row.group === "plan"))).toEqual(["plan", "vectorscope", "review", "workflow"])
     expect(triggers(list.filter((row) => row.group === "yours"))).toEqual([])
-    expect(triggers(list).slice(8)).toEqual([
+    expect(triggers(list).slice(7)).toEqual([
       ...["compact", "fork", "share", "undo", "redo", "new", "context", "terminal"],
       ...["mcp", "plugins", "codespace", "open", "model", "init"],
     ])
@@ -57,11 +56,10 @@ describe("slashRows", () => {
   test("leaves out a row whose command is not registered or whose engine command is not listed", () => {
     const list = triggers(
       rows({
-        options: appOptions.filter((item) => item.id !== "panels.open.simulator" && item.id !== "vxs.cloud"),
+        options: appOptions.filter((item) => item.id !== "vxs.cloud"),
         engine: engine.filter((item) => item.name !== "vectorscope"),
       }),
     )
-    expect(list).not.toContain("simulator")
     expect(list).not.toContain("cloud")
     expect(list).not.toContain("vectorscope")
     expect(list).toContain("browser")
@@ -108,7 +106,7 @@ describe("slashRows", () => {
         option("other.compact", "compact"),
       ],
     })
-    expect(triggers(list).at(-1)).toBe("something")
+    expect(triggers(list.filter((row) => row.group === "session")).at(-1)).toBe("something")
     expect(list.filter((row) => row.trigger === "something")).toHaveLength(1)
     expect(list.filter((row) => row.trigger === "compact")).toHaveLength(1)
     expect(triggers(list)).not.toContain("agent")
@@ -116,9 +114,13 @@ describe("slashRows", () => {
   })
 
   test("a note stands on its row and can block it", () => {
-    const row = rows({ notes: { computer: { text: "Off — set it up", blocked: false } } })[0]
+    const row = rows({ notes: { computeragent: { text: "Off — set it up", blocked: false } } })[0]
     expect([row.note, row.blocked]).toEqual(["Off — set it up", false])
   })
+})
+
+test("the iOS Simulator and On-call wait for after the release", () => {
+  expect(JSON.stringify(slashCatalogue)).not.toMatch(/simulator|on-?call/i)
 })
 
 describe("the engine's own descriptions", () => {
@@ -139,9 +141,9 @@ describe("rankSlash", () => {
 
   test("/co puts the names that start with it first, then the words that do, group by group", () => {
     const list = rankSlash(rows(), "co")
-    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["computer", "cloud", "browser"])
+    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["computeragent", "cloud", "browser"])
     expect(triggers(list.filter((row) => row.group === "session")).slice(0, 3)).toEqual(["compact", "context", "codespace"])
-    expect(list[0].trigger).toBe("computer")
+    expect(list[0].trigger).toBe("computeragent")
   })
 
   test("the first row is what was typed in full, not a row whose words say it", () => {
@@ -157,11 +159,51 @@ describe("rankSlash", () => {
   })
 
   test("the computer row answers to the words people use for it", () => {
-    expect(triggers(rankSlash(rows(), "mouse"))).toEqual(["computer"])
+    expect(triggers(rankSlash(rows(), "mouse"))).toEqual(["computeragent"])
   })
 
   test("nothing matches", () => {
     expect(rankSlash(rows(), "zzzz")).toEqual([])
+  })
+})
+
+describe("More commands", () => {
+  const extra: CommandOption[] = [
+    { id: "theme.cycle", title: "Next theme", category: "Appearance" },
+    { id: "copy.link", title: "Copy session link", description: "Put its address on the clipboard" },
+  ]
+  const list = rows({
+    options: [
+      ...appOptions,
+      ...extra,
+      { id: "secret", title: "Hidden theme", hidden: true },
+      { id: "suggested.theme.cycle", title: "Next theme" },
+      { id: "theme.again", title: "Next theme" },
+      { id: "vxs.vectorscope", title: "Review with Vectorscope" },
+    ],
+  })
+
+  test("nothing typed shows the catalogue alone", () => {
+    expect(rankSlash(list, "")).toEqual(rows())
+  })
+
+  test("typing finds every other command by its title, description or category, once", () => {
+    const found = (query: string) => rankSlash(list, query).filter((row) => row.group === "more")
+    expect(found("theme").map((row) => row.id)).toEqual(["theme.cycle"])
+    expect(found("appear").map((row) => row.id)).toEqual(["theme.cycle"])
+    expect(found("clipboard").map((row) => row.id)).toEqual(["copy.link"])
+    // /vectorscope is that command already.
+    expect(found("vectorscope")).toEqual([])
+  })
+
+  test("they come after the catalogue's rows, even with a closer match", () => {
+    const groups = rankSlash(list, "co").map((row) => row.group)
+    expect(groups.at(-1)).toBe("more")
+    expect(groups.indexOf("more")).toBe(groups.length - 1)
+  })
+
+  test("their titles are never read as a typed command", () => {
+    expect(slashSend({ text: "/theme", mode: "normal", rows: list, entries: slashCatalogue })).toEqual({ kind: "pass" })
   })
 })
 
@@ -178,9 +220,10 @@ describe("slashSend", () => {
   test("a prompt command runs with the words after it, on one line or many", () => {
     expect(send("/computer open Xcode and run the tests")).toMatchObject({
       kind: "run",
-      row: { trigger: "computer" },
+      row: { trigger: "computeragent" },
       text: "open Xcode and run the tests",
     })
+    expect(send("/computeragent open Xcode")).toMatchObject({ kind: "run", row: { id: "vxs.computer" }, text: "open Xcode" })
     expect(send("/plan\nadd dark mode\nthen test it")).toMatchObject({ kind: "run", text: "add dark mode\nthen test it" })
     expect(send("/browser")).toMatchObject({ kind: "run", row: { trigger: "browser" }, text: "" })
   })
@@ -197,8 +240,15 @@ describe("slashSend", () => {
   })
 
   test("a command that is not in the menu now sends nothing", () => {
-    const list = rows({ options: appOptions.filter((item) => item.id !== "panels.open.simulator") })
-    expect(send("/simulator", "normal", list)).toEqual({ kind: "stays", trigger: "simulator", why: "absent" })
+    const list = rows({ options: appOptions.filter((item) => item.id !== "vxs.computer") })
+    for (const text of ["/computeragent", "/computer open Notes"])
+      expect(send(text, "normal", list)).toEqual({ kind: "stays", trigger: "computeragent", why: "absent" })
+  })
+
+  test("a user's own /computer keeps its name", () => {
+    const list = rows({ engine: [...engine, { name: "computer", description: "Ours", source: "command" }] })
+    expect(send("/computer x", "normal", list)).toEqual({ kind: "pass" })
+    expect(send("/computeragent x", "normal", list)).toMatchObject({ kind: "run", row: { id: "vxs.computer" } })
   })
 })
 

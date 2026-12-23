@@ -17,6 +17,10 @@ import {
 export type SlashNote = { text: string; blocked: boolean }
 
 export type SlashRow = SlashCommand & {
+  /** Another name that does the same when typed. */
+  alias?: string
+  /** Words that find a row of "More commands", beside its title. */
+  keywords?: string
   group: SlashGroupID
   glyph?: IconName
   badge?: string
@@ -31,7 +35,7 @@ export type SlashRow = SlashCommand & {
 
 type EngineCommand = { name: string; description?: string; source?: "command" | "mcp" | "skill" }
 
-const GROUPS: readonly SlashGroupID[] = ["computer", "plan", "yours", "session"]
+const GROUPS: readonly SlashGroupID[] = ["computer", "plan", "yours", "session", "more"]
 
 /** Vector's own `/init`, `/review` or `/vectorscope`, not a user's command that took the name. */
 export const isVectors = (command: EngineCommand) => ENGINE_DESCRIPTIONS[command.name] === command.description
@@ -54,6 +58,7 @@ export function slashRows(input: {
     const command = listed.get(entry.trigger)
     const shared = {
       trigger: entry.trigger,
+      alias: entry.alias,
       description: entry.words && input.t(entry.words),
       group: entry.group,
       glyph: entry.glyph,
@@ -115,36 +120,76 @@ export function slashRows(input: {
     ]
   })
 
-  const rows = [...own, ...yours, ...others]
+  // Everything else ⌘K lists, by its title: found only by typing (rankSlash), and never a second time.
+  const listedIDs = new Set([
+    ...[...own, ...others].map((row) => row.id),
+    ...input.entries.flatMap((entry) => (entry.twin && claimed.has(entry.trigger) ? [entry.twin] : [])),
+  ])
+  const titles = new Set([...own, ...others].filter((row) => row.type === "builtin").map((row) => row.title))
+  const more = input.options.flatMap((option): SlashRow[] => {
+    if (option.hidden || option.id.startsWith("suggested.") || listedIDs.has(option.id) || titles.has(option.title))
+      return []
+    titles.add(option.title)
+    return [
+      {
+        id: option.id,
+        trigger: "",
+        title: option.title,
+        description: option.description,
+        keywords: option.category,
+        type: "builtin",
+        group: "more",
+        key: option.id,
+        text: "stays",
+      },
+    ]
+  })
+
+  const rows = [...own, ...yours, ...others, ...more]
   return GROUPS.flatMap((group) => rows.filter((row) => row.group === group))
 }
 
+const hasWord = (text: string | undefined, query: string) =>
+  text
+    ?.toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .some((word) => word.startsWith(query)) === true
+
 /** How well a row matches: 0 its name, 1 the start of it, 2 inside it, 3 a word of its description. */
 function match(row: SlashRow, query: string) {
+  if (row.group === "more") {
+    if (row.title.toLowerCase().startsWith(query)) return 1
+    if (hasWord(row.title, query)) return 2
+    return hasWord(row.description, query) || hasWord(row.keywords, query) ? 3 : undefined
+  }
   const trigger = row.trigger.toLowerCase()
   if (trigger === query) return 0
   if (trigger.startsWith(query)) return 1
   if (trigger.includes(query)) return 2
   if (row.id === "vxs.computer" && Hands.MENTION_KEYWORDS.some((word) => word.toLowerCase().startsWith(query))) return 3
-  if (row.description?.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.startsWith(query))) return 3
+  if (hasWord(row.description, query)) return 3
   return undefined
 }
 
 /**
  * The rows for what is typed after "/". Rows stay under their heading, the best match first. The headings keep their
  * order too, except that one with a closer match goes ahead: Enter takes the first row, so "/open" has to be `/open`
- * and not a row above it whose description says "Open".
+ * and not a row above it whose description says "Open". "More commands" always comes last, and only once something is
+ * typed.
  */
 export function rankSlash(rows: readonly SlashRow[], query: string): SlashRow[] {
   const typed = query.trim().toLowerCase()
-  if (!typed) return [...rows]
+  if (!typed) return rows.filter((row) => row.group !== "more")
   const matches = rows.flatMap((row) => {
     const rank = match(row, typed)
     return rank === undefined ? [] : [{ row, rank }]
   })
   return GROUPS.map((group) => matches.filter((item) => item.row.group === group).sort((a, b) => a.rank - b.rank))
     .filter((group) => group.length > 0)
-    .sort((a, b) => a[0].rank - b[0].rank)
+    .sort(
+      (a, b) =>
+        Number(a[0].row.group === "more") - Number(b[0].row.group === "more") || a[0].rank - b[0].rank,
+    )
     .flatMap((group) => group.map((item) => item.row))
 }
 
@@ -166,11 +211,11 @@ export function slashSend(input: {
   if (!typed) return { kind: "pass" }
   const trigger = typed[1]
   const text = typed[2] ?? ""
-  const row = input.rows.find((item) => item.trigger === trigger)
-  if (!row)
-    return input.entries.some((entry) => entry.trigger === trigger)
-      ? { kind: "stays", trigger, why: "absent" }
-      : { kind: "pass" }
+  const row = input.rows.find((item) => item.trigger === trigger) ?? input.rows.find((item) => item.alias === trigger)
+  if (!row) {
+    const entry = input.entries.find((item) => item.trigger === trigger || item.alias === trigger)
+    return entry ? { kind: "stays", trigger: entry.trigger, why: "absent" } : { kind: "pass" }
+  }
   if (row.text === "engine") return { kind: "pass" }
   if (row.text === "stays" && text) return { kind: "stays", trigger, why: "text" }
   return { kind: "run", row, text }

@@ -57,18 +57,25 @@ function signature(key: string, ctrl: boolean, meta: boolean, shift: boolean, al
 /**
  * What a keydown may be bound as: the character it types, then the key itself. Option changes the character on a Mac
  * (⌥⌘2 arrives as "™") and Shift does everywhere ("@"), so with them held a digit, a letter or a bracket is also known
- * by its place on the keyboard. A letter or digit that did arrive is the user's own layout and stands. Only the
- * Signature shell looks at the place, so today's shortcuts do not change.
+ * by its place on the keyboard. A letter or digit that did arrive is the user's own layout and stands. With Option the
+ * digit goes first: a German Mac types "[" with ⌥5, and ⌥⌘5 is still the 5. Only the Signature shell looks at the
+ * place, so today's shortcuts do not change.
  */
 function eventKeys(event: KeyboardEvent) {
   const typed = normalizeKey(event.key)
   if (!(event.altKey || event.shiftKey) || /^[a-z0-9]$/.test(typed) || !readSignatureMirror()) return [typed]
   const digit = event.code?.match(/^Digit(\d)$/)?.[1]
-  if (digit) return [typed, digit]
+  if (digit) return event.altKey ? [digit, typed] : [typed, digit]
   if (event.code === "BracketLeft") return [typed, "["]
   if (event.code === "BracketRight") return [typed, "]"]
   const letter = event.altKey ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined
   return letter ? [typed, letter.toLowerCase()] : [typed]
+}
+
+/** The key to save when a user records a shortcut: the digit, letter or bracket pressed, not what Option made of it. */
+export function recordedKey(event: KeyboardEvent) {
+  const keys = eventKeys(event)
+  return keys.length === 1 ? keys[0] : (keys.find((key) => /^[a-z0-9[\]]$/.test(key)) ?? keys[0])
 }
 
 function signaturesFromEvent(event: KeyboardEvent) {

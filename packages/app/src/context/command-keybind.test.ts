@@ -7,6 +7,7 @@ import {
   keydownCommand,
   matchKeybind,
   parseKeybind,
+  recordedKey,
   type CommandOption,
 } from "./command"
 
@@ -149,6 +150,27 @@ describe("shortcuts by the place of the key, in the Signature shell", () => {
     const bound = (keybind: string): CommandOption => ({ id: keybind, title: keybind, keybind })
     expect(run(bound("ctrl+alt+n"), dvorak)).toBeUndefined()
     expect(run(bound("ctrl+alt+b"), dvorak)).toBeDefined()
+  })
+
+  test("on a German Mac ⌥⌘5 is the 5, though it types a bracket", () => {
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    const five: CommandOption = { id: "five", title: "five", keybind: "meta+alt+5" }
+    const bracket: CommandOption = { id: "bracket", title: "bracket", keybind: "meta+alt+[" }
+    const event = keydown({ key: "[", code: "Digit5", metaKey: true, altKey: true })
+    expect(keydownCommand(event, { palette: new Set(), keymap: commandKeymap([bracket, five]) })).toBe(five)
+    // With nothing on the digit, the bracket it types still works.
+    expect(keydownCommand(event, { palette: new Set(), keymap: commandKeymap([bracket]) })).toBe(bracket)
+  })
+
+  test("a recorded shortcut is saved as the key pressed, so a clash is seen", () => {
+    const at = keydown({ key: "@", code: "Digit2", ctrlKey: true, shiftKey: true })
+    expect(recordedKey(at)).toBe("@")
+    localStorage.setItem(SIGNATURE_MIRROR_KEY, "1")
+    expect(recordedKey(at)).toBe("2")
+    expect(recordedKey(keydown(pressed))).toBe("2")
+    expect(recordedKey(keydown({ key: "[", code: "Digit5", metaKey: true, altKey: true }))).toBe("5")
+    expect(recordedKey(keydown({ key: "?", code: "Slash", shiftKey: true }))).toBe("?")
+    expect(recordedKey(keydown({ key: ",", code: "Comma", metaKey: true }))).toBe("comma")
   })
 
   test("the character comes before the place", () => {

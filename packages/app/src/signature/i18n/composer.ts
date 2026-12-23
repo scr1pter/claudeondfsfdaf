@@ -44,7 +44,6 @@ export const composer = {
   "vxs.composer.dictation.aria": "Dictating, {{time}}",
   "vxs.composer.popover.commands": "Commands",
   "vxs.composer.popover.mentions": "Agents and files",
-  "vxs.composer.popover.noCommands": "No commands",
   "vxs.composer.popover.noResults": "No results",
   "vxs.composer.badge.workflow": "Workflow",
   "vxs.composer.badge.skill": "Skill",

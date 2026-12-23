@@ -1087,7 +1087,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     void mentionLookup.refresh().then(async (readiness) => {
       if (!readiness.ready) return
       const key = await ComputerSendGate.engine(client)
-      if (!computerDisposed) setEngineRefusal({ client, key })
+      const known = engineRefusal()
+      if (computerDisposed || (known?.client === client && known?.key === key)) return
+      setEngineRefusal({ client, key })
     })
   }
   const slashNotes = createMemo((): Record<string, SlashNote | undefined> => {
@@ -1109,7 +1111,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       local?.policy.enabled === true
         ? offInLocal(local).find((item) => item.source.id === "cloud-computer" && ["off", "never"].includes(item.state))
         : undefined
-    return { computer: hands(), cloud: cloud && { text: OFF_STATE[cloud.state], blocked: true } }
+    return { computeragent: hands(), cloud: cloud && { text: OFF_STATE[cloud.state], blocked: true } }
   })
   const appList = createMemo((): AtOption[] => (computer ? computerRows.apps : []))
   const setupComputer = computer
@@ -1291,7 +1293,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   }
 
   /** `started` runs once the job has started or is queued; closing the box, or a refusal, never does. */
-  const openCloud = (text: string, started?: () => void) => {
+  const openCloud = (text: string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
     dialog.show(() => <DialogRunOnCloudComputer computer={cloudComputer} prompt={text} onStarted={started} />)
@@ -1299,15 +1301,19 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
 
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
   const insertHands = (draft: Prompt, send?: () => void) => {
-    const note = slashNotes().computer
+    const note = slashNotes().computeragent
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
     setDraft(draft)
     restoreFocus()
+    const target = prompt.capture()
     const own = prompt.current()
-    void mentionLookup?.refresh().then((readiness) => {
-      if (computerDisposed) return
+    // A send checks the system's permissions too; picking the row never probes them.
+    const check = send ? ComputerSendGate.readiness(computer, { permissions: true }) : mentionLookup?.refresh()
+    void check?.then((readiness) => {
+      // Another session is open now: neither setup nor the message belongs to it.
+      if (computerDisposed || prompt.capture() !== target) return
       if (ComputerSendGate.needsSetup(readiness)) return setupComputer?.()
-      // Edited, or another session's draft, since: that is not the message that was sent.
+      // Edited since: that is not the message that was sent.
       if (prompt.current() === own) send?.()
     })
   }
@@ -1321,9 +1327,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       const target = prompt.capture()
       const own = target.current()
       if (!text) setDraft(rest)
-      return openCloud(text, () => {
-        // Only the draft that became the job goes. Its attachments were not part of it.
-        if (!text || target.current() !== own) return
+      return openCloud(text, (cut) => {
+        // Only a draft that went out whole goes. Its attachments were not part of the job.
+        if (cut || !text || target.current() !== own) return
         target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
       })
     }
@@ -1419,12 +1425,17 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     setActive: setSlashActive,
     onInput: slashOnInput,
     onKeyDown: slashOnKeyDown,
+    reset: slashReset,
   } = useFilteredList<SlashCommand>({
     items: (query) => (signature() ? rankSlash(slashMenu(), query) : slashCommands()),
     key: (x) => x?.id,
     filterKeys: ["trigger", "title"],
     // The Signature rows arrive ranked.
     skipFilter: () => signature(),
+    // A row's state can arrive after the list has opened: the row the user moved to stays selected.
+    get keepActive() {
+      return signature()
+    },
     onSelect: handleSlashSelect,
   })
 
@@ -1535,7 +1546,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
         atOnInput(atMatch[1])
         setStore("popover", "at")
       } else if (slashMatch) {
-        if (store.popover !== "slash") readSlashNotes()
+        if (signature() && store.popover !== "slash") {
+          readSlashNotes()
+          slashReset()
+        }
         slashOnInput(slashMatch[1])
         setStore("popover", "slash")
       } else {
@@ -2282,7 +2296,9 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     aria-controls={store.popover ? popoverID : undefined}
                     aria-expanded={store.popover !== null}
                     aria-activedescendant={
-                      store.popover === "slash" && slashActive() ? slashOptionID(popoverID, slashActive()!) : undefined
+                      store.popover === "slash" && slashFlat().some((item) => item.id === slashActive())
+                        ? slashOptionID(popoverID, slashActive()!)
+                        : undefined
                     }
                     contenteditable="true"
                     autocapitalize={store.mode === "normal" ? "sentences" : "off"}
@@ -2309,6 +2325,10 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
                     hidden={prompt.current().some((part) => part.type !== "image" && part.content !== "")}
                   />
                 </div>
+                {/* An empty listbox says nothing to a screen reader, and the editor keeps the focus. */}
+                <span role="status" class="sr-only">
+                  {store.popover === "slash" && slashFlat().length === 0 ? language.t("vxs.commands.none") : ""}
+                </span>
               </div>
             }
             research={

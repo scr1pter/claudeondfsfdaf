@@ -6,7 +6,7 @@ import type { VxsKey } from "../i18n"
 
 export type IconName = VxsIconProps["name"]
 
-export type SlashGroupID = "computer" | "plan" | "yours" | "session"
+export type SlashGroupID = "computer" | "plan" | "yours" | "session" | "more"
 
 /**
  * What happens to words typed after the command: sent as the message (`prompt`), sent once a pane is open (`open`),
@@ -16,12 +16,16 @@ export type SlashText = "prompt" | "open" | "stays" | "engine"
 
 export type SlashEntry = {
   trigger: string
+  /** Another name that does the same when typed. Never shown. */
+  alias?: string
   /** A CommandOption id, or a command the engine lists by name. */
   source: { app: string } | { engine: string }
   group: SlashGroupID
   words?: VxsKey
   glyph?: IconName
   badge?: VxsKey
+  /** The same command under its ⌘K id, so the list never offers it twice. */
+  twin?: string
   /** The command whose shortcut stands at the right. */
   key?: string
   text: SlashText
@@ -32,6 +36,7 @@ export const slashGroupLabels: Record<SlashGroupID, VxsKey> = {
   plan: "vxs.commands.group.plan",
   yours: "vxs.commands.group.yours",
   session: "vxs.commands.group.session",
+  more: "vxs.commands.group.more",
 }
 
 /** The descriptions packages/engine/src/command/index.ts gives its own commands. Any other text is the user's command. */
@@ -46,7 +51,8 @@ export const slashLeftOut: ReadonlySet<string> = new Set(["agent", "workspace"])
 
 export const slashCatalogue: readonly SlashEntry[] = [
   {
-    trigger: "computer",
+    trigger: "computeragent",
+    alias: "computer",
     source: { app: "vxs.computer" },
     group: "computer",
     words: "vxs.commands.computer.words",
@@ -71,15 +77,6 @@ export const slashCatalogue: readonly SlashEntry[] = [
     text: "open",
   },
   {
-    trigger: "simulator",
-    source: { app: "panels.open.simulator" },
-    group: "computer",
-    words: "vxs.commands.simulator.words",
-    glyph: "device-phone",
-    key: "panels.open.simulator",
-    text: "open",
-  },
-  {
     trigger: "plan",
     source: { app: "vxs.plan" },
     group: "plan",
@@ -90,6 +87,7 @@ export const slashCatalogue: readonly SlashEntry[] = [
   {
     trigger: "vectorscope",
     source: { engine: "vectorscope" },
+    twin: "vxs.vectorscope",
     group: "plan",
     words: "vxs.commands.vectorscope.words",
     glyph: "vectorscope",

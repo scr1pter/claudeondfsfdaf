@@ -60,6 +60,8 @@ test("typing narrows the list, keeps the headings, and says when nothing matches
   await expect(menu(page).getByRole("group", { name: "Use a computer" })).toContainText("/browser")
   await page.keyboard.type("zz")
   await expect(menu(page)).toHaveText("No commands match")
+  await expect(box(page).getByRole("status").filter({ hasText: "No commands match" })).toHaveCount(1)
+  expect(await editor(page).getAttribute("aria-activedescendant")).toBeNull()
   await page.keyboard.press("Escape")
   await expect(menu(page)).toHaveCount(0)
   await expect(editor(page)).toHaveText("/openzz")
@@ -149,7 +151,7 @@ test("/computer: off, the pill and the words stay, setup opens and nothing is se
   await open(page, { hands: {}, engineHands: ENGINE_READY })
   const sends = watchSends(page)
   await type(page, "/comp")
-  await expect(row(page, "computer")).toContainText("Off — set it up")
+  await expect(row(page, "computeragent")).toContainText("Off — set it up")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(1)
   const dialog = page.getByRole("dialog")
@@ -175,7 +177,7 @@ test("/computer with words sends them behind one pill once Hands is ready; alone
   await open(page, { hands: READY, engineHands: ENGINE_READY })
   const sends = watchSends(page)
   await type(page, "/computer")
-  await expect(row(page, "computer")).not.toContainText("Off")
+  await expect(row(page, "computeragent")).not.toContainText("Off")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(1)
   await expect(page.getByRole("dialog")).toHaveCount(0)
@@ -186,7 +188,7 @@ test("/computer with words sends them behind one pill once Hands is ready; alone
 
   await editor(page).press("ControlOrMeta+a")
   await page.keyboard.press("Backspace")
-  await type(page, "/computer open Xcode")
+  await type(page, "/computeragent open Xcode")
   await page.keyboard.press("Enter")
   await expect.poll(() => sends.length).toBe(1)
   expect(words(sends[0])).toBe(`@${Hands.MENTION} open Xcode`)
@@ -196,11 +198,61 @@ test("/computer with words sends them behind one pill once Hands is ready; alone
 test("an engine that has no Hands says so at the right, and picking the row adds nothing", async ({ page }) => {
   await open(page, { hands: READY, engineHands: { available: false, reason: "policy" } })
   await type(page, "/computer")
-  await expect(row(page, "computer")).toContainText(`Your company turned off ${Hands.NAME}.`)
-  await expect(row(page, "computer")).toHaveAttribute("aria-disabled", "true")
+  await expect(row(page, "computeragent")).toContainText(`Your company turned off ${Hands.NAME}.`)
+  await expect(row(page, "computeragent")).toHaveAttribute("aria-disabled", "true")
   await page.keyboard.press("Enter")
   await expect(pill(page)).toHaveCount(0)
   await expect(editor(page)).toHaveText("/computer")
+})
+
+test("a state that arrives late leaves the row the user moved to selected, and reopening starts at the top", async ({
+  page,
+}) => {
+  await open(page, { hands: READY, engineHands: { available: false, reason: "policy" } })
+  const gate = Promise.withResolvers<void>()
+  await page.route(/\/experimental\/capabilities/, async (route) => {
+    await gate.promise
+    return route.fallback()
+  })
+  await type(page, "/")
+  const selected = menu(page).locator('[role="option"][aria-selected="true"]')
+  await expect(selected).toContainText("/computeragent")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowDown")
+  await expect(selected).toContainText("/plan")
+  gate.resolve()
+  await expect(row(page, "computeragent")).toContainText("Your company turned off")
+  await expect(selected).toContainText("/plan")
+
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("Backspace")
+  await page.keyboard.type("/")
+  await expect(selected).toContainText("/computeragent")
+})
+
+test("a revoked permission opens setup when the words are sent, and keeps them", async ({ page }) => {
+  await open(page, {
+    hands: {
+      ...READY,
+      permissions: {
+        rows: [
+          { id: "screen", status: "granted", pane: "screen" },
+          { id: "accessibility", status: "denied", pane: "accessibility" },
+        ],
+        canReset: false,
+        adhoc: false,
+        helperStart: "ok",
+        vectorHoldsGrant: { screen: false, accessibility: false },
+      },
+    },
+    engineHands: ENGINE_READY,
+  })
+  const sends = watchSends(page)
+  await type(page, "/computer open Notes")
+  await page.keyboard.press("Enter")
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION} open Notes`)
+  expect(sends).toEqual([])
 })
 
 test("/plan with words sends them in Plan mode; alone it only turns the mode on", async ({ page }) => {
@@ -235,7 +287,7 @@ test("a command that takes no words, or is not here, sends nothing and keeps the
   const sends = watchSends(page)
   for (const [typed, says] of [
     ["/compact now", "/compact doesn’t take extra words."],
-    ["/simulator run it", "/simulator isn’t available here."],
+    ["/computer run it", "/computeragent isn’t available here."],
     ["/cloud run it", "/cloud isn’t available here."],
   ]) {
     await type(page, typed)
@@ -273,6 +325,17 @@ test("/cloud fills the job box, and the draft goes only once the job has started
   expect(sends).toEqual([])
 })
 
+test("a draft longer than a cloud job can hold stays after Start", async ({ page }) => {
+  await open(page, { cloud: {} })
+  await editor(page).click()
+  await page.keyboard.insertText(`/cloud ${"x".repeat(33_000)}`)
+  await page.keyboard.press("Enter")
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("button", { name: "Start", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(editor(page)).toContainText("/cloud xxx")
+})
+
 test("a refused cloud job keeps the box and the draft", async ({ page }) => {
   await open(page, { cloud: { refuse: true } })
   await type(page, "/cloud run the slow tests")
@@ -281,6 +344,19 @@ test("a refused cloud job keeps the box and the draft", async ({ page }) => {
   await dialog.getByRole("button", { name: "Start", exact: true }).click()
   await expect(dialog.locator(".hosted-error")).toBeVisible()
   await expect(editor(page)).toHaveText("/cloud run the slow tests")
+})
+
+test("typing also finds the other ⌘K commands, under More commands, and picking one runs it", async ({ page }) => {
+  await open(page)
+  await type(page, "/")
+  await expect(menu(page).getByRole("group", { name: "More commands" })).toHaveCount(0)
+  await page.keyboard.type("sidebar")
+  const more = menu(page).getByRole("group", { name: "More commands" })
+  await expect(menu(page).getByRole("group").last()).toHaveAccessibleName("More commands")
+  await expect(page.locator("[data-vxs-sidebar]").first()).toBeVisible()
+  await more.getByRole("option", { name: /Toggle sidebar/ }).click()
+  await expect(page.getByRole("button", { name: "Show sidebar" }).first()).toBeVisible()
+  await expect(editor(page)).toHaveText("")
 })
 
 test("⌥⌘2 opens Browser with the character a Mac types for it", async ({ page }) => {

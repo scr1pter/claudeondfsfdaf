@@ -1,5 +1,6 @@
 // The "/" and "@" popover in the Signature skin (FRAME 9, BLEND 4.5; Commands board): a list above the whole dock
-// stack, as wide as the composer. "/" is grouped: the rows come from signature/commands/slash-model.ts. The lists, the selection and the keys stay in components/prompt-input.tsx; the editor keeps the focus
+// stack, as wide as the composer. "/" is grouped: the rows come from signature/commands/slash-model.ts. The lists, the
+// selection and the keys stay in components/prompt-input.tsx; the editor keeps the focus
 // and this file only draws the rows. Its look is in docks.css.
 
 import { createMemo, For, Match, Show, Switch, type JSX } from "solid-js"
@@ -175,7 +176,7 @@ export function SignaturePromptPopover(props: PromptPopoverProps) {
                         <span data-slot="glyph" aria-hidden="true">
                           <Show when={row.glyph}>{(name) => <CommandGlyph name={name()} />}</Show>
                         </span>
-                        <span data-slot="name">/{row.trigger}</span>
+                        <span data-slot="name">{row.trigger ? `/${row.trigger}` : row.title}</span>
                         <span data-slot="about">{row.description}</span>
                         <Show when={row.badge}>
                           <span data-slot="badge">{row.badge}</span>
