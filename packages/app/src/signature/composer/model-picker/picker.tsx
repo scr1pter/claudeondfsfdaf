@@ -6,9 +6,10 @@ import { Dialog } from "@kobalte/core/dialog"
 import { Popover } from "@kobalte/core/popover"
 import { VxsPopover, VxsPopoverContent } from "@vectordevai/ui/signature/recipes/popover"
 import { useDialog } from "@vectordevai/ui/context/dialog"
-import { createMemo, createSignal, Suspense, type ComponentProps } from "solid-js"
+import { createMemo, createSignal, onCleanup, type ComponentProps } from "solid-js"
 import type { ModelSelectorModelState, ModelSelectorPopoverV2 } from "@/components/dialog-select-model"
 import { useNotZdr } from "@/components/model-picker-parts"
+import { registerModelPickerOpener } from "@/components/model-picker-state"
 import { useCommand } from "@/context/command"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
@@ -39,9 +40,9 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   const language = useLanguage()
   const command = useCommand()
   const dialog = useDialog()
-  // These belong to the trigger, which stays, so opening the picker never waits for the engine.
+  // This belongs to the trigger, which stays, so the rows are there before the picker opens.
   const directory = usePickerDirectory()
-  const zdr = useNotZdr(directory)
+  const zdr = useNotZdr(directory, { wait: false })
   const [own, setOwn] = createSignal(false)
   const [trigger, setTrigger] = createSignal<HTMLElement>()
   // Kobalte places a popover on whole pixels; the chip can start between two, and the picker's edge follows the chip's.
@@ -63,6 +64,7 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
   }
   // The composer's chip is the one that "Choose model" opens: its host holds the open state.
   const chip = () => props.open !== undefined && !!trigger()?.closest(ROW)
+  onCleanup(registerModelPickerOpener(() => change(true), () => chip() && !!trigger()?.isConnected))
   return (
     <VxsPopover
       open={open()}
@@ -130,7 +132,11 @@ export function SignatureModelPicker(props: ComponentProps<typeof ModelSelectorP
 
 /** "Choose model" where no model chip is on the page to open its popover. */
 export function SignatureModelDialog(props: { provider?: string; model?: ModelSelectorModelState }) {
+  const model = props.model ?? useLocal().model
   const language = useLanguage()
+  const dialog = useDialog()
+  const directory = usePickerDirectory()
+  const zdr = useNotZdr(directory, { wait: false })
   return (
     <Dialog.Content
       data-vxs="popover"
@@ -138,31 +144,18 @@ export function SignatureModelDialog(props: { provider?: string; model?: ModelSe
       style={{ width: `${WIDTH}px` }}
       aria-label={language.t("vxs.models.title")}
     >
-      {/* What zero data retention says is read first. Only the dialog waits for it, not the page behind it. */}
-      <Suspense>
-        <DialogInside {...props} />
-      </Suspense>
+      <ModelPickerBody
+        model={model}
+        provider={props.provider}
+        directory={directory}
+        zdr={zdr}
+        show={dialog.show}
+        leave={(next) => {
+          dialog.close()
+          next()
+        }}
+        onEscape={() => dialog.close()}
+      />
     </Dialog.Content>
-  )
-}
-
-function DialogInside(props: ComponentProps<typeof SignatureModelDialog>) {
-  const model = props.model ?? useLocal().model
-  const dialog = useDialog()
-  const directory = usePickerDirectory()
-  const zdr = useNotZdr(directory)
-  return (
-    <ModelPickerBody
-      model={model}
-      provider={props.provider}
-      directory={directory}
-      zdr={zdr}
-      show={dialog.show}
-      leave={(next) => {
-        dialog.close()
-        next()
-      }}
-      onEscape={() => dialog.close()}
-    />
   )
 }

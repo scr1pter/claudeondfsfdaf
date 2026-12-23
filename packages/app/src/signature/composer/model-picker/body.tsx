@@ -309,6 +309,13 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
     }
     if (event.altKey || event.metaKey || event.ctrlKey) return
     const arrow = event.key === "ArrowDown" || event.key === "ArrowUp"
+    // After a press on a caption the list has the focus. A letter typed there goes to the search, not to the message
+    // box, where the chat page sends it. A button keeps its keys.
+    if (!typing && event.key.length === 1 && !(event.target instanceof HTMLButtonElement)) {
+      event.stopPropagation()
+      refs.search?.focus()
+      return
+    }
     if (!typing && !arrow) return
     const action = pickerKeyAction(event, navigation(), active())
     if (!action) return
@@ -330,13 +337,15 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   const onMouseMove = (event: MouseEvent) => {
     if (!pointerMoved(event) || !(event.target instanceof Element)) return
     const key = event.target.closest<HTMLElement>("[data-option-key]")?.dataset.optionKey
-    setNav(key ? "pointer" : "rest")
-    // Enter never takes a row that is no longer highlighted.
-    setPicked(key ?? "")
+    if (!key) return onMouseLeave()
+    setNav("pointer")
+    setPicked(key)
   }
+  // Enter only takes a highlighted row: off the rows that is the first match of a search, or none. A row the arrow keys
+  // reached stays.
   const onMouseLeave = () => {
     if (nav() !== "pointer") return
-    setNav("rest")
+    setNav(searching() ? "key" : "rest")
     setPicked("")
   }
   // A press on a row or a button leaves the focus in the search, so typing and the arrow keys still drive the list.
@@ -346,13 +355,14 @@ export function ModelPickerBody(props: ModelPickerBodyProps) {
   onMount(() => {
     const root = refs.root
     if (!root) return
+    const surface = root.closest<HTMLElement>('[role="dialog"]') ?? root
     // Bound to the element itself: Solid's own handlers run at the document, after the app's shortcuts could have.
-    root.addEventListener("keydown", onKeyDown)
+    surface.addEventListener("keydown", onKeyDown)
     root.addEventListener("mousedown", onMouseDown)
     // The dialog can be open, with the focus on itself, before its inside is there.
-    if (document.activeElement === root.closest('[role="dialog"]')) refs.search?.focus()
+    if (document.activeElement === surface) refs.search?.focus()
     onCleanup(() => {
-      root.removeEventListener("keydown", onKeyDown)
+      surface.removeEventListener("keydown", onKeyDown)
       root.removeEventListener("mousedown", onMouseDown)
     })
   })

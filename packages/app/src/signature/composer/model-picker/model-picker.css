@@ -289,7 +289,7 @@ html[data-shell="signature"] [data-vxs-picker] [data-slot="check"] {
   color: var(--vxs-accent-text);
   place-items: center;
 }
-html[data-shell="signature"] [data-vxs-picker] [data-slot="line"] [data-slot="check"]:not([data-on]) {
+html[data-shell="signature"] [data-vxs-picker] [data-slot="check"]:not([data-on]) {
   visibility: hidden;
 }
 html[data-shell="signature"] [data-vxs-picker] [data-slot="about"] {
@@ -317,7 +317,7 @@ html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="
 html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="name"] {
   color: var(--vxs-text-2);
 }
-html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="context"] {
+html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] :is([data-slot="context"], [data-slot="check"]) {
   transition: opacity 120ms;
 }
 html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"] [data-slot="button"] {
@@ -331,8 +331,8 @@ html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"]:is(:hover, :
 html[data-shell="signature"] [data-vxs-picker] [data-nav="key"] [data-slot="locked"][data-active] [data-slot="button"] {
   opacity: 1;
 }
-html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"]:is(:hover, :focus-within) [data-slot="context"],
-html[data-shell="signature"] [data-vxs-picker] [data-nav="key"] [data-slot="locked"][data-active] [data-slot="context"] {
+html[data-shell="signature"] [data-vxs-picker] [data-slot="locked"]:is(:hover, :focus-within) :is([data-slot="context"], [data-slot="check"]),
+html[data-shell="signature"] [data-vxs-picker] [data-nav="key"] [data-slot="locked"][data-active] :is([data-slot="context"], [data-slot="check"]) {
   opacity: 0;
 }
 

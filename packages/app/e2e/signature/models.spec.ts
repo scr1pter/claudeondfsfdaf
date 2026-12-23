@@ -177,6 +177,25 @@ test("flag on: the arrow keys go through sections, rows, Show more and the foote
   await expect(chip).not.toContainText("Codium Auto")
 })
 
+test("flag on: after a press on a caption the keys still drive the picker", async ({ page }) => {
+  await open(page)
+  const picker = await openPicker(page)
+  const caption = picker.locator('[data-slot="caption"]').first()
+  await caption.click()
+  await expect(searchOf(picker)).not.toBeFocused()
+  const before = await active(picker)
+  await page.keyboard.press("ArrowDown")
+  expect(await active(picker)).not.toBe(before)
+  await expect(searchOf(picker)).toBeFocused()
+  await caption.click()
+  await page.keyboard.type("luna")
+  await expect(searchOf(picker)).toHaveValue("luna")
+  await caption.click()
+  await page.keyboard.press("Escape")
+  await expect(picker).toHaveCount(0)
+  await expect(page.locator('[data-component="prompt-input"]')).toBeFocused()
+})
+
 test("flag on: sections open and close by click, and stay as they were left", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)
@@ -236,6 +255,9 @@ test("flag on: a model above the plan offers the upgrade and never becomes the c
   await expect(row).toHaveAccessibleName("Claude Opus 5.5, in Codium Ultra, not in your plan, 200k context")
   const upgrade = picker.getByRole("button", { name: "Upgrade to Codium Ultra to use Claude Opus 5.5" })
   await expect(upgrade).toHaveCSS("opacity", "0")
+  // The check is only for the current model.
+  await expect(picker.locator('[data-slot="check"]:visible')).toHaveCount(2)
+  await expect(row.locator('[data-slot="check"]')).toBeHidden()
   await row.hover()
   await expect(upgrade).toHaveCSS("opacity", "1")
   await expectPlans(page, () => upgrade.click())
@@ -251,7 +273,13 @@ test("flag on: a model above the plan offers the upgrade and never becomes the c
 test("flag on: Tab reaches the buttons under the list, and both open what they say", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)
+  // The rows are the arrow keys' and the list itself is no stop, so the first one is the button beside a row.
+  await page.keyboard.press("Tab")
+  await expect(picker.getByRole("button", { name: "Upgrade to Codium Ultra to use Claude Opus 5.5" })).toBeFocused()
   await headOf(picker, "codium").click()
+  for (const group of ["free", "key", "custom"]) await headOf(picker, group).click()
+  expect(await picker.locator('[data-slot="list"]').evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  await searchOf(picker).focus()
   await page.keyboard.press("Tab")
   const connect = picker.getByRole("button", { name: "Connect a provider…" })
   await expect(connect).toBeFocused()
@@ -399,6 +427,38 @@ test("flag on: opening the picker does not wait for the engine, and the chat beh
   expect(await gone.jsonValue()).toEqual({ times: 0 })
 })
 
+test("flag on: a chat in another repository keeps the message box while the engine is slow", async ({ page }) => {
+  await open(page, { zdr: [] })
+  await chipOf(page).waitFor()
+  await page.route(/\/zdr(?:\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    await route.fallback()
+  })
+  const gone = await page.evaluateHandle(() => {
+    const seen = { ms: 0, last: 0 }
+    const look = (now: number) => {
+      if (!document.querySelector('[data-component="prompt-input"]')) seen.ms += now - (seen.last || now)
+      seen.last = now
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+    return seen
+  })
+  const before = page.url()
+  await page.getByText("Fix Codium P8 CI").first().click()
+  await expect(page).not.toHaveURL(before)
+  // The shortcut opens the picker at the chip that is on the page, not at one that never got there.
+  await page.keyboard.press("Meta+'")
+  const picker = pickerOf(page)
+  await expect(picker).toBeVisible()
+  await expect(searchOf(picker)).toBeFocused()
+  const at = await picker.evaluate((el) => el.getBoundingClientRect().toJSON())
+  const box = await page.locator('[data-vxs-composer="box"]').evaluate((el) => el.getBoundingClientRect().toJSON())
+  expect(Math.round(box.top - at.bottom)).toBe(8)
+  await expect(chipOf(page)).toHaveAttribute("aria-expanded", "true")
+  expect((await gone.jsonValue()).ms).toBeLessThan(500)
+})
+
 test("flag on: Enter never takes a model the pointer has left", async ({ page }) => {
   await open(page)
   const picker = await openPicker(page)
@@ -412,6 +472,24 @@ test("flag on: Enter never takes a model the pointer has left", async ({ page })
   await page.keyboard.press("Enter")
   await expect(picker).toHaveCount(0)
   await expect(chipOf(page)).toContainText("Codium Auto")
+
+  // In a search the first match is highlighted again, and Enter takes that one.
+  await openPicker(page)
+  await searchOf(picker).fill("sonnet")
+  await expect(picker.locator('[data-slot="row"]')).toHaveCount(2)
+  await picker.locator('[data-slot="row"]').nth(1).hover()
+  const second = (await picker.locator('[data-slot="row"]').nth(1).boundingBox())!
+  await page.mouse.move(second.x + 44, second.y + 12)
+  expect(await active(picker)).toBe("anthropic:claude-sonnet-5-5")
+  await page.mouse.move(second.x - 200, second.y + 12, { steps: 3 })
+  await expect(picker.locator('[data-slot="picker"]')).toHaveAttribute("data-nav", "key")
+  expect(await active(picker)).toBe("vector-plan:claude-sonnet-5-5")
+  // A row the arrow keys reached stays when the pointer only passes by.
+  await page.keyboard.press("ArrowDown")
+  await page.mouse.move(second.x - 260, second.y + 12, { steps: 3 })
+  const caption = (await searchOf(picker).boundingBox())!
+  await page.mouse.move(caption.x + 60, caption.y + 10, { steps: 3 })
+  expect(await active(picker)).toBe("anthropic:claude-sonnet-5-5")
 })
 
 test("flag on: the agent launcher's list opens over it, also with something off in Vector Local", async ({ page }) => {

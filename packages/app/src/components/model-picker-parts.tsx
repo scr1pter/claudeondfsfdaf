@@ -39,12 +39,16 @@ export function useOffInLocal(directory?: () => string | undefined) {
 }
 
 /** The models zero data retention keeps out of the picker while it is on, each with why; none of them can be picked. */
-export function useNotZdr(directory?: () => string | undefined) {
+export function useNotZdr(directory?: () => string | undefined, options: { wait: boolean } = { wait: true }) {
   const reader = useZdrStatus({ directory })
   const serverSync = useServerSync()
   const dialog = useDialog()
   return {
-    rows: createMemo(() => pickerRows(reader.status())),
+    // Reading the status before its first answer holds back the page around it. Without `wait` the rows come when it does.
+    rows: createMemo<ReturnType<typeof pickerRows>>(
+      (rows) => (!options.wait && reader.loading() ? rows : pickerRows(reader.status())),
+      [],
+    ),
     /** "Needs your agreement" rows open the agreement dialog for their provider. */
     agreement: (row: PickerRow, before?: () => void, show = dialog.show) => {
       const client = reader.client()
