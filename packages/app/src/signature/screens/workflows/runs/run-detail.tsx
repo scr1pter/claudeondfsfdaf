@@ -1,9 +1,7 @@
 // One coordinated run in the drawer: its state, objective, progress and tasks, and what can be done with it.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from "solid-js"
-import { ParallelDiffReview } from "@/components/parallel-diff-review"
 import type { SwarmRunRecord } from "@/pages/layout-new"
-import { hasDoor, type DoorID } from "../../../frame/doors"
 import { useFrameContext } from "../../../frame/frame-context"
 import {
   ago,
@@ -20,9 +18,6 @@ import {
 import { FailedGlyph, Keyed, RunGlyph, useRunAction } from "./parts"
 
 const CONFIRM = 3500
-
-// U26C brings this overlay and adds its id to the doors. Until it is registered the drawer keeps today's review inline.
-const SELECTIVE_REVIEW: string = "selective-review"
 
 export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: () => void }) {
   const ctx = useFrameContext()
@@ -58,31 +53,17 @@ export function RunDetail(props: { run: SwarmRunRecord; now: number; onReview: (
         <Keyed each={props.run.tasks}>{(task) => <TaskCard task={task()} />}</Keyed>
       </div>
       <Show when={props.run.status === "needs review" && props.run.diff}>
-        {(diff) => (
-          <div data-part="diff">
-            <Show
-              when={hasDoor(SELECTIVE_REVIEW as DoorID)}
-              fallback={
-                <ParallelDiffReview
-                  diff={diff()}
-                  disabled={Boolean(action.now())}
-                  onMergeSelection={(selection) =>
-                    action.act("part", (id) => ctx.bridge.runs.mergeSelection(id, selection))
-                  }
-                />
-              }
-            >
-              <VxsButton
-                onClick={() => {
-                  props.onReview()
-                  ctx.overlays.open(SELECTIVE_REVIEW, { run: props.run.id })
-                }}
-              >
-                {ctx.t("vxs.runs.review")}
-              </VxsButton>
-            </Show>
-          </div>
-        )}
+        <div data-part="diff">
+          <VxsButton
+            aria-haspopup="dialog"
+            onClick={() => {
+              props.onReview()
+              ctx.overlays.open("selective-review", { run: props.run.id })
+            }}
+          >
+            {ctx.t("vxs.runs.review")}
+          </VxsButton>
+        </div>
       </Show>
     </div>
   )

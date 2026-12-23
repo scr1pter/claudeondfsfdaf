@@ -20,8 +20,6 @@ import { workflowReview } from "./workflow-review"
 import { workflowRuns } from "./workflow-runs"
 import { artifacts } from "./artifacts"
 import { commands } from "./commands"
-import { workflowRuns } from "./workflow-runs"
-import { hands } from "./hands"
 
 export const signature = {
   ...frame,
@@ -45,8 +43,6 @@ export const signature = {
   ...newSession,
   ...artifacts,
   ...commands,
-  ...workflowRuns,
-  ...hands,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

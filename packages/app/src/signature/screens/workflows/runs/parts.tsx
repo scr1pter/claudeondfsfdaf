@@ -39,7 +39,7 @@ export function useWorkspaceError(about: () => string | undefined) {
   }
 }
 
-export type RunAction = "resume" | "discard" | "merge" | "part"
+export type RunAction = "resume" | "discard" | "merge"
 
 const [acting, setActing] = createSignal<Record<string, RunAction | undefined>>({})
 

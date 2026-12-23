@@ -9,7 +9,6 @@ import scenario, {
   type FakeRuns,
   type WorkflowRunsOptions,
 } from "../tools/signature-scenarios/workflow-runs"
-import { installDoorFixtures } from "./doors-fixture"
 import { seedSignature } from "./flag"
 
 async function open(page: Page, options: WorkflowRunsOptions & { on?: boolean } = {}) {
@@ -160,19 +159,28 @@ test("Discard and Merge each ask by a second press", async ({ page }) => {
 })
 
 test("progress on another run leaves Confirm merge and Confirm discard armed", async ({ page }) => {
+  // The page's own clock, so a slow machine cannot use up the 3.5 s a confirmation lasts: one poll takes 1.5 s of it.
+  await page.clock.install()
   const drawer = await openRuns(page)
+  const poll = async (progress: number) => {
+    await change(page, "run_menu", { progress })
+    await page.clock.runFor(1600)
+    await expect(run(drawer, "Menu keyboard pass")).toContainText(`${progress}%`)
+  }
   await run(drawer, "Windows packaging limit").click()
+  await expect(drawer.getByRole("button", { name: "Merge result" })).toBeVisible()
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 500)
   await drawer.getByRole("button", { name: "Merge result" }).click()
-  await change(page, "run_menu", { progress: 71 })
-  await expect(run(drawer, "Menu keyboard pass")).toContainText("71%")
-  await drawer.getByRole("button", { name: "Confirm merge" }).click({ timeout: 1000 })
+  await poll(71)
+  await drawer.getByRole("button", { name: "Confirm merge" }).click()
   await expect.poll(() => calls(page, "run.merge")).toEqual(["run_windows"])
 
+  // The notice about the merge lies over Discard until its time is up.
+  await page.clock.runFor(10_000)
   await run(drawer, "Settings search fix").click()
   await drawer.getByRole("button", { name: "Discard" }).click()
-  await change(page, "run_menu", { progress: 74 })
-  await expect(run(drawer, "Menu keyboard pass")).toContainText("74%")
-  await drawer.getByRole("button", { name: "Confirm discard" }).click({ timeout: 1000 })
+  await poll(74)
+  await drawer.getByRole("button", { name: "Confirm discard" }).click()
   await expect.poll(() => calls(page, "run.discard")).toEqual(["run_search"])
 })
 
@@ -248,25 +256,19 @@ test("the drawer opens on the first run it shows when the newest one was discard
   await expect(drawer.getByRole("button", { name: "Resume" })).toBeVisible()
 })
 
-test("a finished run still shows its diff, to merge a part of it", async ({ page }) => {
-  const drawer = await openRuns(page)
-  await run(drawer, "Windows packaging limit").click()
-  await expect(drawer.locator('[data-part="diff"]')).toContainText("package-check.ts")
-  // Nobody has built the selective review yet: no button that would do nothing.
-  await expect(drawer.getByRole("button", { name: "Selective review" })).toHaveCount(0)
-  await drawer.getByRole("button", { name: "Accept" }).first().click()
-  await drawer.getByRole("button", { name: "Merge approved" }).click()
-  await expect.poll(() => calls(page, "run.mergeSelection")).toHaveLength(1)
-})
-
-test("once the selective review is there, a finished run opens it", async ({ page }) => {
-  await installDoorFixtures(page, { overlays: ["selective-review"] })
+test("a finished run opens its selective review, which merges a part and comes back to it", async ({ page }) => {
   const drawer = await openRuns(page)
   await run(drawer, "Windows packaging limit").click()
   await drawer.getByRole("button", { name: "Selective review" }).focus()
   await page.keyboard.press("Enter")
-  await expect(page.locator('[data-door="overlay:selective-review"]')).toHaveAttribute("data-props", /"run"/)
+  const review = page.getByRole("dialog", { name: "Selective review" })
+  await expect(review).toContainText("Windows packaging limit")
   await expect(drawer).toHaveCount(0)
+  await review.getByRole("checkbox").first().click()
+  await review.getByRole("button", { name: "Merge approved" }).click()
+  await expect.poll(() => calls(page, "run.mergeSelection")).toHaveLength(1)
+  await expect(review).toHaveCount(0)
+  await expect(run(drawer, "Windows packaging limit")).toHaveAttribute("aria-current", "true")
 })
 
 test("Review & merge shows on hover and on focus and opens that workspace's review", async ({ page }) => {
