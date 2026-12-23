@@ -3,8 +3,8 @@
 // The app is shot at the board's window size, 1520 x 900, with the Signature flag on. This file holds the states of
 // the sidebar's own parts: the More menu with its optional rows and the footer (U08), the tree and its menus (U09).
 // The board's default has the More menu open with the first row hovered, so every state opens it the same way; a
-// state of another menu closes it first. Other units add the states of their parts (the dialogs) to `tweaks`.
-// The tree's data is signature-scenarios/sidebar.ts on top of base.ts.
+// state of another menu closes it first. The tree's data is signature-scenarios/sidebar.ts on top of base.ts; the
+// dialogs and the Help drawer (U36) add theirs in signature-scenarios/getting-help.ts.
 //
 // Sidebar parts with no real feed in a web build read the board's sample values (signature/data/sample.ts, dev builds
 // only): the account, the waiting update, the verb counts, the coordinated runs count, the connected workspace.
@@ -44,7 +44,7 @@ export const liveSample = [
 ]
 const box = { name: "build-box", kind: "server", offline: true }
 
-const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean }) => ({
+const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean; version?: string }) => ({
   storage: {
     [SAMPLE_KEY]: JSON.stringify({
       account: { name: "You", plan: "Max" },
@@ -53,6 +53,7 @@ const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean }) => 
       live: liveSample,
       more: { ...(more.runs ? { runs: { total: 2, running: 2 } } : {}), connected: more.connect },
       tree: { hosts: more.hosts3 ? [cloudHost, box] : [cloudHost] },
+      ...(more.version ? { settings: { version: more.version } } : {}),
     }),
   },
 })
@@ -61,6 +62,12 @@ const sample = (more: { runs: boolean; connect: boolean; hosts3?: boolean }) => 
 const closeMore: Action[] = [
   { do: "press", key: "Escape" },
   { do: "click", selector: '[data-vxs-part="live"] [data-slot="title"]' },
+]
+// A row of the Help menu in the sidebar's footer.
+const openHelp = (row: string): Action[] => [
+  ...closeMore,
+  { do: "click", selector: '[data-vxs-part="sidebar-footer"] [data-tour="nav-getting-started"]' },
+  { do: "click", selector: `[data-vxs-sidebar-menu="help"] [data-vxs="menu-item"]:has-text("${row}")` },
 ]
 const openProjectMenu: Action[] = [
   ...closeMore,
@@ -89,6 +96,20 @@ const states: BoardStates = {
     masks: [],
   },
   tweaks: {
+    // Getting started opens from its own row, under a scrim that covers the whole window. The board's guide has a
+    // Deploy row, which the app does not have (FRAME 15): what follows it stands one row higher.
+    open: {
+      more: {},
+      getting: {
+        actions: [
+          { do: "click", selector: '[data-vxs-sidebar-menu="more"] [data-vxs="menu-item"]:has-text("Getting started")' },
+          { do: "wait", selector: '[data-vxs-dialog="getting-started"]' },
+        ],
+        masks: [
+          { x: 480, y: 734, width: 560, height: 63, note: "the board's Deploy row, and the row that takes its place" },
+        ],
+      },
+    },
     // No masks. The board's open More menu has one row more than the app draws (Deploy, U08; FRAME 15), so on the
     // board its lower edge and shadow lie over the tree's right margin (352,384 31 x 68). The tree band is gated whole
     // where the menu is closed (menu=help) and, in the default state, in the two rectangles around that corner.
@@ -102,7 +123,40 @@ const states: BoardStates = {
     // The board's Help state has the Help drawer open over the main column and the More menu closed.
     menu: {
       none: {},
-      help: { actions: closeMore },
+      help: {
+        scenario: "getting-help",
+        actions: [
+          ...openHelp("Docs"),
+          { do: "wait", selector: '[data-vxs-help] [data-slot="free-models-training-consent"]' },
+          // The app puts the caret in the question field; the board draws it at rest.
+          { do: "click", selector: "[data-vxs-help] h2" },
+        ],
+      },
+      feedback: {
+        scenario: "getting-help",
+        scenarioOptions: { desktopReport: true },
+        actions: [
+          ...openHelp("Send feedback"),
+          { do: "wait", selector: '[data-vxs-dialog="feedback"] textarea:focus' },
+          { do: "click", selector: '[data-vxs-dialog="feedback"] [data-part="title"]' },
+        ],
+      },
+      // The notes open by themselves after an update, over whatever the person was looking at.
+      notes: {
+        ...sample({ runs: true, connect: true, version: "2.0.0" }),
+        scenario: "getting-help",
+        scenarioOptions: { notes: true },
+        actions: [...closeMore, { do: "wait", selector: '[data-vxs-dialog="release-notes"]' }],
+      },
+      update: {
+        scenario: "getting-help",
+        scenarioOptions: { agents: 3 },
+        actions: [
+          ...closeMore,
+          { do: "click", selector: '[data-vxs-part="update"]' },
+          { do: "wait", selector: '[data-vxs-dialog="update"]' },
+        ],
+      },
       // The tree's menus (U09). Each opens from its own row: the host row's "+" and "View", the host row itself with
       // three hosts, the vector repository's "More" and the open session's "More".
       hostadd: {

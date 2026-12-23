@@ -13,3 +13,8 @@
 @import "./screens/walkthrough/walkthrough.css";
 @import "./settings/settings.css";
 @import "./screens/browser/browser.css";
+@import "./screens/dialogs/dialogs.css";
+@import "./screens/getting-started/getting-started.css";
+@import "./screens/help-drawer/help-drawer.css";
+@import "./screens/feedback/feedback.css";
+@import "./screens/release-notes/release-notes.css";
