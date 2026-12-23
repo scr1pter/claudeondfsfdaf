@@ -5,6 +5,14 @@ import ts from "typescript"
 import { Option, Schema } from "effect"
 import { ConfigComputerV1 } from "@vectordevai/core/v1/config/computer"
 import { ConfigV1 } from "@vectordevai/core/v1/config/config"
+import { subagentLimitsPatch, subagentLimitsResetPatch } from "../../../app/src/components/settings-v2/subagent-limits"
+import { vectorScopePatch } from "../../../app/src/components/settings-v2/vectorscope-model"
+import {
+  workflowCeilingsPatch,
+  workflowCeilingsResetPatch,
+  workflowModePatch,
+  workflowSwitchPatch,
+} from "../../../app/src/components/settings-v2/workflow-settings-model"
 import baseline from "../../test/fixtures/config-top-level-keys-1.99.99.json" with { type: "json" }
 import { createComputerPolicy } from "./computer-policy"
 
@@ -107,6 +115,9 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
   const forwarding = new Set([
     "packages/app/src/components/dialog-custom-provider.tsx",
     "packages/app/src/components/settings-v2/subagents.tsx",
+    "packages/app/src/components/settings-v2/use-agent-switches.ts",
+    "packages/app/src/components/settings-v2/use-running-work.ts",
+    "packages/app/src/components/settings-v2/use-vectorscope.ts",
   ])
   const inspect = (file: string) => {
     const source = parse(file)
@@ -118,7 +129,7 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
           const patch = node.arguments[0]
           if (patch && ts.isObjectLiteralExpression(patch)) found.push({ file: relative, keys: keys(patch) })
           else {
-            // The two existing forwarding functions delegate to producers checked below. Any new opaque writer
+            // The forwarding functions delegate to producers checked below. Any new opaque writer
             // needs an explicit producer check, rather than silently accepting new engine-only settings.
             expect(forwarding.has(relative)).toBe(true)
             delegated.add(relative)
@@ -148,8 +159,9 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
   }
   sources(path.join(ROOT, "packages/app/src")).forEach(inspect)
   sources(path.join(ROOT, "packages/desktop/src")).forEach(inspect)
-  // The subagent switch's actual patch producer is the only nonliteral updateConfig payload besides the
-  // provider dialog's forwarding callback, whose save helper exposes its literal provider payload above.
+  // The provider dialog's save helper exposes its literal provider payload above. The other forwarding functions send
+  // what these producers return: the agent switches (use-agent-switches.ts), the subagent and workflow limits
+  // (use-running-work.ts) and the Vectorscope settings (use-vectorscope.ts).
   const subagents = parse(path.join(ROOT, "packages/app/src/components/settings-v2/subagent-switches.ts"))
   const declaration = subagents.statements
     .filter(ts.isVariableStatement)
@@ -161,6 +173,27 @@ test("app and desktop user/global config writes use only the 1.99.99 top-level k
   const body = ts.isParenthesizedExpression(initializer.body) ? initializer.body.expression : initializer.body
   if (!ts.isObjectLiteralExpression(body)) throw new Error("The subagent config producer needs a compatibility check.")
   found.push({ file: "subagent-switches.ts", keys: keys(body) })
+  const off = { permission: { workflow: "deny" }, tools: { workflow: false } } as const
+  const ceilings = workflowCeilingsPatch({}, { max_agents: "20", usd: "5" })
+  if (!ceilings.ok || !ceilings.patch) throw new Error("The workflow limits producer returned no patch.")
+  Object.entries({
+    workflowSwitchOn: workflowSwitchPatch(off, true, "ask"),
+    workflowSwitchOff: workflowSwitchPatch(undefined, false, "ask"),
+    workflowModePatch: workflowModePatch(undefined, "allow"),
+    vectorScopePatch: vectorScopePatch({ model: "a/b", variant: "", disabled: true }),
+  }).forEach(([file, patch]) => found.push({ file, keys: Object.keys(patch) }))
+  // `budget` is newer than 1.99.99, so nothing else may write it. The pages with these limits show them only once the
+  // engine reports `subagentLimits`: useRunningWork proves no owner before that, and both pages need the owner.
+  for (const patch of [
+    subagentLimitsPatch({ running: 2, perRequest: 4, usd: 5 }),
+    subagentLimitsResetPatch(),
+    ceilings.patch,
+    workflowCeilingsResetPatch(),
+  ])
+    expect(Object.keys(patch)).toEqual(["budget"])
+  expect(readFileSync(path.join(ROOT, "packages/app/src/components/settings-v2/use-running-work.ts"), "utf8")).toContain(
+    "() => (capabilities().subagentLimits ? serverSDK() : undefined),",
+  )
   expect(delegated).toEqual(forwarding)
   expect(found.length).toBeGreaterThan(0)
   for (const write of found)
