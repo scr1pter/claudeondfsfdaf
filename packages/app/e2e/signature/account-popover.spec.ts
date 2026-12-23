@@ -91,3 +91,30 @@ test("without a plan there is no meter, an ending plan ends, and a failed read s
   await open(page, { codium: "ending" })
   await expect(popover(page)).toContainText("64% of this month left · ends Dec 1")
 })
+
+test("a sign-out that could not finish says so", async ({ page }) => {
+  await open(page, { stuck: true })
+  await popover(page).getByRole("button", { name: "Sign out" }).click()
+  await expect(page.getByText("Could not sign out. Try again.")).toBeVisible()
+  await expect(chip(page)).toContainText("You · Codium Max")
+})
+
+test("a paused plan says why, and a later read that fails leaves what was read", async ({ page }) => {
+  await open(page, { codium: "update-card" })
+  await expect(popover(page)).toContainText("Your Codium plan is paused until its payment goes through.")
+  await page.keyboard.press("Escape")
+  await expect(popover(page)).toHaveCount(0)
+  // Over a minute later, so that opening reads the plan again.
+  await page.evaluate(() => {
+    const now = Date.now
+    Date.now = () => now() + 61_000
+    Object.assign((window as unknown as { accountBridge: object }).accountBridge, { offline: true })
+  })
+  await chip(page).press("Enter")
+  await expect(popover(page).getByRole("button", { name: "Account settings" })).toBeFocused()
+  await expect.poll(() => calls(page)).toEqual([["codium"]])
+  await page.keyboard.press("Tab")
+  await expect(popover(page).getByRole("button", { name: "Plans" })).toBeFocused()
+  await expect(popover(page).getByRole("meter")).toHaveAttribute("aria-valuenow", "64")
+  await expect(chip(page)).toContainText("You · Codium Max")
+})

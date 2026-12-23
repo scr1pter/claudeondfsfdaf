@@ -77,6 +77,12 @@ html[data-shell="signature"] [data-vxs-account-popover] [data-part="line"] {
   color: var(--vxs-text-2);
 }
 
+html[data-shell="signature"] [data-vxs-account-popover] [data-part="notice"] {
+  margin: 4px 0 0;
+  font: 400 12px/16px var(--vxs-font-ui);
+  color: var(--vxs-needs);
+}
+
 html[data-shell="signature"] [data-vxs-account-popover] [data-part="activity"] {
   padding: 2px 10px 8px;
 }

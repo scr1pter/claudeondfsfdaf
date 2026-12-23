@@ -2,15 +2,15 @@
 // left, this computer's activity, and the ways to Settings and out. It opens upward over the account row, 8 px from the
 // sidebar's left edge. Shares and dates only: the status never carries an amount, and the token counts in the usage
 // summary are not drawn.
+import type { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
-import { createResource, createSignal, For, Match, onMount, Show, Switch, type JSX } from "solid-js"
+import { createResource, createSignal, For, Match, Show, Switch, type JSX } from "solid-js"
 import { remoteTab } from "@/components/settings-v2/remote-model"
 import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
 import { useProviders } from "@/hooks/use-providers"
 import { showToast } from "@/utils/toast"
 import { normalizeUsageSummary, usageStreakCalendar } from "@/utils/usage-summary"
-import { codiumChanged } from "@/vector-account"
 import { useFrameContext } from "../../frame/frame-context"
 import type { AccountUsage } from "./account"
 import "./account-popover.css"
@@ -23,6 +23,9 @@ export function AccountPopover(props: {
   label: string
   title: string
   usage?: AccountUsage
+  codium?: ModelPlanStatus.Status
+  /** Reads the plan again, at most once a minute. */
+  onOpen: () => void
   /** The avatar and the words beside it, drawn in the row and again at the popover's head. */
   face: () => JSX.Element
   /** Drawn in the row only: the Founding pill. */
@@ -43,17 +46,23 @@ export function AccountPopover(props: {
   const signOut = () => {
     const footer = props.footer()
     setOpen(false)
-    void platform.vectorAccount
-      ?.logout()
+    const failed = () => showToast({ variant: "error", title: ctx.t("vxs.sidebar.account.signOut.failed") })
+    // The desktop answers a sign-out it could not finish with the account still signed in.
+    void platform.vectorAccount?.logout().then((status) => {
+      if (status.authenticated || status.error) return failed()
       // The row is "Sign in to Vector" by then, another button than the one that opened this.
-      .then(() => footer?.querySelector<HTMLElement>("[data-vector-account-chip]")?.focus())
-      .catch(() => showToast({ variant: "error", title: ctx.t("vxs.sidebar.account.signOut.failed") }))
+      if (document.activeElement !== document.body && !footer?.contains(document.activeElement)) return
+      footer?.querySelector<HTMLElement>("[data-vector-account-chip]")?.focus()
+    }, failed)
   }
 
   return (
     <VxsPopover
       open={open()}
-      onOpenChange={setOpen}
+      onOpenChange={(value) => {
+        setOpen(value)
+        if (value) props.onOpen()
+      }}
       placement="top-start"
       gutter={4}
       shift={0}
@@ -77,7 +86,7 @@ export function AccountPopover(props: {
         <div data-vxs="menu-heading">{ctx.t("vxs.sidebar.account.activity")}</div>
         <Activity />
         <div data-vxs="menu-separator" role="separator" />
-        <PairPhone onSelect={() => go("remote")} />
+        <PairPhone codium={props.codium} onSelect={() => go("remote")} />
         <button type="button" data-vxs="menu-item" onClick={() => go("account")}>
           {ctx.t("vxs.sidebar.account.settings")}
         </button>
@@ -96,19 +105,12 @@ export function AccountPopover(props: {
 }
 
 /** Only where Settings has its Remote page: the desktop, on an account that may use it. */
-function PairPhone(props: { onSelect: () => void }) {
+function PairPhone(props: { codium?: ModelPlanStatus.Status; onSelect: () => void }) {
   const ctx = useFrameContext()
   const platform = usePlatform()
-  const [offered] = createResource(async () => {
-    if (!platform.remote) return false
-    const [status, local] = await Promise.all([
-      platform.vectorAccount?.codium?.().catch(() => undefined),
-      platform.remote.status().catch(() => undefined),
-    ])
-    return remoteTab(status, local)
-  })
+  const [local] = createResource(async () => platform.remote?.status().catch(() => undefined))
   return (
-    <Show when={offered()}>
+    <Show when={platform.remote && remoteTab(props.codium, local())}>
       <button type="button" data-vxs="menu-item" onClick={() => props.onSelect()}>
         {ctx.t("vxs.sidebar.account.pair")}
       </button>
@@ -144,16 +146,16 @@ function Usage(props: { usage: AccountUsage }) {
       <div data-part="line">
         {text()} · {date()}
       </div>
+      <Show when={props.usage.notice}>{(notice) => <p data-part="notice">{notice()}</p>}</Show>
     </div>
   )
 }
 
-/** Mounted while the popover is open, so each opening reads this computer's activity, and the plan, once. */
+/** Mounted while the popover is open, so each opening reads this computer's activity once. */
 function Activity() {
   const ctx = useFrameContext()
   const sdk = useServerSDK()
   const providers = useProviders()
-  onMount(codiumChanged)
   const [summary] = createResource(async () => {
     const response = await sdk().client.experimental.session.usage()
     if (response.data) return normalizeUsageSummary(response.data)

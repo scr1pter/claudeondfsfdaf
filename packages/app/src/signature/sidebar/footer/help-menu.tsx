@@ -47,10 +47,7 @@ export function SidebarHelpMenu(props: { footer: () => HTMLElement | undefined }
         <VxsMenuSeparator />
         <VxsMenuItem onSelect={() => platform.openLink(DOCS)}>{ctx.t("vxs.sidebar.help.docs")}</VxsMenuItem>
         <VxsMenuItem onSelect={() => platform.openLink(DOCS)}>{ctx.t("vxs.sidebar.help.bestPractices")}</VxsMenuItem>
-        <VxsMenuItem
-          title={ctx.t("vxs.sidebar.help.changelogTip")}
-          onSelect={() => platform.openLink(`${DOCS}/changelog`)}
-        >
+        <VxsMenuItem title={ctx.t("vxs.sidebar.help.changelogTip")} onSelect={() => platform.openLink(`${DOCS}/changelog`)}>
           {ctx.t("vxs.sidebar.help.changelog")}
         </VxsMenuItem>
         <VxsMenuItem onSelect={() => ctx.bridge.open.reportBug()}>{ctx.t("vxs.sidebar.help.feedback")}</VxsMenuItem>

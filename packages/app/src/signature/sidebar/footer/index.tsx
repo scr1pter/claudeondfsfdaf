@@ -17,7 +17,8 @@ import { SidebarHelpMenu } from "./help-menu"
 
 export function SidebarFooter() {
   const ctx = useFrameContext()
-  const account = useAccountRow()
+  const reading = useAccountRow()
+  const account = reading.row
   const [footer, setFooter] = createSignal<HTMLElement>()
   const pending = () => ctx.bridge.update.pending() ?? signatureSample().update
   const restart = createUpdateRestart({
@@ -73,6 +74,8 @@ export function SidebarFooter() {
               })}
               title={[row().name, ...(row().plan ? [row().plan] : [])].join(" · ")}
               usage={row().usage}
+              codium={reading.codium()}
+              onOpen={reading.refresh}
               face={() => (
                 <>
                   <Show
