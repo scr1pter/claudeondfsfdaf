@@ -608,6 +608,16 @@ describe("how a Vector-runtime parallel agent's turn ended", () => {
     expect(record).toMatchObject({ status: "failed", error: "Model unavailable: scripted/retired-model" })
   })
 
+  test("a turn whose last step failed without a reason fails the run too", async () => {
+    finished()
+    engineState.messages = () => [{ ...failed, error: { type: "unknown", message: "" } }, user]
+
+    expect(await settle((await launch("failed-silently")).id)).toMatchObject({
+      status: "failed",
+      error: "The agent's turn ended with an error.",
+    })
+  })
+
   test("a turn that recovered from a failed step is not a failure", async () => {
     finished()
     engineState.messages = () => [{ type: "assistant", id: "msg_0004", finish: "stop" }, failed, user]

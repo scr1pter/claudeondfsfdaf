@@ -243,17 +243,16 @@ function assistantFailure(response: EngineMessageResponse, afterMessageId?: stri
     .at(-1)
   const assistant = item && assistantOf(item)
   if (!assistant) return { settled: false as const }
-  if (!assistant.error) {
+  // A failed step is a failure even when the engine could not say why.
+  if (assistant.error === undefined && assistant.finish !== "error") {
     // A projected V2 assistant without a finish reason is an in-progress turn,
     // even if the process-local active registry briefly has not observed it.
     if (item?.type === "assistant" && !item.finish) return { settled: false as const }
     return { settled: true as const, finish: assistant.finish }
   }
-  if (typeof assistant.error === "string") return { settled: true as const, error: assistant.error }
-  return {
-    settled: true as const,
-    error: assistant.error.data?.message ?? assistant.error.message ?? "The scheduled agent failed.",
-  }
+  const reason =
+    typeof assistant.error === "string" ? assistant.error : assistant.error?.data?.message || assistant.error?.message
+  return { settled: true as const, error: reason || "The scheduled agent failed." }
 }
 
 const failureMessage = (error: unknown) => (error instanceof Error ? error.message : String(error))

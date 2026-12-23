@@ -623,9 +623,10 @@ async function engineTurnFailure(
   if (!messages) return undefined
   const last = lastAssistant(messages)
   if (!last) return "The agent stopped before it answered. Check that its model is still available, then run it again."
-  if (last.finish !== "error" && !last.error) return undefined
-  if (typeof last.error === "string") return last.error
-  return last.error?.data?.message ?? last.error?.message ?? "The agent's turn ended with an error."
+  if (last.finish !== "error" && last.error === undefined) return undefined
+  // The engine cannot always say why, and the caller takes an empty reason for a turn that did not fail.
+  const reason = typeof last.error === "string" ? last.error : last.error?.data?.message || last.error?.message
+  return reason || "The agent's turn ended with an error."
 }
 
 // The session's latest messages, newest first, or undefined when they cannot be read.
