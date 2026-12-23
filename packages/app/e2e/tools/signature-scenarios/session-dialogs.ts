@@ -64,6 +64,8 @@ type Options = NonNullable<Parameters<typeof sidebarScenario>[0]> & {
   oldLinks?: string[]
   /** The Vector Hands run the Watch dialog shows, held by the "Recheck keyboard focus" conversation. */
   hands?: "working" | "paused" | "stopped"
+  /** Paused after the computer was locked: the mouse and keyboard have to be checked before it goes on. */
+  checkInput?: boolean
   /** The holder is the open conversation in place of another one. */
   own?: boolean
   mcp?: Record<string, { status: string; error?: string }>
@@ -330,7 +332,12 @@ function hands(sessionID: string, phase: NonNullable<Options["hands"]>): Item[] 
   ]
 }
 
-const computer = (phase: NonNullable<Options["hands"]>, sessionID: string, title: string): FakeComputerScript => ({
+const computer = (
+  phase: NonNullable<Options["hands"]>,
+  sessionID: string,
+  title: string,
+  checkInput?: boolean,
+): FakeComputerScript => ({
   prefs: { enabled: true, consentedAt: 1 },
   state: {
     phase,
@@ -339,7 +346,8 @@ const computer = (phase: NonNullable<Options["hands"]>, sessionID: string, title
     holder: { sessionID, directory: open.directory, title, startedAt: HANDS_START, actions: 9 },
     apps: [{ key: "dev.vector.dev", name: "Vector Dev" }],
     step: "Pressing Tab through Settings › Default models in Vector Dev",
-    ...(phase === "paused" ? { pause: "button" as const } : {}),
+    ...(phase === "paused" ? { pause: checkInput ? ("locked" as const) : ("button" as const) } : {}),
+    ...(checkInput ? { problem: "input_check" as const } : {}),
   },
 })
 
@@ -507,7 +515,12 @@ export default function scenario(options: Options = {}): Scenario {
             const target = window as Window & { __vectorE2E?: Record<string, unknown> }
             target.__vectorE2E = { ...target.__vectorE2E, computer }
           },
-          computer(options.hands, holder, options.own ? "Warn on review model evidence" : RECHECK_TITLE),
+          computer(
+            options.hands,
+            holder,
+            options.own ? "Warn on review model evidence" : RECHECK_TITLE,
+            options.checkInput,
+          ),
         )
       await page.route(/\/lsp(?:\?|$)/, (route) =>
         reads(route)

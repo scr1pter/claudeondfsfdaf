@@ -572,6 +572,17 @@ test("watch: the run's steps, its picture over the window, and the controls", as
   expect(calls.flatMap((call) => (call.method === "command" ? [call.command] : []))).toEqual(["takeover", "stop"])
 })
 
+test("watch: after the computer was locked the mouse and keyboard check stands in for Resume", async ({ page }) => {
+  await open(page, { hands: "paused", own: true, checkInput: true })
+  await page.locator('[data-vxs-tool="tasks"]').click()
+  await page.getByRole("button", { name: "Watch" }).last().click()
+  const watch = dialog(page, "watch")
+  await expect(watch.getByRole("button", { name: "Stop", exact: true })).toBeVisible()
+  await expect(watch.getByRole("button", { name: "Resume" })).toHaveCount(0)
+  await watch.getByRole("button", { name: "Check mouse and keyboard" }).click()
+  await expect(page.locator('[data-component="computer-input-check"]')).toBeVisible()
+})
+
 test("status: the tabs take the arrow keys, and the switches do what they say", async ({ page }) => {
   await open(page, {
     mcp: { filesystem: { status: "connected" }, docs: { status: "needs_auth" }, old: { status: "disabled" } },

@@ -43,7 +43,8 @@ export function ComputerCard(props: ComputerCardProps) {
 
 function HolderView(props: ComputerCardProps & { card: HolderCard }) {
   const titleID = createUniqueId()
-  const { t, now, shot, appRequest, pause, stop, desktop, takeOver, resume, resumeReady } = createHolder(props)
+  const { t, now, shot, appRequest, pause, stop, desktop, takeOver, resume, resumeReady, checkInput } =
+    createHolder(props)
 
   return (
     <article
@@ -168,25 +169,16 @@ function HolderView(props: ComputerCardProps & { card: HolderCard }) {
           )}
         </Show>
         <Show when={desktop && props.card.takeOver}>
-          <button
-            type="button"
-            class="vector-bg-tasks-computer-button"
-            onClick={takeOver}
-          >
+          <button type="button" class="vector-bg-tasks-computer-button" onClick={takeOver}>
             {t("computer.action.takeOver")}
           </button>
         </Show>
         <Show when={desktop && props.card.resume}>
-          <button
-            type="button"
-            class="vector-bg-tasks-computer-button"
-            disabled={!resumeReady()}
-            onClick={resume}
-          >
+          <button type="button" class="vector-bg-tasks-computer-button" disabled={!resumeReady()} onClick={resume}>
             {t("computer.action.resume")}
           </button>
         </Show>
-        <Show when={props.card.checkInput && computerState?.checkInput}>
+        <Show when={checkInput()}>
           {(check) => (
             <button type="button" class="vector-bg-tasks-computer-button" onClick={() => check()()}>
               {t("computer.action.checkInput")}

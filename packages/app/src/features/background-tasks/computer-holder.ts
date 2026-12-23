@@ -1,4 +1,5 @@
-// What the Hands card does, apart from how it looks: the holder's clock, screenshot, app ask, Stop, Take over and Resume.
+// What the Hands card does, apart from how it looks: the holder's clock, screenshot, app ask, Stop, Take over, Resume
+// and the input check.
 // Today's card (computer-card.tsx) and the Signature watch window (signature/screens/session-dialogs/watch.tsx) use it.
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -84,6 +85,8 @@ export function createHolder(props: {
     desktop,
     takeOver: () => run(() => desktop!.command("takeover")),
     resume: () => run(() => desktop!.command("resume")),
+    /** Opens the mouse and keyboard check the card asks for in place of Resume. */
+    checkInput: () => (props.card.checkInput ? computerState?.checkInput : undefined),
     /** Windows Resume waits until its input setup is verified. */
     resumeReady: () => computerState?.state()?.backend !== "local-windows" || !!computerState?.resumeReady?.(),
   }

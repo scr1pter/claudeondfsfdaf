@@ -236,6 +236,13 @@ function Holder(props: ComputerWatchProps & { card: HolderCard }) {
               {holder.t("computer.action.resume")}
             </VxsButton>
           </Show>
+          <Show when={holder.checkInput()}>
+            {(check) => (
+              <VxsButton kind="primary" size={24} onClick={() => check()()}>
+                {holder.t("computer.action.checkInput")}
+              </VxsButton>
+            )}
+          </Show>
           <VxsButton kind="accent" size={24} title={holder.t("vxs.dialogs.watch.stopTitle")} onClick={holder.stop}>
             {holder.t("computer.action.stop")}
           </VxsButton>
