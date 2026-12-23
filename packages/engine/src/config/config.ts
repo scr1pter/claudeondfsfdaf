@@ -689,6 +689,8 @@ function globalConfigFile() {
   return candidates[0]
 }
 
+const FORMATTING = { insertSpaces: true, tabSize: 2 }
+
 function patchJsonc(input: string, patch: unknown, path: string[] = []): string {
   // A field sent as undefined removes it. Under a key the file does not have yet there is nothing to remove, where
   // jsonc-parser throws instead of doing nothing.
@@ -696,13 +698,20 @@ function patchJsonc(input: string, patch: unknown, path: string[] = []): string 
     const root = parseTree(input)
     if (!root || !findNodeAtLocation(root, path.slice(0, -1))) return input
   }
+  // A permission written as one word ("allow") has no keys to patch. Its meaning, the word for "*", is written out
+  // first; rules added after it still win, as the engine reads the last match.
+  if (isRecord(patch) && path[0] === "permission") {
+    const root = parseTree(input)
+    const node = root && findNodeAtLocation(root, path)
+    if (node?.type === "string")
+      return patchJsonc(
+        applyEdits(input, modify(input, path, { "*": node.value }, { formattingOptions: FORMATTING })),
+        patch,
+        path,
+      )
+  }
   if (!isRecord(patch)) {
-    const edits = modify(input, path, patch, {
-      formattingOptions: {
-        insertSpaces: true,
-        tabSize: 2,
-      },
-    })
+    const edits = modify(input, path, patch, { formattingOptions: FORMATTING })
     return applyEdits(input, edits)
   }
 
