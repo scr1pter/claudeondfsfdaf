@@ -340,7 +340,6 @@ for (const [when, directory, type] of [
   test(`review settings are never saved once ${when} came back without connected tools`, async ({ page }) => {
     const app = await open(page, { path: "/place/connections" })
     const before = screen(page).getByRole("button", { name: /^Before a commit/ })
-    const cap = screen(page).getByRole("textbox", { name: "Review cap in dollars" })
     await before.click()
     await page.getByRole("menuitemradio", { name: "Run", exact: true }).click()
     const ask = page.getByRole("alertdialog").filter({ has: page.getByRole("button", { name: "Save anyway" }) })
@@ -348,17 +347,36 @@ for (const [when, directory, type] of [
 
     // The question is open and the engine does not have the connected workspace any more.
     app.flags.current = { workflows: true }
-    const read = page.waitForResponse(/\/experimental\/capabilities/)
     app.emit({ type, properties: { directory } }, directory)
-    await read
-    await expect(cap).toHaveCount(0)
+    await expect(screen(page).getByText("Review loops")).toHaveCount(0)
     await ask.getByRole("button", { name: "Save anyway" }).click()
     await expect(ask).toHaveCount(0)
     await expect(tool(page, "browser")).toBeVisible()
-    await expect(screen(page).getByText("Review loops")).toHaveCount(0)
     await page.waitForTimeout(500)
     expect(app.saved).toEqual([])
   })
+
+test("a cap typed while the engine starts again is not saved when it comes back without connected tools", async ({
+  page,
+}) => {
+  const app = await open(page, { path: "/place/connections", idle: true, review: { max_cost_usd: 3 } })
+  const cap = screen(page).getByRole("textbox", { name: "Review cap in dollars" })
+  const release = Promise.withResolvers<void>()
+  await cap.fill("5")
+  await page.route(/\/experimental\/(connect(?:\/runs)?|capabilities)(?:\?|$)/, async (route) => {
+    await release.promise
+    await route.fallback()
+  })
+  app.flags.current = { workflows: true }
+  app.restart()
+  await expect(cap).toHaveJSProperty("readOnly", true)
+  await page.keyboard.press("Tab")
+  release.resolve()
+  await expect(cap).toHaveCount(0)
+  await expect(tool(page, "browser")).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(app.saved).toEqual([])
+})
 
 test("a cap typed while the engine starts again is saved once it is back", async ({ page }) => {
   const app = await open(page, { path: "/place/connections", idle: true, review: { max_cost_usd: 3 } })

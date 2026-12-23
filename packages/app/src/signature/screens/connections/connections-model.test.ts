@@ -9,6 +9,7 @@ import {
   toolRows,
   underPolicy,
   visibleRows,
+  reviewsGoTo,
   type Sources,
   type Translate,
 } from "./connections-model"
@@ -154,6 +155,9 @@ describe("where code goes", () => {
     expect(row("vectorscope", { members, reviewModel: { ...codium, why: "role" } })?.sends.text).toBe(
       "Your provider: acme",
     )
+    // The review cap is shown by the same answer.
+    expect(reviewsGoTo({ members, reviewModel: { ...codium, why: "role" } })).toBe("provider:acme")
+    expect(reviewsGoTo({ members: [], reviewModel: { ...codium, why: "role" } })).toBe(codium.to)
   })
 
   test("a member that names no destination says so and is never called safe", () => {

@@ -263,11 +263,15 @@ export function ago(minutes: number) {
   return `${Math.floor(minutes / 60 / 24)}d`
 }
 
+/** Where reviews send code: the engine's own answer, and until it has one the model Vectorscope would choose. */
+export const reviewsGoTo = (input: Pick<Sources, "members" | "reviewModel">) =>
+  input.members.find((item) => item.id === "vectorscope")?.sendsTo ?? input.reviewModel?.to
+
 function vectorscope(input: Sources, t: Translate, taken: Set<string>): ToolRow {
   taken.add("vectorscope")
   const member = input.members.find((item) => item.id === "vectorscope")
   const model = input.reviewModel
-  const to = member?.sendsTo ?? model?.to
+  const to = reviewsGoTo(input)
   const review = lastReview(input, t)
   const open: ToolAction = {
     id: "vectorscope",

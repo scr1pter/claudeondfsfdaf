@@ -30,6 +30,7 @@ import {
   refusedServer,
   toolRows,
   visibleRows,
+  reviewsGoTo,
   type ToolAction,
   type ToolPlace,
   type ToolRow,
@@ -483,7 +484,7 @@ function Screen(props: { rest: string; repository?: RepositoryTools }) {
                 {(reader) => (
                   <ReviewLoops
                     tools={reader()}
-                    priced={tools.sources().reviewModel?.to.startsWith("provider:") === true}
+                    priced={reviewsGoTo(tools.sources())?.startsWith("provider:") === true}
                     t={ctx.t}
                   />
                 )}
