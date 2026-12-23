@@ -193,8 +193,10 @@ html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="chevron"][da
   transform: none;
 }
 
-/* A switch: 32 x 18 drawn, 24 px to press. */
+/* A switch: 32 x 18 drawn, 24 px to press. It holds its own input, so that one scrolls into view with its row when the
+   keyboard gets to it. */
 html[data-shell="signature"] [data-vxs-models="manage"] [data-slot="switch"] {
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;

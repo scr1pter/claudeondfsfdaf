@@ -192,6 +192,18 @@ test("flag on: a switch, its section's switch and Show more work by mouse, and t
   await expect(picker.getByText("Your API key")).toHaveCount(0)
 })
 
+test("flag on: in a short window the list follows the keyboard from switch to switch", async ({ page }) => {
+  await open(page, {}, { width: 1000, height: 420 })
+  const dialog = await openManage(page)
+  const last = switchOf(dialog, "GPT-6.1 Sol Deep")
+  await expect(last.locator("xpath=ancestor::*[@data-slot='row']")).not.toBeInViewport()
+  await headOf(groupOf(dialog, "Vector Codium")).focus()
+  // The section's own switch, then the eight models that can be turned.
+  for (const _ of Array(9)) await page.keyboard.press("Tab")
+  await expect(last).toBeFocused()
+  await expect(last.locator("xpath=ancestor::*[@data-slot='row']")).toBeInViewport({ ratio: 0.9 })
+})
+
 test("flag on: Manage models works by keyboard alone", async ({ page }) => {
   await open(page)
   const dialog = await openManage(page)
