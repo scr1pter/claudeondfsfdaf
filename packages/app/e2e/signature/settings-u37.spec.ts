@@ -347,6 +347,15 @@ test("Browser: the profile rows ask before clearing, and links open where chosen
   await expect(select(page, "Open external links in")).toContainText("Vector")
   expect(await clickTranscriptLink(page, false)).toEqual(["https://docs.example.com/page"])
   await keyboardPick(page, "Open external links in", "Your default browser")
+
+  const check = toggle(page, "Check changes in the browser after each edit")
+  await expect(check).not.toBeChecked()
+  await check.press("Space")
+  await expect.poll(() => app.engine.patches.at(-1)).toEqual({ experimental: { browser_check: true } })
+  await app.reload()
+  await expect(check).toBeChecked()
+  await check.locator("xpath=..").click()
+  await expect.poll(() => app.engine.patches.at(-1)).toEqual({ experimental: { browser_check: false } })
 })
 
 test("Browser: the repository's dev server is listed, and only one Vector started offers Stop", async ({ page }) => {

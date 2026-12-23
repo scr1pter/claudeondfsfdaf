@@ -111,6 +111,12 @@ export const settingsGeneral = {
   "vxs.settings.browser.servers.stopped": "Stopped",
   "vxs.settings.browser.servers.stop": "Stop",
   "vxs.settings.browser.servers.stopNamed": "Stop {{name}}",
+  "vxs.settings.browser.servers.stopFailed": "Could not stop {{name}}",
+  "vxs.settings.browser.checks": "Checks",
+  "vxs.settings.browser.checks.text": "Let Vector look at its own web changes before it calls them done.",
+  "vxs.settings.browser.check": "Check changes in the browser after each edit",
+  "vxs.settings.browser.check.text":
+    "After Vector edits a page it opens it on your local server and looks for errors.",
   "vxs.settings.browser.access": "Access",
   "vxs.settings.browser.access.text": "What the agent may do in Vector's browser, site by site.",
   "vxs.settings.browser.use": "Vector can use the browser",

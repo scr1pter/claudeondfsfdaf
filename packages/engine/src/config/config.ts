@@ -173,6 +173,12 @@ export function projectExecutableConfig(config: Info, trusted: boolean, base: In
       if (sizing) next.sizing = sizing
       else delete next.sizing
     }
+    // Checking pages in the browser costs model calls and opens them: the user's own switch.
+    if (next.experimental?.browser_check === true && base.experimental?.browser_check !== true) {
+      const experimental = { ...next.experimental }
+      delete experimental.browser_check
+      next.experimental = experimental
+    }
     if (next.experimental?.continue_loop_on_deny === true && base.experimental?.continue_loop_on_deny !== true) {
       const experimental = { ...next.experimental }
       delete experimental.continue_loop_on_deny

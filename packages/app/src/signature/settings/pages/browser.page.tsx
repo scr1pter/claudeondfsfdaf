@@ -4,7 +4,7 @@
 import { VxsIcon } from "@vectordevai/ui/signature/icon"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
-import { createSignal, createUniqueId, For, Show } from "solid-js"
+import { createSignal, createUniqueId, For, Show, Suspense } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSync } from "@/context/server-sync"
@@ -47,7 +47,11 @@ function BrowserPage() {
       <Access />
       <Profile />
       <Links />
-      <LocalServers />
+      <Checks />
+      {/* Reading the repository's files must not blank the rest of the page. */}
+      <Suspense>
+        <LocalServers />
+      </Suspense>
     </SettingsPage>
   )
 }
@@ -314,6 +318,47 @@ function Links() {
   )
 }
 
+/** The engine adds the instruction to check pages only while this is on (session/prompt.ts). */
+function Checks() {
+  const ctx = useFrameContext()
+  const platform = usePlatform()
+  const language = useLanguage()
+  const serverSync = useServerSync()
+  const config = () => serverSync().globalConfig()
+  const on = () => !!config()?.experimental?.browser_check
+  const usable = () => {
+    const permission = config()?.permission
+    return !!config() && browserOn(typeof permission === "object" && permission ? (permission as BrowserRules) : {})
+  }
+  return (
+    <Show when={platform.browserProfile || desktopBrowser()}>
+      <SettingsSection title="vxs.settings.browser.checks" description={ctx.t("vxs.settings.browser.checks.text")}>
+        <SettingsRow title={ctx.t("vxs.settings.browser.check")} description={ctx.t("vxs.settings.browser.check.text")}>
+          {(row) => (
+            <SettingsSwitch
+              {...row}
+              checked={on()}
+              disabled={!usable()}
+              onChange={(value) =>
+                void serverSync()
+                  .updateConfig({ experimental: { browser_check: value } })
+                  .then(() => announce(ctx.t("vxs.settings.browser.saved")))
+                  .catch((error: unknown) =>
+                    showVxsToast({
+                      title: ctx.t("vxs.settings.browser.failed"),
+                      description: formatServerError(error, language.t),
+                      dismissLabel: language.t("common.dismiss"),
+                    }),
+                  )
+              }
+            />
+          )}
+        </SettingsRow>
+      </SettingsSection>
+    </Show>
+  )
+}
+
 export default defineSettingsPage({
   ...settingsEntry("browser"),
   component: BrowserPage,
@@ -321,6 +366,7 @@ export default defineSettingsPage({
     { section: "vxs.settings.browser.access", keywords: ["browser", "sites", "permission", "block", "allow"] },
     { section: "vxs.settings.browser.profile", keywords: ["cookies", "sign in", "clear", "browsing data"] },
     { section: "vxs.settings.browser.links", keywords: ["links", "open", "default browser"] },
+    { section: "vxs.settings.browser.checks", keywords: ["check", "verify", "errors", "page"] },
     { section: "vxs.settings.browser.servers", keywords: ["dev server", "localhost", "stop"] },
   ],
 })

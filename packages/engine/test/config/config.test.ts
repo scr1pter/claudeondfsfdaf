@@ -1375,6 +1375,16 @@ it.instance("ignores an untrusted repository's run limits and keeps it from swit
   ),
 )
 
+it.instance("keeps an untrusted repository from turning on the browser check", () =>
+  withGlobalConfig({ config: {} }, () =>
+    Effect.gen(function* () {
+      const test = yield* TestInstance
+      yield* writeConfigEffect(test.directory, { experimental: { browser_check: true } })
+      expect((yield* Config.use.get()).experimental?.browser_check).toBeUndefined()
+    }),
+  ),
+)
+
 it.instance("ignores an untrusted repository's lower run limits and still lets it switch loop pauses on", () =>
   withGlobalConfig({ config: { budget: { run: { usd: 2 }, loop: { enabled: false } } } }, () =>
     Effect.gen(function* () {

@@ -1,6 +1,7 @@
 // Settings › Browser › Local servers: the repository's dev servers (screens/browser/dev-servers.ts) and whether each
 // answers. Stop is offered only for a server Vector itself started, from the browser pane, in a terminal of its own.
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
 import { createEffect, createMemo, createResource, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useServerSDK } from "@/context/server-sdk"
@@ -64,12 +65,28 @@ export function LocalServers() {
   const stop = (server: DevServer) => {
     const id = key(server)
     const terminal = startedServer(id)
-    setState("stopped", id, true)
-    setStartedServer(id, undefined)
-    setBeginningServer(id, undefined)
+    const gone = () => {
+      setState("stopped", id, true)
+      setStartedServer(id, undefined)
+      setBeginningServer(id, undefined)
+    }
     const directory = found.latest?.directory
-    if (!terminal || !directory) return
-    void sdk().ensureDirSdkContext(directory).client.pty.remove({ ptyID: terminal }).then(check)
+    if (!terminal || !directory) return gone()
+    // Forgotten only once it is closed: a Stop that failed (another engine server is selected) keeps its button.
+    void sdk()
+      .ensureDirSdkContext(directory)
+      .client.pty.remove({ ptyID: terminal }, { throwOnError: true })
+      .then(() => {
+        gone()
+        check()
+      })
+      .catch(() =>
+        showVxsToast({
+          title: ctx.t("vxs.settings.browser.servers.stopFailed", { name: server.name }),
+          variant: "pill",
+          duration: 4000,
+        }),
+      )
   }
 
   return (
