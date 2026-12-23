@@ -55,6 +55,15 @@ const barOf = (page: Page) => panelOf(page).getByRole("group", { name: "Failed c
 const failureOf = async (project: string) =>
   (await engineJSON<{ failure?: { id: number; command: string; exitCode: number } }[]>("/pty", project))[0]?.failure
 
+/** Reloads the page until its terminal is attached again: what is typed before that is lost. */
+async function reload(page: Page) {
+  const attached = page
+    .waitForEvent("websocket", (socket) => socket.url().includes("/pty/"))
+    .then((socket) => socket.waitForEvent("framereceived"))
+  await page.reload()
+  await attached
+}
+
 async function run(page: Page, command: string) {
   await page.keyboard.type(command)
   await page.keyboard.press("Enter")
@@ -110,7 +119,7 @@ test("a failed command goes into the message as one reference, and to the agent 
   await expect(preview).toHaveCount(0)
 
   // It is kept with the message being written, and comes off again.
-  await page.reload()
+  await reload(page)
   await expect(reference).toBeVisible()
   await expect(bar).toHaveCount(0)
   await page.getByRole("button", { name: "Remove failed command: sh check.sh" }).click()
@@ -155,7 +164,7 @@ test("what is not a failure leaves no bar, one still waiting outlives a reload, 
   expect(await failureOf(project)).toMatchObject({ id: 1, command: "ls ./missing-folder", exitCode: 2 })
 
   // The reloaded page attaches to the same terminal, which still says what failed and still tells the next one.
-  await page.reload()
+  await reload(page)
   await expect(bar).toContainText("ls ./missing-folder")
   await expect(bar).toContainText("Exit code 2")
   await panelOf(page).locator('[data-component="terminal"]').first().click()
@@ -246,7 +255,7 @@ test.describe("when the engine reloads or restarts under it", () => {
     await panelOf(page).locator('[data-component="terminal"]').first().click()
     await run(page, "(exit 4)")
     await expect(bar).toContainText("Exit code 4")
-    await page.reload()
+    await reload(page)
     await expect(bar).toContainText("Exit code 4")
     await panelOf(page).locator('[data-component="terminal"]').first().click()
     await run(page, "echo still-$MARK; (exit 5)")
