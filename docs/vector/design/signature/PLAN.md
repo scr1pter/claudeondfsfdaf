@@ -24,7 +24,7 @@ Vector gets a new look and six new features, and **ships by January 1, 2027**. E
 | Dec 30 | Fix it. Read all the code once more |
 | Dec 31 | Switch the new design on and open the final pull request into `main` |
 
-Builder A's 54 units are about 42 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
+Builder A's 52 units are about 39 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
 
 **If we run late, cut in this order:** touch in the simulator, if it is not proven by Dec 28; the agent driving the simulator (U46C); the real simulator (U46B, so the pane stays hidden); the live cloud screen inside the pane (second half of U49); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
@@ -32,8 +32,8 @@ Builder A's 54 units are about 42 days of work for one agent, so it needs about 
 
 | Builder | Account | Takes |
 |---|---|---|
-| **A** | Claude (2) | **Every screen,** and what runs behind them. All of Settings, the editor, every pane, dialog, menu and button |
-| **Lead** | Claude (1) | Bringing in `main`, the frame check, the browser tests, the final check |
+| **A** | Claude (2) | **The whole redesign: every board, copied into the app and working.** All of Settings, the editor, every pane, dialog, menu and button. **It also builds the Plan and Artifacts features completely,** with everything behind them |
+| **Lead** | Claude (1) | What has no board: bringing in `main`, the real iOS Simulator, the browser tests, the frame check, the final check |
 
 The two Codex accounts are a reserve. They build nothing unless the owner says so.
 
@@ -60,10 +60,12 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 | **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
 | **U53B** | Move the old browser tests to the new design | no board | now for step 2; every feature unit for the rest | M |
+| **U46B** | iOS Simulator: the real one on the Mac ([details](build/features/simulator.md)) | no board: unit tests with a fake `xcrun` | now | XL |
+| **U46C** | iOS Simulator: letting the agent drive it ([details](build/features/simulator.md)) | no board: tool unit test | U46B | M |
 
 The sidebar is done: 383 px wide, and each running session shows once, in the app and on every board.
 
-### Builder A: every screen, and what runs behind it
+### Builder A: every board, plus the Plan and Artifacts features
 
 **First: other units wait for these**
 
@@ -104,8 +106,6 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 | **U44** | Plan pane ([details](build/features/plan-pane.md)) | Plan state=ready, drafting, running, done, stopped, empty; edit=true | now | XL |
 | **U45** | Artifacts pane, and its row in the sidebar where the boards show On-call ([details](build/features/artifacts.md)) | Artifacts view=list, preview, empty; scope=session, project | now | XL |
 | **U46A** | iOS Simulator: the pane, on a fake simulator ([details](build/features/simulator.md)) | Simulator state (8), logs=true | now | XL |
-| **U46B** | iOS Simulator: the real one on the Mac ([details](build/features/simulator.md)) | no board: unit tests with a fake `xcrun` | now | XL |
-| **U46C** | iOS Simulator: letting the agent drive it ([details](build/features/simulator.md)) | no board: tool unit test | U46B | M |
 | **U49** | Cloud computer pane ([details](build/features/cloud-computer.md)) | Codium view=watch, control | now | L |
 
 **The session: editor, terminals, menus and dialogs**
