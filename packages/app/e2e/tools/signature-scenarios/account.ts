@@ -60,6 +60,15 @@ export default function scenario(options: Options = {}): Scenario {
     ...inner,
     setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
+      // The organizations this account belongs to: none, unless a spec routes some.
+      await page.route(/\/experimental\/console\/orgs(?:\?|$)/, (route) =>
+        route.fulfill({
+          status: 200,
+          headers: { "access-control-allow-origin": "*" },
+          contentType: "application/json",
+          body: JSON.stringify({ enabled: true, orgs: [] }),
+        }),
+      )
       await page.addInitScript(
         (input) => {
           const signedIn = { authenticated: true, pending: false, name: "You", ...(input.email ? { email: input.email } : {}) }

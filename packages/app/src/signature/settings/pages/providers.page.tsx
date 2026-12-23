@@ -13,7 +13,6 @@ import { DialogConnectProvider } from "@/components/dialog-connect-provider"
 import { DialogCustomProvider } from "@/components/dialog-custom-provider"
 import { DialogSelectProvider } from "@/components/dialog-select-provider"
 import { disconnectProvider } from "@/components/provider-disconnect"
-import { SettingsVectorTeams } from "@/components/settings-vector-teams"
 import { useLanguage } from "@/context/language"
 import { usePlatform } from "@/context/platform"
 import { useServerSDK } from "@/context/server-sdk"
@@ -51,7 +50,6 @@ function ProvidersPage() {
       <Popular />
       <Custom />
       {/* The team choice is not on the board: it stays, under the providers. */}
-      <SettingsVectorTeams />
     </SettingsPage>
   )
 }

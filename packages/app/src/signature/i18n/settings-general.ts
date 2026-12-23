@@ -35,8 +35,7 @@ export const settingsGeneral = {
   "vxs.settings.general.data.confirm.no": "Cancel",
   "vxs.settings.general.data.restored": "Vector preferences restored.",
   "vxs.settings.general.verified": "Verified completion",
-  "vxs.settings.general.verified.text":
-    "Have Vector prove its work matches what you asked before it reports done.",
+  "vxs.settings.general.verified.text": "Have Vector prove its work matches what you asked before it reports done.",
   "vxs.settings.general.routing": "Automatic model routing",
   "vxs.settings.general.routing.text":
     "Let Vector switch to a stronger model when it judges a task complex. This spends your own provider key at that model's rate, which can be many times higher than the one you picked. Off by default; the composer always shows the model actually in use.",
@@ -62,7 +61,8 @@ export const settingsGeneral = {
   "vxs.settings.appearance.frame.flush": "Flush",
   "vxs.settings.appearance.frame.inset": "Inset card",
   "vxs.settings.appearance.density": "Density",
-  "vxs.settings.appearance.density.text": "Row heights in the sidebar: 26, 28 or 32 px. Density never changes on its own.",
+  "vxs.settings.appearance.density.text":
+    "Row heights in the sidebar: 26, 28 or 32 px. Density never changes on its own.",
   "vxs.settings.appearance.density.compact": "Compact",
   "vxs.settings.appearance.density.default": "Default",
   "vxs.settings.appearance.density.comfortable": "Comfortable",
@@ -76,7 +76,8 @@ export const settingsGeneral = {
   "vxs.settings.appearance.tabs.text":
     "Adds a tab strip above the stage for the sessions you have open. The sidebar stays the main way to move between them.",
   "vxs.settings.appearance.sidebar": "Sidebar",
-  "vxs.settings.appearance.sidebar.text": "⌘B hides and shows it. Live work moves to a pill in the header while it is hidden.",
+  "vxs.settings.appearance.sidebar.text":
+    "⌘B hides and shows it. Live work moves to a pill in the header while it is hidden.",
   "vxs.settings.appearance.hidden": "When the sidebar is hidden",
   "vxs.settings.appearance.hidden.text":
     "Hide completely gives the stage the whole window. A slim rail keeps status glyphs, the account and Settings at the edge.",
@@ -115,8 +116,7 @@ export const settingsGeneral = {
   "vxs.settings.browser.checks": "Checks",
   "vxs.settings.browser.checks.text": "Let Vector look at its own web changes before it calls them done.",
   "vxs.settings.browser.check": "Check changes in the browser after each edit",
-  "vxs.settings.browser.check.text":
-    "After Vector edits a page it opens it on your local server and looks for errors.",
+  "vxs.settings.browser.check.text": "After Vector edits a page it opens it on your local server and looks for errors.",
   "vxs.settings.browser.access": "Access",
   "vxs.settings.browser.access.text": "What the agent may do in Vector's browser, site by site.",
   "vxs.settings.browser.use": "Vector can use the browser",
@@ -124,7 +124,8 @@ export const settingsGeneral = {
   "vxs.settings.browser.use.on": "Vector can use the browser.",
   "vxs.settings.browser.use.off": "Vector can no longer use the browser.",
   "vxs.settings.browser.new": "New sites",
-  "vxs.settings.browser.new.text": "What happens the first time the agent goes to a site that is not in the list below.",
+  "vxs.settings.browser.new.text":
+    "What happens the first time the agent goes to a site that is not in the list below.",
   "vxs.settings.browser.new.ask": "Ask",
   "vxs.settings.browser.new.allow": "Allow",
   "vxs.settings.browser.new.block": "Block",
@@ -133,6 +134,12 @@ export const settingsGeneral = {
   "vxs.settings.browser.custom": "Custom",
   "vxs.settings.browser.sites": "Sites",
   "vxs.settings.browser.sites.text.decided": "Sites you have already decided on.",
+  "vxs.settings.account.organization": "Organization",
+  "vxs.settings.account.organization.from": "Settings from",
+  "vxs.settings.account.organization.from.text":
+    "Use the providers, permissions and integrations your organization shares.",
+  "vxs.settings.account.organization.personal": "Personal",
+  "vxs.settings.account.organization.failed": "Vector could not confirm the switch.",
   "vxs.settings.browser.locked": "Your organization manages these settings.",
   "vxs.settings.providers.connectNamed": "Connect {{provider}}",
   "vxs.settings.providers.disconnectNamed": "Disconnect {{provider}}",
@@ -144,7 +151,8 @@ export const settingsGeneral = {
   "vxs.settings.browser.site.blocked": "Blocked",
   "vxs.settings.browser.site.remove": "Remove",
   "vxs.settings.browser.site.removeNamed": "Remove {{host}}",
-  "vxs.settings.browser.site.removed": "{{host}} removed. Vector asks next time, unless you answered Allow always since it started.",
+  "vxs.settings.browser.site.removed":
+    "{{host}} removed. Vector asks next time, unless you answered Allow always since it started.",
   "vxs.settings.browser.saved": "Saved",
   "vxs.settings.browser.failed": "Could not save the browser setting",
   "vxs.settings.providers.title": "Providers",
