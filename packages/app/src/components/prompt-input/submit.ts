@@ -932,13 +932,16 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return Promise.resolve()
     }
     if (scope === "all") return stopAll(target)
-    await target.client.session
+    const stopped = await target.client.session
       .abort({
         sessionID,
       })
-      .catch(() => {})
+      .then(
+        () => true,
+        () => false,
+      )
     const left = target.targets.count
-    if (left === 0) return
+    if (left === 0) return stopped
     showToast({
       title: language.t(left === 1 ? "prompt.toast.helpersLeft.title.one" : "prompt.toast.helpersLeft.title.other", {
         count: left,
@@ -950,6 +953,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
         { label: language.t("prompt.toast.helpersLeft.showTasks"), onClick: () => backgroundTasksPane.open() },
       ],
     })
+    return stopped
   }
 
   const restoreCommentItems = (
@@ -1643,7 +1647,7 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     send: (message) => outcome(new Event("submit", { cancelable: true }), { prepared: message }),
     submit: () => outcome(new Event("submit", { cancelable: true })),
     focus: () => input.editor()?.focus({ preventScroll: true }),
-    stop: () => abort("turn"),
+    stop: async () => (await abort("turn")) !== false,
   })
 
   return {

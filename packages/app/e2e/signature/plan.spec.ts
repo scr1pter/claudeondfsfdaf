@@ -279,13 +279,19 @@ test("ready: approved in another window, the composer leaves Plan mode", async (
     model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
     time: { created: Date.now() },
   }
+  // In the engine's order: the approval is saved first, and only then is the session busy.
   events.push(
     ...[
-      { type: "session.status", properties: { sessionID: WARN_ID, status: { type: "busy" } } },
       { type: "message.updated", properties: { sessionID: WARN_ID, info } },
       { type: "message.part.updated", properties: { sessionID: WARN_ID, part, time: Date.now() } },
     ].map((payload) => ({ directory: directory.value, payload })),
   )
+  await expect(readyDock(page)).toHaveCount(0)
+  await expect(mode(page)).not.toHaveAccessibleName("Mode: Plan")
+  events.push({
+    directory: directory.value,
+    payload: { type: "session.status", properties: { sessionID: WARN_ID, status: { type: "busy" } } },
+  })
   await expect(page.getByRole("region", { name: "Plan progress", exact: true })).toBeVisible()
   await expect(mode(page)).not.toHaveAccessibleName("Mode: Plan")
 })
@@ -327,6 +333,23 @@ test("running: Discard stops the run before it empties the pane", async ({ page 
   expect(message.noReply).toBe(true)
   expect(message.parts[0]?.metadata?.[KEY]).toEqual({ op: "discard" })
   expect(calls.filter((call) => call === "abort" || call === "message")).toEqual(["abort", "message"])
+})
+
+test("running: a run that cannot be stopped keeps its plan when Discard is pressed", async ({ page }) => {
+  const sent = await open(page, {
+    state: "running",
+    intercept: (page) =>
+      page.route(new RegExp(`/session/${WARN_ID}/abort`), (route) =>
+        route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: {} }),
+      ),
+  })
+  const progress = page.getByRole("region", { name: "Plan progress", exact: true })
+  await progress.getByRole("button", { name: "Open plan" }).click()
+  await pane(page).getByRole("button", { name: "Plan options", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
+  await expect(page.getByText("Couldn’t send. Try again.", { exact: true }).first()).toBeVisible()
+  await expect(progress).toBeVisible()
+  expect(sent).toEqual([])
 })
 
 test("drafting: the pane opens by itself on a wide window and stays closed once closed", async ({ page }) => {

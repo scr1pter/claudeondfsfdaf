@@ -145,7 +145,11 @@ export function usePlanActions(plan: UsePlan) {
     /** Empties the pane, and stops the run that carries the plan out. Finished work stays. */
     discard: () =>
       once(async () => {
-        if (plan.view().state === "running") await composer()?.stop()
+        // A run that goes on needs its plan: without the stop there is no discard either.
+        if (plan.view().state === "running" && (await composer()?.stop()) === false) {
+          failed()
+          return false
+        }
         return note(language.t("vxs.plan.discard.message"), { op: "discard" }, true)
       }),
     /** The next message is a plan request. */

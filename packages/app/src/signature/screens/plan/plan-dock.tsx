@@ -64,12 +64,13 @@ export function PlanDock(props: {
     if (view().state === "ready" || view().state === "drafting") planMode.setEnabled(true)
   })
 
-  // Approved in another window: this composer's next message belongs to the run, not to a new plan.
+  // Approved in another window: this composer's next message belongs to the run, not to a new plan. The approval itself
+  // says it, not a running plan: the engine saves it before the session counts as busy.
   createEffect(
     on(
-      () => ({ session: props.sessionID, state: view().state }),
+      () => ({ session: props.sessionID, ready: view().state === "ready", approved: !!view().approved }),
       (now, before) => {
-        if (now.session === before?.session && before?.state === "ready" && now.state === "running")
+        if (now.session === before?.session && before?.ready && now.approved)
           planMode.setEnabled(false)
       },
     ),

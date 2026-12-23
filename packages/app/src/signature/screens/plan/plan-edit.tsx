@@ -228,7 +228,11 @@ function EditStep(props: {
             size={20}
             title={ctx.t("vxs.plan.edit.addFileTip")}
             aria-expanded={!!props.drafts.path(props.id)}
-            onClick={() => props.drafts.openPath(props.id)}
+            onClick={() => {
+              if (!props.drafts.path(props.id)) return props.drafts.openPath(props.id)
+              // Still open on a path that is wrong.
+              add?.closest("li")?.querySelector<HTMLElement>('[data-slot="add-file"] input')?.focus()
+            }}
           >
             {ctx.t("vxs.plan.edit.addFile")}
           </VxsButton>
