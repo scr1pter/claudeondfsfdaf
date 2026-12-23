@@ -1,6 +1,7 @@
 // What the conversation says about the plan: a row where a version was written, one where it was approved, and one
 // where the run was stopped. An edit is an ordinary message. The steps themselves show in the pane, not here.
 import { Plan } from "@vectordevai/core/session/plan"
+import { getFilename } from "@vectordevai/core/util/path"
 import { SessionPlan } from "@vectordevai/schema/session-plan"
 import type { Part } from "@vectordevai/sdk/v2"
 import { BasicTool } from "@vectordevai/session-ui/basic-tool"
@@ -11,6 +12,7 @@ import { createMemo, Show, type JSX } from "solid-js"
 import { useLanguage } from "@/context/language"
 import { useSignature } from "@/signature/flag"
 import { LiveOrbit } from "@/signature/header/live-popover"
+import { askedPlanFile } from "./plan-links"
 import { plural, shownPlan } from "./plan-shown"
 
 function Row(props: { kind: string; glyph: JSX.Element; name: string; text?: string }) {
@@ -155,9 +157,15 @@ export function PlanChanges(props: { sessionID: string | undefined; children: JS
     const state = signature() ? shownPlan(props.sessionID)?.view.state : undefined
     return state === "ready" || state === "drafting"
   }
+  // A step's file chip asked for one file: say that one has not changed.
+  const text = () => {
+    const asked = askedPlanFile()
+    if (!asked || asked.session !== props.sessionID) return language.t("vxs.plan.changes.waiting")
+    return language.t("vxs.plan.changes.file", { file: getFilename(asked.path) })
+  }
   return (
     <Show when={waits()} fallback={props.children}>
-      <p data-vxs-plan="changes">{language.t("vxs.plan.changes.waiting")}</p>
+      <p data-vxs-plan="changes">{text()}</p>
     </Show>
   )
 }
