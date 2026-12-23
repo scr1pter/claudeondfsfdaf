@@ -1,0 +1,187 @@
+// Settings › Browser: the Settings-General board's page=browser, its Access part. Every choice is a permission rule in
+// the engine's global config (browser-model.ts). The board's Profile, Links, Checks and Local servers parts have
+// nothing behind them yet (no setting exists), so they are not drawn.
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import { showVxsToast } from "@vectordevai/ui/signature/recipes/toast"
+import { createUniqueId, For, Show } from "solid-js"
+import { useLanguage } from "@/context/language"
+import { useServerSync } from "@/context/server-sync"
+import { formatServerError } from "@/utils/server-errors"
+import { useFrameContext } from "../../frame/frame-context"
+import { defineSettingsPage } from "../../registry/settings-pages"
+import {
+  SettingsCard,
+  SettingsCardRow,
+  SettingsPage,
+  SettingsRow,
+  SettingsSection,
+  SettingsSelect,
+  SettingsSwitch,
+} from "../parts"
+import { settingsEntry } from "../search-index"
+import {
+  browserOn,
+  newSites,
+  newSitesPatch,
+  newSitesWritable,
+  sitePatch,
+  sites,
+  sitesWritable,
+  type BrowserRules,
+  type Site,
+  type SiteAccess,
+} from "./browser-model"
+
+function BrowserPage() {
+  const ctx = useFrameContext()
+  return (
+    <SettingsPage title={ctx.t("vxs.settings.browser.title")} subtitle={ctx.t("vxs.settings.browser.subtitle")}>
+      <Access />
+    </SettingsPage>
+  )
+}
+
+function Access() {
+  const ctx = useFrameContext()
+  const language = useLanguage()
+  const serverSync = useServerSync()
+  const heading = createUniqueId()
+  const rules = (): BrowserRules => {
+    const permission = serverSync().data.config.permission
+    return typeof permission === "object" && permission ? (permission as BrowserRules) : {}
+  }
+  const on = () => browserOn(rules())
+  const list = () => sites(rules())
+
+  const save = (permission: Record<string, unknown>, done: string) =>
+    void serverSync()
+      .updateConfig({ permission: permission as NonNullable<ReturnType<typeof serverSync>["data"]["config"]["permission"]> })
+      .then(() => showVxsToast({ title: done, variant: "pill", duration: 2400 }))
+      .catch((error: unknown) =>
+        showVxsToast({
+          title: ctx.t("vxs.settings.browser.failed"),
+          description: formatServerError(error, language.t),
+          dismissLabel: language.t("common.dismiss"),
+        }),
+      )
+
+  const access = (site: Site, value: SiteAccess) =>
+    save(sitePatch(rules(), site.key, value), ctx.t("vxs.settings.browser.saved"))
+
+  return (
+    <SettingsSection title="vxs.settings.browser.access" description={ctx.t("vxs.settings.browser.access.text")}>
+      <SettingsRow title={ctx.t("vxs.settings.browser.use")} description={ctx.t("vxs.settings.browser.use.text")}>
+        {(row) => (
+          <SettingsSwitch
+            {...row}
+            checked={on()}
+            onChange={(value) =>
+              save(
+                { browser: value ? "allow" : "deny" },
+                ctx.t(value ? "vxs.settings.browser.use.on" : "vxs.settings.browser.use.off"),
+              )
+            }
+          />
+        )}
+      </SettingsRow>
+      <SettingsRow title={ctx.t("vxs.settings.browser.new")} description={ctx.t("vxs.settings.browser.new.text")}>
+        {(row) => (
+          <SettingsSelect
+            {...row}
+            value={newSites(rules()) ?? "custom"}
+            placeholder={ctx.t("vxs.settings.browser.custom")}
+            disabled={!on() || !newSitesWritable(rules())}
+            options={[
+              { value: "ask", label: ctx.t("vxs.settings.browser.new.ask"), note: ctx.t("vxs.settings.browser.default") },
+              { value: "allow", label: ctx.t("vxs.settings.browser.new.allow") },
+              { value: "read", label: ctx.t("vxs.settings.browser.read") },
+              { value: "block", label: ctx.t("vxs.settings.browser.new.block") },
+            ]}
+            onChange={(value) => {
+              if (value !== "custom") save(newSitesPatch(rules(), value), ctx.t("vxs.settings.browser.saved"))
+            }}
+          />
+        )}
+      </SettingsRow>
+      <div data-u37="sites">
+        <div data-part="head">
+          <div id={heading} data-part="title">
+            {ctx.t("vxs.settings.browser.sites")}
+          </div>
+          <span data-part="count">{list().length}</span>
+        </div>
+        <div data-part="description">{ctx.t("vxs.settings.browser.sites.text")}</div>
+        <SettingsCard label={ctx.t("vxs.settings.browser.sites")}>
+          <Show
+            when={list().length > 0}
+            fallback={
+              <div data-u37="empty" role="listitem">
+                {ctx.t("vxs.settings.browser.sites.empty")}
+              </div>
+            }
+          >
+            <For each={list().map((site) => site.key)}>
+              {(key) => {
+                // Keyed by the pattern, so a row keeps its menu button (and the focus) when its value changes.
+                const site = () => list().find((item) => item.key === key)!
+                return (
+                  <SettingsCardRow
+                    glyph={<VxsIcon name="globe" size={14} />}
+                    title={
+                      <span data-u37="site">
+                        <span data-part="host">{site().host}</span>
+                        <Show when={site().local}>
+                          <span data-u37="tag">{ctx.t("vxs.settings.browser.local")}</span>
+                        </Show>
+                      </span>
+                    }
+                  >
+                    <span data-u37={site().local ? "fixed" : undefined}>
+                      <SettingsSelect
+                        aria-label={ctx.t("vxs.settings.browser.site.access", { host: site().host })}
+                        value={site().access ?? "custom"}
+                        placeholder={ctx.t("vxs.settings.browser.custom")}
+                        // An address of this computer never asks and is never refused, so its choice would do nothing.
+                        disabled={!on() || site().local || !sitesWritable(rules())}
+                        menuWidth={200}
+                        options={[
+                          { value: "use", label: ctx.t("vxs.settings.browser.site.use") },
+                          { value: "read", label: ctx.t("vxs.settings.browser.read") },
+                          { value: "blocked", label: ctx.t("vxs.settings.browser.site.blocked") },
+                        ]}
+                        onChange={(value) => {
+                          if (value !== "custom") access(site(), value)
+                        }}
+                      />
+                    </span>
+                    <VxsButton
+                      kind="ghost"
+                      size={24}
+                      aria-label={ctx.t("vxs.settings.browser.site.removeNamed", { host: site().host })}
+                      disabled={!sitesWritable(rules())}
+                      onClick={() =>
+                        save(
+                          sitePatch(rules(), key, "removed"),
+                          ctx.t("vxs.settings.browser.site.removed", { host: site().host }),
+                        )
+                      }
+                    >
+                      {ctx.t("vxs.settings.browser.site.remove")}
+                    </VxsButton>
+                  </SettingsCardRow>
+                )
+              }}
+            </For>
+          </Show>
+        </SettingsCard>
+      </div>
+    </SettingsSection>
+  )
+}
+
+export default defineSettingsPage({
+  ...settingsEntry("browser"),
+  component: BrowserPage,
+  search: [{ section: "vxs.settings.browser.access", keywords: ["browser", "sites", "permission", "block", "allow"] }],
+})

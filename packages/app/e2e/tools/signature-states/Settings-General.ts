@@ -30,7 +30,7 @@ const states: BoardStates = {
   },
   base: {
     ...open,
-    scenario: "settings",
+    scenario: "settings-general",
     scenarioOptions: { ...open.scenarioOptions, ...sample.scenarioOptions },
     settings: { general: { llmJudge: true } },
     storage: { ...withUsageSharing(sample), [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: 383 }) },

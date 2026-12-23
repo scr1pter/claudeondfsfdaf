@@ -9,3 +9,112 @@ html[data-shell="signature"] [data-u37="actions"] {
   padding: 14px 0;
   border-bottom: 1px solid var(--vxs-hairline);
 }
+
+/* Appearance › Frame › Inset card: the stage lifts into a card with a rounded top corner. */
+html[data-shell="signature"][data-vxs-window="inset"] [data-vxs-stage] {
+  padding-top: 8px;
+  background: var(--vxs-code) !important;
+}
+
+html[data-shell="signature"][data-vxs-window="inset"] [data-vxs-stage] > * {
+  background: var(--vxs-main);
+  border-top: 1px solid var(--vxs-edge);
+  border-left: 1px solid var(--vxs-edge);
+  border-top-left-radius: 12px;
+  overflow: clip;
+}
+
+/* Browser › Sites: a titled list inside the section. */
+html[data-shell="signature"] [data-u37="sites"] {
+  padding: 12px 0 16px;
+  border-bottom: 1px solid var(--vxs-hairline);
+}
+
+html[data-shell="signature"] [data-u37="sites"] > [data-part="head"] {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+html[data-shell="signature"] [data-u37="sites"] > [data-part="head"] > [data-part="title"] {
+  font: var(--vxs-type-title);
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-u37="sites"] > [data-part="head"] > [data-part="count"] {
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-u37="sites"] > [data-part="description"] {
+  margin: 2px 0 10px;
+  font: var(--vxs-type-line2);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-u37="empty"] {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-u37="site"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 400;
+}
+
+html[data-shell="signature"] [data-u37="site"] > [data-part="host"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The small outlined tag beside a name. */
+html[data-shell="signature"] [data-u37="tag"] {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  box-sizing: border-box;
+  border-radius: 9px;
+  border: 1px solid var(--vxs-hairline);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 14px;
+  color: var(--vxs-text-3);
+}
+
+/* The board's site row: a 14 px globe, 10 px gaps and Remove 8 px from the edge. */
+html[data-shell="signature"] [data-u37="sites"] [data-vxs-settings="card-row"] {
+  gap: 10px;
+  padding-right: 8px;
+}
+
+html[data-shell="signature"] [data-u37="sites"] [data-vxs-settings="card-row"] > [data-part="glyph"] {
+  width: 14px;
+  height: 14px;
+  color: var(--vxs-text-3);
+}
+
+html[data-shell="signature"] [data-u37="sites"] [data-component="vxs-button"] {
+  padding: 0 8px;
+}
+
+/* A local site's choice is fixed, not unavailable: it reads like the others. */
+html[data-shell="signature"] [data-u37="fixed"] > [data-vxs-settings="select"]:disabled {
+  color: var(--vxs-text);
+}
+
+html[data-shell="signature"] [data-u37="fixed"] > [data-vxs-settings="select"]:disabled > [data-part="chevron"] {
+  color: var(--vxs-text-3);
+}
