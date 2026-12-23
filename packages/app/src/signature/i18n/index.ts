@@ -6,6 +6,7 @@ import { editor } from "./editor"
 import { frame } from "./frame"
 import { header } from "./header"
 import { newSession } from "./new-session"
+import { onboarding } from "./onboarding"
 import { panels } from "./panels"
 import { research } from "./research"
 import { sidebar } from "./sidebar"
@@ -25,7 +26,6 @@ import { tasks } from "./tasks"
 import { hands } from "./hands"
 import { palette } from "./palette"
 import { artifacts } from "./artifacts"
-import { commands } from "./commands"
 import { startup } from "./startup"
 import { settingsAbout } from "./settings-about"
 import { settingsAccessibility } from "./settings-accessibility"
@@ -60,13 +60,13 @@ export const signature = {
   ...research,
   ...newSession,
   ...artifacts,
-  ...commands,
   ...startup,
   ...settingsAbout,
   ...settingsAccessibility,
   ...settingsNotifications,
   ...settingsRoadmap,
   ...settingsShortcuts,
+  ...onboarding,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

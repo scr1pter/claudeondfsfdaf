@@ -174,8 +174,8 @@ export function SignatureNewSessionPage(props: {
 
   const connect = async () => {
     const directory = sdk().directory
-    const { DialogSelectProvider } = await import("@/components/dialog-select-provider")
-    void dialog.show(() => <DialogSelectProvider directory={() => directory} />)
+    const { DialogConnectModel } = await import("../screens/onboarding/dialog-connect")
+    void dialog.show(() => <DialogConnectModel directory={() => directory} />)
   }
   const hostModels = async () => {
     const { DialogLocalSetup } = await import("@/features/local/setup-wizard")

@@ -109,6 +109,8 @@ export default function scenario(options: NewSessionOptions = {}): Scenario {
       })
       // The folder dialog's search: the engine answers a list, here an empty one.
       await page.route(/\/find\/file(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
+      // The same for one folder's list, which the Signature folder dialog asks for instead.
+      await page.route(/\/file(?:\?|$)/, (route) => (data(route) ? json(route, []) : route.fallback()))
       if (options.long) {
         const record = (worktree: string, id: string) => ({
           id,

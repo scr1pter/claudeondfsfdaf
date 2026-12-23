@@ -6,10 +6,9 @@ import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useLanguage } from "@/context/language"
 import { useLocal } from "@/context/local"
-import { usePlatform } from "@/context/platform"
 import { pickerModelName } from "@/utils/provider-brand"
-import { showToast } from "@/utils/toast"
 import { LiveOrbit } from "../header/live-popover"
+import { useSignIn } from "../screens/onboarding/sign-in"
 import { useAccountRow } from "../sidebar/footer/account"
 import type { setupSteps } from "./new-session-model"
 
@@ -28,7 +27,7 @@ export function SetupCard(props: {
   onTry: () => void
 }) {
   const language = useLanguage()
-  const platform = usePlatform()
+  const signIn = useSignIn()
   const account = useAccountRow().row
   const model = useModelWords(account)
   const signing = createMemo(() => {
@@ -55,26 +54,6 @@ export function SetupCard(props: {
       { defer: true },
     ),
   )
-
-  const failed = (message?: string) =>
-    showToast({
-      variant: "error",
-      title: language.t("vxs.new.setup.model.signIn"),
-      description: message ?? language.t("freeModels.start.signInFailed"),
-    })
-  const signIn = () => {
-    // Outside the desktop app the engine itself is signed in, so this says how.
-    if (!platform.vectorAccount)
-      return void showToast({
-        title: language.t("vxs.new.setup.model.signIn"),
-        description: language.t("freeModels.start.signInEngine"),
-      })
-    void platform.vectorAccount
-      .start()
-      // The card says why itself; a status without a listener's news would leave the click without an answer.
-      .then((status) => status.error && !failure() && failed(status.error))
-      .catch(() => failed())
-  }
 
   return (
     <section ref={card} data-vxs-part="setup" aria-labelledby="vxs-setup-title">
@@ -106,18 +85,13 @@ export function SetupCard(props: {
         >
           <Switch>
             <Match when={signing()}>
-              <VxsButton
-                kind="ghost"
-                size={24}
-                data-action="setup-cancel"
-                onClick={() => void platform.vectorAccount?.cancel()}
-              >
+              <VxsButton kind="ghost" size={24} data-action="setup-cancel" onClick={() => signIn.cancel()}>
                 {language.t("vxs.new.setup.model.cancel")}
               </VxsButton>
             </Match>
             <Match when={props.steps.model !== "done"}>
               <Show when={!none()}>
-                <VxsButton kind="primary" size={24} data-action="setup-sign-in" onClick={signIn}>
+                <VxsButton kind="primary" size={24} data-action="setup-sign-in" onClick={() => signIn.start(() => !!failure())}>
                   {language.t("vxs.new.setup.model.signIn")}
                 </VxsButton>
               </Show>
