@@ -306,7 +306,7 @@ function Folders(props: { jobs: Everywhere }) {
               const trust = () => folderTrustLine(props.jobs.trustOf(item.directory), getFilename(item.directory))
               return (
                 <SettingsCardRow
-                  glyph="folder"
+                  glyph="branch"
                   title={item.repository}
                   description={
                     <>
@@ -365,7 +365,6 @@ function Jobs(props: { jobs: Everywhere }) {
   return (
     <SettingsSection
       title="vxs.settings.everywhere.jobs"
-      description={OWN_SESSION_LIMITS}
       body="plain"
       actions={
         <>
@@ -405,7 +404,7 @@ function Jobs(props: { jobs: Everywhere }) {
           <For each={list()}>
             {(job) => (
               <SettingsCardRow
-                glyph="clock"
+                glyph="session"
                 title={job.title}
                 description={
                   props.jobs.running(job)
@@ -435,6 +434,7 @@ function Jobs(props: { jobs: Everywhere }) {
         </SettingsCard>
       </Show>
       <SettingsNote>{CONTINUE_NOTE}</SettingsNote>
+      <SettingsNote>{OWN_SESSION_LIMITS}</SettingsNote>
     </SettingsSection>
   )
 }

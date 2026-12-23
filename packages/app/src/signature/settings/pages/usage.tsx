@@ -520,7 +520,14 @@ function Activity(props: { summary: DisplayUsageSummary }) {
                 : ctx.t("vxs.settings.usage.map.text")}
             </span>
           </div>
-          <div data-part="map" role="group" aria-label={ctx.t("vxs.settings.usage.map")} tabIndex={0}>
+          {/* On a narrow page the map scrolls by itself; it starts at this week. */}
+          <div
+            ref={(map) => queueMicrotask(() => (map.scrollLeft = map.scrollWidth))}
+            data-part="map"
+            role="group"
+            aria-label={ctx.t("vxs.settings.usage.map")}
+            tabIndex={0}
+          >
             <div
               data-part="grid"
               role="img"

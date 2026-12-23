@@ -39,5 +39,5 @@ export const settingsEverywhere = {
   "vxs.settings.everywhere.jobs.open": "Open",
   "vxs.settings.everywhere.jobs.open.aria": "Open {{title}}",
   "vxs.settings.everywhere.jobs.continue": "Continue in a new session",
-  "vxs.settings.everywhere.jobs.continue.aria": "Continue {{title}} in a new session on this branch",
+  "vxs.settings.everywhere.jobs.continue.aria": "Continue in a new session on this branch: {{title}}",
 }

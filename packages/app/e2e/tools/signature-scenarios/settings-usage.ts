@@ -4,7 +4,7 @@
 // The board is drawn on Wednesday, November 11, 2026, four weeks before the clock every other shot runs on, so the Usage
 // page gets the board's own day. The activity comes from the board's own formula (Settings-General, `usage`).
 
-import type { Page, Route } from "@playwright/test"
+import type { Route } from "@playwright/test"
 import accountScenario, { type AccountOptions } from "./account"
 import type { Scenario } from "./base"
 import type settingsScenario from "./settings"
@@ -80,9 +80,11 @@ export const mixed = {
 
 export type UsageOptions = AccountOptions & {
   usage?: "codium" | "mixed" | "none" | "failed"
-  /** The global config the engine answers with. Saves are merged into it, and it survives a reload. */
+  /** The global config the engine answers with. The mock engine merges each save into it, and answers the saved one after a reload. */
   config?: Record<string, unknown>
   capabilities?: Record<string, boolean>
+  /** Nothing is running, so a save asks nothing. The sidebar's sample has running sessions. */
+  idle?: boolean
   /** The reader is a guest: the owner-only route refuses them. */
   guest?: boolean
 }
@@ -108,26 +110,20 @@ const json = (route: Route, body: unknown, status = 200) =>
     body: JSON.stringify(body),
   })
 
-type Json = Record<string, unknown>
-const plain = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value)
-const merge = (saved: Json, patch: Json): Json =>
-  Object.entries(patch).reduce(
-    (all, [key, value]) => ({ ...all, [key]: plain(value) && plain(all[key]) ? merge(all[key], value) : value }),
-    saved,
-  )
-
-/** The engine's global config: reads answer what was saved, and each save is written down. */
-export async function fakeConfig(page: Page, first: Json) {
-  const state = { config: first, patches: [] as Json[] }
-  await page.route(/\/global\/config(?:\?|$)/, (route) => {
-    if (route.request().method() !== "PATCH") return json(route, state.config)
-    const patch = route.request().postDataJSON() as Json
-    state.patches.push(patch)
-    state.config = merge(state.config, patch)
-    return json(route, state.config)
-  })
-  return state
-}
+type Provider = { all: { models: Record<string, object> }[] }
+/** The sample models with what a real catalog says about each: Vectorscope lists only models that can use tools. */
+const withCapabilities = (provider: Provider) => ({
+  ...provider,
+  all: provider.all.map((item) => ({
+    ...item,
+    models: Object.fromEntries(
+      Object.entries(item.models).map(([id, model]) => [
+        id,
+        { ...model, capabilities: { toolcall: true, input: { text: true, image: false }, output: { text: true } } },
+      ]),
+    ),
+  })),
+})
 
 const summaries = { codium: codiumOnly, mixed, none: {}, failed: undefined }
 
@@ -139,16 +135,19 @@ export const usageConfig = {
 export default function scenario(options: Options = {}): Scenario {
   const inner = accountScenario({
     ...options,
-    plan: {
+    codiumPlan: {
       // 4:00 PM on the board's day, in the shots' time zone (UTC).
       today: { used: 0.12, resetsAt: Date.parse("2026-11-11T16:00:00.000Z"), reached: false },
-      ...options.plan,
+      ...options.codiumPlan,
     },
   })
   return {
     ...inner,
     mock: {
       ...inner.mock,
+      provider: withCapabilities(inner.mock.provider as Provider),
+      ...(options.idle ? { sessionStatus: {} } : {}),
+      globalConfig: options.config ?? usageConfig,
       capabilities: {
         subagentLimits: true,
         workDelegation: true,
@@ -170,7 +169,6 @@ export default function scenario(options: Options = {}): Scenario {
       )
       await page.route(/\/experimental\/connect(?:\?|$)/, (route) => json(route, members))
       await page.route(/\/experimental\/connect\/runs(?:\?|$)/, (route) => json(route, []))
-      if (!options.config) await fakeConfig(page, usageConfig)
     },
   }
 }
