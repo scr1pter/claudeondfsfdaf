@@ -326,7 +326,10 @@ test("running: Discard stops the run before it empties the pane", async ({ page 
     if (request.method() === "POST" && path.includes(`/session/${WARN_ID}/`)) calls.push(path.split("/").at(-1)!)
   })
   const sent = await open(page, { state: "running" })
-  await page.getByRole("region", { name: "Plan progress", exact: true }).getByRole("button", { name: "Open plan" }).click()
+  await page
+    .getByRole("region", { name: "Plan progress", exact: true })
+    .getByRole("button", { name: "Open plan" })
+    .click()
   await pane(page).getByRole("button", { name: "Plan options", exact: true }).click()
   await page.getByRole("menuitem", { name: "Discard plan", exact: true }).click()
   const message = await only(sent)
@@ -380,6 +383,31 @@ test("running: the dock counts the steps and nothing offers to approve", async (
   await dock.getByRole("button", { name: "Open plan", exact: true }).click()
   await expect(footer(page)).toContainText("Step 3 of 5")
   await expect(page.getByRole("button", { name: "Approve and run" })).toHaveCount(0)
+})
+
+const chip = (page: Page) => page.locator('[data-vxs-part="panel-tabs"]').getByRole("tab", { name: /^Plan/ })
+
+test("running: the pane's tab counts the steps, and Live does not say the plan is ready", async ({ page }) => {
+  await open(page, { state: "running" })
+  await page
+    .getByRole("region", { name: "Plan progress", exact: true })
+    .getByRole("button", { name: "Open plan" })
+    .click()
+  await expect(chip(page)).toContainText("2/5")
+  await expect(page.getByText("Plan ready for you", { exact: true })).toHaveCount(0)
+})
+
+test("ready: the pane's tab has a dot, the Panels menu says Ready, Live says the plan is ready", async ({ page }) => {
+  await open(page)
+  const live = page.getByRole("region", { name: "Live" })
+  await expect(live.getByText("Plan ready for you", { exact: true })).toBeVisible()
+  // In Live and nowhere else in the sidebar.
+  await expect(page.getByText("Plan ready for you", { exact: true })).toHaveCount(1)
+  await openPane(page)
+  await expect(chip(page).getByRole("img", { name: "Ready for you" })).toBeVisible()
+  await expect(chip(page).getByText("Ready", { exact: true })).toBeHidden()
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await expect(page.getByRole("menuitemradio", { name: /^Plan/ }).getByText("Ready", { exact: true })).toBeVisible()
 })
 
 for (const state of ["ready", "drafting"] as const) {
