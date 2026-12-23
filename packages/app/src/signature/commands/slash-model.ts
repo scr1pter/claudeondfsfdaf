@@ -214,18 +214,19 @@ export function slashSend(input: {
 }): SlashSend {
   const typed = input.mode === "normal" ? input.text.trim().match(/^\/(\S+)(?:\s+([\s\S]+))?$/) : null
   if (!typed) return { kind: "pass" }
-  // The rows of "More commands" have titles of several words, which people type as they read them.
-  const title = input.text.trim().slice(1).toLowerCase()
-  const named = input.rows.find((item) => item.group === "more" && item.title.toLowerCase() === title)
-  if (named) return { kind: "run", row: named, text: "" }
   const trigger = typed[1]
   const text = typed[2] ?? ""
   const row = input.rows.find((item) => item.trigger === trigger) ?? input.rows.find((item) => item.alias === trigger)
+  if (row?.text === "engine") return { kind: "pass" }
+  // The rows of "More commands" have titles of several words, which people type as they read them. A name, and words a
+  // command takes, go first.
+  const title = input.text.trim().slice(1).toLowerCase()
+  const named = input.rows.find((item) => item.group === "more" && item.title.toLowerCase() === title)
+  if (named && (!row || (row.text === "stays" && text))) return { kind: "run", row: named, text: "" }
   if (!row) {
     const entry = input.entries.find((item) => item.trigger === trigger || item.alias === trigger)
     return entry ? { kind: "stays", trigger: entry.trigger, why: "absent" } : { kind: "pass" }
   }
-  if (row.text === "engine") return { kind: "pass" }
   if (row.text === "stays" && text) return { kind: "stays", trigger, why: "text" }
   return { kind: "run", row, text }
 }

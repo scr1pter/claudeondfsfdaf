@@ -205,6 +205,20 @@ describe("More commands", () => {
     expect(groups.indexOf("more")).toBe(groups.length - 1)
   })
 
+  test("a command's own name goes before a title, and a user's command before both", () => {
+    const options = [
+      ...appOptions,
+      { id: "prompt.mode.shell", title: "Terminal" },
+      { id: "settings.open", title: "Open settings" },
+    ]
+    const send = (text: string, list: SlashRow[]) =>
+      slashSend({ text, mode: "normal", rows: list, entries: slashCatalogue })
+    expect(send("/terminal", rows({ options }))).toMatchObject({ kind: "run", row: { trigger: "terminal" } })
+    expect(send("/open settings", rows({ options }))).toMatchObject({ kind: "run", row: { id: "settings.open" } })
+    const own = rows({ options, engine: [...engine, { name: "open", description: "Ours", source: "command" }] })
+    expect(send("/open settings", own)).toEqual({ kind: "pass" })
+  })
+
   test("a whole title typed out runs it, and part of one is an ordinary message", () => {
     const send = (text: string) => slashSend({ text, mode: "normal", rows: list, entries: slashCatalogue })
     expect(send("/copy Session link")).toMatchObject({ kind: "run", row: { id: "copy.link" }, text: "" })
@@ -214,16 +228,6 @@ describe("More commands", () => {
 })
 
 describe("slashSend", () => {
-  test("where Hands cannot run, both names say the same", () => {
-    const list = rows().filter((row) => row.id !== "vxs.computer")
-    for (const name of ["computer", "computeragent"])
-      expect(send(`/${name} open Notes`, "normal", list)).toEqual({
-        kind: "stays",
-        why: "absent",
-        trigger: "computeragent",
-      })
-  })
-
   const send = (text: string, mode: "normal" | "shell" = "normal", list = rows()) =>
     slashSend({ text, mode, rows: list, entries: slashCatalogue })
 

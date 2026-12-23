@@ -1296,7 +1296,16 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
   const openCloud = (text: string, started?: (cut: boolean) => void) => {
     const note = slashNotes().cloud
     if (note?.blocked) return void showToast({ title: note.text, variant: "error" })
-    dialog.show(() => <DialogRunOnCloudComputer computer={cloudComputer} prompt={text} onStarted={started} />)
+    dialog.show(() => (
+      <DialogRunOnCloudComputer
+        computer={cloudComputer}
+        prompt={text}
+        onStarted={(cut) => {
+          if (cut) showToast({ title: language.t("vxs.commands.cloud.cut") })
+          started?.(cut)
+        }}
+      />
+    ))
   }
 
   /** One pill at the start of `draft`, then setup when Hands needs it. `send` runs only if it does not. */
@@ -1329,8 +1338,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       if (!text) setDraft(rest)
       return openCloud(text, (cut) => {
         // Only a draft that went out whole goes. Its attachments were not part of the job.
-        if (cut && text) return void showToast({ title: language.t("vxs.commands.cloud.cut") })
-        if (!text || target.current() !== own) return
+        if (cut || !text || target.current() !== own) return
         target.set([...DEFAULT_PROMPT, ...own.filter((part) => part.type === "image")], 0)
       })
     }
@@ -1932,7 +1940,7 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
       // A composer the user changed since keeps what they wrote, and an empty
       // one is never submitted, since that would stop a running turn.
       if (!holdsHandoff(prompt.current(), text)) return
-      void handleSubmit(new Event("submit"))
+      void sendDraft(new Event("submit"))
     })
   })
 
