@@ -342,6 +342,22 @@ test("/plan with words sends them in Plan mode; alone it only turns the mode on"
   await expect(mode).toHaveAccessibleName("Mode: Plan")
 })
 
+test("a row clicked with only the slash typed does its work and leaves no slash behind", async ({ page }) => {
+  await open(page, { hands: READY, engineHands: ENGINE_READY })
+  await type(page, "/")
+  await row(page, "plan").click()
+  await expect(page.locator('[data-chip="mode"]')).toHaveAccessibleName("Mode: Plan")
+  await expect(editor(page)).toHaveText("")
+  await type(page, "/")
+  await row(page, "browser").click()
+  await expect(page.locator('[data-vxs-part="panel-body"][data-pane="preview"]')).toBeVisible()
+  await expect(editor(page)).toHaveText("")
+  await type(page, "/")
+  await row(page, "computeragent").click()
+  await expect(pill(page)).toHaveCount(1)
+  await expect(editor(page)).toHaveText(`@${Hands.MENTION}`)
+})
+
 test("/browser with words opens the pane, then sends them", async ({ page }) => {
   await open(page)
   const sends = watchSends(page)

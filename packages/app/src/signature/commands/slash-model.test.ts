@@ -35,11 +35,7 @@ const triggers = (list: readonly SlashRow[]) => list.map((row) => row.trigger)
 describe("slashRows", () => {
   test("lists the board's rows in its groups and order", () => {
     const list = rows()
-    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual([
-      "computeragent",
-      "cloud",
-      "browser",
-    ])
+    expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["computeragent", "cloud", "browser"])
     expect(triggers(list.filter((row) => row.group === "plan"))).toEqual(["plan", "vectorscope", "review", "workflow"])
     expect(triggers(list.filter((row) => row.group === "yours"))).toEqual([])
     expect(triggers(list).slice(7)).toEqual([
@@ -142,7 +138,11 @@ describe("rankSlash", () => {
   test("/co puts the names that start with it first, then the words that do, group by group", () => {
     const list = rankSlash(rows(), "co")
     expect(triggers(list.filter((row) => row.group === "computer"))).toEqual(["computeragent", "cloud", "browser"])
-    expect(triggers(list.filter((row) => row.group === "session")).slice(0, 3)).toEqual(["compact", "context", "codespace"])
+    expect(triggers(list.filter((row) => row.group === "session")).slice(0, 3)).toEqual([
+      "compact",
+      "context",
+      "codespace",
+    ])
     expect(list[0].trigger).toBe("computeragent")
   })
 
@@ -243,8 +243,15 @@ describe("slashSend", () => {
       row: { trigger: "computeragent" },
       text: "open Xcode and run the tests",
     })
-    expect(send("/computeragent open Xcode")).toMatchObject({ kind: "run", row: { id: "vxs.computer" }, text: "open Xcode" })
-    expect(send("/plan\nadd dark mode\nthen test it")).toMatchObject({ kind: "run", text: "add dark mode\nthen test it" })
+    expect(send("/computeragent open Xcode")).toMatchObject({
+      kind: "run",
+      row: { id: "vxs.computer" },
+      text: "open Xcode",
+    })
+    expect(send("/plan\nadd dark mode\nthen test it")).toMatchObject({
+      kind: "run",
+      text: "add dark mode\nthen test it",
+    })
     expect(send("/browser")).toMatchObject({ kind: "run", row: { trigger: "browser" }, text: "" })
   })
 
@@ -318,6 +325,8 @@ describe("releadPrompt", () => {
 
   test("a command alone leaves an empty draft and its attachments", () => {
     expect(releadPrompt([text("/plan"), image], { strip: true })).toEqual([text(""), image])
+    // A row picked before anything is typed after the slash.
+    expect(releadPrompt([text("/"), image], { strip: true })).toEqual([text(""), image])
   })
 
   test("a command goes before what is written", () => {

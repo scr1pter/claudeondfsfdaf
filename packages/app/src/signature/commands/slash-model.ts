@@ -42,7 +42,11 @@ const GROUPS: readonly SlashGroupID[] = ["computer", "plan", "yours", "session",
 export const isVectors = (command: EngineCommand) => ENGINE_DESCRIPTIONS[command.name] === command.description
 
 /** Words from a user's command, a skill or an MCP server: plain text, one line, 200 characters at most. */
-const plain = (words: string | undefined) => words?.replace(/[\s\p{C}]+/gu, " ").trim().slice(0, 200) || undefined
+const plain = (words: string | undefined) =>
+  words
+    ?.replace(/[\s\p{C}]+/gu, " ")
+    .trim()
+    .slice(0, 200) || undefined
 
 export function slashRows(input: {
   entries: readonly SlashEntry[]
@@ -191,10 +195,7 @@ export function rankSlash(rows: readonly SlashRow[], query: string): SlashRow[] 
   })
   return GROUPS.map((group) => matches.filter((item) => item.row.group === group).sort((a, b) => a.rank - b.rank))
     .filter((group) => group.length > 0)
-    .sort(
-      (a, b) =>
-        Number(a[0].row.group === "more") - Number(b[0].row.group === "more") || a[0].rank - b[0].rank,
-    )
+    .sort((a, b) => Number(a[0].row.group === "more") - Number(b[0].row.group === "more") || a[0].rank - b[0].rank)
     .flatMap((group) => group.map((item) => item.row))
 }
 
@@ -238,7 +239,7 @@ export function slashSend(input: {
 export function releadPrompt(prompt: Prompt, input: { strip?: boolean; lead?: "hands" | `/${string} ` }): Prompt {
   const rest = prompt.flatMap((part, index): Prompt => {
     if (part.type !== "text" || index > 0 || !input.strip) return [part]
-    return [{ ...part, content: part.content.replace(/^\s*\/\S+\s*/, "") }]
+    return [{ ...part, content: part.content.replace(/^\s*\/\S*\s*/, "") }]
   })
   // One pill is enough: a draft that already names Hands keeps its own.
   const hands = input.lead === "hands" && !rest.some((part) => part.type === "computer" && !part.app)
@@ -257,7 +258,10 @@ export function releadPrompt(prompt: Prompt, input: { strip?: boolean; lead?: "h
     const last = parts.at(-1)
     const start = last?.end ?? 0
     if (last?.type === "text" && part.type === "text")
-      return [...parts.slice(0, -1), { ...last, content: last.content + part.content, end: start + part.content.length }]
+      return [
+        ...parts.slice(0, -1),
+        { ...last, content: last.content + part.content, end: start + part.content.length },
+      ]
     return [...parts, { ...part, start, end: start + part.content.length }]
   }, [])
   return [...(joined.length ? joined : [{ type: "text" as const, content: "", start: 0, end: 0 }]), ...images]
