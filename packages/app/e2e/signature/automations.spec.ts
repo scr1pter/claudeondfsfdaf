@@ -28,7 +28,7 @@ async function open(
     path?: "home" | "session"
     on?: boolean
     storage?: Record<string, string>
-    before?: () => Promise<void>
+    before?: () => Promise<unknown>
   } = {},
 ) {
   const setup = scenario()
@@ -456,7 +456,7 @@ test("a form left open names and sends the next run from now, not from when it w
 })
 
 test("a session or a repository that changes leaves an open menu where it was", async ({ page }) => {
-  const events: { send: (event: unknown) => Promise<void> }[] = []
+  const events: { send: (event: unknown) => Promise<unknown> }[] = []
   const setup = await open(page, {
     records: [],
     before: async () => {
@@ -469,7 +469,7 @@ test("a session or a repository that changes leaves an open menu where it was", 
       )
     },
   })
-  const session = setup.mock.sessions.find((item) => item.id === "ses_warn") as {
+  const session = setup.mock.sessions.find((item) => item.id === "ses_warn") as unknown as {
     directory: string
     title: string
     time: { created: number; updated: number }
