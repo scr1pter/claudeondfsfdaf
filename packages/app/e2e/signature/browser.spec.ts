@@ -1,0 +1,232 @@
+// The Browser beside the chat (U20, board Browser A). The page is a native view of the desktop app, so these tests
+// drive the panel over a stand-in for the desktop (signature-scenarios/browser.ts): what they prove is which commands
+// the panel sends, when it hides the view, and what it shows. No real site is opened.
+// Run: bunx playwright test e2e/signature/browser.spec.ts (CI only).
+import { expect, test, type Page, type Request } from "@playwright/test"
+import { installScenario } from "../tools/signature-scenarios/base"
+import scenario, { type BrowserOptions, type FakeCommand } from "../tools/signature-scenarios/browser"
+import { seedSignature } from "./flag"
+
+type FakeDesktop = {
+  sent: FakeCommand[]
+  agent(command: FakeCommand): void
+  view(): { shown: boolean; x: number; y: number; width: number; height: number }
+}
+
+const SIDEBAR_KEY = "vector.global.dat:shell.sidebar"
+
+async function open(page: Page, input: BrowserOptions & { on?: boolean; sidebar?: number; pane?: string } = {}) {
+  const setup = scenario(input)
+  const requests: Request[] = []
+  page.on("request", (request) => requests.push(request))
+  await page.setViewportSize({ width: 1520, height: 900 })
+  await installScenario(page, setup, test.info().project.use.baseURL ?? "http://127.0.0.1:3000")
+  await seedSignature(page, {
+    on: input.on ?? true,
+    storage: {
+      ...setup.storage,
+      [SIDEBAR_KEY]: JSON.stringify({ mode: "expanded", width: input.sidebar ?? 383 }),
+    },
+  })
+  await page.goto(setup.paths.session)
+  await page.locator("#vector-launch").waitFor({ state: "detached", timeout: 30_000 })
+  const posts = (path: RegExp) =>
+    requests.filter((request) => request.method() === "POST" && path.test(new URL(request.url()).pathname))
+  if (input.on === false) return { posts }
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: input.pane ?? "Browser" }).click()
+  await expect(input.pane ? page.locator('#review-panel [data-vxs-part="panel-strip"]') : browser(page)).toBeVisible()
+  return { posts }
+}
+
+const browser = (page: Page) => page.locator("#review-panel [data-vxs-browser]")
+const run = (page: Page) => browser(page).locator('[data-vxs-part="browser-run"]')
+const steps = (page: Page) => browser(page).locator('[data-vxs-part="browser-steps"]')
+const view = (page: Page) => page.evaluate(() => (window as unknown as { __browser: FakeDesktop }).__browser.view())
+const sent = (page: Page, command: string) =>
+  page.evaluate(
+    (name) => (window as unknown as { __browser: FakeDesktop }).__browser.sent.filter((item) => item.command === name),
+    command,
+  )
+const agent = (page: Page, command: FakeCommand) =>
+  page.evaluate((input) => (window as unknown as { __browser: FakeDesktop }).__browser.agent(input), command)
+
+for (const sidebar of [228, 383, 460]) {
+  test(`the page fills its place in the panel with the sidebar at ${sidebar}`, async ({ page }) => {
+    await open(page, { browser: "idle", sidebar })
+    await expect.poll(async () => (await view(page)).shown).toBe(true)
+    const place = browser(page).locator('[data-slot="viewport"]')
+    await expect
+      .poll(async () => {
+        const [native, box] = [await view(page), await place.boundingBox()]
+        return box && [native.x - box.x, native.y - box.y, native.width - box.width, native.height - box.height].map(Math.round)
+      })
+      .toEqual([0, 0, 0, 0])
+    // Both pages are open and the front one can be read, also in the narrowest panel.
+    await browser(page).getByRole("tab", { name: /vectordev.ai/ }).click()
+    const list = (await browser(page).getByRole("tablist").boundingBox())!
+    await expect
+      .poll(async () => {
+        const tab = (await browser(page).getByRole("tab", { name: /vectordev.ai/ }).boundingBox())!
+        return (Math.min(tab.x + tab.width, list.x + list.width) - Math.max(tab.x, list.x)) / Math.min(tab.width, list.width)
+      })
+      .toBeGreaterThanOrEqual(0.5)
+    // Every control of the two rows is inside the panel.
+    const panel = (await page.locator("#review-panel").boundingBox())!
+    for (const name of ["Close browser", "Pick an element", "Go back"]) {
+      const box = (await browser(page).getByRole("button", { name, exact: true }).boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(panel.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(panel.x + panel.width)
+    }
+  })
+}
+
+test("taking over stops the run once and keeps the page; giving back sends Vector on", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving" })
+  await expect(browser(page)).toHaveAttribute("data-phase", "driving")
+  await run(page).getByRole("button", { name: "Take over" }).click()
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await expect.poll(() => posts(/\/abort$/).length).toBe(1)
+  expect((await view(page)).shown).toBe(true)
+  await expect(steps(page).getByRole("note")).toBeVisible()
+  await run(page).getByRole("button", { name: "Give back" }).click()
+  await expect.poll(() => posts(/\/prompt_async$/).length).toBe(1)
+  expect(posts(/\/prompt_async$/)[0]!.postDataJSON()).toMatchObject({
+    agent: "build",
+    model: { providerID: "vector-plan", modelID: "vector/codium-auto" },
+    parts: [{ type: "text", text: "Continue from the page as it is now." }],
+  })
+})
+
+test("picking another tab while Vector drives takes the page over first", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving" })
+  expect(posts(/\/abort$/)).toHaveLength(0)
+  await browser(page).getByRole("tab", { name: /Codium/ }).click()
+  await expect(browser(page)).toHaveAttribute("data-phase", "control")
+  await expect.poll(() => posts(/\/abort$/).length).toBe(1)
+  await expect.poll(() => sent(page, "switchTab")).toMatchObject([{ tabId: "tab_1" }])
+  await expect(browser(page).getByRole("tab", { name: /Codium/ })).toHaveAttribute("aria-selected", "true")
+})
+
+test("a new tab leaves Vector's page alone and says where it is", async ({ page }) => {
+  const { posts } = await open(page, { browser: "driving" })
+  await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await expect(browser(page)).toHaveAttribute("data-phase", "driving")
+  expect(posts(/\/abort$/)).toHaveLength(0)
+  await run(page).getByRole("button", { name: /Show/ }).click()
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await expect(browser(page).getByRole("tab", { name: /Browser · vectordev.ai/ })).toHaveAttribute("aria-selected", "true")
+})
+
+test("an address typed into a new tab opens beside the page that was there", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false })
+  await browser(page).getByRole("button", { name: "New tab", exact: true }).click()
+  const address = browser(page).getByRole("textbox", { name: "Browser address" })
+  await expect(address).toBeFocused()
+  await address.fill("https://vectordev.ai/docs/browser")
+  await address.press("Enter")
+  await expect.poll(() => sent(page, "openTab")).toMatchObject([{ url: "https://vectordev.ai/docs/browser" }])
+  expect(await sent(page, "openUrl")).toHaveLength(0)
+  await expect(browser(page).getByRole("tab")).toHaveCount(2)
+  await expect(browser(page).getByRole("tab", { name: /vectordev.ai/ })).toHaveAttribute("aria-selected", "true")
+})
+
+test("the page steps aside for a menu and for the screenshots, and comes back", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await browser(page).getByRole("button", { name: "More", exact: true }).click()
+  await expect(page.getByRole("menu", { name: "Browser options" })).toBeVisible()
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await page.keyboard.press("Escape")
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+
+  await steps(page).getByRole("button", { name: /^Step 1:/ }).click()
+  const film = page.locator("[data-vxs-browser-film]")
+  await expect(film).toContainText("Step 1 of 7")
+  // Over the chat and the panel only: the sidebar stays in view.
+  const chat = (await page.locator("[data-vxs-session-route]").boundingBox())!
+  await expect.poll(async () => (await film.boundingBox())?.x).toBe(chat.x)
+  expect(chat.x).toBeGreaterThan(300)
+  await expect.poll(async () => (await view(page)).shown).toBe(false)
+  await page.keyboard.press("ArrowRight")
+  await expect(film).toContainText("Step 2 of 7")
+  await page.keyboard.press("Escape")
+  await expect(film).toHaveCount(0)
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("a step's picture goes into the chat", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  const composer = page.locator('[data-component="session-prompt-dock"]')
+  await expect(composer.locator("img")).toHaveCount(0)
+  await steps(page).getByRole("listitem").first().hover()
+  await steps(page).getByRole("button", { name: "Send to chat" }).first().click()
+  await expect(composer.locator("img")).toHaveCount(1)
+})
+
+test("the drawer keeps its height and stays closed", async ({ page }) => {
+  await open(page, { browser: "idle" })
+  await steps(page).getByRole("separator").press("ArrowUp")
+  await expect.poll(async () => (await steps(page).boundingBox())?.height).toBe(236)
+  await steps(page).getByRole("button", { name: /^Steps/ }).click()
+  await expect.poll(async () => (await steps(page).boundingBox())?.height).toBe(28)
+  await page.reload()
+  await expect(steps(page).getByRole("button", { name: /^Steps/ })).toHaveAttribute("aria-expanded", "false")
+  await steps(page).getByRole("button", { name: /^Steps/ }).click()
+  await expect.poll(async () => (await steps(page).boundingBox())?.height).toBe(236)
+})
+
+test("the project's dev server starts from the empty page and opens once it answers", async ({ page }) => {
+  const { posts } = await open(page, { browser: "empty" })
+  const card = browser(page).locator('[data-slot="card"]')
+  await expect(card).toContainText("vector-web")
+  expect(await sent(page, "openUrl")).toHaveLength(0)
+  await card.getByRole("button", { name: /^Start vector-web/ }).click()
+  await expect.poll(() => posts(/\/pty$/).length).toBe(1)
+  await expect
+    .poll(async () => (await sent(page, "openUrl")).map((item) => item.url?.replace(/\/$/, "")))
+    .toEqual(["http://localhost:4321"])
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+})
+
+test("Browser picked from the strip's + by keyboard takes the focus the strip had", async ({ page }) => {
+  await open(page, { browser: "idle", pane: "Context" })
+  await page.locator('#review-panel [data-vxs-part="panel-add"]').focus()
+  await page.keyboard.press("Enter")
+  await page.getByRole("menuitemradio", { name: "Browser" }).focus()
+  await page.keyboard.press("Enter")
+  await expect(browser(page)).toBeVisible()
+  await expect
+    .poll(() => page.evaluate(() => !!document.activeElement?.closest("[data-vxs-browser]")))
+    .toBe(true)
+})
+
+test("a waiting ask names the site and leads to its prompt", async ({ page }) => {
+  await open(page, { browser: "waiting" })
+  await expect(browser(page)).toHaveAttribute("data-phase", "waiting")
+  await expect(run(page).getByRole("status")).toContainText("Vector is waiting for you · Open vectordev.ai?")
+  // The call that waits is not told as something Vector did.
+  await expect(steps(page).getByRole("listitem")).toHaveCount(5)
+  await run(page).getByRole("button", { name: "Review" }).click()
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-component="session-prompt-dock"]'))).toBe(true)
+})
+
+test("Vector closing the browser empties the panel, and closing the panel gives the page back", async ({ page }) => {
+  await open(page, { browser: "idle", tabs: false })
+  await expect.poll(async () => (await view(page)).shown).toBe(true)
+  await agent(page, { command: "closeTab", tabId: "tab_1" })
+  await expect(browser(page).getByRole("tab", { name: "New tab" })).toBeVisible()
+  await browser(page).getByRole("button", { name: "Close browser" }).click()
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  await expect.poll(() => sent(page, "detach").then((list) => list.length)).toBeGreaterThan(0)
+})
+
+test("flag off: today's preview panel is the one that opens", async ({ page }) => {
+  await open(page, { browser: "idle", on: false })
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("vector:open-browser-preview")))
+  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "false")
+  await expect.poll(() => sent(page, "attach").then((list) => list.length)).toBeGreaterThan(0)
+  await expect(page.locator("[data-vxs-browser]")).toHaveCount(0)
+})

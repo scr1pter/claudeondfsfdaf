@@ -1,0 +1,192 @@
+// The steps Vector took in the browser, read from the session's own tool calls: nothing here is recorded a second
+// time. One turn is what the drawer shows, from the user's prompt to its last answer; a "Give back" carries the same
+// turn on. Pure, so the words and the times are tested without the app.
+import type { Message, Part, ToolPart } from "@vectordevai/sdk/v2"
+import type { VxsKey } from "../../i18n"
+
+export type BrowserStep = {
+  id: string
+  verb: VxsKey
+  /** What the step acted on, drawn after the verb: an address, a size, or an element's name in quotes. */
+  target: string
+  running: boolean
+  /** Milliseconds from the prompt to the step's end. */
+  at: number
+  /** The picture the step returned. Only a screenshot returns one; no step gets a picture it did not take. */
+  shot?: string
+  /** The page the step left the browser on, without its scheme. */
+  where: string
+}
+
+export type BrowserTurn = {
+  user?: Extract<Message, { role: "user" }>
+  start: number
+  tools: ToolPart[]
+}
+
+const PAST: Record<string, VxsKey> = {
+  open_url: "vxs.browser.step.open",
+  open_tab: "vxs.browser.step.openTab",
+  resize: "vxs.browser.step.resize",
+  screenshot: "vxs.browser.step.screenshot",
+  observe: "vxs.browser.step.read",
+  read: "vxs.browser.step.read",
+  links: "vxs.browser.step.read",
+  find: "vxs.browser.step.read",
+  read_html: "vxs.browser.step.read",
+  inspect_styles: "vxs.browser.step.read",
+  current_url: "vxs.browser.step.read",
+  read_console: "vxs.browser.step.console",
+  read_network: "vxs.browser.step.network",
+  list_tabs: "vxs.browser.step.listTabs",
+  switch_tab: "vxs.browser.step.switchTab",
+  close_tab: "vxs.browser.step.closeTab",
+  click: "vxs.browser.step.click",
+  hover: "vxs.browser.step.hover",
+  type: "vxs.browser.step.type",
+  press: "vxs.browser.step.press",
+  select_option: "vxs.browser.step.select",
+  scroll: "vxs.browser.step.scroll",
+  wait: "vxs.browser.step.wait",
+  wait_for_selector: "vxs.browser.step.wait",
+  wait_for_text: "vxs.browser.step.wait",
+  reload: "vxs.browser.step.reload",
+  back: "vxs.browser.step.back",
+  forward: "vxs.browser.step.forward",
+  handoff: "vxs.browser.step.handoff",
+  close: "vxs.browser.step.close",
+}
+
+/** The actions whose words change while they run. The others read the same, with the turning mark beside them. */
+const PRESENT: Record<string, VxsKey> = {
+  open_url: "vxs.browser.step.opening",
+  open_tab: "vxs.browser.step.opening",
+  click: "vxs.browser.step.clicking",
+  type: "vxs.browser.step.typing",
+}
+
+const ON_ELEMENT = ["click", "hover", "type", "select_option"]
+const OPENS = ["open_url", "open_tab"]
+
+export const isBrowserTool = (part: ToolPart) => part.tool === "browser"
+
+const field = (input: Record<string, unknown>, key: string) => {
+  const value = input[key]
+  return typeof value === "string" ? value : ""
+}
+
+export const actionOf = (part: ToolPart) => field(part.state.input, "action")
+
+/** An address as the panel writes it: no scheme, no trailing slash, no query (it can carry a sign-in's code). */
+export function shortAddress(url: string) {
+  if (!URL.canParse(url)) return url
+  const parsed = new URL(url)
+  return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`
+}
+
+/** The turn on screen: from the last prompt that is not a "Give back" to the end of the session. */
+export function currentTurn(
+  messages: readonly Message[],
+  partsOf: (messageID: string) => readonly Part[],
+  carriesOn: (text: string) => boolean,
+): BrowserTurn {
+  const users = messages.filter((message) => message.role === "user")
+  const first = users.findLast(
+    (message) => !partsOf(message.id).some((part) => part.type === "text" && carriesOn(part.text)),
+  )
+  const from = first ? messages.indexOf(first) : 0
+  return {
+    user: users.at(-1),
+    start: first?.time.created ?? 0,
+    tools: messages
+      .slice(from)
+      .flatMap((message) => partsOf(message.id))
+      .filter((part): part is ToolPart => part.type === "tool"),
+  }
+}
+
+/** The names an `observe` gave its handles: `ref_4 button "Max"`. */
+function refNames(output: string) {
+  return new Map(
+    [...output.matchAll(/^(ref_\d+) [^"\n]*"([^"\n]*)"/gm)].map((match) => [match[1] ?? "", match[2] ?? ""] as const),
+  )
+}
+
+/** The element a call names, in the words the page used for it when Vector last looked. */
+function elementName(part: ToolPart, before: readonly ToolPart[]) {
+  const ref = field(part.state.input, "ref")
+  const looked = before.findLast(
+    (item) => actionOf(item) === "observe" && item.state.status === "completed" && refNames(item.state.output).has(ref),
+  )
+  if (looked?.state.status === "completed") return refNames(looked.state.output).get(ref) ?? ""
+  return field(part.state.input, "selector")
+}
+
+const clip = (text: string) => (text.length > 60 ? `${text.slice(0, 59)}…` : text)
+
+function targetOf(part: ToolPart, before: readonly ToolPart[]) {
+  const action = actionOf(part)
+  const input = part.state.input
+  if (OPENS.includes(action)) return shortAddress(field(input, "url"))
+  if (action === "resize") return `${input.width} × ${input.height}`
+  if (action === "press") return field(input, "key")
+  if (!ON_ELEMENT.includes(action)) return ""
+  const name = elementName(part, before)
+  return name ? `“${clip(name)}”` : ""
+}
+
+/** A call that ended without doing what it was asked: refused, failed, or stopped with the run. */
+function undone(part: ToolPart) {
+  if (part.state.status === "error" || part.state.status === "pending") return true
+  return part.state.status === "completed" && /^Not /.test(part.state.title)
+}
+
+function whereOf(part: ToolPart) {
+  if (part.state.status === "completed" && typeof part.state.metadata.url === "string")
+    return shortAddress(part.state.metadata.url)
+  return shortAddress(field(part.state.input, "url"))
+}
+
+/** The drawer's rows. `asking` is the call that waits for the user's answer: it has not happened. */
+export function browserSteps(turn: BrowserTurn, asking?: string): BrowserStep[] {
+  return turn.tools
+    .filter(isBrowserTool)
+    .filter((part) => !undone(part) && part.callID !== asking)
+    .flatMap((part, index, all): BrowserStep[] => {
+      const action = actionOf(part)
+      const running = part.state.status === "running"
+      const verb = (running ? PRESENT[action] : undefined) ?? PAST[action]
+      if (!verb) return []
+      const end = part.state.status === "completed" ? part.state.time.end : 0
+      return [
+        {
+          id: part.id,
+          verb,
+          target: targetOf(part, all.slice(0, index)),
+          running,
+          at: Math.max(0, end - turn.start),
+          shot:
+            part.state.status === "completed"
+              ? part.state.attachments?.find((file) => file.mime.startsWith("image/") && file.url.startsWith("data:"))?.url
+              : undefined,
+          where: whereOf(part) || all.slice(0, index).map(whereOf).findLast(Boolean) || "",
+        },
+      ]
+    })
+}
+
+/** What Vector is typing and where, for the sentence that says who is using the page. */
+export function typingNow(turn: BrowserTurn) {
+  const calls = turn.tools.filter(isBrowserTool)
+  const last = calls.at(-1)
+  if (!last || last.state.status !== "running" || actionOf(last) !== "type") return
+  const name = elementName(last, calls.slice(0, -1))
+  const text = field(last.state.input, "text")
+  return name && text ? { text: clip(text), name: clip(name) } : undefined
+}
+
+/** `0:02`, `1:14`. */
+export function stepTime(at: number) {
+  const seconds = Math.floor(at / 1000)
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+}
