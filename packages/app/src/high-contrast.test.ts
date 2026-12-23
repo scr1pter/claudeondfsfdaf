@@ -439,6 +439,13 @@ describe("High contrast mode in the Signature shell", () => {
     )
   })
 
+  test("without it, the count beside a pane in the Panels menu reads on a row under the pointer", async () => {
+    const css = await Bun.file(path.join(SOURCE, "signature/session/panel-host.css")).text()
+    const token = /\[data-vxs-panels-menu\][^{}]*\[data-slot="count"\]\s*\{\s*color:\s*var\((--[\w-]+)\)/.exec(css)?.[1]
+    const row = hex(over(read("--vxs-row-hover"), read("--vxs-menu")))
+    expect(contrast(read(token ?? ""), row)).toBeGreaterThanOrEqual(4.5)
+  })
+
   test("turned off, it leaves the boards' colours as they are", () => {
     const names = [...TEXT, ...LINES, ...SURFACES, "--vxs-row-selected", "--vxs-focus"]
     const before = names.map((name) => read(name))
