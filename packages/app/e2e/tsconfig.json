@@ -2,6 +2,8 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
+    "composite": false,
+    "emitDeclarationOnly": false,
     "rootDir": "..",
     "types": ["node", "bun"]
   },
@@ -73,6 +75,7 @@
     "./regression/workflow-permission.spec.ts",
     "./regression/workflow-progress.spec.ts",
     "./utils/**/*.ts",
+    "./acceptance/**/*.ts",
     "./signature/**/*.ts",
     "./tools/**/*.ts",
     "../test-browser/signature-tools.test.ts"

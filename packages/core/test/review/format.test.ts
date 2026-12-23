@@ -38,7 +38,7 @@ import {
   sanitizeModelMarkdown,
   type SummaryInput,
 } from "@vectordevai/core/review/format"
-import { ROUTE_REFUSALS } from "@vectordevai/core/review/privacy"
+import { ROUTE_REFUSALS, type RouteRefusal } from "@vectordevai/core/review/privacy"
 import { emptyState, parseFindingMarker, readState } from "@vectordevai/core/review/state"
 import type {
   AnchorFailure,
@@ -817,6 +817,30 @@ describe("notes", () => {
     ).toBe(
       '**Not reviewed.** `anthropic/claude-sonnet-5` has no zero data retention route Vector may use while `privacy` is `"zdr"`: its `zdrAttested` entry asks Vector to check the account itself (`verify: "api"`), and Vector cannot check accounts yet. Nothing was sent. Vector does not retry the review on another model.',
     )
+    // Zero data retention for everything: the refusals for where a request goes, who sends it, and its account.
+    const reasons: [RouteRefusal, string][] = [
+      [
+        "destination-unresolved",
+        "Vector cannot tell which server its requests would go to, because a setting the address needs is not set.",
+      ],
+      ["forwarding-provider", "its provider sends requests through its own code, so Vector cannot tell where they go."],
+      [
+        "subscription-sign-in",
+        "its provider is signed in with a subscription, and subscriptions do not offer zero data retention.",
+      ],
+      ["gateway", "its provider is a gateway that passes requests on to another company Vector cannot see."],
+      ["unchecked-request", "Vector cannot yet check this kind of request to its provider."],
+      [
+        "account-unpinned",
+        "the agreement for its provider names no `project`, so Vector cannot check that requests go to the covered one.",
+      ],
+      ["account-mismatch", "its requests go to a different project or resource from the one its agreement covers."],
+      ["web-access-off", "the request asks the provider to search or fetch the web, and web access is off."],
+    ]
+    for (const [refusal, reason] of reasons)
+      expect(notePrivacyRefused({ model: "acme/coder", refusal, attempts: 0 })).toBe(
+        `**Not reviewed.** \`acme/coder\` has no zero data retention route Vector may use while \`privacy\` is \`"zdr"\`: ${reason} Nothing was sent. Vector does not retry the review on another model.`,
+      )
     // The model's name comes from configuration, so it cannot close the code span.
     expect(notePrivacyRefused({ model: "acme/odd`name", refusal: "free-model", attempts: 0 })).toContain(
       "`acme/odd'name`",

@@ -36,6 +36,8 @@ export type SessionComposerRevertDock = {
   items: { id: string; text: string }[]
   restoring?: string
   disabled?: boolean
+  /** Said under the rolled back messages, such as that undo restored messages only. */
+  note?: string
   onRestore: (id: string) => void
 }
 

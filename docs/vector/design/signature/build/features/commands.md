@@ -3,6 +3,7 @@
 Board `Commands.dc.html`; specs `4-places.md` 3 and 6.6, `2-blend.md` 4.5. Paths start at `packages/app/src/` unless they name another package. **SF** = `signature/`. Panes, permissions and file order: [shared.md](shared.md). A path that is not on `redesign` yet is NEW.
 
 - **Claim** U43A (the "/" menu), U43B (computer use).
+- **Changed by the owner on Dec 23; this wins over the text below:** the command is `/computeragent`, and `/computer` is its short form. All of U43B ships, U43B.3 and U43B.4 included. Once something is typed, matches from every other enabled command that ⌘K knows follow below the rows of the catalogue.
 - **By Dec 28:** U43A.1 to U43A.5, U43B.1 and U43B.2. **After, if late:** U43B.3 (today's overlay is complete and safe), U43B.4.
 - **Board lines:** "/" list 469, palette 595, first run 617, banner 641; chat rows 403 to 430; words 1040 to 1080.
 - **Check:** `bun e2e/tools/signature-run.ts Commands --state state=menu --region 383,87,1137,813 --url ... --out ...`.
@@ -46,7 +47,7 @@ Two facts shape this plan:
 | `/computer` · hands | Let Vector use apps on your computer | "Off — set it up" until ready | New: `insertHands` | Prompt, after a Hands pill | Web, Linux, old OS, no helper in the build | Let Vector use your computer |
 | `/cloud` · monitor | Run a job on your cloud computer (drawn words wait for U43C) | | New: `DialogRunOnCloudComputer` | Fills the job box | `shown()` is false | Run on your cloud computer |
 | `/browser` · window | Open Vector’s controlled browser beside the current task | ⌥⌘2 | `vector.preview.open` | Opens, then prompt | No session | Toggle Browser |
-| `/simulator` · device-phone | Run your iOS app in a simulator beside the chat | ⌥⌘5 | `panels.open.simulator` (exists once the pane does) | Opens, then prompt | Pane not merged, or `canOpen` false | Toggle iOS Simulator |
+| `/simulator` · device-phone | Run your iOS app in a simulator beside the chat | ⌥⌘5 | `panels.open.simulator` (exists once the pane does) | Opens, then prompt | After the release. Pane not merged, or `canOpen` false | Toggle iOS Simulator |
 | **Plan and review** | | | | | | |
 | `/plan` · checklist | Vector writes a plan for you to approve first | | New: `access.set("plan")` | Prompt, in Plan mode | Never; the pane follows with U44 | Plan first |
 | `/vectorscope` · vectorscope | Review uncommitted changes with Vectorscope | Custom | Engine | Arguments | Engine does not list it | Review with Vectorscope |
@@ -72,7 +73,7 @@ Two facts shape this plan:
 | `/model` | Select a different model | `model.choose` |
 | `/init` (not drawn) | Set up AGENTS.md for this project | Engine; takes arguments |
 
-`/agent` and `/workspace` are drawn but left out (map section 8, item 11): the new shell disables or lacks both. ⌘K also has "Toggle Plan", "Toggle Artifacts", "Toggle side panel" (U07B.2), "Open On-call" (U47A.2) and "Take the tour" (U48.3).
+`/agent` and `/workspace` are drawn but left out (map section 8, item 11): the new shell disables or lacks both. ⌘K also has "Toggle Plan", "Toggle Artifacts", "Toggle side panel" (U07B.2), "Open On-call" (U47A.2, after the release) and "Take the tour" (U48.3).
 
 ### The terminal interface
 
@@ -250,7 +251,7 @@ Merge order: U43A.1, U43B.1 and U43B.2 in any order, U43A.2, U43A.3, U43A.4 afte
 | `packages/schema/src/computer.ts` | U43B.3 adds one channel and one optional method |
 | `packages/desktop/src/main/windows.ts` | U43B.4 only |
 | `hosted-composer.tsx` | U43A.3 adds the optional `onStarted` now. U32 restyles later |
-| `SF/composer/where-chips.tsx`, `SF/sidebar/menus/row.tsx` | U43A.3: `HostChip` reads U49.2's `runFor`; the two menu items. The lead reviews |
+| `SF/composer/where-chips.tsx`, `SF/sidebar/menus/row.tsx` | U43A.3: `HostChip` reads U49.2's `runFor`; the two menu items. A second agent reviews |
 
 ## 8. Tests
 

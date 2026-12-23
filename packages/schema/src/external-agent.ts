@@ -1194,8 +1194,9 @@ export type Commands = {
   id: string
   platform: Platform
   install: readonly (Install & { launch: TerminalLaunch })[]
-  /** Absent while the agent is not installed: sign-in runs the installed command. */
-  signIn?: { display: string; interactive: boolean; hint?: string; launch: TerminalLaunch }
+  /** Absent while the agent is not installed: sign-in runs the installed command. While Vector Local or zero data
+      retention keeps the agent from opening there is no `launch`, and `refused` says why. */
+  signIn?: { display: string; interactive: boolean; hint?: string; launch?: TerminalLaunch; refused?: string }
   docsUrl: string
 }
 

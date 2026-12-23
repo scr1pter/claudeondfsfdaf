@@ -62,6 +62,7 @@ import { InstanceRef } from "@/effect/instance-ref"
 import { SessionCleanup } from "./cleanup"
 import { PlanSummary } from "./plan-summary"
 import { ReviewLifecycle } from "@/review/lifecycle"
+import { ZdrState } from "@/zdr/state"
 import { Billing } from "@vectordevai/schema/billing"
 
 const parentTitlePrefix = "New session - "
@@ -412,7 +413,8 @@ export const RemoveInput = SessionID
 export const SetTitleInput = Schema.Struct({ sessionID: SessionID, title: Schema.String })
 export const SetArchivedInput = Schema.Struct({
   sessionID: SessionID,
-  time: Schema.optional(ArchivedTimestamp),
+  // null unarchives the session.
+  time: Schema.optional(Schema.NullOr(ArchivedTimestamp)),
 })
 export const SetMetadataInput = Schema.Struct({
   sessionID: SessionID,
@@ -612,7 +614,8 @@ export interface Interface {
   /** The durable audience of a contributor, including its fork family and deleted session ids. */
   readonly isOwnerOnly: SessionAudience.Interface["isPrivate"]
   readonly setTitle: (input: { sessionID: SessionID; title: string }) => Effect.Effect<void>
-  readonly setArchived: (input: { sessionID: SessionID; time?: number }) => Effect.Effect<void>
+  /** Archives the session at `time`, or unarchives it when `time` is null. */
+  readonly setArchived: (input: { sessionID: SessionID; time?: number | null }) => Effect.Effect<void>
   readonly setMetadata: (input: typeof SetMetadataInput.Type) => Effect.Effect<void>
   readonly setAgentModel: (input: {
     sessionID: SessionID
@@ -665,7 +668,7 @@ export class Service extends Context.Service<Service, Interface>()("@vector/Sess
 export const use = serviceUse(Service)
 
 export type Patch = Omit<Partial<Info>, "time" | "share" | "summary" | "revert" | "permission"> & {
-  time?: Partial<Info["time"]>
+  time?: Partial<Omit<Info["time"], "archived">> & { archived?: number | null }
   share?: Partial<NonNullable<Info["share"]>> | null
   summary?: Info["summary"] | null
   revert?: Info["revert"] | null
@@ -1021,6 +1024,10 @@ const layer: Layer.Layer<
     ) {
       const ctx = yield* InstanceState.context
       const workspace = yield* InstanceState.workspaceID
+      // A child of a session that has sent under zero data retention is held as its parent is (ZdrState.METADATA).
+      const held = input?.parentID
+        ? Option.getOrUndefined(yield* get(input.parentID).pipe(Effect.option))?.metadata?.[ZdrState.METADATA]
+        : undefined
       return yield* createNext({
         actor,
         parentID: input?.parentID,
@@ -1030,7 +1037,7 @@ const layer: Layer.Layer<
         title: input?.title,
         agent: input?.agent,
         model: input?.model,
-        metadata: input?.metadata,
+        metadata: held === undefined ? input?.metadata : { ...input?.metadata, [ZdrState.METADATA]: held },
         permission: input?.permission,
         workspaceID: input?.workspaceID ?? workspace,
       })
@@ -1104,13 +1111,25 @@ const layer: Layer.Layer<
         const next = {
           ...current,
           ...info,
-          time: info.time ? { ...current.time, ...info.time } : current.time,
+          time: info.time
+            ? {
+                ...current.time,
+                ...info.time,
+                archived: info.time.archived === null ? undefined : (info.time.archived ?? current.time.archived),
+              }
+            : current.time,
           share: info.share === null ? undefined : info.share ? { ...current.share, ...info.share } : current.share,
           summary: info.summary === null ? undefined : (info.summary ?? current.summary),
           revert: info.revert === null ? undefined : (info.revert ?? current.revert),
           permission: info.permission === null ? undefined : (info.permission ?? current.permission),
         } as Info
-        yield* events.publish(SessionV1.Event.Updated, { sessionID, info: next })
+        yield* events.publish(SessionV1.Event.Updated, {
+          sessionID,
+          info: next,
+          // Only an update that takes an archived session out of the archive says so: the app counts the session back
+          // into its list total on this flag.
+          ...(info.time?.archived === null && current.time.archived !== undefined ? { unarchived: true as const } : {}),
+        })
       })
 
     const touch = Effect.fn("Session.touch")(function* (sessionID: SessionID) {
@@ -1121,7 +1140,10 @@ const layer: Layer.Layer<
       yield* patch(input.sessionID, { title: input.title }).pipe(Effect.orDie)
     })
 
-    const setArchived = Effect.fn("Session.setArchived")(function* (input: { sessionID: SessionID; time?: number }) {
+    const setArchived = Effect.fn("Session.setArchived")(function* (input: {
+      sessionID: SessionID
+      time?: number | null
+    }) {
       yield* patch(input.sessionID, { time: { archived: input.time } }).pipe(Effect.orDie)
     })
 

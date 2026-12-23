@@ -32,6 +32,7 @@ import { TaskReport } from "./task-report"
 import { TaskStructured } from "./task-structured"
 import type { SessionPrompt } from "../session/prompt"
 import { Config } from "@/config/config"
+import { ZdrState } from "@/zdr/state"
 import { Cause, Effect, Exit, Option, Schema, Scope, Semaphore } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
@@ -332,9 +333,18 @@ type Report = {
 }
 
 // A launch's result. A batch re-renders `report` once each entry's text is cut to its share of the output (5.C.5), and
-// shows a promoted entry (moved to the background while the call waited) as one line (5.D.2).
-function rendered<M extends object>(title: string, metadata: M, report: Report, promoted = false) {
-  return { title, metadata, output: renderOutput(report), report, promoted }
+// shows a promoted entry (moved to the background while the call waited) as one line (5.D.2). Why the child runs on
+// another model than its agent's own (`modelNote`) leads the summary, so the parent agent and the user both see it.
+export function rendered<M extends { modelNote?: string }>(
+  title: string,
+  metadata: M,
+  report: Report,
+  promoted = false,
+) {
+  const noted = metadata.modelNote
+    ? { ...report, summary: [metadata.modelNote, report.summary].filter(Boolean).join("\n") }
+    : report
+  return { title, metadata, output: renderOutput(noted), report: noted, promoted }
 }
 
 function renderOutput(input: Report) {
@@ -1155,6 +1165,7 @@ export const TaskTool = Tool.define(
             ) : []),
         ],
         local: Config.local().enabled,
+        zdr: ZdrState.current().enabled,
       }).pipe(
         Effect.provideService(Provider.Service, provider),
         Effect.mapError((refused) => new Error(refused.message)),
@@ -1400,6 +1411,8 @@ export const TaskTool = Tool.define(
           model: modelRef,
           ...(choice.effort ? { effort: choice.effort } : {}),
           modelSource: choice.source,
+          // Why the child runs on another model than its agent's own, for the task card and the result (rendered).
+          ...(choice.note ? { modelNote: choice.note } : {}),
           ...(forking ? { fork: true } : {}),
           ...(fresh ? { inheritedTokens: fresh.inherited } : {}),
           kind,

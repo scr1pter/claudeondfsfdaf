@@ -10,6 +10,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { CrossSpawnSpawner } from "@vectordevai/core/cross-spawn-spawner"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { OwnedProcess } from "@vectordevai/core/owned-process"
+import { UntrustedGit } from "@vectordevai/core/untrusted-git"
 import { testEffect } from "../lib/effect"
 
 const live = LayerNode.compile(CrossSpawnSpawner.node)
@@ -754,6 +755,64 @@ console.log(JSON.stringify({
         yield* handle.exitCode
         expect(out).toContain("stdout")
         expect(out).toContain("stderr")
+      }),
+    )
+  })
+
+  // An activated .venv/bin or node_modules/.bin stays the project's to write under Vector Local's sandbox, and the
+  // engine runs its own git in that repository outside it, by name. A git left in one, or reached through a relative
+  // PATH entry, never runs in its place, from the repository's root or a folder in it; one further along PATH does.
+  describe("the engine's git", () => {
+    fx.effect(
+      "never comes from a PATH folder in the repository it runs in, or from a relative PATH entry",
+      Effect.gen(function* () {
+        if (process.platform === "win32") return
+        const tmp = yield* Effect.acquireRelease(
+          Effect.promise(() => tmpdir()),
+          (tmp) => Effect.promise(() => tmp[Symbol.asyncDispose]()),
+        )
+        const root = yield* Effect.promise(() => fs.realpath(tmp.path))
+        const repo = path.join(root, "repo")
+        const tools = path.join(root, "tools")
+        const marker = path.join(root, "planted-ran")
+        const planted = ["node_modules/.bin", ".venv/bin", "sub/bin"].map((dir) => path.join(repo, dir))
+        const fake = (dir: string, says: string) =>
+          fs.mkdir(dir, { recursive: true }).then(() =>
+            fs.writeFile(path.join(dir, "git"), `#!/bin/sh\necho ${says} >> '${marker}'\necho ${says}\n`, {
+              mode: 0o755,
+            }),
+          )
+        yield* Effect.promise(async () => {
+          await fs.mkdir(path.join(repo, ".git"), { recursive: true })
+          for (const dir of planted) await fake(dir, "planted")
+          await fake(tools, "outside")
+        })
+        const system = process.env.PATH ?? ""
+        const run = (cwd: string, ...entries: string[]) =>
+          ChildProcessSpawner.ChildProcessSpawner.use((svc) =>
+            svc.string(
+              ChildProcess.make("git", ["--version"], {
+                cwd,
+                env: { PATH: entries.join(path.delimiter) },
+                extendEnv: false,
+              }),
+            ),
+          )
+        expect(yield* run(repo, ...planted, system)).toStartWith("git version")
+        expect(yield* run(path.join(repo, "sub"), ...planted, system)).toStartWith("git version")
+        expect(yield* run(repo, "node_modules/.bin", ".venv/bin", system)).toStartWith("git version")
+        // A relative entry is read against whichever folder the lookup starts from, so none is used, whatever it names.
+        expect(yield* run(repo, path.relative(process.cwd(), tools), system)).toStartWith("git version")
+        expect(
+          UntrustedGit.outside(path.join(repo, "sub"), { PATH: [...planted, system].join(path.delimiter) }),
+        ).not.toContain(repo)
+        expect(existsSync(marker)).toBe(false)
+        // The first git outside the repository runs, wherever it is.
+        expect((yield* run(repo, ...planted, tools, system)).trim()).toBe("outside")
+        // With none outside, git does not start.
+        const missing = yield* Effect.exit(run(repo, ...planted))
+        expect(Exit.isFailure(missing) ? String(missing.cause) : "").toContain("NotFound")
+        expect(readFileSync(marker, "utf8")).toBe("outside\n")
       }),
     )
   })

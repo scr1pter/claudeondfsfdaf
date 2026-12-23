@@ -203,6 +203,7 @@ export function SessionComposerRegion(props: {
                         items={revert.items}
                         restoring={revert.restoring}
                         disabled={revert.disabled}
+                        note={revert.note}
                         onRestore={revert.onRestore}
                       />
                     </div>
@@ -229,6 +230,7 @@ export function SessionComposerRegion(props: {
                     items={revert.items}
                     restoring={revert.restoring}
                     disabled={revert.disabled}
+                    note={revert.note}
                     onRestore={revert.onRestore}
                   />
                 </div>

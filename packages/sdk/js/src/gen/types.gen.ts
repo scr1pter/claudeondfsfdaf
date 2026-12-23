@@ -888,7 +888,7 @@ export type GlobalEvent = {
         type: "provider.unavailable"
         properties: {
           id: string
-          reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+          reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
           message: string
         }
       }
@@ -913,6 +913,7 @@ export type GlobalEvent = {
         properties: {
           sessionID: string
           info: Session
+          unarchived?: true
         }
       }
     | {
@@ -2396,6 +2397,12 @@ export type GlobalReviewConfig = {
   zdrAttested?: unknown
 }
 
+export type ZdrConfig = {
+  enabled?: unknown
+  web?: unknown
+  attested?: unknown
+}
+
 export type ConfigWithLocks = {
   $schema?: string
   shell?: string
@@ -2581,6 +2588,7 @@ export type ConfigWithLocks = {
   research?: ResearchConfig
   connect?: ConnectConfig
   review?: GlobalReviewConfig
+  zdr?: ZdrConfig
   experimental?: {
     vectorscope?: boolean
     disable_paste_summary?: boolean
@@ -2782,6 +2790,7 @@ export type Config = {
   research?: ResearchConfig
   connect?: ConnectConfig
   review?: GlobalReviewConfig
+  zdr?: ZdrConfig
   experimental?: {
     vectorscope?: boolean
     disable_paste_summary?: boolean
@@ -2828,6 +2837,11 @@ export type ProjectTrustStatus = {
   ignored: boolean
   settings: boolean
   approvable: boolean
+  revoked?: boolean
+}
+
+export type EffectHttpApiErrorForbidden = {
+  _tag: "Forbidden"
 }
 
 export type PromptTrustFile = {
@@ -2838,10 +2852,6 @@ export type PromptTrustFile = {
 export type PromptTrustStatus = {
   held: Array<string>
   files: Array<PromptTrustFile>
-}
-
-export type EffectHttpApiErrorForbidden = {
-  _tag: "Forbidden"
 }
 
 export type PromptTrustApproval = {
@@ -2980,9 +2990,11 @@ export type ExperimentalCapabilities = {
   vectorscopeSettings?: boolean
   vectorscopeRuns?: boolean
   vectorscopeReviewMemoryControls?: boolean
+  vectorscopeReviewMemoryContext?: boolean
   vectorscopeLocalFixes?: boolean
   codeReviewAfterTask?: boolean
   connections?: boolean
+  zeroDataRetention?: boolean
 }
 
 export type ToolListItem = {
@@ -5641,6 +5653,96 @@ export type WorkspaceWarpError = {
   }
 }
 
+export type ZdrAttestation = {
+  id: string
+  operator: string
+  project?: string
+  region?: "eu" | "us"
+  extendedCache?: boolean
+  verify?: "attest" | "api"
+  attestedAt?: string
+}
+
+export type ZdrModel = {
+  providerID: string
+  modelID: string
+  name: string
+  status: "ready" | "needs-agreement" | "not-available"
+  refusal?:
+    | "free-model"
+    | "router-or-preset"
+    | "fallback-models"
+    | "plugins"
+    | "unattested-provider"
+    | "unattested-openrouter"
+    | "unattested-network-server"
+    | "retention-required-model"
+    | "codium-unaccepted"
+    | "batch"
+    | "unreadable-body"
+    | "unattributed-request"
+    | "unknown-destination"
+    | "server-tool"
+    | "provider-options"
+    | "extended-cache-unattested"
+    | "grounding-tool"
+    | "durable-cache"
+    | "anthropic-non-zdr-feature"
+    | "attestation-unverified"
+    | "destination-unresolved"
+    | "forwarding-provider"
+    | "subscription-sign-in"
+    | "gateway"
+    | "unchecked-request"
+    | "account-unpinned"
+    | "account-mismatch"
+    | "web-access-off"
+  agreement?: string
+  short?: string
+  why?: string
+  fix?: string
+}
+
+export type ZdrStatus = {
+  enabled: boolean
+  web: boolean
+  attested: Array<ZdrAttestation>
+  forced: boolean
+  locked: boolean
+  held: Array<string>
+  problems: Array<string>
+  unreadable: Array<string>
+  legacy: Array<ZdrAttestation>
+  review: {
+    privacy: "standard" | "zdr"
+    attested: Array<string | ZdrAttestation>
+  }
+  models: Array<ZdrModel>
+}
+
+export type ZdrError = {
+  name: "ZdrError"
+  data: {
+    code: "agent" | "invalid" | "unreadable"
+    message: string
+  }
+}
+
+export type ZdrConfirmError = {
+  name: "ZdrConfirmError"
+  data: {
+    message: string
+    changes: Array<string>
+  }
+}
+
+export type ZdrLockedError = {
+  name: "ZdrLockedError"
+  data: {
+    message: string
+  }
+}
+
 export type SessionsResponse = {
   data: Array<SessionV2Info>
   cursor: {
@@ -6695,6 +6797,7 @@ export type SyncEventSessionUpdated = {
     data: {
       sessionID: string
       info: Session
+      unarchived?: true
     }
   }
 }
@@ -9831,7 +9934,7 @@ export type ProviderUnavailable = {
   location?: LocationRef
   data: {
     id: string
-    reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+    reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
     message: string
   }
 }
@@ -9886,6 +9989,7 @@ export type SessionUpdated = {
   data: {
     sessionID: string
     info: Session
+    unarchived?: true
   }
 }
 
@@ -11155,7 +11259,7 @@ export type EventProviderUnavailable = {
   type: "provider.unavailable"
   properties: {
     id: string
-    reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+    reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
     message: string
   }
 }
@@ -11183,6 +11287,7 @@ export type EventSessionUpdated = {
   properties: {
     sessionID: string
     info: Session
+    unarchived?: true
   }
 }
 
@@ -13002,6 +13107,38 @@ export type ConfigTrustApproveResponses = {
 
 export type ConfigTrustApproveResponse = ConfigTrustApproveResponses[keyof ConfigTrustApproveResponses]
 
+export type ConfigTrustRevokeData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/config/trust/revoke"
+}
+
+export type ConfigTrustRevokeErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * Forbidden | ForbiddenError
+   */
+  403: EffectHttpApiErrorForbidden | ForbiddenError
+}
+
+export type ConfigTrustRevokeError = ConfigTrustRevokeErrors[keyof ConfigTrustRevokeErrors]
+
+export type ConfigTrustRevokeResponses = {
+  /**
+   * Project trust status after revoking
+   */
+  200: ProjectTrustStatus
+}
+
+export type ConfigTrustRevokeResponse = ConfigTrustRevokeResponses[keyof ConfigTrustRevokeResponses]
+
 export type ConfigPromptTrustGetData = {
   body?: never
   path?: never
@@ -13105,7 +13242,7 @@ export type ConfigProvidersResponses = {
     }
     unavailable?: Array<{
       id: string
-      reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+      reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
       message: string
     }>
   }
@@ -19910,6 +20047,74 @@ export type PermissionReplyResponses = {
 
 export type PermissionReplyResponse = PermissionReplyResponses[keyof PermissionReplyResponses]
 
+export type PermissionApprovedListData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/permission/approved"
+}
+
+export type PermissionApprovedListErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type PermissionApprovedListError = PermissionApprovedListErrors[keyof PermissionApprovedListErrors]
+
+export type PermissionApprovedListResponses = {
+  /**
+   * This folder's Allow always answers
+   */
+  200: Array<PermissionRule>
+}
+
+export type PermissionApprovedListResponse = PermissionApprovedListResponses[keyof PermissionApprovedListResponses]
+
+export type PermissionApprovedForgetData = {
+  body?: {
+    permission: string
+    pattern: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/permission/approved/forget"
+}
+
+export type PermissionApprovedForgetErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+  /**
+   * Forbidden | ForbiddenError
+   */
+  403: EffectHttpApiErrorForbidden | ForbiddenError
+}
+
+export type PermissionApprovedForgetError = PermissionApprovedForgetErrors[keyof PermissionApprovedForgetErrors]
+
+export type PermissionApprovedForgetResponses = {
+  /**
+   * Whether the folder had that answer
+   */
+  200: boolean
+}
+
+export type PermissionApprovedForgetResponse =
+  PermissionApprovedForgetResponses[keyof PermissionApprovedForgetResponses]
+
 export type ProviderListData = {
   body?: never
   path?: never
@@ -19945,7 +20150,7 @@ export type ProviderListResponses = {
     connected: Array<string>
     unavailable?: Array<{
       id: string
-      reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local"
+      reason: "sign-in-paused" | "provider-not-configured" | "disabled" | "no-models" | "off-in-local" | "not-zdr"
       message: string
     }>
     hosted?: Array<HostedModel>
@@ -20352,7 +20557,7 @@ export type SessionUpdateData = {
     }
     permission?: PermissionRuleset
     time?: {
-      archived?: number
+      archived?: number | null
     }
   }
   path: {
@@ -22304,6 +22509,229 @@ export type ExperimentalWorkspaceWarpResponses = {
 
 export type ExperimentalWorkspaceWarpResponse =
   ExperimentalWorkspaceWarpResponses[keyof ExperimentalWorkspaceWarpResponses]
+
+export type ZdrGetData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/zdr"
+}
+
+export type ZdrGetErrors = {
+  /**
+   * Bad request
+   */
+  400: BadRequestError
+  /**
+   * ForbiddenError
+   */
+  403: ForbiddenError
+}
+
+export type ZdrGetError = ZdrGetErrors[keyof ZdrGetErrors]
+
+export type ZdrGetResponses = {
+  /**
+   * Zero data retention in effect, and what each model would do under it
+   */
+  200: ZdrStatus
+}
+
+export type ZdrGetResponse = ZdrGetResponses[keyof ZdrGetResponses]
+
+export type ZdrUpdateData = {
+  body?: {
+    enabled?: boolean
+    web?: boolean
+    confirm?: boolean
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/zdr"
+}
+
+export type ZdrUpdateErrors = {
+  /**
+   * ZdrError | InvalidRequestError
+   */
+  400: ZdrError | InvalidRequestError
+  /**
+   * ZdrLockedError | ForbiddenError
+   */
+  403: ZdrLockedError | ForbiddenError
+  /**
+   * ZdrConfirmError
+   */
+  409: ZdrConfirmError
+}
+
+export type ZdrUpdateError = ZdrUpdateErrors[keyof ZdrUpdateErrors]
+
+export type ZdrUpdateResponses = {
+  /**
+   * Zero data retention after the change
+   */
+  200: ZdrStatus
+}
+
+export type ZdrUpdateResponse = ZdrUpdateResponses[keyof ZdrUpdateResponses]
+
+export type ZdrAttestationsAddData = {
+  body?: {
+    attestations: Array<ZdrAttestation>
+    confirm?: boolean
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/zdr/attestations"
+}
+
+export type ZdrAttestationsAddErrors = {
+  /**
+   * ZdrError | InvalidRequestError
+   */
+  400: ZdrError | InvalidRequestError
+  /**
+   * ZdrLockedError | ForbiddenError
+   */
+  403: ZdrLockedError | ForbiddenError
+  /**
+   * ZdrConfirmError
+   */
+  409: ZdrConfirmError
+}
+
+export type ZdrAttestationsAddError = ZdrAttestationsAddErrors[keyof ZdrAttestationsAddErrors]
+
+export type ZdrAttestationsAddResponses = {
+  /**
+   * Zero data retention with the agreements added
+   */
+  200: ZdrStatus
+}
+
+export type ZdrAttestationsAddResponse = ZdrAttestationsAddResponses[keyof ZdrAttestationsAddResponses]
+
+export type ZdrAttestationsRemoveData = {
+  body?: never
+  path: {
+    id: string
+  }
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/zdr/attestations/{id}"
+}
+
+export type ZdrAttestationsRemoveErrors = {
+  /**
+   * ZdrError | InvalidRequestError
+   */
+  400: ZdrError | InvalidRequestError
+  /**
+   * ZdrLockedError | ForbiddenError
+   */
+  403: ZdrLockedError | ForbiddenError
+  /**
+   * ZdrConfirmError
+   */
+  409: ZdrConfirmError
+}
+
+export type ZdrAttestationsRemoveError = ZdrAttestationsRemoveErrors[keyof ZdrAttestationsRemoveErrors]
+
+export type ZdrAttestationsRemoveResponses = {
+  /**
+   * Zero data retention without the provider's agreements
+   */
+  200: ZdrStatus
+}
+
+export type ZdrAttestationsRemoveResponse = ZdrAttestationsRemoveResponses[keyof ZdrAttestationsRemoveResponses]
+
+export type ZdrConfirmData = {
+  body?: {
+    changes: Array<string>
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/zdr/confirm"
+}
+
+export type ZdrConfirmErrors = {
+  /**
+   * ZdrError | InvalidRequestError
+   */
+  400: ZdrError | InvalidRequestError
+  /**
+   * ZdrLockedError | ForbiddenError
+   */
+  403: ZdrLockedError | ForbiddenError
+  /**
+   * ZdrConfirmError
+   */
+  409: ZdrConfirmError
+}
+
+export type ZdrConfirmError2 = ZdrConfirmErrors[keyof ZdrConfirmErrors]
+
+export type ZdrConfirmResponses = {
+  /**
+   * Zero data retention with the held change applied
+   */
+  200: ZdrStatus
+}
+
+export type ZdrConfirmResponse = ZdrConfirmResponses[keyof ZdrConfirmResponses]
+
+export type ZdrDiscardData = {
+  body?: never
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/zdr/discard"
+}
+
+export type ZdrDiscardErrors = {
+  /**
+   * ZdrError | InvalidRequestError
+   */
+  400: ZdrError | InvalidRequestError
+  /**
+   * ZdrLockedError | ForbiddenError
+   */
+  403: ZdrLockedError | ForbiddenError
+  /**
+   * ZdrConfirmError
+   */
+  409: ZdrConfirmError
+}
+
+export type ZdrDiscardError = ZdrDiscardErrors[keyof ZdrDiscardErrors]
+
+export type ZdrDiscardResponses = {
+  /**
+   * Zero data retention with the held change dropped
+   */
+  200: ZdrStatus
+}
+
+export type ZdrDiscardResponse = ZdrDiscardResponses[keyof ZdrDiscardResponses]
 
 export type V2HealthGetData = {
   body?: never

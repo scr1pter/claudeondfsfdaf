@@ -41,6 +41,7 @@ const execution = Layer.succeed(
       Effect.sync(() => {
         wakeCalls.push(sessionID)
       }),
+    idle: () => Effect.void,
   }),
 )
 const it = testEffect(
