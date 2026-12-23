@@ -64,6 +64,29 @@ describe("the plan", () => {
     ).toBe("Up to 1 agent, 1 at once · 1 step · 1 minute · 1 token")
   })
 
+  test("leaves tokens and dollars out when every agent runs on Codium", () => {
+    const codium = { ...stage, model: "vector-plan/one" }
+    const connect: PlanStage = {
+      kind: "connect",
+      id: "post",
+      title: "Post the notes",
+      phase: "",
+      items: 1,
+      serial: true,
+      writes: "",
+      asks: [],
+      connect: { to: "chat", action: "post" },
+    }
+    const line = (stages: PlanStage[]) => ceilings({ ...plan, tokens: 1000, usd: 5, stages }, t)
+    const short = "Up to 4 agents, 2 at once · 1,600 steps, 40 per agent · 30 minutes"
+    expect(line([codium, codium])).toBe(short)
+    expect(line([codium, connect])).toBe(short)
+    // Any other account, and a stage whose model the engine does not name, keep them.
+    expect(line([codium, { ...stage, model: "lab/one" }])).toBe(`${short} · 1,000 tokens · $5.00 for this run`)
+    expect(line([codium, stage])).toBe(`${short} · 1,000 tokens · $5.00 for this run`)
+    expect(line([connect])).toBe(`${short} · 1,000 tokens · $5.00 for this run`)
+  })
+
   test("says how many agents a stage starts", () => {
     expect(stageLine(stage, t)).toBe("Bump versions · 1 agent")
     expect(stageLine({ ...stage, items: 1200 }, t)).toBe("Bump versions · 1,200 agents")

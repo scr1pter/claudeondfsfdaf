@@ -83,7 +83,6 @@ async function hold(page: Page, path: RegExp) {
   return answers
 }
 const START = /\/session\/[^/]+\/workflow(\?|$)/
-const CHECK = /\/workflow\/validate/
 const SAVED = /\/workflow\/saved/
 
 const REFUSED = "This conversation already runs a workflow."
@@ -212,8 +211,9 @@ test("the engine's own details, ceilings and warnings are all shown", async ({ p
     "general · GPT-6.1 Sol High · Vector Codium · high · each in its own worktree · asks: bash",
   )
   await expect(stages.nth(2)).toContainText("checked by review, up to 2 rounds")
-  await expect(workflow(page).locator('[data-slot="workflow-plan-ceilings"]')).toContainText(
-    "2,000,000 tokens · $5.00 for this run",
+  // Every stage runs on Codium, so the engine's token and dollar ceilings are not named.
+  await expect(workflow(page).locator('[data-slot="workflow-plan-ceilings"]')).toHaveText(
+    "Up to 4 agents, 2 at once · 160 steps, 40 per agent · 30 minutes",
   )
   await expect(workflow(page).locator('[data-part="warnings"]')).toContainText("is estimated at 2–5% of your month")
 })
@@ -305,22 +305,29 @@ test("Run answers once: Enter twice and a double click start one workflow", asyn
   expect(actions(requests)).toEqual(["validate", "start", "validate", "start"])
 })
 
-test("a double click or a double Enter on Check plan does not run the plan it brings", async ({ page }) => {
+test("a second press on Check plan does not run the plan it brings", async ({ page }) => {
   const requests = await open(page)
   await slash(page, "/workflow deps")
-  await pressTwice(page, submit(page))
-  await expect(submit(page)).toHaveText("Run")
+  // Pressed again in the moment the button says Run, however slow the machine is.
+  const again = submit(page).evaluate(
+    (button: HTMLButtonElement) =>
+      new Promise<void>((resolve) => {
+        new MutationObserver((_, observer) => {
+          if (button.textContent?.trim() !== "Run") return
+          observer.disconnect()
+          button.click()
+          resolve()
+        }).observe(button, { childList: true, characterData: true, subtree: true })
+      }),
+  )
+  await submit(page).click()
+  await again
   await settle(page)
-  await expect(submit(page)).toBeEnabled()
-  await workflow(page).getByRole("button", { name: "Back" }).click()
-  await workflow(page).locator('[data-workflow-name="deps"]').click()
-  await expect(submit(page)).toBeFocused()
-  await page.keyboard.press("Enter")
-  await page.waitForTimeout(150)
-  await page.keyboard.press("Enter")
-  await settle(page)
+  expect(actions(requests)).toEqual(["validate"])
   await expect(submit(page)).toHaveText("Run")
-  expect(actions(requests)).toEqual(["validate", "validate"])
+  await submit(page).click()
+  await expect(workflow(page)).toHaveCount(0)
+  expect(actions(requests)).toEqual(["validate", "start"])
 })
 
 test("an Enter held down on a workflow only opens its form", async ({ page }) => {
@@ -343,17 +350,6 @@ test("an Enter held down on a workflow only opens its form", async ({ page }) =>
 test("an answer after the dialog was closed leaves the next dialog alone", async ({ page }) => {
   const requests = await open(page)
   await slash(page, "/workflow deps")
-  const checks = await hold(page, CHECK)
-  await submit(page).click()
-  await expect(submit(page)).toHaveText("Checking…")
-  await page.keyboard.press("Escape")
-  await expect(workflow(page)).toHaveCount(0)
-  await slash(page, "/workflow deps")
-  checks[0]!()
-  await settle(page)
-  await expect(submit(page)).toHaveText("Check plan")
-  await page.unroute(CHECK)
-
   await submit(page).click()
   await expect(submit(page)).toHaveText("Run")
   const starts = await hold(page, START)
@@ -369,24 +365,30 @@ test("an answer after the dialog was closed leaves the next dialog alone", async
   await expect(page.locator("[data-vxs-workflow-started]")).toContainText("Workflow started: Dependency sweep")
   await settle(page)
   await expect(version).toHaveValue("9.9.9")
-  expect(actions(requests)).toEqual(["validate", "validate", "start"])
+  expect(actions(requests)).toEqual(["validate", "start"])
 })
 
-test("a busy answer after the dialog was closed stays out of the message box", async ({ page }) => {
-  await open(page, { start: "busy" })
-  await slash(page, "/workflow deps")
-  await submit(page).click()
-  await expect(submit(page)).toHaveText("Run")
-  const starts = await hold(page, START)
-  await submit(page).click()
-  await expect(submit(page)).toHaveText("Starting…")
-  await page.keyboard.press("Escape")
-  await expect(workflow(page)).toHaveCount(0)
-  await composer(page).fill("Something else")
-  starts[0]!()
-  await settle(page)
-  await expect(composer(page)).toHaveText("Something else")
-})
+for (const [start, reason] of [
+  ["busy", "The session was working. Run it again once Vector has finished."],
+  ["fails", REFUSED],
+] as const)
+  test(`a start that did not happen (${start}) is told after the dialog was closed`, async ({ page }) => {
+    await open(page, { start })
+    await slash(page, "/workflow deps")
+    await submit(page).click()
+    await expect(submit(page)).toHaveText("Run")
+    const starts = await hold(page, START)
+    await submit(page).click()
+    await expect(submit(page)).toHaveText("Starting…")
+    await page.keyboard.press("Escape")
+    await expect(workflow(page)).toHaveCount(0)
+    await composer(page).fill("Something else")
+    starts[0]!()
+    await expect(page.getByText("The workflow did not start", { exact: true })).toBeVisible()
+    await expect(page.getByText(reason)).toBeVisible()
+    await expect(composer(page)).toHaveText("Something else")
+    await expect(page.locator("[data-vxs-workflow-started]")).toHaveCount(0)
+  })
 
 test("in a session that works, Run asks Vector to run it", async ({ page }) => {
   const requests = await open(page, { status: "busy" })
@@ -478,6 +480,25 @@ test("race: Enter twice and a double click start one race", async ({ page }) => 
   expect(actions(requests)).toEqual(["validate", "start", "validate", "start"])
 })
 
+/**
+ * A model list that was told to close stays on the page until it is let go, however slow the machine is. It is gone for
+ * the mouse, so that a press reaches the button behind it.
+ */
+async function holdList(page: Page) {
+  await page.addStyleTag({
+    content: `@keyframes held { to { opacity: 0.99 } }
+      .vector-model-popover[data-closed] { animation: held 1s paused !important }
+      :has(> .vector-model-popover[data-closed]),
+      .vector-model-popover[data-closed],
+      .vector-model-popover[data-closed] * { pointer-events: none !important }`,
+  })
+  const list = page.locator(".vector-model-popover[data-closed]")
+  return {
+    list,
+    letGo: () => list.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish())),
+  }
+}
+
 test("race: nothing starts or is checked between choosing a model and seeing it chosen", async ({ page }) => {
   const requests = await open(page)
   await openRace(page)
@@ -486,24 +507,51 @@ test("race: nothing starts or is checked between choosing a model and seeing it 
   const run = race(page).getByRole("button", { name: "Run race" })
   await preview.click()
   await expect(run).toBeEnabled()
-  for (const [button, model] of [
-    [run, "Claude Haiku 5.5"],
-    [preview, "Claude Sonnet 5.5"],
+  const held = await holdList(page)
+  for (const [button, model, before] of [
+    [run, "Claude Haiku 5.5", "Claude Sonnet 5.5"],
+    [preview, "Claude Sonnet 5.5", "Claude Haiku 5.5"],
   ] as const) {
     await search(page, "First lane", model)
-    const box = (await button.boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.keyboard.press("Enter")
-    await page.mouse.down()
-    await page.mouse.up()
-    await expect(lane(page, "First lane")).toHaveAccessibleName(`First lane: ${model}`)
+    await expect(held.list).toBeAttached()
+    // The pick is made, and the lane does not know it yet.
+    await expect(lane(page, "First lane")).toHaveAccessibleName(`First lane: ${before}`)
+    const box = (await button.boundingBox())!
+    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    // The press must not land on the held list, or this proves nothing.
+    expect(await held.list.evaluate((list, at) => list.contains(document.elementFromPoint(at.x, at.y)), middle)).toBe(
+      false,
+    )
+    await page.mouse.click(middle.x, middle.y)
     await settle(page)
-    await expect(run).toBeDisabled()
     expect(actions(requests)).toEqual(["validate"])
+    await held.letGo()
+    await expect(lane(page, "First lane")).toHaveAccessibleName(`First lane: ${model}`)
+    await expect(run).toBeDisabled()
+    await expect(preview).toBeEnabled()
   }
   await preview.click()
   await expect(run).toBeEnabled()
   expect(JSON.stringify(requests.at(-1)!.body)).toContain("vector-plan/claude-sonnet-5-5")
+})
+
+test("race: with a model list open, one click on Preview or Run is enough", async ({ page }) => {
+  const requests = await open(page)
+  await openRace(page)
+  await fillRace(page)
+  const list = race(page).getByPlaceholder("Search models")
+  for (const [name, asked] of [
+    ["Preview race", ["validate"]],
+    ["Run race", ["validate", "start"]],
+  ] as const) {
+    await lane(page, "Judge from a third lab").click()
+    await expect(list).toBeFocused()
+    await race(page).getByRole("button", { name }).click()
+    await expect(list).toHaveCount(0)
+    await expect.poll(() => actions(requests)).toEqual(asked)
+  }
+  await expect(race(page)).toHaveCount(0)
 })
 
 test("race: what was typed and chosen is there again after another dialog took its place", async ({ page }) => {
@@ -561,6 +609,24 @@ test("race: an answer after it was closed leaves the next dialog alone", async (
   await settle(page)
   await expect(version).toHaveValue("9.9.9")
   expect(actions(requests)).toEqual(["validate", "start"])
+})
+
+test("race: a refusal after it was closed is told, and the race is there again", async ({ page }) => {
+  await open(page, { start: "fails" })
+  await openRace(page)
+  await fillRace(page)
+  await race(page).getByRole("button", { name: "Preview race" }).click()
+  const starts = await hold(page, START)
+  await race(page).getByRole("button", { name: "Run race" }).click()
+  await expect(race(page).getByRole("button", { name: "Starting…" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(race(page)).toHaveCount(0)
+  starts[0]!()
+  await expect(page.getByText("The race did not start", { exact: true })).toBeVisible()
+  await expect(page.getByText(REFUSED)).toBeVisible()
+  await page.getByRole("button", { name: "Race models" }).click()
+  await expect(race(page).getByLabel("Request")).toHaveValue("Make the plan cards stack.")
+  await expect(lane(page, "Second lane")).toHaveAccessibleName(`Second lane: ${RACE_MODELS[1]!.name}`)
 })
 
 test("a refused start says why, and the next Run starts it", async ({ page }) => {

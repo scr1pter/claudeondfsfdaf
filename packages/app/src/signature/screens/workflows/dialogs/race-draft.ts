@@ -3,14 +3,14 @@
 // It lives as long as the window.
 import type { RaceLane } from "@/features/race/create-race"
 
-type Draft = Partial<Record<"prompt" | RaceLane, string>>
+type Draft = Record<"prompt" | RaceLane, string>
 
 const drafts = new Map<string, Draft>()
 
 export const raceDraft = {
-  read: (sessionID: string): Draft => drafts.get(sessionID) ?? {},
-  edit: (sessionID: string, field: keyof Draft, value: string) =>
-    void drafts.set(sessionID, { ...drafts.get(sessionID), [field]: value }),
+  read: (sessionID: string) => drafts.get(sessionID),
+  /** All that the dialog shows, so that a draft never mixes two races. */
+  edit: (sessionID: string, draft: Draft) => void drafts.set(sessionID, draft),
   /** Takes the draft away while its race starts. What it gives back returns it if the start was refused. */
   take: (sessionID: string) => {
     const draft = drafts.get(sessionID)
