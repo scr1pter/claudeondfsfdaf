@@ -1,0 +1,103 @@
+import { describe, expect, test } from "bun:test"
+import { CommandFailure } from "@vectordevai/core/pty/command-failure"
+
+const size = { cols: 80, rows: 24 }
+const output = (raw: string, env: CommandFailure.Env = {}) => CommandFailure.output(raw, size, env)
+const command = (text: string, prompt: string, sure = false) =>
+  CommandFailure.command({ command: text, sure, prompt, size, env: {} })
+
+describe("which commands failed", () => {
+  test("codes that say the user or a pipe ended the command are no failure", () => {
+    expect([1, 2, 126, 127, 137, 143, 255, -1].filter((code) => !CommandFailure.failed("npm test", code))).toEqual([])
+    expect(
+      [0, 130, 141, 146, 148, -1073741510, 3221225786].filter((code) => CommandFailure.failed("npm test", code)),
+    ).toEqual([])
+  })
+
+  test("a shell the user worked in is not blamed for the last command they ran there", () => {
+    const shells = [
+      "bash",
+      "zsh -l",
+      "sudo -i",
+      "sudo su -",
+      "su - deploy",
+      "exec fish",
+      "ssh build",
+      "ssh -p 22 me@build",
+    ]
+    expect(shells.filter((shell) => CommandFailure.failed(shell, 1))).toEqual([])
+    const commands = ["bash build.sh", "sh -c 'exit 1'", "sudo make", "ssh build make", "bash; false", "ssh"]
+    expect(commands.filter((text) => !CommandFailure.failed(text, 1))).toEqual([])
+    expect(CommandFailure.failed("ssh nowhere", 255)).toBe(true)
+  })
+})
+
+describe("the name of the command", () => {
+  test("one the shell is sure of is taken, with its secrets masked", () => {
+    expect(command("npm test", "", true)).toBe("npm test")
+    expect(command("API_KEY=hunter2hunter2 ./deploy", "", true)).toBe("API_KEY=[redacted] ./deploy")
+  })
+
+  test("the last one in the history is taken only when the terminal shows it was typed", () => {
+    expect(command("npm test", "\x1b[32mme@host\x1b[0m:~$ npm test\r\n")).toBe("npm test")
+    // An alias or a leading space kept this one out of the history, whose last entry is an older command.
+    expect(command("npm test", "me@host:~$  false\r\n")).toBe("")
+    expect(command("npm test", "me@host:~$  git pull && npm test\r\n")).toBe("")
+  })
+})
+
+describe("the output of a failed command", () => {
+  test("is its last 50 lines", () => {
+    const text = Array.from({ length: 80 }, (_, index) => `line ${index}`)
+    expect(output(`${text.join("\r\n")}\r\n`)).toEqual({ output: text.slice(30).join("\n"), truncated: true })
+    expect(output("only\r\n")).toEqual({ output: "only", truncated: false })
+    expect(output("")).toEqual({ output: "", truncated: false })
+  })
+
+  test("is cut to a size a prompt can carry", () => {
+    const long = output(`${"x".repeat(300_000)}\r\n`)
+    expect(long.output).toHaveLength(1_001)
+    expect(long.truncated).toBe(true)
+    const wide = output(Array.from({ length: 60 }, () => "word ".repeat(300)).join("\r\n"))
+    expect(wide.output.length).toBeLessThanOrEqual(16_000)
+    expect(wide.output.split("\n").length).toBeGreaterThan(10)
+  })
+
+  test("of a long run starts at a line, and never inside a full-screen program", () => {
+    const filler = "drawn by the editor ".repeat(20_000)
+    expect(output(`\x1b[?1049h${filler}\x1b[?1049lE212: cannot write\r\n`).output).toBe("E212: cannot write")
+    expect(output(`${"noise ".repeat(60_000)}\r\nlast\r\n`).output).toBe("last")
+  })
+
+  test("leaves out the mark zsh ends an unfinished line with, and what the prompt printed", () => {
+    const prompt = `\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m${" ".repeat(79)}\r \r`
+    expect(output(`no line break${prompt}~/work took 3s\r\n`).output).toBe("no line break")
+  })
+
+  test("masks secrets and keeps what it takes to read an error", () => {
+    const key = [
+      "-----BEGIN PRIVATE KEY-----",
+      "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
+      "Zm9vYmFyYmF6cXV4",
+      "-----END PRIVATE KEY-----",
+    ]
+    const text = output(
+      [
+        "FAIL src/login.test.ts > rejects a bad password",
+        "    at /work/node_modules/.pnpm/vitest@3.0.1_jiti@2.4.2/node_modules/vitest/dist/chunks/index.68735LiX.js:12:3",
+        "DATABASE_URL=postgres://app:S3cretPassw0rd@db:5432/app",
+        "authorization: Bearer abcdefghijklmnop1234",
+        "using value-of-a-variable",
+        ...key,
+        "hidden\u200b text",
+      ].join("\r\n"),
+      { DEPLOY_TOKEN: "value-of-a-variable" },
+    ).output
+    expect(text).toContain("FAIL src/login.test.ts > rejects a bad password")
+    expect(text).toContain("vitest/dist/chunks/index.68735LiX.js:12:3")
+    expect(text).toContain("using [redacted]")
+    expect(text).toContain("hidden text")
+    for (const secret of ["S3cretPassw0rd", "abcdefghijklmnop1234", "value-of-a-variable", key[1], key[2]])
+      expect(text).not.toContain(secret)
+  })
+})
