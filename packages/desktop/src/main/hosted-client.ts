@@ -21,6 +21,7 @@ import type { BrowserWindowConstructorOptions } from "electron"
 // - `liveView`: asks vectordev.ai for a live view link (a single-use, five-minute viewer token in the URL fragment) and
 //   opens it in the live view window: a sandboxed window with no preload and its own in-memory session that may only
 //   show the computer's own viewer page (`liveViewWindowOptions`, `liveViewStep`; Electron wiring in hosted-window.ts).
+//   `paneView` asks for the same link and hands it to the pane beside the chat (hosted-pane.ts) instead.
 // - `files`: asks for a session's files and, once they are packed, opens vectordev.ai's download link in the browser
 //   (24 hours at most, never past the disks' deletion date: its `expiresAt` goes back to the screen).
 // - `open`: a job's pull request (Approve: the person merges it themselves, S9) or one of its recording's signed links,
@@ -54,6 +55,8 @@ type Dependencies = {
 
 const ANSWER_BYTES = 512 * 1024
 const UNREACHABLE = "Vector could not reach vectordev.ai. Check your connection and try again."
+/** What the screens say when a live view does not open for a reason vectordev.ai did not give. */
+export const NOT_OPENED = "Vector could not open this live view."
 const LOCAL_OFF = "Vector Local keeps the cloud computer off on this computer. Allow it in Settings → Vector Local."
 
 function apiError(payload: unknown) {
@@ -117,17 +120,34 @@ export function createHostedClient(deps: Dependencies) {
     return { ok: true, body: payload as Record<string, unknown> }
   }
 
-  async function liveView(input: unknown): Promise<HostedActionResult> {
-    const value = input && typeof input === "object" ? (input as Record<string, unknown>) : {}
-    const mode = value.mode === "control" ? "control" : "view"
-    const answer = await request({ kind: "viewer", id: value.id, mode })
+  // Asks for a live view link and hands it to `open` only: the answer says whether it worked, never where it led.
+  async function openViewer(
+    id: unknown,
+    mode: LiveViewTarget["mode"],
+    open: (target: LiveViewTarget) => void | Promise<void>,
+  ): Promise<HostedActionResult> {
+    const answer = await request({ kind: "viewer", id, mode })
     if (!answer.ok) return answer
     const url = answer.body.url
     const origin = typeof url === "string" ? viewerOrigin(url) : undefined
-    if (typeof url !== "string" || !origin || typeof value.id !== "string")
-      return { ok: false, message: "Vector could not open this live view." }
-    await deps.openLiveView({ url, origin, mode, session: value.id })
+    if (typeof url !== "string" || !origin || typeof id !== "string") return { ok: false, message: NOT_OPENED }
+    await open({ url, origin, mode, session: id })
     return { ok: true }
+  }
+
+  async function liveView(input: unknown): Promise<HostedActionResult> {
+    const value = input && typeof input === "object" ? (input as Record<string, unknown>) : {}
+    return openViewer(value.id, value.mode === "control" ? "control" : "view", (target) => deps.openLiveView(target))
+  }
+
+  /** The live view in the app's Cloud computer pane (hosted-pane.ts), which `open` places. */
+  async function paneView(
+    input: unknown,
+    open: (target: LiveViewTarget) => void | Promise<void>,
+  ): Promise<HostedActionResult> {
+    const value = input && typeof input === "object" ? (input as Record<string, unknown>) : {}
+    if (value.mode !== "view" && value.mode !== "control") return { ok: false, message: NOT_OPENED }
+    return openViewer(value.id, value.mode, open)
   }
 
   async function files(input: unknown): Promise<HostedActionResult> {
@@ -159,7 +179,7 @@ export function createHostedClient(deps: Dependencies) {
     return { ok: true }
   }
 
-  return { request, liveView, files, open }
+  return { request, liveView, paneView, files, open }
 }
 
 // ── The live view window ───────────────────────────────────────────────────────────────────────────────────────────
