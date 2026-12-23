@@ -6,8 +6,9 @@ import { useSync } from "./sync"
 
 /**
  * What the session's context holds, with the engine's own reading in place of the one worked out from the messages, so
- * it is also right after an undo or a compaction and agrees with the app's Context tab. An engine without the route
- * leaves the messages' reading as it was.
+ * it is also right after an undo or a compaction and agrees with the app's context pop-up. The messages' reading stays
+ * on an engine without the route, and for a session whose requests the engine did not measure, such as a launched
+ * agent's.
  */
 export function useSessionContext(sessionID: Accessor<string | undefined>, messages: Accessor<readonly Message[]>) {
   const sync = useSync()
@@ -34,6 +35,12 @@ export function useSessionContext(sessionID: Accessor<string | undefined>, messa
     if (!last || !latest || latest.sessionID !== sessionID() || !sync.data.capabilities.sessionContext)
       return last && { ...last, window: undefined }
     const described = latest.info.last?.messageID
+    if (!described) {
+      // What an undo takes back is still among the messages, but no longer sent.
+      const undone = sync.session.get(latest.sessionID)?.revert?.messageID
+      const kept = undone ? getSessionContext(messages().filter((message) => message.id < undone)) : last
+      return { ...(kept ?? { ...last, tokens: 0 }), window: undefined }
+    }
     return {
       message:
         messages().findLast(
