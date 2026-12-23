@@ -305,6 +305,66 @@ describe("applyDirectoryEvent", () => {
     expect(store.session_status.ses_1).toBeUndefined()
   })
 
+  test("counts an archived root session out when the list already dropped it", () => {
+    // Archive in the session menu takes the row out of the list itself, and the engine's event can come after that. The
+    // session sorted last then, so there is no other session at its place in the list.
+    const [store, setStore] = createStore(baseState({ session: [rootSession({ id: "ses_1" })], sessionTotal: 2 }))
+
+    applyDirectoryEvent({
+      event: { type: "session.updated", properties: { info: rootSession({ id: "ses_2", archived: 10 }) } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+    })
+
+    expect(store.session.map((x) => x.id)).toEqual(["ses_1"])
+    expect(store.sessionTotal).toBe(1)
+  })
+
+  test("counts an unarchived root session back into sessionTotal, so more sessions can still load", () => {
+    // Ten of eleven root sessions are listed, so the sidebar can load one more (sessionTotal > listed).
+    const listed = Array.from({ length: 10 }, (_, index) =>
+      rootSession({ id: `ses_${String(index).padStart(2, "0")}` }),
+    )
+    const [store, setStore] = createStore(baseState({ session: listed, sessionTotal: 11 }))
+    const apply = (properties: { info: Session; unarchived?: true }) =>
+      applyDirectoryEvent({
+        event: { type: "session.updated", properties },
+        store,
+        setStore,
+        push() {},
+        directory: "/tmp",
+        loadLsp() {},
+      })
+
+    apply({ info: rootSession({ id: "ses_04", archived: 10 }) })
+    expect(store.session).toHaveLength(9)
+    expect(store.sessionTotal).toBe(10)
+
+    // The unarchive event finds the session gone from the list.
+    apply({ info: rootSession({ id: "ses_04" }), unarchived: true })
+    expect(store.session.map((x) => x.id)).toContain("ses_04")
+    expect(store.session).toHaveLength(10)
+    expect(store.sessionTotal).toBe(11)
+
+    // The unarchive command's response put the session back in the list before the event came.
+    apply({ info: rootSession({ id: "ses_04", archived: 20 }) })
+    expect(store.sessionTotal).toBe(10)
+    setStore("session", (sessions) =>
+      [...sessions, rootSession({ id: "ses_04" })].sort((a, b) => a.id.localeCompare(b.id)),
+    )
+    apply({ info: rootSession({ id: "ses_04" }), unarchived: true })
+    expect(store.session).toHaveLength(10)
+    expect(store.sessionTotal).toBe(11)
+
+    // An update that does not unarchive, for a session outside the list, and an unarchived child leave the total alone.
+    apply({ info: rootSession({ id: "ses_99" }) })
+    apply({ info: rootSession({ id: "ses_child", parentID: "ses_00" }), unarchived: true })
+    expect(store.sessionTotal).toBe(11)
+  })
+
   test("cleans session caches when deleted and decrements only root totals", () => {
     const cases = [
       { info: rootSession({ id: "ses_1" }), expectedTotal: 1 },

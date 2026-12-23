@@ -19,9 +19,11 @@ import { extractPromptFromParts } from "@/utils/prompt"
 import { UserMessage } from "@vectordevai/sdk/v2"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { useTabs } from "@/context/tabs"
+import { openDoor } from "@/signature/frame/doors"
 import { requireServerKey } from "@/utils/session-route"
 import { announceWorkspaceMode } from "@/utils/workspace-mode"
 import { createSessionOwnership } from "./session-ownership"
+import { undoDescriptionKey } from "./undo-scope"
 import { BACKGROUND_TASKS_COMMAND, backgroundTasksPane } from "@/features/background-tasks/background-tasks-state"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useServerSDK } from "@/context/server-sdk"
@@ -267,19 +269,21 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     }),
   ]
 
-  const chooseMcp = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-mcp"),
-      (x) => dialog.show(() => <x.DialogSelectMcp />),
-    )
-  }
+  const chooseMcp = () =>
+    openDoor("connections", { rest: "mcp" }, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-mcp"),
+        (x) => dialog.show(() => <x.DialogSelectMcp />),
+      )
+    })
 
-  const choosePlugins = () => {
-    void openDialog(
-      () => import("@/components/dialog-select-plugins"),
-      (x) => dialog.show(() => <x.DialogSelectPlugins />),
-    )
-  }
+  const choosePlugins = () =>
+    openDoor("connections", { rest: "plugins" }, () => {
+      void openDialog(
+        () => import("@/components/dialog-select-plugins"),
+        (x) => dialog.show(() => <x.DialogSelectPlugins />),
+      )
+    })
 
   const toggleAutoAccept = () => {
     const sessionID = params.id
@@ -386,6 +390,14 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     )
   }
 
+  const unarchive = async () => {
+    const sessionID = params.id
+    if (!sessionID) return
+    // null clears the archive time. The updated session goes back into the session list.
+    const updated = await sdk().client.session.update({ sessionID, time: { archived: null } })
+    if (updated.data) sync().session.remember(updated.data)
+  }
+
   const sessionCmds = () => [
     sessionCommand({
       id: "session.share",
@@ -418,7 +430,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
     sessionCommand({
       id: "session.undo",
       title: language.t("command.session.undo"),
-      description: language.t("command.session.undo.description"),
+      description: language.t(undoDescriptionKey(sync().project)),
       slash: "undo",
       disabled: !params.id || visibleUserMessages().length === 0,
       onSelect: undo,
@@ -447,6 +459,15 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       disabled: !params.id || visibleUserMessages().length === 0,
       onSelect: fork,
     }),
+    ...(info()?.time.archived !== undefined
+      ? [
+          sessionCommand({
+            id: "session.unarchive",
+            title: language.t("command.session.unarchive"),
+            onSelect: () => void unarchive(),
+          }),
+        ]
+      : []),
   ]
 
   const fileCmds = () => {
@@ -711,25 +732,26 @@ export const useSessionTaskCommands = () => {
     const sessionID = root()
     if (!sessionID || !tasks?.capabilities().workflows) return
     const client = sdk().client
-    void import("@/features/background-tasks/workflow-dialog").then((x) =>
-      dialog.show(() => (
-        <x.DialogWorkflow
-          client={client}
-          sessionID={sessionID}
-          name={name}
-          busy={() => sync().data.session_working(sessionID)}
-          compose={(text) => {
-            const target = prompt.capture()
-            const next = appendWorkflowRequest(target.current(), text)
-            target.set(
-              next,
-              next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
-            )
-            requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
-          }}
-        />
-      )),
-    )
+    const props = {
+      client,
+      sessionID,
+      name,
+      busy: () => sync().data.session_working(sessionID),
+      compose: (text: string) => {
+        const target = prompt.capture()
+        const next = appendWorkflowRequest(target.current(), text)
+        target.set(
+          next,
+          next.reduce((end, part) => (part.type === "image" ? end : Math.max(end, part.end)), 0),
+        )
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-component="prompt-input"]')?.focus())
+      },
+    }
+    openDoor("workflow", props, () => {
+      void import("@/features/background-tasks/workflow-dialog").then((x) =>
+        dialog.show(() => <x.DialogWorkflow {...props} />),
+      )
+    })
   }
 
   // `/workflow <name>` sent from the composer (submit.ts) opens the form for that saved workflow.

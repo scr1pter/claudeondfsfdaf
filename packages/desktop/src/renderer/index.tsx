@@ -217,6 +217,7 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     onComputerScreenshotsRemoved: window.api.onComputerScreenshotsRemoved
       ? (cb) => window.api.onComputerScreenshotsRemoved(cb)
       : undefined,
+    onEngineExited: (cb) => window.api.onEngineExited(cb),
     version: pkg.version,
     windowID: windowState.id,
     surface: surface?.kind,
@@ -342,14 +343,6 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
 
     wslServers: wslServersApi,
 
-    getDisplayBackend: async () => {
-      return window.api.getDisplayBackend().catch(() => null)
-    },
-
-    setDisplayBackend: async (backend) => {
-      await window.api.setDisplayBackend(backend)
-    },
-
     parseMarkdown: (markdown: string) => window.api.parseMarkdownCommand(markdown),
 
     webviewZoom,
@@ -359,6 +352,10 @@ const createPlatform = (windowState: DesktopWindowState): Platform => {
     getUsageSharing: () => window.api.getUsageSharing(),
 
     setUsageSharing: (enabled) => window.api.setUsageSharing(enabled),
+
+    getBackgroundMode: () => window.api.getBackgroundMode(),
+
+    setBackgroundMode: (mode) => window.api.setBackgroundMode(mode),
 
     setPinchZoomEnabled,
 
@@ -405,6 +402,7 @@ function desktopComputer(api: ElectronAPI["computer"]): NonNullable<Platform["co
     block: (app) => api.block(app),
     unblock: (key) => api.unblock(key),
     deleteScreenshots: () => api.deleteScreenshots(),
+    appearance: (skin) => (api.appearance ? api.appearance(skin) : Promise.resolve()),
   }
 }
 

@@ -3,6 +3,17 @@ import type { ToastContext } from "../../ui/toast"
 import { errorMessage } from "../../util/error"
 
 /**
+ * What a revert undoes. Undo restores files from snapshots, which Vector takes only in a git folder (and they leave out
+ * the files the repository ignores), so elsewhere a revert rolls back messages only.
+ */
+export const MESSAGES_ONLY = "Undo restores messages only: file undo needs a git folder"
+
+export function revertDescription(vcs: "git" | "none" | undefined) {
+  if (vcs === "none") return MESSAGES_ONLY
+  return "undo messages and file changes"
+}
+
+/**
  * Reverts the session to a message, or undoes its revert when no message is given, then runs `done`. The server
  * refuses a workflow run, an isolated task, a busy session and a snapshot that is gone, each with a reason meant for the
  * user, and the TUI's client resolves such a refusal instead of throwing, so the request asks for it to throw. A refusal

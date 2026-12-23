@@ -11,6 +11,7 @@ import { isLocalBrowserUrl } from "@/features/browser-agent/types"
 import { useSessionLayout } from "@/pages/session/session-layout"
 import { formatServerError } from "@/utils/server-errors"
 import { showToast } from "@/utils/toast"
+import { openDoor } from "../../frame/doors"
 import type { PanelContext } from "../../registry/context"
 import { addressParts } from "./browser-state"
 import { inOwnWindow } from "./browser-stage"
@@ -514,7 +515,7 @@ function MoreMenu(props: { browser: BrowserController; ctx: PanelContext; onData
       <VxsMenuItem disabled={!browserDataApi()} onSelect={() => (next = props.onData)}>
         {t("vxs.browser.menu.data")}
       </VxsMenuItem>
-      <VxsMenuItem onSelect={() => props.ctx.bridge.open.settings()}>{t("vxs.browser.menu.settings")}</VxsMenuItem>
+      <VxsMenuItem onSelect={() => openDoor("settings", { rest: "browser" }, props.ctx.bridge.open.settings)}>{t("vxs.browser.menu.settings")}</VxsMenuItem>
     </VxsMenuContent>
   )
 }

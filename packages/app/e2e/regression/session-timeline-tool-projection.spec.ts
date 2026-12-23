@@ -268,8 +268,9 @@ test("an interrupted Hands call is labeled by Vector, never by its raw error", a
   await expect(card).not.toContainText(INTENT)
 })
 
-// A stop can come before the typing reached the app, and the engine records no executed count, so the card must not
-// claim the text was typed. The note between the steps is only in the card, so the turn's footer stays on its own text.
+// A stop can come before the typing reached the app. These parts have no executed count, like those the engine wrote
+// before it recorded one (D12.6), so the card must not claim the text was typed. The note between the steps is only in
+// the card, so the turn's footer stays on its own text.
 test("a stopped Hands call never reads as done, and the turn keeps its footer", async ({ page }) => {
   const parts = [
     textPart("prt_stop_01_lead", "I'll send the reply."),

@@ -53,7 +53,7 @@ import { usePlatform } from "@/context/platform"
 import { PromptProvider } from "@/context/prompt"
 import { resolveRouteServer, ServerConnection, ServerProvider, serverName, useServer } from "@/context/server"
 import { SettingsProvider, useSettings } from "@/context/settings"
-import { TabsProvider, useTabs, type DraftTab } from "@/context/tabs"
+import { TabsProvider, tabHref, useTabs, type DraftTab } from "@/context/tabs"
 import { SDKProvider, useSDK } from "@/context/sdk"
 import { WslServersProvider } from "@/wsl/context"
 import DirectoryLayout, { DirectoryDataProvider } from "@/pages/directory-layout"
@@ -63,6 +63,7 @@ import { ErrorPage } from "./pages/error"
 import type { ExternalAgent } from "@vectordevai/schema/external-agent"
 import { LaunchAttach, LaunchReadyProbe, LaunchSettingsMirror } from "@/features/launch/launch-handoff"
 import { LaunchYield, yieldLaunchScreen } from "@/features/launch/launch-yield"
+import { EngineStoppedGate } from "@/components/engine-stopped"
 import { createComputerMotionMirror } from "@/features/computer/motion-mirror"
 import { useCheckServerHealth } from "./utils/server-health"
 import { afterFirstRun } from "./utils/desktop-local"
@@ -166,12 +167,18 @@ function LegacyServerLayout(props: ParentProps) {
 function DraftRoute() {
   const [search] = useSearchParams<{ draftId?: string }>()
   const tabs = useTabs()
+  const signature = useSignature()
+  // Back to a draft that was sent from a place over it: its session, not Home.
+  const gone = () => {
+    const session = signature() ? tabs.promotedTo(search.draftId) : undefined
+    return session ? tabHref(session) : "/"
+  }
   return (
     <Show when={tabs.ready()}>
       <Show
         when={tabs.store.find((tab): tab is DraftTab => tab.type === "draft" && tab.draftID === search.draftId)}
         keyed
-        fallback={<Navigate href="/" />}
+        fallback={<Navigate href={gone()} />}
       >
         {(draft) => <ResolvedDraftRoute draft={draft} />}
       </Show>
@@ -728,7 +735,8 @@ function ConnectionGate(props: ParentProps<{ disableHealthCheck?: boolean }>) {
           />
         }
       >
-        {props.children}
+        {/* The startup check passed; after that, the desktop says when its engine stops. */}
+        <EngineStoppedGate>{props.children}</EngineStoppedGate>
       </Show>
     </Show>
   )

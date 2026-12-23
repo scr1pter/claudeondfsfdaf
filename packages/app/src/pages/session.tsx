@@ -42,12 +42,16 @@ import { NewSessionView, SessionHeader } from "@/components/session"
 import { getFilename } from "@vectordevai/core/util/path"
 import { useSignature } from "@/signature/flag"
 import { SignatureHeader } from "@/signature/header"
+import { panels } from "@/signature/registry/load.glob"
+import { PANEL_WIDTH } from "@/signature/registry/panels"
+import { useOpeningWidth } from "@/signature/session/panel-width"
+import { TasksPane } from "@/signature/screens/tasks"
 import { ErrorPage } from "@/pages/error"
 import { CommentsProvider, useComments } from "@/context/comments"
 import { DirectoryDataProvider } from "@/pages/directory-layout"
 import { useServerSync } from "@/context/server-sync"
 import { useLanguage } from "@/context/language"
-import { useLayout } from "@/context/layout"
+import { DEFAULT_SESSION_WIDTH, useLayout } from "@/context/layout"
 import { ModelsProvider } from "@/context/models"
 import { useNotification } from "@/context/notification"
 import { PermissionProvider } from "@/context/permission"
@@ -573,12 +577,22 @@ export default function Page() {
   const tasksPaneReserve = createMemo(() =>
     isDesktop() && params.id ? backgroundTasksPane.dockedReserve() : undefined,
   )
+  const paneWidth = useOpeningWidth({
+    open: desktopReviewOpen,
+    pane: () => panels.forTab(tabs().active() ?? "review")?.width ?? PANEL_WIDTH,
+  })
+  const openingWidth = () =>
+    signature() && layout.session.width() === DEFAULT_SESSION_WIDTH ? paneWidth() : undefined
+  let conversationColumn: HTMLDivElement | undefined
   const sessionPanelWidth = createMemo(() => {
     const reserve = tasksPaneReserve()
     const less = reserve ? ` - ${reserve}` : ""
     // Codespace (the editor) takes the whole surface: collapse the session chat pane.
     if (desktopCodespaceOpen()) return "0px"
     if (!desktopSidePanelOpen()) return reserve ? `calc(100%${less})` : "100%"
+    // Signature: the panel takes its board's width and the chat the rest, until a person drags the handle.
+    if (desktopReviewOpen() && openingWidth() !== undefined)
+      return `max(280px, calc(100% - ${openingWidth()}px${less}))`
     if (desktopReviewOpen()) {
       // With Background tasks docked beside it, the review keeps a usable width
       // and the conversation gives up the difference instead.
@@ -2168,6 +2182,7 @@ export default function Page() {
               items: rolled(),
               restoring: restoring(),
               disabled: reverting(),
+              note: nogit() ? language.t("session.undo.messagesOnly") : undefined,
               onRestore: restore,
             }
           : undefined,
@@ -2353,6 +2368,7 @@ export default function Page() {
           <Show when={!isDesktop() && !!params.id && !settings.general.newLayoutDesigns()}>{mobileTabs()}</Show>
 
           <div
+            ref={conversationColumn}
             data-vector-session-conversation
             classList={{
               "@container relative shrink-0 flex flex-col min-h-0 h-full flex-1 md:flex-none transition-[width]": true,
@@ -2389,12 +2405,17 @@ export default function Page() {
                     "-right-1": settings.general.newLayoutDesigns(),
                   }}
                   direction="horizontal"
-                  size={layout.session.width()}
+                  size={
+                    openingWidth() === undefined
+                      ? layout.session.width()
+                      : (conversationColumn?.offsetWidth ?? layout.session.width())
+                  }
                   min={280}
                   max={typeof window === "undefined" ? 1200 : Math.max(520, window.innerWidth - MIN_REVIEW_PANEL_WIDTH)}
                   onResize={(width) => {
                     size.touch()
-                    layout.session.resize(width)
+                    // The default width means "never dragged" (openingWidth), so a drag stops one pixel past it.
+                    layout.session.resize(signature() && width === DEFAULT_SESSION_WIDTH ? width + 1 : width)
                   }}
                 />
               </div>
@@ -2415,7 +2436,7 @@ export default function Page() {
             size={size}
           />
 
-          <BackgroundTasksPane />
+          <Show when={signature()} fallback={<BackgroundTasksPane />}><TasksPane /></Show>
           <BrowserStage />
           <BrowserActivity
             sessionID={params.id}
