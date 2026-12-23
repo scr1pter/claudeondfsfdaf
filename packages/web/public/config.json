@@ -1482,6 +1482,21 @@
       },
       "additionalProperties": false
     },
+    "ZdrConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Zero data retention for every model call. On unless this is false."
+        },
+        "web": {
+          "description": "Let the agent use the web while zero data retention is on. Off unless this is true."
+        },
+        "attested": {
+          "description": "Your zero data retention agreements, each with an id, an operator and the day you added it (attestedAt)."
+        }
+      },
+      "additionalProperties": false
+    },
     "Policy.Effect": {
       "type": "string",
       "enum": [
@@ -2213,6 +2228,10 @@
         "connect": {
           "$ref": "#/$defs/ConnectConfig",
           "description": "Not available in Vector 1.99.112 or earlier, which rejects this key. Connected tools preview. Reviews run on the models you choose; GitHub is optional. A repository can only turn automatic reviews down or lower their limits."
+        },
+        "zdr": {
+          "$ref": "#/$defs/ZdrConfig",
+          "description": "Not available in Vector 1.99.120 or earlier, which rejects this key. Zero data retention for every model call: Vector sends a call only to a route your own agreements cover. Read from your user config only, see https://vectordev.ai/docs/zdr"
         },
         "experimental": {
           "type": "object",

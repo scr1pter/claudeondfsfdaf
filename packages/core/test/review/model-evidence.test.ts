@@ -113,6 +113,8 @@ const REVIEW_PIPELINE_FILES = [
   "packages/engine/src/review/model.ts",
   "packages/engine/src/review/author.ts",
   "packages/engine/src/review/route.ts",
+  "packages/core/src/zdr/body.ts",
+  "packages/core/src/zdr/origins.ts",
   "packages/engine/src/config/agent.ts",
   "packages/engine/src/session/processor.ts",
   "packages/engine/src/session/admission.ts",

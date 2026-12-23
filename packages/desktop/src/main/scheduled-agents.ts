@@ -5,6 +5,7 @@ import { getStore } from "./store"
 import { nextRun, type Recurrence } from "@vectordevai/app/schedule"
 import type { SpendAllowance, SpendLedger } from "./spend-limits"
 import { measuredRun, newSpend, readSpend, type EngineSessionResponse } from "./run-usage"
+import { engineFailure } from "./engine-failure"
 
 const STORE_NAME = "scheduled-agents"
 const STORE_KEY = "records"
@@ -182,8 +183,7 @@ const engineRequest: ScheduledAgentRequest = async (engine, path, init = {}) => 
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   })
   if (!response.ok) {
-    const body = await response.text().catch(() => "")
-    throw new Error(`Vector engine request failed (${response.status})${body ? `: ${body.slice(0, 500)}` : ""}`)
+    throw engineFailure(response.status, await response.text().catch(() => ""))
   }
   if (response.status === 204) return undefined
   const text = await response.text()

@@ -197,6 +197,8 @@ describe("experimental HttpApi", () => {
         vectorscopeReviewMemoryControls: true,
         vectorscopeReviewMemoryContext: process.platform === "linux",
         codeReviewAfterTask: process.platform === "linux",
+        // The /zdr routes exist, so the app offers the zero data retention settings.
+        zeroDataRetention: true,
       })
     }),
   )
