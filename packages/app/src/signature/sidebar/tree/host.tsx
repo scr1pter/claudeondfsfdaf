@@ -81,12 +81,15 @@ export function HostGroup(props: { tree: Tree; host: TreeHost }) {
           </HostsMenu>
         </Show>
         <ViewMenu tree={props.tree} remote={props.host.kind === "server"} anchor={head} />
-        <HostAddMenu host={props.host.name} anchor={head} />
+        {/* New session, Open a folder and Clone work on servers, not on a cloud computer the app only knows a count of. */}
+        <Show when={!props.host.note}>
+          <HostAddMenu host={props.host.name} anchor={head} />
+        </Show>
       </div>
       <Show when={props.host.open}>
         <Show when={!props.host.online || !props.host.groups.length}>
           <div data-vxs-part="tree-note">
-            {ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
+            {props.host.note ?? ctx.t(props.host.online ? "vxs.tree.host.empty" : "vxs.tree.host.offlineNote")}
           </div>
         </Show>
         <Show

@@ -22,6 +22,7 @@ import { decode64 } from "@/utils/base64"
 import { isInternalSession } from "@/utils/internal-sessions"
 import { legacySessionHref, sessionHref } from "@/utils/session-route"
 import { showToast } from "@/utils/toast"
+import { useCloudHost } from "../../data/cloud-host"
 import { useLiveItems } from "../../data/live-items"
 import { liveMark } from "../../data/live-marks"
 import { signatureSample } from "../../data/sample"
@@ -82,6 +83,8 @@ export type TreeHost = {
   running: number
   needs: number
   counts: ReturnType<typeof hostCounts>
+  /** Said in place of its sessions: the app cannot list a cloud computer's jobs, only count them. */
+  note?: string
 }
 
 // The Live strip is open until its chevron closes it. Kept across the sidebar's own remounts (expanded, rail, hidden).
@@ -138,9 +141,13 @@ export function useTree(options: { archived?: boolean } = {}) {
 
   const word = (value: RowState) => language.t(`vxs.tree.state.${value}`)
 
+  // The person's cloud computer, once its first status is here. The app knows how many jobs run there, not which.
+  const cloud = useCloudHost()
+  const cloudShown = () => cloud.setUp() && cloud.state() !== undefined
   // With the Hosts menu on the host row (three hosts or more) nothing collapses: the menu picks what is drawn.
   const open = (key: string) =>
-    global.servers.list().length + (signatureSample().tree?.hosts ?? []).length >= 3 || !collapsed().includes(key)
+    global.servers.list().length + (cloudShown() ? 1 : 0) + (signatureSample().tree?.hosts ?? []).length >= 3 ||
+    !collapsed().includes(key)
   const servers = useServerHosts({ open, expanded: (key) => !closed().includes(key), sort: () => view().sort })
 
   const entry = (session: Session, directory: string): TreeSession => {
@@ -421,6 +428,26 @@ export function useTree(options: { archived?: boolean } = {}) {
         counts: counts(groups),
       },
       ...servers.hosts(),
+      ...(cloudShown()
+        ? [
+            {
+              key: "cloud",
+              kind: "cloud" as const,
+              name: cloud.name(),
+              online: cloud.state() !== "off",
+              current: false,
+              open: open("cloud"),
+              groups: [],
+              running: cloud.running(),
+              needs: 0,
+              counts: { needs: 0, active: cloud.running() },
+              note:
+                cloud.state() === "ready"
+                  ? language.t("vxs.tree.host.jobs", { count: cloud.running() })
+                  : language.t(cloud.state() === "off" ? "vxs.tree.host.jobsOff" : "vxs.tree.host.jobsStarting"),
+            },
+          ]
+        : []),
       ...samples,
     ]
   })
