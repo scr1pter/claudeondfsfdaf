@@ -11,6 +11,7 @@ import { browser } from "./browser"
 import { settingsAccount } from "./settings-account"
 import { settingsGithub } from "./settings-github"
 import { settingsPlaybooks } from "./settings-playbooks"
+import { gettingHelp } from "./getting-help"
 
 export const signature = {
   ...frame,
@@ -25,6 +26,7 @@ export const signature = {
   ...settingsAccount,
   ...settingsGithub,
   ...settingsPlaybooks,
+  ...gettingHelp,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

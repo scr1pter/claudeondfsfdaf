@@ -292,12 +292,13 @@ test("does not start under Getting started, and a replay closes that first", asy
   const session = await open(page, { starting: true })
   await page.locator('[data-vxs-part="sidebar-verbs"]').getByRole("button", { name: "More" }).click()
   await page.getByRole("menuitem", { name: /Getting started/ }).click()
-  await expect(page.locator(".vprogress")).toBeVisible()
+  await expect(page.getByRole("dialog", { name: "Getting started" })).toBeVisible()
   await session.finish()
   await wait(page)
   await expect(card(page)).toHaveCount(0)
-  await fromCommands(page)
-  await expect(page.locator(".vprogress")).toHaveCount(0)
+  await page.getByRole("dialog", { name: "Getting started" }).getByRole("button", { name: "Take the tour" }).click()
+  await expect(card(page, "welcome")).toBeVisible()
+  await expect(page.getByRole("dialog", { name: "Getting started" })).toHaveCount(0)
 })
 
 test("someone who starts to type as it comes keeps every letter, and is offered it again", async ({ page }) => {

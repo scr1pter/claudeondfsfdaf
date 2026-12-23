@@ -63,9 +63,8 @@ export const sidebar = {
   "vxs.sidebar.update.tip": "Restart to update to Vector {{version}}",
   "vxs.sidebar.update.installingTip": "Updating to Vector {{version}}",
   "vxs.sidebar.update.confirm": "Restart to update to Vector {{version}}?",
-  "vxs.sidebar.update.stopsOne": "1 agent is still running and will stop.",
-  "vxs.sidebar.update.stopsMany": "{{count}} agents are still running and will stop.",
+  "vxs.sidebar.update.stopsOne": "1 agent in the workspace is still running and will stop.",
+  "vxs.sidebar.update.stopsMany": "{{count}} agents in the workspace are still running and will stop.",
   "vxs.sidebar.update.later": "Later",
   "vxs.sidebar.update.restart": "Restart now",
-  "vxs.sidebar.update.close": "Close",
 }
