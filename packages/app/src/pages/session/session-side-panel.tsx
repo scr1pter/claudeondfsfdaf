@@ -2351,6 +2351,7 @@ export function CodespaceWorkbench(props: {
     const client = sdk().client
     const directory = sdk().directory
     return {
+      key: `${directory}\n${path}`,
       read: async () => {
         const result = await client.file.read({ directory, path })
         if (result.data?.type !== "text") throw new Error(`${fileBasename(path)} is not a text file.`)
@@ -2707,6 +2708,8 @@ export function CodespaceWorkbench(props: {
       }
       if (saver && (drafts[path] ?? file.get(path)?.content?.content) !== current)
         throw new Error(`${fileBasename(path)} changed while Vector was editing it. Nothing was replaced; try again.`)
+      if (saver && !saver.has(path))
+        throw new Error(`The editor closed before Vector had edited ${fileBasename(path)}. Nothing was replaced.`)
       updateDraft(path, next)
       // Not saved: the draft has the edit, and what went wrong has been said.
       if (saver && !(await saver.save(path))) return
@@ -2959,6 +2962,7 @@ export function CodespaceWorkbench(props: {
         syncFile: async () => {
           await saver?.saveAll()
         },
+        unsaved: (path) => saver?.unsaved(workspacePath(path)) ?? false,
         writeFile: async (path, content) => {
           await saver?.put(workspacePath(path), content, diskFile(workspacePath(path)))
         },

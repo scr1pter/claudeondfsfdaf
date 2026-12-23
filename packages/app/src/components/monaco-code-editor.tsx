@@ -93,6 +93,8 @@ export type MonacoLanguageService = {
   writeFile: (file: string, content: string) => Promise<void>
   /** Puts unsaved text on disk before the server is asked about it. Without it the editor's text is written as it is. */
   syncFile?: (file: string) => Promise<void>
+  /** With `syncFile`: the user has text in the file that could not be put on disk. */
+  unsaved?: (file: string) => boolean
   filesChanged?: (files: string[]) => Promise<void>
 }
 
@@ -108,6 +110,7 @@ let inlineProviderReady = false
 let languageProvidersReady = false
 
 const APPLY_CODE_ACTION = "vector.applyCodeAction"
+const RENAME_STOPPED = "A file has changes that are not saved yet. Nothing was renamed; try again."
 
 function languagePosition(position: monaco.Position): LanguagePosition {
   return {
@@ -151,15 +154,34 @@ function syncToDisk(service: MonacoLanguageService, model: monaco.editor.ITextMo
   return service.writeFile(model.uri.fsPath, model.getValue())
 }
 
+/**
+ * With `syncFile`: false when a file has text that is not on disk, before anything is changed. The edits are places in
+ * the files on disk, and a model from an earlier visit may be behind its file, so each model is brought up to it.
+ */
+async function matchDisk(service: MonacoLanguageService, edits: MonacoLanguageFileEdit[]) {
+  if (!service.syncFile) return true
+  const files = await Promise.all(
+    edits.map(async (file) => {
+      const uri = locationUri(file.uri)
+      return { uri, text: await service.readFile(uri.fsPath) }
+    }),
+  )
+  if (files.some((file) => service.unsaved?.(file.uri.fsPath))) return false
+  for (const file of files) {
+    const model = monaco.editor.getModel(file.uri)
+    if (model && model.getValue() !== file.text) model.setValue(file.text)
+    if (!model) monaco.editor.createModel(file.text, undefined, file.uri)
+  }
+  return true
+}
+
 async function applyRenameEdits(service: MonacoLanguageService, edits: MonacoLanguageFileEdit[]) {
+  if (!(await matchDisk(service, edits))) return false
   const changed = await Promise.all(
     edits.map(async (file) => {
       const uri = locationUri(file.uri)
       const model =
         monaco.editor.getModel(uri) ?? monaco.editor.createModel(await service.readFile(uri.fsPath), undefined, uri)
-      // The edits are places in the file on disk; a model from an earlier visit may be behind it.
-      const text = service.syncFile ? await service.readFile(uri.fsPath) : undefined
-      if (text !== undefined && model.getValue() !== text) model.setValue(text)
       model.pushEditOperations(
         [],
         file.edits.map((edit) => ({
@@ -174,6 +196,7 @@ async function applyRenameEdits(service: MonacoLanguageService, edits: MonacoLan
     }),
   )
   await service.filesChanged?.(changed)
+  return true
 }
 
 function ensureLanguageProviders() {
@@ -287,8 +310,11 @@ function ensureLanguageProviders() {
         const service = languageServiceRegistry.get(model.uri.toString())
         if (!service) return { edits: [] }
         await syncToDisk(service, model)
+        const version = model.getVersionId()
         const edits = await service.rename(model.uri.fsPath, languagePosition(position), newName)
-        await applyRenameEdits(service, edits)
+        // With `syncFile`, text typed meanwhile has moved the places the server named.
+        if (service.syncFile && model.getVersionId() !== version) return { edits: [], rejectReason: RENAME_STOPPED }
+        if (!(await applyRenameEdits(service, edits))) return { edits: [], rejectReason: RENAME_STOPPED }
         return { edits: [] }
       },
     },
@@ -636,6 +662,8 @@ export function MonacoCodeEditor(props: {
   let applyingExternal = false
   // The text last given from outside: while the model still has it, the user has typed nothing on top.
   let given: string | undefined
+  // The value it came from: the same, but for a file with mixed line endings.
+  let givenFrom: string | undefined
   let registeredUri: string | undefined
   let diagnosticsTimer: ReturnType<typeof setTimeout> | undefined
   // An agent edit being replayed as typing (see playTyping).
@@ -793,7 +821,14 @@ export function MonacoCodeEditor(props: {
   // and the undo stack, so per-agent attribution would vanish on the very
   // update that produced it.
   const applyExternal = (model: monaco.editor.ITextModel, value: string) => {
-    if (!editor || model.getValue() === value) return
+    if (!editor) return
+    // Read back from the model: Monaco makes a file's line endings all the same.
+    if (model.getValue() === value) {
+      given = givenFrom = value
+      return
+    }
+    if (props.look && value === givenFrom && model.getValue() === given) return
+    givenFrom = value
     const kept = props.look && editor.hasTextFocus() ? editor.getSelections() : undefined
     applyingExternal = true
     model.pushEditOperations(
@@ -802,6 +837,7 @@ export function MonacoCodeEditor(props: {
       () => null,
     )
     applyingExternal = false
+    given = model.getValue()
     if (kept) editor.setSelections(kept)
     lookPainted = undefined
   }
@@ -858,6 +894,7 @@ export function MonacoCodeEditor(props: {
       // Land whatever is left in one edit, so the model always ends on the agent's text.
       if (typed < plan.insert.length) insert(plan.insert.slice(typed))
       model.pushStackElement()
+      given = model.getValue()
       animation = undefined
       typingCaret = undefined
       if (editor?.getModel() === model) paintAttributions(model)
@@ -923,8 +960,9 @@ export function MonacoCodeEditor(props: {
       animation?.finish()
       applyingExternal = true
       remember()
-      editor.setModel(modelFor(path, value))
-      given = value
+      const next = modelFor(path, value)
+      editor.setModel(next)
+      given = next.getValue()
       const left = props.look?.memory.files.get(nextUri.toString())
       if (left?.view) editor.restoreViewState(left.view)
       applyingExternal = false
@@ -944,7 +982,6 @@ export function MonacoCodeEditor(props: {
     // model range, which drags every decoration inside it to the end of the
     // edit. Painting first would collapse the stripes onto one line.
     const untouched = props.look !== undefined && current.getValue() === given
-    given = value
     if (!editor.hasTextFocus() || untouched) {
       const replay =
         !editor.hasTextFocus() &&
@@ -959,6 +996,8 @@ export function MonacoCodeEditor(props: {
       }
       applyExternal(current, value)
     }
+    // What was typed has come back as the value: from here it counts as given.
+    if (current.getValue() === value) given = givenFrom = value
     paintAttributions(current)
   })
 

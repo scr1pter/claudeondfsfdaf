@@ -344,6 +344,16 @@ test("what another program writes is shown, and never written over unseen", asyn
   expect(sent.map((item) => item.content)).toEqual(["agent"])
   await expect(notice).toHaveCount(0)
 
+  // Typed and saved, the caret still in the code: the next text comes in too.
+  await page.keyboard.press("End")
+  await page.keyboard.type(" me")
+  await expect.poll(() => sent.at(-1)?.content).toBe("agent me")
+  await expect(files(page).getByRole("img", { name: "Unsaved changes" })).toHaveCount(0)
+  await outside("agent")
+  await expect(text).toHaveText("agent")
+  await expect(notice).toHaveCount(0)
+  sent.length = 0
+
   // Something typed: both stay, the user is told, and closing the file does not decide it either.
   await page.keyboard.press("End")
   await page.keyboard.type("!")
@@ -352,7 +362,15 @@ test("what another program writes is shown, and never written over unseen", asyn
   await expect(text).toHaveText("agent!")
   await files(page).getByRole("button", { name: "Close README.md" }).click()
   await page.waitForTimeout(1000)
-  expect(sent.map((item) => item.content)).toEqual(["agent", "agent again"])
+  expect(sent.map((item) => item.content)).toEqual(["agent again"])
+
+  // The draft outlives the editor.
+  await header(page).getByRole("button", { name: "Back to Vector Agent" }).click()
+  await page.locator('[data-vxs-part="sidebar-chrome"]').getByRole("button", { name: "Editor" }).click()
+  await row(page, "README.md").click()
+  await expect(text).toHaveText("agent!")
+  await expect(files(page).getByRole("img", { name: "Unsaved changes" })).toBeVisible()
+  expect(sent.map((item) => item.content)).toEqual(["agent again"])
 })
 
 test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {

@@ -3,6 +3,8 @@
 // Anything else is a conflict: the draft is kept, nothing is written, and the user's next key decides for the draft.
 
 export type FileDisk = {
+  /** Names the file among all repositories. */
+  key: string
   read: () => Promise<string>
   write: (text: string) => Promise<void>
   /** The text is on disk. */
@@ -15,6 +17,9 @@ export type FileState = {
   /** The text on disk that the draft was made on. */
   base: string
 }
+
+/** Drafts that were not on disk when their editor closed. They come back when the file is opened again. */
+const unsaved = new Map<string, { draft: string; base: string }>()
 
 type Entry = {
   disk: FileDisk
@@ -71,13 +76,15 @@ export function createFileSaver(input: {
       entry.base = text
       entry.draft = text
       entry.conflict = undefined
+      // Shown from here, before the app has read the file again: the next key must land on this text.
+      entry.typed = true
       report(path, entry)
       if (!entry.closed) input.outdated(path)
       return
     }
-    const known = entry.conflict !== undefined
+    if (entry.conflict === text) return
     entry.conflict = text
-    if (!known) input.conflicted(path)
+    input.conflicted(path)
   }
 
   const save = (path: string, entry: Entry) => {
@@ -115,7 +122,20 @@ export function createFileSaver(input: {
     shown(path: string, text: string, disk: () => FileDisk) {
       const entry = entries.get(path)
       if (!entry) {
-        entries.set(path, { disk: disk(), base: text, draft: text, typed: false, queue: Promise.resolve() })
+        const file = disk()
+        const left = unsaved.get(file.key)
+        unsaved.delete(file.key)
+        const opened = {
+          disk: file,
+          base: left?.base ?? text,
+          draft: left?.draft ?? text,
+          typed: left !== undefined,
+          queue: Promise.resolve(),
+        }
+        entries.set(path, opened)
+        if (!left) return
+        report(path, opened)
+        void save(path, opened)
         return
       }
       if (text === entry.base) {
@@ -155,8 +175,8 @@ export function createFileSaver(input: {
       entries.set(path, entry)
       clearTimeout(entry.timer)
       entry.timer = undefined
+      const before = entry.draft
       return enqueue(path, entry, async () => {
-        const before = entry.draft
         await entry.disk.write(text)
         entry.base = text
         entry.conflict = undefined
@@ -168,10 +188,16 @@ export function createFileSaver(input: {
       })
     },
     check,
+    has: (path: string) => entries.has(path),
+    /** The user has text in it that is not on disk. */
+    unsaved(path: string) {
+      const entry = entries.get(path)
+      return entry !== undefined && dirty(entry)
+    },
     /** Saves now. True when the disk has the draft. */
     async save(path: string) {
       const entry = entries.get(path)
-      if (!entry) return true
+      if (!entry) return false
       await save(path, entry)
       return !dirty(entry)
     },
@@ -185,7 +211,13 @@ export function createFileSaver(input: {
       await Promise.all(
         left.map(([path, entry]) => {
           entry.closed = true
-          return save(path, entry)
+          if (!dirty(entry)) return
+          const kept = { draft: entry.draft, base: entry.base }
+          unsaved.set(entry.disk.key, kept)
+          return save(path, entry).then(() => {
+            // Opened again meanwhile: the new editor has taken it over.
+            if (!dirty(entry) && unsaved.get(entry.disk.key) === kept) unsaved.delete(entry.disk.key)
+          })
         }),
       )
     },

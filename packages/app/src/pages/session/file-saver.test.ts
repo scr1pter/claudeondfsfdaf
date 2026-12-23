@@ -3,6 +3,8 @@ import { createFileSaver } from "./file-saver"
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+let count = 0
+
 function setup(start: Record<string, string> = { a: "base" }) {
   const disk = new Map(Object.entries(start))
   const writes: [string, string][] = []
@@ -16,7 +18,9 @@ function setup(start: Record<string, string> = { a: "base" }) {
     failed: () => (seen.failures += 1),
     busy: () => undefined,
   })
+  const name = `${(count += 1)}`
   const file = (path: string) => () => ({
+    key: `${name}/${path}`,
     read: async () => {
       await wait(slow.read)
       return disk.get(path) ?? ""
@@ -32,7 +36,19 @@ function setup(start: Record<string, string> = { a: "base" }) {
     saved: () => undefined,
   })
   for (const path of disk.keys()) saver.shown(path, disk.get(path)!, file(path))
-  return { disk, writes, slow, seen, saver, file }
+  const reopen = () => {
+    const next = createFileSaver({
+      delay: 20,
+      changed: (path, state) => seen.drafts.set(path, state.draft),
+      outdated: () => undefined,
+      conflicted: (path) => seen.conflicts.push(path),
+      failed: () => undefined,
+      busy: () => undefined,
+    })
+    for (const path of disk.keys()) next.shown(path, disk.get(path)!, file(path))
+    return next
+  }
+  return { disk, writes, slow, seen, saver, file, reopen }
 }
 
 describe("file saver", () => {
@@ -42,6 +58,7 @@ describe("file saver", () => {
     it.saver.typed("a", "base12")
     await it.saver.check("b")
     expect(await it.saver.save("b")).toBe(true)
+    expect(await it.saver.save("not open")).toBe(false)
     await wait(60)
     expect(it.writes).toEqual([["a", "base12"]])
   })
@@ -147,6 +164,48 @@ describe("file saver", () => {
     expect(it.seen.conflicts).toEqual(["b"])
   })
 
+  test("an outside change found by a check is shown before the next key", async () => {
+    const it = setup()
+    it.disk.set("a", "theirs")
+    await it.saver.check("a")
+    expect(it.seen.drafts.get("a")).toBe("theirs")
+    // Read again by the app: it shows the file itself once more.
+    it.saver.shown("a", "theirs", it.file("a"))
+    expect(it.seen.drafts.get("a")).toBeUndefined()
+  })
+
+  test("a second outside change during a conflict is announced too", async () => {
+    const it = setup()
+    it.saver.typed("a", "mine")
+    it.disk.set("a", "theirs")
+    await it.saver.save("a")
+    it.disk.set("a", "third")
+    await it.saver.check("a")
+    expect(it.seen.conflicts).toEqual(["a", "a"])
+  })
+
+  test("a draft in conflict when the editor closes is there when it opens again", async () => {
+    const it = setup()
+    it.saver.typed("a", "mine")
+    it.disk.set("a", "theirs")
+    await it.saver.close()
+    it.seen.conflicts.length = 0
+    const again = it.reopen()
+    await wait(40)
+    expect(it.disk.get("a")).toBe("theirs")
+    expect(it.seen.drafts.get("a")).toBe("mine")
+    expect(it.seen.conflicts).toEqual(["a"])
+    again.typed("a", "mine, on purpose")
+    await wait(60)
+    expect(it.disk.get("a")).toBe("mine, on purpose")
+    await again.close()
+    it.disk.set("a", "later")
+    it.seen.drafts.clear()
+    it.reopen()
+    await wait(40)
+    expect(it.seen.drafts.get("a")).toBeUndefined()
+  })
+
   test("a failed save is said, keeps the draft, and the next key tries again", async () => {
     const it = setup()
     it.slow.fail = true
@@ -157,6 +216,17 @@ describe("file saver", () => {
     it.saver.typed("a", "mine too")
     await wait(60)
     expect(it.disk.get("a")).toBe("mine too")
+  })
+
+  test("text typed while a rename waits its turn is kept", async () => {
+    const it = setup()
+    it.slow.read = 30
+    void it.saver.check("a")
+    const put = it.saver.put("a", "renamed", it.file("a"))
+    it.saver.typed("a", "renamed and typed")
+    await put
+    await wait(120)
+    expect(it.disk.get("a")).toBe("renamed and typed")
   })
 
   test("a rename writes its text, also over a draft", async () => {
