@@ -597,6 +597,86 @@ html[data-shell="signature"] [data-vxs-transcript] .vxs-orbit {
   }
 }
 
+/* ---------- iOS Simulator rows (Simulator board 378-463): 28 px of content and 4 px above and below ---------- */
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row="simulator"] {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin: 0 -8px;
+  padding: 4px 8px;
+  font: var(--vxs-type-tool-detail);
+  letter-spacing: 0;
+  color: var(--vxs-text-3);
+}
+
+/* The old `* { text-rendering: geometricPrecision }` draws this text a pixel higher than the board. */
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row="simulator"],
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row="simulator"] * {
+  text-rendering: auto;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row="simulator"][data-state="paused"] [data-slot="vxs-tool-glyph"] {
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row="simulator"][data-state="failed"] [data-slot="vxs-tool-glyph"] {
+  color: var(--vxs-failed);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-simulator-name"] {
+  flex: none;
+  font: var(--vxs-type-tool-title);
+  color: var(--vxs-text-2);
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-simulator-text"] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-vxs-row="simulator"] [data-slot="vxs-tool-result"] {
+  margin-left: 8px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-simulator-thumbs"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0 24px;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-simulator-thumb"] {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 86px;
+  border-radius: 6px;
+  background: var(--vxs-code);
+  overflow: hidden;
+}
+
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-simulator-thumb"] img {
+  display: block;
+  width: 40px;
+  height: 86px;
+  object-fit: cover;
+}
+
+/* The hairline lies over the picture, so the picture keeps an exact half of its pixels. */
+html[data-shell="signature"] [data-vxs-transcript] [data-slot="vxs-simulator-thumb"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--vxs-hairline);
+  border-radius: 6px;
+}
+
 /* ---------- Edited-files card (FRAME 6.5) ---------- */
 
 html[data-shell="signature"] [data-vxs-transcript] [data-component="vxs-edited-card"] {

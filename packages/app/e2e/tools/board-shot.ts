@@ -75,7 +75,8 @@ export type BoardShot = {
 }
 
 const canvas = resolve(import.meta.dir, "../../../../docs/vector/design/signature/canvas")
-const runtimePath = () => {
+/** The file each board loads as ./support.js. */
+export const runtimePath = () => {
   if (process.env.VECTOR_CANVAS_RUNTIME) return process.env.VECTOR_CANVAS_RUNTIME
   const real = join(homedir(), ".cache/vector-canvas-runtime/support.js")
   return existsSync(real) ? real : join(import.meta.dir, "board-runtime.js")

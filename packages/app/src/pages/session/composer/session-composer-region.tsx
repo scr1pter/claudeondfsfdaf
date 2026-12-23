@@ -23,9 +23,11 @@ import {
   SignatureChildNotice,
   SignatureCommandDock,
   SignatureQueueDock,
+  SignatureSimulatorDock,
   SignatureWorkLine,
 } from "@/signature/composer/docks"
 import { useSignature } from "@/signature/flag"
+import { useSimulatorSession } from "@/signature/screens/simulator/session"
 import type { SessionComposerRegionController } from "./session-composer-region-controller"
 
 export function SessionComposerRegion(props: {
@@ -47,8 +49,15 @@ export function SessionComposerRegion(props: {
   const runningTasks = () => backgroundTasks?.runningCount() ?? controller.runningTasks()
   // "Using Numbers" while this conversation holds the computer, "Waiting for the computer" while it is queued.
   const computerState = useComputerState()
+  // "Using the iOS Simulator", and the pane that opens with it. Nothing without the Signature shell and the simulator.
+  const simulator = useSimulatorSession({
+    sessionID: controller.sessionID,
+    working: controller.working,
+    permission: () => controller.state.permissionRequest()?.permission,
+  })
   const computer = () => {
     const line = workingLine(computerState?.state(), controller.sessionID())
+    if (!line) return simulator.line()
     return line && language.t(line.key, { name: Hands.NAME, ...line.params })
   }
   const rolled = () => {
@@ -129,9 +138,10 @@ export function SessionComposerRegion(props: {
               return controller.state.decide(response, requestID)
             }
             return (
-              // Under the Signature shell a command ask is the board's dock; every other ask keeps today's.
+              // Under the Signature shell a command ask and the simulator's two are the boards' docks; every other ask
+              // keeps today's.
               <Show
-                when={signature() && request().permission === "bash"}
+                when={signature() && ["bash", "simulator", "simulator_build"].includes(request().permission)}
                 fallback={
                   <div data-vxs-dock={legacy()}>
                     <SessionPermissionDock
@@ -142,13 +152,30 @@ export function SessionComposerRegion(props: {
                   </div>
                 }
               >
-                <SignatureCommandDock
-                  request={request()}
-                  project={project()}
-                  responding={controller.state.permissionResponding()}
-                  always={canAlwaysAllowPermission(request().permission, request().always)}
-                  onDecide={(response) => void decide(response)}
-                />
+                <Show
+                  when={request().permission === "simulator"}
+                  fallback={
+                    <SignatureCommandDock
+                      request={request()}
+                      project={project()}
+                      responding={controller.state.permissionResponding()}
+                      always={canAlwaysAllowPermission(request().permission, request().always)}
+                      note={
+                        request().permission === "simulator_build"
+                          ? language.t("vxs.simulator.chat.build.note")
+                          : undefined
+                      }
+                      onDecide={(response) => void decide(response)}
+                    />
+                  }
+                >
+                  <SignatureSimulatorDock
+                    touch={simulator.touch()}
+                    responding={controller.state.permissionResponding()}
+                    always={canAlwaysAllowPermission(request().permission, request().always)}
+                    onDecide={(response) => void decide(response)}
+                  />
+                </Show>
               </Show>
             )
           }}
