@@ -8,7 +8,18 @@ import { signatureSample } from "./sample"
 export type SidebarFacts = {
   /** The next automation run as the row shows it, for example "2:00". */
   automationsNext?: string
-  oncall?: { needs: number; working: number; until?: string }
+  /** There are automations and every one of them is paused: the row says so in place of a time. */
+  automationsPaused?: boolean
+  oncall?: {
+    needs: number
+    working: number
+    /** On now: when it ends, for example "6:00 PM". */
+    until?: string
+    /** Outside its hours: the next start, for example "9:00 AM". The row leaves out AM and PM; the tooltip does not. */
+    next?: string
+    /** Not running at all: turned off, or never set up. */
+    off?: "switch" | "setup"
+  }
   /** Open pull requests in Vectorscope. */
   vectorscopeOpen?: number
   /** The connected workspace is on (the engine reports `connections`). */

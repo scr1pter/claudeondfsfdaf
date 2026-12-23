@@ -35,6 +35,20 @@ mock.module("electron", () => ({
 mock.module("./logging", () => ({ getLogger: () => ({ log() {}, warn() {}, error() {} }) }))
 mock.module("./store", () => ({ getStore: () => ({ get() {}, set() {}, delete() {} }) }))
 
+const overlayIpc = await import("./computer-overlay-ipc")
+const { setComputerOverlayControls } = overlayIpc
+const actions = new Set<(action: Computer.OverlayAction) => Promise<boolean>>()
+mock.module("./computer-overlay-ipc", () => ({
+  ...overlayIpc,
+  setComputerOverlayControls(controls: Parameters<typeof setComputerOverlayControls>[0]) {
+    actions.clear()
+    if (controls) actions.add(controls.act)
+    return setComputerOverlayControls(controls)
+  },
+}))
+/** What a trusted banner click reaches; computer-overlay-ipc's own checks have their tests in ipc-security. */
+const overlay = async (action: Computer.OverlayAction) => (await Promise.all([...actions].map((act) => act(action))))[0]
+
 const {
   bannerReply,
   canonicalComputerPath,
@@ -51,7 +65,6 @@ const { ComputerError } = await import("./computer-bridge")
 const { ComputerHelper, HelperUnavailableError } = await import("./computer-helper")
 const { defaultPolicy } = await import("./computer-policy")
 const { createComputerSettings } = await import("./computer-settings")
-const { setComputerOverlayControls } = await import("./computer-overlay-ipc")
 const { spawnLocalServer } = await import("./server")
 type Deps = Parameters<typeof startComputer>[0]
 type Runtime = Awaited<ReturnType<typeof startComputer>>
@@ -168,9 +181,45 @@ describe("startup and the bridge pair (section 2.8)", () => {
     }
   })
 
-  test("a check that cannot tell whether Vector is elevated keeps the pair off", async () => {
-    const f = fixture({ elevated: () => Promise.reject(new Error("whoami failed")) })
-    expect((await f.start()).environment).toEqual({})
+  test("a check that cannot tell whether Vector is elevated keeps every command off until it can", async () => {
+    const answers: (boolean | Error)[] = [new Error("whoami failed"), new Error("still slow"), true]
+    const f = fixture({
+      prefs: { enabled: true, consentedAt: 1 },
+      elevated: async () => {
+        const answer = answers.shift()!
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+    })
+    const runtime = await f.start()
+    // The engine gets its pair once, at its start, so it has it for a later Try again; the bridge refuses meanwhile.
+    expect(f.calls.bridges).toBe(1)
+    const refused = async () => {
+      expect(runtime.service.state().phase).toBe("off")
+      expect(await runtime.service.apps()).toEqual([])
+      const request = { v: 1 as const, rootSessionID: "ses_a", sessionID: "ses_a", directory: "/virtual/a" }
+      for (const command of ["acquire", "observe", "act", "openApp", "listApps"] as const)
+        await expect(
+          f.captured.start!.executor.run(
+            { ...request, command } as never,
+            Object.freeze({ ...request, id: 1, command }) as never,
+          ),
+        ).rejects.toThrow("administrator")
+      expect(f.calls.spawns).toBe(0)
+    }
+    expect(await runtime.service.status()).toMatchObject({ available: false, problem: "elevation_unchecked" })
+    expect(await f.captured.start!.capabilities()).toMatchObject({ available: false, actions: [] })
+    await refused()
+    await runtime.service.recheck()
+    expect(await runtime.service.status()).toMatchObject({ available: false, problem: "elevation_unchecked" })
+    await refused()
+    await runtime.service.recheck()
+    const status = await runtime.service.status()
+    expect(status).toMatchObject({ available: false, reason: "elevated" })
+    expect(status.problem).toBeUndefined()
+    await refused()
+    expect(answers).toEqual([])
+    // The conservative reading outside startup is unchanged.
     expect(await processElevated("win32", { groups: () => Promise.reject(new Error("no whoami")) })).toBe(true)
   })
 
@@ -320,59 +369,119 @@ describe("startup and the bridge pair (section 2.8)", () => {
 })
 
 describe("trusted Windows input setup integration (synthetic helper, not native proof)", () => {
-  function setup() {
-    const data = new Set<(bytes: Uint8Array) => void>()
-    const exits = new Set<(event: { code?: number; signal?: string }) => void>()
+  function setup(overrides: Parameters<typeof fixture>[0] = {}) {
+    const probe: { slow: boolean; elevated: boolean | undefined } = { slow: false, elevated: false }
     const requests: { op: string; action?: string }[] = []
-    const fake = createFakeHelper(
-      { platform: "windows", scenario: "notes" },
-      {
-        write: (bytes) => {
-          for (const cb of data) cb(bytes)
+    const launches = { fail: 0, tried: 0 }
+    const fakes: ReturnType<typeof createFakeHelper>[] = []
+    const spawn = (): HelperChannel => {
+      launches.tried++
+      if (launches.fail-- > 0) throw new Error("The synthetic helper did not start.")
+      const data = new Set<(bytes: Uint8Array) => void>()
+      const exits = new Set<(event: { code?: number; signal?: string }) => void>()
+      const fake = createFakeHelper(
+        { platform: "windows", scenario: "notes" },
+        {
+          write: (bytes) => {
+            for (const cb of data) cb(bytes)
+          },
+          exit: (code) => {
+            for (const cb of exits) cb({ code })
+          },
         },
-        exit: (code) => {
-          for (const cb of exits) cb({ code })
+      )
+      fakes.push(fake)
+      return {
+        write(bytes) {
+          requests.push(JSON.parse(Buffer.from(bytes).subarray(4).toString("utf8")))
+          fake.receive(bytes)
         },
-      },
-    )
-    const channel: HelperChannel = {
-      write(bytes) {
-        requests.push(JSON.parse(Buffer.from(bytes).subarray(4).toString("utf8")))
-        fake.receive(bytes)
-      },
-      end: () => fake.endOfInput(),
-      kill: () => fake.endOfInput(),
-      onData(cb) {
-        data.add(cb)
-        return () => void data.delete(cb)
-      },
-      onExit(cb) {
-        exits.add(cb)
-        return () => void exits.delete(cb)
-      },
+        end: () => fake.endOfInput(),
+        kill: () => fake.endOfInput(),
+        onData(cb) {
+          data.add(cb)
+          return () => void data.delete(cb)
+        },
+        onExit(cb) {
+          exits.add(cb)
+          return () => void exits.delete(cb)
+        },
+      }
     }
     const helper = new ComputerHelper({
       platform: "win32",
       channel: "dev",
       packaged: false,
       check: async () => {},
-      spawn: () => channel,
-      probeCommand: async () => ({
-        code: 0,
-        stdout: JSON.stringify({
-          permissions: { screen: "n/a", accessibility: "n/a" },
-          responsible: true,
-          captureBlocked: false,
-          elevated: false,
-        }),
-      }),
+      spawn,
+      probeCommand: async () => {
+        if (probe.slow) throw new Error("The helper check timed out.")
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            permissions: { screen: "n/a", accessibility: "n/a" },
+            responsible: true,
+            captureBlocked: false,
+            ...(probe.elevated === undefined ? {} : { elevated: probe.elevated }),
+          }),
+        }
+      },
     })
-    const f = fixture({ platform: "win32", release: "10.0.22631", prefs: { consentedAt: 1, enabled: false }, helper })
-    return { ...f, fake, requests }
+    const f = fixture({
+      platform: "win32",
+      release: "10.0.22631",
+      prefs: { consentedAt: 1, enabled: false },
+      helper,
+      ...overrides,
+    })
+    return {
+      ...f,
+      requests,
+      probe,
+      launches,
+      fakes,
+      get fake() {
+        return fakes.at(-1)!
+      },
+    }
   }
   async function flush() {
     for (let i = 0; i < 60; i++) await Promise.resolve()
   }
+
+  test("a slow helper at start is not read as administrator, and Try again starts Hands without a restart", async () => {
+    const f = setup({ prefs: { consentedAt: 1, enabled: true }, elevated: undefined })
+    f.probe.slow = true
+    const runtime = await f.start()
+    expect(await runtime.service.status()).toMatchObject({
+      available: false,
+      reason: "helper_missing",
+      problem: "elevation_unchecked",
+    })
+    f.probe.slow = false
+    f.probe.elevated = undefined
+    await runtime.service.recheck()
+    expect((await runtime.service.status()).problem).toBe("elevation_unchecked")
+    expect(runtime.service.state().phase).toBe("off")
+    f.probe.elevated = false
+    await runtime.service.recheck()
+    expect(runtime.service.state().phase).toBe("ready")
+    await runtime.service.inputSetup!("start")
+    f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+    expect(await runtime.service.status()).toMatchObject({ available: true })
+    expect(f.calls.bridges).toBe(1)
+  })
+
+  test("a real administrator answer still withholds the pair", async () => {
+    const f = setup({ elevated: undefined })
+    f.probe.elevated = true
+    const runtime = await f.start()
+    expect(runtime.environment).toEqual({})
+    expect(f.calls.bridges).toBe(0)
+    const status = await runtime.service.status()
+    expect(status).toMatchObject({ available: false, reason: "elevated" })
+    expect(status.problem).toBeUndefined()
+  })
 
   test("enabling and every trusted renderer/tray Resume read fresh readiness and fail closed", async () => {
     const f = setup()
@@ -397,6 +506,266 @@ describe("trusted Windows input setup integration (synthetic helper, not native 
     expect(before()).toBeGreaterThan(tray)
     expect(runtime.service.state().holder).toBeUndefined()
     expect(f.requests.some((item) => item.op === "session.begin")).toBe(false)
+  })
+
+  async function settled(done: () => boolean) {
+    for (let i = 0; i < 300 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(done()).toBe(true)
+  }
+
+  /** A verified Windows run that holds the computer, as an engine with an open event stream would have it. */
+  async function holding(
+    overrides: Parameters<typeof fixture>[0],
+    body: (f: ReturnType<typeof setup> & { runtime: Runtime; observe(): Promise<unknown> }) => Promise<void>,
+  ) {
+    const f = setup(overrides)
+    const runtime = await f.start()
+    await runtime.service.inputSetup!("start")
+    f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+    await runtime.service.setPrefs({ enabled: true })
+    const realFetch = globalThis.fetch
+    globalThis.fetch = (async () => Response.json({ paths: [], directories: [] })) as typeof fetch
+    const scope = { rootSessionID: "ses_setup", sessionID: "ses_setup", directory: "/virtual/a" }
+    const call = (id: number, command: "acquire" | "listApps", extra: Record<string, unknown>) =>
+      f.captured.start!.executor.run(
+        { v: 1, command, ...scope, ...extra } as never,
+        Object.freeze({ id, command, ...scope }) as never,
+      )
+    try {
+      runtime.attach({
+        url: "http://127.0.0.1:4096",
+        password: "synthetic",
+        source: {
+          async *events(signal: AbortSignal) {
+            yield { directory: scope.directory, payload: { type: "server.connected" } }
+            await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }))
+          },
+          statuses: async () => ({}),
+          requests: async () => [],
+          drains: async () => [],
+          prompts: async () => [],
+        },
+      })
+      await flush()
+      const acquired = (await call(1, "acquire", { title: "Synthetic holder" })) as { lease: number }
+      await body(Object.assign(f, { runtime, observe: () => call(2, "listApps", { lease: acquired.lease }) }) as never)
+    } finally {
+      globalThis.fetch = realFetch
+    }
+  }
+
+  test("a Stop shortcut that another app holds is said during setup, and enabling is refused until it is free", async () => {
+    const shortcut = { taken: true, held: new Set<string>(), tried: 0 }
+    const f = setup({
+      prefs: { enabled: false },
+      shortcuts: {
+        register(chord) {
+          shortcut.tried++
+          if (shortcut.taken) return false
+          shortcut.held.add(chord)
+          return true
+        },
+        isRegistered: (chord) => shortcut.held.has(chord),
+        unregister: (chord) => void shortcut.held.delete(chord),
+      },
+    })
+    const runtime = await f.start()
+    // Nothing is tried before consent.
+    expect((await runtime.service.permissions()).stopShortcut).toBeUndefined()
+    expect(shortcut.tried).toBe(0)
+    await runtime.service.setPrefs({ consentedAt: 1 })
+    expect((await runtime.service.permissions()).stopShortcut).toBe("taken")
+    await runtime.service.inputSetup!("start")
+    f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+    await expect(runtime.service.setPrefs({ enabled: true })).rejects.toThrow("shortcut")
+    expect(runtime.service.prefs().prefs.enabled).toBe(false)
+    shortcut.taken = false
+    expect((await runtime.service.permissions()).stopShortcut).toBe("ok")
+    const tried = shortcut.tried
+    expect((await runtime.service.recheck()).stopShortcut).toBe("ok")
+    expect(shortcut.tried).toBe(tried)
+    await runtime.service.setPrefs({ enabled: true })
+    expect(shortcut.held.size).toBe(0)
+    shortcut.taken = true
+    const before = runtime.service.prefs().prefs.stopChord
+    await expect(runtime.service.setPrefs({ stopChord: "Control+Alt+K" })).rejects.toThrow("shortcut")
+    expect(runtime.service.prefs().prefs.stopChord).toBe(before)
+  })
+
+  test("a lost mouse and keyboard check is offered by name, opens in Vector and never resumes by itself", async () => {
+    const asked: Computer.SetupRequest[] = []
+    await holding({ setup: () => asked.push("check-input") > 0 }, async (f) => {
+      await f.runtime.service.command("takeover")
+      await settled(() => f.requests.some((item) => item.op === "input.setup" && item.action === "status"))
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused" })
+      expect(f.runtime.service.state().problem).toBeUndefined()
+      // Lost, as after a lock, sleep, an administrator prompt or a new mouse: main notices without a window asking.
+      f.fake.control({ type: "input_setup_lost" })
+      await settled(() => f.runtime.service.state().problem === "input_check")
+      await expect(f.runtime.service.command("resume")).rejects.toThrow("Calibrate")
+      expect(asked).toEqual([])
+      expect(await overlay("check-input")).toBe(true)
+      expect(asked).toEqual(["check-input"])
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "input_check" })
+      await f.runtime.service.inputSetup!("start")
+      expect(f.runtime.service.state().problem).toBe("input_check")
+      f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+      await settled(() => f.runtime.service.state().problem === undefined)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", holder: { sessionID: "ses_setup" } })
+      expect(f.requests.filter((item) => item.op === "session.begin")).toHaveLength(0)
+      expect(await overlay("check-input")).toBe(false)
+    })
+  })
+
+  test("with no task, starting the check replaces a helper that cannot recover", async () => {
+    const f = setup()
+    const runtime = await f.start()
+    await runtime.service.inputSetup!("status")
+    f.fake.control({ type: "broken" })
+    await expect(runtime.service.inputSetup!("status")).rejects.toThrow()
+    expect(f.fakes).toHaveLength(1)
+    expect(await runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
+    expect(f.fakes).toHaveLength(2)
+  })
+
+  test("a broken listener needs a fresh helper, while any other lost check needs only the check", async () => {
+    await holding({}, async (f) => {
+      await f.runtime.service.command("takeover")
+      f.fake.control({ type: "input_setup_lost", lost: "listener_lost" })
+      await settled(() => f.runtime.service.state().problem === "helper_restart")
+      expect(f.fakes).toHaveLength(1)
+      await f.runtime.service.command("resume").catch(() => {})
+      expect(f.fakes).toHaveLength(2)
+      await settled(() => f.runtime.service.state().problem === "input_check")
+      await f.runtime.service.inputSetup!("start")
+      f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+      f.fake.control({ type: "input_setup_lost", lost: "device_changed" })
+      // The renderer's strict answer never carries the helper's own words.
+      expect(await f.runtime.service.inputSetup!("status")).toEqual({
+        state: "unavailable",
+        mouse: false,
+        keyboard: false,
+      })
+      expect(await f.runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
+      expect(f.fakes).toHaveLength(2)
+    })
+  })
+
+  test("a fresh helper that fails to start is tried again only by the person", async () => {
+    await holding({}, async (f) => {
+      f.fake.control({ type: "broken" })
+      await f.runtime.service.command("takeover")
+      await f.runtime.service.inputSetup!("status").catch(() => {})
+      f.launches.fail = 1
+      const tried = f.launches.tried
+      await f.runtime.service.command("resume").catch(() => {})
+      expect(f.launches.tried).toBe(tried + 1)
+      await new Promise((resolve) => setTimeout(resolve, 1_400))
+      await f.runtime.service.inputSetup!("status").catch(() => {})
+      expect(f.launches.tried).toBe(tried + 1)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+      await f.runtime.service.command("resume").catch(() => {})
+      expect(f.launches.tried).toBe(tried + 2)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "input_check" })
+    })
+  })
+
+  test("starting the check from another conversation also replaces a paused run's broken helper", async () => {
+    await holding({}, async (f) => {
+      f.fake.control({ type: "broken" })
+      await f.runtime.service.command("takeover")
+      await f.runtime.service.inputSetup!("status").catch(() => {})
+      expect(await f.runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
+      expect(f.fakes).toHaveLength(2)
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "input_check" })
+    })
+  })
+
+  test("a check passed on the old helper never opens the way for its replacement", async () => {
+    for (const turns of [0, 7, 14, 17, 20, 23]) {
+      await holding({}, async (f) => {
+        expect((await f.runtime.service.permissions()).windows?.inputSetup?.state).toBe("ready")
+        f.fake.control({ type: "broken" })
+        await f.runtime.service.command("takeover")
+        await f.runtime.service.inputSetup!("status").catch(() => {})
+        const resuming = f.runtime.service.command("resume").catch((error) => error)
+        while (f.fakes.length < 2) await Promise.resolve()
+        for (let i = 0; i < turns; i++) await Promise.resolve()
+        const other = f.runtime.service.permissions().catch(() => {})
+        // Refused at the check itself: past it, the run would go on and fail for want of a banner window.
+        expect(await resuming).not.toBeInstanceOf(Error)
+        await other
+        expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "input_check" })
+      })
+    }
+  })
+
+  test("the app list works again after a helper broke with no task", async () => {
+    const f = setup({ prefs: { enabled: true, consentedAt: 1 } })
+    const runtime = await f.start()
+    expect((await runtime.service.apps()).length).toBeGreaterThan(0)
+    f.fake.control({ type: "broken" })
+    await runtime.service.inputSetup!("status").catch(() => {})
+    expect((await runtime.service.apps()).length).toBeGreaterThan(0)
+  })
+
+  test("the app list keeps working beside a listener that never starts, without another helper", async () => {
+    const f = setup({ prefs: { enabled: true, consentedAt: 1 } })
+    const runtime = await f.start()
+    await runtime.service.apps()
+    f.fake.control({ type: "input_setup_lost", lost: "listener_lost" })
+    for (let i = 0; i < 6; i++) {
+      expect(await runtime.service.inputSetup!("status").catch(() => ({ state: "unavailable" }))).toMatchObject({
+        state: "unavailable",
+      })
+      expect((await runtime.service.apps()).length).toBeGreaterThan(0)
+    }
+    expect(f.fakes).toHaveLength(1)
+    expect(await runtime.service.inputSetup!("start")).toMatchObject({ state: "calibrating" })
+    expect(f.fakes).toHaveLength(2)
+  })
+
+  test("what a notification asks for waits until a window takes it, once and only for a short time", async () => {
+    const clock = { now: 1_000 }
+    const f = setup({ now: () => clock.now, setup: () => true })
+    const runtime = await f.start()
+    expect(runtime.service.takeSetup()).toBeUndefined()
+    await holding({ now: () => clock.now, setup: () => true }, async (held) => {
+      held.fake.control({ type: "input_setup_lost" })
+      await held.runtime.service.command("takeover")
+      await settled(() => held.runtime.service.state().problem === "input_check")
+      await overlay("check-input")
+      expect(held.runtime.service.takeSetup()).toBe("check-input")
+      expect(held.runtime.service.takeSetup()).toBeUndefined()
+      await overlay("check-input")
+      clock.now += 60_001
+      expect(held.runtime.service.takeSetup()).toBeUndefined()
+    })
+  })
+
+  test("Resume replaces a helper that cannot recover, and never carries the old check over", async () => {
+    await holding({}, async (f) => {
+      const old = f.fake
+      old.control({ type: "broken" })
+      await f.runtime.service.command("takeover")
+      expect(await f.runtime.service.inputSetup!("status").catch(() => "refused")).toBe("refused")
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+      await flush()
+      expect(f.fakes).toHaveLength(1)
+      await f.runtime.service.command("resume").catch(() => {})
+      expect(f.fakes).toHaveLength(2)
+      // The fresh process has no mouse and keyboard check yet, so the run stays paused for the person.
+      expect(f.runtime.service.state()).toMatchObject({ phase: "paused", holder: { sessionID: "ses_setup" } })
+      expect(f.runtime.service.state().problem).toBe("input_check")
+      expect(f.requests.filter((item) => item.op === "session.begin")).toHaveLength(0)
+      await f.runtime.service.inputSetup!("start")
+      f.fake.control({ type: "synthetic_input_setup", mouse: true, keyboard: true, healthy: true })
+      // Past the check, Resume reaches the run itself; this fixture has no overlay windows, so it stops there.
+      const resumed = await f.runtime.service.command("resume").catch((error) => String(error))
+      expect(resumed).not.toContain("Calibrate")
+      expect(f.runtime.service.state().pause).toBe("overlay")
+      expect(f.fakes).toHaveLength(2)
+    })
   })
 
   test("start and reset pause an existing holder; status and becoming ready never Resume it", async () => {

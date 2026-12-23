@@ -121,6 +121,25 @@ describe("FRAME 8.4 steps table", () => {
   })
 })
 
+describe("the project's chevron", () => {
+  const research = { ...text(), speed: { width: TW["Deep research"], normal: false, research: true } }
+
+  test("stays at every width the Chat board draws", () => {
+    for (const composer of [720, 536, 465, 363])
+      expect(chipFit({ text: text(), project: TW.vector, composer }).project).toBeUndefined()
+  })
+
+  test("waits for hover beside a pane with Deep research on, and then every label fits", () => {
+    const fit = chipFit({ text: research, project: TW["vectordev.ai"], composer: 417 })
+    expect(fit).toEqual({ step: 5, branch: false, model: undefined, project: "quiet" })
+    expect(whereWidth(TW["vectordev.ai"]) - 16 + 12 + chipWidths(5, research, 72).how).toBeLessThanOrEqual(417)
+  })
+
+  test("is not counted in a row without a project", () => {
+    expect(chipFit({ text: research, composer: 200 }).project).toBeUndefined()
+  })
+})
+
 describe("what the row leaves out", () => {
   test("no effort chip, no speed chip (terminal) and no ring each give their width back", () => {
     const full = chipWidths(0, text(), 73).how

@@ -30,7 +30,7 @@ export const settingsCatalogue = [
     group: personal,
     order: 100,
     glyph: "user",
-    keywords: "profile email plan billing codium credits sign in sign out invoices subscription delete",
+    keywords: "profile email plan billing codium usage sign in sign out invoices subscription delete",
   },
   {
     id: "roadmap",
@@ -71,7 +71,7 @@ export const settingsCatalogue = [
     order: 140,
     glyph: "sliders",
     keywords:
-      "steer queue follow-up stop crash diagnostics usage counts cache restore defaults judge routing verified terminal shell privacy second opinion",
+      "steer queue follow-up stop crash diagnostics usage counts restore defaults judge routing verified terminal shell privacy second opinion",
   },
   {
     id: "memory",

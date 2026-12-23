@@ -41,6 +41,7 @@ function context(patch: Partial<FrameContext> = {}): FrameContext & { calls: str
     calls,
     navigate: (href) => calls.push(`navigate ${href}`),
     openPlace: (id, rest) => calls.push(`place ${id} ${rest ?? ""}`.trim()),
+    openPanel: (id) => calls.push(`panel ${id}`) > 0,
     trigger: (id) => calls.push(`trigger ${id}`),
     has: () => true,
     sidebar: { mode: () => mode, setMode: (next) => (mode = next), toggle: () => calls.push("toggle") },

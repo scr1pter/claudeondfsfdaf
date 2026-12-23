@@ -758,6 +758,8 @@ export const ComputerPartMetadata = Schema.Struct({
   blocked: optional(Schema.Struct({ reason: BlockReason })),
   handoff: optional(Schema.Struct({ reason: HandoffReason })),
   setup: optional(Schema.Boolean),
+  /** A step was refused because the active model cannot see pictures; the app offers to choose one that can. */
+  needs: optional(Schema.Literal("vision")),
   code: optional(ComputerErrorCode),
   /**
    * How many of the call's steps ran, as its action log recorded them, on every exit: done, paused, handed off,
@@ -809,6 +811,11 @@ export const ComputerState = Schema.Struct({
   step: optional(Safe(256)),
   pause: optional(PauseReason),
   secureInputHolder: optional(Safe(256)),
+  /**
+   * What the person has to do first. `helper_restart`: Resume starts a fresh helper. `input_check` (Windows): the
+   * mouse and keyboard check has to pass before Resume.
+   */
+  problem: optional(Schema.Literals(["helper_restart", "input_check", "stop_shortcut"])),
   ask: optional(
     Schema.Struct({
       requestID: RequestID,
@@ -1395,6 +1402,14 @@ export const InputSetupStatus = Schema.Struct({
   )
   .annotate({ identifier: "Computer.InputSetupStatus" })
 
+/** The helper's own answer. With `detail` it names why the check was lost; "listener_lost" needs a fresh helper and
+ * any other value, known or not, asks only for the check. */
+const InputSetupReply = Schema.Struct({ ...InputSetupStatus.fields, lost: optional(Schema.Unknown) }).check(
+  Schema.makeFilter((value) => value.state !== "ready" || (value.mouse && value.keyboard), {
+    expected: "ready only after both raw input classes have calibrated",
+  }),
+)
+
 export function inputSetupReady(value: InputSetupStatus | undefined): boolean {
   return value?.state === "ready" && value.mouse === true && value.keyboard === true
 }
@@ -1723,7 +1738,10 @@ export const HelperOps = {
   "permissions.request": { args: op("permissions.request", { service: Service }), result: PermissionsStatus },
   /** Resets only the helper's own entry. */
   "permissions.reset": { args: op("permissions.reset", { service: Service }), result: PermissionsStatus },
-  "input.setup": { args: op("input.setup", { action: InputSetupAction }), result: InputSetupStatus },
+  "input.setup": {
+    args: op("input.setup", { action: InputSetupAction, detail: optional(Schema.Literal(true)) }),
+    result: InputSetupReply,
+  },
   "session.begin": { args: op("session.begin", SessionBegin.fields), result: Schema.Struct({}) },
   "session.update": {
     args: op("session.update", {
@@ -1868,6 +1886,8 @@ export const HelperFailure = Schema.Struct({
   ok: Schema.Literal(false),
   code: ComputerErrorCode,
   error: Bounded(2000),
+  /** This helper process cannot recover and refuses input. The person's next Resume starts a fresh one. */
+  restart: optional(Schema.Literal(true)),
 }).annotate({ identifier: "Computer.HelperFailure" })
 
 /**
@@ -2010,6 +2030,8 @@ export type PermissionsView = {
   adhoc: boolean
   helperStart: "ok" | "failed"
   vectorHoldsGrant: { screen: boolean; accessibility: boolean }
+  /** Whether the Stop shortcut could be registered when setup last tried it. Absent before consent or during a run. */
+  stopShortcut?: "ok" | "taken"
   windows?: {
     captureBlocked: boolean
     elevated: boolean
@@ -2035,6 +2057,8 @@ export const OverlayAction = Schema.Literals([
   "stop",
   "takeover",
   "resume",
+  /** Opens the mouse and keyboard check in Vector's window. It never resumes the run. */
+  "check-input",
   "allow",
   "deny",
   "continue",
@@ -2057,6 +2081,10 @@ export const OVERLAY_ANSWERS: readonly OverlayAction[] = Object.freeze([
   "not-now",
 ])
 
+/** The look of the glow, banner and agent cursor. It never changes what they say, when they show or what they do. */
+export const Appearance = Schema.Literals(["classic", "signature"]).annotate({ identifier: "Computer.Appearance" })
+export type Appearance = typeof Appearance.Type
+
 /** Renderer IPC channels, each behind `assertTrustedRenderer`. */
 export const IPC_CHANNELS = Object.freeze([
   "computer-status",
@@ -2068,6 +2096,7 @@ export const IPC_CHANNELS = Object.freeze([
   "computer-permissions",
   "computer-recheck",
   "computer-input-setup",
+  "computer-setup-take",
   "computer-open-pane",
   "computer-reset",
   "computer-apps",
@@ -2076,18 +2105,27 @@ export const IPC_CHANNELS = Object.freeze([
   "computer-block",
   "computer-unblock",
   "computer-delete-screenshots",
+  "computer-appearance",
 ] as const)
 
 /** Banner page channels, accepted only from the banner's own webContents. */
 export const OVERLAY_CHANNELS = Object.freeze(["computer-overlay-act", "computer-overlay-hover"] as const)
 
 /** `window.api.computer`, exposed as `platform.computer`. */
+/** What main asks Vector's own window to open, from a banner button or a notification. */
+export const SetupRequest = Schema.Literals(["check-input", "stop-shortcut"]).annotate({
+  identifier: "Computer.SetupRequest",
+})
+export type SetupRequest = typeof SetupRequest.Type
+
 export interface ComputerPlatform {
   /** False on the Linux desktop. */
   supported: boolean
   status(): Promise<{
     available: boolean
     reason?: UnavailableReason
+    /** Desktop only: Vector could not check whether it runs as administrator, so everything waits for Try again. */
+    problem?: "elevation_unchecked"
     backend: string
     helper?: { version: string; protocol: number; signing: "developer-id" | "adhoc" | "unsigned" | "dev" }
   }>
@@ -2100,6 +2138,7 @@ export interface ComputerPlatform {
   recheck(): Promise<PermissionsView>
   /** Optional only for older fake platforms. Windows callers must treat absence as unavailable. */
   inputSetup?(action: InputSetupAction): Promise<InputSetupStatus>
+  onSetupRequest?(cb: (request: SetupRequest) => void): () => void
   openPane(id: "screen" | "accessibility" | "windows-capture"): Promise<void>
   reset(id: "screen" | "accessibility"): Promise<PermissionsView>
   apps(
@@ -2117,6 +2156,8 @@ export interface ComputerPlatform {
   block(app: { key: string; name: string }): Promise<void>
   unblock(key: string): Promise<void>
   deleteScreenshots(): Promise<{ removed: number }>
+  /** Which look the overlays take from the next run on. Main starts every launch with "classic". */
+  appearance?(skin: Appearance): Promise<void>
 }
 
 // Runtime key lists for the plain types, so tests can inspect their shape. The extra parameter makes the call fail
@@ -2177,6 +2218,7 @@ export const PLATFORM_KEYS = keysOf<ComputerPlatform>()([
   "permissions",
   "recheck",
   "inputSetup",
+  "onSetupRequest",
   "openPane",
   "reset",
   "apps",
@@ -2185,4 +2227,5 @@ export const PLATFORM_KEYS = keysOf<ComputerPlatform>()([
   "block",
   "unblock",
   "deleteScreenshots",
+  "appearance",
 ])

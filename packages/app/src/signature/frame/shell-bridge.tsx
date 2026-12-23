@@ -1,12 +1,120 @@
 // What NewLayout (pages/layout-new.tsx) hands the Signature frame: its data and its openers. NewLayout stays the
 // controller (it polls workspaces and runs, owns the drawers and dialogs); the frame only reads and calls. NewLayout
 // is mounted once per window, so the bridge is one module-level value: provideShellBridge() in NewLayout,
-// useShellBridge() anywhere (sidebar, header, places, commands). No later unit edits layout-new.tsx.
-import { createSignal, onCleanup, type Accessor } from "solid-js"
+// useShellBridge() anywhere (sidebar, header, places, overlays, commands).
+import { createSignal, onCleanup, type Accessor, type ComponentProps } from "solid-js"
+import type { ModelSelectorModelState } from "@/components/dialog-select-model"
 import type { WorkspaceNavigationItem } from "@/components/workspace-navigation"
 import type { PendingUpdate } from "@/components/updater-action"
-import type { ParallelWorkspaceRecord, SwarmRunRecord } from "@/pages/layout-new"
+import type { TeamConversation } from "@/features/agents/agent-dashboard-model"
+import type { AgentRuntime } from "@/features/agents/agent-runtime-copy"
+import type { HostRow } from "@/features/agents/host-locally-model"
+import type { ProgressStep } from "@/features/onboarding/onboarding"
+import type { PullRequests } from "@/features/pull-requests/pull-requests"
+import type { AgentTeam, ParallelWorkspaceRecord, SwarmRunRecord, TeamTopology } from "@/pages/layout-new"
+import type { CollaborationShape } from "@/pages/layout-collaboration"
 import type { WorkspaceMode } from "@/utils/workspace-mode"
+
+/** One value a screen reads and writes; NewLayout keeps it. */
+export type Field<T> = { get: Accessor<T>; set(value: T): void }
+
+/** The parts of a diff to merge: hunk ids, and whole files. */
+export type MergeSelection = { hunkIds: string[]; files: string[] }
+
+/**
+ * What a person can do with an isolated agent workspace, by its id. Every call reports its own failure (a toast, or
+ * `error`) and updates `parallelRecords`. None of them asks first: the screen does, before discard, merge and remove.
+ */
+export type WorkspaceActions = {
+  /** The last failure of a workspace, a run or the launcher; "" when there is none. */
+  error: Accessor<string>
+  clearError(): void
+  /** A merge, a commit, a pull request or a launch is under way. */
+  busy: Accessor<boolean>
+  /** The workspace the review sheet shows. */
+  selected: Accessor<ParallelWorkspaceRecord | undefined>
+  select(id: string): void
+  refresh(id: string): Promise<void>
+  stop(id: string): Promise<void>
+  /** Merges into the main working tree; with a message it commits there too. */
+  merge(id: string, commitMessage?: string): Promise<void>
+  mergeSelection(id: string, selection: MergeSelection): Promise<void>
+  discard(id: string): Promise<void>
+  /** Takes a finished workspace off the list. */
+  remove(id: string): Promise<void>
+  pullRequest(id: string): Promise<void>
+  /** The main working tree's own diff, to set beside the agent's. Reads only. */
+  mainDiff(id: string): Promise<string>
+  /** The unsent message to an agent that runs on the person's own tools. */
+  draft(id: string): string
+  setDraft(id: string, text: string): void
+  sendDraft(id: string): Promise<void>
+  /** Sends the failed checks back to that agent. */
+  fix(id: string): Promise<void>
+  /** A message or a fix is being sent. */
+  sending: Accessor<boolean>
+  setModel(id: string, model: string | undefined): Promise<void>
+}
+
+/** The same for coordinated runs. */
+export type RunActions = {
+  selected: Accessor<SwarmRunRecord | undefined>
+  select(id: string): void
+  stopping(id: string): boolean
+  stop(id: string): Promise<void>
+  resume(id: string): Promise<void>
+  merge(id: string): Promise<void>
+  mergeSelection(id: string, selection: MergeSelection): Promise<void>
+  discard(id: string): Promise<void>
+}
+
+/** The agent launcher's form. `error` and `busy` are the workspaces' own. */
+export type LauncherForm = {
+  /** One agent, or a coordinated run. */
+  mode: Field<"agent" | "swarm">
+  name: Field<string>
+  prompt: Field<string>
+  /** What the agent runs on: Vector, or one of the person's own tools. */
+  runtime: Field<AgentRuntime>
+  runtimeLabel(runtime: AgentRuntime): string
+  /** The chosen runtime can start now. */
+  runtimeReady: Accessor<boolean>
+  /** Every tool Vector can start on this computer, with its state. */
+  hosts: Accessor<HostRow[]>
+  checkHosts(): Promise<void>
+  /** Opens the dialog that chooses, installs or signs in to one of them. */
+  openHosts(): Promise<void>
+  /** Vector's own models: false until a provider is connected. */
+  providerReady: Accessor<boolean>
+  /** The model of a coordinated run and of a Vector agent; `hostModel` is the chosen tool's own. */
+  model: ModelSelectorModelState
+  hostModel: ModelSelectorModelState
+  /** The same work in every ready runtime, side by side. */
+  compare: Field<boolean>
+  compareRuntimes: Accessor<AgentRuntime[]>
+  /** Coordinated runs. */
+  strategy: Field<"economy" | "balanced" | "quality">
+  maxAgents: Field<number>
+  concurrency: Field<number>
+  /** Working alone, in one shared copy, or in the main working tree. */
+  sharing: Field<TeamTopology>
+  sharingAvailable: Accessor<boolean>
+  /** The open groups an agent can join, and the one chosen. */
+  groups: Accessor<AgentTeam[]>
+  group: Field<string | undefined>
+  /** Who may message whom. */
+  roster: Accessor<{ id: string; name: string; pending: boolean }[]>
+  pairing: Field<CollaborationShape>
+  coordinator: Field<string | undefined>
+  /** Keys from collaborationLinkKey(). */
+  links: Field<string[]>
+  /** Agents at work once this launch starts, and this computer's cores (0 when unknown). */
+  total: Accessor<number>
+  cores: Accessor<number>
+  /** The form can be sent. */
+  canLaunch: Accessor<boolean>
+  launch(): Promise<void>
+}
 
 export type ShellBridge = {
   /** Isolated agent workspaces of the open repository, polled by NewLayout. */
@@ -24,9 +132,29 @@ export type ShellBridge = {
     install: () => void
     runningAgents: () => number | Promise<number>
   }
+  workspaces: WorkspaceActions
+  runs: RunActions
+  launcher: LauncherForm
+  /** What agents that share their work have written to each other. Read when asked, not on the poll. */
+  conversations: { list: Accessor<TeamConversation[]>; refresh(): Promise<void> }
+  /** What today's Pull Requests panel is given: running a review, reading changes, applying a fix, asking the agent. */
+  review: Omit<ComponentProps<typeof PullRequests>, "open" | "onClose" | "projectPath">
+  /** The repository the open session or draft belongs to; undefined when none is open, or while it is not known. */
+  repository: Accessor<string | undefined>
+  /** Whether a session, a draft or an agent workspace is open, or covered by the place on screen. */
+  taskOpen: Accessor<boolean>
+  /** The repository the person worked in last, whatever is open now. */
+  lastRepository: Accessor<string | undefined>
+  /** The folder that session runs in, when it may be an agent workspace apart from the repository. */
+  sessionDirectory: Accessor<string | undefined>
+  gettingStarted: { steps: Accessor<ProgressStep[]>; done: Accessor<number>; dismiss(): void }
+  /** The openers. Each goes through its door (doors.ts): the new place or overlay when there is one, else today's. */
   open: {
     home(): void
-    newSession(): void
+    /** `worktree: "create"` starts the draft in a new workspace of its repository. */
+    newSession(input?: { worktree?: "create" }): void
+    /** Chooses folders on the connected host and opens a draft in the first. */
+    folder(): void
     find(): void
     /** The agent launcher (new isolated workspace). */
     launcher(): void
@@ -34,6 +162,8 @@ export type ShellBridge = {
     /** The review sheet of an agent workspace. */
     review(workspaceID: string): void
     workspace(workspaceID: string): void
+    /** Coordinated runs, at this one. */
+    run(runID: string): void
     mainAgent(): void
     agentMode(): void
     codeEditor(): void
@@ -46,12 +176,16 @@ export type ShellBridge = {
     reportBug(): void
     gettingStarted(): void
     tour(): void
-    settings(): void
+    /** `page` is a Settings page id ("usage", "shortcuts"). */
+    settings(page?: string): void
     account(): void
   }
 }
 
 const noop = () => {}
+const idle = async () => {}
+const field = <T,>(value: T): Field<T> => ({ get: () => value, set: noop })
+const noModel: ModelSelectorModelState = { list: () => [], visible: () => false, current: () => undefined, set: noop }
 const empty: ShellBridge = {
   parallelRecords: () => [],
   swarmRuns: () => [],
@@ -61,14 +195,85 @@ const empty: ShellBridge = {
   projectName: () => undefined,
   macDesktop: () => false,
   update: { pending: () => undefined, install: noop, runningAgents: () => 0 },
+  workspaces: {
+    error: () => "",
+    clearError: noop,
+    busy: () => false,
+    selected: () => undefined,
+    select: noop,
+    refresh: idle,
+    stop: idle,
+    merge: idle,
+    mergeSelection: idle,
+    discard: idle,
+    remove: idle,
+    pullRequest: idle,
+    mainDiff: async () => "",
+    draft: () => "",
+    setDraft: noop,
+    sendDraft: idle,
+    fix: idle,
+    sending: () => false,
+    setModel: idle,
+  },
+  runs: {
+    selected: () => undefined,
+    select: noop,
+    stopping: () => false,
+    stop: idle,
+    resume: idle,
+    merge: idle,
+    mergeSelection: idle,
+    discard: idle,
+  },
+  launcher: {
+    mode: field<"agent" | "swarm">("agent"),
+    name: field(""),
+    prompt: field(""),
+    runtime: field<AgentRuntime>("vector"),
+    runtimeLabel: (runtime) => runtime,
+    runtimeReady: () => false,
+    hosts: () => [],
+    checkHosts: idle,
+    openHosts: idle,
+    providerReady: () => false,
+    model: noModel,
+    hostModel: noModel,
+    compare: field(false),
+    compareRuntimes: () => [],
+    strategy: field<"economy" | "balanced" | "quality">("balanced"),
+    maxAgents: field(8),
+    concurrency: field(4),
+    sharing: field<TeamTopology>("isolated"),
+    sharingAvailable: () => false,
+    groups: () => [],
+    group: field<string | undefined>(undefined),
+    roster: () => [],
+    pairing: field<CollaborationShape>("all"),
+    coordinator: field<string | undefined>(undefined),
+    links: field<string[]>([]),
+    total: () => 0,
+    cores: () => 0,
+    canLaunch: () => false,
+    launch: idle,
+  },
+  conversations: { list: () => [], refresh: idle },
+  review: { onReview: async () => undefined },
+  repository: () => undefined,
+  taskOpen: () => false,
+  lastRepository: () => undefined,
+  sessionDirectory: () => undefined,
+  gettingStarted: { steps: () => [], done: () => 0, dismiss: noop },
   open: {
     home: noop,
     newSession: noop,
+    folder: noop,
     find: noop,
     launcher: noop,
     coordinatedRuns: noop,
     review: noop,
     workspace: noop,
+    run: noop,
     mainAgent: noop,
     agentMode: noop,
     codeEditor: noop,

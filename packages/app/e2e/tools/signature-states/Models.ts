@@ -18,7 +18,7 @@ const states: BoardStates = {
   defaults: { view: "picker", account: "codium", local: "false", limit: "false" },
   base: {
     route: "session",
-    scenario: "models",
+    scenario: "model-picker",
     actions: [
       { do: "wait", selector: CHIP },
       { do: "click", selector: CHIP },

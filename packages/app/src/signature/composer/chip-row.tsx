@@ -30,6 +30,10 @@ export function useChipRow() {
 export function SignatureChipRow(props: {
   model: {
     name: string
+    /** No model is chosen: the name asks for one, in the accent colour. */
+    missing?: boolean
+    /** There is no model to choose from: the chip opens this instead of its picker. */
+    onConnect?: () => void
     title: string
     keys: string
     /** Not read here: the ring belongs to the account, whatever the model. */
@@ -90,6 +94,8 @@ export function SignatureChipRow(props: {
             <Show when={!props.model.loading}>
               <ModelChip
                 name={props.model.name}
+                missing={props.model.missing}
+                onConnect={props.model.onConnect}
                 title={props.model.title}
                 keys={props.model.keys}
                 selection={props.model.selection}

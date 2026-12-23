@@ -5,7 +5,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
 import { installScenario, NOW } from "../tools/signature-scenarios/base"
-import models, { type ModelsOptions } from "../tools/signature-scenarios/models"
+import models, { type ModelsOptions } from "../tools/signature-scenarios/model-picker"
 import { provider, setup } from "../utils/multiagent"
 import { SIDEBAR_KEY } from "../tools/signature-states/types"
 import { seedSignature } from "./flag"

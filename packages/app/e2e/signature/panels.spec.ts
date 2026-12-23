@@ -104,11 +104,11 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
       .locator('[data-vxs-panels-menu] [role="menuitemradio"] [data-part="glyph"]')
       .evaluateAll((nodes) => nodes.map((node) => node.innerHTML))
   const drawn = await glyphs()
-  expect(drawn).toHaveLength(3)
+  expect(drawn).toHaveLength(4)
   await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
   await expect(strip(page)).toHaveAttribute("data-kind", "panes")
   // The strip's chip draws that glyph too.
-  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[2])
+  expect(await strip(page).locator('[data-slot="glyph"][data-pane="context"]').evaluate((node) => node.innerHTML)).toBe(drawn[3])
 
   const add = strip(page).getByRole("button", { name: "Open a panel" })
   await add.focus()
@@ -120,7 +120,7 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
   await expect(menu).toHaveAttribute("data-vxs-panel-surface", "")
   expect(await glyphs()).toEqual(drawn)
   const rows = menu.locator('[role="menuitemradio"], [role="menuitem"]')
-  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Context/, /^Hide side panel/])
+  await expect(rows).toHaveText([/^Changes/, /^Browser/, /^Artifacts/, /^Context/, /^Hide side panel/])
   await expect(rows.first()).toBeFocused()
   await page.keyboard.press("End")
   await expect(rows.last()).toBeFocused()
@@ -135,14 +135,36 @@ test("flag on: the + menu is the Panels menu and works by keyboard", async ({ pa
   // A pick by key opens the pane beside the first, closes the menu and hands focus back to "+".
   await page.keyboard.press("Enter")
   await expect(rows.first()).toBeFocused()
-  await page.keyboard.press("ArrowDown")
   await page.keyboard.press("Enter")
   await expect(menu).toHaveCount(0)
   await expect(add).toBeFocused()
   await expect(chips(page)).toHaveCount(2)
-  await expect(strip(page).getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true")
+  await expect(strip(page).getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true")
+
+  // Browser has its own top rows: the strip steps aside, and the focus goes to a control in view.
+  await page.keyboard.press("Enter")
+  await expect(rows.first()).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  await expect(menu).toHaveCount(0)
+  await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "preview")
+  await expect(panel(page).locator("[data-vxs-browser]")).toBeVisible()
+  await expect(strip(page)).toBeHidden()
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.activeElement !== document.body && !!document.activeElement?.checkVisibility()),
+    )
+    .toBe(true)
+
+  // Another pane brings the strip back, with Browser's chip in it.
+  await page.locator('[data-vxs-tool="panels"]').click()
+  await page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Context" }).click()
+  await expect(menu).toHaveCount(0)
+  await expect(strip(page).getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "false")
+  await expect(chips(page)).toHaveCount(3)
 
   // The last row hides the side panel.
+  await add.focus()
   await page.keyboard.press("Enter")
   await expect(rows.first()).toBeFocused()
   await page.keyboard.press("End")
@@ -206,8 +228,8 @@ test("flag on: the open-a-pane events open Browser and Sources", async ({ page }
   await open(page)
   await page.evaluate((name) => window.dispatchEvent(new CustomEvent(name)), OPEN_PREVIEW)
   await expect(panel(page)).toHaveAttribute("aria-hidden", "false")
-  await expect(strip(page).getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true")
   await expect(panel(page).locator('[data-vxs-part="panel-body"]')).toHaveAttribute("data-pane", "preview")
+  await expect(panel(page).locator("[data-vxs-browser]")).toBeVisible()
 
   await page.evaluate(
     (input) => window.dispatchEvent(new CustomEvent(input.name, { detail: { sessionID: input.sessionID } })),
@@ -251,4 +273,20 @@ test("flag off: today's tab strip and terminal placement are unchanged", async (
   await expect(handle).not.toHaveAttribute("role")
   await expect(handle).not.toHaveAttribute("data-vxs-part")
   await expect(handle).not.toHaveAttribute("title")
+})
+
+test("flag on: the chat column's handle works by keyboard", async ({ page }) => {
+  await open(page)
+  await page.locator('[data-vxs-tool="changes"]').click()
+  const handle = page.getByRole("separator", { name: "Resize the chat column" })
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(600)
+  await handle.focus()
+  await expect(handle).toHaveAttribute("aria-valuenow", "600")
+  await page.keyboard.press("ArrowLeft")
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(584)
+  await page.keyboard.press("ArrowRight")
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(600)
+  await page.keyboard.press("Home")
+  await expect.poll(() => width(page, "[data-vector-session-conversation]")).toBe(280)
+  await expect(handle).toBeFocused()
 })

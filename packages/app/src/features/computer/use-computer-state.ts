@@ -7,6 +7,7 @@ import { ComputerSendGate } from "./send-gate"
 export type ComputerStateInput = {
   /** The desktop platform, passed only when the desktop owns this engine's Hands runs. */
   desktop?: Computer.ComputerPlatform
+  checkInput?: () => void
   /** The engine's `computer.state` events from every directory of the page's server; returns the unsubscribe. */
   listen: (cb: (event: { sessionID: string; state: unknown }) => void) => () => void
   /**
@@ -25,6 +26,8 @@ export type ComputerStateValue = {
   desktop?: Computer.ComputerPlatform
   /** Windows Resume remains disabled until its current native setup status is verified. */
   resumeReady?: Accessor<boolean>
+  /** Windows: opens the mouse and keyboard check for a paused run. It never resumes it. */
+  checkInput?: () => void
 }
 
 /** Undefined outside a session page. The Tasks button, the Tasks pane and the composer share one subscription. */
@@ -107,7 +110,13 @@ export function createComputerState(input: ComputerStateInput): ComputerStateVal
         },
       )
     read(1)
-    return { state, desktop, resumeReady: () => state()?.backend !== "local-windows" || setup.ready }
+    return {
+      state,
+      desktop,
+      checkInput: input.checkInput,
+      // A helper that cannot recover has no check to offer: Resume is what starts a fresh one.
+      resumeReady: () => state()?.backend !== "local-windows" || state()?.problem === "helper_restart" || setup.ready,
+    }
   }
 
   const silence = input.silenceMs ?? Computer.LIMITS.engineSilenceMs

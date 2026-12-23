@@ -82,8 +82,11 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"] {
   display: grid;
   place-items: center;
   width: 24px;
-  padding: 0;
   color: var(--vxs-icon);
+}
+/* An attribute named twice makes the rule stronger than the recipe's, wherever the packer puts this file. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][data-chip] {
+  padding: 0;
 }
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][aria-expanded="true"] {
   color: var(--vxs-text);
@@ -91,6 +94,27 @@ html[data-shell="signature"] [data-component="vxs-chip"][data-chip="host"][aria-
 
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"] {
   color: var(--vxs-text);
+}
+
+/* Nothing chosen yet: "Choose a project" and "Choose a model" ask in the accent colour. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"][data-chip][data-missing],
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="model"][data-chip][data-missing] {
+  color: var(--vxs-accent-text);
+}
+
+/* A long project name ends in an ellipsis and never pushes the rest of the row out. */
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="project"] [data-slot="label"] {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-shell="signature"] [data-component="vxs-chip"][data-chip="branch"] [data-slot="label"] {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 html[data-shell="signature"] [data-component="vxs-chip"][data-chip="branch"] [data-slot="label"] {
@@ -279,7 +303,7 @@ html[data-shell="signature"] [data-vxs-chips="project-head"] [data-slot="path"] 
 html[data-shell="signature"] [data-vxs="popover"][data-vxs-chips="projects"] {
   display: flex;
   flex-direction: column;
-  max-height: 420px;
+  max-height: min(420px, var(--kb-popper-content-available-height, 420px));
   padding: 6px;
 }
 html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="search"] {
@@ -374,6 +398,96 @@ html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="rule"] {
   height: 1px;
   margin: 6px 4px;
   background: var(--vxs-hairline);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="rule"][data-tight] {
+  margin: 4px 6px;
+}
+
+/* "Start from" inside the picker, while the row has no room for the branch chip: many branches scroll. */
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="starts"] {
+  flex: 0 1 auto;
+  min-height: 60px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="places"] {
+  flex: none;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="group"][data-start] {
+  padding: 4px 10px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"] {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vxs-text-row);
+  font: 400 13px/18px var(--vxs-font-ui);
+  text-align: left;
+  cursor: default;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"][data-mono] {
+  color: var(--vxs-text);
+  font: 400 12px/16px var(--vxs-font-mono);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"]:hover {
+  background: var(--vxs-row-hover);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"]:disabled {
+  opacity: 0.5;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"] [data-slot="name"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="start"] [data-slot="check"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--vxs-accent-text);
+}
+
+/* A long branch list scrolls inside the menu; the folder rows under it stay in view. */
+html[data-shell="signature"] [data-vxs="menu"][data-vxs-chips="branch"] [data-slot="branches"] {
+  max-height: 248px;
+  overflow-y: auto;
+}
+html[data-shell="signature"] [data-vxs-chips="branch"] [data-slot="note"],
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="note"] {
+  margin: 0;
+  padding: 4px 10px 6px;
+  color: var(--vxs-text-3);
+  font: 400 11px/14px var(--vxs-font-ui);
+}
+
+/* No projects yet (Onboarding board): the host's name, the line under it, and the two ways to add one. */
+html[data-shell="signature"] [data-vxs="popover"][data-vxs-chips="projects"][data-empty] {
+  padding: 4px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"][data-empty] [data-slot="group"] {
+  padding: 6px 10px 4px;
+  color: var(--vxs-text-2);
+}
+html[data-shell="signature"] [data-vxs-chips="projects"][data-empty] [data-slot="rule"] {
+  margin: 4px 6px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"][data-empty] [data-slot="action"] [data-slot="glyph"] {
+  width: 16px;
+  height: 16px;
+}
+html[data-shell="signature"] [data-vxs-chips="projects"] [data-slot="none"] {
+  padding: 2px 10px 6px;
+  color: var(--vxs-text-3);
+  font: 400 12px/16px var(--vxs-font-ui);
 }
 
 /* The effort popover: a five-segment track with the level's meaning under it. */

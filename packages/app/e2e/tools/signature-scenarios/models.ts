@@ -1,294 +1,344 @@
-// The model picker's data (U24A): the providers, plans and recent choices the Models board draws, on top of the sidebar
-// and header samples. The board names only some models and draws the rest as grey bars; those get made-up names here, so
-// a state masks their rows. base.ts, header.ts and sidebar.ts stay as they are; this file wraps what they build.
+// Settings-Models (U38A): the providers, model servers and jobs the board draws, over the Account scenario (the plan
+// and its share of the month). Every model is made up and named by its number or its job. The model servers answer
+// from this file: nothing is asked of a real provider, account or model.
+//
+// The board draws most model names as gray bars. With `bars`, a style sheet of this scenario draws the page's names
+// the same way: only the gate asks for it, and the app itself always shows the names.
 
-import type { Page, Route } from "@playwright/test"
-import { OFF_IN_LOCAL } from "@vectordevai/schema/provider-unavailable"
-import type { ZdrStatus } from "@vectordevai/sdk/v2/client"
-import { minutes, NOW, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
-import sidebarScenario from "./sidebar"
+import type { Route } from "@playwright/test"
+import accountScenario from "./account"
+import type { Scenario } from "./base"
 
-export type ModelsOptions = ScenarioOptions & {
-  /** `codium`: signed in on Codium Max. `free`: signed in without a plan. `keys`: signed out, on an API key. */
-  account?: "codium" | "free" | "keys"
-  /** Vector Local is on: only the hosted servers' models are left, and the rest say why they are off. */
+const AUTO = "vector/codium-auto"
+const SAMPLE_KEY = "vector.signature.sample.v1"
+const MODEL_KEY = "vector.global.dat:model"
+const GPU = "http://gpu-box:8000"
+const HERE = "http://localhost:8080"
+
+export type ModelsOptions = {
+  /** Vector Local on: Codium and the two cloud providers are refused. */
   local?: boolean
-  /** Today's free limit is used. */
-  limit?: boolean
-  /** Zero data retention is on, and these models are not Ready under it. */
-  zdr?: ZdrStatus["models"]
-  /** Extra providers in the list, for the specs. */
-  extra?: Record<string, unknown>[]
+  /** Only the models the board's job menu lists are in the picker (that board state shows no provider card). */
+  menu?: boolean
+  bars?: boolean
+  /**
+   * With `local`: also list the models of every refused provider, as the board draws them. The engine does not: it
+   * lists only those of providers in its public catalog. For the gate alone, to compare the drawing.
+   */
+  refusedModels?: boolean
+  /** The model saved for the Vectorscope job (agent.review.model). Default: Codium Auto, as on the board. */
+  reviewer?: string
+  /** VectorScope's own reviews are on, with this model or none. */
+  scope?: { model?: string }
+  /** The page gets `window.failConfig(true)`: from then on the global config cannot be read. */
+  failConfig?: boolean
+  /** The status the Vector Local routes answer an invited guest with. */
+  guest?: boolean
+  /** The model servers' answer to being read: found (default), or not. */
+  probe?: "none"
+  /** The models each server answers a check with. Default: it works. */
+  check?: "works" | "ask" | "error"
+  /** The repository's own .vector/review.json, or a read that fails. Default: there is no file. */
+  review?: Record<string, unknown> | "error"
+  /** A company lock on the jobs' models. */
+  locked?: boolean
 }
+type Options = Parameters<typeof accountScenario>[0] & ModelsOptions
 
-const CODIUM = "vector-plan"
-const NOTIFICATIONS = "vector.global.dat:notification"
-const MODEL = "vector.global.dat:model"
-const SAMPLE = "vector.signature.sample.v1"
-const LAST_LINES =
-  "Findings now carry an evidence state: checked, missing or stale. The review card shows a note for missing and stale evidence. I asked Vectorscope to review the change.\n\nFixed: evidence older than the head commit now reads ‘Evidence may be stale’. Ready for your review: 6 files,"
+/** Each name's bar on the board, and whether the picker shows the model. */
+const codium = [
+  { width: 112, on: true, plan: "vector-10" },
+  { width: 96, on: true, plan: "vector-10" },
+  { width: 128, on: false, plan: "vector-10" },
+  { width: 104, on: true, plan: "vector-10" },
+  { width: 88, on: true, plan: "vector-100" },
+  { width: 120, on: true, plan: "vector-200" },
+].map((item, index) => ({ ...item, id: `codium-${index + 2}`, name: `Codium model ${index + 2}` }))
+const key = [132, 108, 120, 96, 112, 124, 100, 136, 92, 116, 104, 128].map((width, index) => ({
+  width,
+  on: [0, 1, 3, 6].includes(index),
+  id: `key-${index + 1}`,
+  name: `Your API key model ${index + 1}`,
+}))
+const custom = [116, 92, 104].map((width, index) => ({
+  width,
+  on: index < 2,
+  id: `custom-${index + 1}`,
+  name: `Custom provider model ${index + 1}`,
+}))
+/** The three the board's job menu lists, with their bars there. */
+const menuBars: Record<string, number> = { "key-1": 120, "key-2": 96, "key-3": 108 }
 
-type Fields = { context?: number; price?: number; effort?: boolean; released?: string } & Record<string, unknown>
-
-const model = (providerID: string, id: string, name: string, fields: Fields = {}) => {
-  const { context, price, effort, released, ...rest } = fields
-  return {
-    id,
-    name,
-    providerID,
-    limit: { context: context ?? 0 },
-    cost: { input: price ?? 0, output: price ?? 0, cache: { read: 0, write: 0 } },
-    capabilities: { toolcall: true, output: { text: true } },
-    variants: effort ? { low: {}, medium: {}, high: {}, xhigh: {} } : {},
-    ...(released ? { release_date: released } : {}),
-    ...rest,
-  }
-}
-const provider = (id: string, name: string, source: string, models: { id: string }[], rest = {}) => ({
+const provider = (id: string, name: string, source: string, models: { id: string; name: string }[]) => ({
   id,
   name,
   source,
+  // Its own endpoint, as a provider outside the reviewed catalog has.
+  npm: "@ai-sdk/openai-compatible",
   env: [],
   options: {},
-  models: Object.fromEntries(models.map((item) => [item.id, item])),
-  ...rest,
+  models: Object.fromEntries(
+    models.map((model) => [
+      model.id,
+      {
+        limit: { context: 200_000, output: 8_000 },
+        cost: { input: 0, output: 0 },
+        variants: {},
+        ...model,
+        providerID: id,
+      },
+    ]),
+  ),
+})
+const server = (id: string, context: number, toolcall = true) => ({
+  id,
+  name: id,
+  limit: { context, output: 8_000 },
+  capabilities: { toolcall, output: { text: toolcall } },
+})
+const gpu = [server("coder-large", 128_000), server("coder-medium", 64_000), server("embed-small", 8_000, false)]
+/** Its id and its provider's name are not what the card shows, so a search can be tried on each. */
+const here = [{ ...server("coder-small", 32_000), id: "cs-32" }]
+const servers: Record<string, { class: string; models: { id: string }[] }> = {
+  [GPU]: { class: "your-network", models: gpu },
+  [HERE]: { class: "this-computer", models: here },
+}
+
+/** As the engine answers GET /provider (engine handlers/provider.ts). */
+function providers(local: boolean, drawn: boolean) {
+  const cloud = [
+    provider("vector-plan", "Vector Codium", "api", [
+      { id: AUTO, name: "Codium Auto" },
+      ...codium.map((model) => ({
+        id: model.id,
+        name: model.name,
+        ...(model.plan === "vector-200" ? { codium: { locked: { plan: model.plan, name: "Ultra" } } } : {}),
+      })),
+    ]),
+    provider(
+      "your-api-key",
+      "Your API key",
+      "api",
+      key.map(({ id, name }) => ({ id, name })),
+    ),
+    provider(
+      "custom-provider",
+      "Custom provider",
+      "custom",
+      custom.map(({ id, name }) => ({ id, name })),
+    ),
+  ]
+  const hosted = [
+    provider("gpu-box", "Rack models", "config", gpu),
+    provider("this-computer", "Desk models", "config", here),
+  ]
+  // While Vector Local is on, a refused provider keeps only its public catalog entry, which has source "custom"; Codium
+  // and one a person set up are not in that catalog.
+  const listed =
+    !local || drawn
+      ? cloud
+      : cloud.filter((item) => item.id === "your-api-key").map((item) => ({ ...item, source: "custom" }))
+  return {
+    all: [...listed, ...hosted],
+    connected: [...(local ? [] : cloud), ...hosted].map((item) => item.id),
+    default: { "vector-plan": AUTO },
+    unavailable: local
+      ? cloud.map((item) => ({
+          id: item.id,
+          reason: "off-in-local",
+          message: `${item.id}: off in Vector Local. ${WHY}`,
+        }))
+      : [],
+    hosted: [
+      ...gpu.map((model) => ({ providerID: "gpu-box", modelID: model.id, origin: GPU, local: true })),
+      ...here.map((model) => ({ providerID: "this-computer", modelID: model.id, origin: HERE, local: true })),
+    ],
+  }
+}
+
+const WHY = "Its models run on servers outside your company."
+
+const policy = (options: ModelsOptions) => ({
+  enabled: options.local === true,
+  web: "none",
+  lock: options.locked === true,
+  endpoints: [
+    { origin: GPU, from: "user" },
+    { origin: HERE, from: "user" },
+  ],
+  web_domains: { allow: [], deny: [] },
+  allow: [],
+  user_may: [],
+  locked_keys: options.locked ? ["model", "agent"] : [],
+  endpoint_domains: [],
+  warnings: [],
 })
 
-const codium = () => {
-  const item = (id: string, name: string, context: number, listing?: Record<string, unknown>) =>
-    model(CODIUM, id, name, { context, effort: true, ...(listing ? { codium: listing } : {}) })
-  const ultra = { locked: { plan: "vector-200", name: "Ultra" } }
-  const manual = { manualOnly: true }
-  return provider(CODIUM, "Vector Codium", "custom", [
-    model(CODIUM, "vector/codium-auto", "Codium Auto", { effort: true, codium: { auto: {} } }),
-    item("deepseek-v4-1-flash", "DeepSeek V4.1 Flash 1017", 262_144),
-    item("claude-haiku-5-5", "Claude Haiku 5.5", 64_000),
-    item("gpt-6-luna", "GPT-6 Luna", 256_000),
-    item("gpt-6-1-sol-high", "GPT-6.1 Sol High", 128_000),
-    item("kimi-k3-1-pro", "Kimi K3.1 Pro", 128_000),
-    item("gemini-4-argon", "Gemini 4 Argon", 128_000),
-    item("kimi-k3-1-pro-long", "Kimi K3.1 Pro Long", 512_000, manual),
-    item("gemini-4-argon-long", "Gemini 4 Argon Long", 512_000, manual),
-    item("deepseek-v4-1-flash-long", "DeepSeek V4.1 Flash Long", 512_000, manual),
-    item("claude-sonnet-5-5", "Claude Sonnet 5.5", 200_000),
-    item("gpt-6-1-sol-deep", "GPT-6.1 Sol Deep", 128_000),
-    item("kimi-k3-1-pro-fast", "Kimi K3.1 Pro Fast", 128_000, manual),
-    item("gemini-4-argon-fast", "Gemini 4 Argon Fast", 128_000, manual),
-    item("claude-opus-5-5", "Claude Opus 5.5", 200_000, ultra),
-    item("gpt-6-1-sol-deepest", "GPT-6.1 Sol Deepest", 256_000, ultra),
-  ])
+type Messages = Scenario["mock"]["pageMessages"]
+const localSession =
+  (messages: Messages): Messages =>
+  (...args) =>
+    JSON.parse(
+      JSON.stringify(messages(...args))
+        .replaceAll("vector-plan", "gpu-box")
+        .replaceAll(AUTO, "coder-large"),
+    ) as ReturnType<Messages>
+
+const CHECKS = {
+  works: { result: "works" },
+  ask: { result: "ask", message: "coder-large may not fit in the free memory on gpu-box" },
 }
 
-const free = () => {
-  const item = (id: string, name: string, dataPolicy: string, context?: number) =>
-    model("vector", id, name, { context, freeModel: { source: "shared", dataPolicy } })
-  return provider("vector", "Vector", "custom", [
-    item("openrouter/free", "Free Models Router", "may-train"),
-    item("sample/north-coder:free", "North Coder", "may-train", 128_000),
-    item("sample/harbor-code:free", "Harbor Code", "no-training", 256_000),
-    item("sample/juniper-large:free", "Juniper Large", "may-train", 128_000),
-    item("sample/lantern-mini:free", "Lantern Mini", "no-training", 64_000),
-    item("sample/quarry-next:free", "Quarry Next", "no-training", 128_000),
-  ])
-}
-
-const OWN = [
-  ["claude-opus-5-5", "Claude Opus 5.5"],
-  ["claude-haiku-5-5", "Claude Haiku 5.5"],
-  ["claude-opus-5-1", "Claude Opus 5.1"],
-  ["claude-haiku-5-1", "Claude Haiku 5.1"],
-  ["claude-opus-5", "Claude Opus 5"],
-  ["claude-haiku-5", "Claude Haiku 5"],
-  ["claude-opus-4-8", "Claude Opus 4.8"],
-  ["claude-haiku-4-8", "Claude Haiku 4.8"],
-  ["claude-opus-4-5", "Claude Opus 4.5"],
-  ["claude-haiku-4-5", "Claude Haiku 4.5"],
-  ["claude-opus-4-1", "Claude Opus 4.1"],
-]
-const key = () =>
-  provider("anthropic", "Anthropic", "api", [
-    model("anthropic", "claude-sonnet-5-5", "Claude Sonnet 5.5", {
-      context: 200_000,
-      price: 3,
-      effort: true,
-      released: "2026-11-20",
-    }),
-    ...OWN.map(([id, name], index) =>
-      model("anthropic", id!, name!, {
-        context: 200_000,
-        price: 3,
-        effort: true,
-        released: new Date(Date.UTC(2026, 9, 20) - index * 40 * 86_400_000).toISOString().slice(0, 10),
+const bars = () =>
+  [
+    ["vector-plan", codium, "45%"] as const,
+    ["your-api-key", key, "55%"] as const,
+    ["custom-provider", custom, "55%"] as const,
+  ]
+    .flatMap(([id, models, most]) =>
+      models.map((model) => {
+        const name = `[data-part="name"][data-model="${id}/${model.id}"]`
+        const menu = menuBars[model.id]
+        return [
+          `${name}{flex:none;display:block;width:${model.width}px;max-width:${most};height:8px;border-radius:4px;background:rgba(255,255,255,0.08)}`,
+          `${name}>span{opacity:0}`,
+          menu ? `[data-vxs-models-menu] ${name}{width:${menu}px;max-width:none}` : "",
+        ].join("")
       }),
-    ),
-  ])
+    )
+    .join("\n")
 
-const custom = () =>
-  provider("acme-gateway", "Acme gateway", "config", [
-    model("acme-gateway", "acme-large", "acme-large", { context: 128_000 }),
-    model("acme-gateway", "acme-small", "acme-small", { context: 32_000 }),
-    model("acme-gateway", "acme-review", "acme-review", { context: 64_000 }),
-  ])
-
-// Two model servers someone hosts: one on the network, one on this computer.
-const box = () =>
-  provider("gpu-box", "GPU box", "config", [
-    model("gpu-box", "coder-large", "coder-large", { context: 128_000 }),
-    model("gpu-box", "coder-medium", "coder-medium", { context: 64_000 }),
-  ])
-const here = () =>
-  provider("ollama", "Ollama", "config", [model("ollama", "coder-small", "coder-small", { context: 32_000 })])
-const hosted = [
-  { providerID: "gpu-box", modelID: "coder-large", origin: "http://gpu-box:8000", local: false },
-  { providerID: "gpu-box", modelID: "coder-medium", origin: "http://gpu-box:8000", local: false },
-  { providerID: "ollama", modelID: "coder-small", origin: "http://127.0.0.1:11434", local: true },
-]
-
-const off = (id: string, why: string) => ({ id, reason: "off-in-local", message: `${id}: off in Vector Local. ${why}` })
-
-const CURRENT = {
-  codium: { providerID: CODIUM, modelID: "vector/codium-auto" },
-  free: { providerID: "vector", modelID: "openrouter/free" },
-  keys: { providerID: "anthropic", modelID: "claude-sonnet-5-5" },
-  local: { providerID: "gpu-box", modelID: "coder-medium" },
-}
-
-type Item = { info: Record<string, unknown> & { role?: string }; parts: { text?: string }[] }
-
-export default function scenario(options: ModelsOptions = {}): Scenario {
-  const account = options.account ?? "codium"
-  const inner = sidebarScenario({ ...options, header: true })
-  const current = CURRENT[options.local ? "local" : account]
-  const cloud = [...(account === "codium" ? [codium()] : []), ...(account === "keys" ? [] : [free()]), key()]
-  const providers = [...cloud, custom(), box(), here(), ...((options.extra ?? []) as { id: string }[])]
-  const messages = inner.mock.pageMessages
-  const notifications = JSON.parse(inner.storage[NOTIFICATIONS] ?? '{"list":[]}') as { list: unknown[] }
+export default function scenario(options: Options = {}): Scenario {
+  const inner = accountScenario(options)
+  const directory = inner.directory
+  const shown = (id: string, on: boolean) => (options.menu ? id in menuBars : on)
+  const hidden = [
+    ...codium.map((model) => ({ providerID: "vector-plan", modelID: model.id, on: shown(model.id, model.on) })),
+    ...key.map((model) => ({ providerID: "your-api-key", modelID: model.id, on: shown(model.id, model.on) })),
+    ...custom.map((model) => ({ providerID: "custom-provider", modelID: model.id, on: shown(model.id, model.on) })),
+  ]
+    .filter((item) => !item.on)
+    .map(({ providerID, modelID }) => ({ providerID, modelID, visibility: "hide" }))
   return {
     ...inner,
     mock: {
       ...inner.mock,
-      ...(options.zdr ? { capabilities: { zeroDataRetention: true } } : {}),
-      provider: {
-        all: providers,
-        connected: options.local ? ["gpu-box", "ollama"] : providers.map((item) => item.id),
-        default: { [current.providerID]: current.modelID },
-        hosted,
-        ...(options.local
-          ? {
-              unavailable: [
-                off(CODIUM, OFF_IN_LOCAL.vector),
-                off("vector", OFF_IN_LOCAL.vector),
-                off("anthropic", OFF_IN_LOCAL.cloud("https://api.anthropic.com")),
-              ],
-            }
-          : {}),
+      provider: providers(options.local === true, options.refusedModels === true),
+      // With Vector Local on, the open session last ran on a model it allows, or the app would say it chose another.
+      ...(options.local ? { pageMessages: localSession(inner.mock.pageMessages) } : {}),
+      globalConfig: {
+        provider: { "custom-provider": { name: "Custom provider", npm: "@ai-sdk/openai-compatible" } },
+        agent: {
+          review: { model: options.reviewer ?? `vector-plan/${AUTO}` },
+          ...(options.scope?.model ? { vectorscope: { model: options.scope.model } } : {}),
+        },
+        ...(options.scope ? { experimental: { vectorscope: true } } : {}),
       },
-      // The open session runs on the current model.
-      pageMessages: (id, limit, before) => {
-        const page = messages(id, limit, before) as { items: Item[] }
-        if (id !== WARN_ID) return page
-        return {
-          ...page,
-          items: page.items.map((item) => ({
-            ...item,
-            // The board's own last lines, which the picker stands in front of.
-            parts: item.parts.map((part) =>
-              part.text?.startsWith("Findings now carry") ? { ...part, text: LAST_LINES } : part,
-            ),
-            info:
-              item.info.role === "user"
-                ? {
-                    ...item.info,
-                    model: { ...current, ...(account === "free" || options.local ? {} : { variant: "medium" }) },
-                  }
-                : { ...item.info, ...current },
-          })),
-        }
-      },
+      ...(options.review && options.review !== "error"
+        ? {
+            fileContent: (path: string) =>
+              path === ".vector/review.json"
+                ? { type: "text", content: JSON.stringify(options.review) }
+                : { type: "text", content: "" },
+          }
+        : { fileContent: () => ({ type: "text", content: "" }) }),
     },
     storage: {
       ...inner.storage,
-      [MODEL]: JSON.stringify({
-        user: [],
-        recent:
-          account === "codium" && !options.local
-            ? [
-                current,
-                { providerID: CODIUM, modelID: "claude-sonnet-5-5" },
-                { providerID: CODIUM, modelID: "gpt-6-1-sol-high" },
-                { providerID: "gpu-box", modelID: "coder-medium" },
-              ]
-            : [current],
-        variant: { [`${current.providerID}/${current.modelID}`]: "medium" },
+      [MODEL_KEY]: JSON.stringify({
+        ...JSON.parse(inner.storage[MODEL_KEY] ?? "{}"),
+        user: hidden,
+        ...(options.local ? { recent: [{ providerID: "gpu-box", modelID: "coder-large" }], variant: {} } : {}),
       }),
-      // The composer's ring is a Codium subscriber's only.
-      ...(account === "codium" ? {} : { "vector.signature.fake.codium.v1": "" }),
-      // The web build has no account bridge: in development the picker reads who is signed in, and on what plan, here.
-      [SAMPLE]: JSON.stringify(
-        account === "keys"
-          ? { signedOut: true }
-          : { account: { name: "You", ...(account === "codium" ? { plan: "Max", left: 64 } : { plan: "Free" }) } },
-      ),
-      ...(options.limit
-        ? {
-            [NOTIFICATIONS]: JSON.stringify({
-              list: [
-                ...notifications.list,
-                {
-                  type: "error",
-                  directory: inner.directory,
-                  session: WARN_ID,
-                  time: minutes(5),
-                  viewed: true,
-                  error: {
-                    name: "FreeModelsLimitError",
-                    data: { message: "The free limit is used.", reason: "user_daily", resetAt: NOW + 14 * 3_600_000 },
-                  },
-                },
-              ],
-            }),
-          }
-        : {}),
     },
-    setup: async (page: Page, baseURL: string) => {
+    setup: async (page, baseURL) => {
       await inner.setup?.(page, baseURL)
-      const data = (route: Route) =>
-        route.request().method() === "GET" && ["fetch", "xhr"].includes(route.request().resourceType())
-      // The gateway and the two servers are the person's own entries in vector.json.
-      await page.route(/\/(?:global\/)?config(?:\?|$)/, (route) => {
-        if (!data(route)) return route.fallback()
-        return route.fulfill({
-          status: 200,
+      const answer = (route: Route, body: unknown, status = 200) =>
+        route.fulfill({
+          status,
           contentType: "application/json",
           headers: { "access-control-allow-origin": "*" },
-          body: JSON.stringify({
-            provider: { "acme-gateway": { name: "Acme gateway", npm: "@ai-sdk/openai-compatible", models: {} } },
-          }),
+          body: JSON.stringify(body),
+        })
+      const asked = (route: Route) =>
+        ["GET", "POST"].includes(route.request().method()) && ["fetch", "xhr"].includes(route.request().resourceType())
+      await page.route(/\/local(?:\?|$)/, (route) =>
+        options.guest && asked(route)
+          ? answer(route, { message: "Not allowed." }, 403)
+          : asked(route)
+            ? answer(route, {
+                policy: policy(options),
+                locked: options.locked ? ["model", "agent"] : [],
+                log: { directory: `${directory}/log`, retain_days: 14 },
+                agent: false,
+                sources: [],
+              })
+            : route.fallback(),
+      )
+      await page.route(/\/local\/probe(?:\?|$)/, (route) => {
+        if (!asked(route)) return route.fallback()
+        const url = (route.request().postDataJSON() as { url: string }).url
+        const found = options.probe === "none" ? undefined : servers[url]
+        if (!found) return answer(route, { server: null, message: "No model server answered." })
+        return answer(route, {
+          server: {
+            kind: "openai-compatible",
+            name: new URL(url).hostname,
+            origin: url,
+            baseURL: `${url}/v1`,
+            class: found.class,
+            encrypted: false,
+            models: found.models.map((model) => ({ id: model.id })),
+            pin: { kind: "openai-compatible" },
+          },
         })
       })
-      if (!options.zdr) return
-      const status: ZdrStatus = {
-        enabled: true,
-        web: false,
-        attested: [],
-        forced: false,
-        locked: false,
-        held: [],
-        problems: [],
-        unreadable: [],
-        legacy: [],
-        review: { privacy: "standard", attested: [] },
-        models: options.zdr,
+      await page.route(/\/local\/check(?:\?|$)/, (route) => {
+        if (!asked(route)) return route.fallback()
+        const body = route.request().postDataJSON() as { model: string; confirmed?: boolean }
+        if (options.check === "error") return answer(route, { message: "The server did not answer." }, 500)
+        return answer(route, {
+          enabled: options.local === true,
+          result: "pass",
+          rows: [],
+          model: {
+            model: body.model,
+            requests: 2,
+            checked_at: 0,
+            ...CHECKS[options.check === "ask" && !body.confirmed ? "ask" : "works"],
+          },
+        })
+      })
+      if (options.review === "error")
+        await page.route(/\/file\/content(?:\?|$)/, (route) =>
+          asked(route) ? answer(route, { message: "The file could not be read." }, 500) : route.fallback(),
+        )
+      if (options.failConfig) {
+        const state = { failing: false }
+        await page.route(/\/global\/config(?:\?|$)/, (route) =>
+          state.failing && route.request().method() === "GET" && asked(route)
+            ? answer(route, { message: "The config could not be read." }, 500)
+            : route.fallback(),
+        )
+        await page.exposeFunction("failConfig", (failing: boolean) => (state.failing = failing))
       }
-      await page.route(/\/zdr(?:\?|$)/, (route) => {
-        if (!data(route)) return route.fallback()
-        return route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          headers: { "access-control-allow-origin": "*" },
-          body: JSON.stringify(status),
+      if (!options.bars) return
+      await page.addInitScript((css) => {
+        document.addEventListener("DOMContentLoaded", () => {
+          document.head.append(Object.assign(document.createElement("style"), { textContent: css }))
         })
-      })
+      }, bars())
     },
+  }
+}
+
+/** The cheapest plan of each Codium model, which only the boards' sample knows. */
+export function modelsSample(storage: Record<string, string>) {
+  return {
+    ...storage,
+    [SAMPLE_KEY]: JSON.stringify({
+      ...JSON.parse(storage[SAMPLE_KEY] ?? "{}"),
+      codiumPlans: Object.fromEntries(codium.map((model) => [model.id, model.plan])),
+    }),
   }
 }

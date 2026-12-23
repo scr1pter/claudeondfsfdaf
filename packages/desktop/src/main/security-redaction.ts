@@ -33,6 +33,12 @@ export function redactText(input: string) {
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]")
 }
 
+/**
+ * A page's address for the log: where it is, without the query and the part after `#`. A live view's link carries its
+ * single-use token there, and `redactText` leaves that part as it is.
+ */
+export const loggedAddress = (address: string) => address.replace(/[?#][^]*$/, "")
+
 export function redactValue(value: unknown, seen = new WeakSet<object>()): unknown {
   if (typeof value === "string") return redactText(value)
   if (value instanceof Error) {

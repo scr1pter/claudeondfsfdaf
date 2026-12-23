@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { Schema } from "effect"
 import { Computer } from "@vectordevai/schema/computer"
 import { manualClock } from "../../test/computer/fake-helper"
+import { HELPER_FEATURES } from "../../test/computer/helper-features"
 import type { ComputerBridgeKey } from "./computer-bridge"
 import { defaultPolicy } from "./computer-policy"
 import { createComputerSession, type SessionBackend, type SessionScope } from "./computer-session"
@@ -50,6 +51,7 @@ function fixture(
     policy?: Partial<Computer.ComputerPolicy>
     kind?: "local-macos" | "local-windows"
     permissions?: Computer.PermissionsStatus
+    missing?: readonly Computer.HelperFeature[]
   } = {},
 ) {
   const time = manualClock(1000)
@@ -69,6 +71,8 @@ function fixture(
     autoDetect: true,
     helperLatched: false,
     refreshing: false,
+    replaces: false,
+    breakHelper: undefined as (() => void) | undefined,
     displays: [] as Promise<void>[],
     helloWait: undefined as Promise<void> | undefined,
     beginWait: undefined as Promise<void> | undefined,
@@ -105,7 +109,11 @@ function fixture(
           arch: "arm64",
           os: "virtual test OS",
         },
-        features: Object.fromEntries(Computer.HelperFeature.literals.map((feature) => [feature, true])),
+        features: Object.fromEntries(
+          HELPER_FEATURES[options.kind === "local-windows" ? "windows" : "macos"]
+            .filter((feature) => !options.missing?.includes(feature))
+            .map((feature) => [feature, true]),
+        ),
         permissions: options.permissions ?? { screen: "granted", accessibility: "granted" },
         limits: { maxFrameBytes: Computer.LIMITS.helperFrameBytes },
         responsible: true,
@@ -212,9 +220,16 @@ function fixture(
       setRunActive(active) {
         record("helper-active", active)
       },
+      onBroken(callback) {
+        state.breakHelper = callback
+        return () => {}
+      },
       async resume() {
         record("helper-resume")
         state.helperLatched = false
+        // The real supervisor retires the old process first, and says so while the call is still running.
+        if (state.replaces) session.helperEvent({ event: "exit" })
+        state.replaces = false
       },
     },
     async exclusions() {
@@ -392,10 +407,104 @@ describe("the visible helper-session barrier", () => {
     const fake = fixture()
     fake.state.autoDetect = false
     const scope = await fake.acquire()
-    const result = await fake.session.beforeStep(scope).catch((error) => error)
-    expect(result).toMatchObject({ code: "paused" })
+    const step = fake.session.beforeStep(scope).catch((error) => error)
+    await flush()
+    fake.time.advance(1_499)
+    await flush()
+    expect(fake.session.state().phase).toBe("working")
+    fake.time.advance(1)
+    expect(await step).toMatchObject({ code: "paused" })
     expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+    expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
   })
+
+  const foreground = {
+    start: async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      fake.state.autoDetect = false
+      return { fake, scope, step: fake.session.beforeStep(scope) as Promise<unknown> }
+    },
+    Resume: async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      await fake.session.pause("button")
+      fake.state.autoDetect = false
+      return { fake, scope, step: fake.session.resume() as Promise<unknown> }
+    },
+    "a hand-over from the background": async () => {
+      const fake = fixture({ prefs: { mode: "background" } })
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      fake.state.autoDetect = false
+      fake.prefs.mode = "foreground"
+      return { fake, scope, step: fake.session.setMode("foreground") as Promise<unknown> }
+    },
+  }
+  for (const [name, begin] of Object.entries(foreground)) {
+    test(`${name} waits for the first detection answer and then goes on`, async () => {
+      const { fake, step } = await begin()
+      const before = fake.state.updates.length
+      const settled = step.then(
+        () => "done",
+        (error) => error,
+      )
+      await flush()
+      fake.time.advance(480)
+      await flush()
+      expect(fake.session.state().phase).toBe("working")
+      expect(fake.state.updates.slice(before).some((value) => value.paused === false)).toBe(false)
+      fake.session.helperEvent({ event: "input_detection", alive: true })
+      expect(await settled).toBe("done")
+      expect(fake.state.native).toMatchObject({ mode: "foreground", paused: false })
+    })
+
+    test(`${name} pauses at once when detection answers that it is not alive`, async () => {
+      const { fake, step } = await begin()
+      const before = fake.state.updates.length
+      const settled = step.catch((error) => error)
+      await flush()
+      fake.session.helperEvent({ event: "input_detection", alive: false, reason: "probe_missing" })
+      expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+      expect(await settled).toMatchObject({ code: "paused" })
+      // A late "alive" cannot revive a paused step: only Resume begins again.
+      fake.session.helperEvent({ event: "input_detection", alive: true })
+      await flush()
+      expect(fake.session.state().phase).toBe("paused")
+      expect(fake.state.updates.slice(before).some((value) => value.paused === false)).toBe(false)
+    })
+  }
+
+  const interruptions = {
+    Stop: [(fake: ReturnType<typeof fixture>) => void fake.session.stop(), "stopped"],
+    Esc: [(fake: ReturnType<typeof fixture>) => fake.session.helperEvent({ event: "stop", by: "esc" }), "stopped"],
+    takeover: [(fake: ReturnType<typeof fixture>) => void fake.session.pause("mouse"), "paused"],
+    lock: [(fake: ReturnType<typeof fixture>) => fake.session.powerEvent("lock-screen"), "paused"],
+    "a revoked app": [(fake: ReturnType<typeof fixture>) => void fake.session.updateGrants().catch(() => {}), "paused"],
+    "an ended session": [(fake: ReturnType<typeof fixture>) => fake.session.disconnect(), "stopped"],
+  } as const
+  for (const [name, [interrupt, code]] of Object.entries(interruptions))
+    test(`${name} ends the wait for detection at once, without input`, async () => {
+      const { fake, step } = await foreground.start()
+      const settled = step.catch((error) => error)
+      await flush()
+      expect(fake.state.begins).toHaveLength(1)
+      const at = fake.time.now()
+      interrupt(fake)
+      expect(await settled).toMatchObject({ code })
+      expect(fake.time.now()).toBe(at)
+      expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
+    })
+
+  for (const missing of ["userInput.detect", "stop.esc"] as const)
+    test(`a Mac helper that does not declare ${missing} never gets foreground input`, async () => {
+      const fake = fixture({ missing: [missing] })
+      const scope = await fake.acquire()
+      expect(await fake.session.beforeStep(scope).catch((error) => error)).toMatchObject({ code: "paused" })
+      expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "detection" })
+      expect(fake.state.updates.some((value) => value.paused === false)).toBe(false)
+    })
 
   test("grant, mode and phase changes refresh the helper's allowed apps and Esc rule", async () => {
     const fake = fixture()
@@ -624,6 +733,64 @@ describe("lease lifetime and queue isolation", () => {
     expect(fake.session.state().queue).toEqual([])
   })
 
+  test("a run that ends without its Stop shortcut keeps the reason until the ended state is cleared", async () => {
+    const fake = fixture()
+    await fake.acquire()
+    await fake.session.stop("stopped", "stop_shortcut")
+    expect(fake.session.state()).toMatchObject({ phase: "stopped", problem: "stop_shortcut" })
+    expect(fake.session.state().holder).toBeUndefined()
+    fake.time.advance(2000)
+    fake.time.advance(Computer.LIMITS.overlayFadeMs)
+    expect(fake.session.state().problem).toBeUndefined()
+    await fake.acquire()
+    await fake.session.stop()
+    expect(fake.session.state().problem).toBeUndefined()
+  })
+
+  for (const event of ["lock-screen", "suspend"] as const)
+    test(`a second ${event} while Resume is still under way keeps the run paused`, async () => {
+      const fake = fixture()
+      const scope = await fake.acquire()
+      await fake.session.beforeStep(scope)
+      fake.session.powerEvent(event)
+      await flush()
+      fake.session.powerEvent(event === "suspend" ? "resume" : "unlock-screen")
+      const ending = deferred()
+      fake.state.endWait = ending.promise
+      const resuming = fake.session.resume().catch((error) => error)
+      await flush()
+      fake.session.powerEvent(event)
+      await flush()
+      ending.resolve()
+      expect(await resuming).toMatchObject({ code: "stopped" })
+      expect(fake.session.state().phase).toBe("paused")
+      fake.session.powerEvent(event === "suspend" ? "resume" : "unlock-screen")
+      await expect(fake.session.beforeStep(scope)).rejects.toMatchObject({ code: "paused" })
+    })
+
+  test("pressing Take over again while Resume is still under way keeps the run paused", async () => {
+    const fake = fixture()
+    await fake.session.beforeStep(await fake.acquire())
+    await fake.session.pause("button")
+    const ending = deferred()
+    fake.state.endWait = ending.promise
+    const resuming = fake.session.resume().catch((error) => error)
+    await flush()
+    void fake.session.pause("button")
+    ending.resolve()
+    expect(await resuming).toMatchObject({ code: "stopped" })
+    expect(fake.session.state().phase).toBe("paused")
+  })
+
+  test("a run that ends at once never publishes itself as still holding the computer", async () => {
+    const fake = fixture()
+    await fake.acquire()
+    const seen: (string | undefined)[] = []
+    fake.session.subscribe((state) => seen.push(state.holder?.sessionID))
+    await fake.session.stop("stopped", "stop_shortcut")
+    expect(seen.every((holder) => holder === undefined)).toBe(true)
+  })
+
   test("stop-session fails one queued call while another waits and the holder keeps working", async () => {
     const fake = fixture()
     const scope = await fake.acquire()
@@ -820,6 +987,76 @@ describe("pause, physical presence and power", () => {
     expect(fake.state.visible).toBe(true)
     await expect(fake.session.beforeStep(scope)).rejects.toMatchObject({ code: "paused" })
     expect(fake.kinds()).not.toContain("helper-resume")
+  })
+
+  test("a helper that cannot recover pauses at once, and only Resume starts a fresh one", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    const first = fake.session.nativePhase(scope)
+    fake.state.replaces = true
+    fake.state.breakHelper!()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "helper", problem: "helper_restart" })
+    await flush()
+    expect(await fake.session.beforeStep(scope).catch((error) => error)).toMatchObject({ code: "paused" })
+    expect(fake.kinds()).not.toContain("helper-resume")
+    expect(fake.state.begins).toHaveLength(1)
+    const ends = fake.kinds().filter((kind) => kind === "end").length
+    await fake.session.resume()
+    expect(fake.session.state().phase).toBe("working")
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.session.state().holder?.sessionID).toBe(scope.rootSessionID)
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
+    // The old process's session is gone with it; a new one begins, with a phase no earlier frame belongs to.
+    expect(fake.kinds().filter((kind) => kind === "end")).toHaveLength(ends)
+    expect(fake.state.begins).toHaveLength(2)
+    expect(fake.session.nativePhase(scope).phaseRevision).toBeGreaterThan(first.phaseRevision)
+  })
+
+  test("a broken helper found while already paused still needs a fresh one, also for the next task", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    await fake.session.pause("button")
+    fake.state.breakHelper!()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    await fake.session.stop()
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.kinds()).not.toContain("helper-resume")
+    fake.state.replaces = true
+    await fake.acquire(NEXT)
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
+  })
+
+  test("a helper that breaks while Resume is under way keeps the task paused and says why", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    await fake.session.pause("button")
+    await flush()
+    const ending = Promise.withResolvers<void>()
+    fake.state.endWait = ending.promise
+    const resumed = fake.session.resume().catch((error) => error)
+    await flush()
+    fake.state.breakHelper!()
+    ending.resolve()
+    expect(await resumed).toBeInstanceOf(Error)
+    expect(fake.session.state()).toMatchObject({ phase: "paused", problem: "helper_restart" })
+    expect(fake.state.begins).toHaveLength(1)
+  })
+
+  test("recover replaces the broken helper and stays paused", async () => {
+    const fake = fixture()
+    const scope = await fake.acquire()
+    await fake.session.beforeStep(scope)
+    fake.state.replaces = true
+    fake.state.breakHelper!()
+    await fake.session.recover()
+    expect(fake.session.state()).toMatchObject({ phase: "paused", pause: "helper" })
+    expect(fake.session.state().problem).toBeUndefined()
+    expect(fake.state.begins).toHaveLength(1)
+    await fake.session.recover()
+    expect(fake.kinds().filter((kind) => kind === "helper-resume")).toHaveLength(1)
   })
 
   test("lost detection and secure input pause foreground input immediately", async () => {

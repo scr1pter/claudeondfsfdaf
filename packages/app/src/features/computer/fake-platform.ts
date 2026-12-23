@@ -50,8 +50,14 @@ export interface FakeComputer extends Computer.ComputerPlatform {
   emit(state: Computer.ComputerState): void
   /** Synthetic native status only; browser mouse/keyboard events never establish hardware calibration. */
   emitInputSetup(status: Computer.InputSetupStatus): void
+  /** What desktop main would say from now on, such as a helper that starts after all. */
+  setStatus(status: Partial<Status>): void
+  /** Asks Vector's own window for a fix, as the banner's button or a notification does through desktop main. */
+  requestSetup(request: Computer.SetupRequest): void
   /** A detached snapshot; callers cannot edit the recorded calls. Read methods are not logged. */
   readonly calls: readonly FakeComputerCall[]
+  /** Every look the app asked the overlays to take. Not a call: it changes nothing a person can do. */
+  readonly looks: readonly Computer.Appearance[]
   /** Answers the apps() calls held by `holdApps`; later calls answer at once. */
   releaseApps(): void
   /**
@@ -65,6 +71,7 @@ export interface FakeComputer extends Computer.ComputerPlatform {
 export function createFakeComputer(script: FakeComputerScript = {}): FakeComputer {
   const seed = structuredClone(script)
   const supported = seed.supported ?? true
+  const looks: Computer.Appearance[] = []
   const windows = seed.state?.backend === "local-windows"
   const settings: Computer.ResolvedComputerSettings = {
     prefs: {
@@ -154,6 +161,7 @@ export function createFakeComputer(script: FakeComputerScript = {}): FakeCompute
     ...(!supported ? { available: false, reason: "unsupported_os" as const } : {}),
   }
   const listeners = new Set<(state: Computer.ComputerState) => void>()
+  const requests = new Set<(request: Computer.SetupRequest) => void>()
   const log: FakeComputerCall[] = []
   const sequences = {
     permissions: sequence(seed.permissions),
@@ -198,6 +206,14 @@ export function createFakeComputer(script: FakeComputerScript = {}): FakeCompute
       current.state = snapshot
       // Snapshot the subscriber set as well: subscriptions added by a callback start with the next event.
       for (const listener of [...listeners]) listener(structuredClone(snapshot))
+    },
+    onSetupRequest: (listener) => {
+      requests.add(listener)
+      return () => void requests.delete(listener)
+    },
+    setStatus: (next) => void Object.assign(status, next),
+    requestSetup: (request) => {
+      for (const listener of [...requests]) listener(request)
     },
     emitInputSetup: (setup) => {
       updateInputSetup(setup)
@@ -296,6 +312,8 @@ export function createFakeComputer(script: FakeComputerScript = {}): FakeCompute
       current.removed = 0
       return { removed }
     },
+    looks,
+    appearance: async (skin) => void looks.push(skin),
   }
 }
 

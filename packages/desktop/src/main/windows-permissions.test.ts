@@ -11,6 +11,7 @@ const session = {
   setPermissionCheckHandler: (fn: typeof handlers.check) => (handlers.check = fn),
   webRequest: { onHeadersReceived() {} },
 }
+const schemes: { scheme: string; privileges: object }[] = []
 const windows: FakeWindow[] = []
 class FakeWindow {
   static getAllWindows = () => windows.filter((win) => !win.destroyed)
@@ -26,10 +27,11 @@ class FakeWindow {
     setZoomFactor() {},
     getZoomFactor: () => 1,
     send() {},
+    loadURL: async () => {},
     isDestroyed: () => this.destroyed,
     getURL: () => "oc://renderer/index.html",
   }
-  constructor() {
+  constructor(readonly options: { titleBarOverlay?: unknown } = {}) {
     windows.push(this)
   }
   on(event: string, fn: () => void) {
@@ -48,7 +50,13 @@ class FakeWindow {
   loadURL() {
     return Promise.resolve()
   }
-  setTitleBarOverlay() {}
+  // As Electron on Windows, where a window made without an overlay has none to set.
+  overlays = 0
+  setTitleBarOverlay() {
+    if (!this.options.titleBarOverlay) throw new Error("Titlebar overlay is not enabled")
+    this.overlays++
+  }
+  show() {}
 }
 mock.module("electron", () => ({
   app: { getPath: () => "/nonexistent", isPackaged: false, isReady: () => true, emit() {} },
@@ -57,7 +65,10 @@ mock.module("electron", () => ({
   net: {},
   nativeImage: {},
   nativeTheme: { shouldUseDarkColors: false },
-  protocol: { registerSchemesAsPrivileged() {}, isProtocolHandled: () => true },
+  protocol: {
+    registerSchemesAsPrivileged: (list: typeof schemes) => schemes.push(...list),
+    isProtocolHandled: () => true,
+  },
 }))
 mock.module("electron-window-state", () => ({ default: () => ({ x: 0, y: 0, width: 1, height: 1, manage() {} }) }))
 mock.module("./logging", () => ({ exportDebugLogs() {}, write() {} }))
@@ -69,7 +80,7 @@ mock.module("./store", () => ({
   }),
   removeStoreFile() {},
 }))
-const { createMainWindow } = await import("./windows")
+const { createBrowserWindow, createMainWindow, setPinchZoomEnabled, updateTitlebar } = await import("./windows")
 afterAll(() => mock.restore())
 
 const url = "oc://renderer/index.html"
@@ -113,4 +124,30 @@ test("a webContents that is not a main window gets no renderer permission", asyn
   expect(await microphone(main)).toBe(true)
   expect(await microphone(other)).toBe(false)
   expect(allowed(other, "notifications")).toBe(false)
+})
+
+test("registers the app's scheme, and the artifact picture's own without a secure context", () => {
+  expect(schemes).toEqual([
+    { scheme: "oc", privileges: { secure: true, standard: true, supportFetchAPI: true } },
+    { scheme: "vector-artifact", privileges: { standard: true, corsEnabled: true } },
+  ])
+})
+
+test("on Windows, zoom changes the overlay of a window that has one, and leaves the browser's own window alone", () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" })
+  try {
+    const main = createMainWindow("overlay") as unknown as FakeWindow
+    const browser = createBrowserWindow("/server/bG9jYWw/session/ses_1") as unknown as FakeWindow
+    expect(() => updateTitlebar(browser as never)).not.toThrow()
+    expect(() => setPinchZoomEnabled(false)).not.toThrow()
+    expect(browser.overlays).toBe(0)
+    const before = main.overlays
+    updateTitlebar(main as never)
+    expect(main.overlays).toBe(before + 1)
+    browser.close()
+    main.close()
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+  }
 })
