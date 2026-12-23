@@ -15,6 +15,13 @@ import { SidebarMoreMenu } from "../menus/more-menu"
 export function SidebarVerbs() {
   const ctx = useFrameContext()
   const onPlace = (id: string) => parsePlacePath(ctx.pathname())?.id === id
+  const automationsTip = () => {
+    const time = sidebarFacts().automationsNext
+    if (time) return ctx.t("vxs.sidebar.verb.automations.tip", { time })
+    return ctx.t(
+      sidebarFacts().automationsPaused ? "vxs.sidebar.verb.automations.pausedTip" : "vxs.sidebar.verb.automations",
+    )
+  }
   const open = () => sidebarFacts().vectorscopeOpen ?? 0
 
   return (
@@ -37,12 +44,11 @@ export function SidebarVerbs() {
       </VxsRow>
       <VxsRow
         glyph={<AutomationsGlyph />}
-        title={
-          sidebarFacts().automationsNext
-            ? ctx.t("vxs.sidebar.verb.automations.tip", { time: sidebarFacts().automationsNext ?? "" })
-            : ctx.t("vxs.sidebar.verb.automations")
+        title={automationsTip()}
+        meta={
+          sidebarFacts().automationsNext ??
+          (sidebarFacts().automationsPaused ? ctx.t("vxs.sidebar.verb.automations.paused") : undefined)
         }
-        meta={sidebarFacts().automationsNext}
         selected={onPlace("automations")}
         onClick={() => openDoor("automations")}
       >
