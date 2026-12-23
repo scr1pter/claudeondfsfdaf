@@ -11,12 +11,16 @@
 @import "./session/panel-host.css";
 @import "./composer/docks.css";
 @import "./screens/cloud-computer/cloud.css";
+@import "./screens/automations/automations.css";
+@import "./screens/session-tools/editor.css";
+@import "./screens/session-tools/terminal.css";
 @import "./settings/settings.css";
 @import "./screens/browser/browser.css";
 @import "./screens/codium/codium.css";
 @import "./screens/browser/run.css";
 @import "./screens/tasks/tasks.css";
 @import "./screens/commands/hands-setup.css";
+@import "./screens/palette/palette.css";
 @import "./settings/pages/u37.css";
 @import "../features/research/signature.css";
 @import "./session/new-session.css";

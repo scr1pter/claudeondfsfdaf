@@ -482,8 +482,7 @@ function ClassicHostedBar(props: { computer: HostedComputer }) {
 // ── "Run on my cloud computer" ─────────────────────────────────────────────────────────────────────────────────────
 
 /** The composer's button: shown only when the cloud computer is listed and in the plan. */
-export function HostedRunButton(props: { computer: HostedComputer; prompt: () => string; class?: string }) {
-  const dialog = useDialog()
+export function HostedRunButton(props: { computer: HostedComputer; onRun(): void; class?: string }) {
   return (
     <Show when={props.computer.shown()}>
       <button
@@ -492,9 +491,7 @@ export function HostedRunButton(props: { computer: HostedComputer; prompt: () =>
         class={`hosted-run-button ${props.class ?? ""}`}
         title={COMPOSER_ACTION}
         aria-label={COMPOSER_ACTION}
-        onClick={() =>
-          dialog.show(() => <DialogRunOnCloudComputer computer={props.computer} prompt={props.prompt()} />)
-        }
+        onClick={() => props.onRun()}
       >
         <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true">
           <path
@@ -528,6 +525,8 @@ export function useHostedStart(
     toast?: typeof showToast
     /** How a delivery time reads in that toast. */
     time?: (at: number) => string
+    /** Asked at Start: true, once the person has been told, when nothing may be sent. */
+    shut?: () => boolean
     /** The job started or is queued. `cut` when the prompt was longer than a job can hold, so its end was not sent. */
     onStarted?: (cut: boolean) => void
     close: () => void
@@ -574,6 +573,7 @@ export function useHostedStart(
     setUnsure(false)
     const text = prompt().trim()
     if (!text) return setProblem("Say what the computer should do.")
+    if (input.shut?.()) return
     setBusy(true)
     const chat = computer.sessionID()
     try {
@@ -656,7 +656,8 @@ export function useHostedStart(
 export function DialogRunOnCloudComputer(props: {
   computer: HostedComputer
   prompt: string
-  /** See `useHostedStart`. */
+  /** Both: see `useHostedStart`. */
+  shut?: () => boolean
   onStarted?: (cut: boolean) => void
 }) {
   const dialog = useDialog()
@@ -664,6 +665,7 @@ export function DialogRunOnCloudComputer(props: {
   const job = useHostedStart(props.computer, {
     prompt: props.prompt,
     mode: "now",
+    shut: () => props.shut?.() ?? false,
     onStarted: (cut) => props.onStarted?.(cut),
     close: () => dialog.close(),
   })
@@ -677,6 +679,7 @@ export function DialogRunOnCloudComputer(props: {
         prompt: job.prompt(),
         size: job.size(),
         minutes: job.minutes(),
+        shut: props.shut,
         onStarted: props.onStarted,
       },
       () => job.setMode("morning"),

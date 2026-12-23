@@ -35,7 +35,8 @@ struct Request {
   size_t encoded_bytes = 0;
 };
 struct Reply { JsonObject fields; std::vector<uint8_t> image; };
-struct Failure { std::wstring code; std::wstring message; };
+// reason optionally tells the desktop app more than the closed code does. It holds fixed words only.
+struct Failure { std::wstring code; std::wstring message; std::wstring reason; };
 
 class ProtocolError final : public std::exception {
  public:
@@ -51,7 +52,7 @@ std::optional<int64_t> signed_integer(const IJsonValue& value);
 bool strict_utf8(std::span<const uint8_t> bytes) noexcept;
 Request parse_request(std::span<const uint8_t> body);
 JsonObject response_success(uint64_t id, const JsonObject& fields = JsonObject{});
-JsonObject response_failure(uint64_t id, std::wstring_view code, std::wstring_view message);
+JsonObject response_failure(uint64_t id, std::wstring_view code, std::wstring_view message, std::wstring_view reason = {});
 JsonObject event_document(std::wstring_view name, const JsonObject& fields = JsonObject{});
 std::vector<uint8_t> encode_json(const IJsonValue& value);
 size_t encoded_size(const JsonObject& document);

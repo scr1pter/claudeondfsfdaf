@@ -8,6 +8,7 @@ import {
   parseSubagentLimit,
   parseSubagentLimits,
   readSubagentLimits,
+  subagentLimitPatch,
   subagentLimitsChanged,
   subagentLimitsPatch,
   subagentLimitsResetPatch,
@@ -46,6 +47,12 @@ describe("subagent limits", () => {
     expect(Object.keys(patch)).toEqual(["budget"])
     expect(Object.keys(patch.budget!)).toEqual(["subagents"])
     expect(Object.keys(patch.budget!.subagents!).sort()).toEqual(["per_request", "running", "usd"])
+  })
+
+  test("one limit's patch leaves the other two out", () => {
+    expect(subagentLimitPatch("running", 3)).toEqual({ budget: { subagents: { running: 3 } } })
+    expect(subagentLimitPatch("perRequest", 40)).toEqual({ budget: { subagents: { per_request: 40 } } })
+    expect(subagentLimitPatch("usd", 12.5)).toEqual({ budget: { subagents: { usd: 12.5 } } })
   })
 
   test("ranges: running 1 to 16 and per request 1 to 1000, whole numbers; USD above 0", () => {

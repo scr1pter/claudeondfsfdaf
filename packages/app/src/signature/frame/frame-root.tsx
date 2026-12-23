@@ -10,6 +10,7 @@ import { useSettings } from "@/context/settings"
 import { commands } from "../registry/load.glob"
 import { SignatureSidebar } from "../sidebar/sidebar"
 import { SignatureFeeds } from "./feeds"
+import { SessionTabs } from "./session-tabs"
 import { useFrameContext } from "./frame-context"
 import { HiddenSidebarChrome } from "./hidden-chrome"
 import { overrideKeymap } from "./override-keys"
@@ -66,6 +67,7 @@ export function SignatureFrame() {
       <HiddenSidebarChrome />
       <SignatureOverlays />
       <SignatureFeeds />
+      <SessionTabs />
       <VxsToastRegion label={language.t("vxs.frame.toasts")} />
     </>
   )
