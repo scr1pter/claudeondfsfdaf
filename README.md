@@ -4,9 +4,9 @@ Pictures of every state of the 30 design boards: 351 states, each a PNG of the w
 
 Some Chat session states draw the composer below the window on the board itself; here it is kept docked at the foot, which is the layout to build (commands with `--dock`).
 
-Who builds which unit: [OWNERS.md](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/OWNERS.md) (it wins if another file disagrees).
+[The plan](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/PLAN.md) says who builds what, and when.
 
-Build plan: [plan.md](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/plan.md). Owner rulings and per-board notes: [board-index.md](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/maps/board-index.md). The superseded boards Main and Sidebar are not exported.
+Owner rulings and per-board notes: [board-index.md](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/maps/board-index.md). The superseded boards Main and Sidebar are not exported.
 
 To get the pictures: `git clone --single-branch --branch redesign-boards https://github.com/scr1pter/claudeondfsfdaf.git vector-boards`
 

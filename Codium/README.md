@@ -1,6 +1,6 @@
 # Codium: Codium: limits, Done by Morning and the cloud computer
 
-[All boards](../README.md) | [Board source](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/canvas/Codium.dc.html) | [Build plan](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/plan.md) | [Board index](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/maps/board-index.md)
+[All boards](../README.md) | [Board source](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/canvas/Codium.dc.html) | [The plan](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/PLAN.md) | [Board index](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/maps/board-index.md)
 
 **Built by:** U32, U49 (watch and control)
 

@@ -1,6 +1,6 @@
 # Oncall: On-call: @vector requests from GitHub, Slack, Linear and Jira
 
-[All boards](../README.md) | [Board source](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/canvas/Oncall.dc.html) | [Build plan](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/plan.md) | [Board index](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/maps/board-index.md)
+[All boards](../README.md) | [Board source](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/canvas/Oncall.dc.html) | [The plan](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/PLAN.md) | [Board index](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/maps/board-index.md)
 
 **Built by:** U47
 

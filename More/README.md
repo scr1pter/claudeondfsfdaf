@@ -1,6 +1,6 @@
 # More: More menu, Getting started, Deploy and the sidebar's menus
 
-[All boards](../README.md) | [Board source](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/canvas/More.dc.html) | [Build plan](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/plan.md) | [Board index](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/maps/board-index.md)
+[All boards](../README.md) | [Board source](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/canvas/More.dc.html) | [The plan](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/PLAN.md) | [Board index](https://github.com/scr1pter/claudeondfsfdaf/blob/redesign/docs/vector/design/signature/build/maps/board-index.md)
 
 **Built by:** U08, U09 (menus), U36 (Getting started, feedback, notes, update)
 
