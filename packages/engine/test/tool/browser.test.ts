@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { LayerNode } from "@vectordevai/core/effect/layer-node"
 import { FreeModelGuests } from "@vectordevai/core/free-model-guests"
+import { Egress } from "@vectordevai/core/local-mode/egress"
+import { LocalPolicy } from "@vectordevai/core/local-mode/policy"
 import { Effect, Exit } from "effect"
 import { Agent } from "../../src/agent/agent"
 import { Config } from "@/config/config"
@@ -435,6 +437,7 @@ const run = (
   params: Tool.InferParameters<typeof BrowserTool>,
   extra?: Tool.Context["extra"],
   guests?: FreeModelGuests.Interface,
+  policy?: Partial<Pick<Tool.Context, "deniedResources" | "namedRule" | "parentID">>,
 ) =>
   Effect.gen(function* () {
     asked.length = 0
@@ -453,12 +456,60 @@ const run = (
         Effect.sync(() => {
           asked.push(input)
         }),
+      ...policy,
     })
     const sent = FakeBridge.sent(bridge, from)
     return { result, sent, commands: sent.map((body) => body.command), asked: asked.map((item) => item.permission) }
   })
 
 describe("browser tool", () => {
+  const ruled = (
+    denied: readonly string[],
+    named: Record<string, "allow" | "deny">,
+  ): Pick<Tool.Context, "deniedResources" | "namedRule"> => ({
+    deniedResources: (req) =>
+      Effect.succeed(req.patterns.filter((pattern) => denied.includes(`${req.permission} ${pattern}`))),
+    namedRule: (permission, pattern) => Effect.succeed(named[`${permission} ${pattern}`]),
+  })
+
+  it.instance("a read-only site is read without asking to act on it, only where a browser_read rule says so", () =>
+    Effect.gen(function* () {
+      bridge.answer(showing("https://docs.example.com/page"))
+      const noActing = ["browser_interact https://docs.example.com"]
+      const read = { "browser_read https://docs.example.com": "allow" as const }
+      const allowed = yield* run({ action: "read" }, undefined, undefined, ruled(noActing, read))
+      expect(allowed.asked).toEqual([])
+      // Without the rule the refusal covers reading, as it always has.
+      const without = yield* run({ action: "read" }, undefined, undefined, ruled(noActing, {}))
+      expect(without.asked).toEqual(["browser_interact"])
+      // Acting is still asked about, and so is reading a blocked site.
+      const click = yield* run({ action: "scroll" }, undefined, undefined, ruled(noActing, read))
+      expect(click.asked).toEqual(["browser_interact"])
+      const blocked = yield* run(
+        { action: "read" },
+        undefined,
+        undefined,
+        ruled([...noActing, "browser_external https://docs.example.com"], read),
+      )
+      expect(blocked.asked).toEqual(["browser_interact"])
+    }),
+  )
+
+  it.instance("under Vector Local a blocked site is refused on its own name before the whole address is asked about", () =>
+    Effect.gen(function* () {
+      yield* Effect.acquireRelease(
+        Effect.sync(() => Egress.configure({ ...LocalPolicy.resolve({ global: { enabled: true } }), web: "ask" })),
+        () => Effect.sync(() => Egress.configure(LocalPolicy.OFF)),
+      )
+      bridge.answer(showing("https://blocked.example.com/x?q=1"))
+      yield* run({ action: "open_url", url: "https://blocked.example.com/x?q=1" }, undefined, undefined, {
+        ...ruled(["browser_external https://blocked.example.com"], {}),
+        parentID: SessionID.make("ses_parent"),
+      })
+      expect(asked[0]).toMatchObject({ permission: "browser_external", patterns: ["https://blocked.example.com"] })
+    }),
+  )
+
   it.instance(
     "with a ref and a selector, the ref is inspected, judged and clicked, and the selector never sent (B14)",
     () =>

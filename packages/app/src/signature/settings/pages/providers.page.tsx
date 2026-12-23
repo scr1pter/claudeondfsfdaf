@@ -84,6 +84,8 @@ function Connected() {
   const [status, { refetch }] = createResource(
     () => (platform.vectorAccount?.codium ? true : false),
     () => platform.vectorAccount?.codium?.().catch(() => undefined),
+    // With a first value the row shows its plan-less text at once; without one the page is blank until this answers.
+    { initialValue: undefined },
   )
   onCleanup(onCodiumChange(() => void refetch()))
   const included = () => {
@@ -124,7 +126,9 @@ function Connected() {
 
   // A provider that stays listed after Disconnect (set up in a config file or on this computer) says why under its row,
   // until the page is left.
-  const [stays, setStays] = createStore<Record<string, string>>({})
+  const [stays, setStays] = createStore<Record<string, { note: string; source: string | undefined }>>({})
+  // The note holds only while the provider is still set up the way it was: a new key says nothing about the old one.
+  const stayed = (item: ProviderItem) => (stays[item.id]?.source === source(item) ? stays[item.id]?.note : undefined)
 
   const failed = (error: unknown) =>
     showVxsToast({
@@ -171,7 +175,7 @@ function Connected() {
       .then((notice) => {
         const gone = notice.title === language.t("provider.disconnect.toast.disconnected.title", { provider: name })
         if (gone) return void showVxsToast({ title: notice.title, description: notice.description })
-        setStays(item.id, `${notice.title}. ${notice.description}`)
+        setStays(item.id, { note: `${notice.title}. ${notice.description}`, source: source(item) })
       })
       .catch(failed)
   }
@@ -197,10 +201,17 @@ function Connected() {
               <SettingsCardRow
                 glyph="settings-provider"
                 title={<Name name={brandProviderName(item.id, item.name)} tag={tag(item)} />}
-                description={stays[item.id] ?? about(item)}
+                description={stayed(item) ?? about(item)}
               >
                 <Show when={source(item) !== "env"}>
-                  <VxsButton kind="ghost" size={24} onClick={() => void disconnect(item)}>
+                  <VxsButton
+                    kind="ghost"
+                    size={24}
+                    aria-label={ctx.t("vxs.settings.providers.disconnectNamed", {
+                      provider: brandProviderName(item.id, item.name),
+                    })}
+                    onClick={() => void disconnect(item)}
+                  >
                     {language.t("common.disconnect")}
                   </VxsButton>
                 </Show>
@@ -252,7 +263,13 @@ function Popular() {
                   title={<span data-u37="popular">{brandProviderName(item.id, item.name)}</span>}
                   description={note(item.id) ? <span data-u37="popular">{note(item.id)}</span> : undefined}
                 >
-                  <VxsButton size={24} onClick={() => dialog.show(() => <DialogConnectProvider provider={item.id} />)}>
+                  <VxsButton
+                    size={24}
+                    aria-label={ctx.t("vxs.settings.providers.connectNamed", {
+                      provider: brandProviderName(item.id, item.name),
+                    })}
+                    onClick={() => dialog.show(() => <DialogConnectProvider provider={item.id} />)}
+                  >
                     {language.t("common.connect")}
                   </VxsButton>
                 </SettingsCardRow>

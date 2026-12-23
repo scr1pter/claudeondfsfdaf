@@ -769,16 +769,22 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
         // web an address the agent chose that is new asks each time.
         webAccess("agent-browser", targetUrl)
         const after = opening && (yield* newAddress(targetUrl, ctx))
-        yield* ctx.ask({
-          permission: opening ? "browser_external" : "browser_interact",
-          patterns: [after ? `${PermissionPolicy.AFTER_WEB}${targetUrl}` : origin],
-          always: after ? [] : [origin],
-          metadata: {
-            action: params.action,
-            url: targetUrl,
-            ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}),
-          },
-        })
+        // The ask for a new address names the whole address, which a rule that blocks the site does not match: a
+        // blocked site is refused here, on its own name, and never asked about.
+        if (after && (yield* denied("browser_external", origin, ctx)))
+          yield* ctx.ask({ permission: "browser_external", patterns: [origin], always: [], metadata: {} })
+        const reading = !opening && (READING.has(params.action) || params.action === "screenshot")
+        if (!reading || !(yield* readOnly(origin, ctx)))
+          yield* ctx.ask({
+            permission: opening ? "browser_external" : "browser_interact",
+            patterns: [after ? `${PermissionPolicy.AFTER_WEB}${targetUrl}` : origin],
+            always: after ? [] : [origin],
+            metadata: {
+              action: params.action,
+              url: targetUrl,
+              ...(after ? { reason: PermissionPolicy.AFTER_WEB_REASON } : {}),
+            },
+          })
         const sensitive = describeSensitiveBrowserAction(params, current)
         if (sensitive) {
           yield* ctx.ask({
@@ -788,6 +794,23 @@ export const BrowserTool = Tool.define<typeof Parameters, Metadata, never>(
             metadata: { action: params.action, url: targetUrl, description: sensitive },
           })
         }
+      })
+    }
+
+    function denied(permission: string, pattern: string, ctx: Tool.Context) {
+      return ctx.deniedResources
+        ? ctx.deniedResources({ permission, patterns: [pattern] }).pipe(Effect.map((found) => found.length > 0))
+        : Effect.succeed(false)
+    }
+
+    // "Read only" (Settings › Browser): acting on the site is refused, and a `browser_read` rule, which only that
+    // choice writes, still lets the page be read and captured. Without the rule a refusal covers reading, as it always
+    // has; a blocked site stays blocked.
+    function readOnly(origin: string, ctx: Tool.Context) {
+      return Effect.gen(function* () {
+        if (!ctx.namedRule || (yield* ctx.namedRule("browser_read", origin)) !== "allow") return false
+        if (!(yield* denied("browser_interact", origin, ctx))) return false
+        return !(yield* denied("browser_external", origin, ctx))
       })
     }
 

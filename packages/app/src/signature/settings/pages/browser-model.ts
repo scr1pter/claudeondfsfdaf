@@ -85,8 +85,13 @@ export function newSitesPatch(rules: BrowserRules, choice: NewSites) {
   return {
     browser_external: patch("browser_external", NEW_SITES[choice][0]),
     browser_interact: patch("browser_interact", NEW_SITES[choice][1]),
+    ...(choice === "read" || rules.browser_read !== undefined ? { browser_read: readRules(choice === "read") } : {}),
   }
 }
+
+// "Read only" refuses acting on a site, which covers reading it too; `browser_read` is what lets the engine read it
+// anyway (tool/browser.ts). Written only by that choice, so a config without it stays as strict as it was.
+const readRules = (on: boolean): Record<string, Action> => ({ "*": on ? "allow" : "deny" })
 
 const isLocal = (url: URL) =>
   ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.hostname.endsWith(".localhost")
@@ -128,7 +133,13 @@ export function sites(rules: BrowserRules): Site[] {
                 : acts === "deny"
                   ? "read"
                   : undefined
-        return { key, host: url?.host || key, local: !!url && isLocal(url), access, asks: opens === "ask" && acts === "ask" }
+        return {
+          key,
+          host: url?.host || key,
+          local: !!url && isLocal(url),
+          access,
+          asks: opens === "ask" && acts === "ask",
+        }
       })
       .filter((site) => !site.asks || newSites(rules) !== "ask")
       .map(({ asks: _, ...site }) => site)
@@ -152,8 +163,12 @@ const SITE: Record<SiteAccess | "removed", [Action, Action]> = {
 export function sitePatch(rules: BrowserRules, key: string, access: SiteAccess | "removed") {
   const patch = (permission: Permission, value: Action): Record<string, Action> =>
     rules[permission] === undefined ? { "*": action(rules, permission, "*"), [key]: value } : { [key]: value }
+  const read: Action = access === "read" ? "allow" : "deny"
   return {
     browser_external: patch("browser_external", SITE[access][0]),
     browser_interact: patch("browser_interact", SITE[access][1]),
+    ...(access === "read" || rules.browser_read !== undefined
+      ? { browser_read: rules.browser_read === undefined ? { "*": "deny" as const, [key]: read } : { [key]: read } }
+      : {}),
   }
 }

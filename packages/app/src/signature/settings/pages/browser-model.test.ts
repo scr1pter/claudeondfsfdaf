@@ -52,6 +52,7 @@ describe("browser permission rules", () => {
     expect(newSitesPatch({ browser_external: "ask", browser_interact: { "*": "ask" } }, "read")).toEqual({
       browser_external: "allow",
       browser_interact: { "*": "deny" },
+      browser_read: { "*": "allow" },
     })
     expect(sitesWritable({ browser_external: "ask" })).toBe(false)
     expect(newSites({ browser_external: "allow", browser_interact: "deny" })).toBe("read")
@@ -87,5 +88,17 @@ describe("browser permission rules", () => {
     }
     expect(sites(rules).map((site) => site.host)).toEqual(["a.example"])
     expect(removable(rules)).toBe(false)
+  })
+
+  test("only Read only writes browser_read, and the other choices take it back", () => {
+    expect(newSitesPatch({}, "block")).not.toHaveProperty("browser_read")
+    expect(sitePatch({}, "https://a.example", "blocked")).not.toHaveProperty("browser_read")
+    expect(sitePatch({}, "https://a.example", "read").browser_read).toEqual({
+      "*": "deny",
+      "https://a.example": "allow",
+    })
+    const read = { browser_read: { "*": "allow" } }
+    expect(newSitesPatch(read, "ask").browser_read).toEqual({ "*": "deny" })
+    expect(sitePatch(read, "https://a.example", "use").browser_read).toEqual({ "https://a.example": "deny" })
   })
 })
