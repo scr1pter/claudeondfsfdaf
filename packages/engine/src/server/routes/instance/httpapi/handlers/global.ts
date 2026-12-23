@@ -7,6 +7,7 @@ import { Installation } from "@/installation"
 import { disposeAllInstancesAndEmitGlobalDisposed } from "@/server/global-lifecycle"
 import { InstallationVersion } from "@vectordevai/core/installation/version"
 import { Redaction } from "@vectordevai/core/redaction"
+import { Permission } from "@/permission"
 import { Effect, Option, Queue, Schema } from "effect"
 import { omit } from "remeda"
 import * as Stream from "effect/Stream"
@@ -39,6 +40,9 @@ function parseBody(body: string) {
     return undefined
   }
 }
+
+// Vector's browser: opening a page of a site, and acting on it.
+const SITE_PERMISSIONS = ["browser_external", "browser_interact"]
 
 export function globalEventResponse(principal: Principal) {
   return Effect.gen(function* () {
@@ -119,6 +123,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const bridge = yield* EffectBridge.make()
     // The server's routes give the V2 sessions; a host of these routes alone runs none.
     const sessions = yield* Effect.serviceOption(SessionV2.Service)
+    const permissions = yield* Effect.serviceOption(Permission.Service)
     // A change to zero data retention, made here or by hand, reloads the idle instances, as a config update does, so
     // their providers, models and tools are built under the policy now in effect. A V2 session's drain sends through
     // @vectordevai/llm, which zero data retention cannot hold yet (F1), and a reload waits for it to finish, so while it
@@ -169,6 +174,14 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       const locked = Config.lockedIn(ctx.payload, "global")
       if (locked.length > 0) return yield* configLocked(locked)
       const result = yield* config.updateGlobal(ctx.payload)
+      // A choice about a site in Vector's browser holds from now on, also in a run that is already going: importing a
+      // sign-in sets its site to ask, and nothing said before the import may answer for it.
+      if (Option.isSome(permissions))
+        yield* permissions.value.settle(
+          Permission.fromConfig(ctx.payload.permission ?? {}).filter(
+            (rule) => SITE_PERMISSIONS.includes(rule.permission) && rule.pattern !== "*",
+          ),
+        )
       if (result.changed) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
       // An update that wrote nothing keeps the cached config, which may predate an edit made outside Vector.
       if (!result.changed) yield* config.invalidate()
