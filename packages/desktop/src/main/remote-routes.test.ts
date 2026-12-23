@@ -150,6 +150,8 @@ describe("route allowlist", () => {
       ["PATCH", "/session/ses_1"],
       ["DELETE", "/session/ses_1"],
       ["GET", "/file/content"],
+      ["POST", "/file/undo"],
+      ["POST", "/file/undo/restore"],
       ["POST", "/pty"],
       ["GET", "/experimental/tool"],
       ["GET", "/api/session"],
