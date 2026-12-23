@@ -3,11 +3,11 @@
 //   ctx.overlays.open("selective-review", { run: id })        // closing goes back to that run
 //   ctx.overlays.open("selective-review", { workspace: id })
 import { Dialog } from "@kobalte/core/dialog"
-import { createMemo, Show } from "solid-js"
+import { createMemo, onCleanup, Show } from "solid-js"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { useFrameContext } from "@/signature/frame/frame-context"
 import type { OverlayProps } from "@/signature/registry/overlays"
-import { mergeApproved, mergeRunApproved, pendingStep, reviewRecord } from "./actions"
+import { mergeApproved, mergeRunApproved, pendingStep, reviewRecord, watchReview } from "./actions"
 import { Nothing, SelectiveDiff } from "./diff"
 import { changesOf, isClosed, isWorking, sameChanges, type Changes } from "./model"
 import { ActionButton, ReviewClose, ReviewModal, ReviewNoteLine } from "./parts"
@@ -19,6 +19,7 @@ export function SelectiveReview(props: OverlayProps<{ workspace?: string; run?: 
   // The one it was opened for, whatever is selected elsewhere meanwhile.
   const run = props.run
   const id = run ?? props.workspace ?? ""
+  onCleanup(watchReview(id))
   const subject = createMemo<{ name: string; changes: Changes; open: boolean } | undefined>((last) => {
     if (run) {
       const found = ctx.bridge.swarmRuns().find((item) => item.id === run)

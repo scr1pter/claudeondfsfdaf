@@ -54,6 +54,34 @@ function Rows(props: { part: ReviewPart }) {
   )
 }
 
+/** A rename or a new file mode, which no hunk shows. */
+function About(props: { file: ReviewFile }) {
+  const language = useLanguage()
+  return (
+    <Show when={props.file.renamedFrom || props.file.mode}>
+      <div class="vxs-rv-about">
+        <Show when={props.file.renamedFrom}>
+          {(path) => <div>{language.t("vxs.review.renamed", { path: path() })}</div>}
+        </Show>
+        <Show when={props.file.mode}>{(mode) => <div>{language.t("vxs.review.mode", mode())}</div>}</Show>
+        <Show when={!props.file.whole}>
+          <div>{language.t("vxs.review.withAny")}</div>
+        </Show>
+      </div>
+    </Show>
+  )
+}
+
+/** In place of the changes of a file that has none to draw. */
+function NoRows(props: { file: ReviewFile }) {
+  const language = useLanguage()
+  return (
+    <Show when={!(props.file.renamedFrom || props.file.mode) || props.file.binary}>
+      <div class="vxs-rv-binary">{language.t(props.file.unseen ? "vxs.review.unseen" : "vxs.review.binary")}</div>
+    </Show>
+  )
+}
+
 export function SelectiveDiff(props: {
   files: ReviewFile[]
   approved: ReadonlySet<string>
@@ -133,10 +161,8 @@ export function SelectiveDiff(props: {
                   <Approve value={shown.keys[0]!} whole />
                 </div>
               </Show>
-              <Show
-                when={shown.parts.length}
-                fallback={<div class="vxs-rv-binary">{language.t(emptyText(shown))}</div>}
-              >
+              <About file={shown} />
+              <Show when={shown.parts.length} fallback={<NoRows file={shown} />}>
                 <For each={shown.parts}>
                   {(part) => (
                     <>
@@ -159,8 +185,6 @@ export function SelectiveDiff(props: {
   )
 }
 
-const emptyText = (file: ReviewFile) => (file.unseen ? "vxs.review.unseen" : "vxs.review.binary")
-
 export function ReadOnlyDiff(props: { changes: Changes; label: string }) {
   const language = useLanguage()
   const id = createUniqueId()
@@ -180,10 +204,8 @@ export function ReadOnlyDiff(props: { changes: Changes; label: string }) {
                   <span title={file.path}>{file.path}</span>
                   <DiffStat added={file.added} removed={file.removed} />
                 </div>
-                <Show
-                  when={file.parts.length}
-                  fallback={<div class="vxs-rv-binary">{language.t(emptyText(file))}</div>}
-                >
+                <About file={file} />
+                <Show when={file.parts.length} fallback={<NoRows file={file} />}>
                   <For each={file.parts}>
                     {(part) => (
                       <>

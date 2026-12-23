@@ -2,8 +2,8 @@
 // and logs, and one coordinated run waiting for review. `window.api` is a stand-in for the desktop kept in this file:
 // it notes every call and changes only its own records, so nothing is ever merged, pushed or started.
 //
-// The board gives each file counts (+96 −12) far above the few lines it draws. The fake diffs carry the missing ones
-// before the first hunk, where the app counts them and draws nothing.
+// The board gives each file counts (+96 −12) far above the few lines it draws. Each fake hunk carries the missing ones
+// as blank lines after the drawn ones, as many as its own header says.
 
 import { parseReviewDiff } from "../../../src/utils/unified-diff"
 import baseScenario, { NOW, projects, WARN_ID, type Scenario, type ScenarioOptions } from "./base"
@@ -134,20 +134,22 @@ function body(rows: Row[]) {
 
 export const fileDiff = (file: File) => {
   const lines = body(file.rows)
+  const before = Number(/^@@ -\d+,(\d+)/.exec(file.hunk)![1])
   const missing = (sign: string, total: number) =>
-    Array.from({ length: total - lines.filter((line) => line.startsWith(sign)).length }, () => `${sign} `)
+    Array.from({ length: total - lines.filter((line) => line.startsWith(sign)).length }, () => sign)
   return [
     `diff --git a/${file.path} b/${file.path}`,
-    ...missing("+", file.added),
-    ...missing("-", file.removed),
     `--- a/${file.path}`,
     `+++ b/${file.path}`,
     file.hunk,
     ...lines,
+    ...missing("-", file.removed),
+    ...missing("+", file.added),
+    ...missing(" ", before - file.removed),
   ].join("\n")
 }
-export const swarmDiffs = swarmFiles.map(fileDiff)
-const recheckDiffs = recheckFiles.map(fileDiff)
+/** Trimmed, as the desktop keeps it. */
+const gitDiff = (files: File[]) => files.map(fileDiff).join("\n").trim()
 
 const checks = ["Typecheck", "Test", "Lint"].map((label) => ({
   id: label.toLowerCase(),
@@ -187,7 +189,7 @@ const agent = (input: Record<string, unknown> & { files: File[]; seconds: number
     terminalOutput: [],
     browserResults: [],
     changedFiles: files.map((file) => file.path),
-    diff: files.map(fileDiff).join("\n"),
+    diff: gitDiff(files),
     validationPassed: true,
     validationReport: { startedAt: "", completedAt: "", passed: true, hadChecks: true, checks, failureSummary: "" },
     ...rest,
@@ -252,7 +254,7 @@ const run = {
   createdAt: new Date(NOW - 900_000).toISOString(),
   updatedAt: new Date(NOW - 60_000).toISOString(),
   changedFiles: swarmFiles.map((file) => file.path),
-  diff: swarmDiffs.join("\n"),
+  diff: gitDiff(swarmFiles),
   riskLevel: "medium",
   summary: "",
   logs: [],
@@ -324,10 +326,11 @@ function installDesk(input: {
   }
   // As the desktop does: what was approved leaves the diff. Every fake file has one hunk.
   const without = (from: Record<string, unknown>, selection: { hunkIds: string[]; files: string[] }) => {
-    const stays = (path: string) =>
+    // `git status` puts a name with a space in quotes; the merge looks it up without them.
+    const stays = (listed: string, path = listed.replace(/^"(.*)"$/, "$1")) =>
       !selection.files.includes(path) && !selection.hunkIds.includes(input.hunks[path] ?? "")
     return {
-      changedFiles: (from.changedFiles as string[]).filter(stays),
+      changedFiles: (from.changedFiles as string[]).filter((path) => stays(path)),
       diff: String(from.diff)
         .split(/\n(?=diff --(?:git|vector) )/)
         .filter((block) => stays(block.match(/^diff --(?:git|vector) a\/(\S+)/)?.[1] ?? ""))
@@ -510,7 +513,9 @@ export default function scenario(options: WorkflowReviewOptions = {}): Scenario 
         ],
         runs: [run],
         main: options.main ?? "",
-        hunks: Object.fromEntries(parseReviewDiff(swarmDiffs.join("\n")).map((file) => [file.path, file.hunks[0]!.id])),
+        hunks: Object.fromEntries(
+          parseReviewDiff(gitDiff(swarmFiles), { exact: true }).map((file) => [file.path, file.hunks[0]!.id]),
+        ),
       })
       if (options.open) await page.addInitScript(openWhenReady, options.open)
     },

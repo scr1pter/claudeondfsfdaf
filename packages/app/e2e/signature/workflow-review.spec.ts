@@ -337,6 +337,9 @@ test("a managed copy, which has no Git, is reviewed file by file and has no pull
   await expect(sheet).toContainText("Vector · Managed isolated copy · Codium Auto")
   await expect(button(sheet, "Open PR")).toHaveCount(0)
   await expect(sheet.locator(".vxs-rv-row")).toHaveText([/1−Old line1\+New line/, /2\+- a list/])
+  await sheet.getByRole("radio", { name: "Main" }).click()
+  await expect(sheet.getByText("if the folder does not use Git, its changes cannot show here.")).toBeVisible()
+  await sheet.getByRole("radio", { name: "Agent tree" }).click()
   await sheet.getByRole("checkbox", { name: "Approve this file" }).click()
   await button(sheet, "Merge approved").click()
   await expect(sheet.getByText("0 of 1 file approved")).toBeVisible()
@@ -369,7 +372,9 @@ test("Agent tree, Main and Side-by-side, with arrow keys, Refresh main and a mai
   await mode("Agent tree").focus()
   await page.keyboard.press("ArrowRight")
   await expect(mode("Main")).toBeFocused()
-  await expect(sheet.getByText("Main working tree is clean.")).toBeVisible()
+  await expect(
+    sheet.getByText("Vector sees no changes in the main working tree. New files that are not text do not show here."),
+  ).toBeVisible()
   await expect(button(sheet, "Merge approved")).toHaveCount(0)
   await page.evaluate(() => {
     window.reviewDesk.main = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,1 +1,1 @@\n-old\n+mine"
@@ -462,6 +467,78 @@ test("an installed agent's conversation: its words, its tool calls and whose age
   await expect(tools).toContainText("Read menu.tsx")
   await tools.locator("summary").click()
   await expect(tools).not.toHaveAttribute("open")
+})
+
+test("a rename, a new mode and a name with a space are said and sent as they are", async ({ page }) => {
+  const sheet = await openSheet(page, {
+    agent: {
+      changedFiles: ["src/new name.ts", "run.sh", '"art/my logo.bin"'],
+      diff: [
+        "diff --git a/src/old name.ts b/src/new name.ts",
+        "similarity index 100%",
+        "rename from src/old name.ts",
+        "rename to src/new name.ts",
+        "diff --git a/run.sh b/run.sh",
+        "old mode 100644",
+        "new mode 100755",
+        "index 1111111..2222222",
+        "--- a/run.sh",
+        "+++ b/run.sh",
+        "@@ -1 +1 @@",
+        "-echo one",
+        "+echo two",
+      ].join("\n"),
+    },
+  })
+  const changes = sheet.locator(".vxs-rv-changes")
+  await expect(sheet.locator(".vxs-rv-file")).toHaveCount(3)
+  await expect(changes).toContainText("Renamed from src/old name.ts")
+  await expect(changes).not.toContainText("Binary")
+  await sheet.getByRole("button", { name: /^run\.sh/ }).click()
+  await expect(changes).toContainText("Mode changed from 100644 to 100755")
+  await expect(changes).toContainText("This goes along with any change you approve in this file.")
+  await expect(changes).toContainText("echo two")
+  await sheet.getByRole("button", { name: /^my logo\.bin/ }).click()
+  await sheet.getByRole("checkbox", { name: "Approve this file" }).click()
+  await button(sheet, "Merge approved").click()
+  await expect(sheet.locator(".vxs-rv-file")).toHaveCount(2)
+  await expect(sheet.getByRole("alert")).toHaveCount(0)
+  expect(await calls(page)).toEqual([
+    `mergeSelection ${SWARM_AGENT} ${JSON.stringify({ hunkIds: [], files: ["art/my logo.bin"] })}`,
+  ])
+})
+
+test("checks that never ran are not called passed, on the card either", async ({ page }) => {
+  const report = { startedAt: "", completedAt: "", passed: true, hadChecks: false, checks: [], failureSummary: "" }
+  const sheet = await openSheet(page, { agent: { validationReport: report } })
+  await expect(sheet.locator(".vxs-rv-section-head")).toHaveText("ValidationNo checks detected")
+  await expect(sheet.getByRole("button", { name: "Swarm worker 2, Vector, no checks detected" })).toBeVisible()
+  await expect(sheet.locator('[aria-current="true"] .vxs-rv-dot')).toHaveAttribute("data-tone", "undetected")
+})
+
+test("a read failure is gone when the sheet opens again; one that came while it was closed is shown", async ({
+  page,
+}) => {
+  const sheet = await openSheet(page)
+  await page.evaluate(() => void (window.reviewDesk.fail.merge = "Read."))
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect(sheet.getByRole("alert")).toHaveText("Read.")
+  await page.keyboard.press("Escape")
+  await expect(sheet).toHaveCount(0)
+  await fromDrawer(page)
+  await expect(sheet.getByRole("alert")).toHaveCount(0)
+  await page.evaluate(() => {
+    window.reviewDesk.fail.merge = "Missed."
+    window.reviewDesk.hold.merge = true
+  })
+  await confirm(page, sheet, "Merge all", "Confirm merge")
+  await expect.poll(async () => (await calls(page)).length).toBe(2)
+  await page.keyboard.press("Escape")
+  await expect(sheet).toHaveCount(0)
+  await page.evaluate(() => window.reviewDesk.release("merge"))
+  await expect(page.getByText("Merge blocked")).toBeVisible()
+  await fromDrawer(page)
+  await expect(sheet.getByRole("alert")).toHaveText("Missed.")
 })
 
 test("checks that failed and an error of the agent are said in words", async ({ page }) => {

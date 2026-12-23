@@ -2,7 +2,18 @@
 // work, and what can be done with it. NewLayout picks the agent and keeps its record fresh; the sheet stays on the
 // agent it was opened for, whatever that list does. The rules for merging are in actions.ts.
 import { Dialog } from "@kobalte/core/dialog"
-import { batch, createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show } from "solid-js"
+import {
+  batch,
+  createEffect,
+  createMemo,
+  createRenderEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  on,
+  onCleanup,
+  Show,
+} from "solid-js"
 import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
 import { agentReviewCopy, agentRuntimeLabel } from "@/features/agents/agent-runtime-copy"
 import { ExternalAgentTranscript } from "@/features/agents/external-agent-transcript"
@@ -19,6 +30,7 @@ import {
   reviewNote,
   reviewRecord,
   setReviewNote,
+  watchReview,
   type ReviewStep,
 } from "./actions"
 import { Nothing, ReadOnlyDiff, SelectiveDiff } from "./diff"
@@ -26,6 +38,7 @@ import { ApprovedGlyph, ChevronGlyph, NeedsGlyph } from "./glyphs"
 import { approvedLabel } from "./labels"
 import {
   changesOf,
+  checksOf,
   comparable,
   costLabel,
   diffStats,
@@ -109,6 +122,7 @@ function Review(props: {
   const id = createMemo(() => props.record.id)
   const changes = createMemo(() => changesOf(props.record), undefined, { equals: sameChanges })
   const stats = createMemo(() => diffStats(changes().diff))
+  const validation = () => checksOf(props.record)
   const working = createMemo(() => isWorking(props.record))
   const closed = createMemo(() => isClosed(props.record))
   const external = createMemo(() => props.record.runtime !== "vector")
@@ -117,6 +131,7 @@ function Review(props: {
   )
   const approvals = createApprovals(id, changes)
   const step = () => pendingStep(id())
+  createRenderEffect(on(id, (shown) => onCleanup(watchReview(shown))))
   /** Nothing can be sent for this agent now. */
   const locked = () => props.missing || closed() || working() || !!step()
 
@@ -231,7 +246,9 @@ function Review(props: {
               ? "vxs.review.mainLoading"
               : main().state === "failed"
                 ? "vxs.review.mainFailed"
-                : "vxs.review.mainClean",
+                : props.record.isolation === "git-worktree"
+                  ? "vxs.review.mainNone"
+                  : "vxs.review.mainNoneCopy",
           )}
         </Nothing>
       }
@@ -285,17 +302,15 @@ function Review(props: {
         </Show>
 
         <Show when={props.record.validationReport}>
-          {(validation) => (
+          {(report) => (
             <section class="vxs-rv-card vxs-rv-section" aria-labelledby={ids.checks}>
               <div class="vxs-rv-section-head">
                 <h3 id={ids.checks}>{t("vxs.review.validation")}</h3>
-                <span data-tone={validation().passed ? "passed" : "failed"}>
-                  {t(validation().passed ? "vxs.review.validation.passed" : "vxs.review.validation.failed")}
-                </span>
+                <span data-tone={validation()}>{t(`vxs.review.validation.${validation()}`)}</span>
               </div>
-              <Show when={validation().checks.length}>
+              <Show when={report().checks.length}>
                 <ul class="vxs-rv-checks" aria-label={t("vxs.review.validation.list")}>
-                  <For each={validation().checks}>
+                  <For each={report().checks}>
                     {(check) => (
                       <li>
                         <span class="vxs-rv-dot" data-tone={check.status} aria-hidden="true" />
@@ -576,8 +591,7 @@ function Compare(props: { id: string; current: Agent; pick: (id: string) => void
             {(id) => {
               const record = createMemo<Agent>((last) => results().find((item) => item.id === id) ?? last!)
               const stats = createMemo(() => diffStats(record().diff))
-              const checks = () =>
-                record().validationPassed === undefined ? "none" : record().validationPassed ? "passed" : "failed"
+              const checks = () => checksOf(record())
               const risk = () => ctx.t("vxs.review.riskOf", { level: ctx.t(`vxs.review.risk.${record().riskLevel}`) })
               const runtime = () => agentRuntimeLabel(record().runtime)
               return (

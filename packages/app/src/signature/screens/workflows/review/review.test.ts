@@ -11,15 +11,18 @@ import {
   pendingStep,
   reviewNote,
   reviewRecord,
+  watchReview,
 } from "./actions"
 import {
   approvalCount,
   approvalOf,
   approvedSelection,
+  checksOf,
   comparable,
   costLabel,
   diffStats,
   reviewFiles,
+  unquotePath,
   webLink,
 } from "./model"
 
@@ -83,6 +86,8 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     records: [start],
     error: "",
     refreshError: "",
+    /** A list that fails while an action runs: its error is shared, and the records are gone until the next list. */
+    pollFails: false,
     /** What an action answers: a changed record, or an error the bridge keeps. */
     answer: {} as Partial<ParallelWorkspaceRecord>,
     fails: "",
@@ -96,6 +101,11 @@ function fakeBridge(start: ParallelWorkspaceRecord, disk: Partial<ParallelWorksp
     await state.gate
     if (state.fails) state.error = state.fails
     if (!state.fails) update(state.answer)
+    if (!state.pollFails) return
+    const records = state.records
+    state.records = []
+    state.error = "The list could not be read."
+    setTimeout(() => (state.records = records), 150)
   }
   const workspaces = {
     error: () => state.error,
@@ -176,6 +186,51 @@ describe("what is on screen", () => {
       ["art/logo.png", true],
     ])
     expect(approvedSelection(list, new Set(list[2]!.keys))).toEqual({ hunkIds: [], files: ["art/logo.png"] })
+  })
+
+  test("lines are counted inside hunks alone, whatever they look like", () => {
+    const diff = [
+      "diff --git a/q.sql b/q.sql",
+      "--- a/q.sql",
+      "+++ b/q.sql",
+      "@@ -1,3 +1,2 @@",
+      "--- a note",
+      "-- list",
+      "+++ counter",
+      " same",
+      "diff --git a/p.png b/p.png",
+      "GIT binary patch",
+      "literal 4",
+      "+cmZQzWB>sG000",
+    ].join("\n")
+    expect(diffStats(diff)).toEqual({ added: 1, removed: 2 })
+    expect(files(diff).map((file) => [file.added, file.removed])).toEqual([
+      [1, 2],
+      [0, 0],
+    ])
+    const made = "diff --vector a/n.md b/n.md\n--- a/n.md\n+++ b/n.md\n@@\n- <missing>\n+ Hello"
+    expect(diffStats(made)).toEqual({ added: 1, removed: 0 })
+  })
+
+  test("Git's quoted names are read, shown once, and sent as the desktop looks them up", () => {
+    expect(['"my file.bin"', '"a\\"b\\\\c\\t.ts"', '"caf\\303\\251.png"', "plain.ts"].map(unquotePath)).toEqual([
+      "my file.bin",
+      'a"b\\c\t.ts',
+      "café.png",
+      "plain.ts",
+    ])
+    const [spaced] = files("", ['"my file.bin"'])
+    expect([spaced!.name, spaced!.unseen]).toEqual(["my file.bin", true])
+    expect(approvedSelection([spaced!], new Set(spaced!.keys)).files).toEqual(["my file.bin"])
+    const quoted = 'diff --git "a/x\\"y.ts" "b/x\\"y.ts"\n--- "a/x\\"y.ts"\n+++ "b/x\\"y.ts"\n@@ -1 +1 @@\n-a\n+b'
+    expect(files(quoted, ['"x\\"y.ts"']).map((file) => file.path)).toEqual(['x"y.ts'])
+  })
+
+  test("checks that never ran did not pass", () => {
+    const report = { startedAt: "", completedAt: "", passed: true, checks: [], failureSummary: "" }
+    const of = (hadChecks: boolean) => record({ validationPassed: true, validationReport: { ...report, hadChecks } })
+    expect([checksOf(of(false)), checksOf(of(true)), checksOf(record())]).toEqual(["undetected", "passed", "none"])
+    expect(checksOf(record({ validationPassed: false }))).toBe("failed")
   })
 
   test("Codium has no price, links are web links, and a run's staging is no result to compare", () => {
@@ -259,6 +314,41 @@ describe("Merge all, Open PR and Discard", () => {
     expect(keyOf(agent.id)).toBe("Checks failed: typecheck")
   })
 
+  for (const [name, act, answer] of [
+    ["merge", mergeAll, merged],
+    ["pull request", openPullRequest, { pullRequestUrl: "https://example.com/pull/1" }],
+    ["discard", discardAll, { status: "discarded", mergeState: "discarded" }],
+  ] as const)
+    test(`a list that fails during a ${name} that worked does not make it a failure`, async () => {
+      const agent = record()
+      const fake = fakeBridge(agent)
+      fake.state.answer = answer
+      fake.state.pollFails = true
+      expect(await act(fake.bridge, agent.id, agent)).toBe(true)
+      expect(keyOf(agent.id)).toBeUndefined()
+    })
+
+  test("what one review said is gone when it is opened again, but not what nobody has read", async () => {
+    const agent = record()
+    const fake = fakeBridge(agent)
+    const fail = async (words: string) => {
+      fake.state.fails = words
+      await mergeAll(fake.bridge, agent.id, agent)
+    }
+    const close = watchReview(agent.id)
+    await fail("Read.")
+    expect(keyOf(agent.id)).toBe("Read.")
+    close()
+    watchReview(agent.id)()
+    expect(keyOf(agent.id)).toBeUndefined()
+    await fail("Missed.")
+    const closeAgain = watchReview(agent.id)
+    expect(keyOf(agent.id)).toBe("Missed.")
+    closeAgain()
+    watchReview(agent.id)()
+    expect(keyOf(agent.id)).toBeUndefined()
+  })
+
   test("an agent that works, is closed or is gone is left alone", async () => {
     const cases = [
       [{ status: "editing" }, "vxs.review.stillWorking"],
@@ -297,6 +387,8 @@ describe("Merge approved", () => {
     const agent = record()
     const fake = fakeBridge(agent, { diff: DIFF.replace("+two", "+later") })
     const chosen = approve(DIFF, 0)
+    // As the desktop answers: what was merged has left the diff.
+    fake.state.answer = { diff: fresh("src/new.ts", "later"), changedFiles: ["src/new.ts"] }
     expect(await mergeApproved(fake.bridge, agent.id, chosen.selection, chosen.keys)).toBe(true)
     expect(fake.calls).toEqual(["refresh", `selection ${agent.id} ${JSON.stringify(chosen.selection)}`])
   })
@@ -320,6 +412,20 @@ describe("Merge approved", () => {
     expect(keyOf(agent.id)).toContain("no longer match")
   })
 
+  test("a list that fails meanwhile changes nothing, a call that threw is a failure, and what stayed is not merged", async () => {
+    const chosen = approve(DIFF, 0)
+    const send = async (state: Partial<ReturnType<typeof fakeBridge>["state"]>) => {
+      const agent = record()
+      const fake = fakeBridge(agent)
+      Object.assign(fake.state, state)
+      return [await mergeApproved(fake.bridge, agent.id, chosen.selection, chosen.keys), keyOf(agent.id)]
+    }
+    const answer = { diff: fresh("src/new.ts", "two"), changedFiles: ["src/new.ts"] }
+    expect(await send({ answer, pollFails: true })).toEqual([true, undefined])
+    expect(await send({ fails: "Refused." })).toEqual([false, "Refused."])
+    expect(await send({})).toEqual([false, "vxs.review.failed"])
+  })
+
   test("a run merges once, only while it waits for review, and reports its own error", async () => {
     const run = {
       id: "run-1",
@@ -328,7 +434,7 @@ describe("Merge approved", () => {
       changedFiles: ["src/a.ts", "src/new.ts"],
     } as SwarmRunRecord
     const calls: string[] = []
-    const state = { run, after: { ...run, error: "Blocked." } as SwarmRunRecord }
+    const state = { run, after: { ...run, error: "Blocked." } as SwarmRunRecord, error: "" }
     const bridge = {
       swarmRuns: () => [state.run],
       runs: {
@@ -337,7 +443,7 @@ describe("Merge approved", () => {
           state.run = state.after
         },
       },
-      workspaces: { error: () => "", clearError: () => {} },
+      workspaces: { error: () => state.error, clearError: () => {} },
     }
     const chosen = approve(DIFF, 0)
     const send = () => mergeRunApproved(bridge, run.id, chosen.selection, chosen.keys)
@@ -345,6 +451,8 @@ describe("Merge approved", () => {
     expect(keyOf(run.id)).toBe("Blocked.")
     state.run = run
     state.after = { ...run, status: "merged" }
+    // Another list failed meanwhile, and shares its error.
+    state.error = "The list could not be read."
     const both = await Promise.all([send(), send()])
     expect(both).toEqual([true, false])
     expect(calls).toEqual(["run-1", "run-1"])
