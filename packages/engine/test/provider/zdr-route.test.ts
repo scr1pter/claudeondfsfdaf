@@ -31,6 +31,8 @@ import { InstanceRef } from "@/effect/instance-ref"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Env } from "@/env"
 import { EventV2Bridge } from "@/event-v2-bridge"
+import { webSocketTransport } from "@/plugin"
+import { CodexAuthPlugin } from "@/plugin/openai/codex"
 import { Provider } from "@/provider/provider"
 import { ReviewRoutes } from "@/review/route"
 import { LLM } from "@/session/llm"
@@ -1229,6 +1231,58 @@ it.instance(
       untouched()
     }),
   cloud,
+)
+
+it.instance(
+  "a held call with an OpenAI key goes over HTTP on a build whose keys use the WebSocket transport",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* Provider.Service
+      const found = yield* model("openai", "gpt-5.2")
+      // What the OpenAI plugin sets for a saved key on a beta build.
+      const hooks = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          CodexAuthPlugin({} as never, {
+            webSockets: webSocketTransport({ enabled: false, disabled: false, channel: "beta" }),
+          }),
+        ),
+        (hooks) => Effect.promise(async () => hooks.dispose?.()),
+      )
+      const loaded = yield* Effect.promise(() =>
+        hooks.auth!.loader!(async () => ({ type: "api", key }) as never, {} as never),
+      )
+      const info = yield* provider.getProvider(found.providerID)
+      info.options.fetch = loaded.fetch
+      const { id, decided } = yield* admitted(found, zdr())
+      expect(decided.decision).toEqual({ allowed: true, kind: "loopback" })
+      const fetcher = yield* sdkFetch(found)
+      const send = (id: string) =>
+        call(fetcher, `${origin}/v1/responses`, {
+          method: "POST",
+          headers: { ...header(id), "session-id": id },
+          body: JSON.stringify({ model: found.api.id, input: [], stream: true }),
+        })
+      yield* send(id)
+      expect(hits.map((hit) => [hit.method, hit.path, hit.headers.upgrade ?? "none"])).toEqual([
+        ["POST", "/v1/responses", "none"],
+      ])
+      // Zero data retention for the computer, turned on after the provider was loaded, holds a session no review
+      // registered to the same transport.
+      hits.length = 0
+      setZdr({ enabled: true })
+      yield* send(fresh())
+      expect(hits.map((hit) => [hit.method, hit.headers.upgrade ?? "none"])).toEqual([["POST", "none"]])
+      // Any other call still opens the WebSocket first.
+      hits.length = 0
+      setZdr()
+      yield* send(fresh())
+      expect(hits[0]).toMatchObject({ method: "GET", headers: { upgrade: "websocket" } })
+      untouched()
+    }),
+  {
+    trusted: true,
+    config: { provider: { openai: { options: { apiKey: key, baseURL: `${origin}/v1` } } } },
+  },
 )
 
 it.instance(

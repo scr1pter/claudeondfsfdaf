@@ -2824,7 +2824,6 @@ const layer = Layer.effect(
         options["fetch"] = async (input: any, init?: BunFetchRequestInit) => {
           ProcessIsolation.assertExternalValueAllowed(s)
           ProcessIsolation.assertExternalValueAllowed(customFetch)
-          const fetchFn = customFetch ?? fetch
           const opts = { ...init }
           const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
           const target = input instanceof Request ? input.url : String(input)
@@ -2833,6 +2832,8 @@ const layer = Layer.effect(
             requestOrigins(model, { ...options, preconnect }, s.varsLoaders[model.providerID], envs),
           )
           if (held && "refusal" in held) throw refused(held, held.refusal)
+          // The decision rests on the ordinary fetch, so a held call never opens a provider's own transport.
+          const fetchFn = (held ? ZdrOrigins.heldFetch(customFetch) : customFetch) ?? fetch
           const marker = headers.get(ProviderTransform.PROMPT_CACHE_PREFIX_HEADER)
           headers.delete(ProviderTransform.PROMPT_CACHE_PREFIX_HEADER)
           if (marker !== null) opts.headers = headers

@@ -21,7 +21,8 @@
 // base URL with its variables filled in, else the SDK's own origin, which for Amazon Bedrock, Google Vertex and Azure is
 // built from the region, location or resource. A variable left unfilled is "destination-unresolved"; a gateway, a
 // subscription sign-in, a web-search SDK or an SDK or catalog provider no one reviewed is refused as what it is; and a
-// provider's own `fetch` is "forwarding-provider", unless it only signs requests (ZdrOrigins.authOnly, Google Vertex's).
+// provider's own `fetch` is "forwarding-provider", unless it only signs requests (ZdrOrigins.authOnly, Google Vertex's)
+// or a held call goes out through one that does (ZdrOrigins.withHeld, OpenAI's WebSocket one).
 //
 // VS-23d (SF-15): the engine server's own hold. The desktop creates and prompts its review sessions over HTTP, so no
 // Review.run registers them. The session HTTP prompt (handlers/session.ts) adopts a `vectorscope.*` session no review
@@ -332,7 +333,7 @@ export function routeModel(
     ...(found && !found.cost.unpriced ? { price: { input: found.cost.input, output: found.cost.output } } : {}),
     freeModel: input.costKind === "free" || found?.freeModel !== undefined,
     forwards:
-      (typeof options.fetch === "function" && !ZdrOrigins.isAuthOnly(options.fetch)) ||
+      (typeof options.fetch === "function" && !ZdrOrigins.isAuthOnly(ZdrOrigins.heldFetch(options.fetch))) ||
       options.forwards === true ||
       (found !== undefined && OllamaServer.cloud({ name: found.api.id })) ||
       (input.line !== undefined && !input.line.local && destinations.length > 0 && here),
@@ -789,7 +790,8 @@ function sourceRefusal(
   origins: ZdrOrigins.Resolved | undefined,
 ): RouteRefusal | undefined {
   if (origins && "refusal" in origins) return origins.refusal
-  if (typeof options?.fetch === "function" && !ZdrOrigins.isAuthOnly(options.fetch)) return "forwarding-provider"
+  if (typeof options?.fetch === "function" && !ZdrOrigins.isAuthOnly(ZdrOrigins.heldFetch(options.fetch)))
+    return "forwarding-provider"
   return undefined
 }
 
