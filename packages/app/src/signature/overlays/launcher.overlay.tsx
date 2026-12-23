@@ -1,0 +1,279 @@
+// The agent launcher (Workflows board, surface "launcher"): one isolated agent, alone or in a group, or a coordinated
+// run. NewLayout keeps the form and does the launch; this draws it. Opened through its door (bridge.open.launcher, or
+// "New coordinated run" in the runs drawer).
+import { VxsButton } from "@vectordevai/ui/signature/recipes/button"
+import {
+  VxsDialog,
+  VxsDialogBody,
+  VxsDialogFooter,
+  VxsDialogHeader,
+} from "@vectordevai/ui/signature/recipes/dialog"
+import { createEffect, createSignal, Match, on, onCleanup, onMount, Show, Switch } from "solid-js"
+import { isExternalRuntime } from "@/features/agents/external-runtimes"
+import { canStart } from "@/features/agents/host-locally-model"
+import { showToast } from "@/utils/toast"
+import { useFrameContext } from "../frame/frame-context"
+import { defineOverlay, type OverlayProps } from "../registry/overlays"
+import { LauncherGroup } from "../screens/workflows/runs/launcher-group"
+import { LauncherRun } from "../screens/workflows/runs/launcher-run"
+import {
+  LauncherCompare,
+  LauncherConnect,
+  LauncherInstalled,
+  LauncherRuntime,
+} from "../screens/workflows/runs/launcher-runtime"
+import { Choices, radioKeys, RadioMark } from "../screens/workflows/runs/parts"
+
+function LauncherOverlay(props: OverlayProps) {
+  const ctx = useFrameContext()
+  const form = () => ctx.bridge.launcher
+  const [page, setPage] = createSignal<"form" | "installed">("form")
+  const [panel, setPanel] = createSignal<HTMLElement>()
+  let root: HTMLFormElement | undefined
+  let launching = false
+  const focus = (selector: string) =>
+    requestAnimationFrame(() => root?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }))
+
+  const run = () => form().mode.get() === "swarm"
+  const installed = () => !run() && page() === "installed"
+  const together = () => form().sharing.get() !== "isolated"
+  const comparing = () => !run() && form().compare.get()
+  const running = () => ctx.bridge.workspaceItems().filter((item) => item.running).length
+
+  onMount(() => {
+    ctx.bridge.workspaces.clearError()
+    setPanel(root?.closest<HTMLElement>('[data-vxs="dialog"]') ?? undefined)
+    focus("textarea")
+  })
+  // A launch that worked closes this at once, so what it could not save has nowhere else to be said.
+  onCleanup(() => {
+    const late = launching ? ctx.bridge.workspaces.error() : ""
+    if (!late) return
+    showToast({ title: ctx.t("vxs.launcher.late"), description: late })
+    ctx.bridge.workspaces.clearError()
+  })
+
+  const openInstalled = () => {
+    setPage("installed")
+    focus("[data-search]")
+    if (form().compare.get() || isExternalRuntime(form().runtime.get())) return
+    const ready = form()
+      .hosts()
+      .flatMap((row) => (row.agent.tier === "chat" && canStart(row) ? [row.agent.id] : []))
+      .find(isExternalRuntime)
+    if (ready) form().runtime.set(ready)
+  }
+  const back = () => {
+    setPage("form")
+    focus('[data-part="change"]')
+  }
+  createEffect(on(run, () => setPage("form"), { defer: true }))
+
+  const blocked = () => {
+    if (ctx.bridge.workspaces.busy()) return true
+    if (run()) return !form().providerReady()
+    if (form().compare.get()) return form().compareRuntimes().length < 2
+    if (installed() && form().runtime.get() === "vector") return true
+    return !form().runtimeReady()
+  }
+  const launch = async () => {
+    if (blocked()) return
+    const empty = !form().prompt.get().trim()
+    if (empty) setPage("form")
+    launching = true
+    await form().launch()
+    launching = false
+    if (empty) focus("textarea")
+  }
+  const label = () => {
+    if (ctx.bridge.workspaces.busy()) return ctx.t("vxs.launcher.launch.busy")
+    if (run()) return ctx.t("vxs.launcher.launch.run")
+    if (form().compare.get()) return ctx.t("vxs.launcher.launch.compare", { count: form().compareRuntimes().length })
+    return ctx.t("vxs.launcher.launch")
+  }
+
+  return (
+    <VxsDialog open onOpenChange={(open) => !open && props.close()} width={560} class="vxs-launcher">
+      <form
+        ref={root}
+        data-vector-agent-launcher
+        data-vector-agent-launcher-overlay
+        aria-busy={ctx.bridge.workspaces.busy()}
+        onSubmit={(event) => {
+          event.preventDefault()
+          void launch()
+        }}
+      >
+        <VxsDialogHeader
+          title={ctx.t(run() ? "vxs.launcher.title.run" : "vxs.launcher.title.agent")}
+          description={ctx.t(run() ? "vxs.launcher.about.run" : "vxs.launcher.about.agent")}
+          closeLabel={ctx.t("vxs.launcher.close")}
+          closeTitle={ctx.t("vxs.launcher.closeTip")}
+        />
+        <VxsDialogBody>
+          <Show when={!installed()}>
+            <Choices<"agent" | "swarm">
+              look="segments"
+              strong
+              fill
+              label={ctx.t("vxs.launcher.mode")}
+              value={form().mode.get()}
+              items={[
+                { id: "agent", label: ctx.t("vxs.launcher.mode.agent") },
+                { id: "swarm", label: ctx.t("vxs.launcher.mode.run") },
+              ]}
+              onChange={(value) => form().mode.set(value)}
+            />
+          </Show>
+          <Switch>
+            <Match when={installed()}>
+              <LauncherInstalled mount={panel()} onBack={back} />
+              <Show when={!together() || form().compare.get()}>
+                <LauncherCompare />
+              </Show>
+            </Match>
+            <Match when={run()}>
+              <Mission />
+              <LauncherRun mount={panel()} />
+            </Match>
+            <Match when={true}>
+              <Sharing />
+              <Show when={together()}>
+                <LauncherGroup />
+              </Show>
+              <LauncherRuntime mount={panel()} onInstalled={openInstalled} />
+              <Show when={!together() || form().compare.get()}>
+                <LauncherCompare />
+              </Show>
+              <Mission />
+            </Match>
+          </Switch>
+          <Show when={!comparing() && (run() || form().runtime.get() === "vector") && !form().providerReady()}>
+            <LauncherConnect />
+          </Show>
+          <Show when={form().cores() > 0 && form().total() > form().cores()}>
+            <p data-part="warning">
+              {ctx.t("vxs.launcher.cores", { count: form().total(), cores: form().cores() })}
+            </p>
+          </Show>
+          <Show when={ctx.bridge.workspaces.error()}>
+            <p data-part="error" role="alert">
+              {ctx.bridge.workspaces.error()}
+            </p>
+          </Show>
+        </VxsDialogBody>
+        <VxsDialogFooter>
+          <VxsButton kind="ghost" onClick={() => props.close()}>
+            {ctx.t("vxs.launcher.cancel")}
+          </VxsButton>
+          <VxsButton
+            kind="primary"
+            type="submit"
+            disabled={blocked()}
+            title={
+              run()
+                ? ctx.t("vxs.launcher.launch.max", { count: form().maxAgents.get() })
+                : ctx.t("vxs.launcher.launch.live", { count: running() })
+            }
+          >
+            {label()}
+          </VxsButton>
+        </VxsDialogFooter>
+      </form>
+    </VxsDialog>
+  )
+}
+
+/** Alone, or together with other agents in one checkout. */
+function Sharing() {
+  const ctx = useFrameContext()
+  const form = () => ctx.bridge.launcher
+  const together = () => form().sharing.get() !== "isolated"
+  const about = () =>
+    form().runtime.get() === "vector"
+      ? ctx.t("vxs.launcher.together.about")
+      : ctx.t("vxs.launcher.together.installed", { name: form().runtimeLabel(form().runtime.get()) })
+  return (
+    <>
+      <div data-part="label" data-hint>
+        <span>{ctx.t("vxs.launcher.sharing")}</span>
+        <span>{ctx.t("vxs.launcher.sharing.hint")}</span>
+      </div>
+      <div
+        role="radiogroup"
+        aria-label={ctx.t("vxs.launcher.sharing")}
+        data-part="cards"
+        onKeyDown={radioKeys(true)}
+      >
+        <button
+          type="button"
+          role="radio"
+          data-part="card"
+          aria-checked={!together()}
+          tabIndex={together() ? -1 : 0}
+          onClick={() => form().sharing.set("isolated")}
+        >
+          <span data-part="card-head">
+            <RadioMark on={!together()} />
+            <span data-part="name">{ctx.t("vxs.launcher.alone")}</span>
+          </span>
+          <span data-part="card-about">{ctx.t("vxs.launcher.alone.about")}</span>
+        </button>
+        <button
+          type="button"
+          role="radio"
+          data-part="card"
+          aria-checked={together()}
+          tabIndex={together() ? 0 : -1}
+          disabled={!form().sharingAvailable()}
+          onClick={() => !together() && form().sharing.set("collaborative")}
+        >
+          <span data-part="card-head">
+            <RadioMark on={together()} />
+            <span data-part="name">{ctx.t("vxs.launcher.together")}</span>
+          </span>
+          <span data-part="card-about">{about()}</span>
+        </button>
+      </div>
+      <Show when={!form().sharingAvailable()}>
+        <p data-part="note">{ctx.t("vxs.launcher.together.off")}</p>
+      </Show>
+    </>
+  )
+}
+
+/** The name and the instructions. They take the focus when the launcher opens. */
+function Mission() {
+  const ctx = useFrameContext()
+  const form = () => ctx.bridge.launcher
+  const run = () => form().mode.get() === "swarm"
+  return (
+    <>
+      <label data-part="label" for="vector-agent-workspace-name">
+        {ctx.t(run() ? "vxs.launcher.run" : "vxs.launcher.mission")}
+      </label>
+      <input
+        id="vector-agent-workspace-name"
+        data-part="field"
+        type="text"
+        autocomplete="off"
+        aria-label={ctx.t(run() ? "vxs.launcher.run.name" : "vxs.launcher.name")}
+        placeholder={ctx.t(run() ? "vxs.launcher.run.nameHint" : "vxs.launcher.name")}
+        value={form().name.get()}
+        onInput={(event) => form().name.set(event.currentTarget.value)}
+      />
+      <textarea
+        id="vector-agent-launcher-prompt"
+        data-part="field"
+        data-run={run() ? "" : undefined}
+        rows={run() ? 4 : 3}
+        aria-label={ctx.t("vxs.launcher.prompt")}
+        placeholder={ctx.t(run() ? "vxs.launcher.run.promptHint" : "vxs.launcher.prompt.hint")}
+        value={form().prompt.get()}
+        onInput={(event) => form().prompt.set(event.currentTarget.value)}
+      />
+    </>
+  )
+}
+
+export default defineOverlay({ id: "launcher", component: LauncherOverlay })

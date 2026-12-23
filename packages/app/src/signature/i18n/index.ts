@@ -6,6 +6,7 @@ import { panels } from "./panels"
 import { sidebar } from "./sidebar"
 import { tree } from "./tree"
 import { tasks } from "./tasks"
+import { workflowRuns } from "./workflow-runs"
 
 export const signature = {
   ...frame,
@@ -15,6 +16,7 @@ export const signature = {
   ...panels,
   ...tree,
   ...tasks,
+  ...workflowRuns,
 }
 
 /** Every Signature copy key. Registries take these, and consumers resolve them with `language.t`. */

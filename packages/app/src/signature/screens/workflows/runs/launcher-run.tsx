@@ -1,0 +1,89 @@
+// A coordinated run's own choices: the model, how work is routed, and how many agents work at once.
+import { VxsPopover, VxsPopoverContent, VxsPopoverTrigger } from "@vectordevai/ui/signature/recipes/popover"
+import { VxsIcon } from "@vectordevai/ui/signature/icon"
+import { ModelPlanStatus } from "@vectordevai/core/model-plan-status"
+import { Show } from "solid-js"
+import { useFrameContext } from "../../../frame/frame-context"
+import { Choices, LauncherModel } from "./parts"
+
+export function LauncherRun(props: { mount: HTMLElement | undefined }) {
+  const ctx = useFrameContext()
+  const form = () => ctx.bridge.launcher
+  const name = () => form().model.current()?.name ?? ctx.t("vxs.launcher.model.none")
+  const atOnce = () => Math.min(form().concurrency.get(), form().maxAgents.get())
+  return (
+    <>
+      <div data-part="routing">
+        <LauncherModel
+          model={form().model}
+          name={name()}
+          label={ctx.t("vxs.launcher.model", { name: name() })}
+          title={ctx.t("vxs.launcher.model.runTip")}
+          mount={props.mount}
+        />
+        <Choices<"economy" | "balanced" | "quality">
+          look="segments"
+          label={ctx.t("vxs.launcher.run.routing")}
+          value={form().strategy.get()}
+          items={[
+            { id: "economy", label: ctx.t("vxs.launcher.run.economy") },
+            { id: "balanced", label: ctx.t("vxs.launcher.run.balanced") },
+            { id: "quality", label: ctx.t("vxs.launcher.run.quality") },
+          ]}
+          onChange={(value) => form().strategy.set(value)}
+        />
+        <VxsPopover placement="bottom-end">
+          <VxsPopoverTrigger
+            type="button"
+            data-part="chip"
+            data-plain
+            title={ctx.t("vxs.launcher.run.atOnce")}
+            aria-label={ctx.t("vxs.launcher.run.atOnceAria", { count: atOnce() })}
+          >
+            {ctx.t("vxs.launcher.run.atOnce")}
+            <span data-part="count">{atOnce()}</span>
+            <span data-part="chevron" aria-hidden="true">
+              <VxsIcon name="chevron-down" size={12} />
+            </span>
+          </VxsPopoverTrigger>
+          <VxsPopoverContent width={260} flush aria-label={ctx.t("vxs.launcher.run.atOnce")} data-vxs-launcher-amounts>
+            <label>
+              <span>{ctx.t("vxs.launcher.run.atOnce")}</span>
+              <input
+                type="number"
+                min="1"
+                max={form().maxAgents.get()}
+                value={atOnce()}
+                onChange={(event) => {
+                  form().concurrency.set(Number(event.currentTarget.value))
+                  event.currentTarget.value = String(atOnce())
+                }}
+              />
+            </label>
+            <label>
+              <span>{ctx.t("vxs.launcher.run.max")}</span>
+              <input
+                type="number"
+                min="2"
+                value={form().maxAgents.get()}
+                onChange={(event) => {
+                  form().maxAgents.set(Number(event.currentTarget.value))
+                  event.currentTarget.value = String(form().maxAgents.get())
+                }}
+              />
+            </label>
+            <p>
+              {ctx.t("vxs.launcher.run.maxAbout")} {ctx.t("vxs.launcher.run.untouched")}
+            </p>
+          </VxsPopoverContent>
+        </VxsPopover>
+      </div>
+      <Show
+        when={form().model.current()?.provider.id === ModelPlanStatus.PROVIDER_ID}
+        fallback={<p data-part="note">{ctx.t("vxs.launcher.run.usageKeys")}</p>}
+      >
+        <p data-part="note">{ctx.t("vxs.launcher.run.usage")}</p>
+      </Show>
+    </>
+  )
+}
