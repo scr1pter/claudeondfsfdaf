@@ -599,7 +599,8 @@ size_t run_uia_native_tests() {
       }
   });
   test([] {
-    // An answer to a later lookup is final, also when its caller took it too late.
+    // A later lookup's refusal in time is final, also when its caller woke too late. A finished answer whose caller
+    // woke too late counts as a timeout and is repeated: actor_complete with caller_wait above.
     const auto refuses = [](const std::function<void(FirstRootChain&, FirstRootChain::Actor&)>& answer) {
       FirstRootChain chain; chain.fails = {WindowsUiaCall::hit}; chain.on_lookup = [&](auto& actor, size_t) { answer(chain, actor); };
       chain.refuses(0, std::nullopt, "uia-native.later-lookup-answer-is-final");

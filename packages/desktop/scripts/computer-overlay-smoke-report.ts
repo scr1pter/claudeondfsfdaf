@@ -734,7 +734,8 @@ export type ComputerSmokeDriverRetry = {
 
 /**
  * Reads which attempt of the first Stop observation answered, for a passed Windows Stop that had to make it
- * again. A pass at the first attempt says nothing, and a failure names its attempt in uia. It never changes a pass.
+ * again. A pass at the first attempt says nothing. Of the failures, only a failed lookup of the first observation
+ * names its attempt, in uia. It never changes a pass.
  */
 export function computerSmokeDriverRetry(value: Record<string, unknown>): ComputerSmokeDriverRetry | undefined {
   if (value.rootAttempt === undefined) return undefined
