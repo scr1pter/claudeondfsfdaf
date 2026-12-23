@@ -402,13 +402,22 @@ test("Escape in the Tasks pane closes that pane, not Changes beside it", async (
   await expect(panel).toHaveAttribute("aria-hidden", "false")
 })
 
-test("the Panels menu counts the changed files while the panel is closed", async ({ page }) => {
+test("the Panels menu still counts the changed files once the panel is closed again", async ({ page }) => {
   await open(page, { busy: false })
-  await expect(page.locator("#review-panel")).toHaveAttribute("aria-hidden", "true")
+  const panel = page.locator("#review-panel")
+  const changes = page.locator('[data-vxs-tool="changes"]')
+  await changes.click()
+  await expect(panel.locator('[data-vxs-part="panel-strip"] [data-slot="count"]')).toHaveText(/^\d+$/)
+  const count = await panel.locator('[data-vxs-part="panel-strip"] [data-slot="count"]').innerText()
+  await panel.getByRole("button", { name: "Close panel" }).click()
+  await expect(panel).toHaveAttribute("aria-hidden", "true")
   await page.locator('[data-vxs-tool="panels"]').click()
-  await expect(page.locator("[data-vxs-panels-menu]").getByRole("menuitemradio", { name: "Changes" })).toContainText(
-    /Changes\s*\d+/,
-  )
+  await expect(
+    page
+      .locator("[data-vxs-panels-menu]")
+      .getByRole("menuitemradio", { name: "Changes" })
+      .locator('[data-slot="count"]'),
+  ).toHaveText(count)
 })
 
 test("both column edges resize with the arrow keys and by dragging", async ({ page }) => {
