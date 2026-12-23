@@ -19,3 +19,5 @@ Checks:
 Left for U56: with the flag on, the refusal text and the picker's "Not zero data retention" group have the old look (U56.3, U56.7), and a session kept under zero data retention shows no mark (U56.3).
 For U56.5: the fake agents in `signature-scenarios/base.ts` need a `permission` list, or Settings, Permissions crashes in tests. The real engine always sends one.
 Not run: the other acceptance files. `status/baseline/` is still out of date (`m-frame.md`).
+
+**Merged into `redesign` on 2026-12-23.** Two open units now overlap with it when they merge `redesign`: U14 in `components/titlebar.tsx` and U33 in `components/prompt-input.tsx`. In `prompt-input.tsx` keep the zero data retention rule on every Send button; `composer-zdr.spec.ts` checks it.
