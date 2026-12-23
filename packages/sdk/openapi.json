@@ -40434,6 +40434,9 @@
                   "type": "string"
                 }
               },
+              "browser_check": {
+                "type": "boolean"
+              },
               "continue_loop_on_deny": {
                 "type": "boolean"
               },
@@ -41080,6 +41083,9 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "browser_check": {
+                "type": "boolean"
               },
               "continue_loop_on_deny": {
                 "type": "boolean"

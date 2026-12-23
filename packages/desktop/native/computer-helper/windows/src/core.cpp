@@ -237,12 +237,12 @@ int serve(const Command& command, HANDLE output) {
     UserInputCallbacks detection_callbacks;
     detection_callbacks.physical=[weak_runtime](const auto& event,const auto& session,bool takeover){const auto active=weak_runtime.lock();const auto server=active?active->server_snapshot():nullptr;return server && server->physical_input(event,session,takeover);};
     detection_callbacks.stop=[weak_runtime](auto by,const auto& session){const auto active=weak_runtime.lock();const auto server=active?active->server_snapshot():nullptr;return server && server->stop_from_physical_input(by,session);};
-    detection_callbacks.detection=[weak_runtime](bool alive,auto reason,const auto& session){const auto active=weak_runtime.lock();const auto server=active?active->server_snapshot():nullptr;return server && server->input_detection(alive,reason,session);};
+    detection_callbacks.detection=[weak_runtime](bool alive,auto reason,const auto& session,auto detail){const auto active=weak_runtime.lock();const auto server=active?active->server_snapshot():nullptr;return server && server->input_detection(alive,reason,session,detail);};
     detection_callbacks.readiness_changed=[weak_runtime](const auto& session){const auto active=weak_runtime.lock();const auto server=active?active->server_snapshot():nullptr;if(server)server->foreground_readiness_changed(session);};
     const auto detector=std::make_shared<UserInputService>(guardian->tag(),std::move(detection_callbacks));
     auto native_input=InputBackend::system(captures,guardian);
     const auto input_rules=native_input.text_rules;
-    const auto uia=WindowsUiaBackend::system();
+    const auto uia=recovering_uia_backend();
     auto accessibility_backend=AccessibilityBackend::system(captures,uia);
     const std::weak_ptr<UserInputService> weak_detector=detector;
     accessibility_backend.mutation_current=[weak_detector](const auto& session){const auto current=weak_detector.lock();return current && current->foreground_ready(session);};
@@ -268,6 +268,7 @@ int serve(const Command& command, HANDLE output) {
     };
     options.observations_invalidated = [programs, captures, accessibility] { programs->invalidate_observations(); captures->invalidate(); accessibility->invalidate_observations(); };
     options.cleanup = [programs, captures, accessibility](std::wstring_view) { programs->invalidate_observations(); captures->invalidate(); accessibility->invalidate_observations(true); };
+    options.spent=[uia,inputs]()->std::wstring_view {return uia.unanswered && uia.unanswered()?L"action_unconfirmed":inputs->spent()?L"input_release_unproven":L"";};
     options.release_all=[inputs] { return inputs->release_all(); };
     options.prepare_release_all=[inputs] { return inputs->prepare_release_all(); };
     options.features = [windows, programs, captures, inputs, accessibility,detector] {
@@ -294,11 +295,12 @@ int serve(const Command& command, HANDLE output) {
     // start/reset only retire detector metadata while the exact current session is paused.
     server->register_handler(L"input.setup", 4000, false, false, [detector](const auto& request, const auto& context, auto done) {
       const auto& args = request.args;
-      if (args.Size() != 1 || !args.HasKey(L"action") || args.Lookup(L"action").ValueType() != JsonValueType::String) {
+      const bool detail = args.Size() == 2 && args.HasKey(L"detail") && args.Lookup(L"detail").ValueType() == JsonValueType::Boolean && args.GetNamedBoolean(L"detail");
+      if ((args.Size() != 1 && !detail) || !args.HasKey(L"action") || args.Lookup(L"action").ValueType() != JsonValueType::String) {
         done(Failure{L"failed", L"Invalid input setup arguments."}); return;
       }
       const auto action = args.GetNamedString(L"action");
-      if (action != L"status" && action != L"start" && action != L"reset") {
+      if (action != L"status" && (detail || (action != L"start" && action != L"reset"))) {
         done(Failure{L"failed", L"Invalid input setup action."}); return;
       }
       if (action != L"status") {
@@ -313,18 +315,7 @@ int serve(const Command& command, HANDLE output) {
         })) { done(Failure{L"changed", L"The computer session changed during input setup."}); return; }
         if (!started) { done(Failure{L"unavailable", L"Input detection could not start verification."}); return; }
       }
-      const auto status = detector->setup_status();
-      const wchar_t* state = L"unavailable";
-      switch (status.state) {
-        case UserInputSetupState::needs_calibration: state = L"needs-calibration"; break;
-        case UserInputSetupState::calibrating: state = L"calibrating"; break;
-        case UserInputSetupState::ready: state = L"ready"; break;
-        case UserInputSetupState::unavailable: break;
-      }
-      JsonObject fields; fields.Insert(L"state", JsonValue::CreateStringValue(state));
-      fields.Insert(L"mouse", JsonValue::CreateBooleanValue(status.mouse));
-      fields.Insert(L"keyboard", JsonValue::CreateBooleanValue(status.keyboard));
-      done(Reply{fields, {}});
+      done(Reply{user_input_setup_fields(detector->setup_status(), detail), {}});
     });
     register_surface(L"apps.list", 5000, false, false, [windows](const auto& request, const auto& context, auto done) { windows->list(request.args, context, std::move(done)); });
     register_surface(L"cursor.position", 4000, false, false, [windows](const auto& request, const auto& context, auto done) { windows->cursor(request.args, context, std::move(done)); });

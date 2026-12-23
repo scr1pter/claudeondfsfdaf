@@ -1,0 +1,129 @@
+// A server that keeps its sessions, for archiving and unarchiving (U56.4): it lists archived sessions when asked, takes
+// `PATCH /session/:id` and tells every window that is open on it, as the engine does. One server, any number of pages.
+import type { Page, Route } from "@playwright/test"
+import { WARN_ID, installScenario, minutes, projects, type Scenario } from "./base"
+import treeScenario from "./sidebar"
+
+type Info = {
+  id: string
+  title: string
+  directory: string
+  parentID?: string
+  time: { created: number; updated: number; archived?: number }
+}
+type Event = { directory: string; payload: { type: string; properties: object } }
+
+const archivedSession = (id: string, title: string, days: number, project = projects[0]!): Info => {
+  const at = minutes(days * 24 * 60)
+  return Object.assign(
+    { id, title, directory: project.directory, time: { created: at, updated: at, archived: at + 60_000 } },
+    { slug: id, projectID: project.id, version: "dev" },
+  )
+}
+export const RELEASE = { id: "ses_rel113", title: "Release 1.99.113" }
+export const LOGS = { id: "ses_logs", title: "Trim the update logs" }
+export const SITE = { id: "ses_banner", title: "Drop the old banner" }
+
+const json = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: { "access-control-allow-origin": "*" },
+    body: JSON.stringify(body),
+  })
+const request = (route: Route) => ["fetch", "xhr"].includes(route.request().resourceType())
+
+export function archiveServer() {
+  const setup: Scenario = treeScenario()
+  const sessions = new Map<string, Info>(
+    [
+      ...(setup.mock.sessions as unknown as Info[]).filter((row) => !row.parentID),
+      archivedSession(RELEASE.id, RELEASE.title, 6),
+      archivedSession(LOGS.id, LOGS.title, 9),
+      archivedSession(SITE.id, SITE.title, 20, projects[3]),
+    ].map((row) => [row.id, row]),
+  )
+  // The helpers reach the app as events.
+  const log = [...(setup.mock.events?.() ?? [])] as Event[]
+  /** What the windows sent: `archive` or `unarchive`, and the session. */
+  const writes: string[] = []
+  const held: (() => void)[] = []
+  const state = { fail: false, hold: false, holdList: false, failList: false, quiet: false, missing: "" }
+  const send = (type: string, directory: string, properties: object) =>
+    log.push({ directory, payload: { type, properties } })
+
+  const setArchived = (id: string, archived: number | null) => {
+    const before = sessions.get(id)!
+    const info = { ...before, time: { ...before.time, archived: archived ?? undefined } }
+    sessions.set(id, info)
+    if (!state.quiet)
+      send("session.updated", info.directory, {
+        sessionID: id,
+        info,
+        ...(archived === null && before.time.archived ? { unarchived: true } : {}),
+      })
+    return info
+  }
+  const wait = () => new Promise<void>((resolve) => held.push(resolve))
+
+  return {
+    setup,
+    sessions,
+    writes,
+    state,
+    /** Lets the answers go that `hold` and `holdList` keep back. */
+    release: () => held.splice(0).forEach((go) => go()),
+    waiting: () => held.length,
+    /** Another client of the same server. */
+    archive: (id: string) => setArchived(id, minutes(0)),
+    unarchive: (id: string) => setArchived(id, null),
+    /** Its agent works on: an update that has nothing to do with the archive. */
+    update: (id: string) => {
+      const info = sessions.get(id)!
+      send("session.updated", info.directory, { sessionID: id, info: { ...info } })
+    },
+    forget: (id: string) => sessions.delete(id),
+    reconnected: () => send("server.connected", "global", {}),
+    async install(page: Page, baseURL: string) {
+      let told = 0
+      await installScenario(
+        page,
+        { ...setup, mock: { ...setup.mock, events: () => log.slice(told, (told = log.length)) } },
+        baseURL,
+      )
+      await page.route(/\/session(?:\?|$)/, (route) => {
+        const url = new URL(route.request().url())
+        if (!request(route) || route.request().method() !== "GET") return route.fallback()
+        const directory = url.searchParams.get("directory")
+        // The session list sends archived sessions too; the app leaves them out.
+        const rows = [...sessions.values()].filter((row) => !directory || row.directory === directory)
+        if (!url.pathname.endsWith("/experimental/session")) return json(route, rows)
+        if (state.failList || (directory && directory === state.missing)) return json(route, { message: "No" }, 500)
+        const cursor = Number(url.searchParams.get("cursor") ?? Infinity)
+        const body = rows
+          .filter((row) => url.searchParams.get("archived") === "true" || !row.time.archived)
+          .filter((row) => row.time.updated < cursor)
+          .sort((a, b) => b.time.updated - a.time.updated)
+          .slice(0, Number(url.searchParams.get("limit") ?? 100))
+        return state.holdList ? wait().then(() => json(route, body)) : json(route, body)
+      })
+      // The palette also searches files, which the mock does not know.
+      await page.route(/\/find\/file(?:\?|$)/, (route) => (request(route) ? json(route, []) : route.fallback()))
+      await page.route(/\/session\/ses_[^/?]+(?:\?|$)/, async (route) => {
+        if (!request(route)) return route.fallback()
+        const id = new URL(route.request().url()).pathname.split("/").pop()!
+        if (!sessions.has(id)) return json(route, { name: "NotFoundError", data: { message: "Session not found" } }, 404)
+        if (route.request().method() !== "PATCH") return json(route, sessions.get(id))
+        const { time } = route.request().postDataJSON() as { time: { archived: number | null } }
+        writes.push(`${time.archived === null ? "unarchive" : "archive"} ${id}`)
+        if (state.fail) return json(route, { name: "UnknownError", data: { message: "Disk full" } }, 500)
+        const info = setArchived(id, time.archived)
+        if (state.hold) await wait()
+        return json(route, info)
+      })
+    },
+  }
+}
+
+export { WARN_ID }
+export default () => archiveServer().setup

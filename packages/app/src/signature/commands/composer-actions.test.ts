@@ -10,6 +10,7 @@ const composer = (name: string, log: string[], shown: readonly string[] = ["comp
     openCloud: () => log.push(`${name} cloud`),
     insertCommand: (trigger) => log.push(`${name} /${trigger}`),
     shown: (id) => shown.includes(id),
+    rows: () => [],
   }) satisfies ComposerActions
 
 // These commands read nothing from the frame.
