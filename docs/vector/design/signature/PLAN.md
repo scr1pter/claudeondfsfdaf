@@ -24,7 +24,7 @@ Vector gets a new look and six new features, and **ships by January 1, 2027**. E
 | Dec 30 | Fix it. Read all the code once more |
 | Dec 31 | Switch the new design on and open the final pull request into `main` |
 
-Builder A's 53 units are about 41 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
+Builder A's 54 units are about 42 days of work for one agent, so it needs about ten to twelve agents at once to make Dec 28. **Check on the evening of Dec 24:** if fewer than 22 units are merged, the lead takes units nobody has started. Codex helps only if the owner says so.
 
 **If we run late, cut in this order:** touch in the simulator, if it is not proven by Dec 28; the agent driving the simulator (U46C); the real simulator (U46B, so the pane stays hidden); the live cloud screen inside the pane (second half of U49); moving the window in U43B; U42B. Each feature file ends with its own smaller cuts. A late feature is hidden, never faked. Never cut the frame, Chat, New session, Changes, Settings, the check with the switch off, or the code review.
 
@@ -32,8 +32,8 @@ Builder A's 53 units are about 41 days of work for one agent, so it needs about 
 
 | Builder | Account | Takes |
 |---|---|---|
-| **A** | Claude (2) | **Every screen, except the two the lead had already started,** and what runs behind them. All of Settings, the editor, every pane, dialog, menu and button |
-| **Lead** | Claude (1) | New session and Home, bringing in `main`, the frame check, the browser tests, the final check |
+| **A** | Claude (2) | **Every screen,** and what runs behind them. All of Settings, the editor, every pane, dialog, menu and button |
+| **Lead** | Claude (1) | Bringing in `main`, the frame check, the browser tests, the final check |
 
 The two Codex accounts are a reserve. They build nothing unless the owner says so.
 
@@ -56,7 +56,6 @@ Size is for one agent: S a quarter day, M half a day, L a full day, XL two days 
 
 | Unit | What | Match these boards and states | After | Size |
 |---|---|---|---|---|
-| **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
 | **M2A** | Bring `main`, with pull requests #190, #192 and #193, into `redesign` ([how](build/features/new-screens.md)) | no board | started | S |
 | **U16** | Check the whole frame against its boards, then freeze it | Chat (all values in scope), More (open=more and every menu but feedback, notes, update), Simulator (frame only) | U07B, U14 | L |
 | **U53A** | Open the draft pull request `redesign` into `main`, read the first full CI run, hand out the failures | no board | now | M |
@@ -72,6 +71,7 @@ The sidebar is done: 383 px wide, and each running session shows once, in the ap
 |---|---|---|---|---|
 | **U17** | Settings frame, navigation and the shared page parts | Settings-General shell=route, page=general (frame and nav only), branches=true, false | now | M |
 | **U07B** | Shortcuts, links and other screens open the new places; `ctx.openPanel(id)`, pane badges and Live marks ([details](build/features/shared.md), section 2) | no board; the old design must not change | now | L |
+| **U14** | New session and Home | Chat view=new with sidebar=expanded, rail, hidden; Onboarding step=welcome (stage only) | started | L |
 | **U24A** | Model picker | Models view=picker, search; account=codium, free, keys; local, limit=true | now | M |
 | **U57** | Button check: a tool that compares every control on a board with the app, then clicks each one and reports those that do nothing | no board: unit tests on two small test pages | now | M |
 
