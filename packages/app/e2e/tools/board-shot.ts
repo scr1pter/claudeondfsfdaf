@@ -179,12 +179,10 @@ function pinSidebar(selector: string) {
 }
 
 /**
- * The same for a pane docked beside the chat. A board lets it share the spare room (the Tasks pane is 320.34 px wide and
- * starts at 1199.66), so all its text is drawn a fraction of a pixel off; the app's panes are whole numbers. And where
- * the 383 px sidebar leaves too little room for both, the board's row wraps and draws the pane below the chat, out of
- * the window: the row is kept in one line, as in the app.
+ * Keeps a pane docked beside the chat in the window. Where the 383 px sidebar leaves too little room for both, the
+ * board's row wraps and draws the pane below the chat; the app never wraps that row.
  */
-function pinPanes(selector: string) {
+function keepPaneBeside(selector: string) {
   const inFlow = (item: Element) => ["static", "relative"].includes(getComputedStyle(item).position)
   for (const pane of document.querySelector(selector)?.querySelectorAll<HTMLElement>("aside") ?? []) {
     const row = pane.parentElement
@@ -197,19 +195,6 @@ function pinPanes(selector: string) {
       return item !== pane && inFlow(item) && box.height > 0 && box.width > 0 && top >= box.bottom
     })
     if (wrapped) row.style.flexWrap = "nowrap"
-    const width = pane.getBoundingClientRect().width
-    const basis = parseFloat(getComputedStyle(pane).flexBasis)
-    if (Number.isInteger(width) || !(Math.abs(width - basis) < 1)) continue
-    pane.style.flex = `0 0 ${Math.round(basis)}px`
-    // Drawn afresh, for the reason given above `pinSidebar`.
-    const scrolled = [pane, ...pane.querySelectorAll<HTMLElement>("*")]
-      .filter((item) => item.scrollTop > 0)
-      .map((item) => ({ item, top: item.scrollTop }))
-    const display = pane.style.display
-    pane.style.display = "none"
-    pane.getBoundingClientRect()
-    pane.style.display = display
-    for (const entry of scrolled) entry.item.scrollTop = entry.top
   }
 }
 
@@ -320,7 +305,7 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
         let width = Math.ceil(wanted / 0.94) + 2
         if ((width - wanted) % 2 !== 0) width++
         if (width > item.width) await tab.setViewportSize({ width, height: item.height })
-        await tab.evaluate(pinPanes, WINDOW)
+        await tab.evaluate(keepPaneBeside, WINDOW)
         const box = await window.boundingBox()
         if (!box) throw new Error(`${request.board} has no window box`)
         rect = {
@@ -336,7 +321,7 @@ export async function shootBoards(requests: BoardRequest[], existing?: Browser):
       let docked = dock ? (await tab.evaluate(dockStage, WINDOW)) > 0 : undefined
       for (const action of request.actions ?? []) await act(tab, action)
       if (dock && request.actions?.length) docked = (await tab.evaluate(dockStage, WINDOW)) > 0 || docked
-      if (request.clip === "window" && request.actions?.length) await tab.evaluate(pinPanes, WINDOW)
+      if (request.clip === "window" && request.actions?.length) await tab.evaluate(keepPaneBeside, WINDOW)
       if (request.actions?.length) {
         await tab.mouse.move(0, 0)
         await tab.waitForTimeout(400)
