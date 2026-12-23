@@ -51,18 +51,20 @@ afterAll(() => {
   mock.restore()
 })
 
-function mount(host: HTMLElement) {
+const steer = { value: "steer", label: "Steer" }
+const queue = { value: "queue", label: "Queue" }
+
+function mount(host: HTMLElement, options = () => [steer, queue], onChange: (value: string) => void = () => undefined) {
   cleanups.push(
     web.render(
       () =>
         solid.createComponent(Row, {
           title: "Follow-up behavior",
-          options: [
-            { value: "steer", label: "Steer" },
-            { value: "queue", label: "Queue" },
-          ],
+          get options() {
+            return options()
+          },
           value: "steer",
-          onChange: () => undefined,
+          onChange,
         }),
       host,
     ),
@@ -75,6 +77,16 @@ async function open(trigger: HTMLElement) {
   trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
   await new Promise((resolve) => setTimeout(resolve, 20))
   return document.querySelector<HTMLElement>('[data-slot="select-v2-content"]')
+}
+
+/** Chooses an option of the open list from the keyboard, and waits until a list has closed. */
+async function choose(label: string) {
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+    (item) => item.textContent === label,
+  )!
+  option.focus()
+  option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))
+  await new Promise((resolve) => setTimeout(resolve, 200))
 }
 
 describe("Settings select row", () => {
@@ -101,5 +113,41 @@ describe("Settings select row", () => {
     const list = await open(mount(host))
     expect(list).not.toBeNull()
     expect(host.contains(list)).toBe(false)
+  })
+
+  test("its list stays open, with the focus on the same option, when its options are read again", async () => {
+    const host = document.createElement("div")
+    document.body.append(host)
+    const [options, setOptions] = solid.createSignal([steer])
+    const trigger = mount(host, options)
+    await open(trigger)
+    const shown = () => [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)
+    expect(shown()).toEqual(["Steer"])
+
+    setOptions([{ ...steer }, queue])
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(shown()).toEqual(["Steer", "Queue"])
+    expect(trigger.getAttribute("aria-expanded")).toBe("true")
+    expect(document.activeElement?.textContent).toBe("Steer")
+
+    // A choice still closes it, also of the option that is chosen already.
+    await choose("Steer")
+    expect(trigger.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  test("a choice that changes its options at once closes it", async () => {
+    const host = document.createElement("div")
+    document.body.append(host)
+    const [options, setOptions] = solid.createSignal([steer, queue])
+    const chosen: string[] = []
+    const trigger = mount(host, options, (value) => {
+      chosen.push(value)
+      if (value === "queue") setOptions([steer])
+    })
+    await open(trigger)
+    await choose("Queue")
+    expect(chosen[0]).toBe("queue")
+    expect(options()).toEqual([steer])
+    expect(trigger.getAttribute("aria-expanded")).toBe("false")
   })
 })
