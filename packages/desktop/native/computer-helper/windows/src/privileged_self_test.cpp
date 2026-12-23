@@ -351,7 +351,7 @@ class NativeScenario final {
     auto capture_backend = CaptureBackend::system(windows_privileged_inventory_failure, windows_privileged_capture_read_failure);
     try { capture_backend = diagnostic_capture_backend(capture_backend); } catch (...) {}
     state->captures = std::make_shared<CaptureService>(std::move(capture_backend));
-    const auto uia = WindowsUiaBackend::system(); auto accessibility_backend = AccessibilityBackend::system(state->captures, uia);
+    const auto uia = recovering_uia_backend(); auto accessibility_backend = AccessibilityBackend::system(state->captures, uia);
     accessibility_backend.mutation_current = [weak](const auto& session) { const auto active = weak.lock(); return active && active->available() && active->detector && active->detector->foreground_ready(session); };
     state->accessibility = std::make_shared<AccessibilityService>(std::move(accessibility_backend));
     guardian = InputGuardian::native(); auto native_input = InputBackend::system(state->captures, guardian); const auto rules = native_input.text_rules;

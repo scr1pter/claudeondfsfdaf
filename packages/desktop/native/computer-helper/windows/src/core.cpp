@@ -242,7 +242,7 @@ int serve(const Command& command, HANDLE output) {
     const auto detector=std::make_shared<UserInputService>(guardian->tag(),std::move(detection_callbacks));
     auto native_input=InputBackend::system(captures,guardian);
     const auto input_rules=native_input.text_rules;
-    const auto uia=WindowsUiaBackend::system();
+    const auto uia=recovering_uia_backend();
     auto accessibility_backend=AccessibilityBackend::system(captures,uia);
     const std::weak_ptr<UserInputService> weak_detector=detector;
     accessibility_backend.mutation_current=[weak_detector](const auto& session){const auto current=weak_detector.lock();return current && current->foreground_ready(session);};

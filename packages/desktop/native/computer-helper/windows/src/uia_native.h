@@ -149,7 +149,14 @@ struct UiaPointBackend {
   std::function<UiaElement(const UiaElement&)> parent;
   std::function<bool(const UiaElement&, const UiaElement&)> equal;
   std::function<UiaSecurity(const UiaElement&)> security;
+  // Only resolve_uia_hit uses these two; note may be empty.
+  std::function<UiaChildren(const UiaElement&, size_t)> children;
+  std::function<void(WindowsUiaPhase)> note;
 };
+// A pointer lookup inside one ticket. It starts at the element that Windows names for the point, once the same
+// checks as above place that element in root, and otherwise at root. From there it searches as it always has, so a
+// field under a container that the app named instead is still found. Password and disabled elements are returned.
+UiaElement resolve_uia_hit(const UiaElement& root, POINT point, const UiaPointBackend&);
 UiaElement resolve_uia_overlay_point(const UiaElement& root, POINT point, const UiaPointBackend&);
 bool resolve_uia_overlay_membership(const UiaElement& root, const UiaElement& element, POINT point, const UiaPointBackend&);
 struct UiaMenuShortcut { std::vector<std::wstring> path; std::wstring accelerator; std::wstring access; };
@@ -193,9 +200,23 @@ struct WindowsUiaBackend {
   std::function<bool(const UiaObservation&, const UiaName&, std::wstring_view, const std::optional<std::wstring>&,
                      const std::function<bool()>& metadata_gate)> commit;
   std::function<std::optional<UiaMenuShortcut>(const UiaElement&, const UiaElement&)> menu_target;
+  // False for an element of another worker. Empty means one worker for good, as in most fixtures.
+  std::function<bool(const UiaElement&)> owns;
+  // Only recovering_uia_backend sets it. The caller says that a new step starts, before its first observation.
+  // False forbids a new worker, for a step whose first observation may come after it has pressed something.
+  std::function<void(bool may_replace)> begin_step;
   static WindowsUiaBackend system(std::shared_ptr<WindowsUiaDiagnostic> diagnostic = {},
                                   WindowsUiaDeadline root_deadline = WindowsUiaDeadline::max());
 };
+
+// Keeps one slow app from ending every later lookup. A worker whose question ran out of time is thrown away and the
+// failed step stays failed. Only the first root lookup of the next step may start a new worker, so no worker changes
+// between an observation, the permission checks that rest on it and the action. At most four new workers start in a
+// minute; then no_ui_tree carries the reason app_not_responding and names the app. After an accessibility action
+// whose result is unknown no worker starts again: action_unconfirmed, and only a fresh helper goes on.
+inline constexpr size_t windows_uia_replacements = 4;
+inline constexpr uint64_t windows_uia_replacement_window_ms = 60'000;
+WindowsUiaBackend recovering_uia_backend(std::function<WindowsUiaBackend()> open = {}, std::function<uint64_t()> now = {});
 
 // Only for the owner of a new observation, before it has any UIA element or root to preserve.
 // On a retry the owner adopts the new backend so subsequent work uses its own elements. A retry opens only
@@ -226,6 +247,7 @@ class WindowsUiaObserver final {
   UiaObservation pointer(const WindowsWindow& window, POINT point);
   bool same(const UiaObservation& left, const UiaObservation& right) const;
   bool fresh(const UiaObservation&, uint64_t maximum_age_ms = 50) const noexcept;
+  void begin_step(bool may_replace) const { if (backend_.begin_step) backend_.begin_step(may_replace); }
   void close();
  private:
   WindowsUiaBackend backend_;

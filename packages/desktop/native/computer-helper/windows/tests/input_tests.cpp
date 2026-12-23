@@ -104,6 +104,7 @@ class FakeGuardian final : public InputGuardian {
 };
 struct Element final : InputElementWitness {};
 struct Fixture {
+  std::function<void(bool)> begin_step; std::vector<bool> steps;
   uint64_t now = 1000; bool inside = false, live = true, admitted = true, capture_valid = true, metadata_current = true;
   bool point_current = true, foreground_current = true, keyboard_current = true, quiet = true, available = true;
   bool enabled = true, focused = true, focusable = true, value_pattern = true, text_pattern = false, ref_current = true, element_current = true;
@@ -154,6 +155,7 @@ struct Fixture {
     };
     native.now = [this] { return now; }; guard = std::make_shared<WindowsGuard>(std::move(native));
     InputObservationProvider provider;
+    provider.begin_step = [this](bool may_replace) { if (begin_step) begin_step(may_replace); };
     provider.focused = [this](const auto&, const auto&) { return observe(); };
     provider.pointer = [this](const auto&, POINT, const auto&) { return observe(); };
     provider.bind = [this](const auto& observation, const InputExpectedTarget& expected, const auto&) {
@@ -1023,6 +1025,19 @@ size_t run_input_tests() {
     Fixture partial; partial.batch_result = InputPostResult::uncertain; partial.reflect_uncertain = true;
     failure(partial.take(L"input.type"), L"failed"); partial.pump(); failure(partial.take(L"input.key"), L"unavailable");
     check(reason(*partial.result) == L"input_release_unproven", "input.uncertain-native-outcome-never-clears-and-says-so");
+  });
+  test([] {
+    // The step is announced once, before anything is observed or pressed. Only an operation that observes first may
+    // bring a new accessibility worker: a drag whose later point has a ref first reads with its button down.
+    const auto run = [](std::wstring_view op, const std::function<void(JsonObject&)>& change) {
+      Fixture fixture; fixture.begin_step = [&](bool may_replace) { check(fixture.steps.empty() && fixture.binds == 0 && fixture.events.empty(), "input.step-starts-before-any-observation-or-press"); fixture.steps.push_back(may_replace); };
+      auto args = fixture.args(op); if (change) change(args); fixture.send(op, args); fixture.pump(); check(fixture.steps.size() == 1, "input.one-step-per-operation"); return static_cast<bool>(fixture.steps.front());
+    };
+    const auto targets = [](const wchar_t* value) { return [value](JsonObject& args) { args.Insert(L"targets", JsonArray::Parse(value)); }; };
+    for (const auto op : {L"input.key", L"input.type", L"input.hold"}) check(run(op, {}), "input.keyboard-step-observes-first");
+    for (const auto op : {L"input.move", L"input.click", L"input.scroll", L"input.drag"}) check(!run(op, {}), "input.coordinate-step-replaces-nothing");
+    check(run(L"input.click", [](JsonObject& args) { args.Insert(L"ref", JsonValue::CreateStringValue(L"other-ref")); }), "input.referenced-click-observes-first");
+    check(!run(L"input.drag", targets(LR"([{"pid":123},{"pid":123},{"pid":123,"ref":"other-ref"}])")) && run(L"input.drag", targets(LR"([{"pid":123,"ref":"other-ref"},{"pid":123},{"pid":123}])")), "input.drag-step-follows-its-first-point");
   });
   return groups;
 }

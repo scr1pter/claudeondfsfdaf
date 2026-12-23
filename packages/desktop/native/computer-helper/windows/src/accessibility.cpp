@@ -33,8 +33,8 @@ JsonObject structural(const WindowsWindow& window) {
   signals.Insert(L"windowClass", JsonValue::CreateStringValue(window.window_class)); if (window.child_shell) signals.Insert(L"childShell", JsonValue::CreateBooleanValue(*window.child_shell));
   fields.Insert(L"signals", signals); return fields;
 }
-template<class Body> void run_accessibility_operation(const OperationContext& context, std::atomic_bool& closed, AccessibilityRegistry& registry, const Dispatcher::Completion& done, Body body) {
-  try { current(context); if (closed.load()) failure(L"changed"); auto result = body(); current(context); if (closed.load()) failure(L"changed"); done(std::move(result)); }
+template<class Body> void run_accessibility_operation(const OperationContext& context, std::atomic_bool& closed, AccessibilityRegistry& registry, const std::function<void(bool)>& begin_step, const Dispatcher::Completion& done, Body body) {
+  try { current(context); if (closed.load()) failure(L"changed"); if (begin_step) begin_step(true); auto result = body(); current(context); if (closed.load()) failure(L"changed"); done(std::move(result)); }
   catch (const Failure& error) { done(error); }
   catch (...) { done(Failure{L"no_ui_tree", L"The accessibility provider is unavailable."}); }
   // Destruction occurs after all authority fences, including on an error/timeout path.
@@ -179,7 +179,7 @@ Reply AccessibilityService::hit(UiaElement element, const WindowsWindow& window,
 }
 
 void AccessibilityService::tree(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     if (!keys(args, {L"pid", L"windowId", L"maxNodes", L"maxDepth"}) || args.HasKey(L"pid") == args.HasKey(L"windowId")) failure();
     const auto count = safe_integer(field(args, L"maxNodes")), depth = safe_integer(field(args, L"maxDepth"));
     const auto pid = safe_integer(field(args, L"pid")); const auto id = text(field(args, L"windowId"));
@@ -193,8 +193,9 @@ void AccessibilityService::tree(const JsonObject& args, const OperationContext& 
     for (const auto& window : windows) WindowsSessionPolicy(session).require(window, WindowsPolicyOperation::observe);
     const auto snapshot = publish(context, [&] { return registry_.begin_snapshot(session); });
     JsonArray nodes; bool truncated = false;
+    const auto lost = [&] { return backend_.uia.available && !backend_.uia.available(); };
     for (const auto& window : windows) {
-      if (nodes.Size() >= limit || backend_.now() >= deadline) { truncated = true; break; }
+      if (nodes.Size() >= limit || (nodes.Size() != 0 && lost()) || backend_.now() >= deadline) { truncated = true; break; }
       auto root = backend_.uia.root(window);
       struct Node { UiaElement element; size_t depth; };
       std::deque<Node> queue{{root, 1}}; std::set<uint64_t> visited;
@@ -231,7 +232,10 @@ void AccessibilityService::tree(const JsonObject& args, const OperationContext& 
           if (node.depth < maximum_depth) for (const auto& element : children.elements) { if (queue.size() >= limit) { truncated = true; break; } queue.push_back(Node{element, node.depth + 1}); }
         } catch (const Failure& error) {
           if (error.code == L"changed" || error.code == L"stale_ref" || error.code == L"protected" || error.code == L"not_granted" || error.code == L"secure_desktop") throw;
-          truncated = true;
+          truncated = true; if (!lost()) continue;
+          // The app answered too late, so nothing more can be read in this step.
+          if (nodes.Size() == 0) throw;
+          break;
         }
       }
     }
@@ -239,7 +243,7 @@ void AccessibilityService::tree(const JsonObject& args, const OperationContext& 
   });
 }
 void AccessibilityService::focused(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     if (args.Size() != 0) failure();
     const auto window = backend_.foreground(); if (!backend_.windows.current(window)) failure(L"stale_ref");
     try { WindowsSessionPolicy(*context.session).require(window, WindowsPolicyOperation::observe); }
@@ -250,7 +254,7 @@ void AccessibilityService::focused(const JsonObject& args, const OperationContex
   });
 }
 void AccessibilityService::hit_test(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     const auto capture = text(field(args, L"captureId")); const auto x = signed_integer(field(args, L"x")), y = signed_integer(field(args, L"y"));
     if (!keys(args, {L"captureId", L"x", L"y"}) || !capture || !x || !y || !backend_.capture || !backend_.capture_current) failure();
     const auto& session = *context.session; const auto frame = backend_.capture(*capture, session); if (!backend_.capture_current(frame, session)) failure(L"stale_frame");
@@ -271,7 +275,7 @@ void AccessibilityService::hit_test(const JsonObject& args, const OperationConte
   });
 }
 void AccessibilityService::resolve(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     const auto ref = text(field(args, L"ref")); if (!keys(args, {L"ref"}) || !ref) failure();
     AccessibilityReference record; bool refreshing = false;
     try { record = registry_.resolve(*ref, *context.session); } catch (const Failure&) { record = registry_.receipt(*ref, *context.session); refreshing = true; }
@@ -283,7 +287,7 @@ void AccessibilityService::resolve(const JsonObject& args, const OperationContex
 void AccessibilityService::perform(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) { mutate(args, context, std::move(done), false); }
 void AccessibilityService::set_value(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done) { mutate(args, context, std::move(done), true); }
 void AccessibilityService::mutate(const JsonObject& args, const OperationContext& context, Dispatcher::Completion done, bool setting) {
-  run_accessibility_operation(context, closed_, registry_, done, [&]() -> Reply {
+  run_accessibility_operation(context, closed_, registry_, backend_.uia.begin_step, done, [&]() -> Reply {
     if (!keys(args, {L"ref", L"action", L"value", L"pid", L"elementId", L"sessionId", L"phaseRevision"}) ||
         args.HasKey(setting ? L"action" : L"value")) failure();
     const auto ref = text(field(args, L"ref")), payload = text(field(args, setting ? L"value" : L"action"), setting ? 4000 : 64, setting);

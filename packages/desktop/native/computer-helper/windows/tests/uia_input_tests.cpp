@@ -132,6 +132,14 @@ size_t run_uia_input_tests() {
     require(!provider.fresh(actual, 50), "uia-input.structural-witness-cannot-be-upgraded-to-text");
     refusal([&] { provider.bind(actual, {}, fixture.session); }, L"stale_ref");
   });
+  test([] {
+    // Only an app without any element path gets the structural fallback. A silent app is reported by name.
+    Fixture fixture; std::vector<bool> steps; fixture.backend.begin_step = [&](bool may_replace) { steps.push_back(may_replace); };
+    fixture.backend.root = [](const auto&) -> UiaElement { throw Failure{L"no_ui_tree", L"Fixture did not answer.", L"app_not_responding"}; };
+    auto provider = fixture.provider(); provider.begin_step(false); provider.begin_step(true); require(steps == std::vector<bool>{false, true}, "uia-input.step-reaches-the-backend");
+    try { static_cast<void>(provider.pointer(fixture.window, POINT{10, 10}, fixture.session)); throw std::runtime_error("uia-input.silent-app-missing-refusal"); }
+    catch (const Failure& failure) { require(failure.code == L"no_ui_tree" && failure.reason == L"app_not_responding", "uia-input.silent-app-keeps-its-reason"); }
+  });
   return groups;
 }
 }

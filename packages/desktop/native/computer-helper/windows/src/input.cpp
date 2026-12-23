@@ -541,6 +541,8 @@ struct InputService::State : std::enable_shared_from_this<InputService::State> {
         if (active) throw Failure{L"busy",L"Another native input operation is active."}; flight->lease=journal.begin(); flight->started=now(); active=flight;
       }
       if (flight->session.paused) throw Failure{L"stopped",L"The native computer session is paused."};
+      // Without a ref at the first point, a pointer operation first reads after its button is down.
+      if (observations.begin_step) observations.begin_step(!flight->request.pointer || flight->request.targets.front().ref || flight->request.targets.front().element_id);
       if (flight->request.pointer) { flight->receipt=backend.receipt(flight->request.capture_id,flight->session); (void)pointer(flight,0); }
       else { flight->window=backend.focused_window(flight->session); (void)keyboard(flight,true); }
       if (flight->session.mode!=L"foreground") throw Failure{L"needs_foreground",L"Windows input requires foreground mode."};

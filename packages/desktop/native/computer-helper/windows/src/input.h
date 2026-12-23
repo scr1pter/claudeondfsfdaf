@@ -43,6 +43,8 @@ struct InputObservationProvider {
   std::function<bool(const InputObservation&, const InputObservation&)> same;
   std::function<bool(const InputObservation&, uint64_t)> fresh;
   std::function<std::optional<std::vector<InputMenuShortcut>>(const InputObservation&, const ServerSession&)> menus;
+  // Optional. Called once per operation, before anything is observed or pressed.
+  std::function<void(bool may_replace)> begin_step;
   std::function<void()> close;
 };
 struct InputNativeKey {

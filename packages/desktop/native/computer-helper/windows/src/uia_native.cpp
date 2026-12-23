@@ -138,7 +138,8 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
   winrt::com_ptr<IUIAutomationTreeWalker> walker_;
   winrt::com_ptr<IUIAutomationCacheRequest> structural_;
   std::vector<std::weak_ptr<WindowsUiaElement>> elements_;
-  uint64_t sequence_ = 0;
+  // Shared by all workers: the registry tells elements apart by identity, also across a replacement.
+  static inline std::atomic<uint64_t> sequence_{0};
   const UiaObservation* mutation_ = nullptr;
   std::wstring mutation_name_;
   std::function<bool()> mutation_gate_;
@@ -184,7 +185,9 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
     return *support;
   }
   IUIAutomationElement* native(const UiaElement& value) {
-    current_call(); if (!value || !value->native_ || !value->native_->element) unavailable(); return value->native_->element.get();
+    current_call(); if (!value || !value->native_ || !value->native_->element) unavailable();
+    if (!owns(value)) throw Failure{L"stale_ref", L"The native accessibility target changed."};
+    return value->native_->element.get();
   }
   std::vector<int> runtime_id(IUIAutomationElement* element) {
     SAFEARRAY* array = nullptr; note(WindowsUiaPhase::runtime_id); current_call();
@@ -516,6 +519,8 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
     backend.parent = [this](const auto& value) { return parent(value); };
     backend.equal = [this](const auto& left, const auto& right) { return equal(left, right); };
     backend.security = [this](const auto& value) { return security(value); };
+    backend.children = [this](const auto& value, size_t limit) { return children(value, limit); };
+    backend.note = [this](auto phase) { note(phase); };
     return backend;
   }
   UiaElement overlay_hit(const UiaElement& root, POINT point) {
@@ -527,28 +532,8 @@ class NativeUia final : public std::enable_shared_from_this<NativeUia> {
     const auto expected = root(window);
     return resolve_uia_overlay_membership(expected, element, point, overlay_backend());
   }
-  UiaElement hit(const UiaElement& root, POINT point) {
-    note(WindowsUiaPhase::hit_setup); struct Node { UiaElement element; size_t depth; };
-    std::deque<Node> queue{{root, 0}}; std::vector<uint64_t> visited; UiaElement result; size_t selected_depth = 0; bool ambiguous = false;
-    const auto pid = security(root).pid;
-    while (!queue.empty() && visited.size() < 400) {
-      note(WindowsUiaPhase::hit_loop); current_call(); const auto node = queue.front(); queue.pop_front();
-      note(WindowsUiaPhase::hit_cycle); if (std::find(visited.begin(), visited.end(), node.element->identity) != visited.end()) unavailable(); visited.push_back(node.element->identity);
-      const auto state = security(node.element); note(WindowsUiaPhase::hit_pid); if (state.pid != pid) unavailable();
-      if (!state.bounds || !state.bounds->contains(point)) continue;
-      if (!result || node.depth > selected_depth) { result = node.element; selected_depth = node.depth; ambiguous = false; }
-      else if (node.depth == selected_depth) { note(WindowsUiaPhase::hit_equal); if (!equal(result, node.element)) ambiguous = true; }
-      note(WindowsUiaPhase::hit_depth); if (node.depth >= 30) unavailable();
-      note(WindowsUiaPhase::hit_children); const auto descendants = children(node.element, 400 - visited.size() - std::min<size_t>(queue.size(), 400 - visited.size()));
-      if (descendants.truncated) unavailable();
-      note(WindowsUiaPhase::hit_enqueue); for (const auto& child : descendants.elements) queue.push_back(Node{child, node.depth + 1});
-    }
-    // Preserve the original terminal guard's short-circuit order, naming only the failing fact.
-    note(WindowsUiaPhase::hit_queue_limit); if (!queue.empty()) unavailable();
-    note(WindowsUiaPhase::hit_ambiguous); if (ambiguous) unavailable();
-    note(WindowsUiaPhase::hit_empty); if (!result) unavailable();
-    note(WindowsUiaPhase::hit_end); return result;
-  }
+  UiaElement hit(const UiaElement& root, POINT point) { note(WindowsUiaPhase::hit_setup); return resolve_uia_hit(root, point, overlay_backend()); }
+  bool owns(const UiaElement& value) const noexcept { return value && value->native_ && value->native_->owner == actor_; }
   std::optional<std::wstring> value(const UiaElement& element) {
     const auto state = security(element); if (state.password) throw Failure{L"secure_field", L"The native field is secure."};
     winrt::com_ptr<IUIAutomationValuePattern> pattern;
@@ -666,6 +651,7 @@ WindowsUiaBackend WindowsUiaBackend::system(std::shared_ptr<WindowsUiaDiagnostic
   backend.close = [native] { native->close(); };
   backend.menu_shortcuts = [native](const auto& root) { try { return native->call([native, root] { return native->menus(root); }); } catch (...) { return std::optional<std::vector<UiaMenuShortcut>>{}; } };
   backend.available = [native] { return native->available(); };
+  backend.owns = [native](const auto& element) { return native->owns(element); };
   backend.wait_exited = [native](WindowsUiaDeadline deadline) { return native->wait_exited(deadline); };
   backend.commit = [native](const auto& observed, const auto& name, std::wstring_view action, const std::optional<std::wstring>& text,const std::function<bool()>& metadata_gate) {
     const auto attempted = std::make_shared<std::atomic_bool>(false);
@@ -810,6 +796,114 @@ UiaElement observe_first_uia_root(WindowsUiaBackend& backend, std::shared_ptr<Wi
 }
 
 namespace {
+constexpr size_t recovering_stuck_limit = 4;
+struct RecoveringUia {
+  using Worker = std::shared_ptr<WindowsUiaBackend>;
+  std::function<WindowsUiaBackend()> open;
+  std::function<uint64_t()> now;
+  std::mutex mutex;
+  Worker worker;
+  // Retired workers whose thread still sits in a call that the app has not answered.
+  std::vector<Worker> stuck;
+  std::deque<uint64_t> replaced;
+  std::wstring app;
+  bool closed = false, starting = false, acted = false, unconfirmed = false;
+
+  static bool alive(const WindowsUiaBackend& uia) { return !uia.available || uia.available(); }
+  static bool exited(const WindowsUiaBackend& uia, std::chrono::milliseconds wait) { return !uia.wait_exited || uia.wait_exited(std::chrono::steady_clock::now() + wait); }
+  static void owned(const WindowsUiaBackend& uia, const UiaElement& element) {
+    if (element && uia.owns && !uia.owns(element)) throw Failure{L"stale_ref", L"The native accessibility target changed."};
+  }
+  [[noreturn]] void silent() const {
+    const auto name = sanitize_uia(app, 100);
+    throw Failure{L"no_ui_tree", (name.empty() ? std::wstring(L"The app") : name) + L" did not answer in time, so its window could not be read.", L"app_not_responding"};
+  }
+  Worker begin_question() { std::lock_guard lock(mutex); starting = false; return worker; }
+  // True when this step has already acted, so that nobody knows what the app made of it.
+  bool lost(const Worker& used) {
+    if (alive(*used)) return false;
+    std::lock_guard lock(mutex); if (worker != used || !acted) return false;
+    unconfirmed = true; return true;
+  }
+  [[noreturn]] static void unknown_result() { throw Failure{L"changed", L"The native accessibility action could not be confirmed.", L"action_unconfirmed"}; }
+  template<class Body> auto ask(Body body) -> decltype(body(std::declval<const WindowsUiaBackend&>())) {
+    const auto used = begin_question();
+    try { auto result = body(*used); (void)lost(used); return result; }
+    catch (...) { if (lost(used)) unknown_result(); throw; }
+  }
+  template<class Body> bool act(bool refusal_proves_nothing_happened, Body body) {
+    const auto used = begin_question(); if (!alive(*used)) unavailable();
+    const auto unknown = [&] { std::lock_guard lock(mutex); acted = true; if (!alive(*used)) unconfirmed = true; return unconfirmed; };
+    try { const bool result = body(*used); (void)unknown(); return result; }
+    catch (const Failure& failure) { if (refusal_proves_nothing_happened && failure.code == L"no_ui_tree") throw; if (unknown()) unknown_result(); throw; }
+    catch (...) { if (unknown()) unknown_result(); throw; }
+  }
+  void replace(const Worker& dead) {
+    {
+      std::lock_guard lock(mutex);
+      if (unconfirmed) throw Failure{L"no_ui_tree", L"The result of the last accessibility action is unknown.", L"action_unconfirmed"};
+      const auto time = now();
+      while (!replaced.empty() && (time < replaced.front() || time - replaced.front() >= windows_uia_replacement_window_ms)) replaced.pop_front();
+      std::erase_if(stuck, [](const auto& old) { return exited(*old, std::chrono::milliseconds(0)); });
+      if (replaced.size() >= windows_uia_replacements || stuck.size() >= recovering_stuck_limit) silent();
+      replaced.push_back(time);
+    }
+    if (dead->close) dead->close();
+    const bool ended = exited(*dead, std::chrono::milliseconds(50));
+    const auto fresh = std::make_shared<WindowsUiaBackend>(open());
+    {
+      std::lock_guard lock(mutex);
+      if (!closed) { if (!ended) stuck.push_back(dead); worker = fresh; return; }
+    }
+    if (fresh->close) fresh->close();
+    unavailable();
+  }
+  UiaElement root(const WindowsWindow& window) {
+    Worker dead;
+    { std::lock_guard lock(mutex); if (starting && !closed && !alive(*worker)) dead = worker; starting = false; }
+    if (dead) replace(dead); // It names the app that was lost, so the name changes only below.
+    { std::lock_guard lock(mutex); app = window.owner.identity.name; }
+    return ask([&](const auto& uia) { return uia.root(window); });
+  }
+};
+}
+
+WindowsUiaBackend recovering_uia_backend(std::function<WindowsUiaBackend()> open, std::function<uint64_t()> now) {
+  const auto state = std::make_shared<RecoveringUia>();
+  state->open = open ? std::move(open) : [] { return WindowsUiaBackend::system(); };
+  state->now = now ? std::move(now) : std::function<uint64_t()>(now_ms);
+  state->worker = std::make_shared<WindowsUiaBackend>(state->open());
+  // The smoke driver's overlay_hit and overlay_belongs stay empty: it owns its worker and never recovers.
+  WindowsUiaBackend backend;
+  backend.begin_step = [state](bool may_replace) { std::lock_guard lock(state->mutex); state->starting = may_replace; state->acted = false; };
+  backend.root = [state](const auto& window) { return state->root(window); };
+  backend.security = [state](const auto& element) { return state->ask([&](const auto& uia) { state->owned(uia, element); return uia.security(element); }); };
+  backend.name = [state](const auto& element) { return state->ask([&](const auto& uia) { state->owned(uia, element); return uia.name(element); }); };
+  backend.value = [state](const auto& element) { return state->ask([&](const auto& uia) { state->owned(uia, element); return uia.value(element); }); };
+  backend.children = [state](const auto& element, size_t limit) { return state->ask([&](const auto& uia) { state->owned(uia, element); return uia.children(element, limit); }); };
+  backend.parent = [state](const auto& element) { return state->ask([&](const auto& uia) { state->owned(uia, element); return uia.parent(element); }); };
+  backend.focused = [state](const auto& root) { return state->ask([&](const auto& uia) { state->owned(uia, root); return uia.focused(root); }); };
+  backend.hit = [state](const auto& root, POINT point) { return state->ask([&](const auto& uia) { state->owned(uia, root); return uia.hit(root, point); }); };
+  backend.equal = [state](const auto& left, const auto& right) { return state->ask([&](const auto& uia) { state->owned(uia, left); state->owned(uia, right); return uia.equal(left, right); }); };
+  backend.belongs = [state](const auto& element, const auto& window) { return state->ask([&](const auto& uia) { state->owned(uia, element); return uia.belongs(element, window); }); };
+  backend.menu_shortcuts = [state](const auto& root) { return state->ask([&](const auto& uia) { state->owned(uia, root); return uia.menu_shortcuts(root); }); };
+  backend.menu_target = [state](const auto& element, const auto& root) { return state->ask([&](const auto& uia) { state->owned(uia, element); state->owned(uia, root); return uia.menu_target(element, root); }); };
+  backend.perform = [state](const auto& element, std::wstring_view action) { return state->act(false, [&](const auto& uia) { state->owned(uia, element); return uia.perform(element, action); }); };
+  backend.set_value = [state](const auto& element, const auto& text) { return state->act(false, [&](const auto& uia) { state->owned(uia, element); return uia.set_value(element, text); }); };
+  // system().commit answers no_ui_tree only while its mutation has not begun, and that ticket can no longer begin it.
+  backend.commit = [state](const auto& observed, const auto& name, std::wstring_view action, const auto& text, const auto& gate) {
+    return state->act(true, [&](const auto& uia) { state->owned(uia, observed.element); state->owned(uia, observed.root); return uia.commit(observed, name, action, text, gate); });
+  };
+  backend.available = [state] { std::lock_guard lock(state->mutex); return !state->closed && RecoveringUia::alive(*state->worker); };
+  backend.owns = [state](const auto& element) { std::lock_guard lock(state->mutex); return element && (!state->worker->owns || state->worker->owns(element)); };
+  backend.close = [state] {
+    RecoveringUia::Worker last; { std::lock_guard lock(state->mutex); state->closed = true; last = state->worker; }
+    if (last->close) last->close();
+  };
+  return backend;
+}
+
+namespace {
 void require_overlay_backend(const UiaElement& root, const UiaPointBackend& backend) {
   if (!root || !backend.current || !backend.metadata || !backend.parent || !backend.equal || !backend.security) unavailable();
 }
@@ -824,16 +918,21 @@ bool overlay_equal(const UiaElement& left, const UiaElement& right, const UiaPoi
 UiaElement overlay_parent(const UiaElement& value, const UiaPointBackend& backend) {
   backend.current(); const auto result = backend.parent(value); backend.current(); return result;
 }
-UiaElement require_overlay_ancestry(const UiaElement& root, const UiaPointMetadata& scope, const UiaElement& selected,
-                                  const UiaPointMetadata& selected_state, POINT point, const UiaPointBackend& backend) {
-  auto cursor = selected; auto state = selected_state; std::vector<std::vector<int>> visited; bool reached = false;
+// Returns how far below root the element is.
+size_t require_point_ancestry(const UiaElement& root, const UiaPointMetadata& scope, const UiaElement& selected,
+                              const UiaPointMetadata& selected_state, POINT point, const UiaPointBackend& backend) {
+  auto cursor = selected; auto state = selected_state; std::vector<std::vector<int>> visited;
   for (size_t depth = 0; cursor && depth < 32; ++depth) {
     backend.current(); if (state.pid != scope.pid || std::find(visited.begin(), visited.end(), state.runtime_id) != visited.end()) unavailable();
     visited.push_back(state.runtime_id);
-    if (state.runtime_id == scope.runtime_id) { if (!overlay_equal(cursor, root, backend)) unavailable(); reached = true; break; }
+    if (state.runtime_id == scope.runtime_id) { if (!overlay_equal(cursor, root, backend)) unavailable(); return depth; }
     cursor = overlay_parent(cursor, backend); if (!cursor) unavailable(); state = overlay_metadata(cursor, point, backend);
   }
-  if (!reached) unavailable();
+  unavailable();
+}
+UiaElement require_overlay_ancestry(const UiaElement& root, const UiaPointMetadata& scope, const UiaElement& selected,
+                                  const UiaPointMetadata& selected_state, POINT point, const UiaPointBackend& backend) {
+  (void)require_point_ancestry(root, scope, selected, selected_state, point, backend);
   // No name, value or document content is requested while membership is still unknown. The full
   // native classifier preserves unknown-password refusals before the driver can inspect a label.
   backend.current(); const auto security = backend.security(selected); backend.current();
@@ -841,9 +940,8 @@ UiaElement require_overlay_ancestry(const UiaElement& root, const UiaPointMetada
       security.bounds != selected_state.bounds || !security.bounds->contains(point)) unavailable();
   return selected;
 }
-}
-
-UiaElement resolve_uia_overlay_point(const UiaElement& root, POINT point, const UiaPointBackend& backend) {
+struct PointTarget { UiaPointMetadata scope, state; UiaElement element; };
+PointTarget observe_point_target(const UiaElement& root, POINT point, const UiaPointBackend& backend) {
   require_overlay_backend(root, backend); if (!backend.point || !backend.normalize) unavailable();
   const auto scope = overlay_metadata(root, point, backend);
   backend.current(); const auto raw = backend.point(point); backend.current(); const auto raw_state = overlay_metadata(raw, point, backend);
@@ -854,7 +952,43 @@ UiaElement resolve_uia_overlay_point(const UiaElement& root, POINT point, const 
   // A same-process result in another window is never sufficient proof of membership.
   if (overlay_equal(raw, selected, backend)) { if (raw_state.runtime_id != selected_state.runtime_id) unavailable(); }
   else if (!overlay_equal(overlay_parent(raw, backend), selected, backend)) unavailable();
-  return require_overlay_ancestry(root, scope, selected, selected_state, point, backend);
+  return {scope, selected_state, selected};
+}
+}
+
+UiaElement resolve_uia_overlay_point(const UiaElement& root, POINT point, const UiaPointBackend& backend) {
+  const auto target = observe_point_target(root, point, backend);
+  return require_overlay_ancestry(root, target.scope, target.element, target.state, point, backend);
+}
+
+UiaElement resolve_uia_hit(const UiaElement& root, POINT point, const UiaPointBackend& backend) {
+  require_overlay_backend(root, backend); if (!backend.children) unavailable();
+  const auto note = [&](WindowsUiaPhase phase) { if (backend.note) backend.note(phase); };
+  struct Node { UiaElement element; size_t depth; };
+  backend.current(); const auto pid = backend.security(root).pid;
+  Node first{root, 0};
+  try {
+    const auto target = observe_point_target(root, point, backend);
+    first = Node{target.element, require_point_ancestry(root, target.scope, target.element, target.state, point, backend)};
+  } catch (const Failure&) { backend.current(); /* A spent ticket ends here. Otherwise the search starts at root. */ }
+  std::deque<Node> queue{first}; std::vector<uint64_t> visited; UiaElement result; size_t selected_depth = 0; bool ambiguous = false;
+  while (!queue.empty() && visited.size() < 400) {
+    note(WindowsUiaPhase::hit_loop); backend.current(); const auto node = queue.front(); queue.pop_front();
+    note(WindowsUiaPhase::hit_cycle); if (std::find(visited.begin(), visited.end(), node.element->identity) != visited.end()) unavailable(); visited.push_back(node.element->identity);
+    const auto state = backend.security(node.element); note(WindowsUiaPhase::hit_pid); if (state.pid != pid) unavailable();
+    if (!state.bounds || !state.bounds->contains(point)) continue;
+    if (!result || node.depth > selected_depth) { result = node.element; selected_depth = node.depth; ambiguous = false; }
+    else if (node.depth == selected_depth) { note(WindowsUiaPhase::hit_equal); if (!backend.equal(result, node.element)) ambiguous = true; }
+    note(WindowsUiaPhase::hit_depth); if (node.depth >= 30) unavailable();
+    note(WindowsUiaPhase::hit_children); const auto descendants = backend.children(node.element, 400 - visited.size() - std::min<size_t>(queue.size(), 400 - visited.size()));
+    if (descendants.truncated) unavailable();
+    note(WindowsUiaPhase::hit_enqueue); for (const auto& child : descendants.elements) queue.push_back(Node{child, node.depth + 1});
+  }
+  // Preserve the original terminal guard's short-circuit order, naming only the failing fact.
+  note(WindowsUiaPhase::hit_queue_limit); if (!queue.empty()) unavailable();
+  note(WindowsUiaPhase::hit_ambiguous); if (ambiguous) unavailable();
+  note(WindowsUiaPhase::hit_empty); if (!result) unavailable();
+  note(WindowsUiaPhase::hit_end); return result;
 }
 
 bool resolve_uia_overlay_membership(const UiaElement& root, const UiaElement& element, POINT point, const UiaPointBackend& backend) {
@@ -932,7 +1066,7 @@ bool WindowsUiaObserver::same(const UiaObservation& left, const UiaObservation& 
       backend_.equal(left.root, right.root) && backend_.equal(left.element, right.element);
 }
 bool WindowsUiaObserver::fresh(const UiaObservation& value, uint64_t maximum_age) const noexcept {
-  try { const auto now = now_(); return (!backend_.available || backend_.available()) && value.element && value.root && value.observed_at_ms <= now && now - value.observed_at_ms <= std::min<uint64_t>(maximum_age, 50); }
+  try { const auto now = now_(); return (!backend_.available || backend_.available()) && (!backend_.owns || (backend_.owns(value.element) && backend_.owns(value.root))) && value.element && value.root && value.observed_at_ms <= now && now - value.observed_at_ms <= std::min<uint64_t>(maximum_age, 50); }
   catch (...) { return false; }
 }
 void WindowsUiaObserver::close() { if (backend_.close) backend_.close(); }
